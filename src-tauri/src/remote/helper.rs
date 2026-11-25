@@ -4,11 +4,14 @@
 //! starts before any window code, it passes nothing to a shell, and it prints no detail to stderr.
 //! The one exception is the word `shell`: while the user at this device has granted a full shell,
 //! the helper starts that user's own login shell in the terminal that sshd made, and ends it when
-//! the grant ends. It never hands the shell any text from the request.
+//! the grant ends. It never hands the shell any text from the request. The other exception is
+//! `stream provider:<id>`: while the user here has granted that provider server to this peer, the
+//! helper copies bytes between ssh and the app, which serves them as a gateway (see `super::stream`).
 
 use super::{
     identity::DeviceId,
     our_uid, peer_uid, procs,
+    stream::StreamName,
     wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
 };
 use std::{
@@ -56,12 +59,22 @@ pub fn run_if_requested() -> Option<i32> {
     let output = Output::new(std::io::stdout());
     let command = std::env::var("SSH_ORIGINAL_COMMAND").ok();
     let is_shell = command.as_deref() == Some("shell");
+    let stream = command.as_deref().and_then(StreamName::from_command);
     let home = std::env::var_os("HOME").map(PathBuf::from);
     Some(
         match parse_args(&args[2..]).and_then(|role| {
             check_command(&role, command.as_deref())?;
             Ok(role)
         }) {
+            Ok(Role::Peer(peer)) if stream.is_some() => match (home, stream) {
+                (Some(home), Some(name)) if home.is_absolute() => {
+                    stream_session(&socket_path(&home), &peer, &name, std::io::stdin(), &output)
+                }
+                _ => {
+                    output.line(&error_line("remoteUnavailable"));
+                    EXIT_REFUSED
+                }
+            },
             Ok(Role::Peer(peer)) if is_shell => match home {
                 Some(home) if home.is_absolute() => shell_session(
                     &socket_path(&home),
@@ -111,10 +124,12 @@ pub fn parse_args(args: &[OsString]) -> Result<Role, &'static str> {
     }
 }
 
-/// The commands that each role may run. `shell` is for a peer only, and the app decides whether it is granted.
+/// The commands that each role may run. `shell` and `stream <name>` are for a peer only, and the
+/// app decides whether each is granted.
 pub fn check_command(role: &Role, original: Option<&str>) -> Result<(), &'static str> {
     match (role, original) {
         (Role::Peer(_), Some("dispatch" | "shell")) | (Role::Pair, Some("pair")) => Ok(()),
+        (Role::Peer(_), Some(command)) if StreamName::from_command(command).is_some() => Ok(()),
         _ => Err("commandNotAllowed"),
     }
 }
@@ -133,6 +148,12 @@ impl Output {
         let _ = writer
             .write_all(line.as_bytes())
             .and_then(|()| writer.flush());
+    }
+
+    /// Bytes of a stream, as they came, at once.
+    fn raw(&self, bytes: &[u8]) -> bool {
+        let mut writer = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        writer.write_all(bytes).and_then(|()| writer.flush()).is_ok()
     }
 
     fn bytes(&self, line: &[u8]) {
@@ -267,6 +288,78 @@ pub fn session(
     } else {
         0
     }
+}
+
+/// The first line of a stream session. The app answers `ok` only while the grant covers that name.
+fn stream_hello(peer: &DeviceId, name: &StreamName) -> serde_json::Value {
+    serde_json::json!({ "hello": { "peer": peer.as_str(), "stream": name.argument() } })
+}
+
+/// Runs one stream: asks the app, passes its status line on, and then copies bytes both ways
+/// until either side closes. The app ends it when the grant ends. Nothing is read or changed here.
+pub(crate) fn stream_session(
+    socket: &Path,
+    peer: &DeviceId,
+    name: &StreamName,
+    input: impl Read + Send + 'static,
+    output: &Output,
+) -> i32 {
+    let fail = |code: &str, exit: i32| {
+        output.line(&error_line(code));
+        exit
+    };
+    let stream = match connect(socket) {
+        Ok(stream) => stream,
+        Err((code, exit)) => return fail(code, exit),
+    };
+    let (Ok(mut writer), Ok(reader)) = (stream.try_clone(), stream.try_clone()) else {
+        return fail("remoteUnavailable", EXIT_APP_NOT_RUNNING);
+    };
+    if writer.write_all(format!("{}\n", stream_hello(peer, name)).as_bytes()).is_err() {
+        return fail("remoteUnavailable", EXIT_APP_NOT_RUNNING);
+    }
+    let _ = reader.set_read_timeout(Some(SHELL_ANSWER));
+    let mut answers = BufReader::new(reader);
+    let answer = match read_line(&mut answers, MAX_RESPONSE_LINE) {
+        Ok(Some(line)) => serde_json::from_slice::<serde_json::Value>(&line).ok(),
+        _ => None,
+    };
+    let Some(answer) = answer else { return fail("remoteUnavailable", EXIT_REFUSED) };
+    if answer.get("ok").and_then(|ok| ok.as_str()) != Some("stream") {
+        // Only a word of ours goes on, never other text.
+        let code = answer
+            .get("error")
+            .and_then(|code| code.as_str())
+            .filter(|code| code.len() <= 48 && code.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .unwrap_or("remoteUnavailable");
+        return fail(code, EXIT_REFUSED);
+    }
+    output.line("{\"ok\":\"stream\"}\n");
+    let _ = answers.get_ref().set_read_timeout(None);
+    // The input may block on a pipe that never ends, so it is left behind when the app ends the stream.
+    thread::spawn(move || {
+        let mut input = input;
+        let mut chunk = vec![0u8; 16 * 1024];
+        while let Ok(read) = input.read(&mut chunk) {
+            if read == 0 || writer.write_all(&chunk[..read]).is_err() {
+                break;
+            }
+        }
+        // The end of the request. The answer goes on.
+        let _ = writer.shutdown(std::net::Shutdown::Write);
+    });
+    if !answers.buffer().is_empty() && !output.raw(answers.buffer()) {
+        return 0;
+    }
+    let mut stream = answers.into_inner();
+    let mut chunk = vec![0u8; 16 * 1024];
+    while let Ok(read) = stream.read(&mut chunk) {
+        if read == 0 || !output.raw(&chunk[..read]) {
+            break;
+        }
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    0
 }
 
 /// How long the shell group has to end after the first signal, before it is killed.
@@ -534,6 +627,12 @@ mod tests {
         assert_eq!(check_command(&peer, Some("dispatch")), Ok(()));
         assert_eq!(check_command(&peer, Some("shell")), Ok(()));
         assert_eq!(check_command(&Role::Pair, Some("pair")), Ok(()));
+        assert_eq!(check_command(&peer, Some("stream provider:p-0a1b2c3d4e5f")), Ok(()));
+        // The pairing key never reaches a stream either.
+        assert_eq!(check_command(&Role::Pair, Some("stream provider:p-0a1b2c3d4e5f")), Err("commandNotAllowed"));
+        for bad in ["stream", "stream provider:", "stream provider:../x", "stream provider:p-a; id", "stream shell"] {
+            assert_eq!(check_command(&peer, Some(bad)), Err("commandNotAllowed"), "{bad}");
+        }
         // The pairing key never gets a shell, whatever the grants of the user are.
         assert_eq!(check_command(&Role::Pair, Some("shell")), Err("commandNotAllowed"));
         // Each role refuses the other's word.

@@ -77,6 +77,29 @@ pub struct FilesGrant {
     pub until: ShellUntil,
 }
 
+/// The provider servers of this device that one device may use, over SSH, with the key of this
+/// device. Only the person at this device grants it, for a time or until turned off, and pairing
+/// never does. Control does not imply it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub struct ProvidersGrant {
+    /// Every provider server of this device, also the ones added later.
+    pub all: bool,
+    /// The ids of the servers it may use, when not `all`.
+    #[serde(default)]
+    pub servers: Vec<String>,
+    pub until: ShellUntil,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+impl ProvidersGrant {
+    /// True while the grant lasts at `now` and names `server`.
+    pub fn covers(&self, server: &str, now: u64) -> bool {
+        self.until.active(now) && (self.all || self.servers.iter().any(|id| id == server))
+    }
+}
+
 /// A Files grant as the webview reads it. The folders are shown with `~` for the home folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

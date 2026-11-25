@@ -79,7 +79,7 @@ pub struct ProviderServer {
     pub extra_env: Vec<EnvVar>,
 }
 
-fn is_slug(text: &str) -> bool {
+pub fn is_slug(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 64
         && text
@@ -301,6 +301,53 @@ pub struct PublicServer {
     pub has_key: bool,
 }
 
+/// A server of this device as a paired device that may use it reads it: what it is, whether it runs and
+/// has a key, which clients it serves, and its model names. Never an address, a header, a variable, or a key.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedServer {
+    pub id: String,
+    pub name: String,
+    pub template: String,
+    pub icon: String,
+    pub on: bool,
+    pub has_key: bool,
+    /// It answers Claude Code (the Anthropic side).
+    pub anthropic: bool,
+    /// It answers Codex (the Responses side).
+    pub responses: bool,
+    pub models: Models,
+}
+
+/// Stands for every address of a server of another device. Only whether it is there matters here:
+/// a launch talks to the gateway of this Mac, which relays to the device.
+const ELSEWHERE: &str = "https://device.invalid";
+
+impl SharedServer {
+    /// The server as a launch on this Mac uses it, checked like a saved one, because another device
+    /// sent it. It holds no address, header, or variable of that device.
+    pub fn stand_in(&self) -> Result<ProviderServer, &'static str> {
+        let server = ProviderServer {
+            id: self.id.clone(),
+            template: self.template.clone(),
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            anthropic_url: self.anthropic.then(|| ELSEWHERE.to_owned()),
+            responses_url: self.responses.then(|| ELSEWHERE.to_owned()),
+            models: self.models.clone(),
+            port: FIRST_PORT,
+            quick_start: false,
+            key_header: KeyHeader::Bearer,
+            extra_headers: Vec::new(),
+            extra_env: Vec::new(),
+        };
+        if !is_slug(&self.id) {
+            return Err("providerInvalid");
+        }
+        server.validated(&[], &[])
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -327,6 +374,35 @@ pub(crate) mod tests {
             extra_headers: Vec::new(),
             extra_env: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_server_of_another_device_stands_in_only_when_every_field_it_sent_is_valid() {
+        let shared = SharedServer {
+            id: "p-kimi".into(),
+            name: "Kimi".into(),
+            template: "kimi".into(),
+            icon: "kimi".into(),
+            on: true,
+            has_key: true,
+            anthropic: true,
+            responses: false,
+            models: sample().models,
+        };
+        let server = shared.stand_in().unwrap();
+        assert_eq!((server.anthropic_url.is_some(), server.responses_url.is_some()), (true, false));
+        assert!(server.extra_env.is_empty() && server.extra_headers.is_empty());
+        let refused = |change: fn(&mut SharedServer)| {
+            let mut bad = shared.clone();
+            change(&mut bad);
+            bad.stand_in().err()
+        };
+        assert_eq!(refused(|s| s.id = "../key".into()), Some("providerInvalid"));
+        assert_eq!(refused(|s| s.id = String::new()), Some("providerInvalid"));
+        assert_eq!(refused(|s| s.template = "unknown".into()), Some("providerTemplateUnknown"));
+        assert_eq!(refused(|s| s.name = "a\u{7}b".into()), Some("providerNameInvalid"));
+        assert_eq!(refused(|s| s.models.codex = "x; rm".into()), Some("providerModelInvalid"));
+        assert_eq!(refused(|s| s.anthropic = false), Some("providerUrlMissing"));
     }
 
     #[test]

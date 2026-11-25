@@ -337,6 +337,23 @@ pub enum Request {
         #[serde(default)]
         model: Option<String>,
     },
+    /// Lets the paired device `id` use provider servers of this device over SSH, with this device's
+    /// key: every server with `all`, else the saved servers in `servers`. For `minutes` (1 to 1440)
+    /// or until it is turned off. Only the person here grants it.
+    GrantProviders {
+        id: String,
+        all: bool,
+        #[serde(default)]
+        servers: Vec<String>,
+        minutes: Option<u32>,
+    },
+    RevokeProviders { id: String },
+    /// The devices that may use provider servers here, with their grants.
+    GetProviderGrants,
+    /// The provider servers here that the asking device may use, and whether the Pass-through of this
+    /// device runs. A device without a providers grant gets an empty list. Never an address, a header,
+    /// a variable, or a key.
+    GetSharedProviders,
 }
 
 impl Request {
@@ -382,7 +399,8 @@ impl Request {
                 include: true,
             } => Access::LocalOnly,
             Self::SetQuickStart { .. } => Access::Control,
-            Self::GetSession | Self::GetFileShare => Access::Paired,
+            // The list holds only what the grant of the asking device lets it use, so pairing is enough to ask.
+            Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Screen,
             Self::ListFiles { .. } | Self::StatFile { .. } | Self::ReadFileChunk { .. } => {
@@ -490,7 +508,11 @@ impl Request {
             | Self::TestProvider { .. }
             | Self::SetProviderActive { .. }
             | Self::GetProviderLog
-            | Self::LaunchWithProvider { .. } => Access::LocalOnly,
+            | Self::LaunchWithProvider { .. }
+            // A providers grant spends this device's key from another device. Only the person here gives it.
+            | Self::GrantProviders { .. }
+            | Self::RevokeProviders { .. }
+            | Self::GetProviderGrants => Access::LocalOnly,
         }
     }
 }
@@ -533,7 +555,9 @@ impl Request {
             | Self::GetProviderServers
             | Self::SuggestProviderPort
             | Self::HasProviderKey { .. }
-            | Self::GetProviderLog => true,
+            | Self::GetProviderLog
+            | Self::GetProviderGrants
+            | Self::GetSharedProviders => true,
             Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
@@ -614,7 +638,9 @@ impl Request {
             | Self::DeleteProviderKey { .. }
             | Self::TestProvider { .. }
             | Self::SetProviderActive { .. }
-            | Self::LaunchWithProvider { .. } => false,
+            | Self::LaunchWithProvider { .. }
+            | Self::GrantProviders { .. }
+            | Self::RevokeProviders { .. } => false,
         }
     }
 
@@ -740,7 +766,11 @@ impl Request {
             | Self::TestProvider { .. }
             | Self::SetProviderActive { .. }
             | Self::GetProviderLog
-            | Self::LaunchWithProvider { .. } => false,
+            | Self::LaunchWithProvider { .. }
+            | Self::GrantProviders { .. }
+            | Self::RevokeProviders { .. }
+            | Self::GetProviderGrants
+            | Self::GetSharedProviders => false,
         }
     }
 
@@ -794,6 +824,7 @@ impl Request {
                 | Self::MakeFolder { .. }
                 | Self::DeleteEntry { .. }
                 | Self::RenameEntry { .. }
+                | Self::GetSharedProviders
         )
     }
 }
@@ -1820,9 +1851,13 @@ async fn run(
         | Request::TestProvider { .. }
         | Request::SetProviderActive { .. }
         | Request::GetProviderLog
-        | Request::LaunchWithProvider { .. }) => {
+        | Request::LaunchWithProvider { .. }
+        | Request::GrantProviders { .. }
+        | Request::RevokeProviders { .. }
+        | Request::GetProviderGrants
+        | Request::GetSharedProviders) => {
             #[cfg(unix)]
-            return providers_request(request, origin, controller).await;
+            return providers_request(request, origin, app, controller).await;
             #[cfg(not(unix))]
             {
                 let _ = request;
@@ -1834,8 +1869,9 @@ async fn run(
 
 /// Runs a provider request. Keys go to the Keychain and come back as `hasKey` only.
 #[cfg(unix)]
-async fn providers_request(request: Request, origin: Origin, controller: &Controller) -> Result<Value, &'static str> {
+async fn providers_request(request: Request, origin: Origin, app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
     use crate::providers::{self, launch::Client};
+    use crate::remote::service::Service;
     let (preferences, providers) = {
         let tools = controller.lock().map_err(|_| "workerUnavailable")?;
         (tools.activity.preferences(), tools.providers.clone())
@@ -1945,20 +1981,13 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
         }
         Request::GetProviderLog => json(providers.log()),
         Request::LaunchWithProvider { id, model } => {
-            let app = preferences
+            let client_app = preferences
                 .proxy
                 .apps
                 .iter()
                 .find(|app| app.id == id)
                 .ok_or("proxyLaunchFailed")?;
-            let mut server = match &app.route {
-                proxy::Route::Provider { server } => find(server)?,
-                proxy::Route::DeviceProvider { .. } => return Err("routeNotYet"),
-                proxy::Route::Plan | proxy::Route::PassThrough | proxy::Route::DevicePlan { .. } => {
-                    return Err("providerInvalid")
-                }
-            };
-            let client = match (app.id.as_str(), app.variant, &app.command) {
+            let client = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
                 // The desktop apps may not read a per-process environment, so a provider needs the Code form.
                 ("claude" | "codex", proxy::Variant::App, _) => return Err("providerNeedsCode"),
                 ("claude", proxy::Variant::Code, _) => Client::ClaudeCode,
@@ -1968,17 +1997,97 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
                 (_, _, Some(command)) => Client::Other(command.clone()),
                 (_, _, None) => return Err("proxyLaunchFailed"),
             };
-            let model = with_client_models(&mut server, &app.models, &client, model)?;
+            let chosen = client_app.models.clone();
+            match client_app.route.clone() {
+                proxy::Route::Provider { server } => {
+                    let mut server = find(&server)?;
+                    let model = with_client_models(&mut server, &chosen, &client, model)?;
+                    blocking(Box::new(move || {
+                        let shell = crate::actions::login_shell();
+                        providers
+                            .launch(&server, &client, model.as_deref(), None, &shell.to_string_lossy(), &proxy::open_in_terminal)
+                            .map(|()| Value::Null)
+                    }))
+                    .await
+                }
+                // The device says which of its servers this Mac may use now. Its key stays there.
+                proxy::Route::DeviceProvider { device, server } => {
+                    let app = app.clone();
+                    blocking(Box::new(move || {
+                        let service = app.state::<Service>();
+                        let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
+                        let shared: SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+                        let mut stand_in = shared
+                            .servers
+                            .iter()
+                            .find(|shared| shared.id == server)
+                            .ok_or("providerNotShared")?
+                            .stand_in()?;
+                        let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
+                        let streams = service.provider_streams()?;
+                        let shell = crate::actions::login_shell();
+                        providers
+                            .launch_device(
+                                &device,
+                                &stand_in,
+                                &client,
+                                model.as_deref(),
+                                &shell.to_string_lossy(),
+                                &proxy::open_in_terminal,
+                                streams,
+                            )
+                            .map(|()| Value::Null)
+                    }))
+                    .await
+                }
+                proxy::Route::Plan | proxy::Route::PassThrough | proxy::Route::DevicePlan { .. } => Err("providerInvalid"),
+            }
+        }
+        Request::GrantProviders { id, all, servers, minutes } => {
+            if !all && (servers.is_empty() || servers.iter().any(|server| find(server).is_err())) {
+                return Err("providerInvalid");
+            }
+            let app = app.clone();
+            blocking(Box::new(move || json(app.state::<Service>().grant_providers(&id, all, servers, minutes)?))).await
+        }
+        Request::RevokeProviders { id } => app.state::<Service>().revoke_providers(&id).map(|()| Value::Null),
+        Request::GetProviderGrants => {
+            let grants: Vec<Value> = app
+                .state::<Service>()
+                .provider_grants()
+                .into_iter()
+                .map(|(id, name, grant)| serde_json::json!({ "id": id, "name": name, "grant": grant }))
+                .collect();
+            Ok(Value::Array(grants))
+        }
+        Request::GetSharedProviders => {
+            let grant = match origin {
+                Origin::Local => Some(devices::ProvidersGrant { all: true, servers: Vec::new(), until: devices::ShellUntil::OFF }),
+                Origin::Remote(_) => origin.peer().and_then(|peer| app.state::<Service>().providers_grant_of(peer)),
+            };
+            let at = crate::remote::now();
+            let servers: Vec<ProviderServer> = preferences
+                .providers
+                .into_iter()
+                .filter(|server| grant.as_ref().is_some_and(|grant| grant.covers(&server.id, at)))
+                .collect();
+            let pass_through = controller.lock().map_err(|_| "workerUnavailable")?.proxy.status().mode != "off";
             blocking(Box::new(move || {
-                let shell = crate::actions::login_shell();
-                providers
-                    .launch(&server, &client, model.as_deref(), None, &shell.to_string_lossy(), &proxy::open_in_terminal)
-                    .map(|()| Value::Null)
+                json(SharedProviders { servers: providers.shared(&servers), pass_through })
             }))
             .await
         }
         _ => Err("badRequest"),
     }
+}
+
+/// What a paired device reads of the provider servers of this one that it may use.
+#[cfg(unix)]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedProviders {
+    servers: Vec<crate::providers::SharedServer>,
+    pass_through: bool,
 }
 
 /// Puts the models a client chose over the ones its provider server sets. An empty name keeps the
@@ -3034,6 +3143,38 @@ mod tests {
             // A window that controls a device sends it there, where the device checks it.
             assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
         }
+    }
+
+    #[test]
+    fn a_providers_grant_is_set_only_here_and_any_paired_device_may_ask_what_it_covers() {
+        let preferences = Preferences::default();
+        let everything = Origin::Remote(Permissions {
+            control: true,
+            applications: true,
+            actions: true,
+            screen: true,
+            files: Some(FilesMode::ReadWrite),
+            peer: None,
+        });
+        let id = "0123456789abcdef0123456789abcdef";
+        for (value, read) in [
+            (json!({"command": "grantProviders", "args": {"id": id, "all": true, "minutes": null}}), false),
+            (json!({"command": "grantProviders", "args": {"id": id, "all": false, "servers": ["p-kimi"], "minutes": 30}}), false),
+            (json!({"command": "revokeProviders", "args": {"id": id}}), false),
+            (json!({"command": "getProviderGrants"}), true),
+        ] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+            assert_eq!(parsed.is_read(), read, "{value}");
+            assert!(!parsed.runs_on_viewer() && !parsed.may_be_called_remotely(), "{value}");
+            assert_eq!(allowed(everything, &parsed, &preferences), Err("localOnly"), "{value}");
+        }
+        // The answer holds only what the grant of the asking device covers, so pairing is enough to ask.
+        let shared = request(json!({"command": "getSharedProviders"}));
+        assert_eq!(shared.access(&preferences), Access::Paired);
+        assert!(shared.is_read() && !shared.runs_on_viewer() && shared.may_be_called_remotely());
+        assert_eq!(allowed(NONE, &shared, &preferences), Ok(()));
+        assert_eq!(plan(&Route::Device("d".into()), &shared), Plan::Forward("d".into()));
     }
 
     #[cfg(unix)]

@@ -131,6 +131,9 @@ pub enum RemoteCommand {
     Pair,
     /// An interactive shell. The target honours it only while the user there has granted it.
     Shell,
+    /// One byte stream to a named service of the target, such as a provider server. Its name is the
+    /// next argument, from `stream_command` only. The target honours it only while it has granted it.
+    Stream,
 }
 
 impl RemoteCommand {
@@ -139,6 +142,7 @@ impl RemoteCommand {
             Self::Dispatch => "dispatch",
             Self::Pair => "pair",
             Self::Shell => "shell",
+            Self::Stream => super::stream::WORD,
         }
     }
 }
@@ -198,7 +202,7 @@ impl Mode {
         match self {
             Self::Remote(RemoteCommand::Pair) => Profile::Pairing,
             Self::PrintConfig(profile) => profile,
-            Self::Remote(RemoteCommand::Dispatch | RemoteCommand::Shell)
+            Self::Remote(RemoteCommand::Dispatch | RemoteCommand::Shell | RemoteCommand::Stream)
             | Self::ControlExit
             | Self::ControlCheck
             | Self::ShellMaster
@@ -460,7 +464,10 @@ fn build_in(
     let mut command = tool(SSH);
     // The calls that may log in with the device key. Every other call reuses a master or connects
     // to nothing, so it stays in batch mode and gets no askpass.
-    let logs_in = matches!(mode, Mode::Remote(RemoteCommand::Dispatch) | Mode::Try | Mode::ShellMaster);
+    let logs_in = matches!(
+        mode,
+        Mode::Remote(RemoteCommand::Dispatch | RemoteCommand::Stream) | Mode::Try | Mode::ShellMaster
+    );
     if logs_in {
         super::askpass::configure(&mut command, &layout.socket_file());
     }
@@ -517,6 +524,10 @@ fn build_in(
         }
         Mode::ShellExit => {
             command.args(["-O", "exit"]);
+        }
+        Mode::Remote(RemoteCommand::Stream) => {
+            // The stream carries any bytes, and no tilde in them is an escape of ssh.
+            command.args(["-o", "EscapeChar=none"]);
         }
         Mode::Remote(_) => {}
         Mode::ControlExit => {
@@ -630,14 +641,31 @@ pub fn try_address(
     }
 }
 
-/// The command that runs one remote word on the destination. Data travels on stdin.
+/// The command that runs one remote word on the destination. Data travels on stdin. A stream
+/// needs its name, so it has `stream_command`.
 pub fn command(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
     remote: RemoteCommand,
 ) -> Result<Command, &'static str> {
+    if remote == RemoteCommand::Stream {
+        return Err("commandNotAllowed");
+    }
     build(layout, destination, peer, Mode::Remote(remote))
+}
+
+/// The command that opens one byte stream to a named service of the destination, over the master
+/// of the peer: `stream <name>`, where the name comes from a validated `StreamName` only.
+pub fn stream_command(
+    layout: &Layout,
+    destination: &Destination,
+    peer: &DeviceId,
+    name: &super::stream::StreamName,
+) -> Result<Command, &'static str> {
+    let mut command = build(layout, destination, peer, Mode::Remote(RemoteCommand::Stream))?;
+    command.arg(name.argument());
+    Ok(command)
 }
 
 /// The command that opens an interactive shell on the destination, with a terminal, over the
@@ -1092,6 +1120,17 @@ mod tests {
             args(Mode::Remote(RemoteCommand::Dispatch)),
             expect(&["-o", "BatchMode=no"], Some("dispatch"))
         );
+        // A stream rides on the same master, may open it, and names its service in one last argument.
+        let name = crate::remote::stream::StreamName::provider("p-0a1b2c3d4e5f").unwrap();
+        let stream: Vec<String> = stream_command(&layout, &destination, &peer(), &name)
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let mut expected = expect(&["-o", "BatchMode=no", "-o", "EscapeChar=none"], Some("stream"));
+        expected.push("provider:p-0a1b2c3d4e5f".into());
+        assert_eq!(stream, expected);
+        assert_eq!(command(&layout, &destination, &peer(), RemoteCommand::Stream).err(), Some("commandNotAllowed"));
         assert_eq!(args(Mode::ControlExit), expect(&["-O", "exit"], None));
         assert_eq!(
             args(Mode::PrintConfig(Profile::Device)),
@@ -1465,9 +1504,14 @@ mod tests {
 
     /// Starts the server, or nothing when this machine cannot run one without root.
     fn server(dir: &Path, host_key: &Path, client_public: &str) -> Option<Server> {
+        server_with(dir, host_key, client_public, "/usr/bin/true")
+    }
+
+    /// The same, with the forced command `command` on the line of the client key.
+    fn server_with(dir: &Path, host_key: &Path, client_public: &str, command: &str) -> Option<Server> {
         let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
         let keys = dir.join("authorized_keys");
-        fs::write(&keys, format!("restrict,command=\"/usr/bin/true\" {client_public}\n")).unwrap();
+        fs::write(&keys, format!("restrict,command=\"{command}\" {client_public}\n")).unwrap();
         let config = dir.join("sshd_config");
         fs::write(
             &config,
@@ -1550,6 +1594,8 @@ mod tests {
         destination: Arc<Mutex<Option<Destination>>>,
         /// The shell masters that the app closed, when their terminal ended.
         closed: Arc<Mutex<Vec<ShellName>>>,
+        /// The provider server that this device serves to a stream, with its providers.
+        provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
     }
 
     impl crate::remote::server::Handler for Answering {
@@ -1589,6 +1635,16 @@ mod tests {
             }
             self.closed.lock().unwrap().push(name.clone());
         }
+
+        /// What `Dispatcher::provider_stream` does, with the server of the test.
+        fn provider_stream(&self, peer: &str, server: &str) -> Result<crate::remote::server::StreamServe, &'static str> {
+            let (providers, saved) = self.provider.lock().unwrap().clone().ok_or("providerInvalid")?;
+            if saved.id != server {
+                return Err("providerInvalid");
+            }
+            let peer = peer.to_owned();
+            Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
+        }
     }
 
     /// This device as the app runs it: an encrypted key, and the app socket that answers askpass
@@ -1607,6 +1663,9 @@ mod tests {
         tokens: Arc<crate::remote::attach::Tokens>,
         destination: Arc<Mutex<Option<Destination>>>,
         closed: Arc<Mutex<Vec<ShellName>>>,
+        /// The devices that this one knows as peers, as the app socket reads them.
+        peers: Arc<crate::remote::peers::Peers>,
+        provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
     }
 
     impl Drop for Rig {
@@ -1694,6 +1753,7 @@ mod tests {
         let tokens = Arc::new(crate::remote::attach::Tokens::default());
         let destination = Arc::new(Mutex::new(None));
         let closed = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(Mutex::new(None));
         let answering = Answering {
             key: layout.private_key(),
             device: identity.device_id.as_str().to_owned(),
@@ -1702,14 +1762,305 @@ mod tests {
             tokens: tokens.clone(),
             destination: destination.clone(),
             closed: closed.clone(),
+            provider: provider.clone(),
         };
         if layout.socket_file() != crate::remote::helper::socket_path(&home) {
             eprintln!("skipped: the app socket does not fit where the program looks for it");
             return None;
         }
-        let app = Server::start(layout.socket_file(), peers, log.clone(), pairing, answering).ok()?;
+        let app = Server::start(layout.socket_file(), peers.clone(), log.clone(), pairing, answering).ok()?;
         write_config(&layout).ok()?;
-        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed })
+        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed, peers, provider })
+    }
+
+    /// The built app program, when it also has the stream mode: it accepts `stream provider:<id>` and,
+    /// with no app to ask, says so at once. A program built before it refuses the command.
+    fn stream_program() -> Option<PathBuf> {
+        static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let built = built_program()?;
+        let ready = *CHECKED.get_or_init(|| {
+            let mut probe = Command::new(&built);
+            probe
+                .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
+                .env_clear()
+                .env("HOME", "/nonexistent")
+                .env("SSH_ORIGINAL_COMMAND", "stream provider:p-probe")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let ready = execute(probe, b"", Duration::from_secs(10)).is_ok_and(|done| {
+                !done.timed_out && done.code == Some(1) && String::from_utf8_lossy(&done.stdout).contains("appNotRunning")
+            });
+            if !ready {
+                eprintln!("skipped: the app program was built before the stream mode. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
+            }
+            ready
+        });
+        ready.then_some(built)
+    }
+
+    /// Keeps every byte that passes a stream, both ways, to show what the controller saw.
+    struct Recording {
+        inner: crate::remote::stream::SshStreams,
+        seen: Arc<Mutex<Vec<u8>>>,
+    }
+
+    struct Tee<T> {
+        inner: T,
+        seen: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl<T: Read> Read for Tee<T> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.seen.lock().unwrap().extend_from_slice(&buffer[..read]);
+            Ok(read)
+        }
+    }
+
+    impl<T: Write> Write for Tee<T> {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            let written = self.inner.write(buffer)?;
+            self.seen.lock().unwrap().extend_from_slice(&buffer[..written]);
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    impl crate::providers::DeviceStreams for Recording {
+        fn open(&self, device: &str, server: &str) -> Result<crate::providers::DeviceStream, &'static str> {
+            let stream = self.inner.open(device, server)?;
+            Ok(crate::providers::DeviceStream {
+                reader: Box::new(Tee { inner: stream.reader, seen: self.seen.clone() }),
+                writer: Box::new(Tee { inner: stream.writer, seen: self.seen.clone() }),
+                end: stream.end,
+            })
+        }
+    }
+
+    /// A provider on this machine. It keeps each request it read. A request that names `slow-model`
+    /// gets a tick every 100 ms for ten seconds. Any other gets two events, 400 ms apart.
+    fn provider_stub() -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let seen = seen.clone();
+                thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                    let mut data = Vec::new();
+                    let mut chunk = [0u8; 8192];
+                    loop {
+                        let text = String::from_utf8_lossy(&data).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let length = text[..end]
+                                .lines()
+                                .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|value| value.trim().to_owned()))
+                                .and_then(|value| value.parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if data.len() >= end + 4 + length {
+                                break;
+                            }
+                        }
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => data.extend_from_slice(&chunk[..read]),
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&data).to_string();
+                    seen.lock().unwrap().push(text.clone());
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                    if text.contains("slow-model") {
+                        for _ in 0..100 {
+                            if stream.write_all(b"event: tick\n\n").is_err() {
+                                return;
+                            }
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                    } else {
+                        let _ = stream.write_all(b"event: first\n\n");
+                        thread::sleep(Duration::from_millis(400));
+                        let _ = stream.write_all(b"event: last\n\n");
+                    }
+                });
+            }
+        });
+        (base, requests)
+    }
+
+    /// The whole path of a provider of another device, with the built program as the helper: the
+    /// client on the controller gets a gateway and a token of its own, its request rides a stream
+    /// over our ssh and our server drop-in to the helper, the app there serves it as a gateway with
+    /// its own key, and the answer streams back. The key never crosses, the token never leaves, the
+    /// logs hold no header or body, and a revoked grant cuts a stream that is open.
+    #[test]
+    fn a_provider_of_another_device_streams_with_its_key_there_and_a_revoke_cuts_it() {
+        use crate::{
+            devices::{ProvidersGrant, ShellUntil},
+            providers::{launch::{self, Client}, test_providers, MemoryKeys, ProviderServer},
+            remote::peers::testing::{peer as known, ID_A},
+        };
+        use std::io::Write;
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(program) = stream_program() else { return };
+        let Some(rig) = rig("ps") else { return };
+        const KEY: &str = "sk-target-only-key-0123456789";
+        const PROMPT: &str = "my-private-prompt-text";
+
+        // The target: a provider server with its key, shared with the controller (ID_A).
+        let (base, upstream_requests) = provider_stub();
+        let server = ProviderServer {
+            id: "p-kimi".into(),
+            template: "kimi".into(),
+            name: "Kimi".into(),
+            icon: "kimi".into(),
+            anthropic_url: Some(format!("{base}/anthropic")),
+            responses_url: None,
+            models: Default::default(),
+            port: crate::providers::FIRST_PORT,
+            quick_start: false,
+            key_header: Default::default(),
+            extra_headers: Vec::new(),
+            extra_env: Vec::new(),
+        }
+        .validated(&[], &[])
+        .unwrap();
+        let target = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("target"));
+        target.set_key(&server.id, KEY).unwrap();
+        *rig.provider.lock().unwrap() = Some((target.clone(), server.clone()));
+        rig.peers.insert(known(ID_A, "Laptop")).unwrap();
+        rig.peers
+            .set_providers(ID_A, Some(ProvidersGrant { all: false, servers: vec![server.id.clone()], until: ShellUntil::OFF }))
+            .unwrap();
+        let host = keygen(&rig.base.join("host_key"));
+        let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
+        let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+
+        // The controller: what the target shares, and a launch of Claude Code with it.
+        let shared = target.shared(&[server.clone()]);
+        assert!(serde_json::to_string(&shared).unwrap().find(&base).is_none(), "no address crosses");
+        let stand_in = shared[0].stand_in().unwrap();
+        let controller = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("ctl"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let found = destination.clone();
+        let streams = Arc::new(Recording {
+            inner: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))),
+            seen: seen.clone(),
+        });
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let opened = lines.clone();
+        let open = move |_: &str, line: &str| {
+            opened.lock().unwrap().push(line.to_owned());
+            Ok(())
+        };
+        controller
+            .launch_device(peer().as_str(), &stand_in, &Client::ClaudeCode, None, "/bin/zsh", &open, streams)
+            .unwrap();
+        let line = lines.lock().unwrap()[0].clone();
+        let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
+        let plan = launch::receive(Path::new(&socket)).unwrap();
+        let env = |name: &str| plan.env.iter().find(|(key, _)| key == name).unwrap().1.clone();
+        let token = env("ANTHROPIC_AUTH_TOKEN");
+        let port: u16 = env("ANTHROPIC_BASE_URL")["http://127.0.0.1:".len()..].trim_end_matches("/anthropic").parse().unwrap();
+        let ask = |model: &str| {
+            let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            let body = format!(r#"{{"model":"{model}","messages":"{PROMPT}"}}"#);
+            write!(
+                client,
+                "POST /anthropic/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nanthropic-version: 2023-06-01\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            client
+        };
+        let read_until = |client: &mut std::net::TcpStream, text: &mut String, needle: &str| {
+            let mut chunk = [0u8; 4096];
+            while !text.contains(needle) {
+                match client.read(&mut chunk) {
+                    Ok(0) | Err(_) => return false,
+                    Ok(read) => text.push_str(&String::from_utf8_lossy(&chunk[..read])),
+                }
+            }
+            true
+        };
+
+        // One answer streams: its first event arrives well before its last.
+        let started = Instant::now();
+        let mut client = ask("kimi-k3");
+        let mut answer = String::new();
+        assert!(read_until(&mut client, &mut answer, "event: first"), "{answer}");
+        let first = started.elapsed();
+        assert!(read_until(&mut client, &mut answer, "event: last"), "{answer}");
+        let last = started.elapsed();
+        eprintln!("first event {first:?}, last {last:?}");
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(last - first >= Duration::from_millis(300), "the answer came in one piece: {first:?} {last:?}");
+        drop(client);
+        // The provider got the key of the target, and nothing of the controller's token.
+        let upstream = upstream_requests.lock().unwrap()[0].to_ascii_lowercase();
+        assert!(upstream.contains(&format!("authorization: bearer {}", KEY.to_ascii_lowercase())), "{upstream}");
+        assert!(!upstream.contains(&token.to_ascii_lowercase()), "{upstream}");
+        assert!(upstream.contains(PROMPT), "the body reached the provider unchanged");
+
+        // A stream that is open ends when the person at the target revokes the grant.
+        let mut client = ask("slow-model");
+        let mut answer = String::new();
+        assert!(read_until(&mut client, &mut answer, "event: tick"), "{answer}");
+        let revoked = Instant::now();
+        rig.peers.set_providers(ID_A, None).unwrap();
+        rig.app.close_streams(ID_A);
+        let mut rest = Vec::new();
+        let _ = client.read_to_end(&mut rest);
+        eprintln!("cut after {:?}", revoked.elapsed());
+        assert!(revoked.elapsed() < Duration::from_secs(5), "the stream outlived the grant");
+        // The next request is refused by the target, in our own words.
+        let mut client = ask("kimi-k3");
+        let mut refused = String::new();
+        let _ = client.read_to_string(&mut refused);
+        assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+
+        // What crossed between the two devices holds the request and the answers, never the key
+        // or the token. The logs hold no header and no body.
+        let crossed = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
+        assert!(crossed.contains("event: first") && crossed.contains(PROMPT), "{crossed}");
+        assert!(!crossed.contains(KEY) && !crossed.contains(&token), "{crossed}");
+        assert!(!crossed.to_ascii_lowercase().contains("authorization"), "{crossed}");
+        let logs = format!(
+            "{}{}{}",
+            serde_json::to_string(&rig.log.read()).unwrap(),
+            serde_json::to_string(&target.log()).unwrap(),
+            serde_json::to_string(&controller.log()).unwrap()
+        );
+        for secret in [KEY, token.as_str(), PROMPT, "event: first", "anthropic-version"] {
+            assert!(!logs.contains(secret), "{secret} in {logs}");
+        }
+        let streams: Vec<_> = rig.log.read().into_iter().filter(|entry| entry.request == "providerStream").collect();
+        assert_eq!(streams.iter().map(|entry| entry.count).sum::<u32>(), 2, "{streams:?}");
+        assert!(rig.log.read().iter().any(|entry| entry.request == "providerStreamRefused" && entry.outcome == "notPermitted"));
+        assert!(target.log().iter().all(|entry| entry.device.as_deref() == Some(ID_A)));
+        assert!(controller.log().iter().any(|entry| entry.device.as_deref() == Some(peer().as_str()) && entry.status == 200));
+        // A caller that is not our program is refused at the app socket.
+        let mut stranger = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
+        stranger.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        writeln!(stranger, "{}", serde_json::json!({ "hello": { "peer": ID_A, "stream": "provider:p-kimi" } })).unwrap();
+        let mut answer = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(&stranger), &mut answer).unwrap();
+        assert!(answer.contains("streamCaller"), "{answer}");
+        stop_master(&rig.layout, &destination, &peer()).unwrap();
+        controller.stop_all();
+        drop(sshd);
     }
 
     /// The device key is encrypted, and ssh logs in with it through the askpass of the built app,

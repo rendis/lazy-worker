@@ -43,6 +43,10 @@ pub const MAX_CONNECTIONS: usize = 16;
 const MAX_PER_PEER: usize = 4;
 /// Open shell sessions that one paired device may have. They count apart from the connections above.
 const MAX_SHELLS_PER_PEER: usize = 2;
+/// Open provider streams that one paired device may have, one per request in flight. They count apart too.
+pub const MAX_STREAMS_PER_PEER: usize = 6;
+/// For every write to a stream. An answer that streams waits on the client of the other device.
+const STREAM_WRITE: Duration = Duration::from_secs(60);
 /// Pairing connections at once. The pairing session takes one slot too.
 const MAX_PAIRING: usize = 1;
 
@@ -95,7 +99,24 @@ pub trait Handler: Send + Sync + 'static {
     fn askpass(&self, _caller: Option<&askpass::Caller>, _prompt: &str) -> Result<Secret, &'static str> {
         Err("askpassNoKey")
     }
+
+    /// Readies a stream of a peer to the provider server `server` here, whose grant the socket
+    /// checked, and answers what serves it. The default refuses.
+    fn provider_stream(&self, _peer: &str, _server: &str) -> Result<StreamServe, &'static str> {
+        Err("providerInvalid")
+    }
+
+    /// Whether the process at the other end of the socket runs this app's own program, as the
+    /// helper does. A test that runs the helper in its own process says so.
+    fn own_program(&self, stream: &UnixStream) -> bool {
+        askpass::caller_program(stream)
+            .zip(askpass::program())
+            .is_some_and(|(caller, own)| caller == own)
+    }
 }
+
+/// Serves one stream on its app socket connection until the answer ends.
+pub type StreamServe = Box<dyn FnOnce(UnixStream) + Send>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,7 +125,7 @@ struct Hello {
 }
 
 /// A paired device names itself with `peer`. A device that is pairing says `pair: true`. A peer
-/// that wants a shell adds `shell: true`.
+/// that wants a shell adds `shell: true`, and one that opens a stream names it in `stream`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HelloBody {
@@ -115,6 +136,8 @@ struct HelloBody {
     askpass: Option<String>,
     /// A terminal shell that the person here started, with its token.
     attach: Option<AttachBody>,
+    /// A stream to a service here, such as `provider:<id>`. See `super::stream`.
+    stream: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -193,11 +216,20 @@ struct Envelope {
     request: Value,
 }
 
-/// One listed connection. A shell session is listed too, so that revoking, cutting, or removing ends it.
+/// What a listed connection is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Requests,
+    Shell,
+    Stream,
+}
+
+/// One listed connection. A shell session and a stream are listed too, so that revoking, cutting,
+/// or removing ends them.
 struct Open {
     peer: String,
     stream: UnixStream,
-    shell: bool,
+    kind: Use,
 }
 
 #[derive(Default)]
@@ -323,8 +355,17 @@ impl Server {
 
     /// Ends the shell sessions of one peer and leaves its other connections open.
     pub fn close_shell(&self, id: &str) {
+        self.close_kind(id, Use::Shell);
+    }
+
+    /// Ends the provider streams of one peer and leaves its other connections open.
+    pub fn close_streams(&self, id: &str) {
+        self.close_kind(id, Use::Stream);
+    }
+
+    fn close_kind(&self, id: &str, kind: Use) {
         for open in self.shared.lock().open.values() {
-            if open.shell && open.peer == id {
+            if open.kind == kind && open.peer == id {
                 let _ = open.stream.shutdown(std::net::Shutdown::Both);
             }
         }
@@ -342,7 +383,7 @@ impl Server {
             .lock()
             .open
             .values()
-            .filter(|open| !open.shell)
+            .filter(|open| open.kind == Use::Requests)
             .map(|open| open.peer.clone())
             .collect()
     }
@@ -391,10 +432,10 @@ fn register(
     name: &str,
     max: usize,
     stream: UnixStream,
-    shell: bool,
+    kind: Use,
 ) -> Result<(), ()> {
     let mut open = shared.lock();
-    let same = |open: &&Open| open.peer == name && open.shell == shell;
+    let same = |open: &&Open| open.peer == name && open.kind == kind;
     if open.open.values().filter(same).count() >= max {
         return Err(());
     }
@@ -405,7 +446,7 @@ fn register(
         Open {
             peer: name.to_owned(),
             stream,
-            shell,
+            kind,
         },
     );
     slot.id = Some(key);
@@ -451,7 +492,7 @@ fn serve_shell(
         let _ = writer.write_all(error_line("notPermitted").as_bytes());
         return;
     };
-    if register(shared, slot, id, MAX_SHELLS_PER_PEER, registered, true).is_err() {
+    if register(shared, slot, id, MAX_SHELLS_PER_PEER, registered, Use::Shell).is_err() {
         record(Some(&peer.name), "shellStart", "busy");
         let _ = writer.write_all(error_line("busy").as_bytes());
         return;
@@ -476,6 +517,73 @@ fn serve_shell(
     let name = shared.peers.get(id).map_or(peer.name, |peer| peer.name);
     shared.handler.shell_ended(id);
     record(Some(&name), "shellEnd", "ok");
+}
+
+/// Serves one provider stream of a peer. It answers `ok` only while the grant of this peer covers
+/// that server, and only to this app's own program. Then the connection carries the bytes of one
+/// HTTP request and its answer, which the app serves as a gateway. The app ends it when the grant
+/// ends, when the peer is removed, when all access is cut, or when it quits. Every refusal is a
+/// security event, and every stream an activity event, with the server id and nothing else.
+fn serve_stream(
+    reader: BufReader<Dripped>,
+    mut writer: UnixStream,
+    registered: UnixStream,
+    slot: &mut Slot,
+    shared: &Shared,
+    id: &str,
+    name: &str,
+) {
+    let name = super::stream::StreamName::parse(name);
+    let server = name.as_ref().map_or("", |name| name.server()).to_owned();
+    let peer_name = || shared.peers.get(id).map(|peer| peer.name);
+    let mut refuse = |code: &str| {
+        let entry = Entry::new(Some(id), peer_name().as_deref(), "providerStreamRefused", code);
+        let entry = if server.is_empty() { entry } else { entry.with_detail(&server) };
+        let _ = shared.log.append(&entry);
+        let _ = writer.write_all(error_line(code).as_bytes());
+    };
+    if name.is_none() {
+        return refuse("streamInvalid");
+    }
+    // The helper sends nothing before it hears `ok`.
+    if !reader.buffer().is_empty() {
+        return refuse("badHello");
+    }
+    if !shared.handler.own_program(&registered) {
+        return refuse("streamCaller");
+    }
+    let granted = || {
+        shared
+            .peers
+            .get(id)
+            .and_then(|peer| peer.providers_grant)
+            .is_some_and(|grant| grant.covers(&server, super::now()))
+    };
+    if !granted() {
+        return refuse("notPermitted");
+    }
+    let Ok(listed) = registered.try_clone() else { return refuse("remoteUnavailable") };
+    if register(shared, slot, id, MAX_STREAMS_PER_PEER, listed, Use::Stream).is_err() {
+        return refuse("busy");
+    }
+    // A grant that ended between the check and the listing would have missed the call that closes
+    // the streams. It is read again now that the stream is listed.
+    if !granted() {
+        return refuse("notPermitted");
+    }
+    let serve = match shared.handler.provider_stream(id, &server) {
+        Ok(serve) => serve,
+        Err(code) => return refuse(code),
+    };
+    let _ = writer.set_write_timeout(Some(STREAM_WRITE));
+    if writer.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
+        return;
+    }
+    let _ = shared
+        .log
+        .append(&Entry::new(Some(id), peer_name().as_deref(), "providerStream", "ok").with_detail(&server));
+    let stream = reader.into_inner().stream;
+    serve(stream);
 }
 
 /// Answers the passphrase of the device key, only to a caller that the kernel names as our own
@@ -549,19 +657,19 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         _ => return,
     };
     let Ok(Hello {
-        hello: HelloBody { peer, pair, shell, askpass, attach },
+        hello: HelloBody { peer, pair, shell, askpass, attach, stream },
     }) = serde_json::from_slice(&hello)
     else {
         return reply(&mut writer, "badHello");
     };
     if let Some(attach) = attach {
-        if peer.is_some() || pair.is_some() || shell.is_some() || askpass.is_some() {
+        if peer.is_some() || pair.is_some() || shell.is_some() || askpass.is_some() || stream.is_some() {
             return reply(&mut writer, "badHello");
         }
         return serve_attach(reader, writer, &shared, &attach);
     }
     if let Some(prompt) = askpass {
-        if peer.is_some() || pair.is_some() || shell.is_some() || prompt.len() > askpass::MAX_PROMPT {
+        if peer.is_some() || pair.is_some() || shell.is_some() || stream.is_some() || prompt.len() > askpass::MAX_PROMPT {
             return reply(&mut writer, "badHello");
         }
         return serve_askpass(&mut writer, &shared, &prompt);
@@ -569,20 +677,31 @@ fn connection(stream: UnixStream, mut slot: Slot) {
     let id = match (peer, pair, shell) {
         (Some(peer), None, _) => match DeviceId::parse(&peer) {
             Ok(id) if shared.peers.get(id.as_str()).is_some() => id.as_str().to_owned(),
-            _ => return reply(&mut writer, "notPaired"),
+            _ => {
+                if stream.is_some() {
+                    let _ = shared.log.append(&Entry::new(None, None, "providerStreamRefused", "notPaired"));
+                }
+                return reply(&mut writer, "notPaired");
+            }
         },
-        (None, Some(true), None) => {
-            if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, false).is_err() {
+        (None, Some(true), None) if stream.is_none() => {
+            if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, Use::Requests).is_err() {
                 return reply(&mut writer, "pairingBusy");
             }
             return serve_pairing(reader, writer, &shared);
         }
         _ => return reply(&mut writer, "badHello"),
     };
+    if let Some(name) = stream {
+        if shell.is_some() {
+            return reply(&mut writer, "badHello");
+        }
+        return serve_stream(reader, writer, registered, &mut slot, &shared, &id, &name);
+    }
     if shell == Some(true) {
         return serve_shell(reader, writer, registered, &mut slot, &shared, &id);
     }
-    if register(&shared, &mut slot, &id, MAX_PER_PEER, registered, false).is_err() {
+    if register(&shared, &mut slot, &id, MAX_PER_PEER, registered, Use::Requests).is_err() {
         return reply(&mut writer, "busy");
     }
     {
@@ -683,6 +802,37 @@ mod tests {
         fn handle(&self, origin: Origin, request: Request) -> Result<Value, &'static str> {
             authorize(origin, &request, &Preferences::default())?;
             Ok(serde_json::json!("done"))
+        }
+
+        /// The helper runs in this test process, not as the app's program.
+        fn own_program(&self, _: &UnixStream) -> bool {
+            true
+        }
+
+        /// A gateway stand-in: `/slow` streams a chunk every 50 ms until the stream is cut, and any
+        /// other path answers `ok` at once.
+        fn provider_stream(&self, _peer: &str, server: &str) -> Result<StreamServe, &'static str> {
+            if server == "p-missing" {
+                return Err("providerInvalid");
+            }
+            Ok(Box::new(|mut stream: UnixStream| {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                }
+                if head.starts_with(b"GET /slow ") {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+                    for _ in 0..200 {
+                        if stream.write_all(b"data: tick\n\n").is_err() {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                } else {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                }
+            }))
         }
     }
 
@@ -790,6 +940,159 @@ mod tests {
 
     fn status() -> Value {
         serde_json::json!({"command": "getStatuses"})
+    }
+
+    /// Runs the real helper's stream mode in this process. It sends `request` and returns what came
+    /// out, the exit code, and the input end, which stays open as ssh's would.
+    fn stream(setup: &Setup, id: &str, server: &str, request: &[u8]) -> (Sink, std::sync::mpsc::Receiver<i32>, UnixStream) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let sink = Sink::default();
+        let (output, socket) = (helper::Output::new(sink.clone()), setup.socket.clone());
+        let (peer, name) = (DeviceId::parse(id).unwrap(), crate::remote::stream::StreamName::provider(server).unwrap());
+        let (done, code) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(helper::stream_session(&socket, &peer, &name, theirs, &output));
+        });
+        let mut writer = ours.try_clone().unwrap();
+        writer.write_all(request).unwrap();
+        (sink, code, ours)
+    }
+
+    fn grant_providers(setup: &Setup, id: &str, all: bool, servers: &[&str], until: crate::devices::ShellUntil) {
+        let grant = crate::devices::ProvidersGrant { all, servers: servers.iter().map(|s| s.to_string()).collect(), until };
+        setup.peers.set_providers(id, Some(grant)).unwrap();
+    }
+
+    fn refusals(setup: &Setup) -> Vec<(String, Option<String>)> {
+        setup
+            .log
+            .read()
+            .into_iter()
+            .filter(|entry| entry.request == "providerStreamRefused")
+            .map(|entry| (entry.outcome, entry.detail))
+            .collect()
+    }
+
+    #[test]
+    fn a_stream_needs_a_grant_that_lasts_and_names_its_server() {
+        use crate::devices::ShellUntil;
+        let setup = setup("stream-grant");
+        setup.pair(ID_A, true, true);
+        let request = b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n";
+        let refused = |server: &str| {
+            let (sink, code, _input) = stream(&setup, ID_A, server, request);
+            let code = code.recv_timeout(Duration::from_secs(5)).unwrap();
+            (code, sink.text())
+        };
+        // Control is not the providers grant.
+        assert_eq!(refused("p-kimi"), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        grant_providers(&setup, ID_A, false, &["p-other"], ShellUntil::OFF);
+        assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
+        grant_providers(&setup, ID_A, false, &["p-kimi"], ShellUntil::At(crate::remote::now() - 1));
+        assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
+        grant_providers(&setup, ID_A, false, &["p-kimi"], ShellUntil::At(crate::remote::now() + 600));
+        let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", request);
+        assert_eq!(code.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
+        assert_eq!(sink.text(), "{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        setup.peers.set_providers(ID_A, None).unwrap();
+        assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
+        // A server that the grant names but this device no longer has.
+        grant_providers(&setup, ID_A, true, &[], ShellUntil::OFF);
+        assert_eq!(refused("p-missing").1, "{\"error\":\"providerInvalid\"}\n");
+        // An unknown device gets nothing either.
+        assert_eq!(refused_for(&setup, ID_B), "{\"error\":\"notPaired\"}\n");
+        let logged = refusals(&setup);
+        // Repeats within a minute are one line with a count, so a device cannot flood the security file.
+        let counted: Vec<u32> = setup.log.read().into_iter().filter(|entry| entry.outcome == "notPermitted").map(|entry| entry.count).collect();
+        assert_eq!(counted, [4], "{logged:?}");
+        assert!(logged.contains(&("notPermitted".into(), Some("p-kimi".into()))));
+        assert!(logged.contains(&("providerInvalid".into(), Some("p-missing".into()))));
+        assert!(logged.contains(&("notPaired".into(), None)));
+        let started = setup.log.read().into_iter().filter(|entry| entry.request == "providerStream").count();
+        assert_eq!(started, 1);
+    }
+
+    fn refused_for(setup: &Setup, id: &str) -> String {
+        let (sink, code, _input) = stream(setup, id, "p-kimi", b"");
+        code.recv_timeout(Duration::from_secs(5)).unwrap();
+        sink.text()
+    }
+
+    #[test]
+    fn a_bad_stream_hello_is_refused_and_logged_without_content() {
+        let setup = setup("stream-hello");
+        setup.pair(ID_A, true, true);
+        let hello = |body: Value| {
+            let mut stream = UnixStream::connect(&setup.socket).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            writeln!(stream, "{}", serde_json::json!({ "hello": body })).unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            line
+        };
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "provider:../../key"})).contains("streamInvalid"));
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "shell"})).contains("streamInvalid"));
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "provider:p-kimi", "shell": true})).contains("badHello"));
+        assert!(hello(serde_json::json!({"pair": true, "stream": "provider:p-kimi"})).contains("badHello"));
+        // Bytes before the answer are refused: the helper waits for `ok`.
+        let mut early = UnixStream::connect(&setup.socket).unwrap();
+        early.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let line = format!("{}\nPOST / HTTP/1.1\r\n\r\n", serde_json::json!({"hello": {"peer": ID_A, "stream": "provider:p-kimi"}}));
+        early.write_all(line.as_bytes()).unwrap();
+        let mut answer = String::new();
+        BufReader::new(early).read_line(&mut answer).unwrap();
+        assert!(answer.contains("badHello") || answer.contains("notPermitted"), "{answer}");
+        let text = serde_json::to_string(&setup.log.read()).unwrap();
+        assert!(!text.contains("../../key") && !text.contains("POST"), "{text}");
+    }
+
+    #[test]
+    fn revoking_the_grant_cuts_an_open_stream_and_leaves_the_rest_of_the_device_open() {
+        use crate::devices::ShellUntil;
+        let setup = setup("stream-cut");
+        setup.pair(ID_A, true, true);
+        grant_providers(&setup, ID_A, true, &[], ShellUntil::OFF);
+        let (mut requests, mut answers) = setup.connect(ID_A);
+        let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sink.text().contains("data: tick") && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
+        setup.peers.set_providers(ID_A, None).unwrap();
+        setup.server.close_streams(ID_A);
+        assert_eq!(code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the stream");
+        let ticks = sink.text().matches("data: tick").count();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(sink.text().matches("data: tick").count(), ticks, "nothing comes after the cut");
+        // The requests of the device go on.
+        assert_eq!(ask(&mut requests, &mut answers, status()), serde_json::json!({"ok": "done"}));
+    }
+
+    #[test]
+    fn a_device_holds_only_a_few_streams_at_once() {
+        use crate::devices::ShellUntil;
+        let setup = setup("stream-busy");
+        setup.pair(ID_A, true, true);
+        grant_providers(&setup, ID_A, true, &[], ShellUntil::OFF);
+        let mut open = Vec::new();
+        for _ in 0..MAX_STREAMS_PER_PEER {
+            let (sink, code, input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !sink.text().contains("data: tick") && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            open.push((sink, code, input));
+        }
+        let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
+        assert_eq!(code.recv_timeout(Duration::from_secs(5)), Ok(helper::EXIT_REFUSED));
+        assert_eq!(sink.text(), "{\"error\":\"busy\"}\n");
+        // Removing the device ends every stream it has.
+        setup.peers.remove(ID_A).unwrap();
+        setup.server.close_peer(ID_A);
+        for (_, code, _) in &open {
+            assert_eq!(code.recv_timeout(Duration::from_secs(3)), Ok(0));
+        }
     }
 
     #[test]
@@ -1520,7 +1823,7 @@ mod tests {
     }
 
     fn shell_open(setup: &Setup) -> bool {
-        setup.server.shared.lock().open.values().any(|open| open.shell)
+        setup.server.shared.lock().open.values().any(|open| open.kind == Use::Shell)
     }
 
     #[test]

@@ -141,12 +141,38 @@ export type ProviderLogEntry = {
   time: number;
   server: string;
   launch: string | null;
+  /** The paired device whose stream sent it, or the device a launch here relayed it to. */
+  device?: string;
   method: string;
   path: string;
   status: number;
   bytesIn: number;
   bytesOut: number;
 };
+/**
+ * The provider servers of this device that one paired device may use over SSH, with the key of this device:
+ * every server with `all`, else the ids in `servers`. Only the person here grants it.
+ */
+export type ProvidersGrant = { all: boolean; servers: string[]; until: ShellUntil };
+/** A device that may use provider servers here, and its grant. */
+export type ProviderGrantEntry = { id: string; name: string; grant: ProvidersGrant };
+/**
+ * A provider server of a paired device that this one may use. `anthropic` serves Claude Code and `responses` serves Codex.
+ * It never holds an address, a header, a variable, or a key.
+ */
+export type SharedProviderServer = {
+  id: string;
+  name: string;
+  template: string;
+  icon: string;
+  on: boolean;
+  hasKey: boolean;
+  anthropic: boolean;
+  responses: boolean;
+  models: ProviderModels;
+};
+/** What a paired device shares of its providers with this one, and whether its Pass-through runs. */
+export type SharedProviders = { servers: SharedProviderServer[]; passThrough: boolean };
 export type Preferences = {
   language: Language | "system";
   theme: Theme;
@@ -518,6 +544,8 @@ const previewTemplates: ProviderTemplate[] = (() => {
 })();
 /** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
 const previewProviderKeys = new Set<string>();
+/** The providers grants that this preview device gave, by device id. A change lasts until the page reloads. */
+const previewProviderGrants = new Map<string, ProvidersGrant>();
 const previewProvidersOn = new Set<string>();
 function previewProviderStatuses(): ProviderStatus[] {
   return loadPreviewPreferences().providers.map(server => {
@@ -1716,6 +1744,63 @@ export const desktop = {
       id: index, time: now - index * 40, server, launch: "preview", method: "POST", path: "/anthropic/v1/messages",
       status: 200, bytesIn: 2048, bytesOut: 18_432,
     }));
+  },
+  /**
+   * Lets the paired device `id` use provider servers here, with the key of this device: all of them, or the saved ones in `servers`,
+   * for `minutes` from 1 to 1440 or until the person turns it off. Only the person at this device can do it, and only here.
+   */
+  async grantProviders(id: string, all: boolean, servers: string[], minutes: number | null): Promise<ProvidersGrant> {
+    if (native) return call("grantProviders", { id, all, servers, minutes });
+    const controller = previewControllerList().find(item => item.id === id);
+    if (!controller) throw "notPaired";
+    if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) throw "shellDurationInvalid";
+    const saved = loadPreviewPreferences().providers.map(server => server.id);
+    if (!all && (servers.length === 0 || servers.some(server => !saved.includes(server)))) throw "providerInvalid";
+    const grant: ProvidersGrant = {
+      all, servers: all ? [] : [...new Set(servers)].sort(),
+      until: minutes === null ? "untilOff" : Math.floor(Date.now() / 1000) + minutes * 60,
+    };
+    previewProviderGrants.set(id, grant);
+    previewLogList().unshift({
+      time: Math.floor(Date.now() / 1000), peer: id, name: controller.name, request: "providersGranted", outcome: "ok",
+      detail: all ? "all" : grant.servers.join(" "),
+    });
+    return grant;
+  },
+  /** Ends the provider servers that a device may use, and its open streams, now. */
+  async revokeProviders(id: string): Promise<void> {
+    if (native) return call("revokeProviders", { id });
+    const controller = previewControllerList().find(item => item.id === id);
+    if (!controller) throw "notPaired";
+    if (previewProviderGrants.delete(id)) {
+      previewLogList().unshift({
+        time: Math.floor(Date.now() / 1000), peer: id, name: controller.name, request: "providersRevoked", outcome: "ok",
+      });
+    }
+  },
+  /** The devices that may use provider servers here, with their grants. */
+  async getProviderGrants(): Promise<ProviderGrantEntry[]> {
+    if (native) return call("getProviderGrants");
+    const now = Math.floor(Date.now() / 1000);
+    return previewControllerList().flatMap(controller => {
+      const grant = previewProviderGrants.get(controller.id);
+      return grant && (grant.until === "untilOff" || grant.until > now) ? [{ id: controller.id, name: controller.name, grant }] : [];
+    });
+  },
+  /**
+   * The provider servers of the controlled device `id` that this one may use, and whether its Pass-through runs.
+   * A preview: `studio` shares a Kimi server with both clients, `?providers-off` shares nothing, and `?pass-through` runs its Pass-through.
+   */
+  async remoteSharedProviders(id: string): Promise<SharedProviders> {
+    if (native) return call("remoteCall", { id, request: { command: "getSharedProviders" } });
+    if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+    const passThrough = previewQuery.has("pass-through");
+    if (id !== "studio" || previewQuery.has("providers-off")) return { servers: [], passThrough };
+    const models: ProviderModels = { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3", codexReview: null, codexSubagent: null };
+    return {
+      servers: [{ id: "p-studio-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models }],
+      passThrough,
+    };
   },
   /** Opens a proxy client's Code form, or a command of the user's own, with the provider server of its route. */
   async launchWithProvider(id: string, model: string | null): Promise<void> {
