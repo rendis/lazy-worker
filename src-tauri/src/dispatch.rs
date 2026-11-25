@@ -2440,7 +2440,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
 /// device says whether this Mac has Control there and whether its Pass-through is on. A desktop app
 /// cannot pass the proxy key of a launch, so this needs the Code form or a command of the user's own.
 #[cfg(unix)]
-async fn launch_through_device(
+pub(crate) async fn launch_through_device(
     app: &AppHandle,
     controller: &Controller,
     settings: &proxy::ProxySettings,
@@ -2491,6 +2491,36 @@ async fn launch_through_device(
     })
     .await
     .map_err(|_| "proxyLaunchFailed")?
+}
+
+/// Startup Quick start for the clients that leave through the Pass-through of a paired device. It
+/// opens each as Start selected does, and puts a failure, such as a device that is offline, in the bell.
+#[cfg(unix)]
+pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(String, String)>) {
+    use crate::remote::service::Service;
+    let controller = app.state::<Controller>().inner().clone();
+    for (id, device) in clients {
+        let Ok(settings) = controller.lock().map(|tools| tools.activity.preferences().proxy) else {
+            return;
+        };
+        let Err(code) = launch_through_device(&app, &controller, &settings, &id, device.clone()).await else {
+            continue;
+        };
+        let name = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()).unwrap_or(id);
+        let device_name = app.state::<Service>().device(&device).map_or(device, |found| found.name);
+        inbox::record(&app, startup_failure(&name, &device_name, code), inbox::Alert::No, inbox::Repeat::Allow);
+    }
+}
+
+/// The bell entry of a client that startup Quick start could not open: its name, and why as the detail.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn startup_failure(name: &str, device: &str, code: &str) -> inbox::NewEntry {
+    inbox::NewEntry {
+        kind: inbox::Kind::Error,
+        key: "proxyStartupFailed".into(),
+        params: [("name".to_owned(), name.to_owned()), ("device".to_owned(), device.to_owned()), ("detail".to_owned(), code.to_owned())].into(),
+        route: Some("proxy".into()),
+    }
 }
 
 /// What a paired device reads of the provider servers of this one: every server, and whether it has
@@ -2742,6 +2772,15 @@ mod tests {
                 Err("localOnly")
             );
         }
+    }
+
+    #[test]
+    fn a_client_that_startup_quick_start_could_not_open_through_a_device_goes_to_the_bell() {
+        let entry = startup_failure("Claude", "Studio", "passThroughOffOn");
+        assert_eq!((entry.kind, entry.key.as_str(), entry.route.as_deref()), (inbox::Kind::Error, "proxyStartupFailed", Some("proxy")));
+        assert_eq!(entry.params.get("name").map(String::as_str), Some("Claude"));
+        assert_eq!(entry.params.get("device").map(String::as_str), Some("Studio"));
+        assert_eq!(entry.params.get("detail").map(String::as_str), Some("passThroughOffOn"));
     }
 
     #[test]
