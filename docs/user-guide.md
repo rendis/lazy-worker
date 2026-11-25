@@ -70,29 +70,33 @@ If your Mac already stays awake with the lid closed, because of a setting you ma
 
 <img src="images/proxy.gif" width="560" alt="Without Proxy, the Inspector blocks every request this Mac sends to its AI services. With Proxy, Miga throws a network cable to the other Mac, the requests reach the AI services through it, and the answers come back.">
 
-Use Proxy when one computer cannot reach an AI service and another computer on the same network can. The second computer shares its connection, and the AI tool on the first one sends its traffic through it.
+Use Proxy when one computer cannot reach an AI service and another computer of yours can. The second computer shares its connection through its Pass-through, and the AI tool on the first one sends its traffic through it, over SSH.
+
+Pair the two computers first, in **Devices**, and give the first one **Control** on the second. See [Pair a device](#pair-a-device).
 
 On the computer that shares its connection:
 
 1. Open **AI** and choose **Server**.
-2. Turn on the power button. The header shows the session timer.
-3. Copy an address under **Address**. The `.local` name keeps working when the IP address changes.
+2. Turn on the power button of **Pass-through**. The header shows the session timer.
 
 On the computer that uses the connection:
 
 1. Open **AI** and choose **Client**.
-2. Enter the server address with its port, for example `studio.local:8899`. **Available** confirms that the server answers.
-3. Select **Open** next to a tool. **Open** stays off until the server address is set, and its tooltip says why.
+2. Select a tool. Under **Where does it go?**, each paired computer has its own group. Its first choice is **Your Claude plan** (or **Your ChatGPT plan**) with **Leaves through its Pass-through**.
+3. Choose it, close the window, and select **Open**.
 
-- **Access** limits the server to the IP addresses you add. The field accepts digits and dots only. A row shows three addresses, and **+N more** opens the full list. With an empty list, the server accepts computers on your local network only. The server never connects to services on its own computer.
-- **Connected** lists the computers that used the server, their open connections, and the time since their last activity. Select **+** next to a computer to add it to **Access**.
-- **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its button to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
+- The Pass-through listens on its own computer only. Another computer reaches it only over SSH, and only with **Control** there. When the person there turns **Control** off, or turns the Pass-through off, the open connections end at once.
+- The Pass-through reaches the public internet only, on ports 443 (HTTPS) and 80 (HTTP). It never connects to its own computer or to its local network.
+- A choice that cannot be used now is dimmed, and its words say why: **Only with Code**, **Needs Control on** a computer, **Off on** a computer, or **Not available** when that computer is offline. Its power button turns that Pass-through on or off from here, with **Control** there.
+- A desktop app cannot pass the key of a launch, so the Pass-through of another computer needs the **Code** form, or a command of your own. Each launch gets its own proxy key, which only that tool has. It ends when the tool exits.
+- A computer never lists its own Pass-through. It shows in the group of that computer on your other computers.
+- **Connected** in the Pass-through window counts the computers that use it now. **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its button to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
 - Claude and Codex have one row each. Choose **App** for the desktop app or **Code** for the command-line tool. A tool that is not installed shows **Not detected** and stays off.
-- The copy button next to **Open** copies the command, so you can run it in the terminal you prefer.
 - A command-line tool needs a terminal for its interface, so it opens in Terminal, in your home folder. The desktop app opens directly.
-- Select the arrow in a row to see its command. **Edit** changes it, and `{server}` stands for the server address. **Restore** brings back the built-in command. Switching between App and Code also restores it.
-- **Other command** adds a tool of your own. Enter a name and the command that starts it. The command runs as you write it. Write `{server}` where the server address goes. **Delete** asks before it removes the command.
+- Open **Advanced** in a tool to see its command. **Edit** changes it, and **Restore** brings back the built-in command. Switching between App and Code also restores it. The copy button copies a command that leaves from this Mac.
+- **Other command** adds a tool of your own. Enter a name and the command that starts it. The command runs as you write it. Through a Pass-through, it gets the proxy in `HTTPS_PROXY`. **Delete** asks before it removes the command.
 - The Quick start switch works on the server and on each client. **Start selected** starts a marked server and opens each marked client in the form you chose, App or Code. **Stop selected** stops the server and leaves the clients open.
+- Before this version, a client could use a Pass-through by its typed address. That address is gone. Such a client now leaves from this Mac, and the bell says so once.
 
 ## Devices
 
