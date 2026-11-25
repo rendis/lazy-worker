@@ -3,8 +3,8 @@
 //
 //   node scripts/serve-test-build.mjs [--app <path to .app>] [--port 8765] [--minutes 30]
 //
-// It zips the app, prints one line to run on the other Mac (`curl -s http://<ip>:<port>/<token>/i.sh | sh`),
-// and serves only two files under a random path: the install script and the zip. The script checks the
+// It zips the app, prints one short line to run on the other Mac (`curl -s <ip>:<port>/i.sh | sh`),
+// and serves only two files: the install script and the zip. The script checks the
 // zip's SHA-256, quits a running copy, replaces the app in /Applications, and opens it.
 // The server stops after the given minutes or with Ctrl-C.
 //
@@ -12,7 +12,7 @@
 // Never use it to ship the app to users; releases are signed and notarized (see docs/development.md).
 
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -48,7 +48,6 @@ const work = mkdtempSync(join(tmpdir(), "lazy-worker-serve-"));
 const zip = join(work, "app.zip");
 execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, zip]);
 const sha256 = createHash("sha256").update(readFileSync(zip)).digest("hex");
-const token = randomBytes(12).toString("hex");
 
 const addresses = Object.values(networkInterfaces()).flat()
   .filter(entry => entry && entry.family === "IPv4" && !entry.internal)
@@ -58,7 +57,7 @@ if (addresses.length === 0) {
   process.exit(1);
 }
 const host = addresses[0];
-const base = `http://${host}:${port}/${token}`;
+const base = `http://${host}:${port}`;
 
 // The script runs on the other Mac. Only the fixed app name, the hash, and the URL are interpolated,
 // and each is checked above, so the script holds no other outside text.
@@ -84,13 +83,13 @@ open "/Applications/$APP"
 const server = createServer((request, response) => {
   const path = (request.url ?? "").split("?")[0];
   const who = request.socket.remoteAddress;
-  if (request.method === "GET" && path === `/${token}/i.sh`) {
+  if (request.method === "GET" && path === "/i.sh") {
     console.log(`${new Date().toLocaleTimeString()}  ${who}  install script`);
     response.writeHead(200, { "Content-Type": "text/x-shellscript", "Cache-Control": "no-store" });
     response.end(script);
     return;
   }
-  if (request.method === "GET" && path === `/${token}/app.zip`) {
+  if (request.method === "GET" && path === "/app.zip") {
     console.log(`${new Date().toLocaleTimeString()}  ${who}  app.zip`);
     response.writeHead(200, { "Content-Type": "application/zip", "Content-Length": statSync(zip).size, "Cache-Control": "no-store" });
     createReadStream(zip).pipe(response);
@@ -102,7 +101,7 @@ const server = createServer((request, response) => {
 server.listen(port, host, () => {
   console.log(`Serving ${name} (sha256 ${sha256.slice(0, 12)}…) for ${minutes} min.`);
   console.log("On the other Mac, open Terminal and run:\n");
-  console.log(`  curl -s ${base}/i.sh | sh\n`);
+  console.log(`  curl -s ${host}:${port}/i.sh | sh\n`);
 });
 setTimeout(() => {
   console.log("Time is up. The server stopped.");
