@@ -165,6 +165,20 @@ enum Mode {
     Try,
     /// Print the settings that would apply, and connect to nothing.
     PrintConfig(Profile),
+    /// Open the master of a shell: it logs in once, through our askpass, and waits in the
+    /// background for `SHELL_MASTER_PERSIST` seconds for the shell that a terminal attaches.
+    ShellMaster,
+    /// Ask whether the master of a shell is alive.
+    ShellCheck,
+}
+
+/// How long the master of a shell waits for its terminal, and stays after the shell ends.
+pub const SHELL_MASTER_PERSIST: u64 = 30;
+
+/// The socket name of the master of a shell: `s` and the last 31 characters of the device id. It
+/// has the length of a device id, which `socket_fits` counts, and is never one, because `s` is not hex.
+fn shell_socket_name(peer: &DeviceId) -> String {
+    format!("s{}", &peer.as_str()[1..])
 }
 
 impl Mode {
@@ -175,6 +189,8 @@ impl Mode {
             Self::Remote(RemoteCommand::Dispatch | RemoteCommand::Shell)
             | Self::ControlExit
             | Self::ControlCheck
+            | Self::ShellMaster
+            | Self::ShellCheck
             | Self::Try => Profile::Device,
         }
     }
@@ -212,8 +228,14 @@ fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &
         Profile::Device => layout.private_key(),
         Profile::Pairing => layout.pairing_key_file(),
     };
+    // The device key is encrypted, so ssh asks for its passphrase, and only through the askpass of
+    // this app (see `askpass`). Batch mode would skip the key. The pairing key is public and plain.
+    let batch = match profile {
+        Profile::Device => "no",
+        Profile::Pairing => "yes",
+    };
     let mut list = vec![
-        opt("BatchMode", "yes", true),
+        opt("BatchMode", batch, true),
         opt("StrictHostKeyChecking", "yes", true),
         Opt {
             name: "UserKnownHostsFile",
@@ -417,6 +439,9 @@ fn build(
 ) -> Result<Command, &'static str> {
     let profile = mode.profile();
     let mut command = tool(SSH);
+    if profile == Profile::Device {
+        super::askpass::configure(&mut command, &layout.socket_file());
+    }
     command
         .arg("-F")
         .arg(match profile {
@@ -433,21 +458,33 @@ fn build(
     // One socket per peer, so a live master never carries a request meant for another device
     // that took over the address. The name is the validated id, with no `%` token in it. A
     // pairing shares no connection.
-    // A shell never shares a connection. The line of the key is checked when a connection is made,
-    // so a shared one could carry a terminal that a grant no longer allows.
+    // A shell never shares the master of the other requests. The line of the key is checked when a
+    // connection is made, so a shared one could carry a terminal that a grant no longer allows. It
+    // has a master of its own, opened by the app right before the terminal starts (`open_shell_master`),
+    // because the terminal is not the app and gets no passphrase.
     // A try has a connection of its own too, so a live master never answers for another address.
-    let own_connection = matches!(mode, Mode::Remote(RemoteCommand::Shell) | Mode::Try);
+    let own_connection = matches!(mode, Mode::Try);
+    let shell = matches!(mode, Mode::Remote(RemoteCommand::Shell) | Mode::ShellMaster | Mode::ShellCheck);
+    let name = if shell { shell_socket_name(peer) } else { peer.as_str().to_owned() };
     if let (Profile::Device, Some(directory), false) =
         (profile, layout.control_dir(), own_connection)
     {
-        command.arg("-o").arg(format!(
-            "ControlPath={}",
-            quote(directory, &format!("/{}", peer.as_str()))?
-        ));
+        command.arg("-o").arg(format!("ControlPath={}", quote(directory, &format!("/{name}"))?));
     }
     match mode {
         Mode::Remote(RemoteCommand::Shell) => {
-            command.args(["-o", "ControlMaster=no", "-t", "-o", "RequestTTY=force"]);
+            // The terminal rides on the master of the shell and never reads the key: without a
+            // master, batch mode makes it fail at once instead of asking for a passphrase.
+            command.args(["-o", "ControlMaster=no", "-o", "BatchMode=yes", "-t", "-o", "RequestTTY=force"]);
+        }
+        Mode::ShellMaster => {
+            command
+                .args(["-o", "ControlMaster=yes", "-o"])
+                .arg(format!("ControlPersist={SHELL_MASTER_PERSIST}"))
+                .arg("-N");
+        }
+        Mode::ShellCheck => {
+            command.args(["-O", "check"]);
         }
         Mode::Remote(_) => {}
         Mode::ControlExit => {
@@ -477,7 +514,7 @@ fn build(
         Mode::Try => {
             command.arg(RemoteCommand::Dispatch.word());
         }
-        Mode::ControlExit | Mode::ControlCheck | Mode::PrintConfig(_) => {}
+        Mode::ControlExit | Mode::ControlCheck | Mode::PrintConfig(_) | Mode::ShellMaster | Mode::ShellCheck => {}
     }
     Ok(command)
 }
@@ -490,6 +527,29 @@ pub fn master_alive(layout: &Layout, destination: &Destination, peer: &DeviceId)
     build(layout, destination, peer, Mode::ControlCheck)
         .and_then(|command| execute(command, &[], Duration::from_secs(5)))
         .is_ok_and(|done| done.success)
+}
+
+/// Opens the master of a shell, which the terminal then attaches to, or keeps the live one. The
+/// app starts it, so it is the only ssh that gets the passphrase. It logs in after the grant, so
+/// its line allows a terminal.
+pub fn open_shell_master(layout: &Layout, destination: &Destination, peer: &DeviceId) -> Result<(), &'static str> {
+    if layout.control_dir().is_none() {
+        return Err("shellUnavailable");
+    }
+    let alive = build(layout, destination, peer, Mode::ShellCheck)
+        .and_then(|command| execute(command, &[], Duration::from_secs(5)))
+        .is_ok_and(|done| done.success);
+    if alive {
+        return Ok(());
+    }
+    let done = execute(build(layout, destination, peer, Mode::ShellMaster)?, &[], Duration::from_secs(20))?;
+    if done.timed_out {
+        return Err("sshTimeout");
+    }
+    if done.success {
+        return Ok(());
+    }
+    Err(classify_stderr(&done.stderr))
 }
 
 /// Tries one address of a peer: a dispatch session that sends nothing, on a connection of its own.
@@ -913,8 +973,11 @@ mod tests {
         let text = render_config(&layout, Profile::Device, &modern(), &dropped).unwrap();
         assert!(!text.contains("UseKeychain") && !text.contains("KbdInteractive"));
         assert!(
-            text.contains("BatchMode yes") && text.contains("ChallengeResponseAuthentication no")
+            text.contains("BatchMode no") && text.contains("ChallengeResponseAuthentication no")
         );
+        // The pairing key is plain, so its profile stays in batch mode.
+        let pairing = render_config(&layout, Profile::Pairing, &modern(), &[]).unwrap();
+        assert!(pairing.contains("BatchMode yes"));
     }
 
     #[test]
@@ -987,14 +1050,19 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         assert_eq!(args(Mode::Remote(RemoteCommand::Pair)), pairing);
-        // A shell asks for a terminal, never shares a connection, and has no socket path.
+        // A shell asks for a terminal and rides only on the master of the shell, whose name is
+        // never a device id. Batch mode stops it from asking for a passphrase.
         let shell: Vec<String> = [
             "-F",
             "/r s/ssh_config",
             "-o",
             &format!("HostKeyAlias=lw-{}", "ab".repeat(16)),
             "-o",
+            &format!("ControlPath=\"/tmp/lw-501/s{}\"", &"ab".repeat(16)[1..]),
+            "-o",
             "ControlMaster=no",
+            "-o",
+            "BatchMode=yes",
             "-t",
             "-o",
             "RequestTTY=force",
@@ -1018,7 +1086,13 @@ mod tests {
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect();
         names.sort();
+        // The askpass of this app, and nothing that carries a secret.
+        let askpass = ["LAZY_WORKER_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"];
+        names.retain(|name| !askpass.contains(&name.as_str()));
         assert!(names == ["HOME", "PATH"] || names == ["PATH"], "{names:?}");
+        let value = |wanted: &str| command.get_envs().find(|(name, _)| *name == wanted).and_then(|(_, value)| value);
+        assert_eq!(value("SSH_ASKPASS_REQUIRE"), Some(OsStr::new("force")));
+        assert_eq!(value("LAZY_WORKER_ASKPASS"), Some(layout.socket_file().as_os_str()));
         let path = command
             .get_envs()
             .find(|(name, _)| *name == "PATH")
@@ -1201,7 +1275,7 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(output).unwrap();
         for expected in [
-            "batchmode yes",
+            "batchmode no",
             "stricthostkeychecking true",
             "identitiesonly yes",
             "identityagent none",
@@ -1369,20 +1443,14 @@ mod tests {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
-        let base = scratch("live-sshd");
-        let remote = base.join("remote");
-        ensure_private_dir(&remote).unwrap();
-        let layout = Layout::for_paths(remote, None);
-        let identity = crate::remote::identity::load_or_create(&layout).unwrap();
+        // The device key is encrypted, so the app socket answers its passphrase.
+        let Some(rig) = rig("live") else { return };
+        let (base, layout, identity) = (rig.base.clone(), &rig.layout, &rig.identity);
         let host = keygen(&base.join("host_key"));
         let other = keygen(&base.join("other_key"));
-        let Some(server) = server(&base, &base.join("host_key"), &identity.public_key) else {
-            fs::remove_dir_all(base).unwrap();
-            return;
-        };
-        write_config(&layout).unwrap();
+        let Some(server) = server(&base, &base.join("host_key"), &identity.public_key) else { return };
         let destination = Destination::new(&user, "127.0.0.1", Some(server.port)).unwrap();
-        known_hosts::pin(&layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        known_hosts::pin(layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
         let started = Instant::now();
         assert_eq!(try_address(&layout, &destination, &peer()), Ok(()));
         eprintln!("right host: {:?}", started.elapsed());
@@ -1401,6 +1469,212 @@ mod tests {
         assert!(tail.contains("Connection from 127.0.0.1"), "{tail}");
         assert!(!tail.contains("publickey") && !tail.contains("Accepted key"), "{tail}");
         drop(server);
-        fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Answers askpass the way the app does, and nothing else.
+    struct Answering {
+        key: PathBuf,
+        device: String,
+        answered: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl crate::remote::server::Handler for Answering {
+        fn handle(&self, _: crate::dispatch::Origin, _: crate::dispatch::Request) -> Result<serde_json::Value, &'static str> {
+            Err("notPermitted")
+        }
+
+        fn askpass(
+            &self,
+            caller: Option<&crate::remote::askpass::Caller>,
+            prompt: &str,
+        ) -> Result<crate::remote::device_key::Secret, &'static str> {
+            // SAFETY: `getpid` takes no arguments.
+            let app = unsafe { libc::getpid() };
+            let answer = crate::remote::askpass::answer(caller, crate::remote::askpass::program().as_deref(), app, prompt, &self.key, || {
+                crate::remote::device_key::store().get(&self.device).ok().flatten()
+            });
+            if answer.is_ok() {
+                self.answered.fetch_add(1, Ordering::SeqCst);
+            }
+            answer
+        }
+    }
+
+    /// This device as the app runs it: an encrypted key, and the app socket that answers askpass
+    /// for our ssh. Nothing when the built app program is missing (`cargo build` first).
+    struct Rig {
+        base: PathBuf,
+        remote: PathBuf,
+        layout: Layout,
+        identity: crate::remote::identity::Identity,
+        log: Arc<crate::remote::log::Log>,
+        app: crate::remote::server::Server,
+        /// How many times the app gave the passphrase.
+        answered: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            self.app.stop();
+            let _ = fs::remove_dir_all(&self.base);
+        }
+    }
+
+    fn rig(label: &str) -> Option<Rig> {
+        use crate::remote::{askpass, log::Log, pairing::Pairing, peers::Peers, server::Server};
+        use std::os::unix::fs::PermissionsExt;
+        let exe = std::env::current_exe().ok()?;
+        let built = exe.parent().and_then(Path::parent).map(|debug| debug.join("lazy-worker"));
+        let Some(built) = built.filter(|path| path.is_file()) else {
+            eprintln!("skipped: run `cargo build` first so the app program exists");
+            return None;
+        };
+        // Every test that sets it names the same program, so tests may run at once.
+        *askpass::TEST_PROGRAM.lock().ok()? = Some(fs::canonicalize(built).ok()?);
+        // A short directory, so the app socket fits its path limit.
+        let base = PathBuf::from(format!("/tmp/lw-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir(&base).ok()?;
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).ok()?;
+        let remote = base.join("r");
+        ensure_private_dir(&remote).ok()?;
+        let control = base.join("c");
+        ensure_private_dir(&control).ok()?;
+        let layout = Layout::for_paths(remote.clone(), Some(control));
+        let identity = crate::remote::identity::load_or_create(&layout).ok()?;
+        let peers = Arc::new(Peers::open(remote.join("peers.json")).ok()?);
+        let log = Arc::new(Log::open(remote.join("log.jsonl")).ok()?);
+        let pairing = Arc::new(Pairing::for_test(
+            peers.clone(),
+            log.clone(),
+            Err("helperPathInvalid"),
+            Arc::new(|| Err("unsupported")),
+            remote.join("host.pub"),
+            Duration::from_secs(600),
+        ));
+        let answered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let answering = Answering { key: layout.private_key(), device: identity.device_id.as_str().to_owned(), answered: answered.clone() };
+        let app = Server::start(layout.socket_file(), peers, log.clone(), pairing, answering).ok()?;
+        write_config(&layout).ok()?;
+        Some(Rig { base, remote, layout, identity, log, app, answered })
+    }
+
+    /// The device key is encrypted, and ssh logs in with it through the askpass of the built app,
+    /// run by our own ssh. A caller that is not ours gets nothing, and that is a security event. The
+    /// passphrase is in no argument, no environment variable, and no log.
+    #[test]
+    fn the_encrypted_device_key_logs_in_through_our_askpass_only() {
+        use crate::remote::{askpass, device_key};
+        use std::io::Write;
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(rig) = rig("ask") else { return };
+        let (base, remote, layout, identity, log) = (&rig.base, &rig.remote, &rig.layout, &rig.identity, &rig.log);
+        assert!(device_key::is_sealed(&layout.private_key()).unwrap());
+        let passphrase = device_key::store().get(identity.device_id.as_str()).unwrap().unwrap();
+        let host = keygen(&base.join("host_key"));
+        let Some(sshd) = server(base, &base.join("host_key"), &identity.public_key) else { return };
+        known_hosts::pin(layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+        // The passphrase is in no argument and no variable of the command.
+        let command = build(layout, &destination, &peer(), Mode::Try).unwrap();
+        let secret = passphrase.as_str();
+        assert!(command.get_args().all(|arg| !arg.to_string_lossy().contains(secret)));
+        assert!(command.get_envs().all(|(name, value)| {
+            !name.to_string_lossy().contains(secret) && value.is_none_or(|value| !value.to_string_lossy().contains(secret))
+        }));
+        assert_eq!(try_address(layout, &destination, &peer()), Ok(()));
+        let accepted = fs::read_to_string(&sshd.log).unwrap();
+        assert_eq!(accepted.matches("Accepted publickey").count(), 1, "{accepted}");
+        // This test is not our program under our ssh, so the app answers it nothing.
+        let mut stream = std::os::unix::net::UnixStream::connect(layout.socket_file()).unwrap();
+        let prompt = askpass::expected_prompt(&layout.private_key());
+        writeln!(stream, "{}", serde_json::json!({ "hello": { "askpass": prompt } })).unwrap();
+        let mut answer = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut answer).unwrap();
+        assert!(answer.contains("askpassCaller") && !answer.contains(secret), "{answer}");
+        let entries = log.read();
+        assert!(entries.iter().any(|entry| entry.request == "askpassRefused" && entry.outcome == "askpassCaller"));
+        // No file of the app holds the passphrase.
+        for entry in fs::read_dir(remote).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let bytes = fs::read(&path).unwrap_or_default();
+                assert!(!String::from_utf8_lossy(&bytes).contains(secret), "{}", path.display());
+            }
+        }
+        drop(sshd);
+    }
+
+    /// A shared connection opens the key once: the second request goes over the master and asks
+    /// for nothing.
+    #[test]
+    fn the_master_connection_asks_for_the_passphrase_once() {
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(rig) = rig("cm") else { return };
+        let host = keygen(&rig.base.join("host_key"));
+        let Some(sshd) = server(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+        for _ in 0..2 {
+            let call = command(&rig.layout, &destination, &peer(), RemoteCommand::Dispatch).unwrap();
+            run(call, b"", Duration::from_secs(20)).unwrap();
+        }
+        assert!(master_alive(&rig.layout, &destination, &peer()));
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
+        let log = fs::read_to_string(&sshd.log).unwrap();
+        assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
+        stop_master(&rig.layout, &destination, &peer()).unwrap();
+    }
+
+    /// The terminal is not the app, so its ssh never gets the passphrase. It attaches to the master
+    /// that the app opened for the shell, and without that master it fails at once, asking nothing.
+    #[test]
+    fn a_terminal_shell_rides_on_the_master_that_the_app_opened() {
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(rig) = rig("sh") else { return };
+        let host = keygen(&rig.base.join("host_key"));
+        let Some(sshd) = server(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+        // The terminal's command, as a person runs it: no askpass of ours in its environment.
+        let terminal = || {
+            let mut command = shell_command(&rig.layout, &destination, &peer()).unwrap();
+            for name in ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", crate::remote::askpass::SOCKET_ENV] {
+                command.env_remove(name);
+            }
+            execute(command, b"", Duration::from_secs(20)).unwrap()
+        };
+        let started = Instant::now();
+        let without = terminal();
+        eprintln!("without a master: {:?}", started.elapsed());
+        assert!(!without.success && !without.timed_out, "no master, so no shell");
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 0);
+        let started = Instant::now();
+        open_shell_master(&rig.layout, &destination, &peer()).unwrap();
+        eprintln!("shell master: {:?}", started.elapsed());
+        // A second open keeps the live master and logs in no more.
+        open_shell_master(&rig.layout, &destination, &peer()).unwrap();
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
+        let with = terminal();
+        assert!(with.success, "{}", with.stderr);
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
+        // The shell master is not the master of the other requests.
+        assert!(!master_alive(&rig.layout, &destination, &peer()));
+        let close = build(&rig.layout, &destination, &peer(), Mode::ShellCheck).unwrap();
+        let mut close_args: Vec<std::ffi::OsString> = close.get_args().map(|arg| arg.to_owned()).collect();
+        let at = close_args.iter().position(|arg| arg == "check").unwrap();
+        close_args[at] = "exit".into();
+        let mut exit = tool(SSH);
+        exit.args(close_args);
+        let _ = execute(exit, b"", Duration::from_secs(5));
     }
 }

@@ -5,10 +5,12 @@
 
 pub mod access;
 pub mod advert;
+pub mod askpass;
 pub mod authorized_keys;
 pub mod client;
 pub mod controlled;
 pub mod destination;
+pub mod device_key;
 pub mod discovery;
 pub mod files;
 pub mod helper;

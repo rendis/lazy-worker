@@ -5,6 +5,8 @@
 //! connection. The socket answers only our own user.
 
 use super::{
+    askpass,
+    device_key::Secret,
     identity::DeviceId,
     log::{Entry, Log},
     our_uid,
@@ -18,6 +20,7 @@ use super::{
 use crate::dispatch::{Origin, PeerId, Permissions, Request};
 use serde::Deserialize;
 use serde_json::Value;
+use zeroize::Zeroizing;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -77,6 +80,12 @@ pub trait Handler: Send + Sync + 'static {
     /// A shell session of a peer began, or ended. The default does nothing.
     fn shell_started(&self, _peer: &str) {}
     fn shell_ended(&self, _peer: &str) {}
+
+    /// The passphrase of the device key for an `ssh` of this app, or why it is refused. See
+    /// `askpass::answer`. The default refuses.
+    fn askpass(&self, _caller: Option<&askpass::Caller>, _prompt: &str) -> Result<Secret, &'static str> {
+        Err("askpassNoKey")
+    }
 }
 
 #[derive(Deserialize)]
@@ -93,6 +102,8 @@ struct HelloBody {
     peer: Option<String>,
     pair: Option<bool>,
     shell: Option<bool>,
+    /// The prompt of an `ssh` of this app that needs the passphrase of the device key.
+    askpass: Option<String>,
 }
 
 /// The registered name of a pairing connection. It is not a device id, so it never matches a peer.
@@ -449,6 +460,22 @@ fn serve_shell(
     record(Some(&name), "shellEnd", "ok");
 }
 
+/// Answers the passphrase of the device key, only to a caller that the kernel names as our own
+/// program under our own ssh. A refusal is a security event.
+fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
+    let caller = askpass::caller(writer);
+    match shared.handler.askpass(caller.as_ref(), prompt) {
+        Ok(passphrase) => {
+            let line = Zeroizing::new(format!("{}\n", serde_json::json!({ "ok": passphrase.as_str() })));
+            let _ = writer.write_all(line.as_bytes());
+        }
+        Err(code) => {
+            let _ = shared.log.append(&Entry::new(None, None, "askpassRefused", code));
+            let _ = writer.write_all(error_line(code).as_bytes());
+        }
+    }
+}
+
 fn connection(stream: UnixStream, mut slot: Slot) {
     // Only our own user may talk to the app. The socket mode already says so, and this checks it.
     if peer_uid(&stream) != Some(our_uid()) {
@@ -479,11 +506,17 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         _ => return,
     };
     let Ok(Hello {
-        hello: HelloBody { peer, pair, shell },
+        hello: HelloBody { peer, pair, shell, askpass },
     }) = serde_json::from_slice(&hello)
     else {
         return reply(&mut writer, "badHello");
     };
+    if let Some(prompt) = askpass {
+        if peer.is_some() || pair.is_some() || shell.is_some() || prompt.len() > askpass::MAX_PROMPT {
+            return reply(&mut writer, "badHello");
+        }
+        return serve_askpass(&mut writer, &shared, &prompt);
+    }
     let id = match (peer, pair, shell) {
         (Some(peer), None, _) => match DeviceId::parse(&peer) {
             Ok(id) if shared.peers.get(id.as_str()).is_some() => id.as_str().to_owned(),

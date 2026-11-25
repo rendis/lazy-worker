@@ -50,6 +50,7 @@ const SECURITY: &[&str] = &[
     "filesGranted",
     "filesRevoked",
     "filesExpired",
+    "askpassRefused",
 ];
 
 /// The events that a device causes as often as it likes with a grant it has. They have the activity
