@@ -311,6 +311,14 @@ pub enum Request {
     WindowReady,
     /// Checks now whether a device that this one controls answers, and answers whether it does.
     CheckDevice { id: String },
+    /// Whether the network of a device that this one controls inspects encrypted traffic: a TLS
+    /// handshake through its Pass-through, checked against the trust store of this Mac. It sends no
+    /// request. The answer is kept for the session, and `again` runs the check anew.
+    CheckPassThrough {
+        device: String,
+        #[serde(default)]
+        again: bool,
+    },
     /// Sends one of a few requests to a paired device, for the Devices view.
     RemoteCall { id: String, request: Value },
     /// The providers the app knows, to start a provider server from.
@@ -570,6 +578,8 @@ impl Request {
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
             | Self::CheckDevice { .. }
+            // It uses this Mac's Control on that device and the trust store of this Mac.
+            | Self::CheckPassThrough { .. }
             // Files that a device reaches are the person's to share, and so are the transfers that start here.
             | Self::GrantFiles { .. }
             | Self::RevokeFiles { .. }
@@ -674,6 +684,7 @@ impl Request {
             | Self::GetProviderLog
             | Self::GetSharedProviders
             | Self::ListProviderModels { .. }
+            | Self::CheckPassThrough { .. }
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
             Self::CheckForUpdate
@@ -879,6 +890,7 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CheckDevice { .. }
+            | Self::CheckPassThrough { .. }
             | Self::GetFileShare
             | Self::ListFiles { .. }
             | Self::StatFile { .. }
@@ -971,6 +983,7 @@ impl Request {
                 | Self::TestActionCommand { .. }
                 | Self::ActionCommandLine { .. }
                 | Self::CheckDevice { .. }
+                | Self::CheckPassThrough { .. }
                 | Self::PickFiles
                 | Self::PickFolder
                 | Self::PickSaveFile { .. }
@@ -2221,7 +2234,8 @@ async fn run(
         | Request::GetProviderLog
         | Request::LaunchWithProvider { .. }
         | Request::GetSharedProviders
-        | Request::ListProviderModels { .. }) => {
+        | Request::ListProviderModels { .. }
+        | Request::CheckPassThrough { .. }) => {
             #[cfg(unix)]
             return providers_request(request, origin, app, controller).await;
             #[cfg(not(unix))]
@@ -2431,6 +2445,16 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
         Request::ListProviderModels { id } => {
             let server = find(&id)?;
             blocking(Box::new(move || json(providers.list_models(&server)?))).await
+        }
+        Request::CheckPassThrough { device, again } => {
+            let app = app.clone();
+            blocking(Box::new(move || {
+                let service = app.state::<Service>();
+                // Only a device that this Mac controls, so the kept checks stay bounded.
+                service.device(&device).ok_or("notPaired")?;
+                json(providers.check_pass_through(&device, again, service.device_streams()?)?)
+            }))
+            .await
         }
         _ => Err("badRequest"),
     }
@@ -3240,6 +3264,26 @@ mod tests {
         assert_eq!(allowed(Origin::Local, &check, &preferences), Ok(()));
         assert_eq!(plan(&Route::Device(DEVICE.into()), &check), Plan::Refuse);
         assert_eq!(plan(&Route::Local, &check), Plan::Here);
+    }
+
+    #[test]
+    fn checking_a_pass_through_is_a_local_read_that_a_device_window_never_sends() {
+        let preferences = Preferences::default();
+        for (value, again) in [
+            (json!({"command": "checkPassThrough", "args": {"device": DEVICE}}), false),
+            (json!({"command": "checkPassThrough", "args": {"device": DEVICE, "again": true}}), true),
+        ] {
+            let check = request(value);
+            assert!(matches!(&check, Request::CheckPassThrough { device, again: asked } if device == DEVICE && *asked == again));
+            assert!(check.is_read() && !check.runs_on_viewer());
+            assert_eq!(check.access(&preferences), Access::LocalOnly);
+            for origin in [NONE, CONTROL, ACTIONS, FILES_WRITE] {
+                assert_eq!(allowed(origin, &check, &preferences), Err("localOnly"));
+            }
+            assert_eq!(allowed(Origin::Local, &check, &preferences), Ok(()));
+            assert_eq!(plan(&Route::Device(DEVICE.into()), &check), Plan::Refuse);
+            assert_eq!(plan(&Route::Local, &check), Plan::Here);
+        }
     }
 
     #[test]
