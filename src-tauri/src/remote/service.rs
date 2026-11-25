@@ -610,6 +610,7 @@ impl Service {
             peer: peer.id,
             name: peer.name,
             protected: self.protected(running),
+            startup: files::startup_paths(running.home.as_deref()),
             uploads: running.uploads.clone(),
             log: Some(running.log.clone()),
         })

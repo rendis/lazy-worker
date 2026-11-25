@@ -241,6 +241,9 @@ pub struct Files {
     pub name: String,
     /// Paths that are never shared: the data of this app and the SSH keys. Canonical when they exist.
     pub protected: Vec<PathBuf>,
+    /// Paths that are read but never changed, because the system runs what they hold: shell startup
+    /// files, login items, and git settings. See `startup_paths`.
+    pub startup: Vec<PathBuf>,
     pub uploads: Arc<Uploads>,
     pub log: Option<Arc<Log>>,
 }
@@ -259,15 +262,15 @@ impl Files {
         is_protected(&self.protected, path)
     }
 
-    /// Whether removing `path` would remove a protected path, the path itself or one below it.
+    /// Whether removing or moving `path` would remove or move a protected or startup path, the path
+    /// itself or one below it.
     fn holds_protected(&self, path: &Path) -> bool {
-        self.is_protected(path) || {
-            let folded = fold(path);
-            let real = real_entry(path).map(|real| fold(&real));
-            self.protected.iter().map(|protected| fold(protected)).any(|protected| {
-                protected.starts_with(&folded) || real.as_ref().is_some_and(|real| protected.starts_with(real))
-            })
-        }
+        holds(&self.protected, path) || holds(&self.startup, path)
+    }
+
+    /// Whether a write may not touch `path`: it is protected, or a startup path, or inside one.
+    fn is_unwritable(&self, path: &Path) -> bool {
+        self.is_protected(path) || is_protected(&self.startup, path)
     }
 
     /// The folder or file at a path, as a canonical path that lies inside the root and is not
@@ -445,7 +448,7 @@ impl Files {
         let root = self.root(root)?;
         let folder = self.folder(&root, path)?;
         let dest = folder.join(name);
-        if self.is_protected(&dest) {
+        if self.is_unwritable(&dest) {
             return Err("filesProtected");
         }
         match fs::symlink_metadata(&dest) {
@@ -589,7 +592,7 @@ impl Files {
         let root = self.root(root)?;
         let folder = self.folder(&root, path)?;
         let created = folder.join(name);
-        if self.is_protected(&created) {
+        if self.is_unwritable(&created) {
             return Err("filesProtected");
         }
         fs::create_dir(&created).map_err(|error| io_code(&error))?;
@@ -607,7 +610,7 @@ impl Files {
         let from = parent.join(&old);
         let to = parent.join(name);
         // A folder that holds a protected path keeps its name too: moving it would free the old path.
-        if self.holds_protected(&from) || self.is_protected(&to) {
+        if self.holds_protected(&from) || self.is_unwritable(&from) || self.is_unwritable(&to) {
             return Err("filesProtected");
         }
         let meta = fs::symlink_metadata(&from).map_err(|error| io_code(&error))?;
@@ -640,7 +643,7 @@ impl Files {
         // The entry itself is not followed: a link is removed, never what it points to.
         let (parent, name) = self.child(&root, path)?;
         let target = parent.join(&name);
-        if self.is_protected(&target) {
+        if self.is_unwritable(&target) {
             return Err("filesProtected");
         }
         let meta = fs::symlink_metadata(&target).map_err(|error| io_code(&error))?;
@@ -740,6 +743,35 @@ fn real_entry(path: &Path) -> Option<PathBuf> {
     fs::canonicalize(path).ok()
 }
 
+/// Whether a path is one of `listed` or lies above one of them, compared as `is_protected` does.
+fn holds(listed: &[PathBuf], path: &Path) -> bool {
+    is_protected(listed, path) || {
+        let folded = fold(path);
+        let real = real_entry(path).map(|real| fold(&real));
+        listed.iter().map(|listed| fold(listed)).any(|listed| {
+            listed.starts_with(&folded) || real.as_ref().is_some_and(|real| listed.starts_with(real))
+        })
+    }
+}
+
+/// The places in the home folder whose contents the system runs as the user: shell startup files,
+/// login items, and git settings (a hook or `core.fsmonitor` runs a command). Another device may
+/// read them but never change them, so Files cannot become a shell. Not every such place can be
+/// listed, so a read-and-write grant on the home folder still warns that it can run programs.
+pub fn startup_paths(home: Option<&Path>) -> Vec<PathBuf> {
+    const NAMES: &[&str] = &[
+        ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout",
+        ".bash_profile", ".bashrc", ".bash_login", ".bash_logout", ".profile",
+        ".login", ".logout", ".cshrc", ".tcshrc", ".kshrc",
+        ".config/fish", ".config/autostart", ".config/git", ".gitconfig",
+        "Library/LaunchAgents",
+        "Library/Application Support/com.apple.backgroundtaskmanagementagent",
+    ];
+    let Some(home) = home else { return Vec::new() };
+    let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    NAMES.iter().map(|name| home.join(name)).collect()
+}
+
 /// Whether a path is one of the protected paths or lies inside one, compared folded and, when the
 /// entry exists, by its real path too.
 fn is_protected(protected: &[PathBuf], path: &Path) -> bool {
@@ -798,6 +830,11 @@ pub fn check_folders(
         let canonical = fs::canonicalize(&path).map_err(|_| "filesFolderInvalid")?;
         if !canonical.is_dir() || canonical == Path::new("/") || is_protected(protected, &canonical) {
             return Err("filesFolderInvalid");
+        }
+        // The home folder, and a folder above it, have their own choice with its own warning.
+        let real_home = home.map(|home| fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()));
+        if real_home.is_some_and(|home| fold(&home).starts_with(fold(&canonical))) {
+            return Err("filesFolderHoldsHome");
         }
         let text = canonical.to_str().ok_or("filesFolderInvalid")?.to_owned();
         if !checked.contains(&text) {
@@ -959,6 +996,7 @@ mod tests {
             peer: "0123456789abcdef0123456789abcdef".to_owned(),
             name: "Laptop".to_owned(),
             protected,
+            startup: Vec::new(),
             uploads: Arc::new(Uploads::default()),
             log: None,
         }
@@ -1150,6 +1188,46 @@ mod tests {
             );
         }
         assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": ".ssh", "name": "keys"}})), Err("filesProtected"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn startup_files_and_login_items_are_read_but_never_changed() {
+        let home = fs::canonicalize(scratch("files-startup")).unwrap();
+        fs::write(home.join(".zshrc"), b"export A=1\n").unwrap();
+        fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        let mut files = files(grant(&[&home], FilesMode::ReadWrite), Vec::new());
+        files.startup = startup_paths(Some(&home));
+        let root = roots(&files.grant)[0].id.clone();
+        let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
+        let upload = |path: &str, name: &str| call(json!({"command": "beginUpload", "args": {"root": root, "path": path, "name": name, "size": 1}}));
+        // Reading stays possible.
+        assert!(call(json!({"command": "readFileChunk", "args": {"root": root, "path": ".zshrc", "offset": 0, "length": 8}})).is_ok());
+        for (path, name) in [("", ".zshrc"), ("", ".ZPROFILE"), ("", ".zshenv"), ("", ".bash_profile"), ("", ".gitconfig"), ("Library/LaunchAgents", "evil.plist")] {
+            assert_eq!(upload(path, name), Err("filesProtected"), "{path}/{name}");
+        }
+        assert_eq!(call(json!({"command": "makeFolder", "args": {"root": root, "path": "", "name": ".config"}})).and(
+            call(json!({"command": "makeFolder", "args": {"root": root, "path": ".config", "name": "fish"}}))), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": ".zshrc", "name": "old"}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": "Documents", "name": ".zshrc"}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "deleteEntry", "args": {"root": root, "path": ".zshrc", "recursive": false}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "deleteEntry", "args": {"root": root, "path": "Library", "recursive": true}})), Err("filesProtected"));
+        // Other files in the home folder are still written.
+        assert!(upload("Documents", "notes.txt").is_ok());
+        assert_eq!(fs::read(home.join(".zshrc")).unwrap(), b"export A=1\n");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_chosen_folder_that_holds_the_home_folder_is_refused() {
+        let base = fs::canonicalize(scratch("files-holds-home")).unwrap();
+        let home = base.join("rendis");
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        let text = |path: &Path| path.to_str().unwrap().to_owned();
+        assert_eq!(check_folders(&[text(&base)], Some(&home), &[]), Err("filesFolderHoldsHome"));
+        assert_eq!(check_folders(&[text(&home)], Some(&home), &[]), Err("filesFolderHoldsHome"));
+        assert!(check_folders(&[text(&home.join("Documents"))], Some(&home), &[]).is_ok());
         let _ = fs::remove_dir_all(&base);
     }
 
