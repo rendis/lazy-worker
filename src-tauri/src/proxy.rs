@@ -43,6 +43,11 @@ pub enum Route {
     DevicePlan { device: String },
     /// A provider server of a paired device, over SSH.
     DeviceProvider { device: String, server: String },
+    /// The tool's own plan, through the Pass-through that the hub, the device that controls this
+    /// one, shares with it, over the standby channels the hub opens here.
+    HubPassThrough { hub: String },
+    /// A provider server that the hub shares with this device, the same way. Its key stays there.
+    HubProvider { hub: String, server: String },
 }
 
 impl Route {
@@ -53,6 +58,8 @@ impl Route {
             Self::Provider { server } => is_slug(server),
             Self::DevicePlan { device } => is_device(device),
             Self::DeviceProvider { device, server } => is_device(device) && is_slug(server),
+            Self::HubPassThrough { hub } => is_device(hub),
+            Self::HubProvider { hub, server } => is_device(hub) && is_slug(server),
         };
         if valid { self } else { Self::Plan }
     }
@@ -269,7 +276,10 @@ impl ProxySettings {
             app.route = std::mem::take(&mut app.route).sanitized();
             // A desktop app may not read a provider's address, so a built-in tool needs its Code form for one.
             // The Pass-through of a device is the exception: a keyless listener of the launch serves it.
-            if !matches!(app.route, Route::Plan | Route::DevicePlan { .. }) && app.variant == Variant::App && app.command.is_none() {
+            if !matches!(app.route, Route::Plan | Route::DevicePlan { .. } | Route::HubPassThrough { .. })
+                && app.variant == Variant::App
+                && app.command.is_none()
+            {
                 app.route = Route::Plan;
             }
             let models = &mut app.models;
@@ -297,13 +307,16 @@ impl ProxySettings {
     }
 
     /// The clients that startup Quick start opens: those it opens as a command, and apart, with their
-    /// device, those that leave through the Pass-through of a paired device, which need the remote service.
+    /// device, those that leave through the Pass-through of a paired device or of the hub, which need
+    /// the remote service.
     pub fn quick_start_clients(&self) -> (Vec<String>, Vec<(String, String)>) {
         let mut here = Vec::new();
         let mut through_devices = Vec::new();
         for app in self.apps.iter().filter(|app| app.quick_start) {
             match &app.route {
-                Route::DevicePlan { device } => through_devices.push((app.id.clone(), device.clone())),
+                Route::DevicePlan { device: through } | Route::HubPassThrough { hub: through } => {
+                    through_devices.push((app.id.clone(), through.clone()));
+                }
                 _ => here.push(app.id.clone()),
             }
         }
@@ -621,6 +634,38 @@ mod tests {
         settings.apps[1].route = Route::DevicePlan { device: DEVICE.into() };
         settings.sanitize();
         assert_eq!(routes(&settings), [Route::DevicePlan { device: DEVICE.into() }, Route::DevicePlan { device: DEVICE.into() }]);
+    }
+
+    #[test]
+    fn a_route_to_the_hub_is_kept_only_with_valid_ids_and_a_desktop_app_keeps_only_its_pass_through() {
+        let mut settings: ProxySettings = serde_json::from_value(serde_json::json!({
+            "apps": [
+                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "route": {"kind": "hubPassThrough", "hub": DEVICE}},
+                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "route": {"kind": "hubProvider", "hub": DEVICE, "server": "p-kimi"}},
+                {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "hubProvider", "hub": DEVICE, "server": "p-kimi"}},
+                {"id": "custom-b", "name": "B", "icon": "bot", "command": "aider", "route": {"kind": "hubPassThrough", "hub": "studio; rm"}},
+                {"id": "custom-c", "name": "C", "icon": "bot", "command": "aider", "route": {"kind": "hubProvider", "hub": DEVICE, "server": "../key"}}
+            ]
+        }))
+        .unwrap();
+        settings.sanitize();
+        assert_eq!(
+            routes(&settings),
+            [
+                // The App form leaves through the hub's Pass-through with a keyless listener of its launch.
+                Route::HubPassThrough { hub: DEVICE.into() },
+                // A desktop app cannot read a provider's address.
+                Route::Plan,
+                Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into() },
+                Route::Plan,
+                Route::Plan,
+            ]
+        );
+        settings.apps[0].quick_start = true;
+        assert_eq!(settings.quick_start_clients(), (vec![], vec![("claude".to_owned(), DEVICE.to_owned())]));
+        // A provider of this Mac that goes leaves a route to the hub alone.
+        settings.keep_providers(|_| false);
+        assert!(matches!(settings.apps[2].route, Route::HubProvider { .. }));
     }
 
     #[test]

@@ -68,9 +68,9 @@ fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     match &app.route {
         Route::Plan => {}
         // A provider spends this device's key, so it opens through `LaunchWithProvider`, which only the person here sends.
-        Route::Provider { .. } | Route::DeviceProvider { .. } => return Err("localOnly"),
+        Route::Provider { .. } | Route::DeviceProvider { .. } | Route::HubProvider { .. } => return Err("localOnly"),
         // The Pass-through of a device needs a relay of this launch, which `dispatch` starts.
-        Route::DevicePlan { .. } => return Err("passThroughNeedsLaunch"),
+        Route::DevicePlan { .. } | Route::HubPassThrough { .. } => return Err("passThroughNeedsLaunch"),
     }
     let command = app
         .command
