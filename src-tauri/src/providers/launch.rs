@@ -153,6 +153,16 @@ pub fn plan(
             if let Some(subagent) = &models.codex_subagent {
                 option("agents.default_subagent_model", subagent);
             }
+            // The settings that the provider's guide gives for Codex, from the saved template only.
+            let template = super::templates::find(&server.template);
+            for codex_option in template.map_or(&[][..], |template| template.codex_options) {
+                if !codex_option.is_valid() {
+                    return Err("providerLaunchFailed");
+                }
+                let (key, value) = codex_option.pair();
+                args.push("-c".to_owned());
+                args.push(format!("{key}={value}"));
+            }
             set(&mut env, CODEX_TOKEN_VARIABLE, token);
             Plan { program: "codex".into(), args, env }
         }
@@ -419,6 +429,7 @@ mod tests {
                 "-c", r#"model_providers.lazyworker.wire_api="responses""#,
                 "-c", r#"model="kimi-k3""#,
                 "-c", r#"review_model="kimi-k3-review""#,
+                "-c", "model_context_window=1048576",
             ]
         );
         assert_eq!(env(&plan, CODEX_TOKEN_VARIABLE), Some(TOKEN));
@@ -428,6 +439,32 @@ mod tests {
         assert_eq!(super::plan(&Client::Codex, &server, 1, TOKEN, None, None, "sh"), Err("providerModelMissing"));
         server.responses_url = None;
         assert_eq!(super::plan(&Client::Codex, &server, 1, TOKEN, None, None, "sh"), Err("providerNoCodex"));
+    }
+
+    #[test]
+    fn codex_gets_the_settings_of_its_template_and_still_no_token() {
+        let mut server = sample();
+        for (template, pair) in [
+            ("glm", r#"model_reasoning_effort="max""#),
+            ("deepseek", r#"model_reasoning_effort="high""#),
+            ("minimax", "model_context_window=524288"),
+        ] {
+            server.template = template.into();
+            let plan = plan(&Client::Codex, &server, 8901, TOKEN, None, None, "/bin/zsh").unwrap();
+            no_token_in_arguments(&plan);
+            assert_eq!(plan.args[plan.args.len() - 2..], ["-c".to_owned(), pair.to_owned()], "{template}");
+            assert_eq!(plan.args.iter().filter(|arg| *arg == "-c").count(), plan.args.len() / 2);
+        }
+        // A template without settings, or one the app does not know, adds none.
+        for template in ["openrouter", "missing"] {
+            server.template = template.into();
+            let plan = plan(&Client::Codex, &server, 8901, TOKEN, None, None, "/bin/zsh").unwrap();
+            assert!(!plan.args.iter().any(|arg| arg.starts_with("model_reasoning_effort") || arg.starts_with("model_context_window")));
+        }
+        // Claude Code never gets them.
+        server.template = "glm".into();
+        let plan = plan(&Client::ClaudeCode, &server, 8901, TOKEN, None, None, "/bin/zsh").unwrap();
+        assert!(plan.args.is_empty());
     }
 
     #[test]
