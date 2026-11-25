@@ -1902,11 +1902,10 @@ mod tests {
     /// client on the controller gets a gateway and a token of its own, its request rides a stream
     /// over our ssh and our server drop-in to the helper, the app there serves it as a gateway with
     /// its own key, and the answer streams back. The key never crosses, the token never leaves, the
-    /// logs hold no header or body, and a revoked grant cuts a stream that is open.
+    /// logs hold no header or body, and losing Control cuts a stream that is open.
     #[test]
-    fn a_provider_of_another_device_streams_with_its_key_there_and_a_revoke_cuts_it() {
+    fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cuts_it() {
         use crate::{
-            devices::{ProvidersGrant, ShellUntil},
             providers::{launch::{self, Client}, test_providers, MemoryKeys, ProviderServer},
             remote::peers::testing::{peer as known, ID_A},
         };
@@ -1942,9 +1941,7 @@ mod tests {
         target.set_key(&server.id, KEY).unwrap();
         *rig.provider.lock().unwrap() = Some((target.clone(), server.clone()));
         rig.peers.insert(known(ID_A, "Laptop")).unwrap();
-        rig.peers
-            .set_providers(ID_A, Some(ProvidersGrant { all: false, servers: vec![server.id.clone()], until: ShellUntil::OFF }))
-            .unwrap();
+        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
         let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
@@ -1952,7 +1949,7 @@ mod tests {
         let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
 
         // The controller: what the target shares, and a launch of Claude Code with it.
-        let shared = target.shared(&[server.clone()], |_| true);
+        let shared = target.shared(&[server.clone()], true);
         assert!(serde_json::to_string(&shared).unwrap().find(&base).is_none(), "no address crosses");
         let stand_in = shared[0].stand_in().unwrap();
         let controller = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("ctl"));
@@ -2018,12 +2015,12 @@ mod tests {
         assert!(!upstream.contains(&token.to_ascii_lowercase()), "{upstream}");
         assert!(upstream.contains(PROMPT), "the body reached the provider unchanged");
 
-        // A stream that is open ends when the person at the target revokes the grant.
+        // A stream that is open ends when the person at the target turns Control off.
         let mut client = ask("slow-model");
         let mut answer = String::new();
         assert!(read_until(&mut client, &mut answer, "event: tick"), "{answer}");
         let revoked = Instant::now();
-        rig.peers.set_providers(ID_A, None).unwrap();
+        rig.peers.set_permissions(ID_A, false, false, false, false).unwrap();
         rig.app.close_streams(ID_A);
         let mut rest = Vec::new();
         let _ = client.read_to_end(&mut rest);

@@ -519,10 +519,9 @@ fn serve_shell(
     record(Some(&name), "shellEnd", "ok");
 }
 
-/// Serves one provider stream of a peer. It answers `ok` only while the grant of this peer covers
-/// that server, and only to this app's own program. Then the connection carries the bytes of one
-/// HTTP request and its answer, which the app serves as a gateway. The app ends it when the grant
-/// ends, when the peer is removed, when all access is cut, or when it quits. Every refusal is a
+/// Serves one provider stream of a peer. It answers `ok` only while this peer has Control, and only
+/// to this app's own program. Then the connection carries the bytes of one HTTP request and its
+/// answer, which the app serves as a gateway. The app ends it when Control goes, when the peer is removed, when all access is cut, or when it quits. Every refusal is a
 /// security event, and every stream an activity event, with the server id and nothing else.
 fn serve_stream(
     reader: BufReader<Dripped>,
@@ -552,13 +551,8 @@ fn serve_stream(
     if !shared.handler.own_program(&registered) {
         return refuse("streamCaller");
     }
-    let granted = || {
-        shared
-            .peers
-            .get(id)
-            .and_then(|peer| peer.providers_grant)
-            .is_some_and(|grant| grant.covers(&server, super::now()))
-    };
+    // Control covers the provider servers of this device.
+    let granted = || shared.peers.get(id).is_some_and(|peer| peer.permissions.control);
     if !granted() {
         return refuse("notPermitted");
     }
@@ -566,7 +560,7 @@ fn serve_stream(
     if register(shared, slot, id, MAX_STREAMS_PER_PEER, listed, Use::Stream).is_err() {
         return refuse("busy");
     }
-    // A grant that ended between the check and the listing would have missed the call that closes
+    // Control that went between the check and the listing would have missed the call that closes
     // the streams. It is read again now that the stream is listed.
     if !granted() {
         return refuse("notPermitted");
@@ -959,9 +953,8 @@ mod tests {
         (sink, code, ours)
     }
 
-    fn grant_providers(setup: &Setup, id: &str, all: bool, servers: &[&str], until: crate::devices::ShellUntil) {
-        let grant = crate::devices::ProvidersGrant { all, servers: servers.iter().map(|s| s.to_string()).collect(), until };
-        setup.peers.set_providers(id, Some(grant)).unwrap();
+    fn set_control(setup: &Setup, id: &str, control: bool) {
+        setup.peers.set_permissions(id, control, false, false, false).unwrap();
     }
 
     fn refusals(setup: &Setup) -> Vec<(String, Option<String>)> {
@@ -975,30 +968,28 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_needs_a_grant_that_lasts_and_names_its_server() {
-        use crate::devices::ShellUntil;
+    fn a_stream_needs_control_now_and_a_server_that_exists() {
         let setup = setup("stream-grant");
-        setup.pair(ID_A, true, true);
+        setup.pair(ID_A, false, true);
         let request = b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n";
         let refused = |server: &str| {
             let (sink, code, _input) = stream(&setup, ID_A, server, request);
             let code = code.recv_timeout(Duration::from_secs(5)).unwrap();
             (code, sink.text())
         };
-        // Control is not the providers grant.
+        // Pairing, and Actions, are not Control.
         assert_eq!(refused("p-kimi"), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
-        grant_providers(&setup, ID_A, false, &["p-other"], ShellUntil::OFF);
         assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
-        grant_providers(&setup, ID_A, false, &["p-kimi"], ShellUntil::At(crate::remote::now() - 1));
         assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
-        grant_providers(&setup, ID_A, false, &["p-kimi"], ShellUntil::At(crate::remote::now() + 600));
+        set_control(&setup, ID_A, true);
         let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", request);
         assert_eq!(code.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
         assert_eq!(sink.text(), "{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-        setup.peers.set_providers(ID_A, None).unwrap();
+        // Control is checked again on every stream.
+        set_control(&setup, ID_A, false);
         assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
-        // A server that the grant names but this device no longer has.
-        grant_providers(&setup, ID_A, true, &[], ShellUntil::OFF);
+        // A server that this device does not have.
+        set_control(&setup, ID_A, true);
         assert_eq!(refused("p-missing").1, "{\"error\":\"providerInvalid\"}\n");
         // An unknown device gets nothing either.
         assert_eq!(refused_for(&setup, ID_B), "{\"error\":\"notPaired\"}\n");
@@ -1048,11 +1039,9 @@ mod tests {
     }
 
     #[test]
-    fn revoking_the_grant_cuts_an_open_stream_and_leaves_the_rest_of_the_device_open() {
-        use crate::devices::ShellUntil;
+    fn losing_control_cuts_an_open_stream_and_leaves_the_rest_of_the_device_open() {
         let setup = setup("stream-cut");
         setup.pair(ID_A, true, true);
-        grant_providers(&setup, ID_A, true, &[], ShellUntil::OFF);
         let (mut requests, mut answers) = setup.connect(ID_A);
         let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1060,22 +1049,20 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
-        setup.peers.set_providers(ID_A, None).unwrap();
+        set_control(&setup, ID_A, false);
         setup.server.close_streams(ID_A);
         assert_eq!(code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the stream");
         let ticks = sink.text().matches("data: tick").count();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(sink.text().matches("data: tick").count(), ticks, "nothing comes after the cut");
-        // The requests of the device go on.
-        assert_eq!(ask(&mut requests, &mut answers, status()), serde_json::json!({"ok": "done"}));
+        // The requests of the device that pairing allows go on.
+        assert_eq!(ask(&mut requests, &mut answers, serde_json::json!({"command": "getSession"})), serde_json::json!({"ok": "done"}));
     }
 
     #[test]
     fn a_device_holds_only_a_few_streams_at_once() {
-        use crate::devices::ShellUntil;
         let setup = setup("stream-busy");
         setup.pair(ID_A, true, true);
-        grant_providers(&setup, ID_A, true, &[], ShellUntil::OFF);
         let mut open = Vec::new();
         for _ in 0..MAX_STREAMS_PER_PEER {
             let (sink, code, input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
