@@ -1035,7 +1035,7 @@ export function mountProxy(host: Host) {
     const app = subject.kind === "app" ? settings!.apps.find(entry => entry.id === (subject as { id: string }).id) : undefined;
     const builtIn = subject.kind === "server" || (app !== undefined && defaultCommand(app) !== undefined);
     modalTitle.textContent = app?.name ?? host.translate(subject.kind === "server" ? "proxyPassThrough" : "proxyAddCommand");
-    modalNote.textContent = builtIn ? host.translate("proxyBuiltIn") : "";
+    modalNote.textContent = builtIn ? host.translate(subject.kind === "server" ? "proxyPassThroughBuiltIn" : "proxyBuiltIn") : "";
     modalNote.hidden = !builtIn;
     modalLock.hidden = !builtIn;
     serverSettings.hidden = subject.kind !== "server";
