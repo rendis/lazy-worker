@@ -186,11 +186,13 @@ impl Providers {
             .collect()
     }
 
-    /// The servers that a paired device may use, among `servers`, as it reads them.
-    pub fn shared(&self, servers: &[ProviderServer]) -> Vec<SharedServer> {
+    /// Every server of `servers` as a paired device reads it. `covers` says which ones its grant lets
+    /// it use: only those give their model names.
+    pub fn shared(&self, servers: &[ProviderServer], covers: impl Fn(&str) -> bool) -> Vec<SharedServer> {
         servers
             .iter()
-            .map(|server| SharedServer {
+            .map(|server| (server, covers(&server.id)))
+            .map(|(server, shared)| SharedServer {
                 id: server.id.clone(),
                 name: server.name.clone(),
                 template: server.template.clone(),
@@ -199,7 +201,8 @@ impl Providers {
                 has_key: self.has_key(&server.id).unwrap_or(false),
                 anthropic: server.anthropic_url.is_some(),
                 responses: server.responses_url.is_some(),
-                models: server.models.clone(),
+                shared,
+                models: shared.then(|| server.models.clone()),
             })
             .collect()
     }
@@ -613,6 +616,26 @@ mod tests {
         let mut unknown = saved;
         unknown.id = "p-unknown".into();
         assert_eq!(save(&mut servers, unknown, 8899).err(), Some("providerInvalid"));
+    }
+
+    #[test]
+    fn every_server_is_listed_to_a_paired_device_and_only_a_covered_one_gives_its_models() {
+        let dir = directory("shared");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let mut first = sample();
+        first.extra_headers = vec![settings::Header { name: "X-Workspace".into(), value: "ws-secret".into() }];
+        let mut second = sample();
+        second.id = "p-other".into();
+        providers.set_key(&first.id, "sk-very-secret").unwrap();
+        let shared = providers.shared(&[first.clone(), second], |id| id == "p-kimi");
+        assert_eq!(shared.iter().map(|server| (server.id.as_str(), server.shared)).collect::<Vec<_>>(), [("p-kimi", true), ("p-other", false)]);
+        assert_eq!(shared[0].models, Some(first.models.clone()));
+        assert_eq!(shared[1].models, None);
+        let text = serde_json::to_string(&shared).unwrap();
+        for hidden in ["sk-very-secret", "moonshot", "ws-secret", "X-Workspace", "anthropicUrl", "extraEnv", "port"] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

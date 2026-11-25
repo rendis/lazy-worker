@@ -481,7 +481,9 @@ impl Request {
             | Self::SetLidMode { mode: LidMode::Sleep }
             | Self::CheckProxyServer { .. }
             | Self::GetProviderTemplates
-            | Self::GetProviderServers => Access::Control,
+            | Self::GetProviderServers
+            // A gateway listens on loopback only and spends nothing by itself: a launch or a granted stream does.
+            | Self::SetProviderActive { .. } => Access::Control,
             // A Mac kept awake with its lid closed can overheat in a bag, and a login item starts the
             // app for every later session. Only the person here turns either on.
             Self::SetLoginLaunch { enabled: true } | Self::SetLidMode { .. } => Access::LocalOnly,
@@ -496,7 +498,8 @@ impl Request {
                 include: true,
             } => Access::LocalOnly,
             Self::SetQuickStart { .. } => Access::Control,
-            // The list holds only what the grant of the asking device lets it use, so pairing is enough to ask.
+            // The list says what each server is, never where it sends or its key, and gives model names only
+            // for the servers that the grant of the asking device covers. Pairing is enough to ask.
             Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Screen,
@@ -604,7 +607,6 @@ impl Request {
             | Self::HasProviderKey { .. }
             | Self::DeleteProviderKey { .. }
             | Self::TestProvider { .. }
-            | Self::SetProviderActive { .. }
             | Self::GetProviderLog
             | Self::LaunchWithProvider { .. }
             // A providers grant spends this device's key from another device. Only the person here gives it.
@@ -1062,6 +1064,7 @@ impl Request {
                 | Self::DeleteEntry { .. }
                 | Self::RenameEntry { .. }
                 | Self::GetSharedProviders
+                | Self::SetProviderActive { .. }
         )
     }
 }
@@ -2330,12 +2333,15 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
         Request::SetProviderActive { id, active } => {
             let server = find(&id)?;
             let servers = preferences.providers.clone();
+            let peer = origin.peer().map(str::to_owned);
+            let app = app.clone();
             blocking(Box::new(move || {
-                if active {
-                    providers.start(&server)?;
-                } else {
-                    providers.stop(&server.id);
+                let outcome = if active { providers.start(&server) } else { Ok(providers.stop(&server.id)) };
+                // A device that turns a gateway of this Mac on or off leaves a security event.
+                if let Some(peer) = peer {
+                    app.state::<Service>().record(gateway_event(&peer, &server.id, active, outcome.err().unwrap_or("ok")));
                 }
+                outcome?;
                 json(providers.statuses(&servers))
             }))
             .await
@@ -2381,7 +2387,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                         let mut stand_in = shared
                             .servers
                             .iter()
-                            .find(|shared| shared.id == server)
+                            .find(|shared| shared.id == server && shared.shared)
                             .ok_or("providerNotShared")?
                             .stand_in()?;
                         let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
@@ -2422,19 +2428,18 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
             Ok(Value::Array(grants))
         }
         Request::GetSharedProviders => {
-            let grant = match origin {
-                Origin::Local => Some(devices::ProvidersGrant { all: true, servers: Vec::new(), until: devices::ShellUntil::OFF }),
-                Origin::Remote(_) => origin.peer().and_then(|peer| app.state::<Service>().providers_grant_of(peer)),
+            let (grant, control) = match origin {
+                Origin::Local => (Some(devices::ProvidersGrant { all: true, servers: Vec::new(), until: devices::ShellUntil::OFF }), true),
+                Origin::Remote(permissions) => {
+                    (origin.peer().and_then(|peer| app.state::<Service>().providers_grant_of(peer)), permissions.control)
+                }
             };
             let at = crate::remote::now();
-            let servers: Vec<ProviderServer> = preferences
-                .providers
-                .into_iter()
-                .filter(|server| grant.as_ref().is_some_and(|grant| grant.covers(&server.id, at)))
-                .collect();
+            let servers = preferences.providers;
             let pass_through = controller.lock().map_err(|_| "workerUnavailable")?.proxy.status().mode != "off";
             blocking(Box::new(move || {
-                json(SharedProviders { servers: providers.shared(&servers), pass_through })
+                let covers = |id: &str| grant.as_ref().is_some_and(|grant| grant.covers(id, at));
+                json(SharedProviders { servers: providers.shared(&servers, covers), pass_through, control })
             }))
             .await
         }
@@ -2442,13 +2447,24 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
     }
 }
 
-/// What a paired device reads of the provider servers of this one that it may use.
+/// What a paired device reads of the provider servers of this one: every server, marked by whether its
+/// grant covers it, and whether it has Control here, which turns a gateway on or off.
 #[cfg(unix)]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SharedProviders {
     servers: Vec<crate::providers::SharedServer>,
     pass_through: bool,
+    /// A device that answers without this field says nothing about it.
+    #[serde(default)]
+    control: bool,
+}
+
+/// The security event of a device that turned a gateway of this Mac on or off, with the server id.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn gateway_event(peer: &str, server: &str, active: bool, outcome: &str) -> crate::remote::log::Entry {
+    crate::remote::log::Entry::new(Some(peer), None, if active { "providerGatewayOn" } else { "providerGatewayOff" }, outcome)
+        .with_detail(server)
 }
 
 /// Puts the models a client chose over the ones its provider server sets. An empty name keeps the
@@ -3597,8 +3613,6 @@ mod tests {
             (json!({"command": "deleteProviderKey", "args": {"id": "p-kimi"}}), Access::LocalOnly, false),
             (json!({"command": "testProvider", "args": {"server": provider_server(), "key": "sk-1"}}), Access::LocalOnly, false),
             (json!({"command": "testProvider", "args": {"server": provider_server()}}), Access::LocalOnly, false),
-            (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}}), Access::LocalOnly, false),
-            (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": false}}), Access::LocalOnly, false),
             (json!({"command": "getProviderLog"}), Access::LocalOnly, true),
             (json!({"command": "launchWithProvider", "args": {"id": "claude"}}), Access::LocalOnly, false),
             (json!({"command": "launchWithProvider", "args": {"id": "codex", "model": "kimi-k3"}}), Access::LocalOnly, false),
@@ -3662,12 +3676,57 @@ mod tests {
             assert!(!parsed.runs_on_viewer() && !parsed.may_be_called_remotely(), "{value}");
             assert_eq!(allowed(everything, &parsed, &preferences), Err("localOnly"), "{value}");
         }
-        // The answer holds only what the grant of the asking device covers, so pairing is enough to ask.
+        // The answer says what each server is and gives models only for what the grant covers, so pairing is enough to ask.
         let shared = request(json!({"command": "getSharedProviders"}));
         assert_eq!(shared.access(&preferences), Access::Paired);
         assert!(shared.is_read() && !shared.runs_on_viewer() && shared.may_be_called_remotely());
         assert_eq!(allowed(NONE, &shared, &preferences), Ok(()));
         assert_eq!(plan(&Route::Device("d".into()), &shared), Plan::Forward("d".into()));
+    }
+
+    #[test]
+    fn a_device_with_control_turns_a_gateway_on_or_off_and_leaves_a_security_event() {
+        let preferences = Preferences::default();
+        for active in [true, false] {
+            let parsed = request(json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": active}}));
+            assert_eq!(parsed.access(&preferences), Access::Control);
+            assert!(!parsed.is_read() && !parsed.runs_on_viewer() && parsed.may_be_called_remotely());
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+            assert_eq!(allowed(CONTROL, &parsed, &preferences), Ok(()));
+            // Pairing alone, or every other permission, is not enough.
+            assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
+            let others = Origin::Remote(Permissions {
+                control: false,
+                applications: true,
+                actions: true,
+                screen: true,
+                mailbox: true,
+                files: Some(FilesMode::ReadWrite),
+                peer: None,
+            });
+            assert_eq!(allowed(others, &parsed, &preferences), Err("notPermitted"));
+            assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
+        }
+        // The event goes to the security file, with the server and the outcome, and a flood of it is counted.
+        let dir = std::env::temp_dir().join(format!("lw-gateway-event-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::remote::log::Log::open(dir.join("log.jsonl")).unwrap();
+        log.append(&gateway_event("peer-a", "p-kimi", true, "ok")).unwrap();
+        log.append(&gateway_event("peer-a", "p-kimi", false, "ok")).unwrap();
+        log.append(&gateway_event("peer-a", "p-kimi", true, "providerPortTaken")).unwrap();
+        for _ in 0..500 {
+            log.append(&gateway_event("peer-a", "p-kimi", true, "ok")).unwrap();
+        }
+        let entries = log.read();
+        let events: Vec<_> = entries.iter().filter(|entry| entry.request.starts_with("providerGateway")).collect();
+        assert!(events.iter().all(|entry| entry.peer.as_deref() == Some("peer-a") && entry.detail.as_deref() == Some("p-kimi")));
+        assert!(events.iter().any(|entry| entry.request == "providerGatewayOff" && entry.outcome == "ok"));
+        assert!(events.iter().any(|entry| entry.request == "providerGatewayOn" && entry.outcome == "providerPortTaken"));
+        assert!(events.iter().any(|entry| entry.request == "providerGatewayOn" && entry.outcome == "ok" && entry.count == 501));
+        let security = std::fs::read_to_string(dir.join("log.security.jsonl")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(security.contains("providerGatewayOff") && security.contains("providerPortTaken"), "{security}");
     }
 
     #[cfg(unix)]
