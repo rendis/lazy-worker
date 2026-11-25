@@ -21,11 +21,47 @@ const SSH: &str = "/usr/bin/ssh";
 const SSHD_CONFIG: &str = "/etc/ssh/sshd_config";
 const DROP_IN_DIR: &str = "/etc/ssh/sshd_config.d";
 const DROP_IN: &str = "/etc/ssh/sshd_config.d/000-lazy-worker.conf";
-const DROP_IN_LINES: [&str; 3] = [
-    "# Lazy Worker: only keys can log in over SSH. Remove this file to allow passwords again.",
+/// Fixed text that every OpenSSH from 8.6 on accepts. The algorithm lines remove names from the
+/// default list of the server (`-` with wildcards), so none of them depends on the local version.
+/// What stays: ML-KEM, sntrup761 and curve25519 key exchange; ChaCha20-Poly1305 and AES-GCM;
+/// the `-etm` SHA-2 MACs; and ed25519 for host keys and for every user key. The last one also
+/// locks out the RSA and ECDSA keys of the user for any SSH login to this Mac: the owner chose
+/// the strongest setting with no middle ground.
+const DROP_IN_LINES: [&str; 12] = [
+    "# Lazy Worker: only ed25519 keys can log in over SSH, with modern algorithms. Remove this file to allow passwords again.",
     "PasswordAuthentication no",
     "AuthenticationMethods publickey",
+    "PermitRootLogin no",
+    "PermitEmptyPasswords no",
+    "MaxAuthTries 3",
+    "LoginGraceTime 20",
+    "KexAlgorithms -diffie-hellman-*,ecdh-sha2-*",
+    "Ciphers -*-cbc,aes*-ctr,3des-*",
+    "MACs -*-sha1*,umac-*,hmac-md5*,hmac-sha2-256,hmac-sha2-512",
+    "HostKeyAlgorithms -*rsa*,*ecdsa*,*dss*",
+    "PubkeyAcceptedAlgorithms -*rsa*,*ecdsa*,*dss*",
 ];
+
+/// The file as the steps write it: each line ends with a newline.
+pub(super) fn drop_in_text() -> String {
+    DROP_IN_LINES.iter().map(|line| format!("{line}\n")).collect()
+}
+
+/// Where our drop-in stands: absent, written by an older version, or the current text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DropIn {
+    Missing,
+    Outdated,
+    Current,
+}
+
+fn drop_in_state(content: Option<&str>) -> DropIn {
+    match content {
+        None => DropIn::Missing,
+        Some(text) if text == drop_in_text() => DropIn::Current,
+        Some(_) => DropIn::Outdated,
+    }
+}
 const GROUP: &str = "com.apple.access_ssh";
 const SERVICE: &str = "system/com.openssh.sshd";
 const SERVICE_PLIST: &str = "/System/Library/LaunchDaemons/ssh.plist";
@@ -35,16 +71,98 @@ const SHARING_URL: &str = "x-apple.systempreferences:com.apple.preferences.shari
 pub fn status() -> RemoteAccess {
     let on = remote_login_on();
     let user = current_user();
+    let password_login = match (&user, on) {
+        (Some(user), true) => password_login(user),
+        _ => PasswordLogin::Unknown,
+    };
+    // A file that is there but cannot be read is not known to be ours, so it counts as outdated.
+    let drop_in = drop_in_state(
+        Path::new(DROP_IN)
+            .exists()
+            .then(|| std::fs::read_to_string(DROP_IN).unwrap_or_default())
+            .as_deref(),
+    );
     RemoteAccess {
         remote_login: if on { RemoteLogin::On } else { RemoteLogin::Off },
-        password_login: match (&user, on) {
-            (Some(user), true) => password_login(user),
-            _ => PasswordLogin::Unknown,
-        },
+        password_login,
         user_allowed: user.as_deref().and_then(|user| group_allows(user, GROUP)),
-        managed_file: Path::new(DROP_IN).exists(),
+        managed_file: drop_in != DropIn::Missing,
+        managed_current: drop_in == DropIn::Current,
+        ssh_protected: protected(
+            on,
+            password_login,
+            drop_in,
+            drop_in_valid(),
+            super::ssh::pins().is_ok(),
+        ),
         macos_major: macos_major(),
     }
+}
+
+/// "SSH protected" holds only when every check passed: Remote Login answers, the server refuses
+/// passwords, our drop-in is there with the current text, the local `sshd -t` accepts that text,
+/// and the local ssh can build all the pinned lists.
+fn protected(
+    on: bool,
+    password_login: PasswordLogin,
+    drop_in: DropIn,
+    valid: bool,
+    pinned: bool,
+) -> bool {
+    on && password_login == PasswordLogin::Blocked && drop_in == DropIn::Current && valid && pinned
+}
+
+/// Whether the local `sshd -t` accepts our drop-in text. It runs once for each start of the
+/// app, without root: a private folder holds a throw-away host key and a config that includes
+/// the drop-in alone.
+fn drop_in_valid() -> bool {
+    static VALID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VALID.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("lw-sshd-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let valid = super::ensure_private_dir(&dir).is_ok() && sshd_accepts(&dir, &drop_in_text());
+        let _ = std::fs::remove_dir_all(&dir);
+        valid
+    })
+}
+
+/// Writes `text` as the only drop-in of a config in `dir` and asks `sshd -t` about it.
+fn sshd_accepts(dir: &Path, text: &str) -> bool {
+    let key = dir.join("host_key");
+    let drop_ins = dir.join("sshd_config.d");
+    let config = dir.join("sshd_config");
+    let made = Command::new("/usr/bin/ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", ""])
+        .arg("-f")
+        .arg(&key)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let Some(include) = drop_ins.to_str().filter(|path| !path.contains(char::is_whitespace)) else {
+        return false;
+    };
+    if !made
+        || std::fs::create_dir(&drop_ins).is_err()
+        || std::fs::write(drop_ins.join("000-lazy-worker.conf"), text).is_err()
+        || std::fs::write(&config, format!("Include {include}/*\nUsePAM no\n")).is_err()
+    {
+        return false;
+    }
+    Command::new("/usr/sbin/sshd")
+        .arg("-t")
+        .arg("-f")
+        .arg(&config)
+        .arg("-h")
+        .arg(&key)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn macos_major() -> Option<u32> {
@@ -155,9 +273,10 @@ fn config_includes_drop_ins(config: &str) -> bool {
 }
 
 /// The steps that write our drop-in. The text holds no double quote and no backslash, so it
-/// needs no AppleScript escaping, and no data from outside. The file is copied in place, `sshd -t`
-/// checks it, and the file goes again when the server refuses it. The steps end with `status`
-/// at 0 only when the file stays.
+/// needs no AppleScript escaping, and no data from outside. A copy of the file that is there
+/// is kept first. The new file is copied in place and `sshd -t` checks it. When the server
+/// refuses it, the kept copy comes back, or the file goes when there was none, so an update
+/// never leaves passwords open. The steps end with `status` at 0 only when the new file stays.
 fn drop_in_steps() -> String {
     let lines = DROP_IN_LINES
         .iter()
@@ -168,11 +287,16 @@ fn drop_in_steps() -> String {
         "/usr/bin/grep -Eqi '^[[:space:]]*Include[[:space:]].*{DROP_IN_DIR}/' {SSHD_CONFIG} || exit 3; \
          [ -d {DROP_IN_DIR} ] || /bin/mkdir -m 755 {DROP_IN_DIR} || exit 1; \
          tmp=$(/usr/bin/mktemp) || exit 1; \
+         old=$(/usr/bin/mktemp) || exit 1; \
+         had=0; [ -f {DROP_IN} ] && /bin/cp {DROP_IN} $old && had=1; \
          {{ {lines}; }} > $tmp; \
          /usr/bin/install -m 0644 -o root -g wheel $tmp {DROP_IN}; status=$?; \
          /bin/rm -f $tmp; \
          [ $status -eq 0 ] && /usr/sbin/sshd -t; status=$?; \
-         [ $status -eq 0 ] || /bin/rm -f {DROP_IN}; "
+         if [ $status -ne 0 ]; then \
+         if [ $had -eq 1 ]; then /usr/bin/install -m 0644 -o root -g wheel $old {DROP_IN}; \
+         else /bin/rm -f {DROP_IN}; fi; fi; \
+         /bin/rm -f $old; "
     )
 }
 
@@ -236,13 +360,16 @@ fn verdict(status: &RemoteAccess) -> Result<(), &'static str> {
         Err("userStillNotAllowed")
     } else if status.password_login != PasswordLogin::Blocked {
         Err("passwordLoginStillAllowed")
+    } else if !status.managed_current {
+        Err("sshProtectionStillOutdated")
     } else {
         Ok(())
     }
 }
 
 /// Turns on remote access with one administrator prompt: keys only, this user allowed, Remote
-/// Login on. Returns the new state, or the first thing that is still wrong.
+/// Login on. The same prompt brings an outdated drop-in up to date. Returns the new state, or
+/// the first thing that is still wrong.
 pub fn enable_remote_access() -> Result<RemoteAccess, &'static str> {
     if !includes_drop_ins() {
         return Err("sshdNoInclude");
@@ -250,7 +377,12 @@ pub fn enable_remote_access() -> Result<RemoteAccess, &'static str> {
     let script = current_user()
         .and_then(|user| enable_script(&user))
         .ok_or("remoteAccessChangeFailed")?;
-    let prompt = "Lazy Worker needs your permission to turn on remote access to this device, for keys only.";
+    let updating = Path::new(DROP_IN).exists() && remote_login_on();
+    let prompt = if updating {
+        "Lazy Worker needs your permission to update the SSH protection of this device: keys only, ed25519 keys only, and modern encryption."
+    } else {
+        "Lazy Worker needs your permission to turn on remote access to this device, for ed25519 keys only."
+    };
     run_as_administrator(&script, prompt, "remoteAccessChangeFailed")?;
     // The server needs a moment to listen after it starts.
     let mut status = status();
@@ -371,8 +503,12 @@ mod tests {
             password_login: PasswordLogin::Blocked,
             user_allowed: Some(true),
             managed_file: true,
+            managed_current: true,
+            ssh_protected: true,
             macos_major: Some(26),
         };
+        let outdated = RemoteAccess { managed_current: false, ssh_protected: false, ..good };
+        assert_eq!(verdict(&outdated), Err("sshProtectionStillOutdated"));
         assert_eq!(verdict(&good), Ok(()));
         let off = RemoteAccess { remote_login: RemoteLogin::Off, password_login: PasswordLogin::Unknown, ..good };
         assert_eq!(verdict(&off), Err("remoteLoginStillOff"));
@@ -381,6 +517,82 @@ mod tests {
         let open = RemoteAccess { password_login: PasswordLogin::Allowed, ..good };
         assert_eq!(verdict(&open), Err("passwordLoginStillAllowed"));
         assert_eq!(verdict(&RemoteAccess { user_allowed: None, ..good }), Ok(()));
+    }
+
+    #[test]
+    fn an_older_drop_in_is_outdated_and_only_the_exact_text_is_current() {
+        assert_eq!(drop_in_state(None), DropIn::Missing);
+        assert_eq!(drop_in_state(Some(&drop_in_text())), DropIn::Current);
+        // The text of 0.7.0, before the algorithm lines.
+        let old = "# Lazy Worker: only keys can log in over SSH. Remove this file to allow passwords again.\n\
+                   PasswordAuthentication no\nAuthenticationMethods publickey\n";
+        assert_eq!(drop_in_state(Some(old)), DropIn::Outdated);
+        assert_eq!(drop_in_state(Some("")), DropIn::Outdated);
+        assert_eq!(drop_in_state(Some(drop_in_text().trim_end())), DropIn::Outdated);
+        assert_eq!(drop_in_state(Some(&(drop_in_text() + "PasswordAuthentication yes\n"))), DropIn::Outdated);
+    }
+
+    #[test]
+    fn protected_needs_every_check() {
+        use PasswordLogin::*;
+        assert!(protected(true, Blocked, DropIn::Current, true, true));
+        for (on, password, drop_in, valid, pinned) in [
+            (false, Blocked, DropIn::Current, true, true),
+            (true, Allowed, DropIn::Current, true, true),
+            (true, Unknown, DropIn::Current, true, true),
+            (true, Blocked, DropIn::Outdated, true, true),
+            (true, Blocked, DropIn::Missing, true, true),
+            (true, Blocked, DropIn::Current, false, true),
+            (true, Blocked, DropIn::Current, true, false),
+        ] {
+            assert!(!protected(on, password, drop_in, valid, pinned));
+        }
+    }
+
+    #[test]
+    fn a_refused_update_brings_the_old_file_back_and_keeps_no_copy() {
+        let steps = drop_in_steps();
+        let order = [
+            "/bin/cp /etc/ssh/sshd_config.d/000-lazy-worker.conf $old && had=1",
+            "/usr/bin/install -m 0644 -o root -g wheel $tmp /etc/ssh/sshd_config.d/000-lazy-worker.conf",
+            "/usr/sbin/sshd -t",
+            "if [ $had -eq 1 ]; then /usr/bin/install -m 0644 -o root -g wheel $old /etc/ssh/sshd_config.d/000-lazy-worker.conf",
+            "else /bin/rm -f /etc/ssh/sshd_config.d/000-lazy-worker.conf",
+            "/bin/rm -f $old",
+        ];
+        let at: Vec<usize> = order.iter().map(|part| steps.find(part).expect(part)).collect();
+        assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{steps}");
+        // The kept copy and the restore run only when the server refused the new text.
+        assert!(steps.contains("if [ $status -ne 0 ]; then"));
+    }
+
+    #[test]
+    fn the_steps_run_as_written_against_a_folder_of_our_own() {
+        // The same steps with the system paths moved to a scratch folder, and `sshd -t` and
+        // `install` replaced by plain commands, show that a refused text restores the old file.
+        let dir = scratch("steps");
+        let run = |accept: bool, before: Option<&str>| -> Option<String> {
+            let file = dir.join("000-lazy-worker.conf");
+            let _ = fs::remove_file(&file);
+            if let Some(text) = before {
+                fs::write(&file, text).unwrap();
+            }
+            let script = drop_in_steps()
+                .replace(DROP_IN, file.to_str().unwrap())
+                .replace(DROP_IN_DIR, dir.to_str().unwrap())
+                .replace(SSHD_CONFIG, dir.join("sshd_config").to_str().unwrap())
+                .replace("/usr/bin/install -m 0644 -o root -g wheel", "/bin/cp")
+                .replace("/usr/sbin/sshd -t", if accept { "/usr/bin/true" } else { "/usr/bin/false" });
+            fs::write(dir.join("sshd_config"), format!("Include {}/*\n", dir.display())).unwrap();
+            let status = Command::new("/bin/sh").args(["-c", &format!("{script} exit $status")]).status().unwrap();
+            assert_eq!(status.success(), accept);
+            fs::read_to_string(&file).ok()
+        };
+        assert_eq!(run(true, None), Some(drop_in_text()));
+        assert_eq!(run(true, Some("old\n")), Some(drop_in_text()));
+        assert_eq!(run(false, Some("old\n")).as_deref(), Some("old\n"));
+        assert_eq!(run(false, None), None);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -426,8 +638,52 @@ mod tests {
         let checked = sshd("-t");
         assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
         let effective = String::from_utf8_lossy(&sshd("-T").stdout).to_lowercase();
-        assert!(effective.contains("passwordauthentication no"));
-        assert!(effective.contains("authenticationmethods publickey"));
+        let value = |name: &str| -> String {
+            effective
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no {name}\n{effective}"))
+                .to_owned()
+        };
+        assert_eq!(value("passwordauthentication"), "no");
+        assert_eq!(value("authenticationmethods"), "publickey");
+        assert_eq!(value("permitrootlogin"), "no");
+        assert_eq!(value("permitemptypasswords"), "no");
+        assert_eq!(value("maxauthtries"), "3");
+        assert_eq!(value("logingracetime"), "20");
+        // What stays of each default list on this sshd.
+        let list = |name: &str| -> Vec<String> { value(name).split(',').map(str::to_owned).collect() };
+        for kex in list("kexalgorithms") {
+            assert!(kex.starts_with("curve25519-") || kex.starts_with("sntrup761x25519-") || kex.starts_with("mlkem768x25519-"), "{kex}");
+        }
+        assert!(list("kexalgorithms").contains(&"curve25519-sha256".to_owned()));
+        let mut ciphers = list("ciphers");
+        ciphers.sort();
+        assert_eq!(ciphers, ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com"]);
+        let mut macs = list("macs");
+        macs.sort();
+        assert_eq!(macs, ["hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com"]);
+        for name in ["hostkeyalgorithms", "pubkeyacceptedalgorithms"] {
+            let keys = list(name);
+            assert!(keys.contains(&"ssh-ed25519".to_owned()), "{name}");
+            for key in keys {
+                assert!(key.starts_with("ssh-ed25519") || key.starts_with("sk-ssh-ed25519"), "{name}: {key}");
+            }
+        }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_validity_check_runs_without_root_and_refuses_a_bad_line() {
+        if !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let good = scratch("sshd-good");
+        assert!(sshd_accepts(&good, &drop_in_text()));
+        let bad = scratch("sshd-bad");
+        assert!(!sshd_accepts(&bad, &(drop_in_text() + "KexAlgorithms no-such-kex\n")));
+        assert!(drop_in_valid());
+        fs::remove_dir_all(good).unwrap();
+        fs::remove_dir_all(bad).unwrap();
     }
 }
