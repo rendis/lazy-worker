@@ -471,6 +471,18 @@ impl Files {
             .map(|upload| upload.lock().unwrap_or_else(|e| e.into_inner()).temp.clone())
             .collect();
         sweep_partials(&folder, &live);
+        // The bytes that the running uploads still write, on any disk. Counting them all is simple
+        // and errs on the safe side.
+        let pending: u64 = map
+            .values()
+            .map(|upload| {
+                let upload = upload.lock().unwrap_or_else(|e| e.into_inner());
+                upload.size.saturating_sub(upload.written)
+            })
+            .sum();
+        if !has_room(free_space(&folder), size, pending) {
+            return Err("filesNoSpace");
+        }
         // Private while it is written, and after: only this user reads what another device sent.
         let file = OpenOptions::new()
             .write(true)
@@ -651,6 +663,28 @@ impl Files {
         self.record("fileDelete", "ok", &root, path, size);
         Ok(Value::Null)
     }
+}
+
+/// The space that an upload leaves free on its disk, so another device can never fill it.
+const DISK_RESERVE: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Whether `size` more bytes, after the `pending` bytes of the running uploads, still leave the
+/// reserve free. A disk that does not say how much is free is not written.
+fn has_room(free: Option<u64>, size: u64, pending: u64) -> bool {
+    free.is_some_and(|free| free >= size.saturating_add(pending).saturating_add(DISK_RESERVE))
+}
+
+/// The bytes that this user may still write on the disk of a folder.
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    // SAFETY: the struct is plain data, so all zeros is a valid value.
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the path ends with a zero, and `stats` outlives the call.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stats) } != 0 {
+        return None;
+    }
+    u64::from(stats.f_bavail).checked_mul(u64::from(stats.f_frsize))
 }
 
 /// Removes the partial files in a folder that a crash or a forced quit left: our name, a plain
@@ -985,6 +1019,19 @@ mod tests {
         let listing = s.list("").unwrap();
         assert_eq!(listing["entries"][1]["size"], 5);
         assert_eq!(s.names("docs"), ["b.txt"]);
+        s.done();
+    }
+
+    #[test]
+    fn an_upload_leaves_room_on_the_disk() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert!(has_room(Some(20 * GIB), 4 * GIB, 0));
+        assert!(!has_room(Some(8 * GIB), 4 * GIB, 0), "less than the reserve would stay");
+        assert!(!has_room(Some(12 * GIB), 4 * GIB, 4 * GIB), "the uploads that run count too");
+        assert!(!has_room(None, 1, 0), "a disk that does not say is not filled");
+        assert!(free_space(Path::new("/")).is_some_and(|free| free > 0));
+        let s = setup("files-room", FilesMode::ReadWrite);
+        assert!(s.begin("", "small.bin", 1).is_ok());
         s.done();
     }
 
