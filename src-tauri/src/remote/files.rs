@@ -251,8 +251,21 @@ impl Files {
             .ok_or("filesRootUnknown")
     }
 
+    /// Whether a path is a protected path or lies inside one. The disk may ignore letter case, so
+    /// the names are compared folded, and an entry that exists is also compared by its real path.
     fn is_protected(&self, path: &Path) -> bool {
-        self.protected.iter().any(|protected| path.starts_with(protected))
+        is_protected(&self.protected, path)
+    }
+
+    /// Whether removing `path` would remove a protected path, the path itself or one below it.
+    fn holds_protected(&self, path: &Path) -> bool {
+        self.is_protected(path) || {
+            let folded = fold(path);
+            let real = real_entry(path).map(|real| fold(&real));
+            self.protected.iter().map(|protected| fold(protected)).any(|protected| {
+                protected.starts_with(&folded) || real.as_ref().is_some_and(|real| protected.starts_with(real))
+            })
+        }
     }
 
     /// The folder or file at a path, as a canonical path that lies inside the root and is not
@@ -608,7 +621,7 @@ impl Files {
         let size = meta.is_file().then(|| meta.len());
         if meta.is_dir() {
             if recursive {
-                if self.protected.iter().any(|protected| protected.starts_with(&target)) {
+                if self.holds_protected(&target) {
                     return Err("filesProtected");
                 }
                 let mut seen = 0;
@@ -640,6 +653,33 @@ fn count_entries(folder: &Path, seen: &mut usize) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// A path with its letters folded to lower case, the way a case-insensitive disk compares names.
+/// It is used only to compare, so a case-sensitive disk at most refuses a few more names.
+fn fold(path: &Path) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().to_lowercase())
+}
+
+/// The real path of an entry that exists, with the names as the disk holds them. A link is the
+/// entry itself, so only its folder is resolved.
+fn real_entry(path: &Path) -> Option<PathBuf> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        let parent = fs::canonicalize(path.parent()?).ok()?;
+        return Some(parent.join(path.file_name()?));
+    }
+    fs::canonicalize(path).ok()
+}
+
+/// Whether a path is one of the protected paths or lies inside one, compared folded and, when the
+/// entry exists, by its real path too.
+fn is_protected(protected: &[PathBuf], path: &Path) -> bool {
+    let folded = fold(path);
+    let real = real_entry(path).map(|real| fold(&real));
+    protected.iter().map(|protected| fold(protected)).any(|protected| {
+        folded.starts_with(&protected) || real.as_ref().is_some_and(|real| real.starts_with(&protected))
+    })
 }
 
 /// The paths that are never shared. Existing ones are made canonical.
@@ -675,7 +715,7 @@ pub fn check_folders(
             fs::create_dir(&path).map_err(|_| "filesFolderInvalid")?;
         }
         let canonical = fs::canonicalize(&path).map_err(|_| "filesFolderInvalid")?;
-        if !canonical.is_dir() || canonical == Path::new("/") || protected.iter().any(|p| canonical.starts_with(p)) {
+        if !canonical.is_dir() || canonical == Path::new("/") || is_protected(protected, &canonical) {
             return Err("filesFolderInvalid");
         }
         let text = canonical.to_str().ok_or("filesFolderInvalid")?.to_owned();
@@ -966,6 +1006,43 @@ mod tests {
         assert_eq!(s.names(""), ["docs", "a.txt"]);
         assert_eq!(s.read("docs", 0, 10), Err("filesIsFolder"));
         s.done();
+    }
+
+    #[test]
+    fn a_protected_path_written_in_another_letter_case_is_still_protected() {
+        let base = fs::canonicalize(scratch("files-protected-case")).unwrap();
+        let ssh = base.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::write(ssh.join("authorized_keys"), b"keys").unwrap();
+        // A protected folder that does not exist yet keeps its name as given.
+        let missing = base.join("com.rendis.lazyworker");
+        let files = files(grant(&[&base], FilesMode::ReadWrite), vec![ssh.clone(), missing.clone()]);
+        let root = roots(&files.grant)[0].id.clone();
+        let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
+        let case_insensitive = base.join(".SSH").exists();
+        for (path, recursive) in [(".SSH", true), (".Ssh", false), (".SSH/authorized_keys", false)] {
+            assert_eq!(
+                call(json!({"command": "deleteEntry", "args": {"root": root, "path": path, "recursive": recursive}})),
+                Err(if case_insensitive || !path.contains('/') { "filesProtected" } else { "filesNotFound" }),
+                "{path}"
+            );
+        }
+        assert!(ssh.join("authorized_keys").exists());
+        // Kelvin sign: one disk folds it to `k`, so it names the same folder.
+        for name in ["COM.RENDIS.LAZYWORKER", "com.rendis.lazywor\u{212a}er"] {
+            assert_eq!(
+                call(json!({"command": "makeFolder", "args": {"root": root, "path": "", "name": name}})),
+                Err("filesProtected"),
+                "{name}"
+            );
+            assert_eq!(
+                call(json!({"command": "beginUpload", "args": {"root": root, "path": "", "name": name, "size": 1}})),
+                Err("filesProtected"),
+                "{name}"
+            );
+        }
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": ".ssh", "name": "keys"}})), Err("filesProtected"));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
