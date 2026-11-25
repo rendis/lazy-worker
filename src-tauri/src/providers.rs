@@ -7,12 +7,16 @@
 //! A paired device with Control uses a server here over SSH (`serve_stream`), and a launch here may
 //! use a server of a paired device (`launch_device`). See `relay` and `remote::stream`.
 //!
+//! A launch here may also leave through the Pass-through of a paired device (`launch_pass_through`):
+//! its own proxy listener and proxy key, handed over and ended like a token. See `pass_through`.
+//!
 //! A server that is off is used by nobody: no launch here, no stream of another device, and no model
 //! list. Its power button is the one switch.
 
 mod gateway;
 mod keys;
 pub mod launch;
+mod pass_through;
 mod relay;
 mod sessions;
 mod settings;
@@ -23,7 +27,7 @@ pub use gateway::LogEntry;
 pub use keys::{check_key, KeyStore};
 #[cfg(test)]
 pub use keys::MemoryKeys;
-pub use relay::{DeviceStream, DeviceStreams, StreamEnd};
+pub use relay::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
 pub use settings::{check_model, is_slug, sanitize, ProviderServer, PublicServer, SharedServer, FIRST_PORT, MAX_SERVERS};
 pub use templates::{find as template, TEMPLATES};
 pub use upstream::TestResult;
@@ -90,6 +94,8 @@ struct Inner {
     saved: Mutex<HashMap<String, Gateway>>,
     /// The gateways that live for one launch, by launch id.
     own: Mutex<HashMap<String, Gateway>>,
+    /// The Pass-through listeners that live for one launch, by launch id.
+    relays: Mutex<HashMap<String, pass_through::Relay>>,
     errors: Mutex<HashMap<String, &'static str>>,
     /// True once this launch read the saved keys (`warm_up`).
     warmed: AtomicBool,
@@ -148,6 +154,7 @@ impl Providers {
             log: Arc::default(),
             saved: Mutex::default(),
             own: Mutex::default(),
+            relays: Mutex::default(),
             errors: Mutex::default(),
             warmed: AtomicBool::new(false),
             model_lists: Mutex::default(),
@@ -385,6 +392,9 @@ impl Providers {
         if let Ok(mut own) = self.0.own.lock() {
             own.clear();
         }
+        if let Ok(mut relays) = self.0.relays.lock() {
+            relays.clear();
+        }
     }
 
     pub fn set_key(&self, id: &str, key: &str) -> Result<(), &'static str> {
@@ -467,6 +477,8 @@ impl Providers {
             if session.route == Route::Own {
                 let gateway = self.0.own.lock().ok().and_then(|mut own| own.remove(&session.launch));
                 drop(gateway);
+                let relay = self.0.relays.lock().ok().and_then(|mut relays| relays.remove(&session.launch));
+                drop(relay);
             }
             let _ = std::fs::remove_file(self.script_path(&session.launch));
             let _ = std::fs::remove_file(self.0.handoff.join(format!("{}.sock", session.launch)));
@@ -494,7 +506,9 @@ impl Providers {
         open: &Opener,
     ) -> Result<(), &'static str> {
         let port = self.saved_port(&server.id).ok_or("providerOff")?;
-        self.start_session(random_hex(8), &server.id, server, port, Route::Saved, client, model, proxy, shell, open)
+        self.start_session(random_hex(8), &server.id, Route::Saved, proxy, open, |token| {
+            launch::plan(client, server, port, token, model, proxy, shell)
+        })
     }
 
     /// Opens a client with a provider server of the paired device `device`. `server` stands for that
@@ -526,26 +540,58 @@ impl Providers {
         let gateway = Gateway::start_relay(config, self.0.sessions.clone(), self.0.log.clone(), relay)?;
         let port = gateway.port();
         self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
-        self.start_session(launch, &key, server, port, Route::Own, client, model, None, shell, open)
+        self.start_session(launch, &key, Route::Own, None, open, |token| launch::plan(client, server, port, token, model, None, shell))
+    }
+
+    /// Opens a client whose plan leaves through the Pass-through of the paired device `device`. A
+    /// listener of this launch takes its connections with the proxy key of this launch only, and
+    /// relays each over a stream of `streams`. It ends with the client.
+    pub fn launch_pass_through(
+        &self,
+        device: &str,
+        client: &Client,
+        shell: &str,
+        open: &Opener,
+        streams: Arc<dyn DeviceStreams>,
+    ) -> Result<(), &'static str> {
+        let launch = random_hex(8);
+        // A name that no provider server has, so the key of this launch opens no gateway.
+        let key = format!("{device}:pass-through");
+        let token = new_token();
+        let relay = pass_through::Relay::start(device, &token, streams)?;
+        let port = relay.port();
+        self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), relay);
+        self.start_session_with(launch, &key, token, Route::Own, None, open, |token| {
+            Ok(launch::pass_through_plan(client, &pass_through::proxy_url(port, token), shell))
+        })
     }
 
     /// Gives the launch its token, hands it over, and opens the client. Everything of the launch ends
     /// when it cannot open.
-    #[allow(clippy::too_many_arguments)]
     fn start_session(
         &self,
         launch: String,
         key: &str,
-        server: &ProviderServer,
-        port: u16,
         route: Route,
-        client: &Client,
-        model: Option<&str>,
         proxy: Option<&str>,
-        shell: &str,
         open: &Opener,
+        plan: impl FnOnce(&str) -> Result<launch::Plan, &'static str>,
     ) -> Result<(), &'static str> {
-        let token = new_token();
+        self.start_session_with(launch, key, new_token(), route, proxy, open, plan)
+    }
+
+    /// `start_session` with a token made before, for a listener that needed it first.
+    #[allow(clippy::too_many_arguments)]
+    fn start_session_with(
+        &self,
+        launch: String,
+        key: &str,
+        token: String,
+        route: Route,
+        proxy: Option<&str>,
+        open: &Opener,
+        plan: impl FnOnce(&str) -> Result<launch::Plan, &'static str>,
+    ) -> Result<(), &'static str> {
         let session = Session {
             launch: launch.clone(),
             server: key.to_owned(),
@@ -561,9 +607,12 @@ impl Providers {
             if let Ok(mut own) = self.0.own.lock() {
                 own.remove(&launch);
             }
+            if let Ok(mut relays) = self.0.relays.lock() {
+                relays.remove(&launch);
+            }
             Err(error)
         };
-        let plan = match launch::plan(client, server, port, &token, model, proxy, shell) {
+        let plan = match plan(&token) {
             Ok(plan) => plan,
             Err(error) => return fail(error),
         };
@@ -946,6 +995,67 @@ mod tests {
         providers.0.sessions.claim(&launch, dead_pid());
         providers.tick();
         assert!(providers.0.own.lock().unwrap().is_empty(), "the relay of the launch stopped");
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_launch_through_the_pass_through_of_a_device_gets_its_proxy_key_by_hand_off_only_and_ends_with_the_client() {
+        use std::io::{Read, Write};
+        let dir = directory("pass");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let streams = Arc::new(pass_through::tests::Device {
+            answer: b"{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\n",
+            received: Arc::default(),
+            opened: Arc::default(),
+        });
+        let (opened, received) = (streams.opened.clone(), streams.received.clone());
+        let lines = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let seen = lines.clone();
+        let open = move |name: &str, line: &str| {
+            seen.lock().unwrap().push((name.to_owned(), line.to_owned()));
+            Ok(())
+        };
+        let device = "0123456789abcdef0123456789abcdef";
+        providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", &open, streams).unwrap();
+        let (name, line) = lines.lock().unwrap()[0].clone();
+        let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
+        let plan = launch::receive(std::path::Path::new(&socket)).unwrap();
+        let proxy = plan.env.iter().find(|(key, _)| key == "HTTPS_PROXY").unwrap().1.clone();
+        assert_eq!(plan.env.iter().find(|(key, _)| key == "HTTP_PROXY").unwrap().1, proxy);
+        let (key, port) = proxy.strip_prefix("http://lw:").unwrap().split_once("@127.0.0.1:").unwrap();
+        let (key, port): (String, u16) = (key.to_owned(), port.parse().unwrap());
+        assert!(key.starts_with("lw_") && key.len() == 67, "{key}");
+        // The key is in no argument, no script line, no script name, and no file of the hand-off folders.
+        assert_eq!((plan.program.as_str(), plan.args.len()), ("claude", 0));
+        assert!(!line.contains(&key) && !name.contains(&key));
+        for folder in [dir.join("handoff"), dir.join("scripts")] {
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let data = std::fs::read(entry.path()).unwrap_or_default();
+                assert!(!String::from_utf8_lossy(&data).contains(&key), "{:?}", entry.path());
+            }
+        }
+        // A key of this launch opens no gateway either.
+        assert_eq!(providers.0.sessions.check("0123456789abcdef0123456789abcdef/p-remote", &key), None);
+
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(
+            client,
+            "CONNECT api.anthropic.com:443 HTTP/1.1\r\nProxy-Authorization: {}\r\n\r\n",
+            pass_through::tests::authorization(&key)
+        )
+        .unwrap();
+        let mut established = [0; 39];
+        client.read_exact(&mut established).unwrap();
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        assert!(!received.lock().unwrap()[0].contains(&key));
+        // The client exits: its listener and its open tunnel end.
+        let launch = providers.0.sessions.0.lock().unwrap()[0].launch.clone();
+        providers.0.sessions.claim(&launch, dead_pid());
+        providers.tick();
+        assert!(providers.0.relays.lock().unwrap().is_empty(), "the listener of the launch stopped");
+        assert_eq!(client.read(&mut [0; 1]).unwrap_or(0), 0);
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }

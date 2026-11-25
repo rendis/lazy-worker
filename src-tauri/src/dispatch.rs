@@ -143,11 +143,6 @@ impl Origin {
         }
     }
 
-    /// A remote origin may only check the server address that is saved.
-    fn may_check_server(self, saved: &str, address: &str) -> bool {
-        matches!(self, Self::Local) || address == saved
-    }
-
     /// Decides whether a lid change opens the administrator prompt.
     /// A remote origin never opens it: the one-time permission is given at the Mac.
     fn lid_prompt(self, changes_system: bool, authorized: bool) -> Result<bool, &'static str> {
@@ -201,14 +196,11 @@ pub enum Request {
     SaveCaffeinateSettings { settings: CaffeinateSettings },
     SetProxyRole { role: Role },
     SetProxyPort { port: u16 },
-    SetProxyServer { server: String },
     SetToolActive { tool: ToolId, active: bool },
     SetLoginLaunch { enabled: bool },
     SetLidMode { mode: LidMode },
-    CheckProxyServer { address: String },
     LaunchProxyApp { id: String },
     SaveProxyApps { apps: Vec<ProxyApp> },
-    SaveProxyAllowed { allowed: Vec<String> },
     RequestActivityAccessibility,
     SetPeerPermissions {
         id: String,
@@ -469,7 +461,6 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetLoginLaunch { enabled: false }
             | Self::SetLidMode { mode: LidMode::Sleep }
-            | Self::CheckProxyServer { .. }
             | Self::GetProviderTemplates
             | Self::GetProviderServers
             // A gateway listens on loopback only and spends nothing by itself: a launch or a granted stream does.
@@ -484,7 +475,8 @@ impl Request {
             // Turning it on arms the next launch to open the proxy clients, which run commands. Only the person here does that.
             Self::SetStartToolsOnLaunch { enabled: true } => Access::LocalOnly,
             Self::SetStartToolsOnLaunch { enabled: false } => Access::Control,
-            // Including the proxy arms Quick start and the next launch to open a LAN listener. Only the person here does that.
+            // Including the proxy arms Quick start and the next launch to open the proxy clients, which run commands.
+            // Only the person here does that.
             Self::SetQuickStart {
                 tool: ToolId::Proxy,
                 include: true,
@@ -518,14 +510,15 @@ impl Request {
             Self::ListApplications | Self::GetAppIcon { .. } | Self::OpenApplication { .. } => {
                 Access::Applications
             }
-            // Starting the proxy server opens a port on this Mac, so only the person here may do it.
-            // Stopping it, and every other tool, stays remote control.
-            Self::SetToolActive { tool, active } => match (tool, active) {
-                (ToolId::Proxy, true) => Access::LocalOnly,
-                (ToolId::Proxy, false) | (ToolId::Activity | ToolId::Caffeinate, _) => {
-                    Access::Control
-                }
-            },
+            // The Pass-through listens on loopback only, and only a device with Control reaches it, over SSH.
+            // Control turns it on or off like every other tool, and the change is a security event here.
+            Self::SetToolActive { .. } => Access::Control,
+            // Leaving through the Pass-through of another device uses this device's Control there.
+            Self::LaunchProxyApp { id }
+                if preferences.proxy.apps.iter().any(|app| app.id == *id && matches!(app.route, proxy::Route::DevicePlan { .. })) =>
+            {
+                Access::LocalOnly
+            }
             Self::LaunchProxyApp { id } => {
                 let own_command = preferences
                     .proxy
@@ -556,10 +549,8 @@ impl Request {
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
             | Self::SaveProxyApps { .. }
-            | Self::SaveProxyAllowed { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
-            | Self::SetProxyServer { .. }
             | Self::GetProxyPeers
             | Self::GetProxyLog
             | Self::GetViewer
@@ -699,14 +690,11 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
-            | Self::SetProxyServer { .. }
             | Self::SetToolActive { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
-            | Self::CheckProxyServer { .. }
             | Self::LaunchProxyApp { .. }
             | Self::SaveProxyApps { .. }
-            | Self::SaveProxyAllowed { .. }
             | Self::RequestActivityAccessibility
             | Self::SetPeerPermissions { .. }
             | Self::RemovePeer { .. }
@@ -852,14 +840,11 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
-            | Self::SetProxyServer { .. }
             | Self::SetToolActive { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
-            | Self::CheckProxyServer { .. }
             | Self::LaunchProxyApp { .. }
             | Self::SaveProxyApps { .. }
-            | Self::SaveProxyAllowed { .. }
             | Self::RequestActivityAccessibility
             | Self::SetPeerPermissions { .. }
             | Self::RemovePeer { .. }
@@ -2170,11 +2155,19 @@ async fn run(
             }
             update(app, controller, |p| p.proxy.port = port)
         }
-        Request::SetProxyServer { server } => update(app, controller, |p| p.proxy.server = server),
         Request::SetToolActive { tool, active } => {
             let mut tools = locked("workerUnavailable")?;
             tools.set_active(tool, active);
-            json(tools.statuses())
+            let statuses = tools.statuses();
+            drop(tools);
+            // A device that turns the Pass-through of this Mac on or off leaves a security event.
+            #[cfg(unix)]
+            if let (ToolId::Proxy, Some(peer)) = (tool, origin.peer()) {
+                let outcome = if active { statuses.proxy.error.unwrap_or("ok") } else { "ok" };
+                let event = if active { "passThroughOn" } else { "passThroughOff" };
+                app.state::<crate::remote::service::Service>().record(crate::remote::log::Entry::new(Some(peer), None, event, outcome));
+            }
+            json(statuses)
         }
         Request::SetLoginLaunch { enabled } => {
             #[cfg(target_os = "macos")]
@@ -2186,23 +2179,12 @@ async fn run(
             }
         }
         Request::SetLidMode { mode } => set_lid_mode(origin, controller, mode).await,
-        Request::CheckProxyServer { address } => {
-            let saved = locked("workerUnavailable")?
-                .activity
-                .preferences()
-                .proxy
-                .server;
-            if !origin.may_check_server(&saved, &address) {
-                return Err("notPermitted");
-            }
-            json(
-                tauri::async_runtime::spawn_blocking(move || proxy::check_server(&address))
-                    .await
-                    .unwrap_or(false),
-            )
-        }
         Request::LaunchProxyApp { id } => {
             let settings = locked("proxyLaunchFailed")?.activity.preferences().proxy;
+            #[cfg(unix)]
+            if let Some(proxy::Route::DevicePlan { device }) = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
+                return launch_through_device(app, controller, &settings, &id, device).await;
+            }
             json(
                 tauri::async_runtime::spawn_blocking(move || proxy::launch(&settings, &id))
                     .await
@@ -2210,9 +2192,6 @@ async fn run(
             )
         }
         Request::SaveProxyApps { apps } => update(app, controller, |p| p.proxy.apps = apps),
-        Request::SaveProxyAllowed { allowed } => {
-            update(app, controller, |p| p.proxy.allowed = allowed)
-        }
         Request::RequestActivityAccessibility => json(
             tauri::async_runtime::spawn_blocking(activity::request_accessibility)
                 .await
@@ -2406,7 +2385,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                             .ok_or("providerNotShared")?
                             .stand_in()?;
                         let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
-                        let streams = service.provider_streams()?;
+                        let streams = service.device_streams()?;
                         let shell = crate::actions::login_shell();
                         providers
                             .launch_device(
@@ -2422,7 +2401,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                     }))
                     .await
                 }
-                proxy::Route::Plan | proxy::Route::PassThrough | proxy::Route::DevicePlan { .. } => Err("providerInvalid"),
+                proxy::Route::Plan | proxy::Route::DevicePlan { .. } => Err("providerInvalid"),
             }
         }
         Request::GetSharedProviders => {
@@ -2444,6 +2423,50 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
         }
         _ => Err("badRequest"),
     }
+}
+
+/// Opens a client whose plan leaves through the Pass-through of the paired device `device`. That
+/// device says whether this Mac has Control there and whether its Pass-through is on. A desktop app
+/// cannot pass the proxy key of a launch, so this needs the Code form or a command of the user's own.
+#[cfg(unix)]
+async fn launch_through_device(
+    app: &AppHandle,
+    controller: &Controller,
+    settings: &proxy::ProxySettings,
+    id: &str,
+    device: String,
+) -> Result<Value, &'static str> {
+    use crate::providers::launch::Client;
+    use crate::remote::service::Service;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let client = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
+        ("claude" | "codex", proxy::Variant::App, _) => return Err("passThroughNeedsCode"),
+        ("claude", proxy::Variant::Code, _) => Client::ClaudeCode,
+        ("codex", proxy::Variant::Code, _) => Client::Codex,
+        (_, _, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (_, _, Some(command)) => Client::Other(command.clone()),
+        (_, _, None) => return Err("proxyLaunchFailed"),
+    };
+    let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
+        let shared: SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+        if !shared.control {
+            return Err("passThroughNeedsControl");
+        }
+        if !shared.pass_through {
+            return Err("passThroughOffOn");
+        }
+        let streams = service.device_streams()?;
+        let shell = crate::actions::login_shell();
+        providers
+            .launch_pass_through(&device, &client, &shell.to_string_lossy(), &proxy::open_in_terminal, streams)
+            .map(|()| Value::Null)
+    })
+    .await
+    .map_err(|_| "proxyLaunchFailed")?
 }
 
 /// What a paired device reads of the provider servers of this one: every server, and whether it has
@@ -2684,11 +2707,10 @@ mod tests {
     }
 
     #[test]
-    fn remote_control_cannot_save_commands_address_lists_or_ask_for_accessibility() {
+    fn remote_control_cannot_save_commands_or_ask_for_accessibility() {
         let preferences = Preferences::default();
         for value in [
             json!({"command": "saveProxyApps", "args": {"apps": []}}),
-            json!({"command": "saveProxyAllowed", "args": {"allowed": ["10.0.0.1"]}}),
             json!({"command": "requestActivityAccessibility"}),
         ] {
             assert_eq!(
@@ -2696,6 +2718,16 @@ mod tests {
                 Err("localOnly")
             );
         }
+    }
+
+    #[test]
+    fn only_the_person_here_opens_a_client_through_the_pass_through_of_another_device() {
+        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let mut preferences = Preferences::default();
+        preferences.proxy.apps[0].route = proxy::Route::DevicePlan { device: "0123456789abcdef0123456789abcdef".into() };
+        let all = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: true, mailbox: true, files: None, peer: None });
+        assert_eq!(allowed(all, &launch, &preferences), Err("localOnly"));
+        assert_eq!(allowed(Origin::Local, &launch, &preferences), Ok(()));
     }
 
     #[test]
@@ -2720,14 +2752,6 @@ mod tests {
             Err("notPermitted")
         );
         assert_eq!(allowed(CONTROL, &settings, &preferences), Ok(()));
-    }
-
-    #[test]
-    fn a_remote_origin_checks_only_the_saved_server() {
-        assert!(CONTROL.may_check_server("host:8899", "host:8899"));
-        assert!(!CONTROL.may_check_server("host:8899", "other:22"));
-        assert!(!CONTROL.may_check_server("", "other:22"));
-        assert!(Origin::Local.may_check_server("host:8899", "other:22"));
     }
 
     #[test]
@@ -2911,13 +2935,11 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_origin_cannot_start_the_proxy_or_change_where_it_listens() {
+    fn a_remote_origin_cannot_change_where_the_proxy_listens_or_read_its_requests() {
         let preferences = Preferences::default();
         for value in [
-            json!({"command": "setToolActive", "args": {"tool": "proxy", "active": true}}),
             json!({"command": "setProxyRole", "args": {"role": "server"}}),
             json!({"command": "setProxyPort", "args": {"port": 9000}}),
-            json!({"command": "setProxyServer", "args": {"server": "10.0.0.2:8899"}}),
             json!({"command": "getProxyPeers"}),
             json!({"command": "getProxyLog"}),
         ] {
@@ -2930,9 +2952,10 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_origin_can_stop_the_proxy_and_control_other_tools() {
+    fn control_turns_the_pass_through_and_the_other_tools_on_or_off() {
         let preferences = Preferences::default();
         for value in [
+            json!({"command": "setToolActive", "args": {"tool": "proxy", "active": true}}),
             json!({"command": "setToolActive", "args": {"tool": "proxy", "active": false}}),
             json!({"command": "setToolActive", "args": {"tool": "activity", "active": true}}),
             json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}),

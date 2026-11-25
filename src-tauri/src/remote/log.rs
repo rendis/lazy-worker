@@ -55,11 +55,21 @@ const SECURITY: &[&str] = &[
     "providerStreamRefused",
     "providerGatewayOn",
     "providerGatewayOff",
+    "passThroughStreamRefused",
+    "passThroughOn",
+    "passThroughOff",
 ];
 
 /// Security events that a device can cause as often as it likes. Each repeat within a minute is
 /// counted on one line, so a flood of them never pushes the other security events out.
-const COUNTED_SECURITY: &[&str] = &["providerStreamRefused", "providerGatewayOn", "providerGatewayOff"];
+const COUNTED_SECURITY: &[&str] = &[
+    "providerStreamRefused",
+    "providerGatewayOn",
+    "providerGatewayOff",
+    "passThroughStreamRefused",
+    "passThroughOn",
+    "passThroughOff",
+];
 
 /// The events that a device causes as often as it likes with a grant it has. They have the activity
 /// file, so they never push a security event out, and a repeat within a minute is counted on one line.
@@ -73,6 +83,7 @@ const ACTIVITY: &[&str] = &[
     "fileDelete",
     "fileRename",
     "providerStream",
+    "passThroughStream",
 ];
 
 /// The file that an entry belongs in.

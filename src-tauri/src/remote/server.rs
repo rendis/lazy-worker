@@ -38,13 +38,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const MAX_CONNECTIONS: usize = 16;
+/// Every connection of the app socket at once. A device may hold a few Pass-through tunnels too.
+pub const MAX_CONNECTIONS: usize = 64;
 /// Open connections that one paired device may have.
 const MAX_PER_PEER: usize = 4;
 /// Open shell sessions that one paired device may have. They count apart from the connections above.
 const MAX_SHELLS_PER_PEER: usize = 2;
-/// Open provider streams that one paired device may have, one per request in flight. They count apart too.
-pub const MAX_STREAMS_PER_PEER: usize = 6;
+/// Open streams that one paired device may have, one per request or tunnel in flight. They count apart
+/// too. A client keeps a few tunnels of the Pass-through open beside its provider requests.
+pub const MAX_STREAMS_PER_PEER: usize = 16;
 /// For every write to a stream. An answer that streams waits on the client of the other device.
 const STREAM_WRITE: Duration = Duration::from_secs(60);
 /// Pairing connections at once. The pairing session takes one slot too.
@@ -104,6 +106,12 @@ pub trait Handler: Send + Sync + 'static {
     /// checked, and answers what serves it. The default refuses.
     fn provider_stream(&self, _peer: &str, _server: &str) -> Result<StreamServe, &'static str> {
         Err("providerInvalid")
+    }
+
+    /// Readies a stream of a peer to the Pass-through here, which serves it while it is on. The
+    /// default refuses.
+    fn pass_through_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+        Err("passThroughOff")
     }
 
     /// Whether the process at the other end of the socket runs this app's own program, as the
@@ -519,10 +527,12 @@ fn serve_shell(
     record(Some(&name), "shellEnd", "ok");
 }
 
-/// Serves one provider stream of a peer. It answers `ok` only while this peer has Control, and only
-/// to this app's own program. Then the connection carries the bytes of one HTTP request and its
-/// answer, which the app serves as a gateway. The app ends it when Control goes, when the peer is removed, when all access is cut, or when it quits. Every refusal is a
-/// security event, and every stream an activity event, with the server id and nothing else.
+/// Serves one stream of a peer: to a provider server, or to the Pass-through. It answers `ok` only
+/// while this peer has Control, and only to this app's own program. Then the connection carries the
+/// bytes of one HTTP request and its answer, or one tunnel, which the app serves. The app ends it
+/// when Control goes, when the peer is removed, when all access is cut, when the service is turned
+/// off, or when it quits. Every refusal is a security event, and every stream an activity event,
+/// with the server id and nothing else.
 fn serve_stream(
     reader: BufReader<Dripped>,
     mut writer: UnixStream,
@@ -533,17 +543,24 @@ fn serve_stream(
     name: &str,
 ) {
     let name = super::stream::StreamName::parse(name);
-    let server = name.as_ref().map_or("", |name| name.server()).to_owned();
+    let (used, refused) = match name {
+        Some(super::stream::StreamName::PassThrough) => ("passThroughStream", "passThroughStreamRefused"),
+        _ => ("providerStream", "providerStreamRefused"),
+    };
+    let server = match &name {
+        Some(super::stream::StreamName::Provider(server)) => server.clone(),
+        _ => String::new(),
+    };
     let peer_name = || shared.peers.get(id).map(|peer| peer.name);
     let mut refuse = |code: &str| {
-        let entry = Entry::new(Some(id), peer_name().as_deref(), "providerStreamRefused", code);
+        let entry = Entry::new(Some(id), peer_name().as_deref(), refused, code);
         let entry = if server.is_empty() { entry } else { entry.with_detail(&server) };
         let _ = shared.log.append(&entry);
         let _ = writer.write_all(error_line(code).as_bytes());
     };
-    if name.is_none() {
+    let Some(name) = name else {
         return refuse("streamInvalid");
-    }
+    };
     // The helper sends nothing before it hears `ok`.
     if !reader.buffer().is_empty() {
         return refuse("badHello");
@@ -551,7 +568,7 @@ fn serve_stream(
     if !shared.handler.own_program(&registered) {
         return refuse("streamCaller");
     }
-    // Control covers the provider servers of this device.
+    // Control covers the provider servers and the Pass-through of this device.
     let granted = || shared.peers.get(id).is_some_and(|peer| peer.permissions.control);
     if !granted() {
         return refuse("notPermitted");
@@ -565,7 +582,11 @@ fn serve_stream(
     if !granted() {
         return refuse("notPermitted");
     }
-    let serve = match shared.handler.provider_stream(id, &server) {
+    let serve = match &name {
+        super::stream::StreamName::Provider(server) => shared.handler.provider_stream(id, server),
+        super::stream::StreamName::PassThrough => shared.handler.pass_through_stream(id),
+    };
+    let serve = match serve {
         Ok(serve) => serve,
         Err(code) => return refuse(code),
     };
@@ -573,9 +594,8 @@ fn serve_stream(
     if writer.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
         return;
     }
-    let _ = shared
-        .log
-        .append(&Entry::new(Some(id), peer_name().as_deref(), "providerStream", "ok").with_detail(&server));
+    let entry = Entry::new(Some(id), peer_name().as_deref(), used, "ok");
+    let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(&server) });
     let stream = reader.into_inner().stream;
     serve(stream);
 }
@@ -672,8 +692,9 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         (Some(peer), None, _) => match DeviceId::parse(&peer) {
             Ok(id) if shared.peers.get(id.as_str()).is_some() => id.as_str().to_owned(),
             _ => {
-                if stream.is_some() {
-                    let _ = shared.log.append(&Entry::new(None, None, "providerStreamRefused", "notPaired"));
+                if let Some(name) = &stream {
+                    let refused = if name == "passthrough" { "passThroughStreamRefused" } else { "providerStreamRefused" };
+                    let _ = shared.log.append(&Entry::new(None, None, refused, "notPaired"));
                 }
                 return reply(&mut writer, "notPaired");
             }
@@ -793,6 +814,9 @@ mod tests {
     /// A handler that runs the dispatcher's own permission check, then answers without an app.
     struct Fake;
 
+    /// True while the Pass-through of the fake device is off. Only one test turns it on and off.
+    static PASS_THROUGH_OFF: AtomicBool = AtomicBool::new(false);
+
     impl Handler for Fake {
         fn handle(&self, origin: Origin, request: Request) -> Result<Value, &'static str> {
             authorize(origin, &request, &Preferences::default())?;
@@ -829,6 +853,27 @@ mod tests {
                     }
                 } else {
                     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                }
+            }))
+        }
+
+        /// A Pass-through stand-in: a tunnel that sends a tick every 50 ms until it is cut.
+        fn pass_through_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+            if PASS_THROUGH_OFF.load(Ordering::SeqCst) {
+                return Err("passThroughOff");
+            }
+            Ok(Box::new(|mut stream: UnixStream| {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
+                for _ in 0..200 {
+                    if stream.write_all(b"tick ").is_err() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
                 }
             }))
         }
@@ -943,10 +988,19 @@ mod tests {
     /// Runs the real helper's stream mode in this process. It sends `request` and returns what came
     /// out, the exit code, and the input end, which stays open as ssh's would.
     fn stream(setup: &Setup, id: &str, server: &str, request: &[u8]) -> (Sink, std::sync::mpsc::Receiver<i32>, UnixStream) {
+        stream_to(setup, id, crate::remote::stream::StreamName::provider(server).unwrap(), request)
+    }
+
+    fn stream_to(
+        setup: &Setup,
+        id: &str,
+        name: crate::remote::stream::StreamName,
+        request: &[u8],
+    ) -> (Sink, std::sync::mpsc::Receiver<i32>, UnixStream) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let sink = Sink::default();
         let (output, socket) = (helper::Output::new(sink.clone()), setup.socket.clone());
-        let (peer, name) = (DeviceId::parse(id).unwrap(), crate::remote::stream::StreamName::provider(server).unwrap());
+        let peer = DeviceId::parse(id).unwrap();
         let (done, code) = std::sync::mpsc::channel();
         thread::spawn(move || {
             let _ = done.send(helper::stream_session(&socket, &peer, &name, theirs, &output));
@@ -1008,6 +1062,42 @@ mod tests {
         assert!(logged.contains(&("notPaired".into(), None)));
         let started = setup.log.read().into_iter().filter(|entry| entry.request == "providerStream").count();
         assert_eq!(started, 1);
+    }
+
+    #[test]
+    fn a_pass_through_stream_needs_control_and_the_pass_through_on_and_losing_control_cuts_it() {
+        use crate::remote::stream::StreamName;
+        let setup = setup("stream-pass");
+        setup.pair(ID_A, false, true);
+        let request = b"CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n";
+        let refused = || {
+            let (sink, code, _input) = stream_to(&setup, ID_A, StreamName::PassThrough, request);
+            (code.recv_timeout(Duration::from_secs(5)).unwrap(), sink.text())
+        };
+        // Pairing, and Actions, are not Control.
+        assert_eq!(refused(), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        set_control(&setup, ID_A, true);
+        // Off means off for everyone.
+        PASS_THROUGH_OFF.store(true, Ordering::SeqCst);
+        assert_eq!(refused().1, "{\"error\":\"passThroughOff\"}\n");
+        PASS_THROUGH_OFF.store(false, Ordering::SeqCst);
+        let (mut requests, mut answers) = setup.connect(ID_A);
+        let (sink, code, _input) = stream_to(&setup, ID_A, StreamName::PassThrough, request);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sink.text().contains("tick") && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\ntick"), "{}", sink.text());
+        // Losing Control cuts the open tunnel, and the other requests of the device go on.
+        set_control(&setup, ID_A, false);
+        setup.server.close_streams(ID_A);
+        assert_eq!(code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the stream");
+        assert_eq!(ask(&mut requests, &mut answers, serde_json::json!({"command": "getSession"})), serde_json::json!({"ok": "done"}));
+        let log = setup.log.read();
+        let refused: Vec<_> = log.iter().filter(|entry| entry.request == "passThroughStreamRefused").map(|entry| entry.outcome.as_str()).collect();
+        assert!(refused.contains(&"notPermitted") && refused.contains(&"passThroughOff"), "{refused:?}");
+        assert_eq!(log.iter().filter(|entry| entry.request == "passThroughStream").count(), 1);
+        assert!(log.iter().all(|entry| entry.detail.is_none()), "a Pass-through stream logs no target");
     }
 
     fn refused_for(setup: &Setup, id: &str) -> String {

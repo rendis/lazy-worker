@@ -42,10 +42,18 @@ pub struct DeviceStream {
     pub end: Arc<dyn StreamEnd>,
 }
 
-/// Opens streams to the provider servers of paired devices. The app opens them over SSH. A test
-/// gives its own.
+/// The service of a paired device that a stream reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamTarget<'a> {
+    /// A provider server, by its id.
+    Provider(&'a str),
+    /// The Pass-through of that device.
+    PassThrough,
+}
+
+/// Opens streams to the services of paired devices. The app opens them over SSH. A test gives its own.
 pub trait DeviceStreams: Send + Sync {
-    fn open(&self, device: &str, server: &str) -> Result<DeviceStream, &'static str>;
+    fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str>;
 }
 
 /// Where a gateway of one launch relays: a server of a device, and the streams open to it now.
@@ -158,7 +166,7 @@ pub(super) fn relay(stream: &mut TcpStream, shared: &Shared, relay: &Relay, id: 
         entry.status = 502;
         reply(stream, 502, "api_error", "Lazy Worker could not reach the other computer.")
     };
-    let DeviceStream { reader, mut writer, end } = match relay.streams.open(&relay.device, &relay.server) {
+    let DeviceStream { reader, mut writer, end } = match relay.streams.open(&relay.device, StreamTarget::Provider(&relay.server)) {
         Ok(opened) => opened,
         Err(_) => return unreachable(stream, entry),
     };
@@ -262,8 +270,8 @@ pub(crate) mod tests {
     }
 
     impl DeviceStreams for Fake {
-        fn open(&self, device: &str, server: &str) -> Result<DeviceStream, &'static str> {
-            assert_eq!((device, server), ("0123456789abcdef0123456789abcdef", "p-remote"));
+        fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
+            assert_eq!((device, target), ("0123456789abcdef0123456789abcdef", StreamTarget::Provider("p-remote")));
             self.opened.fetch_add(1, Ordering::SeqCst);
             let (ours, mut theirs) = UnixStream::pair().map_err(|_| "sshFailed")?;
             let (answer, received) = (self.answer.clone(), self.received.clone());

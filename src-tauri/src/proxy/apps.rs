@@ -1,83 +1,42 @@
 use super::{ProxySettings, Route, Variant};
 use serde::Serialize;
-use std::{
-    net::{TcpStream, ToSocketAddrs, UdpSocket},
-    time::Duration,
-};
+use std::net::UdpSocket;
 
-const ENVIRONMENT: &str =
-    "HTTPS_PROXY=http://{server} HTTP_PROXY=http://{server} NO_PROXY=localhost,127.0.0.1,::1";
-const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
-
-const CHROMIUM_PROXY: &str =
-    r#"--args --proxy-server="http://{server}" --proxy-bypass-list="localhost;127.0.0.1;::1""#;
-
-/// The command of an app the user has not edited, straight or through a Pass-through.
-/// Keep it equal to `src/proxy.ts`.
-pub fn built_in(id: &str, variant: Variant, pass_through: bool) -> Option<String> {
-    if !pass_through {
-        return match (id, variant) {
-            ("claude", Variant::App) => Some("open -a Claude".into()),
-            ("claude", Variant::Code) => Some("claude".into()),
-            ("codex", Variant::App) => Some("open -b com.openai.codex".into()),
-            ("codex", Variant::Code) => Some("codex".into()),
-            _ => None,
-        };
-    }
+/// The command of an app the user has not edited. Keep it equal to `src/proxy.ts`.
+pub fn built_in(id: &str, variant: Variant) -> Option<String> {
     match (id, variant) {
-        ("claude", Variant::App) => Some(format!("open -a Claude {CHROMIUM_PROXY}")),
-        ("claude", Variant::Code) => Some(format!("{ENVIRONMENT} claude")),
-        // The Codex app has a Chromium interface and a separate process that reads the environment.
-        ("codex", Variant::App) => Some(format!(
-            "open -b com.openai.codex --env HTTPS_PROXY=http://{{server}} --env HTTP_PROXY=http://{{server}} --env NO_PROXY=localhost,127.0.0.1,::1 {CHROMIUM_PROXY}"
-        )),
-        ("codex", Variant::Code) => Some(format!("{ENVIRONMENT} codex")),
+        ("claude", Variant::App) => Some("open -a Claude".into()),
+        ("claude", Variant::Code) => Some("claude".into()),
+        ("codex", Variant::App) => Some("open -b com.openai.codex".into()),
+        ("codex", Variant::Code) => Some("codex".into()),
         _ => None,
     }
 }
 
-/// A server address is a host and a port. It goes into a shell command, so its characters are limited.
-pub fn valid_server(server: &str) -> bool {
-    let Some((host, port)) = server.rsplit_once(':') else {
-        return false;
-    };
-    !host.is_empty()
-        && server.len() <= 255
-        && port.parse::<u16>().is_ok_and(|port| port != 0)
-        && host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
-}
-
+/// The command of a client whose route leaves from this Mac.
 fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     let app = settings
         .apps
         .iter()
         .find(|app| app.id == id)
         .ok_or("proxyLaunchFailed")?;
-    let pass_through = match &app.route {
-        Route::Plan => false,
-        Route::PassThrough => true,
+    match &app.route {
+        Route::Plan => {}
         // A provider spends this device's key, so it opens through `LaunchWithProvider`, which only the person here sends.
-        Route::Provider { .. } => return Err("localOnly"),
-        Route::DevicePlan { .. } | Route::DeviceProvider { .. } => return Err("routeNotYet"),
-    };
-    let template = app
+        Route::Provider { .. } | Route::DeviceProvider { .. } => return Err("localOnly"),
+        // The Pass-through of a device needs a relay of this launch, which `dispatch` starts.
+        Route::DevicePlan { .. } => return Err("passThroughNeedsLaunch"),
+    }
+    let command = app
         .command
         .clone()
-        .or_else(|| built_in(id, app.variant, pass_through))
+        .or_else(|| built_in(id, app.variant))
         .ok_or("proxyLaunchFailed")?;
-    // A command of the user's own runs as written. Only one that names the server needs its address.
-    if !template.contains("{server}") {
-        return Ok(template);
+    // A Pass-through reaches a client through HTTPS_PROXY now, so `{server}` names nothing.
+    if command.contains("{server}") {
+        return Err("proxyNamesServer");
     }
-    if !pass_through {
-        return Err("proxyDirectNamesServer");
-    }
-    if !valid_server(&settings.server) {
-        return Err("proxyServerInvalid");
-    }
-    Ok(template.replace("{server}", &settings.server))
+    Ok(command)
 }
 
 pub fn launch(settings: &ProxySettings, id: &str) -> Result<(), &'static str> {
@@ -91,13 +50,6 @@ pub fn open_in_terminal(name: &str, command: &str) -> Result<(), &'static str> {
         return Err("proxyLaunchFailed");
     }
     platform::launch(name, command)
-}
-
-pub fn check_server(address: &str) -> bool {
-    valid_server(address)
-        && address.to_socket_addrs().is_ok_and(|mut addresses| {
-            addresses.any(|address| TcpStream::connect_timeout(&address, CHECK_TIMEOUT).is_ok())
-        })
 }
 
 #[derive(Serialize, Default)]
@@ -319,66 +271,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_server_address_needs_a_host_and_a_port_and_no_shell_syntax() {
-        assert!(valid_server("studio.local:8899"));
-        assert!(valid_server("192.168.1.20:8899"));
-        assert!(valid_server("[fe80::1]:8899"));
-        assert!(!valid_server("studio.local"));
-        assert!(!valid_server(":8899"));
-        assert!(!valid_server("studio.local:0"));
-        assert!(!valid_server("studio.local:8899; rm -rf ~"));
-        assert!(!valid_server("$(whoami):8899"));
-    }
-
-    #[test]
-    fn commands_come_from_the_saved_app_and_carry_the_server_address() {
-        let mut settings = ProxySettings {
-            server: "studio.local:8899".into(),
-            ..ProxySettings::default()
-        };
-        for app in &mut settings.apps {
-            app.route = Route::PassThrough;
-        }
-        assert_eq!(
-            command(&settings, "claude").unwrap(),
-            r#"open -a Claude --args --proxy-server="http://studio.local:8899" --proxy-bypass-list="localhost;127.0.0.1;::1""#
-        );
-        settings.apps[0].variant = Variant::Code;
-        assert_eq!(
-            command(&settings, "claude").unwrap(),
-            "HTTPS_PROXY=http://studio.local:8899 HTTP_PROXY=http://studio.local:8899 NO_PROXY=localhost,127.0.0.1,::1 claude"
-        );
-        assert_eq!(
-            command(&settings, "codex").unwrap(),
-            r#"open -b com.openai.codex --env HTTPS_PROXY=http://studio.local:8899 --env HTTP_PROXY=http://studio.local:8899 --env NO_PROXY=localhost,127.0.0.1,::1 --args --proxy-server="http://studio.local:8899" --proxy-bypass-list="localhost;127.0.0.1;::1""#
-        );
-        settings.apps[1].command = Some("ALL_PROXY=http://{server} codex --fast".into());
-        assert_eq!(
-            command(&settings, "codex").unwrap(),
-            "ALL_PROXY=http://studio.local:8899 codex --fast"
-        );
-        assert_eq!(command(&settings, "missing"), Err("proxyLaunchFailed"));
-        settings.server = "studio.local".into();
-        assert_eq!(command(&settings, "claude"), Err("proxyServerInvalid"));
-        settings.apps[1].command = Some("gemini --sandbox".into());
-        assert_eq!(command(&settings, "codex").unwrap(), "gemini --sandbox");
-    }
-
-    #[test]
-    fn the_plan_from_this_mac_opens_the_same_tool_without_the_proxy() {
+    fn the_plan_from_this_mac_opens_the_built_in_tool_or_the_command_as_written() {
         let mut settings = ProxySettings::default();
-        // No server address is needed when nothing goes through the proxy.
         assert_eq!(command(&settings, "claude").unwrap(), "open -a Claude");
         assert_eq!(command(&settings, "codex").unwrap(), "open -b com.openai.codex");
         settings.apps[0].variant = Variant::Code;
         settings.apps[1].variant = Variant::Code;
         assert_eq!(command(&settings, "claude").unwrap(), "claude");
         assert_eq!(command(&settings, "codex").unwrap(), "codex");
-        settings.apps[1].command = Some("ALL_PROXY=http://{server} codex".into());
-        settings.server = "studio.local:8899".into();
-        assert_eq!(command(&settings, "codex"), Err("proxyDirectNamesServer"));
         settings.apps[1].command = Some("codex --fast".into());
         assert_eq!(command(&settings, "codex").unwrap(), "codex --fast");
+        // `{server}` stood for a typed Pass-through address, which no longer exists.
+        settings.apps[1].command = Some("ALL_PROXY=http://{server} codex".into());
+        assert_eq!(command(&settings, "codex"), Err("proxyNamesServer"));
+        assert_eq!(command(&settings, "missing"), Err("proxyLaunchFailed"));
     }
 
     #[test]
@@ -387,9 +293,9 @@ mod tests {
         settings.apps[0].route = Route::Provider { server: "p-kimi".into() };
         assert_eq!(command(&settings, "claude"), Err("localOnly"));
         let device = "0123456789abcdef0123456789abcdef".to_owned();
-        settings.apps[0].route = Route::DevicePlan { device: device.clone() };
-        assert_eq!(command(&settings, "claude"), Err("routeNotYet"));
-        settings.apps[0].route = Route::DeviceProvider { device, server: "p-kimi".into() };
-        assert_eq!(command(&settings, "claude"), Err("routeNotYet"));
+        settings.apps[0].route = Route::DeviceProvider { device: device.clone(), server: "p-kimi".into() };
+        assert_eq!(command(&settings, "claude"), Err("localOnly"));
+        settings.apps[0].route = Route::DevicePlan { device };
+        assert_eq!(command(&settings, "claude"), Err("passThroughNeedsLaunch"));
     }
 }
