@@ -9,8 +9,9 @@
 //! time that does not depend on how close it came. It answers any other with 407 and opens nothing.
 //! It removes the key from the request and relays the connection over one stream to the device
 //! (`ssh <device> -- stream passthrough`), which checks Control and serves it as its Pass-through:
-//! the public internet only, on ports 443 and 80. Each tunnel or request takes one stream, over the
-//! master connection of that device. Everything of the launch ends when its client exits.
+//! the public internet only, on ports 443 and 80. Each tunnel or request takes one stream, over a
+//! pool of master connections to that device (`remote::stream`). Everything of the launch ends when
+//! its client exits.
 //!
 //! A desktop app (the App form of Claude or Codex) has a Chromium network stack, which cannot send
 //! the credentials of a proxy address. Its listener (`Admission::Open`) takes connections without a
@@ -42,8 +43,9 @@ pub const USER: &str = "lw";
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ANSWER: u64 = 256;
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(100);
-/// Connections of one launch at once. A client keeps a few tunnels open.
-const MAX_OPEN: usize = 32;
+/// Connections of one launch at once. A desktop app opens dozens of tunnels at once, and one device
+/// carries 64 streams (`remote::stream`).
+const MAX_OPEN: usize = 64;
 /// Connections that one keyless listener keeps in its log, newest first.
 const LOG_LIMIT: usize = 200;
 const LOG_TEXT_LIMIT: usize = 120;

@@ -174,6 +174,9 @@ enum Mode {
     ShellMaster,
     /// Ask the master of a shell session to exit.
     ShellExit,
+    /// Open one master of the streams of a peer (`PoolName`). It logs in once, through our askpass,
+    /// and stays in the background while streams ride on it, and for the given seconds after the last.
+    StreamMaster(u64),
 }
 
 /// How long the master of a shell waits for its terminal, and stays after the shell ends if the
@@ -197,6 +200,48 @@ impl ShellName {
     }
 }
 
+/// The socket name of one master of the streams of a peer: `m`, the slot, and the 16 bytes of the
+/// device id in lowercase base32. It is shorter than a device id, which `socket_fits` counts, and is
+/// never one, nor a `ShellName`, because base32 has letters past `f` and the name starts with `m`.
+/// The id is kept whole, so two peers never share a master, whatever ids they have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolName(String);
+
+impl PoolName {
+    /// The alphabet of RFC 4648 base32, in lowercase, because macOS folders ignore case.
+    const ALPHABET: &'static [u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+    pub fn new(peer: &DeviceId, slot: usize) -> Result<Self, &'static str> {
+        if slot > 9 {
+            return Err("streamUnavailable");
+        }
+        let hex = peer.as_str().as_bytes();
+        let bytes: Vec<u8> = hex
+            .chunks(2)
+            .map(|pair| std::str::from_utf8(pair).ok().and_then(|pair| u8::from_str_radix(pair, 16).ok()))
+            .collect::<Option<_>>()
+            .ok_or("streamUnavailable")?;
+        let mut name = format!("m{slot}");
+        let (mut buffer, mut bits) = (0u32, 0u32);
+        for byte in bytes {
+            buffer = (buffer << 8) | u32::from(byte);
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                name.push(char::from(Self::ALPHABET[((buffer >> bits) & 31) as usize]));
+            }
+        }
+        if bits > 0 {
+            name.push(char::from(Self::ALPHABET[((buffer << (5 - bits)) & 31) as usize]));
+        }
+        Ok(Self(name))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl Mode {
     fn profile(self) -> Profile {
         match self {
@@ -207,6 +252,7 @@ impl Mode {
             | Self::ControlCheck
             | Self::ShellMaster
             | Self::ShellExit
+            | Self::StreamMaster(_)
             | Self::Try => Profile::Device,
         }
     }
@@ -456,13 +502,14 @@ fn build(
     build_in(layout, destination, peer, mode, None)
 }
 
-/// `build`, with the master of one shell session for the shell modes.
+/// `build`, with the socket of another master: that of one shell session for the shell modes,
+/// which need one, or one master of the streams of the peer (`PoolName`), which a stream rides on.
 fn build_in(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
     mode: Mode,
-    shell: Option<&ShellName>,
+    socket: Option<&str>,
 ) -> Result<Command, &'static str> {
     let profile = mode.profile();
     let mut command = tool(SSH);
@@ -470,7 +517,7 @@ fn build_in(
     // to nothing, so it stays in batch mode and gets no askpass.
     let logs_in = matches!(
         mode,
-        Mode::Remote(RemoteCommand::Dispatch | RemoteCommand::Stream) | Mode::Try | Mode::ShellMaster
+        Mode::Remote(RemoteCommand::Dispatch | RemoteCommand::Stream) | Mode::Try | Mode::ShellMaster | Mode::StreamMaster(_)
     );
     if logs_in {
         super::askpass::configure(&mut command, &layout.socket_file());
@@ -496,18 +543,26 @@ fn build_in(
     // has a master of its own, opened by the app right before the terminal starts (`open_shell_master`),
     // because the terminal is not the app and gets no passphrase.
     // A try has a connection of its own too, so a live master never answers for another address.
+    // A stream never shares the master of the other requests either. One connection carries only a
+    // few sessions (`MaxSessions` of sshd, 10 by default), so the streams of a peer have masters of
+    // their own, which `stream::SshStreams` opens and fills. Without a socket a stream connects alone.
     let own_connection = matches!(mode, Mode::Try);
     let shell_mode = matches!(
         mode,
         Mode::Remote(RemoteCommand::Shell) | Mode::ShellMaster | Mode::ShellExit
     );
-    let name = match (shell_mode, shell) {
-        (true, Some(shell)) => shell.as_str().to_owned(),
-        (true, None) => return Err("shellUnavailable"),
-        (false, _) => peer.as_str().to_owned(),
+    let pool_mode = matches!(mode, Mode::Remote(RemoteCommand::Stream) | Mode::StreamMaster(_));
+    let name = match (shell_mode, pool_mode, socket) {
+        (true, _, Some(shell)) => Some(shell.to_owned()),
+        (true, _, None) => return Err("shellUnavailable"),
+        (false, true, socket) => socket.map(str::to_owned),
+        (false, false, socket) => Some(socket.unwrap_or(peer.as_str()).to_owned()),
     };
-    if let (Profile::Device, Some(directory), false) =
-        (profile, layout.control_dir(), own_connection)
+    if matches!(mode, Mode::StreamMaster(_)) && name.is_none() {
+        return Err("streamUnavailable");
+    }
+    if let (Profile::Device, Some(directory), false, Some(name)) =
+        (profile, layout.control_dir(), own_connection, name)
     {
         command.arg("-o").arg(format!("ControlPath={}", quote(directory, &format!("/{name}"))?));
     }
@@ -529,9 +584,17 @@ fn build_in(
         Mode::ShellExit => {
             command.args(["-O", "exit"]);
         }
+        Mode::StreamMaster(persist) => {
+            command
+                .args(["-o", "ControlMaster=yes", "-o"])
+                .arg(format!("ControlPersist={persist}"))
+                .arg("-N");
+        }
         Mode::Remote(RemoteCommand::Stream) => {
-            // The stream carries any bytes, and no tilde in them is an escape of ssh.
-            command.args(["-o", "EscapeChar=none"]);
+            // It rides on the master that the app opened for it and never becomes one. A master
+            // that is gone makes it connect alone. The stream carries any bytes, and no tilde in
+            // them is an escape of ssh.
+            command.args(["-o", "ControlMaster=no", "-o", "EscapeChar=none"]);
         }
         Mode::Remote(_) => {}
         Mode::ControlExit => {
@@ -565,7 +628,8 @@ fn build_in(
         | Mode::ControlCheck
         | Mode::PrintConfig(_)
         | Mode::ShellMaster
-        | Mode::ShellExit => {}
+        | Mode::ShellExit
+        | Mode::StreamMaster(_) => {}
     }
     Ok(command)
 }
@@ -591,7 +655,7 @@ pub fn open_shell_master(
 ) -> Result<(), &'static str> {
     let directory = layout.control_dir().ok_or("shellUnavailable")?;
     check_private_dir(directory)?;
-    let done = execute(build_in(layout, destination, peer, Mode::ShellMaster, Some(shell))?, &[], Duration::from_secs(20))?;
+    let done = execute(build_in(layout, destination, peer, Mode::ShellMaster, Some(shell.as_str()))?, &[], Duration::from_secs(20))?;
     if done.timed_out {
         return Err("sshTimeout");
     }
@@ -603,8 +667,52 @@ pub fn open_shell_master(
 
 /// Closes the master of one shell session. Succeeds when it is gone already.
 pub fn close_shell_master(layout: &Layout, destination: &Destination, peer: &DeviceId, shell: &ShellName) {
-    if let Ok(command) = build_in(layout, destination, peer, Mode::ShellExit, Some(shell)) {
+    if let Ok(command) = build_in(layout, destination, peer, Mode::ShellExit, Some(shell.as_str())) {
         let _ = execute(command, &[], Duration::from_secs(5));
+    }
+}
+
+/// True while the master of streams `pool` of this peer is alive. It sends nothing over the network.
+pub fn pool_master_alive(layout: &Layout, destination: &Destination, peer: &DeviceId, pool: &PoolName) -> bool {
+    layout.control_dir().is_some()
+        && build_in(layout, destination, peer, Mode::ControlCheck, Some(pool.as_str()))
+            .and_then(|command| execute(command, &[], Duration::from_secs(5)))
+            .is_ok_and(|done| done.success)
+}
+
+/// Opens the master of streams `pool` of this peer, which stays `persist` seconds after its last
+/// stream. The app starts it, so it gets the passphrase. The socket is checked to be ours before a
+/// stream uses it.
+pub fn open_stream_master(
+    layout: &Layout,
+    destination: &Destination,
+    peer: &DeviceId,
+    pool: &PoolName,
+    persist: u64,
+) -> Result<(), &'static str> {
+    let directory = layout.control_dir().ok_or("streamUnavailable")?;
+    check_private_dir(directory).map_err(|_| "streamUnavailable")?;
+    let command = build_in(layout, destination, peer, Mode::StreamMaster(persist), Some(pool.as_str()))?;
+    let done = execute(command, &[], Duration::from_secs(20))?;
+    if done.timed_out {
+        return Err("sshTimeout");
+    }
+    if !done.success {
+        return Err(classify_stderr(&done.stderr));
+    }
+    check_own_socket(&directory.join(pool.as_str())).map_err(|_| "streamUnavailable")
+}
+
+/// Closes every master of the streams of a peer, for example when its device is removed.
+pub fn stop_stream_masters(layout: &Layout, destination: &Destination, peer: &DeviceId, slots: usize) {
+    if layout.control_dir().is_none() {
+        return;
+    }
+    for slot in 0..slots {
+        let Ok(pool) = PoolName::new(peer, slot) else { continue };
+        if let Ok(command) = build_in(layout, destination, peer, Mode::ControlExit, Some(pool.as_str())) {
+            let _ = execute(command, &[], Duration::from_secs(5));
+        }
     }
 }
 
@@ -660,14 +768,16 @@ pub fn command(
 }
 
 /// The command that opens one byte stream to a named service of the destination, over the master
-/// of the peer: `stream <name>`, where the name comes from a validated `StreamName` only.
+/// of streams `pool` of the peer: `stream <name>`, where the name comes from a validated
+/// `StreamName` only. Without a pool it connects alone.
 pub fn stream_command(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
     name: &super::stream::StreamName,
+    pool: Option<&PoolName>,
 ) -> Result<Command, &'static str> {
-    let mut command = build(layout, destination, peer, Mode::Remote(RemoteCommand::Stream))?;
+    let mut command = build_in(layout, destination, peer, Mode::Remote(RemoteCommand::Stream), pool.map(PoolName::as_str))?;
     command.arg(name.argument());
     Ok(command)
 }
@@ -681,7 +791,7 @@ pub fn shell_command(
     peer: &DeviceId,
     shell: &ShellName,
 ) -> Result<Command, &'static str> {
-    build_in(layout, destination, peer, Mode::Remote(RemoteCommand::Shell), Some(shell))
+    build_in(layout, destination, peer, Mode::Remote(RemoteCommand::Shell), Some(shell.as_str()))
 }
 
 /// Closes the multiplexing master of a destination, for example when its device is removed.
@@ -841,6 +951,9 @@ pub fn classify_stderr(stderr: &str) -> &'static str {
         || has("offending")
     {
         "sshHostKeyChanged"
+    } else if has("session open refused") || has("administratively prohibited") {
+        // The master is full: the server takes no more sessions on that connection (`MaxSessions`).
+        "sshSessionRefused"
     } else if has("unable to negotiate") {
         // The other server offers none of our pinned algorithms.
         "sshAlgorithmsUnsupported"
@@ -1000,6 +1113,26 @@ mod tests {
     }
 
     #[test]
+    fn a_pool_name_keeps_the_whole_id_and_is_never_an_id_or_a_shell() {
+        let a = DeviceId::parse(&"ab".repeat(16)).unwrap();
+        let b = DeviceId::parse(&format!("{}ac", "ab".repeat(15))).unwrap();
+        let name = PoolName::new(&a, 0).unwrap();
+        assert_eq!(name.as_str().len(), 28);
+        assert!(name.as_str().starts_with("m0"));
+        assert!(name.as_str().bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()));
+        assert!(DeviceId::parse(name.as_str()).is_err());
+        let mut seen = std::collections::HashSet::new();
+        for id in [&a, &b] {
+            for slot in 0..10 {
+                assert!(seen.insert(PoolName::new(id, slot).unwrap().0), "{slot}");
+            }
+        }
+        assert_eq!(PoolName::new(&a, 10).err(), Some("streamUnavailable"));
+        // RFC 4648 base32 of sixteen 0xab bytes, in lowercase and without padding.
+        assert_eq!(&name.as_str()[2..], "vov2xk5lvov2xk5lvov2xk5lvm");
+    }
+
+    #[test]
     fn config_quotes_paths_and_escapes_percent() {
         let layout = layout_at(
             "/Users/me/Library/Application Support/app 100%/remote",
@@ -1124,16 +1257,39 @@ mod tests {
             args(Mode::Remote(RemoteCommand::Dispatch)),
             expect(&["-o", "BatchMode=no"], Some("dispatch"))
         );
-        // A stream rides on the same master, may open it, and names its service in one last argument.
+        // A stream rides on a master of the streams of the peer, never becomes one, may log in alone
+        // when that master is gone, and names its service in one last argument.
         let name = crate::remote::stream::StreamName::provider("p-0a1b2c3d4e5f").unwrap();
-        let stream: Vec<String> = stream_command(&layout, &destination, &peer(), &name)
+        let pool = PoolName::new(&peer(), 3).unwrap();
+        let stream: Vec<String> = stream_command(&layout, &destination, &peer(), &name, Some(&pool))
             .unwrap()
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        let mut expected = expect(&["-o", "BatchMode=no", "-o", "EscapeChar=none"], Some("stream"));
+        let mut expected = expect(&["-o", "BatchMode=no", "-o", "ControlMaster=no", "-o", "EscapeChar=none"], Some("stream"));
         expected.push("provider:p-0a1b2c3d4e5f".into());
+        let path = format!("ControlPath=\"/tmp/lw-501/{}\"", pool.as_str());
+        let at = expected.iter().position(|arg| arg.starts_with("ControlPath=")).unwrap();
+        expected[at] = path.clone();
         assert_eq!(stream, expected);
+        // Without a pool it has no socket, so it connects alone.
+        let alone: Vec<String> = stream_command(&layout, &destination, &peer(), &name, None)
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!alone.iter().any(|arg| arg.starts_with("ControlPath")), "{alone:?}");
+        // The master of that pool logs in, waits in the background, and stays for its seconds.
+        let master: Vec<String> = build_in(&layout, &destination, &peer(), Mode::StreamMaster(7), Some(pool.as_str()))
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let mut expected = expect(&["-o", "BatchMode=no", "-o", "ControlMaster=yes", "-o", "ControlPersist=7", "-N"], None);
+        let at = expected.iter().position(|arg| arg.starts_with("ControlPath=")).unwrap();
+        expected[at] = path;
+        assert_eq!(master, expected);
+        assert_eq!(build(&layout, &destination, &peer(), Mode::StreamMaster(7)).err(), Some("streamUnavailable"));
         assert_eq!(command(&layout, &destination, &peer(), RemoteCommand::Stream).err(), Some("commandNotAllowed"));
         assert_eq!(args(Mode::ControlExit), expect(&["-O", "exit"], None));
         assert_eq!(
@@ -1302,6 +1458,10 @@ mod tests {
             ("ssh: Could not resolve hostname imac.local: nodename nor servname provided, or not known", "sshUnreachable"),
             ("Connection closed by 10.0.0.9 port 22", "sshUnreachable"),
             ("kex_exchange_identification: read: Connection reset by peer", "sshUnreachable"),
+            // What OpenSSH 10.3 printed when the server took no more sessions on the master: it fell
+            // back to a connection of its own, which the server then dropped (`MaxStartups`).
+            ("mux_client_request_session: session request failed: Session open refused by peer\r\nkex_exchange_identification: read: Connection reset by peer\r\n", "sshSessionRefused"),
+            ("channel 11: open failed: administratively prohibited: open failed", "sshSessionRefused"),
             ("", "sshFailed"),
             ("something else", "sshFailed"),
         ];
@@ -2106,6 +2266,7 @@ mod tests {
         let mut answer = String::new();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(&stranger), &mut answer).unwrap();
         assert!(answer.contains("streamCaller"), "{answer}");
+        stop_stream_masters(&rig.layout, &destination, &peer(), crate::remote::stream::MAX_MASTERS);
         stop_master(&rig.layout, &destination, &peer()).unwrap();
         controller.stop_all();
         drop(sshd);
@@ -2249,8 +2410,210 @@ mod tests {
             assert!(refusals.iter().any(|outcome| outcome == code), "{code} in {refusals:?}");
         }
         assert!(log.iter().any(|entry| entry.request == "passThroughStream" && entry.outcome == "ok"));
+        stop_stream_masters(&rig.layout, &destination, &peer(), crate::remote::stream::MAX_MASTERS);
         stop_master(&rig.layout, &destination, &peer()).unwrap();
         controller.stop_all();
+        drop(sshd);
+    }
+
+    /// A target with its Pass-through on for any target, an sshd of our own with the built program as
+    /// its forced command, and an upstream that greets and then echoes in upper case. Nothing when the
+    /// machine or the build cannot run it, with the reason.
+    struct PassThroughRig {
+        rig: Rig,
+        sshd: Server,
+        destination: Destination,
+        upstream: u16,
+    }
+
+    fn pass_through_rig(label: &str) -> Option<PassThroughRig> {
+        use crate::remote::peers::testing::{peer as known, ID_A};
+        use std::io::Write;
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            eprintln!("skipped: no system ssh and sshd");
+            return None;
+        }
+        let user = crate::remote::access::current_user()?;
+        let program = pass_through_program()?;
+        let rig = rig(label)?;
+        *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
+        rig.peers.insert(known(ID_A, "Laptop")).unwrap();
+        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        let host = keygen(&rig.base.join("host_key"));
+        let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
+        // The sshd keeps its defaults: 10 sessions on one connection, and 10 handshakes at once.
+        let sshd = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced)?;
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                thread::spawn(move || {
+                    let _ = stream.write_all(b"hello\n");
+                    let mut chunk = [0u8; 4096];
+                    while let Ok(read) = stream.read(&mut chunk) {
+                        if read == 0 || stream.write_all(&chunk[..read].to_ascii_uppercase()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        Some(PassThroughRig { rig, sshd, destination, upstream })
+    }
+
+    /// One tunnel to the upstream, read up to its greeting. Every read has a limit: a stream that
+    /// does not answer in time is closed, so the test never hangs.
+    struct Tunnel {
+        stream: crate::providers::DeviceStream,
+        echoes: mpsc::Receiver<Vec<u8>>,
+    }
+
+    impl Tunnel {
+        fn open(streams: &crate::remote::stream::SshStreams, upstream: u16) -> Result<Self, String> {
+            use crate::providers::{DeviceStreams, StreamTarget};
+            let mut stream = streams.open(peer().as_str(), StreamTarget::PassThrough).map_err(str::to_owned)?;
+            write!(stream.writer, "CONNECT 127.0.0.1:{upstream} HTTP/1.1\r\nHost: 127.0.0.1:{upstream}\r\n\r\n").map_err(|e| e.to_string())?;
+            stream.writer.flush().map_err(|e| e.to_string())?;
+            let mut reader = std::mem::replace(&mut stream.reader, Box::new(std::io::empty()));
+            let (sender, echoes) = mpsc::channel();
+            thread::spawn(move || {
+                let mut chunk = [0u8; 4096];
+                while let Ok(read) = reader.read(&mut chunk) {
+                    if read == 0 || sender.send(chunk[..read].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut tunnel = Self { stream, echoes };
+            let head = tunnel.read_until(b"hello\n");
+            if !head.ends_with(b"hello\n") {
+                tunnel.stream.end.close();
+                return Err(format!("{:?}", String::from_utf8_lossy(&head)));
+            }
+            Ok(tunnel)
+        }
+
+        fn read_until(&mut self, needle: &[u8]) -> Vec<u8> {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let mut seen = Vec::new();
+            while !seen.windows(needle.len()).any(|window| window == needle) {
+                match self.echoes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(bytes) => seen.extend_from_slice(&bytes),
+                    Err(_) => break,
+                }
+            }
+            seen
+        }
+
+        fn echo(&mut self, text: &str) -> bool {
+            self.stream.writer.write_all(text.as_bytes()).and_then(|()| self.stream.writer.flush()).is_ok()
+                && String::from_utf8_lossy(&self.read_until(text.to_ascii_uppercase().as_bytes())).contains(&text.to_ascii_uppercase())
+        }
+    }
+
+    impl Drop for Tunnel {
+        fn drop(&mut self) {
+            self.stream.end.close();
+        }
+    }
+
+    /// Chromium opens dozens of tunnels at once. Over one master, sshd refuses every session past its
+    /// tenth (`MaxSessions`), and the handshakes that ssh then starts alone pass its 10 at once
+    /// (`MaxStartups`). The pool opens a master for each 8 streams, one at a time, so 30 tunnels at
+    /// once all get through, and sshd refuses nothing.
+    #[test]
+    fn thirty_tunnels_at_once_get_through_a_pool_of_masters() {
+        use crate::remote::stream::{SshStreams, MAX_MASTERS, SESSIONS_PER_MASTER};
+        let Some(PassThroughRig { rig, sshd, destination, upstream }) = pass_through_rig("pool") else { return };
+        let found = destination.clone();
+        let streams = SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone())));
+        let tunnels: Vec<Result<Tunnel, String>> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..30).map(|_| scope.spawn(|| Tunnel::open(&streams, upstream))).collect();
+            handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+        });
+        let failed: Vec<_> = tunnels.iter().filter_map(|tunnel| tunnel.as_ref().err()).collect();
+        assert!(failed.is_empty(), "{failed:?}");
+        let mut tunnels: Vec<Tunnel> = tunnels.into_iter().map(Result::unwrap).collect();
+        for (index, tunnel) in tunnels.iter_mut().enumerate() {
+            assert!(tunnel.echo(&format!("ping {index}\n")), "tunnel {index}");
+        }
+        let used = streams.used(peer().as_str());
+        assert_eq!(used.iter().sum::<usize>(), 30, "{used:?}");
+        assert!(used.iter().all(|count| *count <= SESSIONS_PER_MASTER), "{used:?}");
+        assert_eq!(used[..4], [8, 8, 8, 6], "the first masters fill first: {used:?}");
+        // One login for each master, through our askpass, and none for a stream.
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 4);
+        let log = fs::read_to_string(&sshd.log).unwrap();
+        assert!(!log.contains("no more sessions") && !log.contains("Maxstartups"), "{log}");
+        assert_eq!(log.matches("Accepted publickey").count(), 4, "{log}");
+        drop(tunnels);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while streams.used(peer().as_str()).iter().sum::<usize>() > 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(streams.used(peer().as_str()), [0; MAX_MASTERS]);
+        stop_stream_masters(&rig.layout, &destination, &peer(), MAX_MASTERS);
+        drop(sshd);
+    }
+
+    /// The pool is bounded: past `MAX_MASTERS` full masters the next stream is refused at once, with
+    /// a code, and a place that frees takes the next one.
+    #[test]
+    fn a_full_pool_refuses_with_a_code_and_takes_the_next_after_one_ends() {
+        use crate::remote::stream::{SshStreams, MAX_MASTERS, SESSIONS_PER_MASTER};
+        let Some(PassThroughRig { rig, sshd, destination, upstream }) = pass_through_rig("full") else { return };
+        let found = destination.clone();
+        let streams = SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone())));
+        let all = MAX_MASTERS * SESSIONS_PER_MASTER;
+        let mut tunnels: Vec<Tunnel> = (0..all).map(|index| Tunnel::open(&streams, upstream).unwrap_or_else(|why| panic!("{index}: {why}"))).collect();
+        assert_eq!(streams.used(peer().as_str()), [SESSIONS_PER_MASTER; MAX_MASTERS]);
+        assert_eq!(Tunnel::open(&streams, upstream).err().as_deref(), Some("streamsFull"));
+        drop(tunnels.pop());
+        let mut next = Tunnel::open(&streams, upstream).unwrap();
+        assert!(next.echo("again\n"));
+        let log = fs::read_to_string(&sshd.log).unwrap();
+        assert!(!log.contains("no more sessions"), "{log}");
+        drop((tunnels, next));
+        stop_stream_masters(&rig.layout, &destination, &peer(), MAX_MASTERS);
+        drop(sshd);
+    }
+
+    /// A master that carries a stream stays while data flows, past its idle time. An extra master
+    /// whose streams ended closes after that time, and a new stream opens it again.
+    #[test]
+    fn a_long_stream_outlives_the_idle_time_and_an_idle_extra_master_closes() {
+        use crate::remote::stream::{SshStreams, MAX_MASTERS, SESSIONS_PER_MASTER};
+        let Some(PassThroughRig { rig, sshd, destination, upstream }) = pass_through_rig("idle") else { return };
+        let found = destination.clone();
+        // A master with no stream yet counts its idle time too, so a busy machine needs a little.
+        let streams = SshStreams::with_persist(rig.layout.clone(), Box::new(move |_| Ok(found.clone())), 2);
+        let mut long = Tunnel::open(&streams, upstream).unwrap();
+        let mut others: Vec<Tunnel> = (0..SESSIONS_PER_MASTER).map(|_| Tunnel::open(&streams, upstream).unwrap()).collect();
+        assert_eq!(streams.used(peer().as_str())[..2], [SESSIONS_PER_MASTER, 1]);
+        let first = PoolName::new(&peer(), 0).unwrap();
+        let second = PoolName::new(&peer(), 1).unwrap();
+        assert!(pool_master_alive(&rig.layout, &destination, &peer(), &second));
+        // Only the long one stays, on the first master.
+        others.clear();
+        let started = Instant::now();
+        let mut beats = 0;
+        while started.elapsed() < Duration::from_secs(5) {
+            assert!(long.echo(&format!("beat {beats}\n")), "the stream was cut after {:?}", started.elapsed());
+            beats += 1;
+            thread::sleep(Duration::from_millis(250));
+        }
+        assert!(pool_master_alive(&rig.layout, &destination, &peer(), &first));
+        assert!(!pool_master_alive(&rig.layout, &destination, &peer(), &second), "the idle extra master stayed");
+        assert_eq!(streams.used(peer().as_str())[..2], [1, 0]);
+        // The next streams fill the first master and open the second one again.
+        let more: Vec<Tunnel> = (0..SESSIONS_PER_MASTER).map(|_| Tunnel::open(&streams, upstream).unwrap()).collect();
+        assert!(pool_master_alive(&rig.layout, &destination, &peer(), &second));
+        assert!(long.echo("still here\n"));
+        drop((more, long));
+        stop_stream_masters(&rig.layout, &destination, &peer(), MAX_MASTERS);
         drop(sshd);
     }
 

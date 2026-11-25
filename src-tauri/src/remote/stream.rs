@@ -10,8 +10,14 @@
 //!
 //! # The path of one stream
 //!
-//! 1. The controller runs `ssh <peer> -- stream provider:<server id>` (`ssh::stream_command`) over the
-//!    master connection of that peer, so a new stream costs a channel, not a handshake.
+//! 1. The controller runs `ssh <peer> -- stream provider:<server id>` (`ssh::stream_command`) over a
+//!    master connection of the streams of that peer, so a new stream costs a channel, not a handshake.
+//!    sshd takes 10 sessions on one connection by default (`MaxSessions`), and a desktop app opens
+//!    dozens of tunnels at once. So the streams of a peer have a pool of masters of their own
+//!    (`Pool`): each carries at most `SESSIONS_PER_MASTER`, a new one opens only when all are full,
+//!    one at a time, and an extra one closes `MASTER_PERSIST` seconds after its last stream. Over one
+//!    master, OpenSSH 10.3 falls back to a connection per stream after the tenth, and sshd drops
+//!    the handshakes past 10 at once (`MaxStartups`) before the app there hears of them.
 //! 2. sshd runs the forced command of the peer's `authorized_keys` line, `<app> remote --peer <id>`,
 //!    which stays as it is: `restrict` keeps every kind of forwarding off. The helper reads
 //!    `SSH_ORIGINAL_COMMAND` and accepts exactly `stream provider:<id>`, with a slug id
@@ -38,9 +44,12 @@ use super::{
     ssh, Layout,
 };
 use crate::providers::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 /// The word of a stream in the remote command.
@@ -95,12 +104,91 @@ impl StreamName {
     }
 }
 
-/// Ends the ssh of one stream.
-struct SshStreamEnd(Arc<dyn client::End>);
+/// Streams that one master carries at most. sshd takes 10 sessions on one connection by default, and
+/// a session that just ended may still count there for a moment.
+pub const SESSIONS_PER_MASTER: usize = 8;
+/// Masters of streams that one device has at most, so it has 64 streams at once.
+pub const MAX_MASTERS: usize = 8;
+/// How long an idle master of streams stays, in seconds, so a burst of requests reuses it. It counts
+/// from its open too, before its first stream rides on it.
+pub const MASTER_PERSIST: u64 = 60;
+
+/// The masters of the streams of one device.
+#[derive(Default)]
+struct Masters {
+    /// Streams on each master now, and whether it was found alive since its last stream ended.
+    slots: Mutex<[(usize, bool); MAX_MASTERS]>,
+    /// One master of a device opens at a time, so one handshake at most waits at its server.
+    opening: Mutex<()>,
+}
+
+impl Masters {
+    /// Takes a place on the first master with room. The first masters fill first, so the extra ones
+    /// go idle and close.
+    fn reserve(self: &Arc<Self>) -> Result<Lease, &'static str> {
+        let mut slots = self.slots.lock().map_err(|_| "streamUnavailable")?;
+        let slot = slots.iter().position(|(used, _)| *used < SESSIONS_PER_MASTER).ok_or("streamsFull")?;
+        slots[slot].0 += 1;
+        Ok(Lease { masters: self.clone(), slot, held: AtomicBool::new(true) })
+    }
+
+    fn ready(&self, slot: usize) -> bool {
+        self.slots.lock().is_ok_and(|slots| slots[slot].1)
+    }
+
+    fn set_ready(&self, slot: usize) {
+        if let Ok(mut slots) = self.slots.lock() {
+            slots[slot].1 = true;
+        }
+    }
+
+    #[cfg(test)]
+    fn used(&self) -> [usize; MAX_MASTERS] {
+        self.slots.lock().map(|slots| slots.map(|(used, _)| used)).unwrap_or_default()
+    }
+}
+
+/// A place of one stream on a master. It is given back once, when the stream ends.
+struct Lease {
+    masters: Arc<Masters>,
+    slot: usize,
+    held: AtomicBool,
+}
+
+impl Lease {
+    fn release(&self) {
+        if !self.held.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(mut slots) = self.masters.slots.lock() {
+            let (used, ready) = &mut slots[self.slot];
+            *used = used.saturating_sub(1);
+            // An idle master closes after its time, so the next stream checks it again.
+            if *used == 0 {
+                *ready = false;
+            }
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// Ends the ssh of one stream, and gives its place on the master back.
+struct SshStreamEnd {
+    end: Arc<dyn client::End>,
+    lease: Option<Lease>,
+}
 
 impl StreamEnd for SshStreamEnd {
     fn close(&self) {
-        self.0.close();
+        self.end.close();
+        if let Some(lease) = &self.lease {
+            lease.release();
+        }
     }
 }
 
@@ -112,11 +200,36 @@ pub struct SshStreams {
     layout: Layout,
     addresses: Box<Addresses>,
     configured: AtomicBool,
+    persist: u64,
+}
+
+/// The masters of every device, by their socket folder and device. Each launch has `SshStreams` of
+/// its own, and the sockets are shared, so their counts are too.
+fn all_masters() -> &'static Mutex<HashMap<(std::path::PathBuf, String), Arc<Masters>>> {
+    static ALL: std::sync::OnceLock<Mutex<HashMap<(std::path::PathBuf, String), Arc<Masters>>>> = std::sync::OnceLock::new();
+    ALL.get_or_init(Mutex::default)
 }
 
 impl SshStreams {
     pub fn new(layout: Layout, addresses: Box<Addresses>) -> Self {
-        Self { layout, addresses, configured: AtomicBool::new(false) }
+        Self::with_persist(layout, addresses, MASTER_PERSIST)
+    }
+
+    /// The same, with masters that stay `persist` seconds after their last stream.
+    pub fn with_persist(layout: Layout, addresses: Box<Addresses>, persist: u64) -> Self {
+        Self { layout, addresses, configured: AtomicBool::new(false), persist }
+    }
+
+    fn masters(&self, device: &str) -> Result<Arc<Masters>, &'static str> {
+        let folder = self.layout.control_dir().ok_or("streamUnavailable")?.to_path_buf();
+        let mut all = all_masters().lock().map_err(|_| "streamUnavailable")?;
+        Ok(all.entry((folder, device.to_owned())).or_default().clone())
+    }
+
+    /// Streams on each master of a device now.
+    #[cfg(test)]
+    pub fn used(&self, device: &str) -> [usize; MAX_MASTERS] {
+        self.masters(device).map(|masters| masters.used()).unwrap_or_default()
     }
 }
 
@@ -129,8 +242,29 @@ impl DeviceStreams for SshStreams {
             self.configured.store(true, Ordering::Release);
         }
         let destination = (self.addresses)(device)?;
-        let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name)?)?;
-        Ok(DeviceStream { reader: pipes.reader, writer: pipes.writer, end: Arc::new(SshStreamEnd(pipes.end)) })
+        // Without a folder for sockets, each stream connects alone.
+        if self.layout.control_dir().is_none() {
+            let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name, None)?)?;
+            return Ok(DeviceStream { reader: pipes.reader, writer: pipes.writer, end: Arc::new(SshStreamEnd { end: pipes.end, lease: None }) });
+        }
+        let masters = self.masters(device)?;
+        let lease = masters.reserve()?;
+        let pool = ssh::PoolName::new(&peer, lease.slot)?;
+        if !masters.ready(lease.slot) {
+            let _opening = masters.opening.lock().map_err(|_| "streamUnavailable")?;
+            if !masters.ready(lease.slot) {
+                if !ssh::pool_master_alive(&self.layout, &destination, &peer, &pool) {
+                    ssh::open_stream_master(&self.layout, &destination, &peer, &pool, self.persist)?;
+                }
+                masters.set_ready(lease.slot);
+            }
+        }
+        let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name, Some(&pool))?)?;
+        Ok(DeviceStream {
+            reader: pipes.reader,
+            writer: pipes.writer,
+            end: Arc::new(SshStreamEnd { end: pipes.end, lease: Some(lease) }),
+        })
     }
 }
 
@@ -167,6 +301,28 @@ mod tests {
         assert_eq!(StreamName::from_command(&format!("stream provider:{}", "a".repeat(65))), None);
         assert!(StreamName::from_command(&format!("stream provider:{}", "a".repeat(64))).is_some());
         assert_eq!(StreamName::provider("p/x").err(), Some("streamInvalid"));
+    }
+
+    #[test]
+    fn the_pool_fills_the_first_masters_and_refuses_past_its_bound() {
+        let masters = Arc::new(Masters::default());
+        let leases: Vec<Lease> = (0..MAX_MASTERS * SESSIONS_PER_MASTER).map(|_| masters.reserve().unwrap()).collect();
+        assert_eq!(masters.used(), [SESSIONS_PER_MASTER; MAX_MASTERS]);
+        assert_eq!(leases[SESSIONS_PER_MASTER].slot, 1);
+        assert_eq!(masters.reserve().err(), Some("streamsFull"));
+        masters.set_ready(3);
+        // A place is given back once, however often its stream ends.
+        let lease = &leases[3 * SESSIONS_PER_MASTER];
+        lease.release();
+        lease.release();
+        assert_eq!(masters.used()[3], SESSIONS_PER_MASTER - 1);
+        assert!(masters.ready(3), "a master with streams on it stays known");
+        assert_eq!(masters.reserve().unwrap().slot, 3);
+        drop(leases);
+        assert_eq!(masters.used(), [0; MAX_MASTERS]);
+        // An idle master may close, so it is checked again before its next stream.
+        assert!(!masters.ready(3));
+        assert_eq!(masters.reserve().unwrap().slot, 0);
     }
 
     #[test]
