@@ -1748,7 +1748,7 @@ impl Host for AppHost {
         params.insert("device".to_owned(), device);
         let key = match (&item.text, &item.name) {
             (Some(text), _) => {
-                params.insert("item".to_owned(), text.clone());
+                params.insert("item".to_owned(), crate::inbox::preview(text));
                 "mailboxText"
             }
             (None, name) => {
@@ -1777,7 +1777,7 @@ impl Host for AppHost {
         let mut params = std::collections::BTreeMap::new();
         params.insert("device".to_owned(), device.clone());
         params.insert("name".to_owned(), device);
-        params.insert("item".to_owned(), item.text.clone().or_else(|| item.name.clone()).unwrap_or_default());
+        params.insert("item".to_owned(), crate::inbox::preview(item.text.as_deref().or(item.name.as_deref()).unwrap_or_default()));
         if let Some(reason) = &item.error {
             params.insert("detail".to_owned(), reason.clone());
         }

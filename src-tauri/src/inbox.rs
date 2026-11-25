@@ -149,6 +149,22 @@ fn clean_value(text: &str) -> String {
     text.chars().take(MAX_PARAM_VALUE).collect()
 }
 
+/// The most characters of a text from another device that a notification shows. `validate` keeps a name to as many.
+pub const MAX_PREVIEW: usize = 60;
+
+/// The start of a text for a notification: one line, at most `MAX_PREVIEW` characters, and an
+/// ellipsis when it was longer. A longer value would fail `validate`, and the notification with it.
+pub fn preview(text: &str) -> String {
+    // `validate` cleans the result again, with the rules of a name.
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_PREVIEW {
+        return line;
+    }
+    let mut short: String = line.chars().take(MAX_PREVIEW - 1).collect();
+    short.push('…');
+    short
+}
+
 /// Checks a notification at the boundary and cleans its values.
 pub fn validate(entry: NewEntry) -> Result<NewEntry, &'static str> {
     if !is_key(&entry.key)
@@ -491,6 +507,19 @@ mod tests {
         inbox.add(entry("first"), Repeat::Allow).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn a_long_text_still_makes_a_notification_with_its_start() {
+        let text = format!("first line\n{}", "x".repeat(8 * 1024));
+        let mut new = entry("mailboxText");
+        new.params.insert("item".into(), preview(&text));
+        let cleaned = validate(new).unwrap();
+        let item = &cleaned.params["item"];
+        assert_eq!(item.chars().count(), MAX_PREVIEW);
+        assert!(item.starts_with("first line x"));
+        assert!(item.ends_with('…'));
+        assert_eq!(preview("  short\ttext "), "short text");
     }
 
     #[test]
