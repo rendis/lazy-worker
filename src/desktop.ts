@@ -33,8 +33,6 @@ export type ProxyApp = {
   /** True when the app has its own command. A remote device gets `command: null` and only this flag. */
   custom?: boolean;
   quickStart: boolean;
-  /** The desktop app or the command-line program of a built-in tool. */
-  variant: "app" | "code";
   /** Who answers and where the requests leave from. Only the person at this device changes it. */
   route: ClientRoute;
   /** The models the tool asks the provider for. An empty name keeps the one the server sets. */
@@ -58,10 +56,24 @@ export type ClientRoute =
 export type CommandLine = { line: string; keyed: boolean };
 /** A line copied with a key of its own: the line with its key masked, and the session that Revoke ends. */
 export type CopiedLine = { line: string; session: string | null };
-/** A copied line whose key lives now. `at` is in seconds since the Unix epoch. */
-export type ProxyCopy = { id: string; app: string; at: number };
+/** A copied line whose key lives now, with its key masked. `at` is in seconds since the Unix epoch. */
+export type ProxyCopy = { id: string; app: string; at: number; line: string };
 export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
+/**
+ * The built-in tools, in the order the Client view shows them. Each form is a client of its own. Keep the ids, names,
+ * and commands equal to `BuiltIn` in `src-tauri/src/proxy/apps.rs`.
+ */
+export const builtInClients = [
+  { id: "claude-app", name: "Claude App", icon: "sparkles", tool: "claude", app: true, command: "open -a Claude" },
+  { id: "claude-code", name: "Claude Code", icon: "sparkles", tool: "claude", app: false, command: "claude" },
+  { id: "codex-app", name: "Codex App", icon: "terminal", tool: "codex", app: true, command: "open -b com.openai.codex" },
+  { id: "codex-code", name: "Codex Code", icon: "terminal", tool: "codex", app: false, command: "codex" },
+] as const;
+export type BuiltInClient = (typeof builtInClients)[number];
+export function builtInClient(id: string): BuiltInClient | undefined {
+  return builtInClients.find(client => client.id === id);
+}
 export type ProxySettings = {
   role: "server" | "client";
   /** The loopback port of this Mac's Pass-through. */
@@ -86,7 +98,11 @@ export type LidMode = "sleep" | "charger" | "always";
 export type LidStatus = { supported: boolean; external: boolean };
 /** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
 export type UpdateStatus = { version: string | null; checked: number | null };
-export type ProxyInstalls = { claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean };
+/** Which built-in tools are on this Mac, and which desktop apps run now. */
+export type ProxyInstalls = {
+  claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;
+  claudeAppRunning: boolean; codexAppRunning: boolean;
+};
 /** How the gateway hands the key to the Anthropic side of a provider. The Responses side always uses Bearer. */
 export type ProviderKeyHeader = "bearer" | "xApiKey";
 export type ProviderModels = {
@@ -434,16 +450,9 @@ export const defaults: Preferences = {
   proxy: {
     role: "server",
     port: 8899,
-    apps: [
-      {
-        id: "claude", name: "Claude", icon: "sparkles", command: null, quickStart: false, variant: "app",
-        route: { kind: "plan" }, models: noClientModels,
-      },
-      {
-        id: "codex", name: "Codex", icon: "terminal", command: null, quickStart: false, variant: "app",
-        route: { kind: "plan" }, models: noClientModels,
-      },
-    ],
+    apps: builtInClients.map(({ id, name, icon }) => ({
+      id, name, icon, command: null, quickStart: false, route: { kind: "plan" }, models: noClientModels,
+    })),
   },
 };
 
@@ -485,7 +494,9 @@ function loadPreviewPreferences(): Preferences {
   const { mode, flags, seconds, pid } = saved.caffeinate ?? {};
   // A preview saved before the route keeps what it chose, as the native migration does. The typed Pass-through
   // address is gone, so a route through it leaves from this Mac.
-  type OldApp = Omit<ProxyApp, "route"> & { route?: ClientRoute | { kind: "passThrough" }; connection?: "direct" | "proxy"; provider?: string | null };
+  type OldApp = Omit<ProxyApp, "route"> & {
+    route?: ClientRoute | { kind: "passThrough" }; connection?: "direct" | "proxy"; provider?: string | null; variant?: "app" | "code";
+  };
   const routeOf = ({ route, provider }: OldApp): ClientRoute => route && route.kind !== "passThrough" ? route
     : provider && !route ? { kind: "provider", server: provider } : { kind: "plan" };
   // The address list and the typed server address of before are gone.
@@ -498,10 +509,13 @@ function loadPreviewPreferences(): Preferences {
     proxy: {
       ...defaults.proxy,
       ...savedProxy,
-      apps: ((saved.proxy?.apps ?? defaults.proxy.apps) as OldApp[]).map((old: OldApp) => {
-        const { connection, provider, ...app } = old;
-        return { ...app, variant: app.variant ?? "app", route: routeOf(old), models: { ...noClientModels, ...app.models } };
-      }),
+      // A built-in Claude or Codex becomes the client of its saved form, as the native migration does, and the other
+      // form starts from its defaults.
+      apps: arrangeClients(((saved.proxy?.apps ?? defaults.proxy.apps) as OldApp[]).map((old: OldApp): ProxyApp => {
+        const { connection, provider, variant, ...app } = old;
+        const id = app.id === "claude" || app.id === "codex" ? `${app.id}-${variant ?? "app"}` : app.id;
+        return { ...app, id, route: routeOf(old), models: { ...noClientModels, ...app.models } };
+      })),
     },
     caffeinate: {
       mode: !mode || mode === "command" ? defaults.caffeinate.mode : mode,
@@ -510,6 +524,15 @@ function loadPreviewPreferences(): Preferences {
       pid: pid ?? null,
     },
   };
+}
+
+/** The built-in tools first, in their order, then the tools of the user's own, as `arrange_built_ins` keeps them. */
+function arrangeClients(apps: ProxyApp[]): ProxyApp[] {
+  const own = builtInClients.map(({ id, name, icon }) => {
+    const saved = apps.find(app => app.id === id);
+    return saved ? { ...saved, name, icon } : { ...defaults.proxy.apps.find(app => app.id === id)! };
+  });
+  return [...own, ...apps.filter(app => !builtInClient(app.id))];
 }
 
 function savePreviewPreferences(preferences: Preferences): void {
@@ -2050,7 +2073,11 @@ export const desktop = {
     return native ? call("getRemoteLog") : previewLogList().map(entry => ({ ...entry }));
   },
   async detectProxyApps(): Promise<ProxyInstalls> {
-    return native ? call("detectProxyApps") : { claudeCode: true, claudeApp: true, codexCode: false, codexApp: true };
+    // A preview shows a running Claude App with `?app-running`.
+    return native ? call("detectProxyApps") : {
+      claudeCode: true, claudeApp: true, codexCode: false, codexApp: true,
+      claudeAppRunning: previewQuery.has("app-running"), codexAppRunning: false,
+    };
   },
   /** Opens a proxy client. One that leaves through the Pass-through of a device needs Control there and that Pass-through on. */
   async launchProxyApp(id: string): Promise<void> {
@@ -2063,7 +2090,6 @@ export const desktop = {
       if (!hub.ready.passthrough) throw "hubChannelUnavailable";
     }
     if (app?.route.kind === "devicePlan") {
-      if (app.command !== null && app.variant === "app" && (app.id === "claude" || app.id === "codex")) throw "passThroughAppEdited";
       const shared = await desktop.remoteSharedProviders(app.route.device);
       if (!shared.control) throw "passThroughNeedsControl";
       if (!shared.passThrough) throw "passThroughOffOn";
@@ -2230,7 +2256,7 @@ export const desktop = {
     if (native) return call("previewProxyCommand", { id });
     const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
     if (!app) throw "proxyLaunchFailed";
-    const tool = app.command ?? (app.id === "claude" ? (app.variant === "app" ? "open -a Claude" : "claude") : app.variant === "app" ? "open -b com.openai.codex" : "codex");
+    const tool = app.command ?? builtInClient(app.id)?.command ?? "";
     const proxy = "http://lw:•••@127.0.0.1:<port>";
     switch (app.route.kind) {
       case "plan": return { line: tool, keyed: false };
@@ -2239,7 +2265,7 @@ export const desktop = {
       case "hubClaudePlan":
         return { line: "ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/anthropic CLAUDE_CODE_OAUTH_TOKEN=••• ANTHROPIC_API_KEY= CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude", keyed: true };
       default:
-        return app.id === "codex"
+        return app.id === "codex-code"
           ? { line: "LAZY_WORKER_TOKEN=••• codex -c 'model_provider=\"lazyworker\"' -c 'model_providers.lazyworker.base_url=\"http://127.0.0.1:<port>/openai/v1\"'", keyed: true }
           : { line: "ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/anthropic ANTHROPIC_AUTH_TOKEN=••• ANTHROPIC_API_KEY= CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude", keyed: true };
     }
@@ -2250,8 +2276,9 @@ export const desktop = {
     const { line, keyed } = await desktop.previewProxyCommand(id);
     if (!keyed) return { line, session: null };
     const session = `preview-${previewCopies.length + 1}`;
-    previewCopies.push({ id: session, app: id, at: Math.floor(Date.now() / 1000) });
-    return { line: line.replace("<port>", "52044"), session };
+    const masked = line.replace("<port>", "52044");
+    previewCopies.push({ id: session, app: id, at: Math.floor(Date.now() / 1000), line: masked });
+    return { line: masked, session };
   },
   async getProxyCopies(): Promise<ProxyCopy[]> {
     if (native) return call("getProxyCopies");
@@ -2292,7 +2319,7 @@ export const desktop = {
     if (native) return call("launchWithProvider", { id, model });
     previewGate("launchWithProvider");
     const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
-    if (app && app.command === null && app.variant === "app") throw "providerNeedsCode";
+    if (app && builtInClient(app.id)?.app) throw "providerNeedsCode";
     if (app?.route.kind === "deviceProvider") {
       const shared = await desktop.remoteSharedProviders(app.route.device);
       const { server } = app.route;

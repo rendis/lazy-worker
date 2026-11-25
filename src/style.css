@@ -1436,9 +1436,7 @@ h1:focus { outline: none; }
 }
 .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name .brand-icon { width: 19px; height: 19px; }
-.proxy-app-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .proxy-app-state { display: inline-flex; align-items: center; gap: 4px; color: var(--secondary); font-size: 13px; }
-.proxy-app-state .lucide { width: 14px; height: 14px; color: var(--online); }
 .open-button {
   display: inline-flex;
   align-items: center;
@@ -1905,11 +1903,15 @@ h1:focus { outline: none; }
 /* The port comes first: the status after it keeps room for its longest word, so the line never shifts. */
 .proxy-card-port { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
 .proxy-card-form { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 13px; }
-.proxy-card-form .lucide { width: 15px; height: 15px; }
 .proxy-card-line .proxy-app-state:not([hidden])::before { content: "·"; margin-inline-end: 4px; color: var(--secondary); }
-.proxy-card-line .proxy-app-state .lucide { display: none; }
+/* The state of a client sits over the card's link, so its tip opens. The rest of the line still opens the card. */
+.proxy-app-card .proxy-card-line { position: relative; z-index: 3; pointer-events: none; }
+/* A card whose state shows its tip rises over the cards after it. */
+.proxy-app-card:has(.proxy-app-state:is(:hover, :focus-visible)) { z-index: 4; }
+.proxy-app-card .proxy-app-state { pointer-events: auto; }
+.proxy-app-card .proxy-app-state[data-tip]::after { right: auto; left: 0; }
 .proxy-card-open { grid-area: power; z-index: 2; justify-self: end; }
-.proxy-card[data-missing] :is(.tool-name, .proxy-card-line) { opacity: .55; }
+.proxy-card[data-missing] :is(.tool-name, .proxy-card-form) { opacity: .55; }
 .proxy-requests { margin-top: 12px; border-top: 1px solid var(--hairline); }
 .proxy-add-card {
   position: relative;
@@ -1955,12 +1957,11 @@ h1:focus { outline: none; }
 /* A hidden tip still adds to the scroll area, so the tips of the last line open upward, inside the modal. */
 .proxy-modal-panel > :last-child :is(.switch[data-quick-start-hint], .tip[data-tip], .reason[data-tip])::after { top: auto; bottom: calc(100% + 8px); }
 .proxy-modal-panel .setting-row:last-of-type { border-bottom: 0; }
-.proxy-modal-panel[data-missing] .proxy-app-state { color: var(--pending-color); }
-.proxy-modal .mini-segments label > span { display: inline-flex; align-items: center; gap: 6px; }
 .proxy-command-row { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; }
 .proxy-command-row > .lucide { margin-top: 2px; }
 .proxy-command-main { display: grid; gap: 6px; min-width: 0; }
-.proxy-command-main code { overflow-wrap: anywhere; color: var(--secondary); }
+.proxy-command-title { display: flex; align-items: center; gap: 6px; }
+.proxy-command-main > code { overflow-wrap: anywhere; color: var(--secondary); }
 .proxy-command-actions { display: flex; align-items: center; }
 .proxy-modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }
 
@@ -2336,11 +2337,6 @@ h1:focus { outline: none; }
 .client-variables code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .client-variables .setting-note { margin: 0; font-size: 12px; }
 .provider-key-row > div:nth-child(2) { display: grid; gap: 2px; }
-/* Advanced holds the command. It is closed when the modal opens. */
-.client-advanced { border-bottom-color: transparent; }
-.client-advanced-body .proxy-command-row { border-top: 1px solid var(--hairline); border-bottom: 0; }
-.proxy-command-note { margin: 0; }
-.proxy-command-note[hidden] { display: none; }
 
 /* The bell of this device, at the end of the title bar. Its tip opens below it, over the panel. */
 .window-titlebar { position: relative; z-index: 5; }
@@ -2563,18 +2559,9 @@ h1:focus { outline: none; }
 .mailbox-footer-actions { display: flex; flex: none; align-items: center; gap: 12px; }
 .mailbox-footer-actions .accessibility-button { margin: 0; }
 .mailbox-footer .text-link:disabled { opacity: .45; cursor: default; }
-/* Each form of a built-in tool says whether it is on this Mac: a dot when it is, a ring and muted words when it is not. */
-.proxy-app-meta .mini-segments label > span { grid-auto-flow: column; gap: 5px; }
-.form-state { width: 6px; height: 6px; border-radius: 50%; background: var(--online); transition: background-color .16s ease, box-shadow .16s ease, opacity .16s ease; }
-.form-state[data-state="missing"] { background: transparent; box-shadow: inset 0 0 0 1.2px currentColor; opacity: .7; }
-.form-state[data-state="unknown"] { opacity: 0; }
-.mini-segments label:has(.form-state[data-state="missing"]) > span { color: var(--secondary); }
-/* A copied line with a key of its own shows while it lives, with Revoke. */
-.copy-row { align-items: start; }
-.copy-row > .lucide { margin-top: 2px; }
-.copy-main { display: grid; gap: 4px; min-width: 0; }
-.copy-main .setting-note { margin: 0; }
-.copy-list { display: grid; gap: 2px; margin: 2px 0 0; padding: 0; list-style: none; }
-.copy-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
-.proxy-command-main code { overflow-wrap: anywhere; }
-.proxy-command-main code[data-muted] { color: var(--secondary); }
+/* A copied line with a key of its own shows under the command while it lives: when, the masked line, and Revoke. */
+.copy-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.copy-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 30px; border-top: 1px solid var(--hairline); }
+.copy-list time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.copy-line { overflow: hidden; color: var(--secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-command-main > code[data-muted] { color: var(--secondary); }
