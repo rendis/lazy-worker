@@ -287,6 +287,18 @@ fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Do
         thread::sleep(POLL);
     };
 
+    // An action ends with all it started in its group, so a device that may run actions cannot
+    // leave a program running here. A program that must stay is opened with `open` or launchd.
+    if asked.is_none() {
+        signal_group(group, libc::SIGTERM);
+        let wait = Instant::now() + runner.kill_after;
+        // SAFETY: signal 0 only checks that the group still has a process.
+        while unsafe { libc::kill(-group, 0) } == 0 && Instant::now() < wait {
+            thread::sleep(POLL);
+        }
+        signal_group(group, libc::SIGKILL);
+    }
+
     // A process that the command started can hold the pipe after the command itself ended.
     // After a stop or a time limit it gets the same short wait, and then it is killed with the rest.
     let drain_until = match asked {
@@ -431,6 +443,26 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert!(!alive(child), "the child of the shell is still running");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn what_a_command_leaves_in_its_group_ends_with_it() {
+        let home = scratch("run-leftover");
+        // `nohup` keeps the group, so the job is still the action's own.
+        let view = run(&runner(home.clone()), "nohup sleep 30 >/dev/null 2>&1 & echo $!", 10);
+        assert_eq!((view.state, view.exit_code), (State::Finished, Some(0)));
+        let child: i32 = view.output.trim().parse().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while alive(child) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let left = alive(child);
+        if left {
+            // SAFETY: the test started this process.
+            unsafe { libc::kill(child, libc::SIGKILL) };
+        }
+        assert!(!left, "a process that the action started is still running");
         fs::remove_dir_all(home).unwrap();
     }
 
