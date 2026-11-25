@@ -1515,8 +1515,10 @@ mod tests {
             Some("passThroughAppRunning")
         );
         // Its process is found and holds the listener. It quits: the listener and its tunnel end.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while providers.0.sessions.0.lock().unwrap()[0].pid.is_none() && Instant::now() < deadline {
+        // A busy machine can take a while to find it, and the quit counts only once it is found.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while providers.0.sessions.0.lock().unwrap()[0].pid.is_none() {
+            assert!(Instant::now() < deadline, "the process of the app was not found");
             thread::sleep(Duration::from_millis(50));
         }
         providers.tick();
