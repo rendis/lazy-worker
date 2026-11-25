@@ -16,7 +16,7 @@ pub use gateway::LogEntry;
 pub use keys::{check_key, KeyStore};
 #[cfg(test)]
 pub use keys::MemoryKeys;
-pub use settings::{sanitize, ProviderServer, PublicServer, FIRST_PORT, MAX_SERVERS};
+pub use settings::{check_model, sanitize, ProviderServer, PublicServer, FIRST_PORT, MAX_SERVERS};
 pub use templates::{find as template, TEMPLATES};
 pub use upstream::TestResult;
 

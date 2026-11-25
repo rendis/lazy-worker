@@ -331,6 +331,11 @@
                   </button>
                 </div>
               </div>
+              <h2 class="section-label" data-text="providerAddServer">Add a server</h2>
+              <div class="collapse" id="provider-empty" inert>
+                <p class="setting-note provider-empty" data-text="providerEmpty"></p>
+              </div>
+              <div class="provider-templates" id="provider-templates"></div>
               <div class="setting-row proxy-requests">
                 <i data-lucide="scroll-text"></i>
                 <span class="setting-label" data-text="proxyLog">Requests</span>
@@ -703,6 +708,7 @@
               </div>
             </div>
             <div id="proxy-app-panels"></div>
+            <div class="proxy-modal-panel provider-panel" id="provider-panel" hidden></div>
             <form class="proxy-modal-panel proxy-add-form" id="proxy-add-form" hidden>
               <div class="setting-row">
                 <div class="proxy-icon-picker">
