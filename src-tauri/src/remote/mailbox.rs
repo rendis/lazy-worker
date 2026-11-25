@@ -370,6 +370,15 @@ pub fn clean_file_name(name: &str) -> String {
     }
 }
 
+/// The name a file from another device is saved under: never hidden, as browsers do. A name such as
+/// `.zprofile` would otherwise configure a shell when the receive folder is the home folder.
+fn visible_name(name: &str) -> String {
+    match name.strip_prefix('.') {
+        Some(rest) => format!("_{rest}"),
+        None => name.to_owned(),
+    }
+}
+
 /// The reason that a failed send shows: the mailbox is off there, the device is away, or the code itself.
 fn failure_reason(code: &'static str) -> &'static str {
     match code {
@@ -1338,7 +1347,7 @@ impl Mailbox {
         let outcome = (|| -> Result<PathBuf, &'static str> {
             let folder = folder.ok_or("filesDenied")?;
             fs::DirBuilder::new().recursive(true).mode(0o755).create(&folder).map_err(|_| "filesDenied")?;
-            let target = free_name(&folder, &name);
+            let target = free_name(&folder, &visible_name(&name));
             move_file(part, &target)?;
             quarantine(&target);
             Ok(target)
@@ -2234,7 +2243,13 @@ mod tests {
         pair.b.write(A, &upload, 0, &data).unwrap();
         pair.b.finish(A, &upload).unwrap();
         let saved = pair.b.items(&Party::Peer(A.into()))[0].path.clone().unwrap();
-        assert_eq!(saved, pair.root.join("b-downloads/Lazy Worker/Laptop/..-..-escape.txt"));
+        assert_eq!(saved, pair.root.join("b-downloads/Lazy Worker/Laptop/_.-..-escape.txt"));
+        // A name from there is never hidden here.
+        let begun = pair.b.begin(A, &new_id(), ".zprofile", 1).unwrap();
+        let upload = begun["uploadId"].as_str().unwrap().to_owned();
+        pair.b.write(A, &upload, 0, &base64::engine::general_purpose::STANDARD.encode(b"x")).unwrap();
+        pair.b.finish(A, &upload).unwrap();
+        assert!(pair.root.join("b-downloads/Lazy Worker/Laptop/_zprofile").is_file());
         for _ in 0..MAX_INCOMING_PER_PEER {
             pair.b.begin(A, &new_id(), "x", 1).unwrap();
         }
