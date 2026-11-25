@@ -288,7 +288,7 @@ fn refusal_code(code: Option<&str>) -> Option<&'static str> {
 
 /// What the status line of the device means for the client: go on, or an answer of our own words,
 /// with the code of the refusal when the device sent one.
-fn device_answer(line: &[u8]) -> Result<(), (&'static str, &'static str, Option<&'static str>)> {
+pub(super) fn device_answer(line: &[u8]) -> Result<(), (&'static str, &'static str, Option<&'static str>)> {
     let value: Option<serde_json::Value> = serde_json::from_slice(line.trim_ascii_end()).ok();
     if value.as_ref().and_then(|value| value.get("ok")).and_then(|ok| ok.as_str()) == Some("stream") {
         return Ok(());
