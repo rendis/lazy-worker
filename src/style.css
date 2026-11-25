@@ -2241,7 +2241,8 @@ h1:focus { outline: none; }
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: 16px 18px auto minmax(0, 1fr);
+  /* The name shrinks with an ellipsis before it ever runs under the hint; the hint keeps up to half the row. */
+  grid-template-columns: 16px 18px minmax(0, 1fr) minmax(0, max-content);
   align-items: center;
   gap: 10px;
   min-height: 34px;
@@ -2280,7 +2281,8 @@ h1:focus { outline: none; }
 .route-option input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .route-option > .route-mark { width: 18px; height: 18px; color: var(--secondary); }
 .route-title { overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.route-hint { justify-self: end; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+.route-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-hint { justify-self: end; max-width: 26ch; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
 .route-hint[data-warning] { color: var(--pending-color); }
 .route-item { display: grid; }
 /* A provider option carries the power of its gateway at its end, outside the label so a press never picks the route. */

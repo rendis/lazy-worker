@@ -901,7 +901,8 @@ export function mountProxy(host: Host) {
         const shared = sharedCache.get(device);
         if (shared && shared !== "failed") void setRemotePassThrough(device, shared.passThrough);
       });
-      return { ...routeOption(app, routeKey({ kind: "devicePlan", device }), appIcon(app), undefined, power.root), power };
+      // The mark of the Pass-through server, as its card shows it, not the mark of the tool.
+      return { ...routeOption(app, routeKey({ kind: "devicePlan", device }), icon("server"), undefined, power.root), power };
     }
 
     /** The words of a power button: what a press does, with the name of the server. */
@@ -969,8 +970,8 @@ export function mountProxy(host: Host) {
           entry.plan.update({
             // The server's own name first, as the other device shows it, then whose plan pays.
             title: t("routePassThroughTitle").replace("{plan}", lowerFirst(t(ownPlan))),
-            hint: online === false ? t("routeNotAvailable") : !known ? t("routeChecking") : !control ? needsControl
-              : on ? t("routeThroughPassThrough") : offThere("routeOffOn"),
+            hint: online === false ? t("routeNotAvailable") : !known ? t("routeChecking") : !control ? t("routeNeedsControlShort")
+              : on ? t("routeThroughPassThrough") : t("routeOff"),
             checked,
             disabled: off || !usable || !on,
             tip: off ? undefined : online === false ? t("deviceOfflineTip") : known && !control ? needsControl
@@ -997,8 +998,8 @@ export function mountProxy(host: Host) {
           const powered = server.on;
           row.update({
             title: server.name,
-            hint: online === false ? t("routeNotAvailable") : !control ? needsControl
-              : reason ? t(providerOffHints[reason] ?? reason) : powered ? t("routeKeyThere") : offThere("routeOffOn"),
+            hint: online === false ? t("routeNotAvailable") : !control ? t("routeNeedsControlShort")
+              : reason ? t(providerOffHints[reason] ?? reason) : powered ? t("routeKeyThere") : t("routeOff"),
             checked,
             disabled: off || !usable || !powered,
             tip: off ? undefined : online === false ? t("deviceOfflineTip") : !control ? needsControl
