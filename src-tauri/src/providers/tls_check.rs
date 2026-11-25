@@ -411,10 +411,10 @@ impl Checks {
 
 #[cfg(test)]
 mod tests {
-    //! The fixtures are test certificates only, made with LibreSSL:
-    //! a root `O=Lazy Worker Test, CN=Lazy Worker Test Root` that signs `trusted-leaf`, and a root
-    //! `O=Inspector Test, CN=ca.inspector.test` that signs `inspector-leaf`. Both leaves name
-    //! `api.anthropic.com` and `chatgpt.com`, use P-256, and last 100 years. The tests trust the first
+    //! The certificates are made for each test run with the system `openssl`, so no private key is
+    //! kept in the repository: a root `O=Lazy Worker Test, CN=Lazy Worker Test Root` that signs the
+    //! trusted leaf, and a root `O=Inspector Test, CN=ca.inspector.test` that signs the inspector leaf.
+    //! Both leaves name `api.anthropic.com` and `chatgpt.com` and use P-256. The tests trust the first
     //! root through a verifier of their own, never through the trust store of this Mac.
     use super::*;
     use crate::providers::relay::{DeviceStream, StreamEnd};
@@ -425,11 +425,69 @@ mod tests {
     };
     use std::os::unix::net::UnixStream;
 
-    const TRUSTED_ROOT: &[u8] = include_bytes!("tls_check/fixtures/trusted-root.der");
-    const TRUSTED_LEAF: &[u8] = include_bytes!("tls_check/fixtures/trusted-leaf.der");
-    const TRUSTED_KEY: &[u8] = include_bytes!("tls_check/fixtures/trusted-leaf.key.der");
-    const INSPECTOR_LEAF: &[u8] = include_bytes!("tls_check/fixtures/inspector-leaf.der");
-    const INSPECTOR_KEY: &[u8] = include_bytes!("tls_check/fixtures/inspector-leaf.key.der");
+    /// The certificates and leaf keys of the tests, in DER.
+    struct Fixtures {
+        trusted_root: &'static [u8],
+        trusted_leaf: &'static [u8],
+        trusted_key: &'static [u8],
+        inspector_leaf: &'static [u8],
+        inspector_key: &'static [u8],
+    }
+
+    /// An `openssl` configuration whose subject is `subject` (`key = value` lines), with the extensions
+    /// of a root (`ca`) and of a leaf for both hosts (`leaf`).
+    fn openssl_config(subject: &str) -> String {
+        format!(
+            "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\n{subject}\n\
+             [ca]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\nsubjectKeyIdentifier = hash\n\
+             [leaf]\nbasicConstraints = critical,CA:FALSE\nkeyUsage = critical,digitalSignature\nextendedKeyUsage = serverAuth\n\
+             subjectAltName = DNS:api.anthropic.com,DNS:chatgpt.com\nsubjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n"
+        )
+    }
+
+    /// Makes a root and a leaf that it signs, and answers the root, the leaf, and the leaf key.
+    fn issue(dir: &std::path::Path, name: &str, organization: &str, common_name: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let run = |args: &[&str]| {
+            let done = std::process::Command::new("/usr/bin/openssl").args(args).current_dir(dir).output().unwrap();
+            assert!(done.status.success(), "openssl {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+        };
+        let file = |suffix: &str| format!("{name}-{suffix}");
+        std::fs::write(dir.join(file("root.cnf")), openssl_config(&format!("O = {organization}\nCN = {common_name}"))).unwrap();
+        std::fs::write(dir.join(file("leaf.cnf")), openssl_config("CN = api.anthropic.com")).unwrap();
+        run(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", &file("root.key")]);
+        run(&["req", "-x509", "-new", "-config", &file("root.cnf"), "-extensions", "ca", "-key", &file("root.key"), "-sha256", "-days", "3650", "-out", &file("root.pem")]);
+        run(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", &file("leaf.key")]);
+        run(&["req", "-new", "-config", &file("leaf.cnf"), "-key", &file("leaf.key"), "-out", &file("leaf.csr")]);
+        run(&[
+            "x509", "-req", "-in", &file("leaf.csr"), "-CA", &file("root.pem"), "-CAkey", &file("root.key"), "-CAcreateserial",
+            "-days", "3650", "-sha256", "-extfile", &file("leaf.cnf"), "-extensions", "leaf", "-out", &file("leaf.pem"),
+        ]);
+        run(&["x509", "-in", &file("root.pem"), "-outform", "DER", "-out", &file("root.der")]);
+        run(&["x509", "-in", &file("leaf.pem"), "-outform", "DER", "-out", &file("leaf.der")]);
+        run(&["pkcs8", "-topk8", "-nocrypt", "-in", &file("leaf.key"), "-outform", "DER", "-out", &file("leaf.key.der")]);
+        let read = |suffix: &str| std::fs::read(dir.join(file(suffix))).unwrap();
+        (read("root.der"), read("leaf.der"), read("leaf.key.der"))
+    }
+
+    fn fixtures() -> &'static Fixtures {
+        static MADE: std::sync::OnceLock<Fixtures> = std::sync::OnceLock::new();
+        MADE.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("lw-tls-fixtures-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let leak = |bytes: Vec<u8>| -> &'static [u8] { Box::leak(bytes.into_boxed_slice()) };
+            let (trusted_root, trusted_leaf, trusted_key) = issue(&dir, "trusted", "Lazy Worker Test", "Lazy Worker Test Root");
+            let (_, inspector_leaf, inspector_key) = issue(&dir, "inspector", "Inspector Test", "ca.inspector.test");
+            let _ = std::fs::remove_dir_all(&dir);
+            Fixtures {
+                trusted_root: leak(trusted_root),
+                trusted_leaf: leak(trusted_leaf),
+                trusted_key: leak(trusted_key),
+                inspector_leaf: leak(inspector_leaf),
+                inspector_key: leak(inspector_key),
+            }
+        })
+    }
 
     fn provider() -> Arc<CryptoProvider> {
         Arc::new(rustls::crypto::ring::default_provider())
@@ -438,7 +496,7 @@ mod tests {
     /// The test trust anchor: a verifier that trusts the test root alone.
     fn test_verifier() -> Arc<dyn ServerCertVerifier> {
         let mut roots = RootCertStore::empty();
-        roots.add(CertificateDer::from(TRUSTED_ROOT.to_vec())).unwrap();
+        roots.add(CertificateDer::from(fixtures().trusted_root.to_vec())).unwrap();
         WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider()).build().unwrap()
     }
 
@@ -522,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_trusted_certificate_is_verified_and_nothing_but_the_handshake_goes_out() {
-        let (device, heads, plain) = device(Upstream::Tls(TRUSTED_LEAF, TRUSTED_KEY));
+        let (device, heads, plain) = device(Upstream::Tls(fixtures().trusted_leaf, fixtures().trusted_key));
         let check = check("studio", device, provider(), test_verifier(), Duration::from_secs(5));
         let issuer = Issuer { common_name: Some("Lazy Worker Test Root".into()), organization: Some("Lazy Worker Test".into()) };
         assert_eq!(check.hosts, vec![
@@ -544,7 +602,7 @@ mod tests {
     #[test]
     fn a_certificate_of_an_inspecting_network_names_its_issuer() {
         assert_eq!(
-            one(Upstream::Tls(INSPECTOR_LEAF, INSPECTOR_KEY), Duration::from_secs(5)),
+            one(Upstream::Tls(fixtures().inspector_leaf, fixtures().inspector_key), Duration::from_secs(5)),
             TlsState::UntrustedIssuer {
                 issuer: Issuer { common_name: Some("ca.inspector.test".into()), organization: Some("Inspector Test".into()) }
             }
@@ -553,7 +611,7 @@ mod tests {
 
     #[test]
     fn the_trust_store_of_this_mac_rejects_an_unknown_root() {
-        let (device, _, _) = device(Upstream::Tls(INSPECTOR_LEAF, INSPECTOR_KEY));
+        let (device, _, _) = device(Upstream::Tls(fixtures().inspector_leaf, fixtures().inspector_key));
         let verifier = system_verifier(provider()).unwrap();
         let state = check_host("studio", device.as_ref(), "api.anthropic.com", provider(), verifier, Duration::from_secs(8));
         assert!(matches!(state, TlsState::UntrustedIssuer { .. }), "{state:?}");
@@ -578,8 +636,8 @@ mod tests {
     fn the_issuer_reader_takes_any_bytes() {
         assert_eq!(issuer(&[]), Issuer::default());
         assert_eq!(issuer(&[0x30, 0x84, 0xff, 0xff, 0xff, 0xff]), Issuer::default());
-        for cut in 0..INSPECTOR_LEAF.len() {
-            let _ = issuer(&INSPECTOR_LEAF[..cut]);
+        for cut in 0..fixtures().inspector_leaf.len() {
+            let _ = issuer(&fixtures().inspector_leaf[..cut]);
         }
         assert_eq!(clean("  a\u{7}b\n "), Some("ab".into()));
         assert_eq!(clean(&"x".repeat(500)).map(|text| text.len()), Some(MAX_NAME));
