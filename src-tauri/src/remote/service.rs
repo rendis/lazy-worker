@@ -998,7 +998,10 @@ impl Service {
         let unpinned = known_hosts::unpin(&running.layout, &device_id);
         let stopped = device
             .destination()
-            .and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id));
+            .and_then(|destination| {
+                ssh::stop_stream_masters(&running.layout, &destination, &device_id, super::stream::MAX_MASTERS);
+                ssh::stop_master(&running.layout, &destination, &device_id)
+            });
         let outcome = unpinned.and(stopped);
         let _ = running.log.append(&Entry::new(
             Some(id),

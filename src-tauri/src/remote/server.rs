@@ -38,15 +38,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Every connection of the app socket at once. A device may hold a few Pass-through tunnels too.
-pub const MAX_CONNECTIONS: usize = 64;
+/// Every connection of the app socket at once. A device may hold dozens of Pass-through tunnels too.
+pub const MAX_CONNECTIONS: usize = 160;
 /// Open connections that one paired device may have.
 const MAX_PER_PEER: usize = 4;
 /// Open shell sessions that one paired device may have. They count apart from the connections above.
 const MAX_SHELLS_PER_PEER: usize = 2;
 /// Open streams that one paired device may have, one per request or tunnel in flight. They count apart
-/// too. A client keeps a few tunnels of the Pass-through open beside its provider requests.
-pub const MAX_STREAMS_PER_PEER: usize = 16;
+/// too. A desktop app opens dozens of tunnels of the Pass-through at once, and the controller carries
+/// as many (`stream::MAX_MASTERS` masters of `stream::SESSIONS_PER_MASTER`).
+pub const MAX_STREAMS_PER_PEER: usize = 64;
 /// For every write to a stream. An answer that streams waits on the client of the other device.
 const STREAM_WRITE: Duration = Duration::from_secs(60);
 /// Pairing connections at once. The pairing session takes one slot too.
