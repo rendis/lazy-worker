@@ -1167,17 +1167,21 @@ export function mountDevices(host: Host) {
         const off = remote.remoteLogin === "off";
         const noUser = remote.userAllowed === false;
         const needsTurnOn = off || noUser || remote.passwordLogin !== "blocked";
+        // An older drop-in still keeps passwords out, so pairing stays open. The same prompt updates it.
+        const outdated = !needsTurnOn && remote.managedFile && !remote.managedCurrent;
         const note: Message = off ? "remoteNoteOff" : noUser ? "remoteNoteUser"
           : remote.passwordLogin === "allowed" ? "remoteNotePasswords"
-          : remote.passwordLogin === "unknown" ? "remoteNoteUnknown" : "remoteNoteKeys";
+          : remote.passwordLogin === "unknown" ? "remoteNoteUnknown"
+          : outdated ? "remoteNoteOutdated" : remote.sshProtected ? "remoteNoteProtected" : "remoteNoteKeys";
         fadeText(accessMessage, t(note));
         const warn = noUser || remote.passwordLogin === "allowed";
-        only([warnIcon, okIcon], warn ? [warnIcon] : needsTurnOn ? [] : [okIcon]);
+        only([warnIcon, okIcon], warn ? [warnIcon] : needsTurnOn || outdated ? [] : [okIcon]);
         accessNote.toggleAttribute("data-warning", warn);
         setTip(accessInfo, t("remoteAccessHelp"));
         setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
-        fadeText(enableLabel, t(enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
-        setHidden(enable, !needsTurnOn);
+        fadeText(enableLabel, t(outdated ? (enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
+          : enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
+        setHidden(enable, !needsTurnOn && !outdated);
         if (enable.disabled !== enabling) enable.disabled = enabling;
         enable.toggleAttribute("data-attention", !enabling);
         enable.setAttribute("aria-busy", String(enabling));
@@ -3008,7 +3012,7 @@ export function mountDevices(host: Host) {
       overview ??= {
         thisDevice: {
           name: "", kind: "desktop",
-          remoteAccess: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, macosMajor: null },
+          remoteAccess: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: null },
           pairing: { open: false, expires: null, attemptsLeft: 0 }, account: null, home: null, controllers: [],
           socket: { listening: true, error: null }, warnings: [],
         },

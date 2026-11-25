@@ -177,6 +177,10 @@ export type RemoteAccess = {
   /** `null` when the system gave no answer. */
   userAllowed: boolean | null;
   managedFile: boolean;
+  /** True while that file holds the text of this version. An older text is updated with the same prompt. */
+  managedCurrent: boolean;
+  /** True when every check passed: passwords off, our file current and valid, and the pinned algorithms available. */
+  sshProtected: boolean;
   macosMajor: number | null;
 };
 /** The state of Screen Sharing on a device. `userAllowed` is `null` when the system gave no answer. */
@@ -528,12 +532,13 @@ function previewLogList(): RemoteLogEntry[] {
   return previewLog;
 }
 
-/** A preview shows the remote access state with `?remote=off|password|keys|nouser`. The actions change it until the page reloads. */
+/** A preview shows the remote access state with `?remote=off|password|keys|outdated|nouser`. The actions change it until the page reloads. */
 const previewStates: Record<string, RemoteAccess> = {
-  off: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, macosMajor: 26 },
-  password: { remoteLogin: "on", passwordLogin: "allowed", userAllowed: true, managedFile: false, macosMajor: 26 },
-  keys: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, macosMajor: 26 },
-  nouser: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: false, managedFile: true, macosMajor: 26 },
+  off: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: 26 },
+  password: { remoteLogin: "on", passwordLogin: "allowed", userAllowed: true, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: 26 },
+  keys: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, managedCurrent: true, sshProtected: true, macosMajor: 26 },
+  outdated: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, managedCurrent: false, sshProtected: false, macosMajor: 26 },
+  nouser: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: false, managedFile: true, managedCurrent: true, sshProtected: false, macosMajor: 26 },
 };
 const previewAccess: RemoteAccess = { ...(previewStates[previewQuery.get("remote") ?? ""] ?? previewStates.keys) };
 /** `?macos=12` shows the guide of macOS 12, and `?remote-fails` makes turning on fail until the user does it in Sharing. */
@@ -1353,12 +1358,12 @@ export const desktop = {
     if (native) return call("enableRemoteAccess");
     await new Promise(resolve => setTimeout(resolve, 900));
     if (previewQuery.has("remote-fails") && previewAccess.remoteLogin === "off") throw "remoteLoginStillOff";
-    Object.assign(previewAccess, { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true });
+    Object.assign(previewAccess, { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, managedCurrent: true, sshProtected: true });
     return { ...previewAccess };
   },
   async allowPasswordLogin(): Promise<RemoteAccess> {
     if (native) return call("allowPasswordLogin");
-    Object.assign(previewAccess, { passwordLogin: "allowed", managedFile: false });
+    Object.assign(previewAccess, { passwordLogin: "allowed", managedFile: false, managedCurrent: false, sshProtected: false });
     return { ...previewAccess };
   },
   async openSharingSettings(): Promise<void> {

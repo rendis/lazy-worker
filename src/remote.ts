@@ -24,10 +24,10 @@ export type Reason = "localOnly" | "notPermitted";
 const linkErrors = new Set([
   "sshUnreachable", "sshDenied", "sshTimeout", "sshFailed", "sshHostKeyChanged", "sshHostKeyUnknown",
   "sshOutputTooLarge", "sshInputTooLarge", "appNotRunning", "remoteUnavailable", "notPaired", "busy",
-  "responseTooLong", "remoteFailed", "lineTooLong",
+  "responseTooLong", "remoteFailed", "lineTooLong", "sshAlgorithmsUnsupported",
 ]);
 /** The link errors that do not end by themselves: the user must act on one of the devices. */
-const refusedErrors = new Set(["sshDenied", "sshHostKeyChanged", "sshHostKeyUnknown", "notPaired"]);
+const refusedErrors = new Set(["sshDenied", "sshHostKeyChanged", "sshHostKeyUnknown", "notPaired", "sshAlgorithmsUnsupported"]);
 
 export function isLinkError(error: unknown): error is string {
   return typeof error === "string" && linkErrors.has(error);
