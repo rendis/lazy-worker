@@ -99,18 +99,42 @@ pub fn validate_network(text: &str) -> Result<(), &'static str> {
         .then(|| prefix.parse().ok())
         .flatten()
         .ok_or("networkInvalid")?;
-    let maximum = if address.parse::<Ipv4Addr>().is_ok() {
-        32
-    } else if address.parse::<Ipv6Addr>().is_ok() {
-        128
+    let (bits, maximum, wide, blocks): (u128, u8, u8, &[(u128, u8)]) = if let Ok(v4) = address.parse::<Ipv4Addr>() {
+        (u128::from(u32::from(v4)) << 96, 32, MIN_PUBLIC_V4, &PRIVATE_V4)
+    } else if let Ok(v6) = address.parse::<Ipv6Addr>() {
+        (u128::from(v6), 128, MIN_PUBLIC_V6, &PRIVATE_V6)
     } else {
         return Err("networkInvalid");
     };
     if prefix == 0 || prefix > maximum || !address.is_ascii() {
         return Err("networkInvalid");
     }
+    // A wide range is fine only inside a private one. A wide public range would let much of the
+    // internet try the key, so it is refused. IPv4 is compared in the top 32 bits.
+    let offset = if maximum == 32 { 96 } else { 0 };
+    let inside = |&(block, length): &(u128, u8)| {
+        let mask = u128::MAX << (128 - u32::from(length));
+        prefix >= length && bits & mask == (block << offset) & mask
+    };
+    if prefix < wide && !blocks.iter().any(inside) {
+        return Err("networkTooWide");
+    }
     Ok(())
 }
+
+/// The shortest prefix of a public network that a key may come from.
+const MIN_PUBLIC_V4: u8 = 16;
+const MIN_PUBLIC_V6: u8 = 48;
+/// Private, shared, link-local, and loopback ranges, as the address in the low bits and its prefix.
+const PRIVATE_V4: [(u128, u8); 6] = [
+    (0x0a00_0000, 8),
+    (0xac10_0000, 12),
+    (0xc0a8_0000, 16),
+    (0xa9fe_0000, 16),
+    (0x6440_0000, 10),
+    (0x7f00_0000, 8),
+];
+const PRIVATE_V6: [(u128, u8); 3] = [(0xfc00 << 112, 7), (0xfe80 << 112, 10), (1, 128)];
 
 impl Peer {
     pub fn new(
@@ -496,6 +520,16 @@ mod tests {
             "ssh-ed25519 !!!!",
         ] {
             assert!(Peer::new(&id, "x", Kind::Laptop, key, 0).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_wide_network_must_lie_inside_a_private_range() {
+        for good in ["10.0.0.0/8", "10.0.0.0/9", "172.16.0.0/12", "100.64.0.0/10", "203.0.113.0/24", "8.8.0.0/16", "10.128.0.0/9", "172.20.0.0/14", "fc00::/7", "fd00::/8", "fd12:3456::/32", "2001:db8::/48"] {
+            assert_eq!(validate_network(good), Ok(()), "{good}");
+        }
+        for bad in ["0.0.0.0/1", "128.0.0.0/1", "8.0.0.0/8", "11.0.0.0/15", "10.0.0.0/7", "172.0.0.0/11", "2000::/3", "2001:db8::/32", "::/1", "fe00::/9"] {
+            assert_eq!(validate_network(bad), Err("networkTooWide"), "{bad}");
         }
     }
 
