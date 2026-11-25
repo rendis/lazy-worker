@@ -43,10 +43,37 @@ pub fn socket_path(home: &Path) -> PathBuf {
     super::socket_path(
         &home
             .join("Library/Application Support")
-            .join(IDENTIFIER)
+            .join(bundle_identifier())
             .join("remote"),
         our_uid(),
     )
+}
+
+/// The identifier of the bundle this program runs from, so a build with its own identifier (a test
+/// build beside the installed app) finds its own app socket. sshd starts the helper outside Tauri, so it
+/// reads the bundle's `Info.plist`. Anything that is not one of our identifiers falls back to `IDENTIFIER`.
+pub fn bundle_identifier() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        let found = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.canonicalize().ok())
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("Info.plist")))
+            .and_then(|plist| plist::Value::from_file(plist).ok())
+            .and_then(|value| value.as_dictionary()?.get("CFBundleIdentifier")?.as_string().map(str::to_owned));
+        if let Some(identifier) = found.filter(|identifier| is_ours(identifier)) {
+            return identifier;
+        }
+    }
+    IDENTIFIER.to_owned()
+}
+
+/// Our identifier, or ours with one lowercase suffix such as `.dev`. Nothing else can name a folder.
+fn is_ours(identifier: &str) -> bool {
+    identifier == IDENTIFIER
+        || identifier.strip_prefix(IDENTIFIER).and_then(|rest| rest.strip_prefix('.')).is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.len() <= 16 && suffix.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
 }
 
 /// Runs the helper when the process was started as `remote ...`. Returns its exit code, or
@@ -576,6 +603,18 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn only_our_identifiers_name_the_app_folder() {
+        assert!(is_ours("com.rendis.lazyworker"));
+        assert!(is_ours("com.rendis.lazyworker.dev"));
+        for bad in ["com.rendis.lazyworker.", "com.rendis.lazyworker.Dev", "com.rendis.lazyworker.dev/..", "com.other.app",
+            "com.rendis.lazyworkerx", "com.rendis.lazyworker.a.b"] {
+            assert!(!is_ours(bad), "{bad}");
+        }
+        // A test binary has no bundle, so it uses the configured identifier.
+        assert_eq!(bundle_identifier(), IDENTIFIER);
     }
 
     #[test]
