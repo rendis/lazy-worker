@@ -1101,12 +1101,31 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
         // It needs the window that sent it, which only this call knows.
         Plan::Here if matches!(parsed, Request::WindowReady) => {
             crate::reveal::ready(app, window.label());
+            #[cfg(unix)]
+            if window.label() == "main" {
+                warm_provider_keys(app);
+            }
             Ok(Value::Null)
         }
         Plan::Here => handle(app, Origin::Local, parsed).await,
         Plan::Forward(id) => forward(app, &id, request).await,
         Plan::Refuse => Err("notPermitted"),
     }
+}
+
+/// Once the panel is up, reads each saved provider key once, so a Keychain prompt shows while the
+/// person is at this Mac and not when another device turns a server on. See `Providers::warm_up`.
+#[cfg(unix)]
+fn warm_provider_keys(app: &AppHandle) {
+    let Some(controller) = app.try_state::<Controller>() else { return };
+    let Ok(tools) = controller.lock() else { return };
+    let (providers, servers) = (tools.providers.clone(), tools.activity.preferences().providers);
+    drop(tools);
+    std::thread::spawn(move || {
+        // The panel paints first, so a prompt comes over a window the person sees.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        providers.warm_up(&servers);
+    });
 }
 
 /// True when this device controls the device with this id.
