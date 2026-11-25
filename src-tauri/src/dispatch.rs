@@ -2351,7 +2351,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                 ("claude", proxy::Variant::Code, _) => Client::ClaudeCode,
                 ("codex", proxy::Variant::Code, _) => Client::Codex,
                 // A provider leaves from this Mac, so nothing fills in a Pass-through address.
-                (_, _, Some(command)) if command.contains("{server}") => return Err("proxyDirectNamesServer"),
+                (_, _, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
                 (_, _, Some(command)) => Client::Other(command.clone()),
                 (_, _, None) => return Err("proxyLaunchFailed"),
             };
