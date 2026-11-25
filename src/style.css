@@ -2481,8 +2481,9 @@ h1:focus { outline: none; }
 .mailbox-checked { display: inline-block; min-width: calc(var(--bell-age-width, 11ch) + 8ch); color: var(--secondary); }
 .mailbox-note .text-link { margin-inline-start: 4px; }
 .mailbox-note[hidden] { display: none; }
-.mailbox-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.mailbox-list > li { display: grid; justify-items: start; gap: 4px; max-width: 100%; transition: opacity .2s ease; }
+/* Columns that never grow past the window: Safari 15 sizes an auto column to its widest unbroken line, such as an API key. */
+.mailbox-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.mailbox-list > li { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; min-width: 0; max-width: 100%; transition: opacity .2s ease; }
 .mailbox-list > li[data-mine] { justify-items: end; }
 .mailbox-line { display: flex; align-items: center; gap: 4px; max-width: 86%; min-width: 0; }
 .mailbox-list > li[data-mine] .mailbox-line { flex-direction: row-reverse; }
@@ -2500,7 +2501,8 @@ h1:focus { outline: none; }
 /* What still arrives is a ghost until it is whole. */
 .mailbox-list > li[data-ghost] .mailbox-bubble { border-style: dashed; border-color: var(--line); opacity: .55; }
 .mailbox-list > li[data-failed] .mailbox-status { color: var(--pending-color); }
-.mailbox-text { margin: 0; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* `word-break: break-word` breaks a long key on the WebKit of macOS 12 too, where `anywhere` may be missing. */
+.mailbox-text { min-width: 0; margin: 0; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; user-select: text; }
 .mailbox-text[hidden], .mailbox-file[hidden], .mailbox-bar[hidden] { display: none; }
 .mailbox-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mailbox-file-icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; color: var(--secondary); }
