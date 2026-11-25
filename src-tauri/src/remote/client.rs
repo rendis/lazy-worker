@@ -463,39 +463,42 @@ impl Transport for SshTransport {
             None => device.destination()?,
         };
         let peer = DeviceId::parse(&device.id)?;
-        let mut child = ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?
-            .spawn()
-            .map_err(|_| "sshFailed")?;
-        let (Some(stdin), Some(stdout), Some(mut stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("sshFailed");
-        };
-        let errors = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let collected = errors.clone();
-        thread::spawn(move || {
-            let mut chunk = [0u8; 1024];
-            while let Ok(read) = stderr.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                if let Ok(mut all) = collected.lock() {
-                    let room = (8 * 1024usize).saturating_sub(all.len());
-                    all.extend_from_slice(&chunk[..read.min(room)]);
-                }
-            }
-        });
-        Ok(Pipes {
-            reader: Box::new(stdout),
-            writer: Box::new(stdin),
-            end: Arc::new(SshEnd {
-                child: Mutex::new(child),
-                errors,
-            }),
-        })
+        spawn(ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?)
     }
+}
+
+/// Starts an ssh command of `ssh` and gives its pipes. Its stderr is kept, capped, for the reason of its end.
+pub(super) fn spawn(mut command: std::process::Command) -> Result<Pipes, &'static str> {
+    let mut child = command.spawn().map_err(|_| "sshFailed")?;
+    let (Some(stdin), Some(stdout), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("sshFailed");
+    };
+    let errors = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let collected = errors.clone();
+    thread::spawn(move || {
+        let mut chunk = [0u8; 1024];
+        while let Ok(read) = stderr.read(&mut chunk) {
+            if read == 0 {
+                break;
+            }
+            if let Ok(mut all) = collected.lock() {
+                let room = (8 * 1024usize).saturating_sub(all.len());
+                all.extend_from_slice(&chunk[..read.min(room)]);
+            }
+        }
+    });
+    Ok(Pipes {
+        reader: Box::new(stdout),
+        writer: Box::new(stdin),
+        end: Arc::new(SshEnd {
+            child: Mutex::new(child),
+            errors,
+        }),
+    })
 }
 
 #[cfg(test)]

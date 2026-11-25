@@ -52,7 +52,15 @@ const SECURITY: &[&str] = &[
     "filesExpired",
     "askpassRefused",
     "shellAttachRefused",
+    "providersGranted",
+    "providersRevoked",
+    "providersExpired",
+    "providerStreamRefused",
 ];
+
+/// Security events that a device can cause as often as it likes. Each repeat within a minute is
+/// counted on one line, so a flood of them never pushes the other security events out.
+const COUNTED_SECURITY: &[&str] = &["providerStreamRefused"];
 
 /// The events that a device causes as often as it likes with a grant it has. They have the activity
 /// file, so they never push a security event out, and a repeat within a minute is counted on one line.
@@ -65,6 +73,7 @@ const ACTIVITY: &[&str] = &[
     "fileDownload",
     "fileDelete",
     "fileRename",
+    "providerStream",
 ];
 
 /// The file that an entry belongs in.
@@ -134,6 +143,12 @@ impl Entry {
     pub fn with_file(mut self, path: &str, size: Option<u64>) -> Self {
         self.detail = Some(path.chars().filter(|c| !c.is_control()).take(300).collect());
         self.size = size;
+        self
+    }
+
+    /// Adds what else an event names: an id of this device, such as a provider server, with no control characters.
+    pub fn with_detail(mut self, detail: &str) -> Self {
+        self.detail = Some(detail.chars().filter(|c| !c.is_control()).take(300).collect());
         self
     }
 
@@ -262,6 +277,7 @@ impl Log {
     /// Adds an event of this app. A failure is returned, and the caller decides whether it matters.
     pub fn append(&self, entry: &Entry) -> Result<(), &'static str> {
         match entry.kind() {
+            Kind::Security if COUNTED_SECURITY.contains(&entry.request.as_str()) => self.count(Kind::Security, entry),
             Kind::Security => self.security.append(entry),
             Kind::Activity => self.count(Kind::Activity, entry),
             Kind::Ordinary => self.append_request(entry),

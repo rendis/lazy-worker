@@ -20,6 +20,12 @@
 //!   streams the answer back as it arrives.
 //! - It follows no redirect, and its log holds the method, path, status, and sizes only. Never a
 //!   header or a body.
+//!
+//! The same rules serve a paired device that streams a request here over SSH (`serve_device`).
+//! There the SSH key and the providers grant of that device stand for the token, which the device
+//! never has, and no `Host` is checked, because no browser can reach that path. A gateway of a
+//! launch on this Mac that uses a provider server of another device relays its requests there
+//! (`super::relay`).
 
 use super::{
     keys::Secret,
@@ -33,6 +39,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io::{self, Read, Write},
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    os::unix::net::UnixStream,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex, RwLock,
@@ -41,15 +48,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const HEAD_LIMIT: usize = 64 * 1024;
-const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const HEAD_LIMIT: usize = 64 * 1024;
+pub(super) const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Anthropic accepts requests up to 32 MB, images included.
 pub const BODY_LIMIT: usize = 32 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 const LOG_LIMIT: usize = 200;
 
 /// The caller headers that reach the provider. Everything else stays here.
-const FORWARDED: [&str; 7] = [
+pub(super) const FORWARDED: [&str; 7] = [
     "content-type",
     "accept",
     "anthropic-version",
@@ -83,6 +90,9 @@ pub struct LogEntry {
     pub time: u64,
     pub server: String,
     pub launch: Option<String>,
+    /// The paired device whose stream sent the request, for a request that came over SSH.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     pub method: String,
     /// One of the forwarded paths, or `other`. Never the query.
     pub path: String,
@@ -99,7 +109,7 @@ pub struct Log {
 }
 
 impl Log {
-    fn record(&self, mut entry: LogEntry) {
+    pub(super) fn record(&self, mut entry: LogEntry) {
         entry.id = self.next.fetch_add(1, Ordering::Relaxed);
         entry.time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -137,21 +147,40 @@ pub struct Config {
     pub key: Option<Secret>,
 }
 
-struct Shared {
-    stop: AtomicBool,
-    port: u16,
-    config: RwLock<Config>,
-    sessions: Arc<Sessions>,
-    log: Arc<Log>,
-    clients: Mutex<HashMap<Option<String>, Client>>,
-    open: Mutex<HashMap<u64, TcpStream>>,
-    next_open: AtomicU64,
-    connections: AtomicUsize,
+/// A connection that the gateway serves: a TCP connection of a client on this Mac, or the app
+/// socket connection of a stream from a paired device.
+pub(super) trait Conn: Read + Write {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+    fn shutdown_write(&self) -> io::Result<()>;
 }
 
-impl Shared {
-    fn client(&self, proxy: Option<&str>) -> Result<Client, &'static str> {
-        let mut clients = self.clients.lock().map_err(|_| "providerClientFailed")?;
+impl Conn for TcpStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_read_timeout(self, timeout)
+    }
+
+    fn shutdown_write(&self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+    }
+}
+
+impl Conn for UnixStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        UnixStream::set_read_timeout(self, timeout)
+    }
+
+    fn shutdown_write(&self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+    }
+}
+
+/// The HTTP clients to providers, one for each Pass-through proxy, built once.
+#[derive(Default)]
+pub struct Upstreams(Mutex<HashMap<Option<String>, Client>>);
+
+impl Upstreams {
+    fn get(&self, proxy: Option<&str>) -> Result<Client, &'static str> {
+        let mut clients = self.0.lock().map_err(|_| "providerClientFailed")?;
         let key = proxy.map(str::to_owned);
         if let Some(client) = clients.get(&key) {
             return Ok(client.clone());
@@ -159,6 +188,38 @@ impl Shared {
         let client = upstream::client(proxy, upstream::STREAM_TIMEOUT)?;
         clients.insert(key, client.clone());
         Ok(client)
+    }
+}
+
+/// Who sent a request, and so what stands for the token.
+enum Caller<'a> {
+    /// A client on this Mac, with the token of its launch, at the gateway on this port.
+    Launch { port: u16, sessions: &'a Sessions },
+    /// A paired device, over SSH, whose providers grant the app socket checked before.
+    Device { peer: &'a str },
+}
+
+pub(super) struct Shared {
+    stop: AtomicBool,
+    port: u16,
+    config: RwLock<Config>,
+    pub(super) sessions: Arc<Sessions>,
+    log: Arc<Log>,
+    upstreams: Upstreams,
+    open: Mutex<HashMap<u64, TcpStream>>,
+    next_open: AtomicU64,
+    connections: AtomicUsize,
+    /// For the gateway of a launch that uses a provider server of another device: where it relays.
+    relay: Option<super::relay::Relay>,
+}
+
+impl Shared {
+    pub(super) fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub(super) fn config(&self) -> Option<Config> {
+        self.config.read().ok().map(|config| config.clone())
     }
 }
 
@@ -171,6 +232,22 @@ impl Gateway {
     /// Binds `127.0.0.1:<port>` first, so the address exists before anyone is told about it.
     /// Port 0 takes a free port, for a gateway that lives for one launch.
     pub fn start(port: u16, config: Config, sessions: Arc<Sessions>, log: Arc<Log>) -> Result<Self, &'static str> {
+        Self::start_with(port, config, sessions, log, None)
+    }
+
+    /// A gateway of one launch on a free port that relays each request to a provider server of a
+    /// paired device. `config.server` names the sessions it accepts, and it holds no address or key.
+    pub fn start_relay(config: Config, sessions: Arc<Sessions>, log: Arc<Log>, relay: super::relay::Relay) -> Result<Self, &'static str> {
+        Self::start_with(0, config, sessions, log, Some(relay))
+    }
+
+    fn start_with(
+        port: u16,
+        config: Config,
+        sessions: Arc<Sessions>,
+        log: Arc<Log>,
+        relay: Option<super::relay::Relay>,
+    ) -> Result<Self, &'static str> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| match error.kind() {
             io::ErrorKind::AddrInUse => "providerPortInUse",
             _ => "providerStartFailed",
@@ -182,10 +259,11 @@ impl Gateway {
             config: RwLock::new(config),
             sessions,
             log,
-            clients: Mutex::new(HashMap::new()),
+            upstreams: Upstreams::default(),
             open: Mutex::new(HashMap::new()),
             next_open: AtomicU64::new(0),
             connections: AtomicUsize::new(0),
+            relay,
         });
         let accepting = shared.clone();
         let listener = thread::spawn(move || accept(listener, accepting));
@@ -227,6 +305,9 @@ impl Drop for Gateway {
             for stream in open.values() {
                 let _ = stream.shutdown(Shutdown::Both);
             }
+        }
+        if let Some(relay) = &self.shared.relay {
+            relay.close_all();
         }
         if let Some(listener) = self.listener.take() {
             let _ = listener.join();
@@ -278,27 +359,56 @@ fn connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     if count > MAX_CONNECTIONS {
         return reply(&mut stream, 503, "overloaded_error", "Lazy Worker has too many open requests.");
     }
-    let server = shared.config.read().map(|config| config.server.clone()).unwrap_or_default();
-    let mut entry = LogEntry {
-        id: 0,
-        time: 0,
-        server,
-        launch: None,
-        method: String::new(),
-        path: "other".into(),
-        status: 0,
-        bytes_in: 0,
-        bytes_out: 0,
+    stream.set_nonblocking(false)?;
+    let Some(config) = shared.config() else { return Ok(()) };
+    let mut entry = LogEntry::new(&config.server);
+    let result = match &shared.relay {
+        Some(relay) => super::relay::relay(&mut stream, shared, relay, id, &mut entry),
+        None => serve(
+            &mut stream,
+            &config,
+            Caller::Launch { port: shared.port, sessions: &shared.sessions },
+            &shared.upstreams,
+            &mut entry,
+        ),
     };
-    let result = serve(&mut stream, shared, &mut entry);
     if !entry.method.is_empty() || entry.status != 0 {
         shared.log.record(entry);
     }
     result
 }
 
+impl LogEntry {
+    pub(super) fn new(server: &str) -> Self {
+        Self {
+            id: 0,
+            time: 0,
+            server: server.to_owned(),
+            launch: None,
+            device: None,
+            method: String::new(),
+            path: "other".into(),
+            status: 0,
+            bytes_in: 0,
+            bytes_out: 0,
+        }
+    }
+}
+
+/// Serves one request that a paired device streamed here over SSH, on its app socket connection,
+/// with the rules of every gateway. The app socket checked the device and its grant for this
+/// server before. The request is in the log with the device, never with its headers or body.
+pub fn serve_device(mut stream: UnixStream, config: &Config, peer: &str, upstreams: &Upstreams, log: &Log) {
+    let mut entry = LogEntry::new(&config.server);
+    entry.device = Some(peer.to_owned());
+    let _ = serve(&mut stream, config, Caller::Device { peer }, upstreams, &mut entry);
+    if !entry.method.is_empty() || entry.status != 0 {
+        log.record(entry);
+    }
+}
+
 /// Answers with a JSON error in the shape both Anthropic and OpenAI clients read: `error.message`.
-fn reply(stream: &mut TcpStream, status: u16, kind: &str, message: &str) -> io::Result<()> {
+pub(super) fn reply(stream: &mut impl Write, status: u16, kind: &str, message: &str) -> io::Result<()> {
     let body = serde_json::json!({ "type": "error", "error": { "type": kind, "message": message } }).to_string();
     let head = format!(
         "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -317,22 +427,22 @@ fn reason(status: u16) -> &'static str {
         .unwrap_or("Unknown")
 }
 
-struct Head {
-    method: String,
-    path: String,
-    query: Option<String>,
-    headers: Vec<(String, String)>,
+pub(super) struct Head {
+    pub method: String,
+    pub path: String,
+    pub query: Option<String>,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Head {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         let mut lines = text.split("\r\n");
         let mut parts = lines.next()?.split(' ');
         let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
@@ -356,13 +466,13 @@ impl Head {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Side {
+pub(super) enum Side {
     Anthropic,
     Responses,
 }
 
 /// The paths the gateway forwards, and where each one goes after the base of its side.
-fn route(method: &str, path: &str) -> Option<(Side, &'static str, &'static str)> {
+pub(super) fn route(method: &str, path: &str) -> Option<(Side, &'static str, &'static str)> {
     Some(match (method, path) {
         ("POST", "/anthropic/v1/messages") => (Side::Anthropic, "/anthropic/v1/messages", "/v1/messages"),
         ("POST", "/anthropic/v1/messages/count_tokens") => {
@@ -375,13 +485,13 @@ fn route(method: &str, path: &str) -> Option<(Side, &'static str, &'static str)>
     })
 }
 
-fn host_allowed(host: Option<&str>, port: u16) -> bool {
+pub(super) fn host_allowed(host: Option<&str>, port: u16) -> bool {
     host.is_some_and(|host| {
         host == format!("127.0.0.1:{port}") || host.eq_ignore_ascii_case(&format!("localhost:{port}"))
     })
 }
 
-fn token(head: &Head) -> Option<&str> {
+pub(super) fn token(head: &Head) -> Option<&str> {
     if let Some(value) = head.header("authorization") {
         let (scheme, token) = value.split_once(' ')?;
         return scheme.eq_ignore_ascii_case("bearer").then(|| token.trim());
@@ -389,7 +499,7 @@ fn token(head: &Head) -> Option<&str> {
     head.header("x-api-key")
 }
 
-fn read_head(stream: &mut TcpStream) -> io::Result<Option<(String, Vec<u8>)>> {
+pub(super) fn read_head(stream: &mut impl Read) -> io::Result<Option<(String, Vec<u8>)>> {
     let mut data = Vec::new();
     let mut chunk = [0; 8192];
     loop {
@@ -416,7 +526,7 @@ enum BodyError {
 }
 
 /// Reads the body by its `Content-Length`, or decodes a chunked one. Never more than the limit.
-fn read_body(stream: &mut TcpStream, head: &Head, mut rest: Vec<u8>, limit: usize) -> Result<Vec<u8>, BodyError> {
+fn read_body(stream: &mut impl Read, head: &Head, mut rest: Vec<u8>, limit: usize) -> Result<Vec<u8>, BodyError> {
     let chunked = head
         .header("transfer-encoding")
         .is_some_and(|value| value.eq_ignore_ascii_case("chunked"));
@@ -440,7 +550,7 @@ fn read_body(stream: &mut TcpStream, head: &Head, mut rest: Vec<u8>, limit: usiz
     Ok(rest)
 }
 
-fn read_chunked(stream: &mut TcpStream, mut data: Vec<u8>, limit: usize) -> Result<Vec<u8>, BodyError> {
+fn read_chunked(stream: &mut impl Read, mut data: Vec<u8>, limit: usize) -> Result<Vec<u8>, BodyError> {
     let mut body = Vec::new();
     let mut at = 0;
     let mut fill = |data: &mut Vec<u8>| -> Result<(), BodyError> {
@@ -480,8 +590,7 @@ fn read_chunked(stream: &mut TcpStream, mut data: Vec<u8>, limit: usize) -> Resu
     }
 }
 
-fn serve(stream: &mut TcpStream, shared: &Shared, entry: &mut LogEntry) -> io::Result<()> {
-    stream.set_nonblocking(false)?;
+fn serve<C: Conn>(stream: &mut C, config: &Config, caller: Caller<'_>, upstreams: &Upstreams, entry: &mut LogEntry) -> io::Result<()> {
     stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
     let Some((text, rest)) = read_head(stream)? else {
         entry.status = 400;
@@ -493,7 +602,13 @@ fn serve(stream: &mut TcpStream, shared: &Shared, entry: &mut LogEntry) -> io::R
     };
     entry.method = head.method.chars().take(10).collect();
 
-    if head.header("origin").is_some() || !host_allowed(head.header("host"), shared.port) {
+    // A browser sends `Origin`. On this Mac a foreign `Host` is DNS rebinding. A device stream comes
+    // from no browser, but a request with `Origin` is refused there too.
+    let host_ok = match caller {
+        Caller::Launch { port, .. } => host_allowed(head.header("host"), port),
+        Caller::Device { .. } => true,
+    };
+    if head.header("origin").is_some() || !host_ok {
         entry.status = 403;
         return reply(stream, 403, "permission_error", "Lazy Worker accepts requests from apps on this Mac only.");
     }
@@ -502,7 +617,6 @@ fn serve(stream: &mut TcpStream, shared: &Shared, entry: &mut LogEntry) -> io::R
         return reply(stream, 404, "not_found_error", "Lazy Worker does not forward this request.");
     };
     entry.path = path.into();
-    let config = shared.config.read().map(|config| config.clone()).map_err(|_| io::ErrorKind::Other)?;
     let base = match side {
         Side::Anthropic => config.anthropic_url.clone(),
         Side::Responses => config.responses_url.clone(),
@@ -511,12 +625,18 @@ fn serve(stream: &mut TcpStream, shared: &Shared, entry: &mut LogEntry) -> io::R
         entry.status = 404;
         return reply(stream, 404, "not_found_error", "This provider has no address for this request.");
     };
-    let grant: Option<Grant> = token(&head).and_then(|token| shared.sessions.check(&config.server, token));
+    let grant: Option<Grant> = match caller {
+        Caller::Launch { sessions, .. } => token(&head).and_then(|token| sessions.check(&config.server, token)),
+        // The device leaves from this Mac, straight to the provider.
+        Caller::Device { peer } => Some(Grant { launch: format!("device-{peer}"), proxy: None }),
+    };
     let Some(grant) = grant else {
         entry.status = 403;
         return reply(stream, 403, "permission_error", SESSION_ENDED);
     };
-    entry.launch = Some(grant.launch.clone());
+    if matches!(caller, Caller::Launch { .. }) {
+        entry.launch = Some(grant.launch.clone());
+    }
 
     if head.header("expect").is_some_and(|value| value.eq_ignore_ascii_case("100-continue")) {
         stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
@@ -536,14 +656,14 @@ fn serve(stream: &mut TcpStream, shared: &Shared, entry: &mut LogEntry) -> io::R
     entry.bytes_in = body.len() as u64;
     stream.set_read_timeout(None)?;
 
-    let unreachable = |stream: &mut TcpStream, entry: &mut LogEntry| {
+    let unreachable = |stream: &mut C, entry: &mut LogEntry| {
         entry.status = 502;
         reply(stream, 502, "api_error", "Lazy Worker could not reach the provider.")
     };
     let Ok(url) = upstream::target(&base, upstream_path, head.query.as_deref()) else {
         return unreachable(stream, entry);
     };
-    let Ok(client) = shared.client(grant.proxy.as_deref()) else {
+    let Ok(client) = upstreams.get(grant.proxy.as_deref()) else {
         return unreachable(stream, entry);
     };
     let method = if head.method == "GET" { reqwest::Method::GET } else { reqwest::Method::POST };
@@ -606,7 +726,7 @@ fn serve(stream: &mut TcpStream, shared: &Shared, entry: &mut LogEntry) -> io::R
         entry.bytes_out += read as u64;
     }
     let _ = stream.flush();
-    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.shutdown_write();
     Ok(())
 }
 
@@ -711,7 +831,7 @@ pub(crate) mod tests {
     }
 
     /// Sends raw text and reads the whole answer.
-    fn send(port: u16, request: &str) -> String {
+    pub fn send(port: u16, request: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         stream.write_all(request.as_bytes()).unwrap();
@@ -884,6 +1004,38 @@ pub(crate) mod tests {
         }
     }
 
+    /// Serves one request on a socket as a device stream would bring it, and answers the reply.
+    fn device_request(config: &Config, log: &Log, request: &str) -> String {
+        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        ours.write_all(request.as_bytes()).unwrap();
+        let upstreams = Upstreams::default();
+        serve_device(theirs, config, "0123456789abcdef0123456789abcdef", &upstreams, log);
+        let mut answer = String::new();
+        let _ = ours.read_to_string(&mut answer);
+        answer
+    }
+
+    #[test]
+    fn a_device_stream_needs_no_token_or_host_and_keeps_every_other_rule() {
+        let up = upstream(json_answer("{}"));
+        let gateway = running(Some(&up.base), None, KeyHeader::Bearer);
+        let config = gateway.gateway.shared.config().unwrap();
+        let body = r#"{"model":"m"}"#;
+        let post = |path: &str, extra: &str| {
+            device_request(&config, &gateway.log, &format!("POST {path} HTTP/1.1\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len()))
+        };
+        assert_eq!(status(&post("/anthropic/v1/messages", "Authorization: Bearer lw_from-another-device\r\n")), 200);
+        let sent = String::from_utf8(up.requests.lock().unwrap()[0].clone()).unwrap().to_ascii_lowercase();
+        assert!(sent.contains("authorization: bearer sk-real-provider-key") && !sent.contains("lw_from-another-device"), "{sent}");
+        assert_eq!(status(&post("/anthropic/v1/files", "")), 404);
+        assert_eq!(status(&post("/openai/v1/responses", "")), 404, "this server has no Responses address");
+        assert_eq!(status(&post("/anthropic/v1/messages", "Origin: https://evil.example\r\n")), 403);
+        let log = gateway.log.list();
+        assert!(log.iter().all(|entry| entry.device.as_deref() == Some("0123456789abcdef0123456789abcdef") && entry.launch.is_none()));
+        assert_eq!(log.iter().map(|entry| entry.status).collect::<Vec<_>>(), [403, 404, 404, 200]);
+    }
+
     #[test]
     fn a_stream_reaches_the_caller_as_it_arrives() {
         let (release, wait) = mpsc::channel::<()>();
@@ -990,6 +1142,7 @@ pub(crate) mod tests {
                 time: 0,
                 server: "p".into(),
                 launch: None,
+                device: None,
                 method: "POST".into(),
                 path: "other".into(),
                 status,

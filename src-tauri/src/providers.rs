@@ -3,10 +3,15 @@
 //! A provider key never leaves the app. It is in the Keychain, the gateway reads it to put it in the
 //! requests it sends, and no request answers it. Every client, on this Mac included, reaches the
 //! provider through a gateway on `127.0.0.1` with a token of its own launch.
+//!
+//! A paired device with the providers grant uses a server here over SSH (`serve_stream`), and a
+//! launch here may use a server of a paired device (`launch_device`). See `relay` and
+//! `remote::stream`.
 
 mod gateway;
 mod keys;
 pub mod launch;
+mod relay;
 mod sessions;
 mod settings;
 mod templates;
@@ -16,11 +21,12 @@ pub use gateway::LogEntry;
 pub use keys::{check_key, KeyStore};
 #[cfg(test)]
 pub use keys::MemoryKeys;
-pub use settings::{check_model, sanitize, ProviderServer, PublicServer, FIRST_PORT, MAX_SERVERS};
+pub use relay::{DeviceStream, DeviceStreams, StreamEnd};
+pub use settings::{check_model, is_slug, sanitize, ProviderServer, PublicServer, SharedServer, FIRST_PORT, MAX_SERVERS};
 pub use templates::{find as template, TEMPLATES};
 pub use upstream::TestResult;
 
-use gateway::{Config, Gateway, Log};
+use gateway::{Config, Gateway, Log, Upstreams};
 use launch::{Client, Handoff};
 use serde::Serialize;
 use sessions::{new_token, process_alive, random_hex, Route, Session, Sessions};
@@ -57,6 +63,8 @@ struct Inner {
     /// The gateways that live for one launch, by launch id.
     own: Mutex<HashMap<String, Gateway>>,
     errors: Mutex<HashMap<String, &'static str>>,
+    /// The HTTP clients of the streams that paired devices send here.
+    device_upstreams: Upstreams,
     handoff: PathBuf,
     /// The program the `.command` script starts for the hand-off.
     program: PathBuf,
@@ -109,6 +117,7 @@ impl Providers {
             saved: Mutex::default(),
             own: Mutex::default(),
             errors: Mutex::default(),
+            device_upstreams: Upstreams::default(),
             handoff,
             program,
             scripts,
@@ -175,6 +184,32 @@ impl Providers {
                 has_key: self.has_key(&server.id).unwrap_or(false),
             })
             .collect()
+    }
+
+    /// The servers that a paired device may use, among `servers`, as it reads them.
+    pub fn shared(&self, servers: &[ProviderServer]) -> Vec<SharedServer> {
+        servers
+            .iter()
+            .map(|server| SharedServer {
+                id: server.id.clone(),
+                name: server.name.clone(),
+                template: server.template.clone(),
+                icon: server.icon.clone(),
+                on: self.is_on(&server.id),
+                has_key: self.has_key(&server.id).unwrap_or(false),
+                anthropic: server.anthropic_url.is_some(),
+                responses: server.responses_url.is_some(),
+                models: server.models.clone(),
+            })
+            .collect()
+    }
+
+    /// Serves one request that the paired device `peer` streamed here over SSH, with the key of this
+    /// Mac, by the rules of every gateway. The app socket checked the device and its grant. It
+    /// waits for the end of the answer.
+    pub fn serve_stream(&self, server: &ProviderServer, peer: &str, stream: std::os::unix::net::UnixStream) {
+        let config = config(server, self.key(&server.id));
+        gateway::serve_device(stream, &config, peer, &self.0.device_upstreams, &self.0.log);
     }
 
     /// Starts the gateway of a server on its saved port. A port it cannot bind is reported, and
@@ -372,7 +407,6 @@ impl Providers {
         open: &Opener,
     ) -> Result<(), &'static str> {
         let launch = random_hex(8);
-        let token = new_token();
         let (port, route) = match self.saved_port(&server.id) {
             Some(port) => (port, Route::Saved),
             None => {
@@ -382,9 +416,61 @@ impl Providers {
                 (port, Route::Own)
             }
         };
+        self.start_session(launch, &server.id, server, port, route, client, model, proxy, shell, open)
+    }
+
+    /// Opens a client with a provider server of the paired device `device`. `server` stands for that
+    /// server (`SharedServer::stand_in`). A gateway of this launch takes the client's requests with a
+    /// token of its own and relays each over a stream of `streams`. It ends with the client.
+    #[allow(clippy::too_many_arguments)]
+    pub fn launch_device(
+        &self,
+        device: &str,
+        server: &ProviderServer,
+        client: &Client,
+        model: Option<&str>,
+        shell: &str,
+        open: &Opener,
+        streams: Arc<dyn DeviceStreams>,
+    ) -> Result<(), &'static str> {
+        let launch = random_hex(8);
+        // A name that no server of this Mac has, so a token of this launch opens no gateway of this Mac.
+        let key = format!("{device}/{}", server.id);
+        let relay = relay::Relay::new(device, &server.id, streams);
+        let config = Config {
+            server: key.clone(),
+            anthropic_url: None,
+            responses_url: None,
+            key_header: settings::KeyHeader::Bearer,
+            headers: Vec::new(),
+            key: None,
+        };
+        let gateway = Gateway::start_relay(config, self.0.sessions.clone(), self.0.log.clone(), relay)?;
+        let port = gateway.port();
+        self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
+        self.start_session(launch, &key, server, port, Route::Own, client, model, None, shell, open)
+    }
+
+    /// Gives the launch its token, hands it over, and opens the client. Everything of the launch ends
+    /// when it cannot open.
+    #[allow(clippy::too_many_arguments)]
+    fn start_session(
+        &self,
+        launch: String,
+        key: &str,
+        server: &ProviderServer,
+        port: u16,
+        route: Route,
+        client: &Client,
+        model: Option<&str>,
+        proxy: Option<&str>,
+        shell: &str,
+        open: &Opener,
+    ) -> Result<(), &'static str> {
+        let token = new_token();
         let session = Session {
             launch: launch.clone(),
-            server: server.id.clone(),
+            server: key.to_owned(),
             token: token.clone(),
             route,
             proxy: proxy.map(str::to_owned),
@@ -604,6 +690,51 @@ mod tests {
         providers.tick();
         assert_eq!(providers.0.sessions.check(&server.id, &token), None, "the token ended with its process");
         assert!(providers.0.own.lock().unwrap().is_empty(), "the gateway of the launch stopped");
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_launch_with_a_server_of_another_device_relays_with_a_token_of_its_own_and_ends_with_the_client() {
+        let dir = directory("device");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let mut server = sample();
+        server.id = "p-remote".into();
+        let streams = Arc::new(relay::tests::Fake {
+            answer: b"{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec(),
+            received: Arc::default(),
+            opened: Arc::default(),
+        });
+        let opened = streams.opened.clone();
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = lines.clone();
+        let open = move |_: &str, line: &str| {
+            seen.lock().unwrap().push(line.to_owned());
+            Ok(())
+        };
+        let device = "0123456789abcdef0123456789abcdef";
+        providers.launch_device(device, &server, &Client::ClaudeCode, None, "/bin/zsh", &open, streams).unwrap();
+        // A token of this launch opens no gateway of a server of this Mac with the same id.
+        assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
+        let line = lines.lock().unwrap()[0].clone();
+        let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
+        let plan = launch::receive(std::path::Path::new(&socket)).unwrap();
+        let token = plan.env.iter().find(|(name, _)| name == "ANTHROPIC_AUTH_TOKEN").unwrap().1.clone();
+        let port: u16 = plan.env.iter().find(|(name, _)| name == "ANTHROPIC_BASE_URL").unwrap().1
+            ["http://127.0.0.1:".len()..]
+            .trim_end_matches("/anthropic")
+            .parse()
+            .unwrap();
+        let answer = gateway::tests::send(
+            port,
+            &format!("GET /anthropic/v1/models HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        assert!(answer.ends_with("ok"), "{answer}");
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        let launch = providers.0.sessions.0.lock().unwrap()[0].launch.clone();
+        providers.0.sessions.claim(&launch, dead_pid());
+        providers.tick();
+        assert!(providers.0.own.lock().unwrap().is_empty(), "the relay of the launch stopped");
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
