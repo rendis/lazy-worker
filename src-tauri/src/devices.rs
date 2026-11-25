@@ -121,6 +121,10 @@ pub struct RemoteAccess {
     pub user_allowed: Option<bool>,
     /// True while our own drop-in file is in the SSH server configuration.
     pub managed_file: bool,
+    /// True while that file holds the text of this version. An older text gets the same prompt again.
+    pub managed_current: bool,
+    /// True when every check of SSH protection passed. See `remote::access::protected`.
+    pub ssh_protected: bool,
     /// The major version of macOS, which decides what the System Settings guide shows.
     pub macos_major: Option<u32>,
 }
@@ -134,6 +138,8 @@ impl RemoteAccess {
             password_login: PasswordLogin::Unknown,
             user_allowed: None,
             managed_file: false,
+            managed_current: false,
+            ssh_protected: false,
             macos_major: None,
         }
     }
@@ -438,6 +444,8 @@ mod tests {
                     password_login: PasswordLogin::Blocked,
                     user_allowed: None,
                     managed_file: true,
+                    managed_current: true,
+                    ssh_protected: true,
                     macos_major: Some(26),
                 },
                 pairing: Pairing {
@@ -460,7 +468,7 @@ mod tests {
             value["thisDevice"]["remoteAccess"],
             serde_json::json!({
                 "remoteLogin": "on", "passwordLogin": "blocked", "userAllowed": null, "managedFile": true,
-                "macosMajor": 26
+                "managedCurrent": true, "sshProtected": true, "macosMajor": 26
             })
         );
         assert_eq!(
