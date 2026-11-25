@@ -25,6 +25,9 @@ use std::{
 
 /// The first word of the program mode.
 pub const WORD: &str = "shell";
+/// What the program mode says to a line without a valid device and token. A test looks for this
+/// text in the built program to know that it has this mode.
+pub const REFUSED: &str = "open the shell from Lazy Worker.";
 /// How long a token from Open in Terminal waits for its terminal.
 pub const OPEN_FOR: Duration = Duration::from_secs(120);
 /// How long a token from Copy command waits for the person to paste it.
@@ -77,10 +80,10 @@ pub fn run_if_requested() -> Option<i32> {
         eprintln!("Lazy Worker: {text}");
         Some(1)
     };
-    let [_, _, peer, token] = args.as_slice() else { return fail("open the shell from Lazy Worker.") };
-    let (Some(peer), Some(token)) = (peer.to_str(), token.to_str()) else { return fail("open the shell from Lazy Worker.") };
+    let [_, _, peer, token] = args.as_slice() else { return fail(REFUSED) };
+    let (Some(peer), Some(token)) = (peer.to_str(), token.to_str()) else { return fail(REFUSED) };
     if DeviceId::parse(peer).is_err() || !valid_token(token) {
-        return fail("open the shell from Lazy Worker.");
+        return fail(REFUSED);
     }
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()) else {
         return fail("the home folder is unknown.");

@@ -1616,17 +1616,56 @@ mod tests {
         }
     }
 
+    /// The built app program, when it has the askpass and shell modes and answers both at once.
+    /// A program built before them would start the whole app and never exit, so it is never run:
+    /// its file must hold the texts of both modes first, and each probe then has a hard limit.
+    /// `cargo test` links this harness again on each run, so the file times say nothing.
+    /// Nothing, with the reason, when the program is missing or old.
+    fn built_program() -> Option<PathBuf> {
+        static CHECKED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        CHECKED
+            .get_or_init(|| {
+                let skip = |why: &str| {
+                    eprintln!("skipped: {why}. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
+                    None
+                };
+                let exe = std::env::current_exe().ok()?;
+                let Some(built) = exe.parent().and_then(Path::parent).map(|debug| debug.join("lazy-worker")).filter(|path| path.is_file()) else {
+                    return skip("the app program is not built");
+                };
+                let bytes = fs::read(&built).unwrap_or_default();
+                let holds = |text: &str| bytes.windows(text.len()).any(|window| window == text.as_bytes());
+                if !holds(crate::remote::askpass::SOCKET_ENV) || !holds(crate::remote::attach::REFUSED) {
+                    return skip("the app program was built before the shell and askpass modes");
+                }
+                let probe = |mut command: Command| {
+                    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                    execute(command, b"", Duration::from_secs(10)).is_ok_and(|done| {
+                        !done.timed_out && done.code == Some(1) && done.stdout.is_empty()
+                    })
+                };
+                // The shell mode refuses a line without a token, and says why.
+                let mut shell = Command::new(&built);
+                shell.arg(crate::remote::attach::WORD).env_clear();
+                // The askpass mode finds no app and answers nothing.
+                let mut ask = Command::new(&built);
+                ask.arg("Enter passphrase for key '/nope': ")
+                    .env_clear()
+                    .env(crate::remote::askpass::SOCKET_ENV, "/nonexistent/app.sock");
+                if !probe(shell) || !probe(ask) {
+                    return skip("the app program does not have the shell and askpass modes");
+                }
+                fs::canonicalize(built).ok()
+            })
+            .clone()
+    }
+
     fn rig(label: &str) -> Option<Rig> {
         use crate::remote::{askpass, log::Log, pairing::Pairing, peers::Peers, server::Server};
         use std::os::unix::fs::PermissionsExt;
-        let exe = std::env::current_exe().ok()?;
-        let built = exe.parent().and_then(Path::parent).map(|debug| debug.join("lazy-worker"));
-        let Some(built) = built.filter(|path| path.is_file()) else {
-            eprintln!("skipped: run `cargo build` first so the app program exists");
-            return None;
-        };
+        let built = built_program()?;
         // Every test that sets it names the same program, so tests may run at once.
-        *askpass::TEST_PROGRAM.lock().ok()? = Some(fs::canonicalize(built).ok()?);
+        *askpass::TEST_PROGRAM.lock().ok()? = Some(built);
         // A short directory, so the app socket fits its path limit.
         let base = PathBuf::from(format!("/tmp/lw-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
@@ -1707,6 +1746,7 @@ mod tests {
         let prompt = askpass::expected_prompt(&layout.private_key());
         writeln!(stream, "{}", serde_json::json!({ "hello": { "askpass": prompt } })).unwrap();
         let mut answer = String::new();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut answer).unwrap();
         assert!(answer.contains("askpassCaller") && !answer.contains(secret), "{answer}");
         let entries = log.read();
@@ -1811,18 +1851,22 @@ mod tests {
         *rig.destination.lock().unwrap() = Some(Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap());
         let program = crate::remote::askpass::program().unwrap();
         let run = |token: &str| {
-            Command::new(&program)
+            let mut command = Command::new(&program);
+            command
                 .args([crate::remote::attach::WORD, peer().as_str(), token])
                 .env_clear()
                 .env("HOME", &rig.home)
                 .env("PATH", "/usr/bin:/bin")
-                .stdin(Stdio::null())
-                .output()
-                .unwrap()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let done = execute(command, b"", Duration::from_secs(30)).unwrap();
+            assert!(!done.timed_out, "the program did not end");
+            done
         };
         let token = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
         let done = run(&token);
-        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        assert!(done.success, "{}", done.stderr);
         assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
         // The app closed that master when the program ended.
         let until = Instant::now() + Duration::from_secs(5);
@@ -1834,14 +1878,15 @@ mod tests {
         thread::sleep(Duration::from_millis(200));
         assert!(!rig.layout.control_dir().unwrap().join(closed[0].as_str()).exists());
         // The same token again, and a made-up one, open nothing.
-        assert!(!run(&token).status.success());
-        assert!(!run(&"0".repeat(32)).status.success());
+        assert!(!run(&token).success);
+        assert!(!run(&"0".repeat(32)).success);
         assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
         // This test is not our program: a fresh token is refused to it.
         let fresh = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
         let mut stream = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
         writeln!(stream, "{}", serde_json::json!({ "hello": { "attach": { "peer": peer().as_str(), "token": fresh } } })).unwrap();
         let mut answer = String::new();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut answer).unwrap();
         assert!(answer.contains("shellCaller"), "{answer}");
         let refusals: Vec<String> = rig.log.read().into_iter().filter(|entry| entry.request == "shellAttachRefused").map(|entry| entry.outcome).collect();
