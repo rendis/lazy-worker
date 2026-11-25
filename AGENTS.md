@@ -122,6 +122,7 @@
 - Set the theme in `public/boot.js`, which runs before the first paint, and show the brand mark while the panel loads. The app saves the chosen theme for that script.
 - Mark the button the user must press next with `data-attention`, such as Open Accessibility while the permission is missing.
 - Keep the panel hidden through `data-booting` on `.workspace` until the app has loaded its preferences and chosen its first view, so no view shows for an instant before another one.
+- Make every window hidden, with the canvas color of the theme, and record it through `reveal::created` before it is built. It shows when its page sends `WindowReady` after it drops `data-booting`, or after three seconds. Show an existing window only through `reveal::show`, so no path shows it before its page has painted.
 - Hide the title bar bell while the setup guide is open.
 - Show the setup guide on a new installation only, which is a launch without saved preferences. Record the version the user has seen in `seenVersion` when the guide or What’s new closes.
 - Build each setup guide control on the control of the same setting in Settings: the same `data-` attribute, or `data-mirror` with the id of that control. Give `data-mirror-when="leave"` to a control that changes the system, so it applies when the user leaves its step.

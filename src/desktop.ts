@@ -1804,6 +1804,13 @@ export const desktop = {
     await desktop.copyText(`'/bin/zsh' -l -c '${command.replace(/'/g, "'\\''")}'`);
   },
   /**
+   * Says that this window has painted its first view, so the app shows it. It runs on this Mac and says nothing about
+   * the link, so it skips `call`. The browser preview has no window to show.
+   */
+  async windowReady(): Promise<void> {
+    if (native) await invoke("dispatch", { request: { command: "windowReady" } });
+  },
+  /**
    * Copies text on this device. The app writes the pasteboard: the webview loses the user gesture after an awaited call,
    * so `navigator.clipboard` fails there. A remote window copies on the device of the person who sits at it.
    */

@@ -314,6 +314,9 @@ pub enum Request {
     ActionCommandLine { command: String, #[serde(default)] copy: bool },
     /// Puts text on the pasteboard of the person at this window. The webview cannot after an awaited call.
     CopyText { text: String },
+    /// The page of the window that sends it has painted, so that window may show. It names no
+    /// window: the one that sent it is the only one it shows.
+    WindowReady,
     /// Checks now whether a device that this one controls answers, and answers whether it does.
     CheckDevice { id: String },
     /// Sends one of a few requests to a paired device, for the Devices view.
@@ -578,6 +581,8 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
+            // It shows a window of this Mac. No device may do that.
+            | Self::WindowReady
             | Self::CheckDevice { .. }
             // Files that a device reaches are the person's to share, and so are the transfers that start here.
             | Self::GrantFiles { .. }
@@ -800,7 +805,8 @@ impl Request {
             | Self::MailboxMarkRead { .. }
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
-            | Self::MailboxSetFolder { .. } => false,
+            | Self::MailboxSetFolder { .. }
+            | Self::WindowReady => false,
             Self::MailboxPoll
             | Self::MailboxPollSecrets
             | Self::MailboxRead { .. }
@@ -822,7 +828,7 @@ impl Request {
     /// arm: a new request must say where it runs.
     pub fn runs_on_viewer(&self) -> bool {
         match self {
-            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } => true,
+            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::WindowReady => true,
             Self::GetPreferences
             | Self::GetFirstRun
             | Self::GetSession
@@ -1112,6 +1118,11 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
     let parsed: Request =
         serde_json::from_value(request.clone()).map_err(|_| "badRequest")?;
     match plan(&route, &parsed) {
+        // It needs the window that sent it, which only this call knows.
+        Plan::Here if matches!(parsed, Request::WindowReady) => {
+            crate::reveal::ready(app, window.label());
+            Ok(Value::Null)
+        }
         Plan::Here => handle(app, Origin::Local, parsed).await,
         Plan::Forward(id) => forward(app, &id, request).await,
         Plan::Refuse => Err("notPermitted"),
@@ -1636,6 +1647,8 @@ async fn run(
             }
         }
         Request::CopyText { text } => crate::clipboard::write(&text).map(|()| Value::Null),
+        // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
+        Request::WindowReady => Err("notPermitted"),
         Request::ListNotifications => json(app.state::<inbox::Inbox>().list()),
         Request::DismissNotifications { ids } => {
             inbox::validate_ids(&ids)?;
@@ -3056,6 +3069,7 @@ mod tests {
             json!({"command": "getSystemLanguage"}),
             json!({"command": "getViewer"}),
             json!({"command": "copyText", "args": {"text": "x"}}),
+            json!({"command": "windowReady"}),
         ];
         for value in viewer {
             assert!(request(value).runs_on_viewer());
@@ -3070,6 +3084,22 @@ mod tests {
         ] {
             assert!(!request(value).runs_on_viewer());
         }
+    }
+
+    #[test]
+    fn only_the_window_that_painted_shows_and_no_device_can_show_one() {
+        let preferences = Preferences::default();
+        let ready = request(json!({"command": "windowReady"}));
+        assert!(!ready.is_read());
+        let all = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: true, mailbox: true, files: Some(FilesMode::ReadWrite), peer: None });
+        for origin in [NONE, CONTROL, ACTIONS, all] {
+            assert_eq!(allowed(origin, &ready, &preferences), Err("localOnly"));
+        }
+        // The panel and a window that controls a device both show themselves on this Mac.
+        assert_eq!(plan(&Route::Local, &ready), Plan::Here);
+        assert_eq!(plan(&Route::Device(DEVICE.into()), &ready), Plan::Here);
+        // It takes no window from its data.
+        assert!(serde_json::from_value::<Request>(json!({"command": "windowReady", "args": {"label": "main"}})).is_err());
     }
 
     #[test]

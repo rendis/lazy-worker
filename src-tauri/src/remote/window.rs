@@ -35,12 +35,14 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
         .ok_or("notPermitted")?;
     let label = label(id);
     if let Some(window) = app.get_webview_window(&label) {
-        let _ = window.show();
-        return window.set_focus().map_err(|_| "remoteWindowFailed");
+        return crate::reveal::show(&window).map_err(|_| "remoteWindowFailed");
     }
     // The size and the title bar are those of `main` in `tauri.conf.json`.
     let size = LogicalSize::new(1040.0, 640.0);
-    let window = WebviewWindowBuilder::new(
+    let background = crate::reveal::background(app, app.get_webview_window("main").and_then(|main| main.theme().ok()));
+    // The window is made hidden and shows once its page has painted.
+    crate::reveal::created(app, &label);
+    WebviewWindowBuilder::new(
         app,
         &label,
         WebviewUrl::App(format!("index.html?remote={id}&name={}", percent_encode(&device.name)).into()),
@@ -56,9 +58,11 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     .hidden_title(true)
     .traffic_light_position(LogicalPosition::new(14.0, 26.0))
     .center()
+    .visible(false)
+    .background_color(background)
     .build()
-    .map_err(|_| "remoteWindowFailed")?;
-    window.set_focus().map_err(|_| "remoteWindowFailed")
+    .map(|_| ())
+    .map_err(|_| "remoteWindowFailed")
 }
 
 #[cfg(not(target_os = "macos"))]

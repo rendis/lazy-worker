@@ -17,6 +17,7 @@ mod providers;
 #[cfg(unix)]
 mod remote;
 mod resume;
+mod reveal;
 
 #[cfg(target_os = "macos")]
 mod login_launch;
@@ -195,6 +196,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init());
     let app = builder
+        .manage(reveal::Reveal::default())
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
             preferences::prepare(&directory)?;
@@ -228,6 +230,11 @@ fn main() {
             let controller = Arc::new(Mutex::new(tools));
             let clock = Arc::downgrade(&controller);
             app.manage(controller);
+            // The panel is made hidden and shows once its page has painted.
+            if let Some(panel) = app.get_webview_window("main") {
+                let _ = panel.set_background_color(Some(reveal::background(app.handle(), panel.theme().ok())));
+                reveal::created(app.handle(), "main");
+            }
             app.manage(inbox::Inbox::open(directory.join("notifications.json")));
             #[cfg(unix)]
             {

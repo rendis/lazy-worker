@@ -1422,12 +1422,31 @@ async function refreshViewer(): Promise<void> {
   renderPendingPreferences();
 }
 
+let windowShown = false;
+
+/**
+ * Shows the workspace, then asks the app to show the window, which it made hidden so it never shows the page without
+ * its styles. Reading the layout makes WebKit apply the styles now. A hidden window can hold back animation frames,
+ * so a short timer stands in for the frame. The app shows the window anyway after a few seconds.
+ */
+function showWorkspace(): void {
+  const workspace = element("onboarding").closest<HTMLElement>(".workspace")!;
+  delete workspace.dataset.booting;
+  if (windowShown) return;
+  windowShown = true;
+  void workspace.offsetHeight;
+  new Promise<void>(resolve => {
+    requestAnimationFrame(() => resolve());
+    window.setTimeout(resolve, 100);
+  }).then(() => desktop.windowReady()).catch(() => {});
+}
+
 /** Opens the window of a device: the first read waits for the link, which can take a few seconds or fail. */
 async function loadRemote(): Promise<void> {
   remoteName = await desktop.remoteName();
   banner.render();
   // The window shows at once, with its banner, so a device that does not answer is seen and not a blank panel.
-  delete element("onboarding").closest<HTMLElement>(".workspace")!.dataset.booting;
+  showWorkspace();
   systemLanguage = await desktop.getSystemLanguage();
   for (;;) {
     try {
@@ -1485,7 +1504,7 @@ async function initialize(): Promise<void> {
     }
   }
   // The panel stays hidden until here, so a new installation never shows the tools before the setup guide.
-  delete element("onboarding").closest<HTMLElement>(".workspace")!.dataset.booting;
+  showWorkspace();
   if (!remote) void updates.start();
   await refreshStatus();
   refreshPermissions();
