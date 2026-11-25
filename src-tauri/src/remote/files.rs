@@ -36,6 +36,8 @@ const MAX_PATH: usize = 4096;
 const MAX_NAME: usize = 255;
 /// The most entries that one listing returns.
 const MAX_LIST: usize = 5000;
+/// The most bytes of entries in one listing, so the answer stays well under the 1 MiB response cap.
+const MAX_LIST_BYTES: usize = 768 * 1024;
 /// The most entries that a recursive delete removes.
 const DELETE_CAP: usize = 10_000;
 const MAX_UPLOADS_PER_PEER: usize = 4;
@@ -352,6 +354,8 @@ impl Files {
         let folder = self.folder(&root, path)?;
         let mut entries = Vec::new();
         let mut truncated = false;
+        // `{"entries":[],"truncated":false}` and the commas between entries.
+        let mut bytes = 32;
         for item in fs::read_dir(&folder).map_err(|error| io_code(&error))? {
             let Ok(item) = item else { continue };
             let Some(name) = item.file_name().to_str().map(str::to_owned) else { continue };
@@ -372,16 +376,18 @@ impl Files {
             if self.is_protected(&target) {
                 continue;
             }
-            if entries.len() >= MAX_LIST {
-                truncated = true;
-                break;
-            }
-            entries.push(json!({
+            let entry = json!({
                 "name": name,
                 "kind": kind,
                 "size": if kind == "file" { meta.len() } else { 0 },
                 "modified": modified(&meta),
-            }));
+            });
+            bytes += serde_json::to_vec(&entry).map_or(usize::MAX, |text| text.len()) + 1;
+            if entries.len() >= MAX_LIST || bytes > MAX_LIST_BYTES {
+                truncated = true;
+                break;
+            }
+            entries.push(entry);
         }
         entries.sort_by_cached_key(|entry| {
             (
@@ -979,6 +985,20 @@ mod tests {
         let listing = s.list("").unwrap();
         assert_eq!(listing["entries"][1]["size"], 5);
         assert_eq!(s.names("docs"), ["b.txt"]);
+        s.done();
+    }
+
+    #[test]
+    fn a_listing_of_long_names_stays_inside_one_answer() {
+        let s = setup("files-list-size", FilesMode::Read);
+        let folder = s.shared.join("many");
+        fs::create_dir(&folder).unwrap();
+        for index in 0..4500 {
+            fs::write(folder.join(format!("{index:05}{}", "n".repeat(245))), b"").unwrap();
+        }
+        let listing = s.list("many").unwrap();
+        assert_eq!(listing["truncated"], true);
+        assert!(serde_json::to_vec(&listing).unwrap().len() <= MAX_LIST_BYTES, "the answer fits the response cap");
         s.done();
     }
 
