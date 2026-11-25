@@ -1,6 +1,6 @@
 import {
-  desktop, noClientModels, type ClientModels, type ProviderLogEntry, type ProviderServerState, type ProxyApp, type ProxyInstalls,
-  type ProxyLogEntry, type ProxyNetwork, type ProxyPeer, type ProxySettings,
+  desktop, noClientModels, type ClientModels, type ClientRoute, type ProviderLogEntry, type ProviderServerState, type ProxyApp,
+  type ProxyInstalls, type ProxyLogEntry, type ProxyNetwork, type ProxyPeer, type ProxySettings,
 } from "./desktop";
 import { formatBytes } from "./files";
 import type { Message } from "./messages";
@@ -23,23 +23,44 @@ const builtInBrands: Record<string, string> = { claude: "claude", codex: "openai
 
 const proxyEnvironment = "HTTPS_PROXY=http://{server} HTTP_PROXY=http://{server} NO_PROXY=localhost,127.0.0.1,::1";
 const chromiumProxy = '--args --proxy-server="http://{server}" --proxy-bypass-list="localhost;127.0.0.1;::1"';
+/** A built-in tool opens straight from this Mac, or through a Pass-through. */
+type Way = "direct" | "passThrough";
 // Keep these equal to `src-tauri/src/proxy/apps.rs`.
-const builtInCommands: Record<string, Record<ProxyApp["variant"], Record<ProxyApp["connection"], string>>> = {
+const builtInCommands: Record<string, Record<ProxyApp["variant"], Record<Way, string>>> = {
   claude: {
-    app: { proxy: `open -a Claude ${chromiumProxy}`, direct: "open -a Claude" },
-    code: { proxy: `${proxyEnvironment} claude`, direct: "claude" },
+    app: { passThrough: `open -a Claude ${chromiumProxy}`, direct: "open -a Claude" },
+    code: { passThrough: `${proxyEnvironment} claude`, direct: "claude" },
   },
   codex: {
     app: {
-      proxy: `open -b com.openai.codex --env HTTPS_PROXY=http://{server} --env HTTP_PROXY=http://{server} --env NO_PROXY=localhost,127.0.0.1,::1 ${chromiumProxy}`,
+      passThrough: `open -b com.openai.codex --env HTTPS_PROXY=http://{server} --env HTTP_PROXY=http://{server} --env NO_PROXY=localhost,127.0.0.1,::1 ${chromiumProxy}`,
       direct: "open -b com.openai.codex",
     },
-    code: { proxy: `${proxyEnvironment} codex`, direct: "codex" },
+    code: { passThrough: `${proxyEnvironment} codex`, direct: "codex" },
   },
 };
-const connections = ["direct", "proxy"] as const;
-const connectionLabels: Record<ProxyApp["connection"], Message> = { direct: "connectionDirect", proxy: "connectionProxy" };
-const connectionIcons: Record<ProxyApp["connection"], string> = { direct: "arrow-right", proxy: "server" };
+/** The short words a route option shows for why a provider cannot answer a tool. */
+const providerOffHints: Partial<Record<Message, Message>> = {
+  providerNeedsCode: "providerOnlyCode", providerNoClaudeCode: "routeNoClaude", providerNoCodex: "routeNoCodex",
+  openNeedsKey: "routeNoKey",
+};
+
+/** One radio value per route. */
+function routeKey(route: ClientRoute): string {
+  switch (route.kind) {
+    case "plan": return "plan";
+    case "passThrough": return "passThrough";
+    case "provider": return `provider:${route.server}`;
+    case "devicePlan": return `device:${route.device}`;
+    case "deviceProvider": return `device:${route.device}:${route.server}`;
+  }
+}
+
+/** The routes a radio can offer now. The device routes come with the SSH steps. */
+function routeFromKey(key: string): ClientRoute | undefined {
+  if (key === "plan" || key === "passThrough") return { kind: key };
+  if (key.startsWith("provider:")) return { kind: "provider", server: key.slice("provider:".length) };
+}
 /** The variables a command of the user's own gets with a provider. Names only: their values stay in the launch. */
 const commandVariables = ["OPENAI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "LW_MODEL"];
 /** The models each kind of tool asks a provider for, and the server model each one falls back to. */
@@ -209,7 +230,7 @@ export function mountProxy(host: Host) {
   }
 
   function defaultCommand(app: ProxyApp): string | undefined {
-    return builtInCommands[app.id]?.[app.variant][app.connection];
+    return builtInCommands[app.id]?.[app.variant][app.route.kind === "passThrough" ? "passThrough" : "direct"];
   }
 
   function isBuiltIn(app: ProxyApp): boolean {
@@ -221,7 +242,17 @@ export function mountProxy(host: Host) {
   }
 
   function providerOf(app: ProxyApp): ProviderServerState | undefined {
-    return app.provider === null ? undefined : providers.servers().find(server => server.id === app.provider);
+    const { route } = app;
+    return route.kind === "provider" ? providers.servers().find(server => server.id === route.server) : undefined;
+  }
+
+  /** Why a provider server of this Mac cannot answer a tool, or nothing when it can. */
+  function providerOff(app: ProxyApp, server: ProviderServerState): Message | undefined {
+    // A desktop app may not read the provider's address, so a provider needs the Code form.
+    if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
+    if (app.id === "claude" && !server.anthropicUrl) return "providerNoClaudeCode";
+    if (app.id === "codex" && !server.responsesUrl) return "providerNoCodex";
+    if ((providers.template(server.template)?.needsKey ?? true) && !server.hasKey) return "openNeedsKey";
   }
 
   function command(app: ProxyApp): string {
@@ -238,28 +269,28 @@ export function mountProxy(host: Host) {
     return true;
   }
 
-  /** A command needs the server address only when it goes through the proxy and names it. */
+  /** A command needs the server address only when it goes through the Pass-through and names it. */
   function needsServer(app: ProxyApp): boolean {
-    return app.connection === "proxy" && command(app).includes("{server}") && !hasServer();
+    return app.route.kind === "passThrough" && command(app).includes("{server}") && !hasServer();
   }
 
   /** Why a tool cannot open now. The Open button shows it as its tooltip. */
   function blocked(app: ProxyApp): Message | undefined {
     if (!installed(app)) return "proxyNotDetected";
-    if (app.provider !== null) {
+    const { route } = app;
+    if (route.kind === "devicePlan" || route.kind === "deviceProvider") return "routeNotYet";
+    if (route.kind === "provider") {
       // Opening with a provider spends this device's key, so only the person here does it.
       if (locked) return "localOnly";
       const server = providerOf(app);
       if (!server) return "providerChoose";
-      if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
-      if (app.id === "claude" && !server.anthropicUrl) return "providerNoClaudeCode";
-      if (app.id === "codex" && !server.responsesUrl) return "providerNoCodex";
-      if ((providers.template(server.template)?.needsKey ?? true) && !server.hasKey) return "openNeedsKey";
-      if (app.connection === "proxy" && !hasServer()) return "proxyNeedsServer";
+      const off = providerOff(app, server);
+      if (off) return off;
+      // A provider leaves from this Mac, so nothing fills in a Pass-through address.
+      if (!isBuiltIn(app) && command(app).includes("{server}")) return "proxyDirectNamesServer";
+      return;
     }
-    if (app.connection === "direct" && command(app).includes("{server}") && (app.provider === null || !isBuiltIn(app))) {
-      return "proxyDirectNamesServer";
-    }
+    if (route.kind === "plan" && command(app).includes("{server}")) return "proxyDirectNamesServer";
     if (needsServer(app)) return "proxyNeedsServer";
   }
 
@@ -286,8 +317,8 @@ export function mountProxy(host: Host) {
       return;
     }
     try {
-      if (app.provider !== null) {
-        await desktop.launchWithProvider(app.id, app.provider, app.connection === "proxy", app.models.model || null);
+      if (app.route.kind === "provider") {
+        await desktop.launchWithProvider(app.id, app.models.model || null);
       } else {
         await desktop.launchProxyApp(app.id);
       }
@@ -311,6 +342,9 @@ export function mountProxy(host: Host) {
   type Row = { root: HTMLElement; panel: HTMLElement; update(app: ProxyApp): void };
   type Rows = Map<string, { signature: string; row: Row }>;
   const clientRows: Rows = new Map();
+  type RouteState = { title: string; hint: string; checked: boolean; disabled: boolean; tip?: string; warning?: boolean };
+  type RouteRow = { root: HTMLElement; update(state: RouteState): void };
+  let routeGroups = 0;
 
   function quickSwitch(app: ProxyApp, card: boolean): { root: HTMLElement; input: HTMLInputElement } {
     const input = h("input", {
@@ -504,6 +538,72 @@ export function mountProxy(host: Host) {
       icon("lock-keyhole"));
   }
 
+  /** Opens or closes a `.collapse`, and keeps its content out of reach while it is closed. */
+  function setOpen(node: HTMLElement, open: boolean): void {
+    node.toggleAttribute("data-open", open);
+    node.inert = !open;
+  }
+
+  function withClass(node: HTMLElement, name: string): HTMLElement {
+    node.classList.add(name);
+    return node;
+  }
+
+  /**
+   * The options of one computer under a heading with its icon and an online dot. Paired devices will use it too:
+   * an offline group dims its options and says they are not available.
+   */
+  function routeGroup(iconName: string, place: string) {
+    const name = h("span", { class: "route-name", id: `proxy-route-group-${place}-${++routeGroups}` });
+    const dot = h("span", { class: "route-dot", "aria-hidden": "true" });
+    const options = h("div", { class: "route-options" });
+    const root = h("div", { class: "route-group", role: "group", "data-place": place, "aria-labelledby": name.id },
+      h("div", { class: "route-heading" }, icon(iconName), dot, name), options);
+    return {
+      root,
+      options,
+      /**
+       * `online` is unknown while a check runs, and `sayOnline: false` keeps it to the dot, as for this Mac.
+       * `available: false` turns the options off, as for an offline device.
+       */
+      set({ title, online, sayOnline = true, available = true }: {
+        title: string; online?: boolean; sayOnline?: boolean; available?: boolean;
+      }): void {
+        name.textContent = online === undefined || !sayOnline ? title
+          : `${title} · ${host.translate(online ? "routeOnline" : "routeOffline")}`;
+        if (online === undefined) delete dot.dataset.online;
+        else dot.dataset.online = String(online);
+        root.toggleAttribute("data-unavailable", !available);
+      },
+    };
+  }
+
+  /** One radio of the route list: its mark, a bold title, and a gray hint at the end. */
+  function routeOption(app: ProxyApp, key: string, mark: HTMLElement, below?: HTMLElement): RouteRow {
+    const input = h("input", { type: "radio", name: `proxy-route-${app.id}`, value: key, "data-action": "route", "data-app": app.id });
+    const title = h("strong", { class: "route-title" });
+    const hint = h("span", { class: "setting-note route-hint" });
+    const label = h("label", { class: "route-option" }, input, withClass(mark, "route-mark"), title, hint);
+    const details = below && h("div", { class: "collapse route-details", inert: true }, h("div", {}, below));
+    const root = h("div", { class: "route-item" }, label, details);
+    return {
+      root,
+      update({ title: text, hint: note, checked, disabled, tip, warning = false }) {
+        title.textContent = text;
+        flowText(hint, note);
+        hint.toggleAttribute("data-warning", warning);
+        input.checked = checked;
+        input.disabled = disabled;
+        input.setAttribute("aria-description", note);
+        label.toggleAttribute("data-disabled", disabled && !checked);
+        label.classList.toggle("reason", tip !== undefined);
+        if (tip) label.dataset.tip = tip;
+        else delete label.dataset.tip;
+        if (details) setOpen(details, checked);
+      },
+    };
+  }
+
   function clientRow(app: ProxyApp): Row {
     const custom = defaultCommand(app) === undefined;
     const variantInputs = custom ? [] : variants.map(value =>
@@ -547,25 +647,7 @@ export function mountProxy(host: Host) {
     const t = host.translate;
     const toolKind = kind(app);
 
-    // Step 1: how the tool reaches its own service.
-    const connectionInputs = connections.map(value =>
-      h("input", { type: "radio", name: `proxy-connection-${app.id}`, value, "data-action": "connection", "data-app": app.id }));
-    const connection = h("div", {
-      class: "segments radio-segments mini-segments segment-icons client-segments", role: "radiogroup",
-      "aria-label": t(toolKind === "claude" ? "connectionClaude" : toolKind === "codex" ? "connectionOpenAi" : "connectionTitle"),
-    }, ...connectionInputs.map(input => h("label", {}, input,
-      h("span", {}, icon(connectionIcons[input.value as ProxyApp["connection"]]), t(connectionLabels[input.value as ProxyApp["connection"]])))),
-    h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-    const connectionNote = h("span", { class: "setting-note client-step-state" });
-    const connectionRow = h("div", { class: "setting-row client-step" },
-      h("span", { class: "step-badge", "aria-hidden": "true" }, "1"),
-      h("div", { class: "client-step-text" },
-        h("span", { class: "setting-label" },
-          t(toolKind === "claude" ? "connectionClaude" : toolKind === "codex" ? "connectionOpenAi" : "connectionTitle")),
-        h("span", { class: "setting-note" }, t(toolKind === "custom" ? "connectionLeadCommand" : "connectionLead")),
-        connectionNote),
-      h("span", { class: "client-step-control" }, connection, infoTip(t("connectionTip"))));
-    // With Proxy, the server address shows under step 1. It is the same setting as the Server row of Client.
+    // The server address belongs to a typed Pass-through. It is the same setting as the Server row of Client.
     const addressId = `proxy-server-address-${app.id}`;
     const addressInput = h("input", {
       class: "field", id: addressId, type: "text", autocomplete: "off", spellcheck: "false", placeholder: "studio.local:8899",
@@ -574,47 +656,111 @@ export function mountProxy(host: Host) {
     const addressState = h("span", { class: "proxy-state", role: "status", "data-tone": "idle" });
     const addressNote = h("p", { class: "setting-note client-address-note", id: `${addressId}-note` });
     const addressNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, addressNote));
-    const addressLine = h("div", { class: "client-line client-address" },
-      h("label", { class: "provider-model-label", for: addressId }, t("clientAddress")),
+    const addressLine = h("div", { class: "setting-row client-address" },
+      icon("server"),
+      h("label", { class: "setting-label", for: addressId }, t("clientAddress")),
       h("div", { class: "proxy-server-entry" }, addressState, addressInput));
-    const addressDetails = h("div", { class: "collapse client-address-wrap", inert: true },
-      h("div", {}, addressLine, addressNoteWrap));
 
-    // Step 2: who answers, the tool's own plan or a provider server.
+    // Where does it go: one radio list, grouped by the computer the requests leave from.
     const ownPlan: Message = toolKind === "claude" ? "whoClaudePlan" : toolKind === "codex" ? "whoChatGptPlan" : "whoTool";
-    const whoInputs = (["plan", "provider"] as const).map(value =>
-      h("input", { type: "radio", name: `proxy-who-${app.id}`, value, "data-action": "who", "data-app": app.id }));
-    const providerChoice = h("label", { class: "tip" }, whoInputs[1],
-      h("span", {}, icon("server"), t("whoProvider")));
-    const who = h("div", { class: "segments radio-segments mini-segments segment-icons client-segments", role: "radiogroup", "aria-label": t("whoTitle") },
-      h("label", {}, whoInputs[0], h("span", {}, icon(toolKind === "custom" ? "terminal" : "user-round"), t(ownPlan))),
-      providerChoice,
-      h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-    const whoNote = h("span", { class: "setting-note client-step-state" });
-    const whoRow = h("div", { class: "setting-row client-step" },
-      h("span", { class: "step-badge", "aria-hidden": "true" }, "2"),
-      h("div", { class: "client-step-text" },
-        h("span", { class: "setting-label" }, t("whoTitle")), h("span", { class: "setting-note" }, t("whoLead")), whoNote),
-      h("span", { class: "client-step-control" }, who, infoTip(t("whoTip"))));
-    const providerSelect = h("select", { "data-action": "provider", "data-app": app.id, id: `proxy-provider-${app.id}` });
-    const providerRow = h("div", { class: "client-line" },
-      h("label", { class: "provider-model-label", for: `proxy-provider-${app.id}` }, t("providerLabel")),
-      h("span", { class: "select-control" }, providerSelect, icon("chevron-down")));
-    const pickers = clientModels[toolKind].map(([field, label, fallback]) => ({
-      field, label, fallback,
-      picker: new ModelPicker(t, value => updateApp(app.id, current => ({ ...current, models: { ...current.models, [field]: value } }))),
-    }));
-    const providerNote = h("p", { class: "setting-note client-provider-note" });
-    const variables = toolKind === "custom" && h("div", { class: "client-variables" },
-      h("span", { class: "setting-label" }, t("variablesTitle")),
-      h("ul", {}, ...commandVariables.map(name => h("li", {}, h("code", {}, name)))),
-      h("p", { class: "setting-note" }, t("variablesNote")));
-    const providerDetails = h("div", { class: "collapse client-provider", inert: true }, h("div", {},
-      providerRow,
-      ...pickers.map(({ label, picker }) => h("div", { class: "client-line" },
-        h("span", { class: "provider-model-label" }, t(label)), picker.root)),
-      providerNote,
-      variables));
+    const routeTitleId = `proxy-route-${app.id}-title`;
+    const routeHead = h("div", { class: "setting-row route-head" },
+      icon("share-2"),
+      h("div", { class: "route-head-text" },
+        h("span", { class: "route-head-title" }, h("span", { class: "setting-label", id: routeTitleId }, t("routeTitle")),
+          withClass(infoTip(t("routeTip")), "route-tip")),
+        h("span", { class: "setting-note" }, t("routeLead"))));
+    const here = routeGroup("laptop", "here");
+    const planRow = routeOption(app, "plan", appIcon(app));
+    const noProviders = h("div", { class: "collapse", inert: true }, h("div", {},
+      h("p", { class: "setting-note route-empty" }, t("providerNoneYet"))));
+    here.options.append(planRow.root, noProviders);
+    const providerRows = new Map<string, { signature: string; row: RouteRow }>();
+    // Temporary: a typed Pass-through address heads its own group. Step 4 replaces it with paired devices found over SSH.
+    const typed = routeGroup("server", "passThrough");
+    const typedRow = routeOption(app, "passThrough", appIcon(app));
+    typed.options.append(typedRow.root);
+    const typedWrap = h("div", { class: "collapse", inert: true }, h("div", {}, typed.root));
+    const routeNote = h("p", { class: "setting-note route-note" });
+    const routeNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, routeNote));
+    const routeList = h("div", { class: "route-list", role: "radiogroup", "aria-labelledby": routeTitleId },
+      here.root, typedWrap, routeNoteWrap);
+
+    /** A provider option carries its own models, which open under it while it is chosen. */
+    function providerRow(server: ProviderServerState): RouteRow {
+      const pickers = clientModels[toolKind].map(([field, label, fallback]) => ({
+        field, label, fallback,
+        picker: new ModelPicker(t, value => updateApp(app.id, current => ({ ...current, models: { ...current.models, [field]: value } }))),
+      }));
+      const variables = toolKind === "custom" && h("div", { class: "client-variables" },
+        h("span", { class: "setting-label" }, t("variablesTitle")),
+        h("ul", {}, ...commandVariables.map(name => h("li", {}, h("code", {}, name)))),
+        h("p", { class: "setting-note" }, t("variablesNote")));
+      const models = h("div", { class: "route-models" },
+        h("span", { class: "setting-label route-models-title" }, t("routeModels")),
+        h("div", { class: "route-models-lines" }, ...pickers.map(({ label, picker }) => h("div", { class: "client-line" },
+          h("span", { class: "provider-model-label" }, t(label)), picker.root))),
+        variables);
+      const row = routeOption(app, routeKey({ kind: "provider", server: server.id }), anyIcon(server.icon), models);
+      return {
+        ...row,
+        update(state) {
+          row.update(state);
+          const current = settings!.apps.find(entry => entry.id === app.id);
+          const latest = providers.servers().find(entry => entry.id === server.id);
+          if (!current || !latest) return;
+          // Claude Code takes the provider's Anthropic ids, Codex its Responses ids, and a command of its own both.
+          const listed = providers.models(latest.id);
+          const recommended = providers.recommended(latest.template);
+          const side = toolKind === "claude" ? ["anthropic"] as const : toolKind === "codex" ? ["responses"] as const
+            : ["anthropic", "responses"] as const;
+          const serverModels = toolKind === "codex" ? [latest.models.codex, latest.models.codexReview ?? "", latest.models.codexSubagent ?? ""]
+            : toolKind === "claude" ? [latest.models.opus, latest.models.sonnet, latest.models.haiku]
+              : [latest.models.opus, latest.models.sonnet, latest.models.haiku, latest.models.codex];
+          for (const { field, label, fallback, picker } of pickers) {
+            const own = latest.models[fallback] ?? "";
+            picker.set({
+              label: t(label),
+              recommended: [...serverModels, ...side.flatMap(name => recommended[name])],
+              options: listed ? side.flatMap(name => listed[name]) : [],
+              value: state.checked ? current.models[field] : "",
+              empty: own ? t("modelServer").replace("{model}", own) : t("modelServerNone"),
+              disabled: locked !== undefined || !state.checked,
+            });
+          }
+        },
+      };
+    }
+
+    /** Keeps each provider option's element, so a new one opens and a removed one closes in place. */
+    function renderProviderRows(): void {
+      const list = providers.servers();
+      const first = providerRows.size === 0;
+      let built = false;
+      for (const server of list) {
+        const signature = JSON.stringify([server.name, server.icon]);
+        const entry = providerRows.get(server.id);
+        if (entry?.signature === signature) continue;
+        const row = providerRow(server);
+        if (entry) entry.row.root.replaceWith(row.root);
+        else if (!first) enter(row.root);
+        providerRows.set(server.id, { signature, row });
+        built = true;
+      }
+      for (const [id, entry] of providerRows) {
+        if (list.some(server => server.id === id)) continue;
+        leave(entry.row.root);
+        providerRows.delete(id);
+      }
+      // The plan comes first, then the servers in their order. A leaving option keeps its place.
+      let previous: Element = planRow.root;
+      for (const server of list) {
+        const root = providerRows.get(server.id)!.row.root;
+        if (previous.nextElementSibling !== root) previous.after(root);
+        previous = root;
+      }
+      if (built) host.refreshIcons();
+    }
     const nameId = `proxy-app-${app.id}-name`;
     const quickId = `proxy-app-${app.id}-quick`;
     cardQuick.input.removeAttribute("aria-label");
@@ -647,15 +793,15 @@ export function mountProxy(host: Host) {
         icon("terminal"),
         h("div", { class: "proxy-command-main" },
           h("span", { class: "setting-label" }, host.translate("proxyCommand")), commandNote, code, field, hint),
-        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks))));
+        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks)),
+      addressLine,
+      addressNoteWrap));
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
       variant && h("div", { class: "setting-row" },
         icon("layout-grid"), h("span", { class: "setting-label" }, host.translate("proxyForm")),
         h("span", { class: "proxy-app-meta" }, state, variant)),
-      connectionRow,
-      addressDetails,
-      whoRow,
-      providerDetails,
+      routeHead,
+      routeList,
       h("div", { class: "setting-row" },
         icon("zap"), h("span", { class: "setting-label" }, host.translate("quickStart")), quick.root),
       advancedButton,
@@ -674,30 +820,23 @@ export function mountProxy(host: Host) {
         link.setAttribute("aria-expanded", String(isOpen));
         if (variant) variant.dataset.selection = current.variant;
         for (const input of variantInputs) input.checked = input.value === current.variant;
-        // The card says the choices in words: the form, who answers, and the connection.
+        // The card says the route in words: the form, who answers, and the computer it leaves through.
         const server = providerOf(current);
+        const route = current.route;
         const summary = [
           custom ? host.translate("proxyCommand") : variantLabels[current.variant],
-          current.provider !== null ? server?.name ?? host.translate("providerChoose")
-            : host.translate(custom ? "whoToolShort" : "whoPlanShort"),
-          host.translate(current.connection === "direct" ? "connectionDirectShort" : "connectionProxyShort"),
-        ].join(" · ");
+          route.kind === "provider" ? server?.name ?? host.translate("providerChoose")
+            : route.kind === "deviceProvider" ? host.translate("routeOtherDevice")
+              : host.translate(custom ? "whoToolShort" : "whoPlanShort"),
+          route.kind === "passThrough" && host.translate("routeVia").replace("{place}", settings!.server.trim().replace(/:\d+$/, "") || "?"),
+          route.kind === "devicePlan" && host.translate("routeVia").replace("{place}", host.translate("routeOtherDevice")),
+        ].filter(Boolean).join(" · ");
         const formKey = JSON.stringify([custom ? "custom" : current.variant, summary]);
         if (form.dataset.form !== formKey) {
           form.dataset.form = formKey;
           form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]), summary);
           host.refreshIcons();
         }
-        connection.dataset.selection = current.connection;
-        for (const input of connectionInputs) {
-          input.checked = input.value === current.connection;
-          input.disabled = locked !== undefined;
-        }
-        lock(connection);
-        flowText(connectionNote, t(current.connection === "direct" ? "connectionDirectNote" : "connectionProxyNote"));
-        const viaProxy = current.connection === "proxy";
-        addressDetails.toggleAttribute("data-open", viaProxy);
-        addressDetails.inert = !viaProxy;
         if (document.activeElement !== addressInput && addressDelay === undefined) addressInput.value = settings!.server;
         addressInput.disabled = !enabled || locked !== undefined;
         lock(addressLine);
@@ -706,61 +845,43 @@ export function mountProxy(host: Host) {
         addressState.hidden = !hasServer();
         addressState.textContent = t(status.key);
         addressState.dataset.tone = status.tone;
-        const missing = !hasServer();
+        const missing = !hasServer() && route.kind === "passThrough";
         if (missing) addressNote.textContent = t(settings!.server.trim() ? "proxyServerNoPort" : "proxyNeedsServer");
-        addressNoteWrap.toggleAttribute("data-open", missing);
-        addressNoteWrap.inert = !missing;
-        const answer = current.provider === null ? "plan" : "provider";
-        who.dataset.selection = answer;
-        for (const input of whoInputs) input.checked = input.value === answer;
-        whoInputs[0].disabled = locked !== undefined;
-        // A desktop app may not read the provider's address, so a provider needs the Code form.
-        const providerOff: Message | undefined = !custom && current.variant === "app" ? "providerOnlyCode"
-          : providers.servers().length === 0 ? "providerNoneYet" : undefined;
-        whoInputs[1].disabled = locked !== undefined || (providerOff !== undefined && current.provider === null);
-        lock(who);
-        if (providerOff && !locked) providerChoice.dataset.tip = t(providerOff);
-        else delete providerChoice.dataset.tip;
-        flowText(whoNote, t(current.provider === null ? (custom ? "whoToolNote" : "whoPlanNote")
-          : toolKind === "claude" ? "whoProviderClaude" : toolKind === "codex" ? "whoProviderChatGpt" : "whoProviderCommand"));
-        providerDetails.toggleAttribute("data-open", current.provider !== null);
-        providerDetails.inert = current.provider === null;
-        const list = providers.servers();
-        const optionsKey = JSON.stringify([list.map(entry => [entry.id, entry.name, entry.on, entry.hasKey]), t("providerThisMacGroup"), t("providerChoose")]);
-        if (providerSelect.dataset.options !== optionsKey) {
-          providerSelect.dataset.options = optionsKey;
-          providerSelect.replaceChildren(
-            h("option", { value: "", disabled: true }, t("providerChoose")),
-            // Other devices join as groups of their own in a later step.
-            h("optgroup", { label: t("providerThisMacGroup") }, ...list.map(entry => h("option", { value: entry.id },
-              (providers.template(entry.template)?.needsKey ?? true) && !entry.hasKey
-                ? `${entry.name} · ${t("providerNoKeyShort")}` : `${entry.name} · ${t(entry.on ? "providerOn" : "off")}`))));
-        }
-        providerSelect.value = current.provider ?? "";
-        providerSelect.disabled = locked !== undefined;
-        lock(providerSelect.parentElement!);
-        // Claude Code takes the provider's Anthropic ids, Codex its Responses ids, and a command of its own both.
-        const listed = server ? providers.models(server.id) : undefined;
-        const recommended = providers.recommended(server?.template ?? "");
-        const side = toolKind === "claude" ? ["anthropic"] as const : toolKind === "codex" ? ["responses"] as const
-          : ["anthropic", "responses"] as const;
-        const serverModels = server ? toolKind === "codex" ? [server.models.codex, server.models.codexReview ?? "",
-          server.models.codexSubagent ?? ""] : toolKind === "claude" ? [server.models.opus, server.models.sonnet, server.models.haiku]
-          : [server.models.opus, server.models.sonnet, server.models.haiku, server.models.codex] : [];
-        for (const { field, label, fallback, picker } of pickers) {
-          const own = server?.models[fallback] ?? "";
-          picker.set({
-            label: t(label),
-            recommended: [...serverModels, ...side.flatMap(name => recommended[name])],
-            options: listed ? side.flatMap(name => listed[name]) : [],
-            value: current.models[field],
-            empty: own ? t("modelServer").replace("{model}", own) : t("modelServerNone"),
-            disabled: locked !== undefined || !server,
+        setOpen(addressNoteWrap, missing);
+
+        const selected = routeKey(route);
+        const off = locked !== undefined;
+        lock(routeList);
+        here.set({ title: t("providerThisMacGroup"), online: true, sayOnline: false });
+        planRow.update({ title: t(ownPlan), hint: t("routeFromHere"), checked: selected === "plan", disabled: off });
+        renderProviderRows();
+        const servers = providers.servers();
+        setOpen(noProviders, servers.length === 0);
+        for (const entry of servers) {
+          const reason = providerOff(current, entry);
+          const checked = selected === routeKey({ kind: "provider", server: entry.id });
+          providerRows.get(entry.id)!.row.update({
+            title: entry.name,
+            hint: t(reason ? providerOffHints[reason] ?? reason : "routeKeyHere"),
+            checked,
+            disabled: off || reason !== undefined,
+            tip: reason && !off ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason) : undefined,
+            warning: checked && reason !== undefined,
           });
         }
-        const reason = current.provider === null ? undefined : blocked(current);
-        providerNote.textContent = reason && reason !== "proxyNeedsServer" && reason !== "localOnly" ? t(reason) : "";
-        providerNote.toggleAttribute("data-warning", Boolean(providerNote.textContent));
+        // Temporary: the typed address stands in for the paired devices of step 4.
+        const typedShown = hasServer();
+        setOpen(typedWrap, typedShown);
+        if (typedShown) {
+          typed.set({ title: settings!.server.trim(), online: reachable });
+          typedRow.update({ title: t(ownPlan), hint: t("routeThroughPassThrough"), checked: selected === "passThrough", disabled: off });
+        }
+        // A route that no option shows says what is missing.
+        const unseen: Message | undefined = route.kind === "passThrough" && !typedShown ? "routeNeedsAddress"
+          : route.kind === "devicePlan" || route.kind === "deviceProvider" ? "routeNotYet"
+            : route.kind === "provider" && !server ? "providerChoose" : undefined;
+        if (unseen) routeNote.textContent = t(unseen);
+        setOpen(routeNoteWrap, unseen !== undefined);
         for (const node of [state, cardState]) {
           // A card shows only a missing tool. The modal says Installed too.
           node.hidden = !installs || custom || (node === cardState && present);
@@ -788,7 +909,7 @@ export function mountProxy(host: Host) {
         // The modal keeps the panel it shows while it closes.
         panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
         // A built-in tool with a provider opens through Lazy Worker, so its command is not used then.
-        const providerOpens = !custom && current.provider !== null && server !== undefined;
+        const providerOpens = !custom && route.kind === "provider" && server !== undefined;
         commandNote.hidden = !providerOpens;
         if (providerOpens) {
           commandNote.textContent = t("clientProviderLaunch").replace("{tool}", title(current)).replace("{provider}", server.name);
@@ -882,10 +1003,9 @@ export function mountProxy(host: Host) {
   /** What Lazy Worker runs for a built-in tool with a provider, without the key. */
   function providerLaunch(app: ProxyApp, server: ProviderServerState): string {
     const port = server.on ? String(server.port) : "<port>";
-    const proxy = app.connection === "proxy" ? `${proxyEnvironment.split("{server}").join(settings!.server.trim() || "{server}")} ` : "";
     return app.id === "claude"
-      ? `${proxy}ANTHROPIC_BASE_URL=http://127.0.0.1:${port}/anthropic claude`
-      : `${proxy}codex -c model_provider="lazyworker" -c model_providers.lazyworker.base_url="http://127.0.0.1:${port}/openai/v1"`;
+      ? `ANTHROPIC_BASE_URL=http://127.0.0.1:${port}/anthropic claude`
+      : `codex -c model_provider="lazyworker" -c model_providers.lazyworker.base_url="http://127.0.0.1:${port}/openai/v1"`;
   }
 
   /** Fills the modal's head for its subject, and shows that subject's panel. */
@@ -1020,29 +1140,23 @@ export function mountProxy(host: Host) {
     const { action, app } = found;
     const control = event.target as HTMLInputElement;
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
-    if (event.type === "click" && ["quick", "variant", "connection", "who", "provider"].includes(action)) return;
+    if (event.type === "click" && ["quick", "variant", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "variant", "connection", "who", "provider", "edit", "restore", "delete", "confirm-delete", "save"];
+    const saving = ["quick", "variant", "route", "edit", "restore", "delete", "confirm-delete", "save"];
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
       // The saved command belongs to the variant it was written for. A desktop app answers with its own plan.
       if (action === "variant") {
         const variant = control.value as ProxyApp["variant"];
-        updateApp(app.id, current => ({ ...current, variant, command: null, provider: variant === "app" ? null : current.provider }));
-      }
-      if (action === "connection") {
-        updateApp(app.id, current => ({ ...current, connection: control.value as ProxyApp["connection"] }));
-      }
-      if (action === "who") {
-        const first = providers.servers()[0]?.id ?? null;
         updateApp(app.id, current => ({
-          ...current, provider: control.value === "provider" ? current.provider ?? first : null, models: noClientModels,
+          ...current, variant, command: null,
+          route: variant === "app" && current.route.kind === "provider" ? { kind: "plan" } : current.route,
         }));
       }
-      if (action === "provider" && control.value) {
-        updateApp(app.id, current => ({ ...current, provider: control.value, models: noClientModels }));
-      }
+      // Another provider starts from its own models.
+      const route = action === "route" ? routeFromKey(control.value) : undefined;
+      if (route) updateApp(app.id, current => ({ ...current, route, models: noClientModels }));
       return;
     }
     if (action === "open") void launch(app);
@@ -1228,8 +1342,7 @@ export function mountProxy(host: Host) {
       command: entered,
       quickStart: false,
       variant: "code",
-      connection: "proxy",
-      provider: null,
+      route: { kind: "plan" },
       models: noClientModels,
     };
     host.update(current => ({ ...current, apps: [...current.apps, app] }));

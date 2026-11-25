@@ -35,13 +35,21 @@ export type ProxyApp = {
   quickStart: boolean;
   /** The desktop app or the command-line program of a built-in tool. */
   variant: "app" | "code";
-  /** How the tool reaches its own service: straight, or through the Pass-through of the server. */
-  connection: "direct" | "proxy";
-  /** The provider server that answers, or `null` for the tool's own plan. */
-  provider: string | null;
+  /** Who answers and where the requests leave from. Only the person at this device changes it. */
+  route: ClientRoute;
   /** The models the tool asks the provider for. An empty name keeps the one the server sets. */
   models: ClientModels;
 };
+/**
+ * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `passThrough` uses the typed
+ * server address of the Client view, until paired devices replace it. The device routes are not offered yet.
+ */
+export type ClientRoute =
+  | { kind: "plan" }
+  | { kind: "passThrough" }
+  | { kind: "provider"; server: string }
+  | { kind: "devicePlan"; device: string }
+  | { kind: "deviceProvider"; device: string; server: string };
 export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 export type ProxySettings = {
@@ -323,11 +331,11 @@ export const defaults: Preferences = {
     apps: [
       {
         id: "claude", name: "Claude", icon: "sparkles", command: null, quickStart: false, variant: "app",
-        connection: "proxy", provider: null, models: noClientModels,
+        route: { kind: "plan" }, models: noClientModels,
       },
       {
         id: "codex", name: "Codex", icon: "terminal", command: null, quickStart: false, variant: "app",
-        connection: "proxy", provider: null, models: noClientModels,
+        route: { kind: "plan" }, models: noClientModels,
       },
     ],
   },
@@ -369,6 +377,11 @@ function loadPreviewPreferences(): Preferences {
     caffeinate?: Omit<Partial<CaffeinateSettings>, "mode"> & { mode?: CaffeinateSettings["mode"] | "command" };
   };
   const { mode, flags, seconds, pid } = saved.caffeinate ?? {};
+  // A preview saved before the route keeps what it chose, as the native migration does.
+  type OldApp = ProxyApp & { connection?: "direct" | "proxy"; provider?: string | null };
+  const hasServer = /^[A-Za-z0-9.\-[\]:]+:\d{1,5}$/.test(saved.proxy?.server?.trim() ?? "");
+  const routeOf = ({ route, connection, provider }: OldApp): ClientRoute => route
+    ?? (provider ? { kind: "provider", server: provider } : connection !== "direct" && hasServer ? { kind: "passThrough" } : { kind: "plan" });
   return {
     ...defaults,
     ...saved,
@@ -376,13 +389,10 @@ function loadPreviewPreferences(): Preferences {
     proxy: {
       ...defaults.proxy,
       ...saved.proxy,
-      apps: (saved.proxy?.apps ?? defaults.proxy.apps).map(app => ({
-        ...app,
-        variant: app.variant ?? "app",
-        connection: app.connection ?? "proxy",
-        provider: app.provider ?? null,
-        models: { ...noClientModels, ...app.models },
-      })),
+      apps: (saved.proxy?.apps ?? defaults.proxy.apps).map((old: OldApp) => {
+        const { connection, provider, ...app } = old;
+        return { ...app, variant: app.variant ?? "app", route: routeOf(old), models: { ...noClientModels, ...app.models } };
+      }),
     },
     caffeinate: {
       mode: !mode || mode === "command" ? defaults.caffeinate.mode : mode,
@@ -1683,9 +1693,9 @@ export const desktop = {
       status: 200, bytesIn: 2048, bytesOut: 18_432,
     }));
   },
-  /** Opens a proxy client's Code form, or a command of the user's own, with a provider server. */
-  async launchWithProvider(id: string, provider: string, passThrough: boolean, model: string | null): Promise<void> {
-    if (native) return call("launchWithProvider", { id, provider, passThrough, model });
+  /** Opens a proxy client's Code form, or a command of the user's own, with the provider server of its route. */
+  async launchWithProvider(id: string, model: string | null): Promise<void> {
+    if (native) return call("launchWithProvider", { id, model });
     previewGate("launchWithProvider");
     const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
     if (app && app.command === null && app.variant === "app") throw "providerNeedsCode";

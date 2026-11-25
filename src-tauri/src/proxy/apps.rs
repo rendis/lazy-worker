@@ -1,4 +1,4 @@
-use super::{Connection, ProxySettings, Variant};
+use super::{ProxySettings, Route, Variant};
 use serde::Serialize;
 use std::{
     net::{TcpStream, ToSocketAddrs, UdpSocket},
@@ -12,9 +12,10 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 const CHROMIUM_PROXY: &str =
     r#"--args --proxy-server="http://{server}" --proxy-bypass-list="localhost;127.0.0.1;::1""#;
 
-/// The command of an app the user has not edited. Keep it equal to `src/proxy.ts`.
-pub fn built_in(id: &str, variant: Variant, connection: Connection) -> Option<String> {
-    if connection == Connection::Direct {
+/// The command of an app the user has not edited, straight or through a Pass-through.
+/// Keep it equal to `src/proxy.ts`.
+pub fn built_in(id: &str, variant: Variant, pass_through: bool) -> Option<String> {
+    if !pass_through {
         return match (id, variant) {
             ("claude", Variant::App) => Some("open -a Claude".into()),
             ("claude", Variant::Code) => Some("claude".into()),
@@ -54,16 +55,23 @@ fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
         .iter()
         .find(|app| app.id == id)
         .ok_or("proxyLaunchFailed")?;
+    let pass_through = match &app.route {
+        Route::Plan => false,
+        Route::PassThrough => true,
+        // A provider spends this device's key, so it opens through `LaunchWithProvider`, which only the person here sends.
+        Route::Provider { .. } => return Err("localOnly"),
+        Route::DevicePlan { .. } | Route::DeviceProvider { .. } => return Err("routeNotYet"),
+    };
     let template = app
         .command
         .clone()
-        .or_else(|| built_in(id, app.variant, app.connection))
+        .or_else(|| built_in(id, app.variant, pass_through))
         .ok_or("proxyLaunchFailed")?;
     // A command of the user's own runs as written. Only one that names the server needs its address.
     if !template.contains("{server}") {
         return Ok(template);
     }
-    if app.connection == Connection::Direct {
+    if !pass_through {
         return Err("proxyDirectNamesServer");
     }
     if !valid_server(&settings.server) {
@@ -328,6 +336,9 @@ mod tests {
             server: "studio.local:8899".into(),
             ..ProxySettings::default()
         };
+        for app in &mut settings.apps {
+            app.route = Route::PassThrough;
+        }
         assert_eq!(
             command(&settings, "claude").unwrap(),
             r#"open -a Claude --args --proxy-server="http://studio.local:8899" --proxy-bypass-list="localhost;127.0.0.1;::1""#
@@ -354,11 +365,8 @@ mod tests {
     }
 
     #[test]
-    fn a_direct_connection_opens_the_same_tool_without_the_proxy() {
+    fn the_plan_from_this_mac_opens_the_same_tool_without_the_proxy() {
         let mut settings = ProxySettings::default();
-        for app in &mut settings.apps {
-            app.connection = Connection::Direct;
-        }
         // No server address is needed when nothing goes through the proxy.
         assert_eq!(command(&settings, "claude").unwrap(), "open -a Claude");
         assert_eq!(command(&settings, "codex").unwrap(), "open -b com.openai.codex");
@@ -371,5 +379,17 @@ mod tests {
         assert_eq!(command(&settings, "codex"), Err("proxyDirectNamesServer"));
         settings.apps[1].command = Some("codex --fast".into());
         assert_eq!(command(&settings, "codex").unwrap(), "codex --fast");
+    }
+
+    #[test]
+    fn a_provider_or_another_device_does_not_open_as_a_plain_command() {
+        let mut settings = ProxySettings::default();
+        settings.apps[0].route = Route::Provider { server: "p-kimi".into() };
+        assert_eq!(command(&settings, "claude"), Err("localOnly"));
+        let device = "0123456789abcdef0123456789abcdef".to_owned();
+        settings.apps[0].route = Route::DevicePlan { device: device.clone() };
+        assert_eq!(command(&settings, "claude"), Err("routeNotYet"));
+        settings.apps[0].route = Route::DeviceProvider { device, server: "p-kimi".into() };
+        assert_eq!(command(&settings, "claude"), Err("routeNotYet"));
     }
 }

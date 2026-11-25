@@ -1,7 +1,7 @@
 mod apps;
 mod server;
 
-pub use apps::{check_server, detect, launch, network, open_in_terminal, valid_server};
+pub use apps::{check_server, detect, launch, network, open_in_terminal};
 pub use server::{LogEntry, Peer};
 
 use serde::{Deserialize, Serialize};
@@ -30,12 +30,53 @@ pub enum Variant {
     Code,
 }
 
-/// How a client reaches its own service (login, updates, plan): straight, or through the Pass-through.
-/// A client saved before this choice existed always went through the proxy.
-#[derive(Clone, Copy, Debug, PartialEq, Default, Deserialize, Serialize)]
+/// Where a client's requests go: who answers, and the computer they leave from.
+/// Change it only through `SaveProxyApps`, which only the person at this device may send.
+#[derive(Clone, Debug, PartialEq, Default, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Route {
+    /// The tool's own plan, straight from this Mac.
+    #[default]
+    Plan,
+    /// The tool's own plan, through the Pass-through at the typed server address of the Client view.
+    /// Temporary: the Pass-through of a paired device, reached over SSH, replaces it.
+    PassThrough,
+    /// A provider server of this Mac.
+    Provider { server: String },
+    /// The tool's own plan, through the Pass-through of a paired device. Not offered yet.
+    DevicePlan { device: String },
+    /// A provider server of a paired device. Not offered yet.
+    DeviceProvider { device: String, server: String },
+}
+
+impl Route {
+    /// Keeps a route whose ids are well formed. Any other falls back to the plan from this Mac.
+    fn sanitized(self) -> Self {
+        let valid = match &self {
+            Self::Plan | Self::PassThrough => true,
+            Self::Provider { server } => is_slug(server),
+            Self::DevicePlan { device } => is_device(device),
+            Self::DeviceProvider { device, server } => is_device(device) && is_slug(server),
+        };
+        if valid { self } else { Self::Plan }
+    }
+
+    pub fn is_provider(&self) -> bool {
+        matches!(self, Self::Provider { .. } | Self::DeviceProvider { .. })
+    }
+}
+
+/// A device id, as `remote::identity::DeviceId::parse` accepts it.
+fn is_device(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// How a client reached its own service before `Route`. Read for migration only.
+#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Connection {
+enum Connection {
     Direct,
+    /// A client saved before this choice existed always went through the proxy.
     #[default]
     Proxy,
 }
@@ -72,10 +113,7 @@ pub struct ProxyApp {
     #[serde(default)]
     pub variant: Variant,
     #[serde(default)]
-    pub connection: Connection,
-    /// The provider server that answers, or `None` for the tool's own plan.
-    #[serde(default)]
-    pub provider: Option<String>,
+    pub route: Route,
     #[serde(default)]
     pub models: ClientModels,
 }
@@ -89,15 +127,59 @@ impl ProxyApp {
             command: None,
             quick_start: false,
             variant: Variant::default(),
-            connection: Connection::default(),
-            provider: None,
+            route: Route::default(),
             models: ClientModels::default(),
         }
     }
 }
 
-#[derive(Clone, PartialEq, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
+/// A client as the preferences may hold it: with its route, or with the connection and provider
+/// that came before the route. Only reading uses it, so the old fields are never written again.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedApp {
+    id: String,
+    name: String,
+    icon: String,
+    command: Option<String>,
+    #[serde(default)]
+    quick_start: bool,
+    #[serde(default)]
+    variant: Variant,
+    #[serde(default)]
+    route: Option<Route>,
+    #[serde(default)]
+    connection: Connection,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    models: ClientModels,
+}
+
+impl SavedApp {
+    /// A provider answered on this Mac, and its connection is dropped. Otherwise Proxy went through
+    /// the typed address, which counts only when it is one. Direct, or no address, is the plan from this Mac.
+    fn into_app(self, has_server: bool) -> ProxyApp {
+        let route = self.route.unwrap_or(match (self.provider, self.connection) {
+            (Some(server), _) => Route::Provider { server },
+            (None, Connection::Proxy) if has_server => Route::PassThrough,
+            (None, _) => Route::Plan,
+        });
+        ProxyApp {
+            id: self.id,
+            name: self.name,
+            icon: self.icon,
+            command: self.command,
+            quick_start: self.quick_start,
+            variant: self.variant,
+            route,
+            models: self.models,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProxySettings {
     pub role: Role,
     pub port: u16,
@@ -118,6 +200,38 @@ impl Default for ProxySettings {
                 ProxyApp::built_in("codex", "Codex", "terminal"),
             ],
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for ProxySettings {
+    /// Reads saved settings, and moves clients saved before `Route` to a route.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Saved {
+            role: Role,
+            port: u16,
+            allowed: Vec<String>,
+            server: String,
+            apps: Option<Vec<SavedApp>>,
+        }
+        impl Default for Saved {
+            fn default() -> Self {
+                Self { role: Role::default(), port: DEFAULT_PORT, allowed: Vec::new(), server: String::new(), apps: None }
+            }
+        }
+        let saved = Saved::deserialize(deserializer)?;
+        let has_server = apps::valid_server(saved.server.trim());
+        Ok(Self {
+            role: saved.role,
+            port: saved.port,
+            allowed: saved.allowed,
+            server: saved.server,
+            apps: match saved.apps {
+                Some(apps) => apps.into_iter().map(|app| app.into_app(has_server)).collect(),
+                None => Self::default().apps,
+            },
+        })
     }
 }
 
@@ -152,7 +266,11 @@ impl ProxySettings {
                 .command
                 .map(|command| command.trim().to_owned())
                 .filter(|command| !command.is_empty() && command.len() <= MAX_COMMAND);
-            app.provider = app.provider.filter(|provider| is_slug(provider));
+            app.route = std::mem::take(&mut app.route).sanitized();
+            // A desktop app may not read a provider's address, so a built-in tool needs its Code form for one.
+            if app.route.is_provider() && app.variant == Variant::App && app.command.is_none() {
+                app.route = Route::Plan;
+            }
             let models = &mut app.models;
             for model in [&mut models.opus, &mut models.sonnet, &mut models.haiku, &mut models.model] {
                 *model = model.trim().to_owned();
@@ -163,7 +281,7 @@ impl ProxySettings {
             let usable = is_slug(&app.id)
                 && is_slug(&app.icon)
                 && !app.name.is_empty()
-                && (app.command.is_some() || apps::built_in(&app.id, app.variant, app.connection).is_some())
+                && (app.command.is_some() || apps::built_in(&app.id, app.variant, false).is_some())
                 && apps.iter().all(|other| other.id != app.id);
             if usable && apps.len() < MAX_APPS {
                 apps.push(app);
@@ -177,11 +295,11 @@ impl ProxySettings {
         self.apps = apps;
     }
 
-    /// Forgets a provider server that no longer exists, so a client falls back to its own plan.
+    /// Forgets a provider server of this Mac that no longer exists, so a client falls back to its own plan.
     pub fn keep_providers(&mut self, exists: impl Fn(&str) -> bool) {
         for app in &mut self.apps {
-            if app.provider.as_deref().is_some_and(|provider| !exists(provider)) {
-                app.provider = None;
+            if matches!(&app.route, Route::Provider { server } if !exists(server)) {
+                app.route = Route::Plan;
             }
         }
     }
@@ -345,32 +463,103 @@ mod tests {
         assert!(settings.apps[2].variant == Variant::Code);
     }
 
+    fn routes(settings: &ProxySettings) -> Vec<Route> {
+        settings.apps.iter().map(|app| app.route.clone()).collect()
+    }
+
+    const DEVICE: &str = "0123456789abcdef0123456789abcdef";
+
     #[test]
-    fn a_client_keeps_its_connection_provider_and_valid_models_only() {
-        let mut settings: ProxySettings = serde_json::from_str(
-            r#"{
+    fn clients_saved_before_the_route_move_to_one() {
+        let saved = |server: &str| {
+            serde_json::from_value::<ProxySettings>(serde_json::json!({
+                "server": server,
                 "apps": [
-                    {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "variant": "code",
-                     "connection": "direct", "provider": "p-0a1b2c3d4e5f",
-                     "models": {"opus": " kimi-k3[1m] ", "sonnet": "bad model; rm", "haiku": "", "model": "x"}},
-                    {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "provider": "Not A Slug"}
+                    {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "connection": "direct"},
+                    {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "connection": "proxy"},
+                    {"id": "custom-a", "name": "Old", "icon": "bot", "command": "aider"},
+                    {"id": "custom-b", "name": "Kimi", "icon": "bot", "command": "aider", "variant": "code",
+                     "connection": "proxy", "provider": "p-kimi"},
+                    {"id": "custom-c", "name": "Kimi", "icon": "bot", "command": "aider", "variant": "code",
+                     "connection": "direct", "provider": "p-kimi"}
                 ]
-            }"#,
-        )
+            }))
+            .unwrap()
+        };
+        let provider = Route::Provider { server: "p-kimi".into() };
+        // Direct is the plan from this Mac. Proxy, or no choice at all, goes through the typed address.
+        // A provider keeps answering on this Mac, and its connection is dropped.
+        assert_eq!(
+            routes(&saved("studio.local:8899")),
+            [Route::Plan, Route::PassThrough, Route::PassThrough, provider.clone(), provider.clone()]
+        );
+        // Without a usable address, nothing went through a Pass-through, so the plan leaves from this Mac.
+        assert_eq!(routes(&saved("studio.local")), [Route::Plan, Route::Plan, Route::Plan, provider.clone(), provider]);
+        // The old fields are read, never written again.
+        let written = serde_json::to_value(saved("studio.local:8899")).unwrap();
+        let codex = &written["apps"][1];
+        assert_eq!(codex["route"], serde_json::json!({"kind": "passThrough"}));
+        assert!(codex.get("connection").is_none() && codex.get("provider").is_none());
+        // A saved route wins over old fields.
+        let settings: ProxySettings = serde_json::from_value(serde_json::json!({
+            "apps": [{"id": "claude", "name": "Claude", "icon": "sparkles", "command": null,
+                      "connection": "proxy", "provider": "p-kimi", "route": {"kind": "plan"}}]
+        }))
+        .unwrap();
+        assert_eq!(settings.apps[0].route, Route::Plan);
+        // New preferences start from this Mac.
+        assert_eq!(routes(&ProxySettings::default()), [Route::Plan, Route::Plan]);
+    }
+
+    #[test]
+    fn a_client_keeps_a_valid_route_and_valid_models_only() {
+        let mut settings: ProxySettings = serde_json::from_value(serde_json::json!({
+            "apps": [
+                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "variant": "code",
+                 "route": {"kind": "provider", "server": "p-0a1b2c3d4e5f"},
+                 "models": {"opus": " kimi-k3[1m] ", "sonnet": "bad model; rm", "haiku": "", "model": "x"}},
+                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "variant": "code",
+                 "route": {"kind": "provider", "server": "Not A Slug"}},
+                {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "devicePlan", "device": DEVICE}},
+                {"id": "custom-b", "name": "B", "icon": "bot", "command": "aider",
+                 "route": {"kind": "deviceProvider", "device": DEVICE, "server": "p-kimi"}},
+                {"id": "custom-c", "name": "C", "icon": "bot", "command": "aider", "route": {"kind": "devicePlan", "device": "studio; rm"}},
+                {"id": "custom-d", "name": "D", "icon": "bot", "command": "aider",
+                 "route": {"kind": "deviceProvider", "device": DEVICE, "server": "../key"}}
+            ]
+        }))
         .unwrap();
         settings.sanitize();
         let claude = &settings.apps[0];
-        assert_eq!(claude.connection, Connection::Direct);
-        assert_eq!(claude.provider.as_deref(), Some("p-0a1b2c3d4e5f"));
+        assert_eq!(claude.route, Route::Provider { server: "p-0a1b2c3d4e5f".into() });
         assert_eq!(
             claude.models,
             ClientModels { opus: "kimi-k3[1m]".into(), sonnet: String::new(), haiku: String::new(), model: "x".into() }
         );
-        // A client saved before the choice existed keeps going through the proxy.
-        assert_eq!(settings.apps[1].connection, Connection::Proxy);
-        assert_eq!(settings.apps[1].provider, None);
+        assert_eq!(
+            routes(&settings)[1..],
+            [
+                Route::Plan,
+                Route::DevicePlan { device: DEVICE.into() },
+                Route::DeviceProvider { device: DEVICE.into(), server: "p-kimi".into() },
+                Route::Plan,
+                Route::Plan,
+            ]
+        );
+        // A provider that is gone leaves its clients on their plan. One of another device stays.
         settings.keep_providers(|id| id == "p-other");
-        assert_eq!(settings.apps[0].provider, None);
+        assert_eq!(settings.apps[0].route, Route::Plan);
+        assert!(settings.apps[3].route.is_provider());
+    }
+
+    #[test]
+    fn a_desktop_app_cannot_keep_a_provider_route() {
+        let mut settings = ProxySettings::default();
+        settings.apps[0].route = Route::Provider { server: "p-kimi".into() };
+        settings.apps[1].variant = Variant::Code;
+        settings.apps[1].route = Route::Provider { server: "p-kimi".into() };
+        settings.sanitize();
+        assert_eq!(routes(&settings), [Route::Plan, Route::Provider { server: "p-kimi".into() }]);
     }
 
     #[test]
