@@ -1,5 +1,5 @@
 import {
-  desktop, noClientModels, type ClientModels, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
+  desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
   type PassThroughCheck, type ProviderModelList, type RemoteDevice, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
@@ -7,6 +7,7 @@ import { formatBytes } from "./files";
 import type { Message } from "./messages";
 import { mountStatus } from "./modules";
 import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
+import { mountClaudePlan } from "./claude-plan";
 import { flowText } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
@@ -28,8 +29,6 @@ const builtInCommands: Record<string, Record<ProxyApp["variant"], string>> = {
   claude: { app: "open -a Claude", code: "claude" },
   codex: { app: "open -b com.openai.codex", code: "codex" },
 };
-// The desktop apps by bundle id, as `desktop_bundle` in `src-tauri/src/proxy/apps.rs` opens them through a device.
-const desktopBundles: Record<string, string> = { claude: "com.anthropic.claudefordesktop", codex: "com.openai.codex" };
 /** The short words a route option shows for why a provider cannot answer a tool. */
 const providerOffHints: Partial<Record<Message, Message>> = {
   providerNeedsCode: "providerOnlyCode", providerNoClaudeCode: "routeNoClaude", providerNoCodex: "routeNoCodex",
@@ -45,6 +44,7 @@ function routeKey(route: ClientRoute): string {
     case "deviceProvider": return `device:${route.device}:${route.server}`;
     case "hubPassThrough": return `hub:${route.hub}`;
     case "hubProvider": return `hub:${route.hub}:${route.server}`;
+    case "hubClaudePlan": return `hubplan:${route.hub}`;
   }
 }
 
@@ -52,6 +52,7 @@ function routeKey(route: ClientRoute): string {
 function routeFromKey(key: string): ClientRoute | undefined {
   if (key === "plan") return { kind: key };
   if (key.startsWith("provider:")) return { kind: "provider", server: key.slice("provider:".length) };
+  if (key.startsWith("hubplan:")) return { kind: "hubClaudePlan", hub: key.slice("hubplan:".length) };
   const [word, device, server, ...rest] = key.split(":");
   if ((word !== "device" && word !== "hub") || !device || rest.length > 0) return undefined;
   if (word === "hub") return server ? { kind: "hubProvider", hub: device, server } : { kind: "hubPassThrough", hub: device };
@@ -98,13 +99,15 @@ function reasonWords(reason: string): Message {
 const passThroughKey = "pass-through";
 
 /** The modal shows one card's settings: the built-in server, a client tool, or the form that adds one. */
-type Subject = { kind: "server" } | { kind: "app"; id: string } | { kind: "add" } | { kind: "provider" };
+type Subject = { kind: "server" } | { kind: "app"; id: string } | { kind: "add" } | { kind: "provider" } | { kind: "plan" };
 type LogRow = { kind: "proxy"; entry: ProxyLogEntry } | { kind: "provider"; entry: ProviderLogEntry };
 
 type Host = {
   translate(key: Message): string;
   quickStartHint(): string;
   update(apply: (settings: ProxySettings) => ProxySettings): void;
+  /** Settles once every change asked for so far is saved. */
+  saved(): Promise<void>;
   fail(message: Message): void;
   refreshIcons(): void;
   /** The reason that the settings of the server and the client commands cannot change here, or nothing when they can. */
@@ -176,6 +179,21 @@ export function mountProxy(host: Host) {
     proxyPort: () => settings?.port ?? 0,
     changed: () => renderLists(),
   });
+  // The Claude sign-in of this Mac follows the Pass-through among the servers. Its panel shares the modal.
+  const claudePlan = mountClaudePlan({
+    translate: host.translate,
+    refreshIcons: host.refreshIcons,
+    fail: host.fail,
+    lockTip: () => host.providerLockTip?.(),
+    openModal: trigger => setModal({ kind: "plan" }, trigger),
+    closeModal: () => {
+      if (subject?.kind === "plan") setModal(undefined);
+    },
+    openDevices: () => document.querySelector<HTMLButtonElement>('[data-view="devices"]')?.click(),
+  });
+  element("proxy-passthrough-card").after(claudePlan.card);
+  element("proxy-modal-body").append(claudePlan.panel);
+  let claudePlanRead = false;
 
   let settings: ProxySettings | undefined;
   let running = false;
@@ -207,6 +225,42 @@ export function mountProxy(host: Host) {
   let editingApp: string | undefined;
   let launchedApp: string | undefined;
   let copiedApp: string | undefined;
+  /** The line each client's route runs, as the app built it, for the route it was asked for. */
+  const commandLines = new Map<string, { signature: string; line?: CommandLine; error?: Message }>();
+  /** The copied lines whose key lives now, of every client. */
+  let copies: ProxyCopy[] = [];
+
+  /** What a client's line depends on. Another value asks the app for the line again. */
+  function lineSignature(app: ProxyApp): string {
+    return JSON.stringify([app.route, app.variant, app.command, app.models, providers.servers().map(server => [server.id, server.port, server.models])]);
+  }
+
+  /** Asks the app for the line of a client whose modal shows, once per route. */
+  function readLine(app: ProxyApp): void {
+    if (locked !== undefined) return;
+    const signature = lineSignature(app);
+    if (commandLines.get(app.id)?.signature === signature) return;
+    commandLines.set(app.id, { signature });
+    // The app builds the line from the saved clients, so it waits for the change that is saving now.
+    void host.saved().then(() => desktop.previewProxyCommand(app.id)).then(line => ({ line }), error => ({ error: errorKey(error, "proxyLaunchFailed") }))
+      .then(result => {
+        if (commandLines.get(app.id)?.signature !== signature) return;
+        commandLines.set(app.id, { signature, ...result });
+        renderLists();
+      });
+  }
+
+  async function readCopies(): Promise<void> {
+    if (locked !== undefined) return;
+    try {
+      const next = await desktop.getProxyCopies();
+      if (JSON.stringify(next) === JSON.stringify(copies)) return;
+      copies = next;
+    } catch {
+      return;
+    }
+    renderLists();
+  }
   let deletingApp: string | undefined;
   let addIcon = customIcons[0];
   /** The client tool whose Advanced part is open. It closes with the modal. */
@@ -443,6 +497,7 @@ export function mountProxy(host: Host) {
     deviceTicker = on ? window.setInterval(() => {
       for (const device of pairedDevices) void checkDevice(device.id, false);
       void readHubs();
+      void readCopies();
     }, devicePoll) : undefined;
   }
 
@@ -510,9 +565,9 @@ export function mountProxy(host: Host) {
   }
 
 
-  function installed(app: ProxyApp): boolean {
-    if (app.id === "claude") return Boolean(app.variant === "app" ? installs?.claudeApp : installs?.claudeCode);
-    if (app.id === "codex") return Boolean(app.variant === "app" ? installs?.codexApp : installs?.codexCode);
+  function installed(app: ProxyApp, variant = app.variant): boolean {
+    if (app.id === "claude") return Boolean(variant === "app" ? installs?.claudeApp : installs?.claudeCode);
+    if (app.id === "codex") return Boolean(variant === "app" ? installs?.codexApp : installs?.codexCode);
     return true;
   }
 
@@ -546,6 +601,16 @@ export function mountProxy(host: Host) {
         if (!hub?.shares.passThrough) return "hubNotShared";
         if (!hub.shares.passThroughOn) return "passThroughOffOn";
         if (!hub.ready.passthrough) return "hubChannelUnavailable";
+      }
+      return;
+    }
+    if (route.kind === "hubClaudePlan") {
+      if (locked) return "localOnly";
+      if (app.id !== "claude" || app.variant !== "code" || app.command !== null) return "claudePlanNeedsCode";
+      if (hubsLoaded) {
+        const hub = hubOf(route.hub);
+        if (!hub?.shares.claudePlan) return "hubNotShared";
+        if (!hub.ready.claudeplan) return "hubChannelUnavailable";
       }
       return;
     }
@@ -602,7 +667,7 @@ export function mountProxy(host: Host) {
       return;
     }
     try {
-      if (app.route.kind === "provider" || app.route.kind === "deviceProvider" || app.route.kind === "hubProvider") {
+      if (["provider", "deviceProvider", "hubProvider", "hubClaudePlan"].includes(app.route.kind)) {
         await desktop.launchWithProvider(app.id, app.models.model || null);
       } else {
         await desktop.launchProxyApp(app.id);
@@ -679,7 +744,7 @@ export function mountProxy(host: Host) {
   function reasonText(app: ProxyApp, reason: Message): string {
     const { route } = app;
     const text = host.translate(reason);
-    if (route.kind === "hubProvider" || route.kind === "hubPassThrough") return text.replace("{device}", () => hubName(route.hub));
+    if (route.kind === "hubProvider" || route.kind === "hubPassThrough" || route.kind === "hubClaudePlan") return text.replace("{device}", () => hubName(route.hub));
     return route.kind === "deviceProvider" || route.kind === "devicePlan" ? text.replace("{device}", () => deviceName(route.device)) : text;
   }
 
@@ -869,10 +934,11 @@ export function mountProxy(host: Host) {
   }
 
   /** What a route through a hub says when no option shows it, or nothing while it shows or this Mac still asks. */
-  function hubRouteUnseen(route: Extract<ClientRoute, { kind: "hubProvider" | "hubPassThrough" }>): Message | undefined {
-    if (locked !== undefined) return route.kind === "hubPassThrough" ? "routeDevicePlanHidden" : "routeDeviceHidden";
+  function hubRouteUnseen(route: Extract<ClientRoute, { kind: "hubProvider" | "hubPassThrough" | "hubClaudePlan" }>): Message | undefined {
+    if (locked !== undefined) return route.kind === "hubProvider" ? "routeDeviceHidden" : "routeDevicePlanHidden";
     if (!hubsLoaded) return;
     const hub = hubOf(route.hub);
+    if (route.kind === "hubClaudePlan") return hub?.shares.claudePlan ? undefined : "routeHubGone";
     if (route.kind === "hubPassThrough") return !hub?.shares.passThrough ? "routeHubGone" : hub.shares.passThroughOn ? undefined : "passThroughOffOn";
     const server = sharedOf(route);
     return !server ? "routeHubGone" : server.on ? undefined : "providerOffOn";
@@ -907,8 +973,9 @@ export function mountProxy(host: Host) {
       const value = input.value as ProxyApp["variant"];
       const hint = host.translate(variantHints[value]);
       input.setAttribute("aria-label", hint);
+      // Each form says whether it is on this Mac, so App and Code read at a glance without a switch.
       return h("label", { class: "tip", "data-tip": hint }, input,
-        h("span", { "aria-hidden": "true" }, icon(variantIcons[value]), variantLabels[value]));
+        h("span", { "aria-hidden": "true" }, icon(variantIcons[value]), variantLabels[value], h("span", { class: "form-state" })));
     }),
     h("span", { class: "segment-indicator", "aria-hidden": "true" }));
     const state = h("span", { class: "proxy-app-state" });
@@ -926,10 +993,18 @@ export function mountProxy(host: Host) {
       class: "field proxy-command-field", type: "text", "data-command": app.id, hidden: true,
       "aria-label": host.translate("proxyCommand"), autocomplete: "off", spellcheck: "false",
     });
-    const restore = !custom && tipButton("restore", app, "rotate-ccw", "restore");
-    const edit = tipButton("edit", app, "pencil", "edit");
+    // A built-in tool is copy only: its line is the one its route runs.
+    const edit = custom && tipButton("edit", app, "pencil", "edit");
     const remove = custom && tipButton("delete", app, "trash-2", "remove", "danger");
-    const viewLinks = h("span", { class: "proxy-app-links" }, copyTip, edit, restore, remove);
+    const viewLinks = h("span", { class: "proxy-app-links" }, copyTip, edit, remove);
+    // A copied line with a key of its own is listed while it lives, with Revoke, like an API key.
+    const copyList = h("ul", { class: "copy-list" });
+    const copyBlock = h("div", { class: "collapse copy-block", inert: true }, h("div", {},
+      h("div", { class: "setting-row copy-row" }, icon("key-round"),
+        h("div", { class: "copy-main" },
+          h("span", { class: "setting-label" }, host.translate("copiedLines")),
+          h("p", { class: "setting-note" }, host.translate("copyKeyNote")),
+          copyList))));
     const editLinks = h("span", { class: "proxy-app-links", hidden: true },
       tipButton("save", app, "check", "save", "confirm"), tipButton("cancel", app, "x", "cancel"));
     // Deleting asks first, in the same place, because it cannot be undone.
@@ -973,6 +1048,8 @@ export function mountProxy(host: Host) {
     const hubBox = h("div", { class: "route-devices" });
     type HubGroup = {
       group: ReturnType<typeof routeGroup>; plan?: PassThroughRow; rows: Map<string, { signature: string; row: RouteRow }>;
+      /** The Claude sign-in of the hub, for Claude Code only. */
+      signIn?: RouteRow;
       none: HTMLElement; noneWrap: HTMLElement;
     };
     const hubGroups = new Map<string, HubGroup>();
@@ -1267,9 +1344,10 @@ export function mountProxy(host: Host) {
       const first = hubGroups.size === 0;
       let built = false;
       for (const hub of list) {
-        const sharesAny = hub.shares.passThrough || hub.shares.providers.length > 0;
+        const sharesAny = hub.shares.passThrough || hub.shares.providers.length > 0 || hub.shares.claudePlan === true;
         // A hub that shares nothing shows no group, unless the saved route still names it.
-        const keep = sharesAny || (current.route.kind === "hubPassThrough" || current.route.kind === "hubProvider") && current.route.hub === hub.hub;
+        const route = current.route;
+        const keep = sharesAny || (route.kind === "hubPassThrough" || route.kind === "hubProvider" || route.kind === "hubClaudePlan") && route.hub === hub.hub;
         let entry = hubGroups.get(hub.hub);
         if (!keep) {
           if (entry) {
@@ -1322,6 +1400,33 @@ export function mountProxy(host: Host) {
             note: checked && inspected ? tls.text : undefined,
           });
         }
+        // The Claude sign-in of the hub follows its Pass-through: Claude Code uses the hub's plan, with its own models.
+        const signInShown = hub.shares.claudePlan === true && toolKind === "claude";
+        if (signInShown && !entry.signIn) {
+          entry.signIn = routeOption(app, routeKey({ kind: "hubClaudePlan", hub: hub.hub }), anyIcon("claude"));
+          if (entry.plan) entry.plan.root.after(entry.signIn.root);
+          else entry.group.options.prepend(entry.signIn.root);
+          if (!first) enter(entry.signIn.root);
+          built = true;
+        } else if (!signInShown && entry.signIn) {
+          leave(entry.signIn.root);
+          entry.signIn = undefined;
+        }
+        if (entry.signIn) {
+          const checked = selected === routeKey({ kind: "hubClaudePlan", hub: hub.hub });
+          const needsCode = current.variant !== "code" || current.command !== null;
+          const ready = hub.ready.claudeplan === true;
+          const usable = !needsCode && ready;
+          entry.signIn.update({
+            // The group names the hub, so the option names the plan only.
+            title: t("routeHubClaudePlanShort"),
+            hint: needsCode ? t("providerOnlyCode") : ready ? t("routeHubClaudePlanHint") : t("routeHubNotReady"),
+            checked,
+            disabled: off || !usable,
+            tip: off ? undefined : needsCode ? t("claudePlanNeedsCode") : !ready ? t("routeHubNotReadyTip") : undefined,
+            warning: checked && !usable,
+          });
+        }
         const servers = hub.shares.providers;
         for (const server of servers) {
           const rowSignature = JSON.stringify([server.name, server.icon]);
@@ -1344,7 +1449,7 @@ export function mountProxy(host: Host) {
           leave(known.row.root);
           entry.rows.delete(id);
         }
-        let previous: Element | undefined = entry.plan?.root;
+        let previous: Element | undefined = entry.signIn?.root ?? entry.plan?.root;
         for (const server of servers) {
           const root = entry.rows.get(server.id)!.row.root;
           if (previous ? previous.nextElementSibling !== root : entry.group.options.firstElementChild !== root) {
@@ -1371,7 +1476,7 @@ export function mountProxy(host: Host) {
           });
         }
         // A gray line says why a hub offers nothing now. It keeps its last text while it closes.
-        const nothing = !entry.plan && servers.length === 0;
+        const nothing = !entry.plan && !entry.signIn && servers.length === 0;
         if (nothing) entry.none.textContent = t("routeHubNone");
         setOpen(entry.noneWrap, nothing);
       }
@@ -1463,6 +1568,7 @@ export function mountProxy(host: Host) {
       routeList,
       h("div", { class: "setting-row" },
         icon("zap"), h("span", { class: "setting-label" }, host.translate("quickStart")), quick.root),
+      copyBlock,
       advancedButton,
       advanced,
       h("footer", { class: "proxy-modal-footer" }, open.root));
@@ -1493,10 +1599,14 @@ export function mountProxy(host: Host) {
           route.kind === "devicePlan" && host.translate("routeVia").replace("{place}", () => deviceName(route.device)),
           route.kind === "hubPassThrough" && host.translate("routeVia").replace("{place}", () => hubName(route.hub)),
         ].filter(Boolean).join(" · ");
-        const formKey = JSON.stringify([custom ? "custom" : current.variant, summary]);
+        // The sign-in of a hub names the hub and the plan, in place of who answers.
+        const cardSummary = route.kind === "hubClaudePlan"
+          ? [variantLabels[current.variant], host.translate("routeHubClaudePlan").replace("{hub}", () => hubName(route.hub))].join(" · ")
+          : summary;
+        const formKey = JSON.stringify([custom ? "custom" : current.variant, cardSummary]);
         if (form.dataset.form !== formKey) {
           form.dataset.form = formKey;
-          form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]), summary);
+          form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]), cardSummary);
           host.refreshIcons();
         }
         const selected = routeKey(route);
@@ -1541,7 +1651,7 @@ export function mountProxy(host: Host) {
         // A route that no option shows says what is missing.
         // A saved route to a server or a Pass-through that is off says so: off means off for everyone.
         const planShared = route.kind === "devicePlan" ? sharedCache.get(route.device) : undefined;
-        const unseen: Message | undefined = route.kind === "hubPassThrough" || route.kind === "hubProvider" ? hubRouteUnseen(route)
+        const unseen: Message | undefined = route.kind === "hubPassThrough" || route.kind === "hubProvider" || route.kind === "hubClaudePlan" ? hubRouteUnseen(route)
           : route.kind === "devicePlan"
           ? deviceRouteUnseen(route) ?? (planShared && planShared !== "failed" && !planShared.passThrough ? "passThroughOffOn" : undefined)
           : route.kind === "deviceProvider" ? deviceRouteUnseen(route) ?? (shared && !shared.on ? "providerOffOn" : undefined)
@@ -1565,20 +1675,33 @@ export function mountProxy(host: Host) {
           input.checked = current.quickStart;
           input.disabled = !present || locked !== undefined;
         }
-        for (const input of variantInputs) input.disabled = locked !== undefined;
-        for (const [button, name] of [[edit, "edit"], [restore, "restore"], [remove, "remove"]] as const) {
+        for (const input of variantInputs) {
+          input.disabled = locked !== undefined;
+          const value = input.value as ProxyApp["variant"];
+          const label = input.parentElement!;
+          const mark = label.querySelector<HTMLElement>(".form-state")!;
+          // Until the check answers, a form says nothing about itself.
+          const state = !installs ? "unknown" : installed(current, value) ? "present" : "missing";
+          mark.dataset.state = state;
+          const hint = host.translate(variantHints[value]);
+          const words = state === "unknown" ? hint
+            : `${hint} · ${host.translate(state === "present" ? "formInstalled" : "formMissing")}`;
+          label.dataset.tip = words;
+          input.setAttribute("aria-label", words);
+        }
+        for (const [button, name] of [[edit, "edit"], [remove, "remove"]] as const) {
           if (!button) continue;
-          button.disabled = locked !== undefined || (button === restore && current.command === null);
+          button.disabled = locked !== undefined;
           lock(button, host.translate(name));
         }
         open.update(current);
         cardOpen.update(current);
-        copyTip.dataset.tip = host.translate("copyCommand");
         if (setIcon(copy, copiedApp === current.id ? "check" : "copy")) host.refreshIcons();
         // The modal keeps the panel it shows while it closes.
         panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
         // A built-in tool with a provider opens through Lazy Worker, so its command is not used then.
-        const opensWith = custom ? undefined : route.kind === "provider" ? server : shared;
+        const opensWith = custom ? undefined : route.kind === "provider" ? server : route.kind === "hubClaudePlan"
+          ? { name: host.translate("routeHubClaudePlan").replace("{hub}", () => hubName(route.hub)) } : shared;
         const providerOpens = opensWith !== undefined;
         // Through the Pass-through of a device, the command runs with a proxy of its launch, whose key only it gets.
         const throughDevice = route.kind === "devicePlan" || route.kind === "hubPassThrough";
@@ -1592,11 +1715,13 @@ export function mountProxy(host: Host) {
             .replace("{device}", () => route.kind === "hubPassThrough" ? hubName(route.hub) : deviceName((route as { device: string }).device))
             .replace("{tool}", () => title(current));
         }
-        // A provider of another device gets a gateway of its own on this Mac, at a port chosen at launch.
-        code.textContent = server && providerOpens && route.kind === "provider" ? providerLaunch(current, server.on ? String(server.port) : "<port>")
-          : providerOpens ? providerLaunch(current, "<port>")
-            : throughDevice && desktopForm ? `open -b ${desktopBundles[current.id]} --args --proxy-server=http://127.0.0.1:<port>`
-              : throughDevice ? `HTTPS_PROXY=http://lw:•••@127.0.0.1:<port> ${command(current)}` : command(current);
+        // The line is the one the route runs, as the app builds it: `•••` stands for a key, `<port>` for a port of each launch.
+        if (modalOpen && subject?.kind === "app" && subject.id === current.id) readLine(current);
+        const known = commandLines.get(current.id);
+        const fresh = known?.signature === lineSignature(current) ? known : undefined;
+        const lineText = fresh?.line?.line ?? (fresh?.error ? reasonText(current, fresh.error) : command(current));
+        if (code.textContent !== lineText) code.textContent = lineText;
+        code.toggleAttribute("data-muted", fresh?.line === undefined);
         code.hidden = editing;
         if (!editing) field.value = command(current);
         field.hidden = !editing;
@@ -1605,9 +1730,31 @@ export function mountProxy(host: Host) {
         advancedButton.setAttribute("aria-expanded", String(advancedOpen));
         advanced.toggleAttribute("data-open", advancedOpen);
         advanced.inert = !advancedOpen;
-        // A copied command would lack the provider or the proxy of its launch, so it is not offered then.
-        copyTip.hidden = providerOpens || throughDevice;
-        viewLinks.hidden = editing || deleting || providerOpens;
+        // A route with a key copies a line with a key of its own. A desktop app through a device cannot use one.
+        const keyed = route.kind !== "plan";
+        const copyOff: Message | undefined = locked !== undefined ? undefined : throughDevice && desktopForm ? "copyNeedsCode"
+          : keyed ? blocked(current) : undefined;
+        copy.disabled = locked !== undefined || copyOff !== undefined;
+        copyTip.dataset.tip = locked ?? (copyOff ? reasonText(current, copyOff) : host.translate(keyed ? "copyKeyedLine" : "copyLine"));
+        copy.setAttribute("aria-label", host.translate(keyed ? "copyKeyedLine" : "copyLine"));
+        viewLinks.hidden = editing || deleting;
+        // The copied lines of this tool, newest first. Each one ends with Revoke, its idle time, or its route.
+        const own = copies.filter(entry => entry.app === current.id).sort((a, b) => b.at - a.at);
+        const copiesKey = JSON.stringify([own, document.documentElement.lang]);
+        if (copyList.dataset.copies !== copiesKey) {
+          copyList.dataset.copies = copiesKey;
+          copyList.replaceChildren(...own.map(entry => {
+            const revoke = h("button", {
+              type: "button", class: "icon-button tip danger", "data-action": "revoke-copy", "data-app": current.id, "data-copy": entry.id,
+              "data-tip": host.translate("copyRevokeOne"), "aria-label": host.translate("copyRevokeOne"),
+            }, icon("shield-off"));
+            return h("li", {},
+              h("span", { class: "setting-note" }, host.translate("copiedLineAt").replace("{time}", () => formatMoment(entry.at, document.documentElement.lang))),
+              revoke);
+          }));
+          host.refreshIcons();
+        }
+        setOpen(copyBlock, own.length > 0);
         editLinks.hidden = !editing;
         confirmLinks.hidden = !deleting;
         hint.hidden = !editing;
@@ -1667,13 +1814,6 @@ export function mountProxy(host: Host) {
     reconcile(apps, clientRows, clientRow);
   }
 
-  /** What Lazy Worker runs for a built-in tool with a provider, without the key. */
-  function providerLaunch(app: ProxyApp, port: string): string {
-    return app.id === "claude"
-      ? `ANTHROPIC_BASE_URL=http://127.0.0.1:${port}/anthropic claude`
-      : `codex -c model_provider="lazyworker" -c model_providers.lazyworker.base_url="http://127.0.0.1:${port}/openai/v1"`;
-  }
-
   /** Fills the modal's head for its subject, and shows that subject's panel. */
   function renderModal(): void {
     if (subject?.kind === "app" && !settings!.apps.some(app => app.id === (subject as { id: string }).id)) {
@@ -1684,8 +1824,21 @@ export function mountProxy(host: Host) {
     }
     passthroughOpen.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "server"));
     providers.panel.hidden = subject?.kind !== "provider";
+    claudePlan.setOpen(modalOpen && subject?.kind === "plan");
+    claudePlan.render();
     addButton.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "add"));
     if (!subject) return;
+    if (subject.kind === "plan") {
+      const heading = claudePlan.heading();
+      modalTitle.textContent = heading.title;
+      modalNote.textContent = heading.note;
+      modalNote.hidden = false;
+      modalLock.hidden = true;
+      serverSettings.hidden = true;
+      addForm.hidden = true;
+      sync("modal", [subject], () => modalIcon.replaceChildren(anyIcon("claude")));
+      return;
+    }
     if (subject.kind === "provider") {
       const heading = providers.heading();
       modalTitle.textContent = heading?.title ?? "";
@@ -1721,6 +1874,8 @@ export function mountProxy(host: Host) {
     modalOpen = next !== undefined;
     // The provider form keeps nothing typed in it once it closes or shows something else.
     if (next?.kind !== "provider") providers.discard();
+    if (next?.kind !== "plan") claudePlan.discard();
+    else void claudePlan.refresh();
     editingApp = undefined;
     deletingApp = undefined;
     addIcons.hidden = true;
@@ -1733,11 +1888,15 @@ export function mountProxy(host: Host) {
       remoteNotes.clear();
       for (const [key, list] of remoteModels) if (list !== "loading") remoteModels.delete(key);
       void refreshDevices(true);
+      // A line asked before may have changed with what another device shares, and a copied line may have ended.
+      commandLines.clear();
+      void readCopies();
     }
     watchDevices(showsRoute && locked === undefined);
     if (next?.kind === "add") resetAdding();
     renderLists();
     if (next?.kind === "provider") providers.focus();
+    else if (next?.kind === "plan") claudePlan.focus();
     else if (next) (next.kind === "add" ? addName : modalClose).focus();
     else if (!view.hidden) {
       const back = previous?.isConnected && !previous.closest("[data-leaving]") ? previous
@@ -1795,7 +1954,7 @@ export function mountProxy(host: Host) {
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
     if (event.type === "click" && ["quick", "variant", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "variant", "route", "edit", "restore", "delete", "confirm-delete", "save"];
+    const saving = ["quick", "variant", "route", "edit", "delete", "confirm-delete", "save", "copy", "revoke-copy"];
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
@@ -1815,14 +1974,20 @@ export function mountProxy(host: Host) {
     }
     if (action === "open") void launch(app);
     if (action === "copy") {
-      void desktop.copyText(command(app)).then(() => {
+      // The app copies the line itself: a key goes to the pasteboard only, marked concealed, and never to this page.
+      void host.saved().then(() => desktop.copyProxyCommand(app.id)).then(copied => {
         copiedApp = app.id;
+        if (copied.session) void readCopies();
         renderLists();
         window.setTimeout(() => {
           if (copiedApp === app.id) copiedApp = undefined;
           renderLists();
         }, 1400);
-      }).catch(() => {});
+      }).catch(error => host.fail(errorKey(error, "copyFailed")));
+    }
+    if (action === "revoke-copy") {
+      const id = (event.target as Element).closest<HTMLElement>("[data-copy]")?.dataset.copy;
+      if (id) void desktop.revokeProxyCopy(id).catch(() => {}).then(readCopies);
     }
     if (action === "toggle") {
       setModal({ kind: "app", id: app.id }, (event.target as Element).closest<HTMLElement>("[data-action]")!);
@@ -1834,7 +1999,6 @@ export function mountProxy(host: Host) {
       editingApp = undefined;
       deletingApp = undefined;
     }
-    if (action === "restore") updateApp(app.id, current => ({ ...current, command: null }));
     if (action === "delete") deletingApp = app.id;
     if (action === "confirm-delete") {
       deletingApp = undefined;
@@ -2005,6 +2169,10 @@ export function mountProxy(host: Host) {
       if (document.activeElement !== port) port.value = String(current.port);
       refreshPeers();
       providers.render(host.providerLockTip?.());
+      if (!claudePlanRead && locked === undefined) {
+        claudePlanRead = true;
+        void claudePlan.refresh();
+      }
       if (!devicesAsked && locked === undefined) void refreshDevices(true);
       renderLists();
     },
