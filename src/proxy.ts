@@ -1,6 +1,6 @@
 import {
   desktop, noClientModels, type ClientModels, type ClientRoute, type DeviceKind, type ProviderLogEntry, type ProviderModels,
-  type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyNetwork, type ProxyPeer, type ProxySettings,
+  type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
   type ProviderModelList, type RemoteDevice, type SharedProviders, type SharedProviderServer,
 } from "./desktop";
 import { formatBytes } from "./files";
@@ -9,7 +9,7 @@ import { mountStatus } from "./modules";
 import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
 import { flowText } from "./motion";
 import { isLinkError } from "./remote";
-import { age, formatMoment, type AgeUnit } from "./time";
+import { formatMoment } from "./time";
 import { anyIcon, brandMarks, enter, glide, h, icon, leave, places } from "./cards";
 
 export { h, icon, type Child } from "./cards";
@@ -23,23 +23,10 @@ const brandNames: Record<string, string> = {
 };
 const builtInBrands: Record<string, string> = { claude: "claude", codex: "openai" };
 
-const proxyEnvironment = "HTTPS_PROXY=http://{server} HTTP_PROXY=http://{server} NO_PROXY=localhost,127.0.0.1,::1";
-const chromiumProxy = '--args --proxy-server="http://{server}" --proxy-bypass-list="localhost;127.0.0.1;::1"';
-/** A built-in tool opens straight from this Mac, or through a Pass-through. */
-type Way = "direct" | "passThrough";
 // Keep these equal to `src-tauri/src/proxy/apps.rs`.
-const builtInCommands: Record<string, Record<ProxyApp["variant"], Record<Way, string>>> = {
-  claude: {
-    app: { passThrough: `open -a Claude ${chromiumProxy}`, direct: "open -a Claude" },
-    code: { passThrough: `${proxyEnvironment} claude`, direct: "claude" },
-  },
-  codex: {
-    app: {
-      passThrough: `open -b com.openai.codex --env HTTPS_PROXY=http://{server} --env HTTP_PROXY=http://{server} --env NO_PROXY=localhost,127.0.0.1,::1 ${chromiumProxy}`,
-      direct: "open -b com.openai.codex",
-    },
-    code: { passThrough: `${proxyEnvironment} codex`, direct: "codex" },
-  },
+const builtInCommands: Record<string, Record<ProxyApp["variant"], string>> = {
+  claude: { app: "open -a Claude", code: "claude" },
+  codex: { app: "open -b com.openai.codex", code: "codex" },
 };
 /** The short words a route option shows for why a provider cannot answer a tool. */
 const providerOffHints: Partial<Record<Message, Message>> = {
@@ -51,19 +38,19 @@ const providerOffHints: Partial<Record<Message, Message>> = {
 function routeKey(route: ClientRoute): string {
   switch (route.kind) {
     case "plan": return "plan";
-    case "passThrough": return "passThrough";
     case "provider": return `provider:${route.server}`;
     case "devicePlan": return `device:${route.device}`;
     case "deviceProvider": return `device:${route.device}:${route.server}`;
   }
 }
 
-/** The routes a radio can offer now. The Pass-through of a device comes with step 4. */
+/** The route of a radio value. */
 function routeFromKey(key: string): ClientRoute | undefined {
-  if (key === "plan" || key === "passThrough") return { kind: key };
+  if (key === "plan") return { kind: key };
   if (key.startsWith("provider:")) return { kind: "provider", server: key.slice("provider:".length) };
   const [word, device, server, ...rest] = key.split(":");
-  if (word === "device" && device && server && rest.length === 0) return { kind: "deviceProvider", device, server };
+  if (word !== "device" || !device || rest.length > 0) return undefined;
+  return server ? { kind: "deviceProvider", device, server } : { kind: "devicePlan", device };
 }
 const deviceIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
 /** How often the paired devices are checked while a client tool's modal shows, in milliseconds. */
@@ -88,19 +75,10 @@ const customIcons = [
   "terminal", "sparkles", "bot", "brain", "code", "globe", "cloud", "message-square", "cpu", "rocket", "box",
 ];
 const logOutcomes: Record<ProxyLogEntry["outcome"], Message> = {
-  ok: "logOk", denied: "logDenied", blocked: "logBlocked", unreachable: "logUnreachable", invalid: "logInvalid",
+  ok: "logOk", blocked: "logBlocked", unreachable: "logUnreachable", invalid: "logInvalid",
 };
-const listPreview = 3;
-const maxAllowed = 64;
-type WindowMode = "log" | "access" | "peers";
-const windowTitles: Record<WindowMode, Message> = { log: "proxyLog", access: "proxyAccess", peers: "proxyPeers" };
-const serverAddressPattern = /^[A-Za-z0-9.\-[\]:]+:\d{1,5}$/;
-/** A server address uses only these signs, so the fields drop any other as the user types. */
-const addressSigns = /[^A-Za-z0-9.\-[\]:]/g;
-const ageMessages: Record<AgeUnit, Message> = {
-  seconds: "secondsAgo", minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
-};
-const ipv4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+/** The key of the Pass-through of a device among its power changes, which a provider id never is. */
+const passThroughKey = "pass-through";
 
 /** The modal shows one card's settings: the built-in server, a client tool, or the form that adds one. */
 type Subject = { kind: "server" } | { kind: "app"; id: string } | { kind: "add" } | { kind: "provider" };
@@ -133,13 +111,8 @@ export function mountProxy(host: Host) {
   const serverPanel = element("proxy-server");
   const serverSettings = element("proxy-server-settings");
   const clientPanel = element("proxy-client");
-  const addresses = element("proxy-addresses");
   const port = element<HTMLInputElement>("proxy-port");
-  const accessNote = element("proxy-access-note");
-  const allowed = element("proxy-allowed");
-  const allowForm = element<HTMLFormElement>("proxy-allow-form");
-  const allow = element<HTMLInputElement>("proxy-allow");
-  const peerList = element("proxy-peers");
+  const connected = element("proxy-connected");
   const logCount = element("proxy-log-count");
   const logToggle = element<HTMLButtonElement>("proxy-log-toggle");
   const logPanel = element("proxy-log-window");
@@ -149,8 +122,6 @@ export function mountProxy(host: Host) {
   const windowTitle = element("proxy-log-title");
   const windowNote = element("proxy-window-note");
   const logList = element("proxy-log");
-  const serverAddress = element<HTMLInputElement>("proxy-server-address");
-  const serverState = element("proxy-server-state");
   const apps = element("proxy-apps");
   const addButton = element<HTMLButtonElement>("proxy-add-button");
   const addForm = element<HTMLFormElement>("proxy-add-form");
@@ -159,7 +130,7 @@ export function mountProxy(host: Host) {
   const addName = element<HTMLInputElement>("proxy-add-name");
   const addCommand = element<HTMLInputElement>("proxy-add-command");
   const passthroughOpen = element<HTMLButtonElement>("proxy-passthrough-open");
-  const passthroughPort = element("proxy-passthrough-port");
+  const passthroughUse = element("proxy-passthrough-use");
   const modal = element("proxy-modal");
   const modalIcon = element("proxy-modal-icon");
   const modalTitle = element("proxy-modal-title");
@@ -201,16 +172,12 @@ export function mountProxy(host: Host) {
       else control.setAttribute("data-tip", label);
     }
   }
-  let network: ProxyNetwork = { hostname: null, addresses: [] };
   let peers: ProxyPeer[] = [];
   let log: ProxyLogEntry[] = [];
-  let windowMode: WindowMode | undefined;
+  let logOpen = false;
   let windowTrigger: HTMLElement | undefined;
-  let allowInvalid = false;
   let peersRequested = 0;
   let installs: ProxyInstalls | undefined;
-  let reachable: boolean | undefined;
-  let checkedAddress: string | undefined;
   /** What the modal shows. It keeps its content while it closes, so only `modalOpen` changes then. */
   let subject: Subject | undefined;
   let modalOpen = false;
@@ -219,11 +186,7 @@ export function mountProxy(host: Host) {
   let launchedApp: string | undefined;
   let copiedApp: string | undefined;
   let deletingApp: string | undefined;
-  let serverRequested = false;
-  let copied: string | undefined;
   let addIcon = customIcons[0];
-  let addressDelay: number | undefined;
-  let typedAddress: string | undefined;
   /** The client tool whose Advanced part is open. It closes with the modal. */
   let advancedApp: string | undefined;
   const signatures: Record<string, string> = {};
@@ -237,7 +200,7 @@ export function mountProxy(host: Host) {
   const deviceOnline = new Map<string, boolean>();
   const sharedCache = new Map<string, SharedProviders | "failed">();
   let deviceTicker: number | undefined;
-  /** The provider servers of other devices whose power change runs, as `device server`. */
+  /** The provider servers and Pass-throughs of other devices whose power change runs, as `device server` or `device pass-through`. */
   const remotePending = new Set<string>();
   /** What the row of a provider server of another device says under it: that it still waits, or why a change failed. */
   const remoteNotes = new Map<string, string>();
@@ -306,7 +269,22 @@ export function mountProxy(host: Host) {
    * why under the row, and the button comes back.
    */
   async function setRemotePower(device: string, server: SharedProviderServer): Promise<void> {
-    const key = `${device} ${server.id}`;
+    await changeRemote(device, server.id, "providerStartFailed", () => desktop.remoteSetProviderActive(device, server.id, !server.on));
+  }
+
+  /**
+   * Turns the Pass-through of another device on or off there. It needs Control on that device, and the change is a
+   * security event there.
+   */
+  async function setRemotePassThrough(device: string, on: boolean): Promise<void> {
+    await changeRemote(device, passThroughKey, "proxyStartFailed", async () => {
+      await desktop.remoteSetToolActive(device, "proxy", !on);
+    });
+  }
+
+  /** Runs one power change of another device. After a moment its row says that it waits, and a failure says why. */
+  async function changeRemote(device: string, item: string, fallback: Message, change: () => Promise<void>): Promise<void> {
+    const key = `${device} ${item}`;
     if (remotePending.has(key)) return;
     remotePending.add(key);
     remoteNotes.delete(key);
@@ -316,14 +294,14 @@ export function mountProxy(host: Host) {
       renderLists();
     }, waitNote);
     try {
-      await desktop.remoteSetProviderActive(device, server.id, !server.on);
+      await change();
       window.clearTimeout(waiting);
       remoteNotes.delete(key);
     } catch (error) {
       window.clearTimeout(waiting);
       // A long wait is no sign that the device went away: it answered its checks.
       if (isLinkError(error) && error !== "sshTimeout") deviceOnline.set(device, false);
-      remoteNotes.set(key, host.translate(errorKey(error, "providerStartFailed")));
+      remoteNotes.set(key, host.translate(errorKey(error, fallback)));
     }
     await readShared(device);
     remotePending.delete(key);
@@ -376,7 +354,7 @@ export function mountProxy(host: Host) {
   }
 
   function defaultCommand(app: ProxyApp): string | undefined {
-    return builtInCommands[app.id]?.[app.variant][app.route.kind === "passThrough" ? "passThrough" : "direct"];
+    return builtInCommands[app.id]?.[app.variant];
   }
 
   function isBuiltIn(app: ProxyApp): boolean {
@@ -413,9 +391,6 @@ export function mountProxy(host: Host) {
     return app.command ?? defaultCommand(app) ?? "";
   }
 
-  function resolved(app: ProxyApp): string {
-    return command(app).split("{server}").join(settings!.server.trim() || "{server}");
-  }
 
   function installed(app: ProxyApp): boolean {
     if (app.id === "claude") return Boolean(app.variant === "app" ? installs?.claudeApp : installs?.claudeCode);
@@ -423,21 +398,30 @@ export function mountProxy(host: Host) {
     return true;
   }
 
-  /** A command needs the server address only when it goes through the Pass-through and names it. */
-  function needsServer(app: ProxyApp): boolean {
-    return app.route.kind === "passThrough" && command(app).includes("{server}") && !hasServer();
-  }
-
   /** Why a tool cannot open now. The Open button shows it as its tooltip. */
   function blocked(app: ProxyApp): Message | undefined {
     if (!installed(app)) return "proxyNotDetected";
     const { route } = app;
-    if (route.kind === "devicePlan") return "routeNotYet";
+    // `{server}` stood for a typed Pass-through address, which no longer exists.
+    if (!isBuiltIn(app) && command(app).includes("{server}")) return "proxyNamesServer";
+    if (route.kind === "devicePlan") {
+      // Leaving through another device uses this Mac's Control there, so only the person here does it.
+      if (locked) return "localOnly";
+      if (isBuiltIn(app) && app.variant === "app") return "passThroughNeedsCode";
+      if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
+      if (onlineOf(route.device) === false) return "deviceOfflineTip";
+      const shared = sharedCache.get(route.device);
+      if (shared && shared !== "failed") {
+        if (!shared.control) return "passThroughNeedsControl";
+        // Off means off for everyone: a Pass-through that is off there opens nothing here.
+        if (!shared.passThrough) return "passThroughOffOn";
+      }
+      return;
+    }
     if (route.kind === "deviceProvider") {
       // Opening with a provider of another device spends the key of that device, so only the person here does it.
       if (locked) return "localOnly";
       if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
-      if (!isBuiltIn(app) && command(app).includes("{server}")) return "proxyDirectNamesServer";
       if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
       if (onlineOf(route.device) === false) return "deviceOfflineTip";
       const shared = sharedCache.get(route.device);
@@ -458,16 +442,7 @@ export function mountProxy(host: Host) {
       const off = providerOff(app, server);
       if (off) return off;
       if (!server.on) return "providerOff";
-      // A provider leaves from this Mac, so nothing fills in a Pass-through address.
-      if (!isBuiltIn(app) && command(app).includes("{server}")) return "proxyDirectNamesServer";
-      return;
     }
-    if (route.kind === "plan" && command(app).includes("{server}")) return "proxyDirectNamesServer";
-    if (needsServer(app)) return "proxyNeedsServer";
-  }
-
-  function hasServer(): boolean {
-    return serverAddressPattern.test(settings!.server.trim());
   }
 
   function updateApp(id: string, change: (app: ProxyApp) => ProxyApp): void {
@@ -477,15 +452,8 @@ export function mountProxy(host: Host) {
   async function launch(app: ProxyApp): Promise<void> {
     if (!installed(app)) return;
     const reason = blocked(app);
-    if (reason === "proxyNeedsServer") {
-      // Start selected reaches this point for a marked tool without a server address.
-      serverRequested = true;
-      host.fail("proxyServerMissing");
-      renderLists();
-      return;
-    }
     if (reason) {
-      host.fail(reason === "providerOffOn" ? "providerOff" : reason);
+      host.fail(reason === "providerOffOn" ? "providerOff" : reason === "passThroughOffOn" ? "passThroughOff" : reason);
       return;
     }
     try {
@@ -503,11 +471,6 @@ export function mountProxy(host: Host) {
       host.fail(errorKey(error, "proxyLaunchFailed"));
     }
     renderLists();
-  }
-
-  function elapsed(seconds: number): string {
-    const { value, unit } = age(seconds);
-    return host.translate(ageMessages[unit]).replace("{n}", String(value));
   }
 
   /** A client tool has a card in the grid and a panel in the modal. Both keep their elements across updates. */
@@ -565,7 +528,7 @@ export function mountProxy(host: Host) {
   function reasonText(app: ProxyApp, reason: Message): string {
     const { route } = app;
     const text = host.translate(reason);
-    return route.kind === "deviceProvider" ? text.replace("{device}", () => deviceName(route.device)) : text;
+    return route.kind === "deviceProvider" || route.kind === "devicePlan" ? text.replace("{device}", () => deviceName(route.device)) : text;
   }
 
   /** Swaps a button's icon only when it changes, so a steady state keeps its element. */
@@ -583,75 +546,14 @@ export function mountProxy(host: Host) {
     }, icon(name));
   }
 
-  function renderAddresses(): void {
-    const targets = [network.hostname, ...network.addresses].filter((host): host is string => Boolean(host))
-      .map(host => `${host}:${settings!.port}`);
-    sync("addresses", [targets, copied, host.translate("copy")], () => {
-      addresses.replaceChildren(...(targets.length ? targets.map(target => h("div", { class: "proxy-address" },
-        h("code", {}, target),
-        h("button", {
-          type: "button", class: "icon-button", "data-copy": target, "aria-label": `${host.translate("copy")} ${target}`,
-        }, icon(copied === target ? "check" : "copy")),
-      )) : [h("span", { class: "setting-note" }, host.translate("proxyNoAddress"))]));
-    });
-  }
-
-  function moreButton(mode: WindowMode, hidden: number): HTMLElement {
-    return h("button", { type: "button", class: "text-link", "data-window": mode },
-      host.translate("moreCount").replace("{count}", String(hidden)));
-  }
-
-  function allowedItem(address: string): HTMLElement {
-    return h("li", {},
-      h("span", {}, address),
-      h("button", {
-        type: "button", "data-remove": address,
-        "aria-label": host.translate("removeAddress").replace("{address}", address),
-      }, icon("x")));
-  }
-
-  function peerItem(peer: ProxyPeer): HTMLElement {
-    const active = peer.connections > 0;
-    const allowed = settings!.allowed.includes(peer.address);
-    // The server always admits its own computer, so that one needs no entry.
-    const allowable = ipv4.test(peer.address) && !peer.address.startsWith("127.");
-    const label = host.translate(allowed ? "proxyAllowed" : "proxyAllowPeer");
-    return h("li", { class: "proxy-peer", "data-active": active },
-      h("span", { class: "proxy-peer-name" }, peer.name ?? peer.address),
-      peer.name ? h("span", { class: "setting-note" }, peer.address) : false,
-      h("span", { class: "setting-note proxy-peer-activity" }, active
-        ? host.translate("proxyPeerActive").replace("{count}", String(peer.connections))
-        : elapsed(peer.idleSeconds)),
-      allowable && h("span", { class: "tip", "data-tip": label },
-        h("button", {
-          type: "button", class: "icon-button", "data-allow": peer.address, "aria-label": `${label} ${peer.address}`,
-          disabled: allowed || settings!.allowed.length >= maxAllowed,
-        }, icon(allowed ? "check" : "plus"))));
-  }
-
-  function renderAccess(): void {
-    const list = settings!.allowed;
-    accessNote.textContent = host.translate(
-      allowInvalid ? "proxyInvalidAddress" : list.length ? "proxyAccessLimited" : "proxyAccessOpen");
-    accessNote.toggleAttribute("data-warning", allowInvalid || list.length === 0);
-    if (allowInvalid) allow.setAttribute("aria-invalid", "true");
-    else allow.removeAttribute("aria-invalid");
-    sync("allowed", [list, host.translate("moreCount")], () => {
-      allowed.replaceChildren(...list.slice(0, listPreview).map(allowedItem),
-        list.length > listPreview && h("li", { class: "list-more" }, moreButton("access", list.length - listPreview)) || "");
-    });
-  }
-
-  function renderPeers(): void {
-    sync("peers", [running, peers, settings!.allowed, host.translate("proxyPeerIdle")], () => {
-      if (!running || peers.length === 0) {
-        peerList.replaceChildren(h("li", { class: "setting-note" },
-          host.translate(running ? "proxyPeersNone" : "proxyPeersOff")));
-        return;
-      }
-      peerList.replaceChildren(...peers.slice(0, listPreview).map(peerItem),
-        peers.length > listPreview && h("li", { class: "list-more" }, moreButton("peers", peers.length - listPreview)) || "");
-    });
+  /** How many paired devices use the Pass-through of this Mac now. */
+  function renderConnected(): void {
+    const count = running ? peers.filter(peer => peer.device && peer.connections > 0).length : 0;
+    const text = !running ? host.translate("proxyPeersOff")
+      : count === 0 ? host.translate("proxyPeersNone") : host.translate("proxyConnectedCount").replace("{count}", String(count));
+    if (connected.textContent !== text) connected.textContent = text;
+    const short = running && count > 0 ? host.translate("proxyConnectedShort").replace("{count}", String(count)) : "";
+    if (passthroughUse.textContent !== short) passthroughUse.textContent = short;
   }
 
   function logItem(row: LogRow): HTMLElement {
@@ -689,31 +591,25 @@ export function mountProxy(host: Host) {
     return running || providers.anyOn();
   }
 
-  /** One window over the view lists what a row cannot hold: requests, allowed addresses, or computers. */
+  /** The window over the view lists the requests, which a row cannot hold. */
   function renderWindow(): void {
     const rows = logRows();
     const count = !serving() ? "" : host.translate("proxyLogCount").replace("{count}", String(rows.length));
     logCount.textContent = count;
     logTip.dataset.tip = locked ?? host.translate("proxyLogShow");
     logToggle.disabled = locked !== undefined;
-    const mode = windowMode;
-    if (!mode) return;
-    const items = { log: rows, access: settings!.allowed, peers }[mode];
-    windowTitle.textContent = host.translate(windowTitles[mode]);
-    logWindowCount.textContent = mode === "log" ? count : String(items.length);
-    windowNote.textContent = mode === "log" ? host.translate("proxyLogNote")
-      : mode === "access" ? host.translate(items.length ? "proxyAccessLimited" : "proxyAccessOpen") : "";
-    windowNote.hidden = windowNote.textContent === "";
-    sync("window", [mode, serving(), items, settings!.allowed, host.translate("logOk")], () => {
-      logList.dataset.mode = mode;
-      if (items.length === 0) {
-        const empty: Message = mode === "access" ? "proxyAccessOpen"
-          : mode === "peers" ? (running ? "proxyPeersNone" : "proxyPeersOff") : serving() ? "proxyLogEmpty" : "proxyLogOff";
-        logList.replaceChildren(h("li", { class: "setting-note" }, host.translate(empty)));
+    if (!logOpen) return;
+    windowTitle.textContent = host.translate("proxyLog");
+    logWindowCount.textContent = count;
+    windowNote.textContent = host.translate("proxyLogNote");
+    windowNote.hidden = false;
+    sync("window", [serving(), rows, host.translate("logOk")], () => {
+      logList.dataset.mode = "log";
+      if (rows.length === 0) {
+        logList.replaceChildren(h("li", { class: "setting-note" }, host.translate(serving() ? "proxyLogEmpty" : "proxyLogOff")));
         return;
       }
-      logList.replaceChildren(...(mode === "log" ? rows.map(logItem)
-        : mode === "access" ? settings!.allowed.map(allowedItem) : peers.map(peerItem)));
+      logList.replaceChildren(...rows.map(logItem));
     });
   }
 
@@ -795,11 +691,11 @@ export function mountProxy(host: Host) {
   }
 
   /** What a device route says when no option shows it, or nothing while it shows or this Mac still asks. */
-  function deviceRouteUnseen(route: Extract<ClientRoute, { kind: "deviceProvider" }>): Message | undefined {
-    if (locked !== undefined) return "routeDeviceHidden";
+  function deviceRouteUnseen(route: Extract<ClientRoute, { kind: "deviceProvider" | "devicePlan" }>): Message | undefined {
+    if (locked !== undefined) return route.kind === "devicePlan" ? "routeDevicePlanHidden" : "routeDeviceHidden";
     if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
     const cached = sharedCache.get(route.device);
-    if (cached && cached !== "failed" && !sharedOf(route)) return "providerNotShared";
+    if (route.kind === "deviceProvider" && cached && cached !== "failed" && !sharedOf(route)) return "providerNotShared";
   }
 
   /** The power button of a provider server in the route list. The wrapper holds its tip, which says why it is off. */
@@ -864,20 +760,6 @@ export function mountProxy(host: Host) {
     const t = host.translate;
     const toolKind = kind(app);
 
-    // The server address belongs to a typed Pass-through. It is the same setting as the Server row of Client.
-    const addressId = `proxy-server-address-${app.id}`;
-    const addressInput = h("input", {
-      class: "field", id: addressId, type: "text", autocomplete: "off", spellcheck: "false", placeholder: "studio.local:8899",
-      "data-server-address": true, "aria-describedby": `${addressId}-note`,
-    });
-    const addressState = h("span", { class: "proxy-state", role: "status", "data-tone": "idle" });
-    const addressNote = h("p", { class: "setting-note client-address-note", id: `${addressId}-note` });
-    const addressNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, addressNote));
-    const addressLine = h("div", { class: "setting-row client-address" },
-      icon("server"),
-      h("label", { class: "setting-label", for: addressId }, t("clientAddress")),
-      h("div", { class: "proxy-server-entry" }, addressState, addressInput));
-
     // Where does it go: one radio list, grouped by the computer the requests leave from.
     const ownPlan: Message = toolKind === "claude" ? "whoClaudePlan" : toolKind === "codex" ? "whoChatGptPlan" : "whoTool";
     const routeTitleId = `proxy-route-${app.id}-title`;
@@ -901,20 +783,16 @@ export function mountProxy(host: Host) {
     const providerRows = new Map<string, { signature: string; row: PowerRow }>();
     // Each device this Mac controls heads its own group, with the providers it shares with this Mac.
     const deviceBox = h("div", { class: "route-devices" });
+    // Each group starts with the plan through the Pass-through of that device: the reason to pair.
     type DeviceGroup = {
       signature: string; group: ReturnType<typeof routeGroup>; none: HTMLElement; noneWrap: HTMLElement;
-      rows: Map<string, { signature: string; row: PowerRow }>;
+      plan: PowerRow; rows: Map<string, { signature: string; row: PowerRow }>;
     };
     const deviceGroups = new Map<string, DeviceGroup>();
-    // Temporary: a typed Pass-through address heads its own group. Step 4 replaces it with paired devices found over SSH.
-    const typed = routeGroup("server", "passThrough");
-    const typedRow = routeOption(app, "passThrough", appIcon(app));
-    typed.options.append(typedRow.root);
-    const typedWrap = h("div", { class: "collapse", inert: true }, h("div", {}, typed.root));
     const routeNote = h("p", { class: "setting-note route-note" });
     const routeNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, routeNote));
     const routeList = h("div", { class: "route-list", role: "radiogroup", "aria-labelledby": routeTitleId },
-      here.root, deviceBox, typedWrap, routeNoteWrap);
+      here.root, deviceBox, routeNoteWrap);
 
     /**
      * A provider option carries its own models, which open under it while it is chosen. `source` reads the server
@@ -1008,6 +886,16 @@ export function mountProxy(host: Host) {
       return { ...row, power };
     }
 
+    /** The plan of this tool through the Pass-through of another device, with the power of that Pass-through there. */
+    function passThroughRow(device: string): PowerRow {
+      const power = routePower();
+      power.button.addEventListener("click", () => {
+        const shared = sharedCache.get(device);
+        if (shared && shared !== "failed") void setRemotePassThrough(device, shared.passThrough);
+      });
+      return { ...routeOption(app, routeKey({ kind: "devicePlan", device }), appIcon(app), undefined, power.root), power };
+    }
+
     /** The words of a power button: what a press does, with the name of the server. */
     function powerLabel(on: boolean, name: string): string {
       return t(on ? "routePowerOff" : "routePowerOn").replace("{name}", () => name);
@@ -1025,10 +913,11 @@ export function mountProxy(host: Host) {
           const group = routeGroup(deviceIcons[device.kind] ?? "monitor", "device");
           const none = h("p", { class: "setting-note route-empty" });
           const noneWrap = h("div", { class: "collapse", inert: true }, h("div", {}, none));
-          group.options.append(noneWrap);
+          const plan = passThroughRow(device.id);
+          group.options.append(plan.root, noneWrap);
           if (entry) entry.group.root.replaceWith(group.root);
           else if (!first) enter(group.root);
-          entry = { signature, group, none, noneWrap, rows: new Map() };
+          entry = { signature, group, none, noneWrap, plan, rows: new Map() };
           deviceGroups.set(device.id, entry);
           built = true;
         }
@@ -1051,18 +940,44 @@ export function mountProxy(host: Host) {
           leave(known.row.root);
           entry.rows.delete(id);
         }
-        let previous: Element | undefined;
+        // The plan through its Pass-through comes first, then the servers in their order.
+        let previous: Element = entry.plan.root;
         for (const server of servers) {
           const root = entry.rows.get(server.id)!.row.root;
-          if (previous ? previous.nextElementSibling !== root : entry.group.options.firstElementChild !== root) {
-            if (previous) previous.after(root);
-            else entry.group.options.prepend(root);
-          }
+          if (previous.nextElementSibling !== root) previous.after(root);
           previous = root;
         }
-        // Control on that device lets this Mac use its servers and turn them on or off. Without it they show, dimmed.
+        // Control on that device lets this Mac use its Pass-through and its servers and turn them on or off.
+        // Without it they show, dimmed.
         const control = cached && cached !== "failed" ? cached.control : false;
         const needsControl = t("routeNeedsControl").replace("{device}", () => device.name);
+        const offThere = (key: Message) => t(key).replace("{device}", () => device.name);
+        {
+          const known = cached !== undefined && cached !== "failed";
+          const on = known && cached.passThrough;
+          const appForm = isBuiltIn(current) && current.variant === "app";
+          const checked = selected === routeKey({ kind: "devicePlan", device: device.id });
+          const usable = online !== false && known && control && !appForm;
+          const pending = `${device.id} ${passThroughKey}`;
+          entry.plan.update({
+            title: t(ownPlan),
+            hint: online === false ? t("routeNotAvailable") : !known ? t("routeChecking") : !control ? needsControl
+              : appForm ? t("providerOnlyCode") : on ? t("routeThroughPassThrough") : offThere("routeOffOn"),
+            checked,
+            disabled: off || !usable || !on,
+            tip: off ? undefined : online === false ? t("deviceOfflineTip") : known && !control ? needsControl
+              : appForm ? t("passThroughNeedsCode") : known && !on ? offThere("passThroughOffOn") : undefined,
+            warning: checked && (!usable || !on),
+            note: remoteNotes.get(pending),
+          });
+          const busy = remotePending.has(pending);
+          entry.plan.power.set({
+            on, busy,
+            disabled: off || online === false || !known || !control || busy,
+            label: t(on ? "passThroughPowerOff" : "passThroughPowerOn").replace("{device}", () => device.name),
+            tip: off ? locked : online === false ? t("deviceOfflineTip") : known && !control ? needsControl : undefined,
+          });
+        }
         for (const server of servers) {
           const route: ClientRoute = { kind: "deviceProvider", device: device.id, server: server.id };
           const reason = online === false || !control ? undefined : sharedOff(current, server);
@@ -1072,7 +987,6 @@ export function mountProxy(host: Host) {
           // Off means off for everyone: a server that is off there keeps its power button and hides its models.
           const usable = online !== false && control && reason === undefined;
           const powered = server.on;
-          const offThere = (key: Message) => t(key).replace("{device}", () => device.name);
           row.update({
             title: server.name,
             hint: online === false ? t("routeNotAvailable") : !control ? needsControl
@@ -1179,9 +1093,7 @@ export function mountProxy(host: Host) {
         icon("terminal"),
         h("div", { class: "proxy-command-main" },
           h("span", { class: "setting-label" }, host.translate("proxyCommand")), commandNote, code, field, hint),
-        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks)),
-      addressLine,
-      addressNoteWrap));
+        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks))));
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
       variant && h("div", { class: "setting-row" },
         icon("layout-grid"), h("span", { class: "setting-label" }, host.translate("proxyForm")),
@@ -1217,8 +1129,7 @@ export function mountProxy(host: Host) {
             : route.kind === "deviceProvider"
               ? shared ? host.translate("routeOnDevice").replace("{provider}", () => shared.name).replace("{device}", () => routeDevice) : routeDevice
               : host.translate(custom ? "whoToolShort" : "whoPlanShort"),
-          route.kind === "passThrough" && host.translate("routeVia").replace("{place}", settings!.server.trim().replace(/:\d+$/, "") || "?"),
-          route.kind === "devicePlan" && host.translate("routeVia").replace("{place}", host.translate("routeOtherDevice")),
+          route.kind === "devicePlan" && host.translate("routeVia").replace("{place}", () => deviceName(route.device)),
         ].filter(Boolean).join(" · ");
         const formKey = JSON.stringify([custom ? "custom" : current.variant, summary]);
         if (form.dataset.form !== formKey) {
@@ -1226,18 +1137,6 @@ export function mountProxy(host: Host) {
           form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]), summary);
           host.refreshIcons();
         }
-        if (document.activeElement !== addressInput && addressDelay === undefined) addressInput.value = settings!.server;
-        addressInput.disabled = !enabled || locked !== undefined;
-        lock(addressLine);
-        // The state shows once the address has a port. Before that, the note under the field says what is missing.
-        const status = serverStatus();
-        addressState.hidden = !hasServer();
-        addressState.textContent = t(status.key);
-        addressState.dataset.tone = status.tone;
-        const missing = !hasServer() && route.kind === "passThrough";
-        if (missing) addressNote.textContent = t(settings!.server.trim() ? "proxyServerNoPort" : "proxyNeedsServer");
-        setOpen(addressNoteWrap, missing);
-
         const selected = routeKey(route);
         const off = locked !== undefined;
         lock(routeList);
@@ -1276,18 +1175,12 @@ export function mountProxy(host: Host) {
             tip: off ? locked : powerOff ? t(powerOff) : undefined,
           });
         }
-        // Temporary: the typed address stands in for the paired devices of step 4.
-        const typedShown = hasServer();
-        setOpen(typedWrap, typedShown);
-        if (typedShown) {
-          typed.set({ title: settings!.server.trim(), online: reachable });
-          typedRow.update({ title: t(ownPlan), hint: t("routeThroughPassThrough"), checked: selected === "passThrough", disabled: off });
-        }
         // A route that no option shows says what is missing.
-        // A saved route to a server that is off says so: off means off for everyone.
-        const unseen: Message | undefined = route.kind === "passThrough" && !typedShown ? "routeNeedsAddress"
-          : route.kind === "devicePlan" ? "routeNotYet"
-            : route.kind === "deviceProvider" ? deviceRouteUnseen(route) ?? (shared && !shared.on ? "providerOffOn" : undefined)
+        // A saved route to a server or a Pass-through that is off says so: off means off for everyone.
+        const planShared = route.kind === "devicePlan" ? sharedCache.get(route.device) : undefined;
+        const unseen: Message | undefined = route.kind === "devicePlan"
+          ? deviceRouteUnseen(route) ?? (planShared && planShared !== "failed" && !planShared.passThrough ? "passThroughOffOn" : undefined)
+          : route.kind === "deviceProvider" ? deviceRouteUnseen(route) ?? (shared && !shared.on ? "providerOffOn" : undefined)
               : route.kind === "provider" && !server ? "providerChoose"
                 : route.kind === "provider" && server && !server.on ? "providerOff" : undefined;
         if (unseen) routeNote.textContent = reasonText(current, unseen);
@@ -1313,21 +1206,25 @@ export function mountProxy(host: Host) {
         }
         open.update(current);
         cardOpen.update(current);
-        copy.disabled = needsServer(current);
-        copyTip.dataset.tip = host.translate(needsServer(current) ? "proxyNeedsServer" : "copyCommand");
+        copyTip.dataset.tip = host.translate("copyCommand");
         if (setIcon(copy, copiedApp === current.id ? "check" : "copy")) host.refreshIcons();
         // The modal keeps the panel it shows while it closes.
         panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
         // A built-in tool with a provider opens through Lazy Worker, so its command is not used then.
         const opensWith = custom ? undefined : route.kind === "provider" ? server : shared;
         const providerOpens = opensWith !== undefined;
-        commandNote.hidden = !providerOpens;
+        // Through the Pass-through of a device, the command runs with a proxy of its launch, whose key only it gets.
+        const throughDevice = route.kind === "devicePlan";
+        commandNote.hidden = !providerOpens && !throughDevice;
         if (opensWith) {
           commandNote.textContent = t("clientProviderLaunch").replace("{tool}", title(current)).replace("{provider}", () => opensWith.name);
+        } else if (throughDevice) {
+          commandNote.textContent = t("clientPassThroughLaunch").replace("{device}", () => deviceName(route.device));
         }
         // A provider of another device gets a gateway of its own on this Mac, at a port chosen at launch.
         code.textContent = server && providerOpens && route.kind === "provider" ? providerLaunch(current, server.on ? String(server.port) : "<port>")
-          : providerOpens ? providerLaunch(current, "<port>") : resolved(current);
+          : providerOpens ? providerLaunch(current, "<port>")
+            : throughDevice ? `HTTPS_PROXY=http://lw:•••@127.0.0.1:<port> ${command(current)}` : command(current);
         code.hidden = editing;
         if (!editing) field.value = command(current);
         field.hidden = !editing;
@@ -1336,6 +1233,8 @@ export function mountProxy(host: Host) {
         advancedButton.setAttribute("aria-expanded", String(advancedOpen));
         advanced.toggleAttribute("data-open", advancedOpen);
         advanced.inert = !advancedOpen;
+        // A copied command would lack the provider or the proxy of its launch, so it is not offered then.
+        copyTip.hidden = providerOpens || throughDevice;
         viewLinks.hidden = editing || deleting || providerOpens;
         editLinks.hidden = !editing;
         confirmLinks.hidden = !deleting;
@@ -1396,23 +1295,6 @@ export function mountProxy(host: Host) {
     reconcile(apps, clientRows, clientRow);
   }
 
-  /** What the server address fields say about the saved address. Every field shows the same state. */
-  function serverStatus(): { key: Message; tone: string } {
-    const address = settings!.server.trim();
-    const key: Message = !address ? "proxyServerEmpty" : !hasServer() ? "proxyServerNoPort"
-      : reachable === undefined ? "proxyServerChecking" : reachable ? "proxyServerAvailable" : "proxyServerUnreachable";
-    const tone = !hasServer() ? (serverRequested || address ? "error" : "idle")
-      : reachable === undefined ? "idle" : reachable ? "ok" : "error";
-    return { key, tone };
-  }
-
-  function renderServerState(): void {
-    if (hasServer()) serverRequested = false;
-    const { key, tone } = serverStatus();
-    serverState.textContent = host.translate(key);
-    serverState.dataset.tone = tone;
-  }
-
   /** What Lazy Worker runs for a built-in tool with a provider, without the key. */
   function providerLaunch(app: ProxyApp, port: string): string {
     return app.id === "claude"
@@ -1431,7 +1313,6 @@ export function mountProxy(host: Host) {
     passthroughOpen.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "server"));
     providers.panel.hidden = subject?.kind !== "provider";
     addButton.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "add"));
-    passthroughPort.textContent = `:${settings!.port}`;
     if (!subject) return;
     if (subject.kind === "provider") {
       const heading = providers.heading();
@@ -1495,26 +1376,10 @@ export function mountProxy(host: Host) {
 
   function renderLists(): void {
     if (!settings) return;
-    renderAddresses();
-    renderAccess();
-    renderPeers();
+    renderConnected();
     renderWindow();
     renderApps();
-    renderServerState();
     renderModal();
-  }
-
-  function checkServer(force = false): void {
-    const address = settings?.server.trim() ?? "";
-    if (!force && address === checkedAddress) return;
-    checkedAddress = address;
-    reachable = undefined;
-    if (!address) return;
-    void desktop.checkProxyServer(address).catch(() => false).then(result => {
-      if (checkedAddress !== address) return;
-      reachable = result;
-      renderLists();
-    });
   }
 
   function refreshPeers(): void {
@@ -1537,15 +1402,10 @@ export function mountProxy(host: Host) {
   }
 
   function refreshEnvironment(): void {
-    void desktop.getProxyNetwork().catch(() => ({ hostname: null, addresses: [] })).then(current => {
-      network = current;
-      renderLists();
-    });
     void desktop.detectProxyApps().catch(() => ({ claudeCode: false, claudeApp: false, codexCode: false, codexApp: false })).then(current => {
       installs = current;
       renderLists();
     });
-    checkServer(true);
     if (devicesAsked && settings?.role === "client") void refreshDevices(false);
   }
 
@@ -1567,13 +1427,13 @@ export function mountProxy(host: Host) {
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
-      // The saved command belongs to the variant it was written for. A desktop app answers with its own plan.
+      // The saved command belongs to the variant it was written for. A desktop app answers with its own plan from
+      // this Mac: it cannot read a provider's address or the proxy key of a launch.
       if (action === "variant") {
         const variant = control.value as ProxyApp["variant"];
         updateApp(app.id, current => ({
           ...current, variant, command: null,
-          route: variant === "app" && (current.route.kind === "provider" || current.route.kind === "deviceProvider")
-            ? { kind: "plan" } : current.route,
+          route: variant === "app" ? { kind: "plan" } : current.route,
         }));
       }
       // Another provider starts from its own models.
@@ -1583,7 +1443,7 @@ export function mountProxy(host: Host) {
     }
     if (action === "open") void launch(app);
     if (action === "copy") {
-      void desktop.copyText(resolved(app)).then(() => {
+      void desktop.copyText(command(app)).then(() => {
         copiedApp = app.id;
         renderLists();
         window.setTimeout(() => {
@@ -1649,63 +1509,6 @@ export function mountProxy(host: Host) {
     if (Number.isInteger(value) && value >= 1024 && value <= 65535) host.update(current => ({ ...current, port: value }));
     else port.value = String(settings?.port ?? "");
   });
-  allowForm.addEventListener("submit", event => {
-    event.preventDefault();
-    const address = allow.value.trim();
-    allowInvalid = !ipv4.test(address);
-    if (!allowInvalid) {
-      allowAddress(address);
-      allow.value = "";
-    }
-    renderLists();
-  });
-  // Only digits and dots can form an IPv4 address, so nothing else reaches the field.
-  allow.addEventListener("input", () => {
-    const clean = allow.value.replace(/[^0-9.]/g, "").slice(0, 15);
-    if (clean !== allow.value) allow.value = clean;
-    allowInvalid = false;
-    renderLists();
-  });
-  addresses.addEventListener("click", event => {
-    const target = (event.target as Element).closest<HTMLElement>("[data-copy]")?.dataset.copy;
-    if (!target) return;
-    void desktop.copyText(target).then(() => {
-      copied = target;
-      renderLists();
-      window.setTimeout(() => {
-        if (copied === target) copied = undefined;
-        renderLists();
-      }, 1400);
-    }).catch(() => {});
-  });
-  function saveServerAddress(): void {
-    if (addressDelay === undefined) return;
-    window.clearTimeout(addressDelay);
-    addressDelay = undefined;
-    const server = (typedAddress ?? "").trim();
-    typedAddress = undefined;
-    host.update(current => ({ ...current, server }));
-  }
-  /** The Server row of Client and the field in each client tool's modal hold one value. Typing in one fills the others. */
-  function typeAddress(event: Event): void {
-    const field = event.target;
-    if (!(field instanceof HTMLInputElement) || (field !== serverAddress && !field.hasAttribute("data-server-address"))) return;
-    const clean = field.value.replace(addressSigns, "");
-    if (clean !== field.value) field.value = clean;
-    for (const other of [serverAddress, ...appPanels.querySelectorAll<HTMLInputElement>("[data-server-address]")]) {
-      if (other !== field) other.value = clean;
-    }
-    typedAddress = clean;
-    window.clearTimeout(addressDelay);
-    addressDelay = window.setTimeout(saveServerAddress, 500);
-  }
-  for (const container of [serverAddress, appPanels]) {
-    container.addEventListener("input", typeAddress);
-    container.addEventListener("change", event => {
-      const target = event.target as HTMLElement;
-      if (target === serverAddress || target.hasAttribute("data-server-address")) saveServerAddress();
-    });
-  }
   for (const container of [apps, appPanels]) {
     container.addEventListener("click", act);
     container.addEventListener("change", act);
@@ -1770,34 +1573,18 @@ export function mountProxy(host: Host) {
     host.update(current => ({ ...current, apps: [...current.apps, app] }));
     setModal(undefined);
   });
-  function setWindow(mode: WindowMode | undefined, trigger?: HTMLElement): void {
-    if (windowMode === mode) return;
+  function setLogOpen(open: boolean): void {
+    if (logOpen === open) return;
     const previous = windowTrigger;
-    windowMode = mode;
-    windowTrigger = mode ? trigger : undefined;
-    logPanel.toggleAttribute("data-open", mode !== undefined);
-    logPanel.inert = mode === undefined;
-    logToggle.setAttribute("aria-expanded", String(mode === "log"));
+    logOpen = open;
+    windowTrigger = open ? logToggle : undefined;
+    logPanel.toggleAttribute("data-open", open);
+    logPanel.inert = !open;
+    logToggle.setAttribute("aria-expanded", String(open));
     renderLists();
-    if (mode) logClose.focus();
+    if (open) logClose.focus();
     else if (!view.hidden && previous?.isConnected) previous.focus();
   }
-  const setLogOpen = (open: boolean) => setWindow(open ? "log" : undefined, logToggle);
-  /** Rows and the window share these actions, so a list behaves the same in both places. */
-  function listAction(event: Event): void {
-    const control = (event.target as Element).closest<HTMLElement>("[data-remove], [data-allow], [data-window]");
-    if (!control || (locked && !control.dataset.window)) return;
-    const { remove, allow: address, window: mode } = control.dataset;
-    if (remove) host.update(current => ({ ...current, allowed: current.allowed.filter(entry => entry !== remove) }));
-    if (address) allowAddress(address);
-    if (mode) setWindow(mode as WindowMode, control);
-  }
-  function allowAddress(address: string): void {
-    host.update(current => current.allowed.includes(address) || current.allowed.length >= maxAllowed
-      ? current : { ...current, allowed: [...current.allowed, address] });
-  }
-  serverSettings.addEventListener("click", listAction);
-  logList.addEventListener("click", listAction);
   logToggle.addEventListener("click", () => setLogOpen(true));
   logClose.addEventListener("click", () => setLogOpen(false));
   logPanel.addEventListener("pointerdown", event => {
@@ -1806,7 +1593,7 @@ export function mountProxy(host: Host) {
   // Escape closes the top layer only: the list window, then the icon picker, then the modal.
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    if (windowMode) setLogOpen(false);
+    if (logOpen) setLogOpen(false);
     else if (!addIcons.hidden) {
       addIcons.hidden = true;
       addIconButton.setAttribute("aria-expanded", "false");
@@ -1834,7 +1621,7 @@ export function mountProxy(host: Host) {
         input.disabled = !enabled || locked !== undefined;
       }
       lock(roles);
-      for (const field of [port, allow, serverAddress]) lock(field.closest<HTMLElement>(".setting-row")!);
+      lock(port.closest<HTMLElement>(".setting-row")!);
       lock(addButton);
       serverSettings.toggleAttribute("data-locked", locked !== undefined);
       roleCaption.textContent = host.translate(current.role === "server" ? "roleServerCaption" : "roleClientCaption");
@@ -1842,10 +1629,8 @@ export function mountProxy(host: Host) {
       addCommand.placeholder = host.translate("proxyCommand");
       serverPanel.hidden = current.role !== "server";
       clientPanel.hidden = current.role !== "client";
-      for (const field of [port, allow, serverAddress, addButton]) field.disabled = !enabled || locked !== undefined;
+      for (const field of [port, addButton]) field.disabled = !enabled || locked !== undefined;
       if (document.activeElement !== port) port.value = String(current.port);
-      if (document.activeElement !== serverAddress && addressDelay === undefined) serverAddress.value = current.server;
-      checkServer();
       refreshPeers();
       providers.render(host.providerLockTip?.());
       if (!devicesAsked && locked === undefined) void refreshDevices(true);

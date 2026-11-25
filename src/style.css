@@ -1350,33 +1350,8 @@ h1:focus { outline: none; }
 .text-link:hover:enabled { color: var(--text); }
 .text-link:enabled:active, .icon-button:enabled:active { box-shadow: none; }
 .danger-link { color: var(--pending-color); }
-.proxy-addresses { display: grid; justify-items: end; gap: 2px; }
-.proxy-address { display: flex; align-items: center; gap: 4px; }
-.proxy-address code, .proxy-command-main code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.proxy-command-main code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 #proxy-port { width: 76px; text-align: end; }
-.proxy-access { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; }
-.proxy-access form { display: flex; align-items: center; gap: 2px; }
-#proxy-allow { width: 128px; }
-.chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; margin: 0; padding: 0; list-style: none; }
-.chips li {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 3px 2px 9px;
-  border: 1px solid var(--hairline);
-  border-radius: 20px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.chips button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
-.chips button:hover { background: var(--glass); color: var(--text); }
-.chips .lucide { width: 11px; height: 11px; }
-.proxy-peers { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
-.proxy-peer { display: flex; align-items: center; justify-content: flex-end; gap: 9px; font-size: 13px; }
-.proxy-peer::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--secondary); opacity: .5; }
-.proxy-peer[data-active]::before { background: var(--online); opacity: 1; }
-.proxy-peer-name { font-weight: 640; }
-.proxy-peer-activity { min-width: 7.5em; text-align: end; font-variant-numeric: tabular-nums; }
 .proxy-log-summary { display: flex; align-items: center; gap: 6px; }
 .log-overlay {
   position: absolute;
@@ -1425,28 +1400,7 @@ h1:focus { outline: none; }
   font-size: 12px;
 }
 .proxy-log:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.proxy-log:not([data-mode="log"]) { font-family: inherit; font-size: 13px; }
-.proxy-log[data-mode="access"] li:not(.setting-note), .proxy-log[data-mode="peers"] .proxy-peer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
-  min-height: 38px;
-  padding: 3px 4px 3px 0;
-  border-bottom: 1px solid var(--hairline);
-  font-variant-numeric: tabular-nums;
-}
-.proxy-log[data-mode="access"] li > span { flex: 1; }
-.proxy-log[data-mode="access"] button {
-  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
-  background: transparent; color: var(--secondary);
-}
-.proxy-log[data-mode="access"] button:hover { background: var(--glass); color: var(--text); }
-.proxy-log[data-mode="access"] .lucide { width: 14px; height: 14px; }
-.proxy-log[data-mode="peers"] .proxy-peer-activity { margin-inline-start: auto; }
-.list-more { border: 0 !important; padding: 0 !important; }
 .field[aria-invalid="true"] { border-bottom-color: var(--pending-color); box-shadow: 0 1px 0 var(--pending-color); }
-.proxy-peer .icon-button { width: 26px; height: 26px; }
 .proxy-log .setting-note { padding: 10px 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .proxy-log-entry {
   display: grid;
@@ -1470,12 +1424,6 @@ h1:focus { outline: none; }
 .proxy-log-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--online); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome { color: var(--pending-color); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--control-accent); }
-.proxy-server-entry { display: flex; align-items: center; gap: 14px; }
-#proxy-server-address { width: 230px; }
-.proxy-state { display: inline-flex; align-items: center; gap: 7px; color: var(--secondary); font-size: 13px; font-weight: 640; white-space: nowrap; }
-.proxy-state:not([data-tone="idle"])::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--online); }
-.proxy-state[data-tone="error"]::before { background: var(--control-accent); }
-.proxy-state[data-tone="error"] { color: var(--pending-color); }
 #proxy-server:not([hidden]), #proxy-client:not([hidden]) { animation: view-enter .18s ease-out; }
 .brand-icon {
   display: block;
@@ -2373,12 +2321,6 @@ h1:focus { outline: none; }
 .client-variables code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .client-variables .setting-note { margin: 0; font-size: 12px; }
 .provider-key-row > div:nth-child(2) { display: grid; gap: 2px; }
-/* Advanced also holds the typed Pass-through address, below the command. */
-.client-address { border-top: 1px solid var(--hairline); border-bottom: 0; }
-.client-address .proxy-server-entry { justify-content: flex-end; gap: 10px; min-width: 0; }
-.client-address .field { width: 210px; }
-.client-address .proxy-state[hidden] { display: none; }
-.client-address-note { margin: 0 0 8px 34px; color: var(--pending-color); }
 /* Advanced holds the command. It is closed when the modal opens. */
 .client-advanced { border-bottom-color: transparent; }
 .client-advanced-body .proxy-command-row { border-top: 1px solid var(--hairline); border-bottom: 0; }
