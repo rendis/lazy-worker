@@ -7,8 +7,8 @@
 //! A paired device with Control uses a server here over SSH (`serve_stream`), and a launch here may
 //! use a server of a paired device (`launch_device`). See `relay` and `remote::stream`.
 //!
-//! A server that is off is used by nobody: no launch here and no stream of another device. Its power
-//! button is the one switch.
+//! A server that is off is used by nobody: no launch here, no stream of another device, and no model
+//! list. Its power button is the one switch.
 
 mod gateway;
 mod keys;
@@ -56,6 +56,29 @@ pub struct Status {
     pub error: Option<&'static str>,
 }
 
+/// The model names of one server, for each side, as its provider listed them with the key of this Mac.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelList {
+    pub anthropic: Vec<String>,
+    pub responses: Vec<String>,
+}
+
+/// The bytes of model names one side of a `ModelList` may hold, so the answer fits in one line to another device.
+const MODEL_LIST_BYTES: usize = 384 * 1024;
+
+/// The first names of `names` that fit in `MODEL_LIST_BYTES`.
+fn bounded(names: Vec<String>) -> Vec<String> {
+    let mut used = 0;
+    names
+        .into_iter()
+        .take_while(|name| {
+            used += name.len() + 3;
+            used <= MODEL_LIST_BYTES
+        })
+        .collect()
+}
+
 /// Opens the `.command` line in Terminal. Tests give their own.
 pub type Opener = dyn Fn(&str, &str) -> Result<(), &'static str> + Send + Sync;
 
@@ -70,6 +93,8 @@ struct Inner {
     errors: Mutex<HashMap<String, &'static str>>,
     /// True once this launch read the saved keys (`warm_up`).
     warmed: AtomicBool,
+    /// The model lists that a paired device asked for, by server id, for this session.
+    model_lists: Mutex<HashMap<String, ModelList>>,
     /// The HTTP clients of the streams that paired devices send here.
     device_upstreams: Upstreams,
     handoff: PathBuf,
@@ -125,6 +150,7 @@ impl Providers {
             own: Mutex::default(),
             errors: Mutex::default(),
             warmed: AtomicBool::new(false),
+            model_lists: Mutex::default(),
             device_upstreams: Upstreams::default(),
             handoff,
             program,
@@ -182,6 +208,31 @@ impl Providers {
                     }
                 }
             }
+        }
+    }
+
+    /// The models of a server as its provider lists them with the key of this Mac, names only. A list
+    /// is kept for the session. A server that is off lists nothing.
+    pub fn list_models(&self, server: &ProviderServer) -> Result<ModelList, &'static str> {
+        self.check_stream(&server.id)?;
+        if let Some(list) = self.0.model_lists.lock().ok().and_then(|lists| lists.get(&server.id).cloned()) {
+            return Ok(list);
+        }
+        let result = self.test(server, Some(server), None)?;
+        if !result.ok {
+            return Err(result.error.unwrap_or("providerNoList"));
+        }
+        let list = ModelList { anthropic: bounded(result.anthropic_models), responses: bounded(result.responses_models) };
+        if let Ok(mut lists) = self.0.model_lists.lock() {
+            lists.insert(server.id.clone(), list.clone());
+        }
+        Ok(list)
+    }
+
+    /// A changed server or key may list other models.
+    fn forget_model_lists(&self) {
+        if let Ok(mut lists) = self.0.model_lists.lock() {
+            lists.clear();
         }
     }
 
@@ -281,6 +332,7 @@ impl Providers {
     /// Applies saved servers to the running gateways: new addresses and headers at once, a new port
     /// with a restart, and a removed server stops.
     pub fn apply(&self, servers: &[ProviderServer]) {
+        self.forget_model_lists();
         let running: Vec<(String, u16)> = self
             .0
             .saved
@@ -352,6 +404,7 @@ impl Providers {
     }
 
     fn refresh_key(&self, id: &str) {
+        self.forget_model_lists();
         if let Ok(saved) = self.0.saved.lock() {
             if let Some(gateway) = saved.get(id) {
                 gateway.set_key(self.key(id));
@@ -367,6 +420,7 @@ impl Providers {
     /// A deleted server takes its gateway, its launches, its log, and its key with it.
     pub fn delete_server(&self, id: &str) -> Result<(), &'static str> {
         self.stop(id);
+        self.forget_model_lists();
         let ended = self.0.sessions.revoke(|session| session.server == id);
         self.cleanup(ended);
         self.0.log.clear(id);
@@ -819,6 +873,29 @@ mod tests {
         assert_eq!(providers.check_stream(&server.id), Ok(()));
         providers.stop(&server.id);
         assert_eq!(providers.check_stream(&server.id), Err("providerOff"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_model_list_is_kept_for_the_session_and_a_server_that_is_off_lists_none() {
+        let dir = directory("models");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let mut server = sample();
+        server.port = suggest_port(&[], 0).unwrap();
+        assert_eq!(providers.list_models(&server), Err("providerOff"));
+        providers.start(&server).unwrap();
+        // A list that the session keeps answers without asking the provider again.
+        let kept = ModelList { anthropic: vec!["kimi-k3".into()], responses: vec![] };
+        providers.0.model_lists.lock().unwrap().insert(server.id.clone(), kept.clone());
+        assert_eq!(providers.list_models(&server), Ok(kept));
+        let text = serde_json::to_string(&providers.list_models(&server).unwrap()).unwrap();
+        assert_eq!(text, "{\"anthropic\":[\"kimi-k3\"],\"responses\":[]}");
+        // A new key may list other models.
+        providers.set_key(&server.id, "sk-new").unwrap();
+        assert!(providers.0.model_lists.lock().unwrap().is_empty());
+        providers.stop(&server.id);
+        assert_eq!(providers.list_models(&server), Err("providerOff"));
+        assert_eq!(bounded(vec!["a".repeat(100); 10_000]).len(), MODEL_LIST_BYTES / 103);
         let _ = std::fs::remove_dir_all(dir);
     }
 
