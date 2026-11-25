@@ -97,6 +97,7 @@ fn answer(line: &[u8]) -> Result<(), (u16, &'static str, &'static str)> {
         Some("notPermitted" | "notPaired" | "providerInvalid") => {
             (403, "permission_error", "The other computer does not share this provider with this Mac now.")
         }
+        Some("providerOff") => (403, "permission_error", "This provider is off on the other computer. Turn it on to use it."),
         Some("busy") => (503, "overloaded_error", "The other computer has too many open requests from this Mac."),
         Some("appNotRunning") => (502, "api_error", "Lazy Worker is not running on the other computer."),
         _ => (502, "api_error", "Lazy Worker could not reach the other computer."),
@@ -363,6 +364,7 @@ pub(crate) mod tests {
     fn a_refusal_of_the_device_becomes_our_own_error() {
         for (line, status) in [
             (&b"{\"error\":\"notPermitted\"}\n"[..], 403),
+            (b"{\"error\":\"providerOff\"}\n", 403),
             (b"{\"error\":\"busy\"}\n", 503),
             (b"{\"error\":\"<script>\"}\n", 502),
             (b"not json at all\n", 502),

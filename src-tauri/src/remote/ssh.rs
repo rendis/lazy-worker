@@ -1646,6 +1646,7 @@ mod tests {
             if saved.id != server {
                 return Err("providerInvalid");
             }
+            providers.check_stream(server)?;
             let peer = peer.to_owned();
             Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
         }
@@ -1929,7 +1930,7 @@ mod tests {
             anthropic_url: Some(format!("{base}/anthropic")),
             responses_url: None,
             models: Default::default(),
-            port: crate::providers::FIRST_PORT,
+            port: crate::providers::suggest_port(&[], 0).unwrap(),
             quick_start: false,
             key_header: Default::default(),
             extra_headers: Vec::new(),
@@ -1939,6 +1940,8 @@ mod tests {
         .unwrap();
         let target = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("target"));
         target.set_key(&server.id, KEY).unwrap();
+        // A server that is off serves nobody, so its gateway runs there.
+        target.start(&server).unwrap();
         *rig.provider.lock().unwrap() = Some((target.clone(), server.clone()));
         rig.peers.insert(known(ID_A, "Laptop")).unwrap();
         rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();

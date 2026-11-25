@@ -11,8 +11,8 @@
 //!    (`StreamName::from_command`). Anything else is refused before the app hears of it.
 //! 3. The helper opens the app socket after the usual checks that it is ours, and says
 //!    `{"hello":{"peer":"<id>","stream":"provider:<server>"}}`. The app checks, in this order, that
-//!    the caller is this app's own program, that the peer is paired, and that its providers grant
-//!    lasts and covers that server. It lists the connection, so a revoke, an expiry, a removal, or
+//!    the caller is this app's own program, that the peer is paired and has Control, and that the
+//!    server's gateway is on here: a server that is off serves nobody (`providerOff`). It lists the connection, so a revoke, an expiry, a removal, or
 //!    Cut all ends it, and reads the grant again. A refusal is a security event.
 //! 4. The app answers `{"ok":"stream"}` and serves that same socket connection as a gateway does
 //!    (`providers::Providers::serve_stream`): listed paths only, the caller's credentials dropped, the
