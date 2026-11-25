@@ -63,7 +63,7 @@ pub struct Peer {
 
 /// True for an invisible format character (Unicode Cf) that can reorder or hide text:
 /// soft hyphen, zero-width and bidi marks, bidi embeds, isolates, and the word joiner range.
-fn is_format(c: char) -> bool {
+pub(crate) fn is_format(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

@@ -38,6 +38,15 @@ const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 const imageTypes = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "bmp", "tiff"]);
 const textTypes = new Set(["txt", "md", "pdf", "doc", "docx", "xls", "xlsx", "csv", "json", "ts", "js", "rs", "html", "css", "pages", "numbers", "key"]);
 
+/** The invisible format characters that `is_format` in `remote/peers.rs` names. They can reorder or hide text. */
+const formatCharacters = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+/** A name from the other device as people read it: each invisible format character shows as a mark,
+ * so `invoice\u202Efdp.app` cannot pass for a PDF. The name itself stays as it is for requests. */
+function visibleName(name: string): string {
+  return name.replace(formatCharacters, "\uFFFD");
+}
+
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
@@ -230,7 +239,7 @@ export function mountFilesExplorer(host: Host) {
   function buildRow(entry: FileEntry): Row {
     const size = h("span", { class: "files-size" });
     const modified = h("span", { class: "files-modified" });
-    const label = h("span", { class: "files-name-text" }, entry.name);
+    const label = h("span", { class: "files-name-text" }, visibleName(entry.name));
     // The field of a rename takes the place of the name, in the row.
     const nameInput = h("input", {
       class: "field files-rename-field", type: "text", maxlength: "255", autocomplete: "off", spellcheck: "false", hidden: true,
