@@ -42,7 +42,7 @@ export type ProxyApp = {
 };
 /**
  * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `passThrough` uses the typed
- * server address of the Client view, until paired devices replace it. The device routes are not offered yet.
+ * server address of the Client view, until paired devices replace it. `devicePlan` is not offered yet.
  */
 export type ClientRoute =
   | { kind: "plan" }
@@ -544,8 +544,12 @@ const previewTemplates: ProviderTemplate[] = (() => {
 })();
 /** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
 const previewProviderKeys = new Set<string>();
-/** The providers grants that this preview device gave, by device id. A change lasts until the page reloads. */
-const previewProviderGrants = new Map<string, ProvidersGrant>();
+/**
+ * The providers grants that this preview device gave, by device id. A change lasts until the page reloads.
+ * `?providers-granted` starts with every provider shared with `studio` for two hours.
+ */
+const previewProviderGrants = new Map<string, ProvidersGrant>(previewQuery.has("providers-granted")
+  ? [["studio", { all: true, servers: [], until: Math.floor(Date.now() / 1000) + 2 * 3600 }]] : []);
 const previewProvidersOn = new Set<string>();
 function previewProviderStatuses(): ProviderStatus[] {
   return loadPreviewPreferences().providers.map(server => {
@@ -1789,16 +1793,22 @@ export const desktop = {
   },
   /**
    * The provider servers of the controlled device `id` that this one may use, and whether its Pass-through runs.
-   * A preview: `studio` shares a Kimi server with both clients, `?providers-off` shares nothing, and `?pass-through` runs its Pass-through.
+   * A preview: `studio` shares a Kimi server with both clients and a DeepSeek server for Claude Code only, `?providers-off` shares nothing,
+   * and `?pass-through` runs its Pass-through.
    */
   async remoteSharedProviders(id: string): Promise<SharedProviders> {
     if (native) return call("remoteCall", { id, request: { command: "getSharedProviders" } });
     if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
     const passThrough = previewQuery.has("pass-through");
     if (id !== "studio" || previewQuery.has("providers-off")) return { servers: [], passThrough };
-    const models: ProviderModels = { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3", codexReview: null, codexSubagent: null };
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const models: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
+    const deepseek: ProviderModels = { opus: "deepseek-v4-pro", sonnet: "deepseek-v4-pro", haiku: "deepseek-v4-flash", codex: "", codexReview: null, codexSubagent: null };
     return {
-      servers: [{ id: "p-studio-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models }],
+      servers: [
+        { id: "p-studio-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models },
+        { id: "p-studio-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: false, hasKey: true, anthropic: true, responses: false, models: deepseek },
+      ],
       passThrough,
     };
   },
@@ -1808,6 +1818,11 @@ export const desktop = {
     previewGate("launchWithProvider");
     const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
     if (app && app.command === null && app.variant === "app") throw "providerNeedsCode";
+    if (app?.route.kind === "deviceProvider") {
+      const shared = await desktop.remoteSharedProviders(app.route.device);
+      const { server } = app.route;
+      if (!shared.servers.some(entry => entry.id === server)) throw "providerNotShared";
+    }
   },
   async getActivityAccessibility(): Promise<ActivityAccessibility> {
     // A preview shows a missing permission with `?accessibility=required`.

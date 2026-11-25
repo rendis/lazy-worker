@@ -1,5 +1,5 @@
 import {
-  desktop, type ProviderKeyHeader, type ProviderLogEntry, type ProviderServer, type ProviderServerState, type ProviderTemplate,
+  desktop, type ProviderGrantEntry, type ProviderKeyHeader, type ProviderLogEntry, type ProviderServer, type ProviderServerState, type ProviderTemplate,
   type ProviderTest,
 } from "./desktop";
 import { messages, type Message } from "./messages";
@@ -395,6 +395,15 @@ export function mountProviders(host: ProvidersHost) {
   let draft: Draft | undefined;
   const pending = new Set<string>();
   let log: ProviderLogEntry[] = [];
+  /** The devices that may use provider servers here. A window that controls another device never reads them. */
+  let grants: ProviderGrantEntry[] = [];
+  function refreshGrants(): void {
+    if (locked) return;
+    void desktop.getProviderGrants().then(found => {
+      grants = found;
+      render();
+    }, () => undefined);
+  }
   /**
    * The lists the last Test of each saved server found, for this session, so the client tools offer them too.
    * `where` holds the addresses they came from: a server that moves lists again.
@@ -522,9 +531,18 @@ export function mountProviders(host: ProvidersHost) {
   const portRow = h("div", { class: "setting-row" }, icon("hash"),
     word("label", "proxyPort", { class: "setting-label", for: "provider-port" }),
     h("div", { class: "provider-port-entry" }, portNote, usePort, port));
+  // Who can use it: this Mac, and the devices that the person here shared it with in Devices.
+  const whoMark = h("span", { class: "provider-who-mark" });
+  const whoText = h("span");
+  const whoLink = h("button", { type: "button", class: "text-link provider-who-link" });
+  const whoLinkTip = h("span", { class: "tip" }, whoLink);
   const whoRow = h("div", { class: "setting-row" }, icon("shield"),
     h("span", { class: "provider-label" }, word("span", "providerWho", { class: "setting-label" }), tipWord("providerWhoTip")),
-    h("span", { class: "provider-who" }, icon("lock-keyhole"), word("span", "providerWhoThisMac")));
+    h("span", { class: "provider-who" }, whoMark, whoText, whoLinkTip));
+  whoLink.addEventListener("click", () => {
+    host.closeModal();
+    document.querySelector<HTMLButtonElement>('[data-view="devices"]')?.click();
+  });
   const quick = h("input", { type: "checkbox", role: "switch", "data-quick-start": true, "aria-labelledby": "provider-quick-label" });
   const quickSwitch = h("label", { class: "switch", "data-quick-start-hint": "" }, quick, h("span", { "aria-hidden": "true" }));
   const quickRow = h("div", { class: "setting-row" }, icon("zap"),
@@ -750,6 +768,8 @@ export function mountProviders(host: ProvidersHost) {
     moreButton.setAttribute("aria-expanded", String(draft.more));
     setCollapse(more, draft.more);
 
+    renderWho();
+
     if (document.activeElement !== port) port.value = server.port ? String(server.port) : "";
     const problem = portProblem();
     if (problem) suggest();
@@ -970,6 +990,28 @@ export function mountProviders(host: ProvidersHost) {
 
   // ---- State -----------------------------------------------------------------------------------
 
+  /** Says who can use the server of the form: this Mac alone, or this Mac and the devices whose grant covers it. */
+  function renderWho(): void {
+    const id = draft?.saved?.id;
+    const now = Date.now() / 1000;
+    const count = grants.filter(({ grant }) => (grant.until === "untilOff" || grant.until > now)
+      && (grant.all || (id !== undefined && grant.servers.includes(id)))).length;
+    const text = locked ? t("providerWhoHidden") : count === 0 ? t("providerWhoThisMac")
+      : count === 1 ? t("providerWhoDevice") : t("providerWhoDevices").replace("{count}", String(count));
+    if (whoText.textContent !== text) whoText.textContent = text;
+    const mark = !locked && count > 0 ? "monitor-smartphone" : "lock-keyhole";
+    if (whoMark.dataset.icon !== mark) {
+      whoMark.dataset.icon = mark;
+      whoMark.replaceChildren(icon(mark));
+      host.refreshIcons();
+    }
+    whoLink.textContent = t("providerWhoManage");
+    // Sharing a server is the person's own choice at this device, so a window that controls it shows why the link is off.
+    whoLink.disabled = Boolean(locked);
+    if (locked) whoLinkTip.dataset.tip = locked;
+    else delete whoLinkTip.dataset.tip;
+  }
+
   async function refresh(force = false): Promise<void> {
     if (!force && performance.now() - requested < 2000) return;
     requested = performance.now();
@@ -992,6 +1034,7 @@ export function mountProviders(host: ProvidersHost) {
 
   function begin(next: Draft, trigger: HTMLElement): void {
     draft = next;
+    refreshGrants();
     key.value = "";
     for (const picker of Object.values(pickers)) picker.reset();
     render();

@@ -2236,6 +2236,9 @@ h1:focus { outline: none; }
 .provider-use-port:hover { background: var(--choice-hover); }
 .provider-who { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 13px; }
 .provider-who .lucide { width: 14px; height: 14px; }
+.provider-who-mark { display: inline-flex; }
+.provider-who-link { margin-inline-start: 4px; font-size: 13px; }
+.provider-who-link:disabled { opacity: .5; cursor: default; }
 .provider-advanced {
   display: grid;
   grid-template-columns: 20px auto minmax(0, 1fr);
