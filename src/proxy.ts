@@ -1,5 +1,5 @@
 import {
-  desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
+  builtInClient, desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
   type PassThroughCheck, type ProviderModelList, type RemoteDevice, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
@@ -22,13 +22,8 @@ const brandNames: Record<string, string> = {
   lmstudio: "LM Studio", openrouter: "OpenRouter", huggingface: "Hugging Face", githubcopilot: "GitHub Copilot",
   cursor: "Cursor", windsurf: "Windsurf", cline: "Cline", opencode: "OpenCode", zedindustries: "Zed",
 };
+/** The brand mark of each built-in tool. Its commands live in `builtInClients` in `src/desktop.ts`. */
 const builtInBrands: Record<string, string> = { claude: "claude", codex: "openai" };
-
-// Keep these equal to `src-tauri/src/proxy/apps.rs`.
-const builtInCommands: Record<string, Record<ProxyApp["variant"], string>> = {
-  claude: { app: "open -a Claude", code: "claude" },
-  codex: { app: "open -b com.openai.codex", code: "codex" },
-};
 /** The short words a route option shows for why a provider cannot answer a tool. */
 const providerOffHints: Partial<Record<Message, Message>> = {
   providerNeedsCode: "providerOnlyCode", providerNoClaudeCode: "routeNoClaude", providerNoCodex: "routeNoCodex",
@@ -73,10 +68,6 @@ const clientModels: Record<"claude" | "codex" | "custom", [keyof ClientModels, M
   codex: [["model", "modelCodex", "codex"]],
   custom: [["model", "modelCustom", "sonnet"]],
 };
-const variants = ["app", "code"] as const;
-const variantLabels = { app: "App", code: "Code" };
-const variantIcons = { app: "app-window", code: "square-terminal" };
-const variantHints: Record<ProxyApp["variant"], Message> = { app: "variantApp", code: "variantCode" };
 const customIcons = [
   "terminal", "sparkles", "bot", "brain", "code", "globe", "cloud", "message-square", "cpu", "rocket", "box",
 ];
@@ -119,7 +110,8 @@ type Host = {
 
 /** A built-in tool keeps its own brand. Any other tool shows the icon the user chose. */
 function appIcon(app: ProxyApp): HTMLElement {
-  return anyIcon(builtInBrands[app.id] ?? app.icon);
+  const tool = builtInClient(app.id)?.tool;
+  return anyIcon(tool ? builtInBrands[tool] : app.icon);
 }
 
 /** "Your Claude plan" → "your Claude plan", to sit inside another sentence. */
@@ -232,7 +224,7 @@ export function mountProxy(host: Host) {
 
   /** What a client's line depends on. Another value asks the app for the line again. */
   function lineSignature(app: ProxyApp): string {
-    return JSON.stringify([app.route, app.variant, app.command, app.models, providers.servers().map(server => [server.id, server.port, server.models])]);
+    return JSON.stringify([app.route, app.command, app.models, providers.servers().map(server => [server.id, server.port, server.models])]);
   }
 
   /** Asks the app for the line of a client whose modal shows, once per route. */
@@ -263,8 +255,6 @@ export function mountProxy(host: Host) {
   }
   let deletingApp: string | undefined;
   let addIcon = customIcons[0];
-  /** The client tool whose Advanced part is open. It closes with the modal. */
-  let advancedApp: string | undefined;
   const signatures: Record<string, string> = {};
   /**
    * The devices this Mac controls, what each one answered to its last check, and what each one shares of its
@@ -498,6 +488,8 @@ export function mountProxy(host: Host) {
       for (const device of pairedDevices) void checkDevice(device.id, false);
       void readHubs();
       void readCopies();
+      // A desktop app that quit lets its Open work again.
+      refreshInstalls();
     }, devicePoll) : undefined;
   }
 
@@ -523,19 +515,24 @@ export function mountProxy(host: Host) {
   }
 
   function title(app: ProxyApp): string {
-    return app.id in builtInCommands ? `${app.name} ${variantLabels[app.variant]}` : app.name;
+    return app.name;
   }
 
   function defaultCommand(app: ProxyApp): string | undefined {
-    return builtInCommands[app.id]?.[app.variant];
+    return builtInClient(app.id)?.command;
   }
 
   function isBuiltIn(app: ProxyApp): boolean {
-    return app.id in builtInCommands;
+    return builtInClient(app.id) !== undefined;
+  }
+
+  /** A desktop app: it opens once, cannot read a provider's address, and cannot use a copied line. */
+  function isApp(app: ProxyApp): boolean {
+    return builtInClient(app.id)?.app === true;
   }
 
   function kind(app: ProxyApp): "claude" | "codex" | "custom" {
-    return app.id === "claude" || app.id === "codex" ? app.id : "custom";
+    return builtInClient(app.id)?.tool ?? "custom";
   }
 
   function providerOf(app: ProxyApp): ProviderServerState | undefined {
@@ -545,18 +542,18 @@ export function mountProxy(host: Host) {
 
   /** Why a provider server of this Mac cannot answer a tool, or nothing when it can. */
   function providerOff(app: ProxyApp, server: ProviderServerState): Message | undefined {
-    // A desktop app may not read the provider's address, so a provider needs the Code form.
-    if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
-    if (app.id === "claude" && !server.anthropicUrl) return "providerNoClaudeCode";
-    if (app.id === "codex" && !server.responsesUrl) return "providerNoCodex";
+    // A desktop app may not read the provider's address, so a provider needs a command-line tool.
+    if (isApp(app)) return "providerNeedsCode";
+    if (kind(app) === "claude" && !server.anthropicUrl) return "providerNoClaudeCode";
+    if (kind(app) === "codex" && !server.responsesUrl) return "providerNoCodex";
     if ((providers.template(server.template)?.needsKey ?? true) && !server.hasKey) return "openNeedsKey";
   }
 
   /** Why a provider server of another device cannot answer a tool, or nothing when it can. */
   function sharedOff(app: ProxyApp, server: SharedProviderServer): Message | undefined {
-    if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
-    if (app.id === "claude" && !server.anthropic) return "providerNoClaudeCode";
-    if (app.id === "codex" && !server.responses) return "providerNoCodex";
+    if (isApp(app)) return "providerNeedsCode";
+    if (kind(app) === "claude" && !server.anthropic) return "providerNoClaudeCode";
+    if (kind(app) === "codex" && !server.responses) return "providerNoCodex";
     if ((providers.template(server.template)?.needsKey ?? true) && !server.hasKey) return "openNeedsKey";
   }
 
@@ -565,10 +562,21 @@ export function mountProxy(host: Host) {
   }
 
 
-  function installed(app: ProxyApp, variant = app.variant): boolean {
-    if (app.id === "claude") return Boolean(variant === "app" ? installs?.claudeApp : installs?.claudeCode);
-    if (app.id === "codex") return Boolean(variant === "app" ? installs?.codexApp : installs?.codexCode);
-    return true;
+  function installed(app: ProxyApp): boolean {
+    switch (app.id) {
+      case "claude-app": return Boolean(installs?.claudeApp);
+      case "claude-code": return Boolean(installs?.claudeCode);
+      case "codex-app": return Boolean(installs?.codexApp);
+      case "codex-code": return Boolean(installs?.codexCode);
+      default: return true;
+    }
+  }
+
+  /** A desktop app that runs now. It opens once, so Open waits until it quits. A command-line tool opens many times. */
+  function runningApp(app: ProxyApp): boolean {
+    if (app.id === "claude-app") return Boolean(installs?.claudeAppRunning);
+    if (app.id === "codex-app") return Boolean(installs?.codexAppRunning);
+    return false;
   }
 
   /** Why a tool cannot open now. The Open button shows it as its tooltip. */
@@ -580,8 +588,6 @@ export function mountProxy(host: Host) {
     if (route.kind === "devicePlan") {
       // Leaving through another device uses this Mac's Control there, so only the person here does it.
       if (locked) return "localOnly";
-      // A desktop app gets the proxy from `open` itself, so a command of the user's own cannot carry it.
-      if (isBuiltIn(app) && app.variant === "app" && app.command !== null) return "passThroughAppEdited";
       if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
       if (onlineOf(route.device) === false) return "deviceOfflineTip";
       const shared = sharedCache.get(route.device);
@@ -595,7 +601,6 @@ export function mountProxy(host: Host) {
     if (route.kind === "hubPassThrough") {
       // Leaving through what a hub shares uses the connections that the hub opened, so only the person here does it.
       if (locked) return "localOnly";
-      if (isBuiltIn(app) && app.variant === "app" && app.command !== null) return "passThroughAppEdited";
       const hub = hubOf(route.hub);
       if (hubsLoaded) {
         if (!hub?.shares.passThrough) return "hubNotShared";
@@ -606,7 +611,7 @@ export function mountProxy(host: Host) {
     }
     if (route.kind === "hubClaudePlan") {
       if (locked) return "localOnly";
-      if (app.id !== "claude" || app.variant !== "code" || app.command !== null) return "claudePlanNeedsCode";
+      if (app.id !== "claude-code") return "claudePlanNeedsCode";
       if (hubsLoaded) {
         const hub = hubOf(route.hub);
         if (!hub?.shares.claudePlan) return "hubNotShared";
@@ -616,7 +621,7 @@ export function mountProxy(host: Host) {
     }
     if (route.kind === "hubProvider") {
       if (locked) return "localOnly";
-      if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
+      if (isApp(app)) return "providerNeedsCode";
       if (hubsLoaded) {
         const hub = hubOf(route.hub);
         const server = sharedOf(route);
@@ -631,7 +636,7 @@ export function mountProxy(host: Host) {
     if (route.kind === "deviceProvider") {
       // Opening with a provider of another device spends the key of that device, so only the person here does it.
       if (locked) return "localOnly";
-      if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
+      if (isApp(app)) return "providerNeedsCode";
       if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
       if (onlineOf(route.device) === false) return "deviceOfflineTip";
       const shared = sharedCache.get(route.device);
@@ -660,7 +665,8 @@ export function mountProxy(host: Host) {
   }
 
   async function launch(app: ProxyApp): Promise<void> {
-    if (!installed(app)) return;
+    // A desktop app that runs is open already, so Quick start leaves it as it is.
+    if (!installed(app) || runningApp(app)) return;
     const reason = blocked(app);
     if (reason) {
       host.fail(reason === "providerOffOn" ? "providerOff" : reason === "passThroughOffOn" ? "passThroughOff" : reason);
@@ -676,6 +682,8 @@ export function mountProxy(host: Host) {
       window.setTimeout(() => {
         if (launchedApp === app.id) launchedApp = undefined;
         renderLists();
+        // A desktop app that opened runs now, so its Open waits.
+        if (isApp(app)) refreshInstalls();
       }, 1400);
     } catch (error) {
       host.fail(errorKey(error, "proxyLaunchFailed"));
@@ -719,7 +727,7 @@ export function mountProxy(host: Host) {
       root,
       button,
       update(current: ProxyApp): void {
-        const reason = blocked(current);
+        const reason = blocked(current) ?? (runningApp(current) ? "clientAppRunning" : undefined);
         button.disabled = reason !== undefined;
         button.setAttribute("aria-label", `${host.translate("open")} ${title(current)}`);
         // Through a device whose network inspects encrypted traffic, Open still works, and its tip warns first.
@@ -965,20 +973,6 @@ export function mountProxy(host: Host) {
 
   function clientRow(app: ProxyApp): Row {
     const custom = defaultCommand(app) === undefined;
-    const variantInputs = custom ? [] : variants.map(value =>
-      h("input", { type: "radio", name: `proxy-variant-${app.id}`, value, "data-action": "variant", "data-app": app.id }));
-    const variant = variantInputs.length > 0 && h("div", {
-      class: "segments radio-segments mini-segments", role: "radiogroup", "aria-label": `${host.translate("proxyForm")} ${app.name}`,
-    }, ...variantInputs.map(input => {
-      const value = input.value as ProxyApp["variant"];
-      const hint = host.translate(variantHints[value]);
-      input.setAttribute("aria-label", hint);
-      // Each form says whether it is on this Mac, so App and Code read at a glance without a switch.
-      return h("label", { class: "tip", "data-tip": hint }, input,
-        h("span", { "aria-hidden": "true" }, icon(variantIcons[value]), variantLabels[value], h("span", { class: "form-state" })));
-    }),
-    h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-    const state = h("span", { class: "proxy-app-state" });
     const cardQuick = quickSwitch(app, true);
     const quick = quickSwitch(app, false);
     const cardOpen = openButton(app, false);
@@ -997,14 +991,10 @@ export function mountProxy(host: Host) {
     const edit = custom && tipButton("edit", app, "pencil", "edit");
     const remove = custom && tipButton("delete", app, "trash-2", "remove", "danger");
     const viewLinks = h("span", { class: "proxy-app-links" }, copyTip, edit, remove);
-    // A copied line with a key of its own is listed while it lives, with Revoke, like an API key.
-    const copyList = h("ul", { class: "copy-list" });
-    const copyBlock = h("div", { class: "collapse copy-block", inert: true }, h("div", {},
-      h("div", { class: "setting-row copy-row" }, icon("key-round"),
-        h("div", { class: "copy-main" },
-          h("span", { class: "setting-label" }, host.translate("copiedLines")),
-          h("p", { class: "setting-note" }, host.translate("copyKeyNote")),
-          copyList))));
+    // A copied line with a key of its own is listed under the command while it lives: when, the line with its key
+    // masked, and Revoke, like an API key.
+    const copyList = h("ul", { class: "copy-list", "aria-label": host.translate("copiedLines") });
+    const copyBlock = h("div", { class: "collapse copy-block", inert: true }, h("div", {}, copyList));
     const editLinks = h("span", { class: "proxy-app-links", hidden: true },
       tipButton("save", app, "check", "save", "confirm"), tipButton("cancel", app, "x", "cancel"));
     // Deleting asks first, in the same place, because it cannot be undone.
@@ -1414,7 +1404,7 @@ export function mountProxy(host: Host) {
         }
         if (entry.signIn) {
           const checked = selected === routeKey({ kind: "hubClaudePlan", hub: hub.hub });
-          const needsCode = current.variant !== "code" || current.command !== null;
+          const needsCode = current.id !== "claude-code";
           const ready = hub.ready.claudeplan === true;
           const usable = !needsCode && ready;
           entry.signIn.update({
@@ -1536,7 +1526,8 @@ export function mountProxy(host: Host) {
       "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal",
     });
     const form = h("span", { class: "proxy-card-form" });
-    const cardState = h("span", { class: "proxy-app-state" });
+    // A tool that is not on this Mac says so on its card, muted, and its tip says what to do.
+    const cardState = h("span", { class: "proxy-app-state tip", tabindex: "0", hidden: true }, host.translate("proxyMissing"));
     cardOpen.root.classList.add("proxy-card-open");
     const root = h("div", { class: "tool-row proxy-card proxy-app-card" },
       link,
@@ -1546,31 +1537,19 @@ export function mountProxy(host: Host) {
       cardQuick.root,
       h("span", { class: "visually-hidden", id: quickId }, host.translate("quickStart")),
       cardOpen.root);
-    // The command is for those who want to see or change it, so it waits under Advanced.
-    const advancedId = `proxy-advanced-${app.id}`;
-    const advancedButton = h("button", {
-      type: "button", class: "provider-advanced client-advanced", "data-action": "advanced", "data-app": app.id,
-      "aria-expanded": "false", "aria-controls": advancedId,
-    }, icon("chevron-right"), h("span", { class: "setting-label" }, t("clientAdvanced")),
-    h("span", { class: "setting-note" }, t("clientAdvancedNote")));
-    const commandNote = h("p", { class: "setting-note proxy-command-note" });
-    const advanced = h("div", { class: "collapse client-advanced-body", id: advancedId, inert: true }, h("div", {},
-      h("div", { class: "setting-row proxy-command-row" },
-        icon("terminal"),
-        h("div", { class: "proxy-command-main" },
-          h("span", { class: "setting-label" }, host.translate("proxyCommand")), commandNote, code, field, hint),
-        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks))));
+    // The line the route runs, to copy for any terminal. Its copies with a key list under it while they live.
+    const commandRow = h("div", { class: "setting-row proxy-command-row" },
+      icon("terminal"),
+      h("div", { class: "proxy-command-main" },
+        h("span", { class: "proxy-command-title" }, h("span", { class: "setting-label" }, t("proxyCommand")), infoTip(t("clientCommandTip"))),
+        code, field, hint, copyBlock),
+      h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks));
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
-      variant && h("div", { class: "setting-row" },
-        icon("layout-grid"), h("span", { class: "setting-label" }, host.translate("proxyForm")),
-        h("span", { class: "proxy-app-meta" }, state, variant)),
       routeHead,
       routeList,
       h("div", { class: "setting-row" },
         icon("zap"), h("span", { class: "setting-label" }, host.translate("quickStart")), quick.root),
-      copyBlock,
-      advancedButton,
-      advanced,
+      commandRow,
       h("footer", { class: "proxy-modal-footer" }, open.root));
 
     return {
@@ -1581,17 +1560,14 @@ export function mountProxy(host: Host) {
         const isOpen = modalOpen && subject?.kind === "app" && subject.id === current.id;
         const editing = isOpen && editingApp === current.id;
         root.toggleAttribute("data-missing", !present);
-        panel.toggleAttribute("data-missing", !present);
         link.setAttribute("aria-expanded", String(isOpen));
-        if (variant) variant.dataset.selection = current.variant;
-        for (const input of variantInputs) input.checked = input.value === current.variant;
-        // The card says the route in words: the form, who answers, and the computer it leaves through.
+        // The card says the route in words: who answers, and the computer it leaves through.
         const server = providerOf(current);
         const route = current.route;
         const shared = sharedOf(route);
         const routeDevice = route.kind === "deviceProvider" ? deviceName(route.device) : route.kind === "hubProvider" ? hubName(route.hub) : "";
         const summary = [
-          custom ? host.translate("proxyCommand") : variantLabels[current.variant],
+          custom && host.translate("proxyCommand"),
           route.kind === "provider" ? server?.name ?? host.translate("providerChoose")
             : route.kind === "deviceProvider" || route.kind === "hubProvider"
               ? shared ? host.translate("routeOnDevice").replace("{provider}", () => shared.name).replace("{device}", () => routeDevice) : routeDevice
@@ -1601,14 +1577,10 @@ export function mountProxy(host: Host) {
         ].filter(Boolean).join(" · ");
         // The sign-in of a hub names the hub and the plan, in place of who answers.
         const cardSummary = route.kind === "hubClaudePlan"
-          ? [variantLabels[current.variant], host.translate("routeHubClaudePlan").replace("{hub}", () => hubName(route.hub))].join(" · ")
-          : summary;
-        const formKey = JSON.stringify([custom ? "custom" : current.variant, cardSummary]);
-        if (form.dataset.form !== formKey) {
-          form.dataset.form = formKey;
-          form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]), cardSummary);
-          host.refreshIcons();
-        }
+          ? host.translate("routeHubClaudePlan").replace("{hub}", () => hubName(route.hub)) : summary;
+        // The line starts with who answers, so it starts with a capital.
+        const cardText = cardSummary.charAt(0).toLocaleUpperCase() + cardSummary.slice(1);
+        if (form.textContent !== cardText) form.textContent = cardText;
         const selected = routeKey(route);
         const off = locked !== undefined;
         lock(routeList);
@@ -1662,32 +1634,12 @@ export function mountProxy(host: Host) {
         if (unseen) routeNote.textContent = reasonText(current, unseen);
         else if (trouble) routeNote.textContent = trouble;
         setOpen(routeNoteWrap, unseen !== undefined || trouble !== undefined);
-        for (const node of [state, cardState]) {
-          // A card shows only a missing tool. The modal says Installed too.
-          node.hidden = !installs || custom || (node === cardState && present);
-          if (node.dataset.present === String(present)) continue;
-          node.dataset.present = String(present);
-          node.replaceChildren(...[present && icon("check"),
-            host.translate(present ? "proxyInstalled" : "proxyMissing")].filter(Boolean) as (Node | string)[]);
-          host.refreshIcons();
-        }
+        // Until the check answers, a card says nothing about itself.
+        cardState.hidden = !installs || present;
+        cardState.dataset.tip = host.translate("proxyMissingTip").replace("{tool}", () => title(current));
         for (const { input } of [quick, cardQuick]) {
           input.checked = current.quickStart;
           input.disabled = !present || locked !== undefined;
-        }
-        for (const input of variantInputs) {
-          input.disabled = locked !== undefined;
-          const value = input.value as ProxyApp["variant"];
-          const label = input.parentElement!;
-          const mark = label.querySelector<HTMLElement>(".form-state")!;
-          // Until the check answers, a form says nothing about itself.
-          const state = !installs ? "unknown" : installed(current, value) ? "present" : "missing";
-          mark.dataset.state = state;
-          const hint = host.translate(variantHints[value]);
-          const words = state === "unknown" ? hint
-            : `${hint} · ${host.translate(state === "present" ? "formInstalled" : "formMissing")}`;
-          label.dataset.tip = words;
-          input.setAttribute("aria-label", words);
         }
         for (const [button, name] of [[edit, "edit"], [remove, "remove"]] as const) {
           if (!button) continue;
@@ -1699,22 +1651,8 @@ export function mountProxy(host: Host) {
         if (setIcon(copy, copiedApp === current.id ? "check" : "copy")) host.refreshIcons();
         // The modal keeps the panel it shows while it closes.
         panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
-        // A built-in tool with a provider opens through Lazy Worker, so its command is not used then.
-        const opensWith = custom ? undefined : route.kind === "provider" ? server : route.kind === "hubClaudePlan"
-          ? { name: host.translate("routeHubClaudePlan").replace("{hub}", () => hubName(route.hub)) } : shared;
-        const providerOpens = opensWith !== undefined;
-        // Through the Pass-through of a device, the command runs with a proxy of its launch, whose key only it gets.
+        // Through the Pass-through of a device, a desktop app gets a proxy that lives only while it runs, so no line holds it.
         const throughDevice = route.kind === "devicePlan" || route.kind === "hubPassThrough";
-        // A desktop app cannot send a key, so its proxy takes none and lives only while the app runs.
-        const desktopForm = isBuiltIn(current) && current.variant === "app";
-        commandNote.hidden = !providerOpens && !throughDevice;
-        if (opensWith) {
-          commandNote.textContent = t("clientProviderLaunch").replace("{tool}", title(current)).replace("{provider}", () => opensWith.name);
-        } else if (throughDevice) {
-          commandNote.textContent = t(desktopForm ? "clientPassThroughAppLaunch" : "clientPassThroughLaunch")
-            .replace("{device}", () => route.kind === "hubPassThrough" ? hubName(route.hub) : deviceName((route as { device: string }).device))
-            .replace("{tool}", () => title(current));
-        }
         // The line is the one the route runs, as the app builds it: `•••` stands for a key, `<port>` for a port of each launch.
         if (modalOpen && subject?.kind === "app" && subject.id === current.id) readLine(current);
         const known = commandLines.get(current.id);
@@ -1726,13 +1664,9 @@ export function mountProxy(host: Host) {
         if (!editing) field.value = command(current);
         field.hidden = !editing;
         const deleting = isOpen && deletingApp === current.id;
-        const advancedOpen = subject?.kind === "app" && subject.id === current.id && (advancedApp === current.id || editing || deleting);
-        advancedButton.setAttribute("aria-expanded", String(advancedOpen));
-        advanced.toggleAttribute("data-open", advancedOpen);
-        advanced.inert = !advancedOpen;
         // A route with a key copies a line with a key of its own. A desktop app through a device cannot use one.
         const keyed = route.kind !== "plan";
-        const copyOff: Message | undefined = locked !== undefined ? undefined : throughDevice && desktopForm ? "copyNeedsCode"
+        const copyOff: Message | undefined = locked !== undefined ? undefined : throughDevice && isApp(current) ? "copyNeedsCode"
           : keyed ? blocked(current) : undefined;
         copy.disabled = locked !== undefined || copyOff !== undefined;
         copyTip.dataset.tip = locked ?? (copyOff ? reasonText(current, copyOff) : host.translate(keyed ? "copyKeyedLine" : "copyLine"));
@@ -1748,8 +1682,10 @@ export function mountProxy(host: Host) {
               type: "button", class: "icon-button tip danger", "data-action": "revoke-copy", "data-app": current.id, "data-copy": entry.id,
               "data-tip": host.translate("copyRevokeOne"), "aria-label": host.translate("copyRevokeOne"),
             }, icon("shield-off"));
+            // The line came from the app with its key masked. It is set as text.
             return h("li", {},
-              h("span", { class: "setting-note" }, host.translate("copiedLineAt").replace("{time}", () => formatMoment(entry.at, document.documentElement.lang))),
+              h("time", { class: "setting-note" }, formatMoment(entry.at, document.documentElement.lang)),
+              h("code", { class: "copy-line" }, entry.line),
               revoke);
           }));
           host.refreshIcons();
@@ -1770,7 +1706,7 @@ export function mountProxy(host: Host) {
     const before = !first && settings!.apps.some(app => !rows.has(app.id)) ? places(container) : undefined;
     const added: HTMLElement[] = [];
     const labels = [
-      host.translate("open"), host.translate("proxyInstalled"), host.translate("variantApp"), host.translate("proxyBuiltIn"),
+      host.translate("open"), host.translate("proxyMissing"), host.translate("clientCommandTip"), host.translate("proxyBuiltIn"),
       host.quickStartHint(),
     ];
     let built = false;
@@ -1869,7 +1805,6 @@ export function mountProxy(host: Host) {
     if (next) {
       subject = next;
       modalTrigger = trigger;
-      advancedApp = undefined;
     }
     modalOpen = next !== undefined;
     // The provider form keeps nothing typed in it once it closes or shows something else.
@@ -1932,17 +1867,23 @@ export function mountProxy(host: Host) {
     });
   }
 
-  function refreshEnvironment(): void {
-    void desktop.detectProxyApps().catch(() => ({ claudeCode: false, claudeApp: false, codexCode: false, codexApp: false })).then(current => {
+  /** Reads which tools are on this Mac and which desktop apps run now. */
+  function refreshInstalls(): void {
+    void desktop.detectProxyApps().catch(() => undefined).then(current => {
+      if (!current || JSON.stringify(current) === JSON.stringify(installs)) return;
       installs = current;
       renderLists();
     });
+  }
+
+  function refreshEnvironment(): void {
+    refreshInstalls();
     if (devicesAsked && settings?.role === "client") void refreshDevices(false);
   }
 
   function findApp(target: EventTarget | null): { action: string; app: ProxyApp } | undefined {
     const control = target instanceof Element ? target.closest<HTMLElement>("[data-action]") : null;
-    const app = settings?.apps.find(entry => entry.id === (control?.dataset.app ?? "claude"));
+    const app = settings?.apps.find(entry => entry.id === control?.dataset.app);
     return control && app ? { action: control.dataset.action!, app } : undefined;
   }
 
@@ -1952,21 +1893,12 @@ export function mountProxy(host: Host) {
     const { action, app } = found;
     const control = event.target as HTMLInputElement;
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
-    if (event.type === "click" && ["quick", "variant", "route"].includes(action)) return;
+    if (event.type === "click" && ["quick", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "variant", "route", "edit", "delete", "confirm-delete", "save", "copy", "revoke-copy"];
+    const saving = ["quick", "route", "edit", "delete", "confirm-delete", "save", "copy", "revoke-copy"];
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
-      // The saved command belongs to the variant it was written for. A desktop app cannot read a provider's address,
-      // so it keeps only its plan, from this Mac or through the Pass-through of a device.
-      if (action === "variant") {
-        const variant = control.value as ProxyApp["variant"];
-        updateApp(app.id, current => ({
-          ...current, variant, command: null,
-          route: variant === "app" && current.route.kind !== "devicePlan" && current.route.kind !== "hubPassThrough" ? { kind: "plan" } : current.route,
-        }));
-      }
       // Another provider starts from its own models.
       const route = action === "route" ? routeFromKey(control.value) : undefined;
       if (route) updateApp(app.id, current => ({ ...current, route, models: noClientModels }));
@@ -1993,7 +1925,6 @@ export function mountProxy(host: Host) {
       setModal({ kind: "app", id: app.id }, (event.target as Element).closest<HTMLElement>("[data-action]")!);
       return;
     }
-    if (action === "advanced") advancedApp = advancedApp === app.id ? undefined : app.id;
     if (action === "edit") editingApp = app.id;
     if (action === "cancel") {
       editingApp = undefined;
@@ -2102,7 +2033,6 @@ export function mountProxy(host: Host) {
       icon: addIcon,
       command: entered,
       quickStart: false,
-      variant: "code",
       route: { kind: "plan" },
       models: noClientModels,
     };
