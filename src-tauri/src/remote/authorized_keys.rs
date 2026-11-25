@@ -183,7 +183,9 @@ fn managed_id(line: &[u8]) -> Option<&str> {
 
 enum Others {
     Keep,
-    Drop,
+    /// Drops every managed line that `wanted` does not name. `pairing` keeps a pairing line that
+    /// has the exact text that this app writes.
+    Drop { pairing: bool },
 }
 
 impl AuthorizedKeys {
@@ -239,11 +241,12 @@ impl AuthorizedKeys {
     }
 
     pub fn remove_all(&self) -> Result<(), &'static str> {
-        self.rewrite(BTreeMap::new(), Others::Drop)
+        self.rewrite(BTreeMap::new(), Others::Drop { pairing: false })
     }
 
-    /// Renders every managed line again, for instance after the app moved. A managed line of an id
-    /// that is not in `peers` is dropped, and a peer without a line gets one.
+    /// Renders every managed line again, for instance after the app moved or a shell grant ended.
+    /// A managed line of an id that is not in `peers` is dropped, a line of a peer is written as this
+    /// app writes it, and a peer without a line gets one. Only a pairing line of our exact text stays.
     pub fn refresh_all(&self, peers: &[Peer], networks: &[String]) -> Result<(), &'static str> {
         let mut wanted = BTreeMap::new();
         for peer in peers {
@@ -251,18 +254,48 @@ impl AuthorizedKeys {
             let line = render(&peer.id, &peer.public_key, networks, &self.trusted_helper()?, shell)?;
             wanted.insert(peer.id.clone(), Some(line));
         }
-        self.rewrite(wanted, Others::Drop)
+        self.rewrite_with(wanted, Others::Drop { pairing: true }, networks)
     }
 
-    /// A hash of every line that is not ours, with their exact bytes and order. It does not change
-    /// when a managed line is added, changed, or removed. A missing file hashes as an empty one.
-    pub fn foreign_digest(&self) -> Result<String, &'static str> {
+    /// The helper path that a line names, for comparing lines. A path that fails the trust check
+    /// is still compared as it is, so a line never counts as ours because the check failed.
+    fn line_helper(&self) -> PathBuf {
+        self.trusted_helper().unwrap_or_else(|_| self.helper.clone())
+    }
+
+    /// Whether a line is the pairing line that this app writes, with any expiry.
+    fn is_pairing_line(&self, line: &[u8], networks: &[String]) -> bool {
+        let Ok(text) = std::str::from_utf8(line) else { return false };
+        let Some((_, rest)) = text.split_once("expiry-time=\"") else { return false };
+        let Some(expiry) = rest.get(..12) else { return false };
+        render_pairing(networks, &self.line_helper(), expiry).is_ok_and(|ours| ours == text)
+    }
+
+    /// Whether a line is the line of a paired peer, exactly as this app writes it, with `pty` or
+    /// without it (the file may lag the grant by one rewrite).
+    fn is_peer_line(&self, line: &[u8], id: &str, peers: &[Peer], networks: &[String]) -> bool {
+        let Some(peer) = peers.iter().find(|peer| peer.id == id) else { return false };
+        let helper = self.line_helper();
+        [false, true].into_iter().any(|shell| {
+            render(&peer.id, &peer.public_key, networks, &helper, shell).is_ok_and(|ours| ours.as_bytes() == line)
+        })
+    }
+
+    /// A hash of every line that is not ours, with their exact bytes and order. A line is ours only
+    /// when it is the exact line of a paired peer, or our pairing line, so a line that merely ends
+    /// with our comment counts as foreign. A missing file hashes as an empty one.
+    pub fn foreign_digest(&self, peers: &[Peer], networks: &[String]) -> Result<String, &'static str> {
         use sha2::{Digest, Sha256};
         let original = self.read()?;
         let mut hash = Sha256::new();
         for segment in original.split_inclusive(|&byte| byte == b'\n') {
             let content = segment.strip_suffix(b"\n").unwrap_or(segment);
-            if managed_id(content).is_none() {
+            let ours = match managed_id(content) {
+                Some(PAIRING) => self.is_pairing_line(content, networks),
+                Some(id) => self.is_peer_line(content, id, peers, networks),
+                None => false,
+            };
+            if !ours {
                 hash.update(segment);
             }
         }
@@ -308,10 +341,16 @@ impl AuthorizedKeys {
     /// `wanted` maps an id to its new line, or to `None` to remove it. A managed line that is not
     /// in `wanted` stays, or goes when `others` says so. The first line of an id takes the new
     /// text in its place, and its duplicates go.
-    fn rewrite(
+    fn rewrite(&self, wanted: BTreeMap<String, Option<String>>, others: Others) -> Result<(), &'static str> {
+        self.rewrite_with(wanted, others, &[])
+    }
+
+    /// `rewrite`, with the networks that a kept pairing line was written with.
+    fn rewrite_with(
         &self,
         mut wanted: BTreeMap<String, Option<String>>,
         others: Others,
+        networks: &[String],
     ) -> Result<(), &'static str> {
         let _guard = FILE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         // A removal has nothing to do where there is no `~/.ssh`, and it must not make one.
@@ -339,7 +378,10 @@ impl AuthorizedKeys {
                 Some(_) => {}
                 None => match others {
                     Others::Keep => output.extend_from_slice(segment),
-                    Others::Drop => {}
+                    Others::Drop { pairing: true } if id == PAIRING && self.is_pairing_line(content, networks) => {
+                        output.extend_from_slice(segment)
+                    }
+                    Others::Drop { .. } => {}
                 },
             }
         }
@@ -752,13 +794,14 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     #[test]
     fn the_foreign_digest_ignores_our_lines_and_sees_any_other_change() {
         let (home, keys) = keys("ak-digest");
+        let paired = [peer(ID_A, "A"), peer(ID_B, "B")];
         // No file hashes as an empty one.
-        let empty = keys.foreign_digest().unwrap();
+        let empty = keys.foreign_digest(&paired, &[]).unwrap();
         fs::create_dir_all(home.join(".ssh")).unwrap();
         fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
         let file = home.join(".ssh/authorized_keys");
         fs::write(&file, "ssh-ed25519 AAAAuser user@host\n# note\n").unwrap();
-        let base = keys.foreign_digest().unwrap();
+        let base = keys.foreign_digest(&paired, &[]).unwrap();
         assert_ne!(base, empty);
         // Our lines, with and without `pty`, an install, a removal, and a pairing line do not move it.
         let mut shell_peer = peer(ID_A, "A");
@@ -769,17 +812,51 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         keys.remove(ID_A).unwrap();
         keys.remove_pairing().unwrap();
         keys.install(&peer(ID_B, "B"), &[]).unwrap();
-        assert_eq!(keys.foreign_digest().unwrap(), base);
+        assert_eq!(keys.foreign_digest(&paired, &[]).unwrap(), base);
         // A key that is added, edited, or removed does.
         let mut text = fs::read_to_string(&file).unwrap();
         text.push_str("ssh-ed25519 AAAAattacker evil\n");
         fs::write(&file, &text).unwrap();
-        let added = keys.foreign_digest().unwrap();
+        let added = keys.foreign_digest(&paired, &[]).unwrap();
         assert_ne!(added, base);
         fs::write(&file, text.replace("user@host", "user@other")).unwrap();
-        assert_ne!(keys.foreign_digest().unwrap(), added);
+        assert_ne!(keys.foreign_digest(&paired, &[]).unwrap(), added);
         fs::write(&file, text.replace("ssh-ed25519 AAAAuser user@host\n", "")).unwrap();
-        assert_ne!(keys.foreign_digest().unwrap(), base);
+        assert_ne!(keys.foreign_digest(&paired, &[]).unwrap(), base);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_planted_line_with_our_comment_counts_as_foreign_and_goes_at_the_next_refresh() {
+        let (home, keys) = keys("ak-planted");
+        let text = |home: &Path| String::from_utf8(contents(home)).unwrap();
+        let paired = [peer(ID_A, "A")];
+        keys.install(&paired[0], &[]).unwrap();
+        let base = keys.foreign_digest(&paired, &[]).unwrap();
+        let file = home.join(".ssh/authorized_keys");
+        let unknown = "ffffffffffffffffffffffffffffffff";
+        for planted in [
+            // An id that is not paired, with no options at all.
+            format!("ssh-ed25519 AAAAattacker lazy-worker:{unknown}"),
+            // A paired id with another key and no `restrict`.
+            format!("ssh-ed25519 AAAAattacker lazy-worker:{ID_A}"),
+            // A pairing line that runs something else.
+            "command=\"/bin/sh\" ssh-ed25519 AAAAattacker lazy-worker:pairing".to_owned(),
+        ] {
+            let before = fs::read_to_string(&file).unwrap();
+            fs::write(&file, format!("{before}{planted}\n")).unwrap();
+            assert_ne!(keys.foreign_digest(&paired, &[]).unwrap(), base, "{planted}");
+            keys.refresh_all(&paired, &[]).unwrap();
+            assert!(!text(&home).contains("AAAAattacker"), "{planted}");
+            assert_eq!(keys.foreign_digest(&paired, &[]).unwrap(), base, "{planted}");
+        }
+        // A pairing line that we wrote stays through a refresh while its window is open.
+        keys.install_pairing(&[], "202611231215").unwrap();
+        assert_eq!(keys.foreign_digest(&paired, &[]).unwrap(), base);
+        keys.refresh_all(&paired, &[]).unwrap();
+        assert!(text(&home).contains("lazy-worker:pairing"));
+        keys.remove_all().unwrap();
+        assert!(!text(&home).contains("lazy-worker:"));
         fs::remove_dir_all(home).unwrap();
     }
 }
