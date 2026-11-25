@@ -165,20 +165,32 @@ enum Mode {
     Try,
     /// Print the settings that would apply, and connect to nothing.
     PrintConfig(Profile),
-    /// Open the master of a shell: it logs in once, through our askpass, and waits in the
-    /// background for `SHELL_MASTER_PERSIST` seconds for the shell that a terminal attaches.
+    /// Open the master of one shell session: it logs in once, through our askpass, and waits in
+    /// the background for the terminal that attaches. The app closes it when that terminal ends.
     ShellMaster,
-    /// Ask whether the master of a shell is alive.
-    ShellCheck,
+    /// Ask the master of a shell session to exit.
+    ShellExit,
 }
 
-/// How long the master of a shell waits for its terminal, and stays after the shell ends.
+/// How long the master of a shell waits for its terminal, and stays after the shell ends if the
+/// app could not close it.
 pub const SHELL_MASTER_PERSIST: u64 = 30;
 
-/// The socket name of the master of a shell: `s` and the last 31 characters of the device id. It
-/// has the length of a device id, which `socket_fits` counts, and is never one, because `s` is not hex.
-fn shell_socket_name(peer: &DeviceId) -> String {
-    format!("s{}", &peer.as_str()[1..])
+/// The socket name of the master of one shell session: `s` and 31 random hexadecimal characters.
+/// It has the length of a device id, which `socket_fits` counts, and is never one, because `s` is
+/// not hex. Each session has its own, so closing one never cuts another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellName(String);
+
+impl ShellName {
+    pub fn random() -> Result<Self, &'static str> {
+        let id = super::identity::random_id()?;
+        Ok(Self(format!("s{}", &id.as_str()[1..])))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl Mode {
@@ -190,7 +202,7 @@ impl Mode {
             | Self::ControlExit
             | Self::ControlCheck
             | Self::ShellMaster
-            | Self::ShellCheck
+            | Self::ShellExit
             | Self::Try => Profile::Device,
         }
     }
@@ -228,14 +240,10 @@ fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &
         Profile::Device => layout.private_key(),
         Profile::Pairing => layout.pairing_key_file(),
     };
-    // The device key is encrypted, so ssh asks for its passphrase, and only through the askpass of
-    // this app (see `askpass`). Batch mode would skip the key. The pairing key is public and plain.
-    let batch = match profile {
-        Profile::Device => "no",
-        Profile::Pairing => "yes",
-    };
     let mut list = vec![
-        opt("BatchMode", batch, true),
+        // Nothing asks. Only a call that may log in with the encrypted device key turns batch mode
+        // off on its own command line, so ssh asks the askpass of this app for the passphrase.
+        opt("BatchMode", "yes", true),
         opt("StrictHostKeyChecking", "yes", true),
         Opt {
             name: "UserKnownHostsFile",
@@ -437,9 +445,23 @@ fn build(
     peer: &DeviceId,
     mode: Mode,
 ) -> Result<Command, &'static str> {
+    build_in(layout, destination, peer, mode, None)
+}
+
+/// `build`, with the master of one shell session for the shell modes.
+fn build_in(
+    layout: &Layout,
+    destination: &Destination,
+    peer: &DeviceId,
+    mode: Mode,
+    shell: Option<&ShellName>,
+) -> Result<Command, &'static str> {
     let profile = mode.profile();
     let mut command = tool(SSH);
-    if profile == Profile::Device {
+    // The calls that may log in with the device key. Every other call reuses a master or connects
+    // to nothing, so it stays in batch mode and gets no askpass.
+    let logs_in = matches!(mode, Mode::Remote(RemoteCommand::Dispatch) | Mode::Try | Mode::ShellMaster);
+    if logs_in {
         super::askpass::configure(&mut command, &layout.socket_file());
     }
     command
@@ -464,18 +486,28 @@ fn build(
     // because the terminal is not the app and gets no passphrase.
     // A try has a connection of its own too, so a live master never answers for another address.
     let own_connection = matches!(mode, Mode::Try);
-    let shell = matches!(mode, Mode::Remote(RemoteCommand::Shell) | Mode::ShellMaster | Mode::ShellCheck);
-    let name = if shell { shell_socket_name(peer) } else { peer.as_str().to_owned() };
+    let shell_mode = matches!(
+        mode,
+        Mode::Remote(RemoteCommand::Shell) | Mode::ShellMaster | Mode::ShellExit
+    );
+    let name = match (shell_mode, shell) {
+        (true, Some(shell)) => shell.as_str().to_owned(),
+        (true, None) => return Err("shellUnavailable"),
+        (false, _) => peer.as_str().to_owned(),
+    };
     if let (Profile::Device, Some(directory), false) =
         (profile, layout.control_dir(), own_connection)
     {
         command.arg("-o").arg(format!("ControlPath={}", quote(directory, &format!("/{name}"))?));
     }
+    if logs_in {
+        command.args(["-o", "BatchMode=no"]);
+    }
     match mode {
         Mode::Remote(RemoteCommand::Shell) => {
             // The terminal rides on the master of the shell and never reads the key: without a
             // master, batch mode makes it fail at once instead of asking for a passphrase.
-            command.args(["-o", "ControlMaster=no", "-o", "BatchMode=yes", "-t", "-o", "RequestTTY=force"]);
+            command.args(["-o", "ControlMaster=no", "-t", "-o", "RequestTTY=force"]);
         }
         Mode::ShellMaster => {
             command
@@ -483,8 +515,8 @@ fn build(
                 .arg(format!("ControlPersist={SHELL_MASTER_PERSIST}"))
                 .arg("-N");
         }
-        Mode::ShellCheck => {
-            command.args(["-O", "check"]);
+        Mode::ShellExit => {
+            command.args(["-O", "exit"]);
         }
         Mode::Remote(_) => {}
         Mode::ControlExit => {
@@ -514,7 +546,11 @@ fn build(
         Mode::Try => {
             command.arg(RemoteCommand::Dispatch.word());
         }
-        Mode::ControlExit | Mode::ControlCheck | Mode::PrintConfig(_) | Mode::ShellMaster | Mode::ShellCheck => {}
+        Mode::ControlExit
+        | Mode::ControlCheck
+        | Mode::PrintConfig(_)
+        | Mode::ShellMaster
+        | Mode::ShellExit => {}
     }
     Ok(command)
 }
@@ -529,27 +565,48 @@ pub fn master_alive(layout: &Layout, destination: &Destination, peer: &DeviceId)
         .is_ok_and(|done| done.success)
 }
 
-/// Opens the master of a shell, which the terminal then attaches to, or keeps the live one. The
-/// app starts it, so it is the only ssh that gets the passphrase. It logs in after the grant, so
-/// its line allows a terminal.
-pub fn open_shell_master(layout: &Layout, destination: &Destination, peer: &DeviceId) -> Result<(), &'static str> {
-    if layout.control_dir().is_none() {
-        return Err("shellUnavailable");
-    }
-    let alive = build(layout, destination, peer, Mode::ShellCheck)
-        .and_then(|command| execute(command, &[], Duration::from_secs(5)))
-        .is_ok_and(|done| done.success);
-    if alive {
-        return Ok(());
-    }
-    let done = execute(build(layout, destination, peer, Mode::ShellMaster)?, &[], Duration::from_secs(20))?;
+/// Opens the master of one shell session, which a terminal then attaches to. The app starts it,
+/// so it is the only ssh that gets the passphrase. It logs in after the grant, so its line allows a
+/// terminal. The socket is checked to be ours before anyone uses it.
+pub fn open_shell_master(
+    layout: &Layout,
+    destination: &Destination,
+    peer: &DeviceId,
+    shell: &ShellName,
+) -> Result<(), &'static str> {
+    let directory = layout.control_dir().ok_or("shellUnavailable")?;
+    check_private_dir(directory)?;
+    let done = execute(build_in(layout, destination, peer, Mode::ShellMaster, Some(shell))?, &[], Duration::from_secs(20))?;
     if done.timed_out {
         return Err("sshTimeout");
     }
-    if done.success {
-        return Ok(());
+    if !done.success {
+        return Err(classify_stderr(&done.stderr));
     }
-    Err(classify_stderr(&done.stderr))
+    check_own_socket(&directory.join(shell.as_str()))
+}
+
+/// Closes the master of one shell session. Succeeds when it is gone already.
+pub fn close_shell_master(layout: &Layout, destination: &Destination, peer: &DeviceId, shell: &ShellName) {
+    if let Ok(command) = build_in(layout, destination, peer, Mode::ShellExit, Some(shell)) {
+        let _ = execute(command, &[], Duration::from_secs(5));
+    }
+}
+
+/// The directory of the masters: ours, a directory, and closed to group and others.
+fn check_private_dir(directory: &Path) -> Result<(), &'static str> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(directory).map_err(|_| "shellUnavailable")?;
+    let ours = meta.is_dir() && meta.uid() == super::our_uid() && meta.mode() & 0o077 == 0;
+    ours.then_some(()).ok_or("shellUnavailable")
+}
+
+/// A socket that we own and that is not a link.
+fn check_own_socket(path: &Path) -> Result<(), &'static str> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let meta = std::fs::symlink_metadata(path).map_err(|_| "shellUnavailable")?;
+    let ours = meta.file_type().is_socket() && meta.uid() == super::our_uid();
+    ours.then_some(()).ok_or("shellUnavailable")
 }
 
 /// Tries one address of a peer: a dispatch session that sends nothing, on a connection of its own.
@@ -583,13 +640,16 @@ pub fn command(
     build(layout, destination, peer, Mode::Remote(remote))
 }
 
-/// The command that opens an interactive shell on the destination, with a terminal and no shared connection.
+/// The command that opens an interactive shell on the destination, with a terminal, over the
+/// master of its own session. It never reads the key: batch mode makes it fail at once without
+/// that master.
 pub fn shell_command(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
+    shell: &ShellName,
 ) -> Result<Command, &'static str> {
-    build(layout, destination, peer, Mode::Remote(RemoteCommand::Shell))
+    build_in(layout, destination, peer, Mode::Remote(RemoteCommand::Shell), Some(shell))
 }
 
 /// Closes the multiplexing master of a destination, for example when its device is removed.
@@ -778,6 +838,10 @@ mod tests {
 
     fn peer() -> DeviceId {
         DeviceId::parse(&"ab".repeat(16)).unwrap()
+    }
+
+    fn shell_name() -> ShellName {
+        ShellName(format!("s{}", "c".repeat(31)))
     }
 
     fn layout_at(remote: &str, control: Option<&str>) -> Layout {
@@ -973,9 +1037,9 @@ mod tests {
         let text = render_config(&layout, Profile::Device, &modern(), &dropped).unwrap();
         assert!(!text.contains("UseKeychain") && !text.contains("KbdInteractive"));
         assert!(
-            text.contains("BatchMode no") && text.contains("ChallengeResponseAuthentication no")
+            text.contains("BatchMode yes") && text.contains("ChallengeResponseAuthentication no")
         );
-        // The pairing key is plain, so its profile stays in batch mode.
+        // Both profiles are in batch mode. Only a call that logs in turns it off on its own line.
         let pairing = render_config(&layout, Profile::Pairing, &modern(), &[]).unwrap();
         assert!(pairing.contains("BatchMode yes"));
     }
@@ -1023,9 +1087,10 @@ mod tests {
             all.extend(word.map(str::to_owned));
             all
         };
+        // A request may open the master, so it alone may ask our askpass for the passphrase.
         assert_eq!(
             args(Mode::Remote(RemoteCommand::Dispatch)),
-            expect(&[], Some("dispatch"))
+            expect(&["-o", "BatchMode=no"], Some("dispatch"))
         );
         assert_eq!(args(Mode::ControlExit), expect(&["-O", "exit"], None));
         assert_eq!(
@@ -1058,11 +1123,9 @@ mod tests {
             "-o",
             &format!("HostKeyAlias=lw-{}", "ab".repeat(16)),
             "-o",
-            &format!("ControlPath=\"/tmp/lw-501/s{}\"", &"ab".repeat(16)[1..]),
+            &format!("ControlPath=\"/tmp/lw-501/{}\"", shell_name().as_str()),
             "-o",
             "ControlMaster=no",
-            "-o",
-            "BatchMode=yes",
             "-t",
             "-o",
             "RequestTTY=force",
@@ -1077,7 +1140,14 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(args(Mode::Remote(RemoteCommand::Shell)), shell);
+        let shell_args: Vec<String> = shell_command(&layout, &destination, &peer(), &shell_name())
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(shell_args, shell);
+        // A shell names the master of its session, or it is not built at all.
+        assert!(build(&layout, &destination, &peer(), Mode::Remote(RemoteCommand::Shell)).is_err());
         assert!(!shell.iter().any(|arg| arg == "AddressFamily=inet"));
         let command = command(&layout, &destination, &peer(), RemoteCommand::Dispatch).unwrap();
         assert_eq!(command.get_program(), OsStr::new("/usr/bin/ssh"));
@@ -1106,7 +1176,6 @@ mod tests {
         let modes = [
             Mode::Remote(RemoteCommand::Dispatch),
             Mode::Remote(RemoteCommand::Pair),
-            Mode::Remote(RemoteCommand::Shell),
             Mode::ControlExit,
             Mode::PrintConfig(Profile::Device),
             Mode::PrintConfig(Profile::Pairing),
@@ -1275,7 +1344,7 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(output).unwrap();
         for expected in [
-            "batchmode no",
+            "batchmode yes",
             "stricthostkeychecking true",
             "identitiesonly yes",
             "identityagent none",
@@ -1476,6 +1545,11 @@ mod tests {
         key: PathBuf,
         device: String,
         answered: Arc<std::sync::atomic::AtomicUsize>,
+        layout: Layout,
+        tokens: Arc<crate::remote::attach::Tokens>,
+        destination: Arc<Mutex<Option<Destination>>>,
+        /// The shell masters that the app closed, when their terminal ended.
+        closed: Arc<Mutex<Vec<ShellName>>>,
     }
 
     impl crate::remote::server::Handler for Answering {
@@ -1498,6 +1572,23 @@ mod tests {
             }
             answer
         }
+
+        /// What `Service::attach` does.
+        fn attach(&self, peer_id: &str, token: &str) -> Result<(ShellName, Vec<String>), &'static str> {
+            self.tokens.take(peer_id, token)?;
+            let destination = self.destination.lock().unwrap().clone().ok_or("notPermitted")?;
+            let name = ShellName::random()?;
+            open_shell_master(&self.layout, &destination, &peer(), &name)?;
+            let command = shell_command(&self.layout, &destination, &peer(), &name)?;
+            Ok((name, command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()))
+        }
+
+        fn detach(&self, _peer: &str, name: &ShellName) {
+            if let Some(destination) = self.destination.lock().unwrap().clone() {
+                close_shell_master(&self.layout, &destination, &peer(), name);
+            }
+            self.closed.lock().unwrap().push(name.clone());
+        }
     }
 
     /// This device as the app runs it: an encrypted key, and the app socket that answers askpass
@@ -1511,6 +1602,11 @@ mod tests {
         app: crate::remote::server::Server,
         /// How many times the app gave the passphrase.
         answered: Arc<std::sync::atomic::AtomicUsize>,
+        /// The home folder whose app socket the built program finds.
+        home: PathBuf,
+        tokens: Arc<crate::remote::attach::Tokens>,
+        destination: Arc<Mutex<Option<Destination>>>,
+        closed: Arc<Mutex<Vec<ShellName>>>,
     }
 
     impl Drop for Rig {
@@ -1536,7 +1632,10 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir(&base).ok()?;
         fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).ok()?;
-        let remote = base.join("r");
+        // The app socket sits where the built program looks for it from this home folder.
+        let home = base.join("h");
+        let remote = home.join("Library/Application Support").join(crate::remote::helper::IDENTIFIER).join("remote");
+        fs::create_dir_all(remote.parent()?).ok()?;
         ensure_private_dir(&remote).ok()?;
         let control = base.join("c");
         ensure_private_dir(&control).ok()?;
@@ -1553,10 +1652,25 @@ mod tests {
             Duration::from_secs(600),
         ));
         let answered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let answering = Answering { key: layout.private_key(), device: identity.device_id.as_str().to_owned(), answered: answered.clone() };
+        let tokens = Arc::new(crate::remote::attach::Tokens::default());
+        let destination = Arc::new(Mutex::new(None));
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let answering = Answering {
+            key: layout.private_key(),
+            device: identity.device_id.as_str().to_owned(),
+            answered: answered.clone(),
+            layout: layout.clone(),
+            tokens: tokens.clone(),
+            destination: destination.clone(),
+            closed: closed.clone(),
+        };
+        if layout.socket_file() != crate::remote::helper::socket_path(&home) {
+            eprintln!("skipped: the app socket does not fit where the program looks for it");
+            return None;
+        }
         let app = Server::start(layout.socket_file(), peers, log.clone(), pairing, answering).ok()?;
         write_config(&layout).ok()?;
-        Some(Rig { base, remote, layout, identity, log, app, answered })
+        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed })
     }
 
     /// The device key is encrypted, and ssh logs in with it through the askpass of the built app,
@@ -1633,9 +1747,10 @@ mod tests {
     }
 
     /// The terminal is not the app, so its ssh never gets the passphrase. It attaches to the master
-    /// that the app opened for the shell, and without that master it fails at once, asking nothing.
+    /// that the app opened for its session, and without that master it fails at once, asking
+    /// nothing. Each session has its own master, so closing one leaves the other.
     #[test]
-    fn a_terminal_shell_rides_on_the_master_that_the_app_opened() {
+    fn a_terminal_shell_rides_on_the_master_of_its_own_session() {
         if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
             return;
         }
@@ -1645,36 +1760,93 @@ mod tests {
         let Some(sshd) = server(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key) else { return };
         known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
         let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
-        // The terminal's command, as a person runs it: no askpass of ours in its environment.
-        let terminal = || {
-            let mut command = shell_command(&rig.layout, &destination, &peer()).unwrap();
-            for name in ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", crate::remote::askpass::SOCKET_ENV] {
-                command.env_remove(name);
-            }
+        // The terminal's command: batch mode and no askpass of ours.
+        let terminal = |name: &ShellName| {
+            let command = shell_command(&rig.layout, &destination, &peer(), name).unwrap();
+            assert!(command.get_envs().all(|(name, _)| name != "SSH_ASKPASS"));
+            assert!(!command.get_args().any(|arg| arg == "BatchMode=no"));
             execute(command, b"", Duration::from_secs(20)).unwrap()
         };
+        let first = ShellName::random().unwrap();
+        let second = ShellName::random().unwrap();
+        assert_ne!(first, second);
         let started = Instant::now();
-        let without = terminal();
+        let without = terminal(&first);
         eprintln!("without a master: {:?}", started.elapsed());
         assert!(!without.success && !without.timed_out, "no master, so no shell");
         assert_eq!(rig.answered.load(Ordering::SeqCst), 0);
         let started = Instant::now();
-        open_shell_master(&rig.layout, &destination, &peer()).unwrap();
+        open_shell_master(&rig.layout, &destination, &peer(), &first).unwrap();
         eprintln!("shell master: {:?}", started.elapsed());
-        // A second open keeps the live master and logs in no more.
-        open_shell_master(&rig.layout, &destination, &peer()).unwrap();
-        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
-        let with = terminal();
+        open_shell_master(&rig.layout, &destination, &peer(), &second).unwrap();
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 2);
+        let with = terminal(&first);
         assert!(with.success, "{}", with.stderr);
-        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
-        // The shell master is not the master of the other requests.
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 2);
+        // The shell masters are not the master of the other requests.
         assert!(!master_alive(&rig.layout, &destination, &peer()));
-        let close = build(&rig.layout, &destination, &peer(), Mode::ShellCheck).unwrap();
-        let mut close_args: Vec<std::ffi::OsString> = close.get_args().map(|arg| arg.to_owned()).collect();
-        let at = close_args.iter().position(|arg| arg == "check").unwrap();
-        close_args[at] = "exit".into();
-        let mut exit = tool(SSH);
-        exit.args(close_args);
-        let _ = execute(exit, b"", Duration::from_secs(5));
+        let control = rig.layout.control_dir().unwrap();
+        close_shell_master(&rig.layout, &destination, &peer(), &first);
+        thread::sleep(Duration::from_millis(200));
+        assert!(!control.join(first.as_str()).exists(), "the closed master is gone");
+        assert!(check_own_socket(&control.join(second.as_str())).is_ok(), "the other session stays");
+        assert!(terminal(&second).success);
+        close_shell_master(&rig.layout, &destination, &peer(), &second);
+    }
+
+    /// The whole terminal path with the built program: a token that the app issued opens the
+    /// session, the program attaches, and the app closes the master when it ends. A token works
+    /// once, and a caller that is not our program is refused.
+    #[test]
+    fn our_program_attaches_with_a_token_once_and_the_master_closes_after() {
+        use std::io::Write;
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(rig) = rig("at") else { return };
+        let host = keygen(&rig.base.join("host_key"));
+        let Some(sshd) = server(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        *rig.destination.lock().unwrap() = Some(Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap());
+        let program = crate::remote::askpass::program().unwrap();
+        let run = |token: &str| {
+            Command::new(&program)
+                .args([crate::remote::attach::WORD, peer().as_str(), token])
+                .env_clear()
+                .env("HOME", &rig.home)
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        let token = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
+        let done = run(&token);
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
+        // The app closed that master when the program ended.
+        let until = Instant::now() + Duration::from_secs(5);
+        while rig.closed.lock().unwrap().is_empty() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let closed = rig.closed.lock().unwrap().clone();
+        assert_eq!(closed.len(), 1);
+        thread::sleep(Duration::from_millis(200));
+        assert!(!rig.layout.control_dir().unwrap().join(closed[0].as_str()).exists());
+        // The same token again, and a made-up one, open nothing.
+        assert!(!run(&token).status.success());
+        assert!(!run(&"0".repeat(32)).status.success());
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
+        // This test is not our program: a fresh token is refused to it.
+        let fresh = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
+        let mut stream = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
+        writeln!(stream, "{}", serde_json::json!({ "hello": { "attach": { "peer": peer().as_str(), "token": fresh } } })).unwrap();
+        let mut answer = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut answer).unwrap();
+        assert!(answer.contains("shellCaller"), "{answer}");
+        let refusals: Vec<String> = rig.log.read().into_iter().filter(|entry| entry.request == "shellAttachRefused").map(|entry| entry.outcome).collect();
+        assert!(refusals.contains(&"shellTokenInvalid".to_owned()) && refusals.contains(&"shellCaller".to_owned()), "{refusals:?}");
+        let log = fs::read_to_string(&sshd.log).unwrap();
+        assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
     }
 }

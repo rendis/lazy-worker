@@ -170,6 +170,11 @@ fn main() {
     if let Some(code) = remote::askpass::run_if_requested() {
         std::process::exit(code);
     }
+    // Started by a terminal as `shell <device id> <token>`: attach to the shell that the app opens.
+    #[cfg(unix)]
+    if let Some(code) = remote::attach::run_if_requested() {
+        std::process::exit(code);
+    }
     // Started by sshd as `remote --peer <id>` or `remote --pair`: relay lines and exit, before any window code.
     #[cfg(unix)]
     if let Some(code) = remote::helper::run_if_requested() {

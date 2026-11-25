@@ -1,11 +1,11 @@
 //! The full shell, on both sides.
 //!
 //! On the target, a `Watch` follows the shell sessions and compares `~/.ssh/authorized_keys` before
-//! and after, because a shell can leave a key behind. On the controller, a script opens the
-//! hardened ssh command in Terminal. The script is the only place where a command line is written
+//! and after, because a shell can leave a key behind. On the controller, a script runs our program
+//! in Terminal with a token that works once, and the app opens the connection (see `attach`). The script is the only place where a command line is written
 //! as text, so every value in it is checked and single-quoted.
 
-use super::{ensure_private_dir, ssh};
+use super::ensure_private_dir;
 use crate::devices::KeysWarning;
 use std::{
     collections::HashMap,
@@ -169,26 +169,19 @@ pub fn script_text(
     ))
 }
 
-/// The single line that a person can paste in any terminal to open the same shell. It holds paths and
-/// options only: the key stays in its encrypted file, and the script's `rm` is not part of it. The
-/// line rides on the master of the shell, which this opens and which waits `SHELL_MASTER_PERSIST`
-/// seconds for it.
-pub fn copy_command(
-    layout: &super::Layout,
-    destination: &super::destination::Destination,
-    peer: &super::identity::DeviceId,
-) -> Result<String, &'static str> {
-    ssh::open_shell_master(layout, destination, peer)?;
-    copy_line(layout, destination, peer)
+/// The program and arguments that a terminal runs for a shell: this app's program, `shell`, the
+/// device, and a token that works once. See `attach`.
+fn shell_launch(program: &Path, peer: &super::identity::DeviceId, token: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command.args([super::attach::WORD, peer.as_str(), token]);
+    command
 }
 
-/// The text of the line of `copy_command`.
-fn copy_line(
-    layout: &super::Layout,
-    destination: &super::destination::Destination,
-    peer: &super::identity::DeviceId,
-) -> Result<String, &'static str> {
-    let command = ssh::shell_command(layout, destination, peer)?;
+/// The single line that a person can paste in any terminal to open the same shell. It holds our
+/// program, the device, and a token that works once and for `attach::COPY_FOR`. No key, passphrase,
+/// or ssh option is in it.
+pub fn copy_command(program: &Path, peer: &super::identity::DeviceId, token: &str) -> Result<String, &'static str> {
+    let command = shell_launch(program, peer, token);
     let args: Vec<&OsStr> = command.get_args().collect();
     command_line(command.get_program(), &args)
 }
@@ -250,7 +243,7 @@ pub fn test_in_terminal(dir: &Path, shell: &Path, command: &str) -> Result<(), &
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// Writes the script in `dir`, a private directory, as a new file with mode 0700. Old scripts that
-/// were never run are removed first. `command` is the ssh command of `ssh::shell_command`.
+/// were never run are removed first. `command` is the launch of `shell_launch`.
 pub fn write_script(
     dir: &Path,
     id: &str,
@@ -322,16 +315,15 @@ pub fn open_in_terminal(script: &Path) -> Result<(), &'static str> {
     Err("unsupported")
 }
 
-/// Builds the script for one device and opens it in the default terminal.
+/// Builds the script for one device and opens it in the default terminal. The script runs our
+/// program with a token that works once, and the app opens the connection for it.
 pub fn open(
     layout: &super::Layout,
-    destination: &super::destination::Destination,
+    program: &Path,
     peer: &super::identity::DeviceId,
+    token: &str,
 ) -> Result<(), &'static str> {
-    // The terminal is not the app, so it gets no passphrase. The app logs in first, and the
-    // terminal attaches to that connection.
-    ssh::open_shell_master(layout, destination, peer)?;
-    let command = ssh::shell_command(layout, destination, peer)?;
+    let command = shell_launch(program, peer, token);
     let script = write_script(&layout.remote_dir().join("terminal"), peer.as_str(), &command)?;
     open_in_terminal(&script)
 }
@@ -455,69 +447,48 @@ exec '/usr/bin/ssh' '-F' '/r s/ssh_config' '-t' '--' 'fe80::1%en0' 'shell'\n"
     }
 
     #[test]
-    fn the_script_for_a_real_destination_has_the_exact_text_and_a_private_file() {
+    fn the_script_runs_our_program_with_a_token_in_a_private_file() {
         let remote = scratch("shell-script");
-        let layout = crate::remote::Layout::for_paths(remote.clone(), None);
-        let destination = crate::remote::destination::Destination::parse("me@studio.local:2222").unwrap();
         let id = DeviceId::parse("0123456789abcdef0123456789abcdef").unwrap();
-        let command = ssh::shell_command(&layout, &destination, &id).unwrap();
+        let program = Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker");
+        let token = "ab".repeat(16);
+        let command = shell_launch(program, &id, &token);
         let dir = remote.join("terminal");
         let path = write_script(&dir, id.as_str(), &command).unwrap();
         let written = fs::read_to_string(&path).unwrap();
         let expected = format!(
-            "#!/bin/sh\nrm -f -- '{}'\nexec '/usr/bin/ssh' '-F' '{}/ssh_config' '-o' 'HostKeyAlias=lw-{}' \
-'-o' 'AddressFamily=inet' '-o' 'ControlMaster=no' '-o' 'BatchMode=yes' '-t' '-o' 'RequestTTY=force' '-l' 'me' '-p' '2222' '--' 'studio.local' 'shell'\n",
+            "#!/bin/sh\nrm -f -- '{}'\nexec '/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker' 'shell' '{}' '{token}'\n",
             path.display(),
-            remote.display(),
             id.as_str()
         );
         assert_eq!(written, expected);
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o700);
         assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
-        // The word after the destination is the fixed `shell`, and nothing else follows it.
-        assert!(written.trim_end().ends_with("'studio.local' 'shell'"));
         // A second script never replaces the first.
         let second = write_script(&dir, id.as_str(), &command).unwrap();
         assert_ne!(path, second);
-        // A path with a quote is refused and no file is written.
-        let bad = crate::remote::Layout::for_paths(remote.join("it's"), None);
-        let before = fs::read_dir(&dir).unwrap().count();
-        let command = ssh::shell_command(&bad, &destination, &id);
-        assert!(command.is_err() || write_script(&dir, id.as_str(), &command.unwrap()).is_err());
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), before);
         fs::remove_dir_all(remote).unwrap();
     }
 
     #[test]
-    fn the_copied_command_is_one_line_with_the_same_argv_and_no_key_material() {
+    fn the_copied_command_is_one_line_with_no_key_material() {
         let remote = scratch("shell-copy");
-        let layout = crate::remote::Layout::for_paths(remote.clone(), None);
-        let destination = crate::remote::destination::Destination::parse("me@studio.local:2222").unwrap();
         let id = DeviceId::parse("0123456789abcdef0123456789abcdef").unwrap();
-        // Without a master directory there is no shell master, so no line.
-        assert_eq!(copy_command(&layout, &destination, &id), Err("shellUnavailable"));
-        let line = copy_line(&layout, &destination, &id).unwrap();
+        let program = Path::new("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker");
+        let token = "cd".repeat(16);
+        let line = copy_command(program, &id, &token).unwrap();
         assert_eq!(
             line,
-            format!(
-                "'/usr/bin/ssh' '-F' '{}/ssh_config' '-o' 'HostKeyAlias=lw-{}' '-o' 'AddressFamily=inet' \
-'-o' 'ControlMaster=no' '-o' 'BatchMode=yes' '-t' '-o' 'RequestTTY=force' '-l' 'me' '-p' '2222' '--' 'studio.local' 'shell'",
-                remote.display(),
-                id.as_str()
-            )
+            format!("'/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker' 'shell' '{}' '{token}'", id.as_str())
         );
         // The script is the same command with its own removal and `exec` in front.
-        let command = ssh::shell_command(&layout, &destination, &id).unwrap();
-        let path = write_script(&remote.join("terminal"), id.as_str(), &command).unwrap();
+        let path = write_script(&remote.join("terminal"), id.as_str(), &shell_launch(program, &id, &token)).unwrap();
         assert!(fs::read_to_string(&path).unwrap().ends_with(&format!("exec {line}\n")));
         assert!(!line.contains('\n') && !line.contains("rm -f") && !line.contains("exec"));
-        // Paths and options only: no key text, and the key file is never named.
-        for word in ["PRIVATE KEY", "BEGIN", "ssh-ed25519", "ssh-rsa", "id_"] {
+        // No key text, no ssh option, and the key file is never named.
+        for word in ["PRIVATE KEY", "BEGIN", "ssh-ed25519", "id_", "-o", "ssh_config"] {
             assert!(!line.contains(word), "{word}");
         }
-        // A value that could end the quote is refused.
-        let bad = crate::remote::Layout::for_paths(remote.join("it's"), None);
-        assert!(copy_command(&bad, &destination, &id).is_err());
         fs::remove_dir_all(remote).unwrap();
     }
 
