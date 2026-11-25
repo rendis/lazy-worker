@@ -1529,18 +1529,24 @@ mod tests {
 
     #[test]
     fn connections_past_the_cap_are_turned_away() {
-        let setup = setup("cap");
+        // The held connections never say hello. A long hello limit keeps a slow machine from closing them first.
+        let setup = setup_with(Limits { hello: Duration::from_secs(10 * 60), ..LIMITS });
         // Connections that have not said hello yet count too.
         let held: Vec<_> = (0..MAX_CONNECTIONS)
             .map(|_| UnixStream::connect(&setup.socket).unwrap())
             .collect();
-        thread::sleep(Duration::from_millis(200));
-        let mut over = UnixStream::connect(&setup.socket).unwrap();
-        // macOS refuses socket options with EINVAL once the server has answered and closed, which a busy
-        // machine can reach before this line. The answer stays readable, so only the timeout is skipped.
+        // Wait until the server has counted every held connection, then the next one must be refused.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while setup.server.shared.live.load(Ordering::SeqCst) < MAX_CONNECTIONS {
+            assert!(Instant::now() < deadline, "the server did not count the held connections");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let over = UnixStream::connect(&setup.socket).unwrap();
+        // The test sends nothing. The server never reads, and a close with unread input can reset the
+        // connection on macOS before the answer is read. A busy machine can also make the server close
+        // first, and then socket options fail with EINVAL, so only the timeout is skipped.
         let _ = over.set_read_timeout(Some(Duration::from_secs(5)));
-        let mut reader = BufReader::new(over.try_clone().unwrap());
-        let _ = writeln!(over, "{{}}");
+        let mut reader = BufReader::new(over);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         assert_eq!(line.trim(), r#"{"error":"busy"}"#);
