@@ -933,8 +933,6 @@ async function save(next: Preferences): Promise<void> {
     choice("notifications", desktop.saveNotifications),
     proxyPart("role", desktop.saveProxyRole),
     proxyPart("port", desktop.saveProxyPort),
-    proxyPart("server", desktop.saveProxyServer),
-    proxyPart("allowed", desktop.saveProxyAllowed),
     proxyPart("apps", desktop.saveProxyApps),
   ];
   for (const { changed, send, done } of steps) {

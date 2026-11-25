@@ -39,7 +39,7 @@ export function isRefusedLink(error: unknown): boolean {
 
 /** The requests that only the person at the device may send. Keep it equal to `Access::LocalOnly` in `dispatch.rs`. */
 const localOnly = new Set([
-  "setProxyRole", "setProxyPort", "setProxyServer", "saveProxyApps", "saveProxyAllowed", "getProxyPeers", "getProxyLog",
+  "setProxyRole", "setProxyPort", "saveProxyApps", "getProxyPeers", "getProxyLog",
   "requestActivityAccessibility", "createAction", "updateAction", "deleteAction",
   "grantShell", "revokeShell", "dismissKeysWarning", "openShell", "shellCommand",
   "enableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openScreen",
@@ -71,8 +71,6 @@ export function refusal(
   // Keeping the Mac awake with the lid closed, and opening the app at login, only the person there turns on.
   if (command === "setLoginLaunch" && args?.enabled) return "localOnly";
   if (command === "setLidMode" && args?.mode !== undefined && args.mode !== "sleep") return "localOnly";
-  // Starting the proxy server opens a port on the device. Stopping it does not.
-  if (command === "setToolActive" && args?.tool === "proxy" && args.active) return "localOnly";
   // Turning on the start at launch arms the next launch to open the proxy clients, which run commands.
   if (command === "setStartToolsOnLaunch" && args?.enabled) return "localOnly";
   if (permissions && !permissions.control && needsControl.has(command)) return "notPermitted";

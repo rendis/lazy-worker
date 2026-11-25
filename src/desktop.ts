@@ -28,7 +28,7 @@ export type ProxyApp = {
   id: string;
   name: string;
   icon: string;
-  /** `null` keeps the built-in command. `{server}` stands for the server address. */
+  /** `null` keeps the built-in command. A Pass-through reaches it through `HTTPS_PROXY`. */
   command: string | null;
   /** True when the app has its own command. A remote device gets `command: null` and only this flag. */
   custom?: boolean;
@@ -41,12 +41,11 @@ export type ProxyApp = {
   models: ClientModels;
 };
 /**
- * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `passThrough` uses the typed
- * server address of the Client view, until paired devices replace it. `devicePlan` is not offered yet.
+ * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `devicePlan` leaves through the
+ * Pass-through of a paired device, over SSH.
  */
 export type ClientRoute =
   | { kind: "plan" }
-  | { kind: "passThrough" }
   | { kind: "provider"; server: string }
   | { kind: "devicePlan"; device: string }
   | { kind: "deviceProvider"; device: string; server: string };
@@ -54,20 +53,20 @@ export type ClientModels = { opus: string; sonnet: string; haiku: string; model:
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 export type ProxySettings = {
   role: "server" | "client";
+  /** The loopback port of this Mac's Pass-through. */
   port: number;
-  allowed: string[];
-  server: string;
   apps: ProxyApp[];
 };
 export type ProxyNetwork = { hostname: string | null; addresses: string[] };
-export type ProxyPeer = { address: string; name: string | null; connections: number; idleSeconds: number };
+/** A computer that used the Pass-through: a paired device by its id and name, or this Mac as `127.0.0.1`. */
+export type ProxyPeer = { address: string; name: string | null; device: boolean; connections: number; idleSeconds: number };
 export type ProxyLogEntry = {
   id: number;
   /** Seconds since the Unix epoch. */
   time: number;
   peer: string;
   target: string;
-  outcome: "ok" | "denied" | "blocked" | "unreachable" | "invalid";
+  outcome: "ok" | "blocked" | "unreachable" | "invalid";
 };
 export type LidMode = "sleep" | "charger" | "always";
 /** `external` means the Mac already stays awake with its lid closed, and the app did not set that. */
@@ -397,8 +396,6 @@ export const defaults: Preferences = {
   proxy: {
     role: "server",
     port: 8899,
-    allowed: [],
-    server: "",
     apps: [
       {
         id: "claude", name: "Claude", icon: "sparkles", command: null, quickStart: false, variant: "app",
@@ -448,11 +445,13 @@ function loadPreviewPreferences(): Preferences {
     caffeinate?: Omit<Partial<CaffeinateSettings>, "mode"> & { mode?: CaffeinateSettings["mode"] | "command" };
   };
   const { mode, flags, seconds, pid } = saved.caffeinate ?? {};
-  // A preview saved before the route keeps what it chose, as the native migration does.
-  type OldApp = ProxyApp & { connection?: "direct" | "proxy"; provider?: string | null };
-  const hasServer = /^[A-Za-z0-9.\-[\]:]+:\d{1,5}$/.test(saved.proxy?.server?.trim() ?? "");
-  const routeOf = ({ route, connection, provider }: OldApp): ClientRoute => route
-    ?? (provider ? { kind: "provider", server: provider } : connection !== "direct" && hasServer ? { kind: "passThrough" } : { kind: "plan" });
+  // A preview saved before the route keeps what it chose, as the native migration does. The typed Pass-through
+  // address is gone, so a route through it leaves from this Mac.
+  type OldApp = Omit<ProxyApp, "route"> & { route?: ClientRoute | { kind: "passThrough" }; connection?: "direct" | "proxy"; provider?: string | null };
+  const routeOf = ({ route, provider }: OldApp): ClientRoute => route && route.kind !== "passThrough" ? route
+    : provider && !route ? { kind: "provider", server: provider } : { kind: "plan" };
+  // The address list and the typed server address of before are gone.
+  const { allowed: _allowed, server: _server, ...savedProxy } = (saved.proxy ?? {}) as Partial<ProxySettings> & { allowed?: unknown; server?: unknown };
   return {
     ...defaults,
     ...saved,
@@ -460,8 +459,8 @@ function loadPreviewPreferences(): Preferences {
     notifications: { ...defaults.notifications, ...saved.notifications },
     proxy: {
       ...defaults.proxy,
-      ...saved.proxy,
-      apps: (saved.proxy?.apps ?? defaults.proxy.apps).map((old: OldApp) => {
+      ...savedProxy,
+      apps: ((saved.proxy?.apps ?? defaults.proxy.apps) as OldApp[]).map((old: OldApp) => {
         const { connection, provider, ...app } = old;
         return { ...app, variant: app.variant ?? "app", route: routeOf(old), models: { ...noClientModels, ...app.models } };
       }),
@@ -1170,7 +1169,7 @@ export const desktop = {
     if (native) return call("remoteCall", { id, request: { command: "getSession" } });
     return { ...(await desktop.getSession()), shell: previewShellOf(id), device: { id, name: "", kind: "desktop" } };
   },
-  /** Turns a tool of another device on or off. Starting the proxy server is for the person at that device only. */
+  /** Turns a tool of another device on or off. Control there covers its Pass-through too. */
   async remoteSetToolActive(id: string, tool: ToolId, active: boolean): Promise<Statuses> {
     if (native) return call("remoteCall", { id, request: { command: "setToolActive", args: { tool, active } } });
     if (refusal("setToolActive", { tool, active }, undefined)) throw "localOnly";
@@ -1516,18 +1515,6 @@ export const desktop = {
     previewGate("setProxyPort");
     savePreview(current => ({ ...current, proxy: { ...current.proxy, port } }));
   },
-  async saveProxyServer(server: string): Promise<void> {
-    if (native) return call("setProxyServer", { server });
-    previewGate("setProxyServer");
-    savePreview(current => ({ ...current, proxy: { ...current.proxy, server } }));
-  },
-  /** The Access list is saved on this Mac only. */
-  async saveProxyAllowed(allowed: string[]): Promise<void> {
-    if (native) return call("saveProxyAllowed", { allowed });
-    previewGate("saveProxyAllowed");
-    savePreview(current => ({ ...current, proxy: { ...current.proxy, allowed } }));
-  },
-  /** The client list holds commands to run, so it is saved on this Mac only. */
   async saveProxyApps(apps: ProxyApp[]): Promise<void> {
     if (native) return call("saveProxyApps", { apps });
     previewGate("saveProxyApps");
@@ -1575,15 +1562,15 @@ export const desktop = {
     if (!session) return [];
     const seconds = Math.floor((performance.now() - session.started) / 1000);
     return [
-      { address: "192.168.1.33", name: "MacBook-work", connections: 2 + seconds % 3, idleSeconds: seconds % 4 },
-      { address: "192.168.1.50", name: null, connections: 0, idleSeconds: 720 + seconds },
+      { address: "0123456789abcdef0123456789abcdef", name: "MacBook-work", device: true, connections: 2 + seconds % 3, idleSeconds: seconds % 4 },
+      { address: "fedcba9876543210fedcba9876543210", name: "Studio", device: true, connections: 0, idleSeconds: 720 + seconds },
     ];
   },
   async getProxyLog(): Promise<ProxyLogEntry[]> {
     if (native) return call("getProxyLog");
     const session = previewSessions.get("proxy");
     if (!session) return [];
-    const targets = ["api.anthropic.com:443", "statsig.anthropic.com:443", "api.openai.com:443", "localhost:8080"];
+    const targets = ["api.anthropic.com:443", "statsig.anthropic.com:443", "api.openai.com:443", "192.168.1.1:443"];
     const count = Math.min(200, Math.floor((performance.now() - session.started) / 2500) + 1);
     const now = Math.floor(Date.now() / 1000);
     return Array.from({ length: count }, (_, index): ProxyLogEntry => {
@@ -1592,9 +1579,9 @@ export const desktop = {
       return {
         id,
         time: now - index * 3,
-        peer: id % 7 === 6 ? "192.168.1.77" : "192.168.1.33",
-        target: id % 7 === 6 ? "" : target,
-        outcome: id % 7 === 6 ? "denied" : target.startsWith("localhost") ? "blocked" : "ok",
+        peer: "MacBook-work",
+        target,
+        outcome: target.startsWith("192.168.") ? "blocked" : "ok",
       };
     });
   },
@@ -1941,11 +1928,16 @@ export const desktop = {
   async detectProxyApps(): Promise<ProxyInstalls> {
     return native ? call("detectProxyApps") : { claudeCode: true, claudeApp: true, codexCode: false, codexApp: true };
   },
-  async checkProxyServer(address: string): Promise<boolean> {
-    return native ? call("checkProxyServer", { address }) : !address.startsWith("offline");
-  },
+  /** Opens a proxy client. One that leaves through the Pass-through of a device needs Control there and that Pass-through on. */
   async launchProxyApp(id: string): Promise<void> {
     if (native) return call("launchProxyApp", { id });
+    const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
+    if (app?.route.kind === "devicePlan") {
+      if (app.command === null && app.variant === "app") throw "passThroughNeedsCode";
+      const shared = await desktop.remoteSharedProviders(app.route.device);
+      if (!shared.control) throw "passThroughNeedsControl";
+      if (!shared.passThrough) throw "passThroughOffOn";
+    }
   },
   async getProviderTemplates(): Promise<ProviderTemplate[]> {
     return native ? call("getProviderTemplates") : previewTemplates;
@@ -2040,14 +2032,14 @@ export const desktop = {
   },
   /**
    * Every provider server of the controlled device `id`, whether its Pass-through runs, and whether this Mac has Control there.
-   * A preview: `studio` gave Control and has a Kimi server for both clients and a DeepSeek server for Claude Code only, `?providers-off`
-   * gives it none, and `?pass-through` runs its Pass-through. With `?route-samples`, `lab` has an OpenRouter server and gave no Control,
-   * and `old` has a Kimi server.
+   * A preview: `studio` gave Control and has a Kimi server for both clients and a DeepSeek server for Claude Code only, and
+   * `?providers-off` gives it none. Its Pass-through runs while its proxy tool runs. With `?route-samples`, `lab` has an
+   * OpenRouter server and gave no Control, and `old` has a Kimi server.
    */
   async remoteSharedProviders(id: string): Promise<SharedProviders> {
     if (native) return call("remoteCall", { id, request: { command: "getSharedProviders" } });
     if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
-    const passThrough = previewQuery.has("pass-through");
+    const passThrough = previewRemoteStatuses(id).proxy.mode !== "off";
     await new Promise(resolve => setTimeout(resolve, 400));
     const on = (server: string) => previewRemoteProvidersOn.has(`${id} ${server}`);
     const kimi: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };

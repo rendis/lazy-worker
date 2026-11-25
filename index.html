@@ -324,7 +324,7 @@
                   <span class="tool-name"><i data-lucide="server"></i><strong id="proxy-passthrough-name" data-text="proxyPassThrough">Pass-through</strong></span>
                   <span class="tip option-info proxy-built-in" tabindex="0" role="img" data-tip-text="proxyPassThroughBuiltIn"><i data-lucide="lock-keyhole" aria-hidden="true"></i></span>
                   <span class="proxy-card-line">
-                    <span class="proxy-card-port" id="proxy-passthrough-port"></span>
+                    <span class="proxy-card-port" id="proxy-passthrough-use"></span>
                     <span class="status" data-tool-status="proxy" data-mode="off" role="status">Off</span>
                   </span>
                   <label class="switch catalog-switch" data-quick-start-hint>
@@ -358,15 +358,6 @@
             </div>
 
             <div id="proxy-client" hidden>
-              <div class="setting-row">
-                <i data-lucide="link"></i>
-                <label class="setting-label" for="proxy-server-address" data-text="proxyServerAddress">Server</label>
-                <div class="proxy-server-entry">
-                  <span class="proxy-state" id="proxy-server-state" role="status" data-tone="idle"></span>
-                  <input class="field" id="proxy-server-address" type="text" autocomplete="off" spellcheck="false"
-                    placeholder="studio.local:8899" disabled />
-                </div>
-              </div>
               <h2 class="section-label" data-text="proxyOpenWith">Open through the proxy</h2>
               <div class="tool-catalog proxy-cards" id="proxy-apps">
                 <button type="button" class="proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
@@ -720,30 +711,12 @@
                 <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
               </div>
               <div class="setting-row">
-                <i data-lucide="link"></i>
-                <span class="setting-label" data-text="proxyAddress">Address</span>
-                <div class="proxy-addresses" id="proxy-addresses"></div>
-              </div>
-              <div class="setting-row">
-                <i data-lucide="shield"></i>
+                <i data-lucide="monitor-smartphone"></i>
                 <div>
-                  <span class="setting-label" data-text="proxyAccess">Access</span>
-                  <p class="setting-note" id="proxy-access-note"></p>
+                  <span class="setting-label" data-text="proxyPeers">Connected</span>
+                  <p class="setting-note" data-text="passThroughFor">For your other computers with Control. They reach it over SSH.</p>
                 </div>
-                <div class="proxy-access">
-                  <ul class="chips" id="proxy-allowed"></ul>
-                  <form id="proxy-allow-form" novalidate>
-                    <input class="field" id="proxy-allow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"
-                      placeholder="192.168.1.33" maxlength="15" data-label="proxyAllow" aria-label="Allow an IP address"
-                      aria-describedby="proxy-access-note" disabled />
-                    <button type="submit" class="icon-button" data-label="proxyAllow" aria-label="Allow an IP address"><i data-lucide="plus"></i></button>
-                  </form>
-                </div>
-              </div>
-              <div class="setting-row">
-                <i data-lucide="monitor"></i>
-                <span class="setting-label" data-text="proxyPeers">Connected</span>
-                <ul class="proxy-peers" id="proxy-peers"></ul>
+                <span class="setting-note proxy-connected" id="proxy-connected" role="status"></span>
               </div>
               <div class="setting-row">
                 <i data-lucide="zap"></i>
