@@ -67,6 +67,8 @@ export type ProxyLogEntry = {
   peer: string;
   target: string;
   outcome: "ok" | "blocked" | "unreachable" | "invalid";
+  /** Why this Mac could not open the way to another device's Pass-through, as a code. */
+  reason?: string;
 };
 export type LidMode = "sleep" | "charger" | "always";
 /** `external` means the Mac already stays awake with its lid closed, and the app did not set that. */
