@@ -262,6 +262,8 @@ pub trait Host: Send + Sync + 'static {
     }
     /// A send to a device failed. The item says why.
     fn failed(&self, _party: &Party, _item: &Item) {}
+    /// Items were deleted: the one named, or the whole conversation with `None`. What the bell keeps of them goes too.
+    fn removed(&self, _party: &Party, _id: Option<&str>) {}
     /// Runs work off the caller's thread.
     fn spawn(&self, work: Box<dyn FnOnce() + Send>) {
         let _ = std::thread::Builder::new().name("mailbox".into()).spawn(work);
@@ -1101,6 +1103,7 @@ impl Mailbox {
         Self::drop_owned(&gone);
         self.save(&inner, party);
         drop(inner);
+        self.host.removed(party, Some(id));
         self.host.changed(party);
         Ok(())
     }
@@ -1119,6 +1122,7 @@ impl Mailbox {
         }
         self.save(&inner, party);
         drop(inner);
+        self.host.removed(party, None);
         self.host.changed(party);
     }
 
@@ -1757,6 +1761,7 @@ impl Host for AppHost {
             }
         };
         params.insert("detail".to_owned(), "mailboxOpen".to_owned());
+        params.insert(crate::inbox::ITEM_PARAM.to_owned(), item.id.clone());
         crate::inbox::record(
             &self.0,
             crate::inbox::NewEntry { kind: crate::inbox::Kind::Message, key: key.to_owned(), params, route: Some(party.route()) },
@@ -1781,12 +1786,17 @@ impl Host for AppHost {
         if let Some(reason) = &item.error {
             params.insert("detail".to_owned(), reason.clone());
         }
+        params.insert(crate::inbox::ITEM_PARAM.to_owned(), item.id.clone());
         crate::inbox::record(
             &self.0,
             crate::inbox::NewEntry { kind: crate::inbox::Kind::Error, key: "mailboxSendFailed".to_owned(), params, route: Some(party.route()) },
             crate::inbox::Alert::No,
             crate::inbox::Repeat::Allow,
         );
+    }
+
+    fn removed(&self, party: &Party, id: Option<&str>) {
+        crate::inbox::dismiss_item(&self.0, &party.route(), id);
     }
 
     fn name_of(&self, party: &Party) -> Option<String> {
@@ -1899,6 +1909,7 @@ mod tests {
         allowed: Arc<AtomicBool>,
         arrived: Arc<Mutex<Vec<Item>>>,
         failed: Arc<Mutex<Vec<Item>>>,
+        removed: Arc<Mutex<Vec<(Party, Option<String>)>>>,
     }
 
     impl Host for TestHost {
@@ -1932,6 +1943,9 @@ mod tests {
         fn failed(&self, _party: &Party, item: &Item) {
             self.failed.lock().unwrap().push(item.clone());
         }
+        fn removed(&self, party: &Party, id: Option<&str>) {
+            self.removed.lock().unwrap().push((party.clone(), id.map(str::to_owned)));
+        }
         fn spawn(&self, work: Box<dyn FnOnce() + Send>) {
             work();
         }
@@ -1947,6 +1961,7 @@ mod tests {
         refuse: Arc<AtomicBool>,
         a_failed: Arc<Mutex<Vec<Item>>>,
         link_error: Arc<Mutex<Option<&'static str>>>,
+        b_removed: Arc<Mutex<Vec<(Party, Option<String>)>>>,
     }
 
     impl Drop for Pair {
@@ -1963,11 +1978,12 @@ mod tests {
         let refuse = Arc::new(AtomicBool::new(false));
         let link_error: Arc<Mutex<Option<&'static str>>> = Arc::default();
         let a_failed: Arc<Mutex<Vec<Item>>> = Arc::default();
+        let b_removed: Arc<Mutex<Vec<(Party, Option<String>)>>> = Arc::default();
         let b = Mailbox::open(
             root.join("b"),
             None,
             Some(root.join("b-downloads")),
-            TestHost { name: "Laptop", to_b: None, transfers: None, allowed: b_allowed.clone(), arrived: b_arrived.clone(), failed: Arc::default() },
+            TestHost { name: "Laptop", to_b: None, transfers: None, allowed: b_allowed.clone(), arrived: b_arrived.clone(), failed: Arc::default(), removed: b_removed.clone() },
         )
         .unwrap();
         slot.set(b.clone()).ok().unwrap();
@@ -1982,10 +1998,11 @@ mod tests {
                 allowed: Arc::new(AtomicBool::new(true)),
                 arrived: a_arrived.clone(),
                 failed: a_failed.clone(),
+                removed: Arc::default(),
             },
         )
         .unwrap();
-        Pair { root, a, b, b_allowed, a_arrived, b_arrived, refuse, a_failed, link_error }
+        Pair { root, a, b, b_allowed, a_arrived, b_arrived, refuse, a_failed, link_error, b_removed }
     }
 
     fn wait(what: impl Fn() -> bool) {
@@ -2013,6 +2030,19 @@ mod tests {
         assert_eq!(clean_file_name("a\u{0}b\u{200B}c.txt"), "abc.txt");
         assert!(clean_file_name(&"é".repeat(300)).len() <= MAX_NAME);
         assert!(is_id(A) && !is_id("ABC") && !is_id(&A.replace('a', "g")));
+    }
+
+    #[test]
+    fn deleting_a_message_or_a_conversation_tells_the_bell() {
+        let pair = pair();
+        let peer = Party::Peer(A.into());
+        pair.b.put(A, &new_id(), "first").unwrap();
+        pair.b.put(A, &new_id(), "second").unwrap();
+        let first = pair.b.items(&peer)[0].id.clone();
+        pair.b.remove(&peer, &first).unwrap();
+        pair.b.clear(&peer);
+        assert_eq!(*pair.b_removed.lock().unwrap(), vec![(peer.clone(), Some(first)), (peer.clone(), None)]);
+        assert!(pair.b.items(&peer).is_empty());
     }
 
     #[test]
