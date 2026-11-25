@@ -90,16 +90,15 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 
 **AI Proxy**
 
-- Works in one of two roles. A **Server** shares its connection. A **Client** opens AI tools through a server.
-- Server: runs an HTTP and HTTPS forward proxy inside the app, on a port you choose. It needs no other software.
-- Server: shows its addresses to copy, as an IP address and as a `.local` name.
-- Server: accepts only computers on your local network, or only the IP addresses you list under **Access**. It never connects to services on its own computer.
-- Server: lists the computers that use it, with their open connections and the time since their last activity.
-- Server: shows each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
-- Client: checks that the server answers at the address you enter.
-- Client: opens Claude or Codex through the server, as the desktop app or as the command-line tool. It detects which ones are installed.
+- Works in one of two roles. A **Server** shares its connection. A **Client** opens AI tools through another computer of yours.
+- Server: runs the Pass-through, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this Mac only.
+- Server: serves only your paired computers with Control, over SSH. It reaches the public internet only, on ports 443 and 80, never this Mac or its network.
+- Server: shows how many computers use it now, and each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
+- Client: lists each paired computer with its Pass-through first, and turns that Pass-through on or off from here.
+- Client: opens Claude Code or Codex through the Pass-through of another computer, with a proxy key that only that launch has. It detects which tools are installed.
+- Client: opens Claude or Codex straight from this Mac, as the desktop app or as the command-line tool.
 - Client: shows the command behind each tool. You can copy it, edit it, or restore it.
-- Client: runs commands of your own for other tools, each with a name and an icon. `{server}` stands for the server address.
+- Client: runs commands of your own for other tools, each with a name and an icon. Through a Pass-through, a command gets the proxy in `HTTPS_PROXY`.
 
 **Devices**
 
@@ -214,7 +213,7 @@ Lazy Worker runs on macOS 12 or later. Activity and Hide while sharing need the 
 
 - **No account.** Your settings stay on your Mac.
 - **No keystrokes.** Activity reads how long your Mac has been idle. It records nothing you type.
-- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it. By default, it serves only computers on your local network.
+- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it, and only for your paired computers with Control, over SSH.
 
 <br>
 
