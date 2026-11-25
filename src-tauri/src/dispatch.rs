@@ -353,6 +353,9 @@ pub enum Request {
     /// asking device has Control, which lets it use them and gives their model names. Never an
     /// address, a header, a variable, or a key.
     GetSharedProviders,
+    /// The models of a provider server here, as its provider lists them with the key of this Mac, for
+    /// each side. Names only, kept for the session. A server that is off lists nothing.
+    ListProviderModels { id: String },
     /// The notifications of the bell, newest first.
     ListNotifications,
     /// Removes the named notifications from the bell.
@@ -470,7 +473,9 @@ impl Request {
             | Self::GetProviderTemplates
             | Self::GetProviderServers
             // A gateway listens on loopback only and spends nothing by itself: a launch or a granted stream does.
-            | Self::SetProviderActive { .. } => Access::Control,
+            | Self::SetProviderActive { .. }
+            // Control lets a device use these servers, so it may see what they offer. Names only.
+            | Self::ListProviderModels { .. } => Access::Control,
             // A Mac kept awake with its lid closed can overheat in a bag, and a login item starts the
             // app for every later session. Only the person here turns either on.
             Self::SetLoginLaunch { enabled: true } | Self::SetLidMode { .. } => Access::LocalOnly,
@@ -677,6 +682,7 @@ impl Request {
             | Self::HasProviderKey { .. }
             | Self::GetProviderLog
             | Self::GetSharedProviders
+            | Self::ListProviderModels { .. }
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
             Self::CheckForUpdate
@@ -924,6 +930,7 @@ impl Request {
             | Self::GetProviderLog
             | Self::LaunchWithProvider { .. }
             | Self::GetSharedProviders
+            | Self::ListProviderModels { .. }
             // The bell is hidden in a window that controls a device, and a device never reads another's bell.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -1042,6 +1049,7 @@ impl Request {
                 | Self::RenameEntry { .. }
                 | Self::GetSharedProviders
                 | Self::SetProviderActive { .. }
+                | Self::ListProviderModels { .. }
         )
     }
 }
@@ -2212,7 +2220,8 @@ async fn run(
         | Request::SetProviderActive { .. }
         | Request::GetProviderLog
         | Request::LaunchWithProvider { .. }
-        | Request::GetSharedProviders) => {
+        | Request::GetSharedProviders
+        | Request::ListProviderModels { .. }) => {
             #[cfg(unix)]
             return providers_request(request, origin, app, controller).await;
             #[cfg(not(unix))]
@@ -2418,6 +2427,10 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                 json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control })
             }))
             .await
+        }
+        Request::ListProviderModels { id } => {
+            let server = find(&id)?;
+            blocking(Box::new(move || json(providers.list_models(&server)?))).await
         }
         _ => Err("badRequest"),
     }
@@ -3636,6 +3649,18 @@ mod tests {
         assert!(shared.is_read() && !shared.runs_on_viewer() && shared.may_be_called_remotely());
         assert_eq!(allowed(NONE, &shared, &preferences), Ok(()));
         assert_eq!(plan(&Route::Device("d".into()), &shared), Plan::Forward("d".into()));
+    }
+
+    #[test]
+    fn only_a_device_with_control_lists_the_models_of_a_server() {
+        let preferences = Preferences::default();
+        let parsed = request(json!({"command": "listProviderModels", "args": {"id": "p-kimi"}}));
+        assert_eq!(parsed.access(&preferences), Access::Control);
+        assert!(parsed.is_read() && !parsed.runs_on_viewer() && parsed.may_be_called_remotely());
+        assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+        assert_eq!(allowed(CONTROL, &parsed, &preferences), Ok(()));
+        assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
+        assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
     }
 
     #[test]
