@@ -606,7 +606,8 @@ impl Files {
         let (parent, old) = self.child(&root, path)?;
         let from = parent.join(&old);
         let to = parent.join(name);
-        if self.is_protected(&from) || self.is_protected(&to) {
+        // A folder that holds a protected path keeps its name too: moving it would free the old path.
+        if self.holds_protected(&from) || self.is_protected(&to) {
             return Err("filesProtected");
         }
         let meta = fs::symlink_metadata(&from).map_err(|error| io_code(&error))?;
@@ -749,9 +750,22 @@ fn is_protected(protected: &[PathBuf], path: &Path) -> bool {
     })
 }
 
-/// The paths that are never shared. Existing ones are made canonical.
-pub fn protected_paths(config_dir: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
-    let candidates = config_dir.map(Path::to_path_buf).into_iter().chain(home.map(|home| home.join(".ssh")));
+/// The paths that are never shared: the app's data, the SSH keys, and the app itself, whose
+/// program every `authorized_keys` line runs. `app` is the running program; its `.app` bundle is
+/// protected whole. Existing paths are made canonical.
+pub fn protected_paths(config_dir: Option<&Path>, home: Option<&Path>, app: Option<&Path>) -> Vec<PathBuf> {
+    let app = app.map(|program| {
+        program
+            .ancestors()
+            .find(|folder| folder.extension().is_some_and(|extension| extension == "app"))
+            .unwrap_or(program)
+            .to_path_buf()
+    });
+    let candidates = config_dir
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(home.map(|home| home.join(".ssh")))
+        .chain(app);
     candidates
         .map(|path| fs::canonicalize(&path).unwrap_or(path))
         .collect()
@@ -1136,6 +1150,34 @@ mod tests {
             );
         }
         assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": ".ssh", "name": "keys"}})), Err("filesProtected"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_app_that_the_forced_command_runs_is_protected() {
+        let base = fs::canonicalize(scratch("files-protected-app")).unwrap();
+        let exe = base.join("Applications/Lazy Worker.app/Contents/MacOS/lazy-worker");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"app").unwrap();
+        let protected = protected_paths(None, None, Some(&exe));
+        assert_eq!(protected, [base.join("Applications/Lazy Worker.app")]);
+        // A program outside a bundle protects itself alone.
+        let loose = base.join("lazy-worker");
+        fs::write(&loose, b"app").unwrap();
+        assert_eq!(protected_paths(None, None, Some(&loose)), [loose.clone()]);
+        let files = files(grant(&[&base], FilesMode::ReadWrite), protected);
+        let root = roots(&files.grant)[0].id.clone();
+        let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
+        let macos = "Applications/Lazy Worker.app/Contents/MacOS";
+        assert_eq!(
+            call(json!({"command": "beginUpload", "args": {"root": root, "path": macos, "name": "lazy-worker", "size": 1}})),
+            Err("filesProtected")
+        );
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": "Applications/Lazy Worker.app", "name": "x.app"}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "deleteEntry", "args": {"root": root, "path": "Applications", "recursive": true}})), Err("filesProtected"));
+        // Moving a folder above it would let a new app take its place at the old path.
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": "Applications", "name": "Old"}})), Err("filesProtected"));
+        assert_eq!(fs::read(&exe).unwrap(), b"app");
         let _ = fs::remove_dir_all(&base);
     }
 

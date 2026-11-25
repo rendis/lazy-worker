@@ -592,7 +592,8 @@ impl Service {
     }
 
     fn protected(&self, running: &Running) -> Vec<PathBuf> {
-        files::protected_paths(running.layout.remote_dir().parent(), running.home.as_deref())
+        let program = std::env::current_exe().ok();
+        files::protected_paths(running.layout.remote_dir().parent(), running.home.as_deref(), program.as_deref())
     }
 
     /// What one device may do with files here, read just now. A device that has no grant, or whose
