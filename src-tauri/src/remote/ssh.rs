@@ -404,7 +404,7 @@ pub(super) fn tool(program: &str) -> Command {
 }
 
 /// True for a multicast DNS name: a host that ends in `.local`, with or without the final dot.
-fn is_local_name(host: &str) -> bool {
+pub(super) fn is_local_name(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     host.ends_with(".local") || host.ends_with(".local.")
 }

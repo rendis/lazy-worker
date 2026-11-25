@@ -4,7 +4,7 @@
 use super::{
     authorized_keys::AuthorizedKeys,
     client::{Clients, SshTransport},
-    controlled::{Controlled, Store},
+    controlled::{Controlled, SshProbe, Store},
     destination::Destination,
     files::{self, Files, Uploads},
     icons::Icons,
@@ -210,7 +210,12 @@ impl Service {
             keys.clone(),
             own.clone(),
         ));
-        let controlled = Store::open(layout.devices_file());
+        let controlled = Store::open(
+            layout.devices_file(),
+            Arc::new(SshProbe::new(layout.clone())),
+        );
+        // New links ask the store which address of a device answers.
+        let routes = controlled.as_ref().ok().cloned();
         let server = Server::start(
             layout.socket_file(),
             peers.clone(),
@@ -226,7 +231,7 @@ impl Service {
             pairing,
             own,
             controlled,
-            clients: Clients::new(SshTransport::new(layout.clone())),
+            clients: Clients::new(SshTransport::new(layout.clone(), routes)),
             icons: Icons::open(layout.icons_dir()),
             server,
             watch: Watch::default(),
