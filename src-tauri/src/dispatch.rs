@@ -28,6 +28,13 @@ use crate::providers::ProviderServer;
 /// Providers exist only where the gateway runs. Elsewhere their requests parse and answer `unsupported`.
 #[cfg(not(unix))]
 type ProviderServer = Value;
+#[cfg(unix)]
+use crate::remote::{controlled::Share as HubShare, hub_channels::HubShares};
+/// Sharing between a hub and its devices runs over SSH, which only Unix has here.
+#[cfg(not(unix))]
+type HubShare = Value;
+#[cfg(not(unix))]
+type HubShares = Value;
 
 /// What a request needs from its origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -321,6 +328,21 @@ pub enum Request {
     },
     /// Sends one of a few requests to a paired device, for the Devices view.
     RemoteCall { id: String, request: Value },
+    /// What this Mac, as the hub, shares with a device it controls: its Pass-through and provider
+    /// servers. Only the person here sets it, and turning a service off ends its channels at once.
+    SetHubShare { id: String, share: HubShare },
+    /// What the device that controls this one shares with it now, as data. Only that device sends
+    /// it, over its own dispatch to this one. Nothing in it runs here.
+    SetHubShares { shares: HubShares },
+    /// What each device that controls this one shares with it, for the route list here.
+    GetHubShares,
+    /// Whether the network of the hub `hub` inspects encrypted traffic, through a standby channel of
+    /// its Pass-through, checked against the trust store of this Mac. It sends no request.
+    CheckHubPassThrough {
+        hub: String,
+        #[serde(default)]
+        again: bool,
+    },
     /// The providers the app knows, to start a provider server from.
     GetProviderTemplates,
     /// The provider servers with their state. A remote origin gets the id, name, template, icon, port,
@@ -521,9 +543,15 @@ impl Request {
             // The Pass-through listens on loopback only, and only a device with Control reaches it, over SSH.
             // Control turns it on or off like every other tool, and the change is a security event here.
             Self::SetToolActive { .. } => Access::Control,
+            // Only the device that controls this one, which Control names. The handler refuses the person here.
+            Self::SetHubShares { .. } => Access::Control,
             // Leaving through the Pass-through of another device uses this device's Control there.
             Self::LaunchProxyApp { id }
-                if preferences.proxy.apps.iter().any(|app| app.id == *id && matches!(app.route, proxy::Route::DevicePlan { .. })) =>
+                if preferences
+                    .proxy
+                    .apps
+                    .iter()
+                    .any(|app| app.id == *id && matches!(app.route, proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. })) =>
             {
                 Access::LocalOnly
             }
@@ -580,6 +608,10 @@ impl Request {
             | Self::CheckDevice { .. }
             // It uses this Mac's Control on that device and the trust store of this Mac.
             | Self::CheckPassThrough { .. }
+            // The hub decides alone what it shares, and only the person at a device reads and checks what reaches it.
+            | Self::SetHubShare { .. }
+            | Self::GetHubShares
+            | Self::CheckHubPassThrough { .. }
             // Files that a device reaches are the person's to share, and so are the transfers that start here.
             | Self::GrantFiles { .. }
             | Self::RevokeFiles { .. }
@@ -685,8 +717,11 @@ impl Request {
             | Self::GetSharedProviders
             | Self::ListProviderModels { .. }
             | Self::CheckPassThrough { .. }
+            | Self::GetHubShares
+            | Self::CheckHubPassThrough { .. }
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
+            Self::SetHubShare { .. } | Self::SetHubShares { .. } => false,
             Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
@@ -816,6 +851,7 @@ impl Request {
     pub fn runs_on_viewer(&self) -> bool {
         match self {
             Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::WindowReady => true,
+            Self::SetHubShare { .. } | Self::SetHubShares { .. } | Self::GetHubShares | Self::CheckHubPassThrough { .. } => false,
             Self::GetPreferences
             | Self::GetFirstRun
             | Self::GetSession
@@ -984,6 +1020,9 @@ impl Request {
                 | Self::ActionCommandLine { .. }
                 | Self::CheckDevice { .. }
                 | Self::CheckPassThrough { .. }
+                | Self::SetHubShare { .. }
+                | Self::GetHubShares
+                | Self::CheckHubPassThrough { .. }
                 | Self::PickFiles
                 | Self::PickFolder
                 | Self::PickSaveFile { .. }
@@ -1848,6 +1887,83 @@ async fn run(
                 Err("unsupported")
             }
         }
+        Request::SetHubShare { id, share } => {
+            #[cfg(unix)]
+            {
+                let app = app.clone();
+                return tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<crate::remote::service::Service>().set_hub_share(&id, &share).map(|()| Value::Null)
+                })
+                .await
+                .map_err(|_| "workerUnavailable")?;
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (id, share);
+                Err("unsupported")
+            }
+        }
+        Request::SetHubShares { shares } => {
+            #[cfg(unix)]
+            {
+                // Only the device that controls this one sends it, never the person here.
+                let hub = origin.peer().ok_or("notPermitted")?.to_owned();
+                let service = app.state::<crate::remote::service::Service>();
+                let outcome = service.set_hub_shares(&hub, shares);
+                let entry = crate::remote::log::Entry::new(Some(&hub), None, "hubSharesSet", outcome.as_ref().err().copied().unwrap_or("ok"));
+                service.record(entry);
+                return outcome.map(|_| Value::Null);
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = shares;
+                Err("unsupported")
+            }
+        }
+        Request::GetHubShares => {
+            #[cfg(unix)]
+            {
+                use crate::remote::stream::Service as Shared;
+                let service = app.state::<crate::remote::service::Service>();
+                let list: Vec<Value> = service
+                    .hub_shares()
+                    .into_iter()
+                    .map(|(hub, name, shares)| {
+                        // Whether a standby channel waits now, for each service, so the list can say "not ready".
+                        let ready: serde_json::Map<String, Value> = std::iter::once(Shared::PassThrough)
+                            .filter(|_| shares.pass_through)
+                            .chain(shares.providers.iter().map(|server| Shared::Provider(server.id.clone())))
+                            .map(|shared| (shared.argument(), Value::Bool(service.hub_idle(&hub, &shared) > 0)))
+                            .collect();
+                        serde_json::json!({ "hub": hub, "name": name, "shares": shares, "ready": ready })
+                    })
+                    .collect();
+                return Ok(Value::Array(list));
+            }
+            #[cfg(not(unix))]
+            Err("unsupported")
+        }
+        Request::CheckHubPassThrough { hub, again } => {
+            #[cfg(unix)]
+            {
+                let providers = locked("workerUnavailable")?.providers.clone();
+                let app = app.clone();
+                return tauri::async_runtime::spawn_blocking(move || {
+                    let service = app.state::<crate::remote::service::Service>();
+                    if !service.hub_share(&hub).is_some_and(|shares| shares.pass_through) {
+                        return Err("hubNotShared");
+                    }
+                    json(providers.check_hub_pass_through(&hub, again, service.hub_streams()?)?)
+                })
+                .await
+                .map_err(|_| "workerUnavailable")?;
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (hub, again);
+                Err("unsupported")
+            }
+        }
         Request::SetPinnedApps { id, bundle_ids } => {
             #[cfg(unix)]
             return app
@@ -2206,8 +2322,10 @@ async fn run(
         Request::LaunchProxyApp { id } => {
             let settings = locked("proxyLaunchFailed")?.activity.preferences().proxy;
             #[cfg(unix)]
-            if let Some(proxy::Route::DevicePlan { device }) = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
-                return launch_through_device(app, controller, &settings, &id, device).await;
+            match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
+                Some(proxy::Route::DevicePlan { device }) => return launch_through_device(app, controller, &settings, &id, device).await,
+                Some(proxy::Route::HubPassThrough { hub }) => return launch_through_hub(app, controller, &settings, &id, hub).await,
+                _ => {}
             }
             json(
                 tauri::async_runtime::spawn_blocking(move || proxy::launch(&settings, &id))
@@ -2308,6 +2426,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                 (saved, list)
             };
             providers.apply(&list);
+            app.state::<Service>().hub_changed();
             json(saved)
         }
         Request::DeleteProviderServer { id } => {
@@ -2323,6 +2442,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                 preferences.proxy.keep_providers(|provider| provider != id);
                 tools.activity.save_preferences(preferences)?;
             }
+            app.state::<Service>().hub_changed();
             blocking(Box::new(move || providers.delete_server(&id).map(|()| Value::Null))).await
         }
         Request::SetProviderKey { id, key } => {
@@ -2426,7 +2546,35 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                     }))
                     .await
                 }
-                proxy::Route::Plan | proxy::Route::DevicePlan { .. } => Err("providerInvalid"),
+                // The hub said what it shares, with the model names. Its key stays there.
+                proxy::Route::HubProvider { hub, server } => {
+                    let app = app.clone();
+                    blocking(Box::new(move || {
+                        let service = app.state::<Service>();
+                        let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
+                        let mut stand_in = shared
+                            .providers
+                            .iter()
+                            .find(|shared| shared.id == server)
+                            .ok_or("hubNotShared")?
+                            .stand_in()?;
+                        let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
+                        let shell = crate::actions::login_shell();
+                        providers
+                            .launch_device(
+                                &hub,
+                                &stand_in,
+                                &client,
+                                model.as_deref(),
+                                &shell.to_string_lossy(),
+                                &proxy::open_in_terminal,
+                                service.hub_streams()?,
+                            )
+                            .map(|()| Value::Null)
+                    }))
+                    .await
+                }
+                proxy::Route::Plan | proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. } => Err("providerInvalid"),
             }
         }
         Request::GetSharedProviders => {
@@ -2460,6 +2608,71 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
     }
 }
 
+/// How a client leaves through a Pass-through over SSH: the Code form or a command of the user's own
+/// takes the proxy key of its launch. A desktop app cannot.
+#[cfg(unix)]
+enum PassThroughForm {
+    Keyed(crate::providers::launch::Client),
+    Desktop,
+}
+
+/// The form and the name of the client `id` for a launch through a Pass-through over SSH.
+#[cfg(unix)]
+fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassThroughForm, String), &'static str> {
+    use crate::providers::launch::Client;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let form = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
+        // `open` gives the proxy to the app itself, so a command of the user's own cannot carry it.
+        ("claude" | "codex", proxy::Variant::App, Some(_)) => return Err("passThroughAppEdited"),
+        ("claude" | "codex", proxy::Variant::App, None) => PassThroughForm::Desktop,
+        ("claude", proxy::Variant::Code, _) => PassThroughForm::Keyed(Client::ClaudeCode),
+        ("codex", proxy::Variant::Code, _) => PassThroughForm::Keyed(Client::Codex),
+        (_, _, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (_, _, Some(command)) => PassThroughForm::Keyed(Client::Other(command.clone())),
+        (_, _, None) => return Err("proxyLaunchFailed"),
+    };
+    Ok((form, client_app.name.clone()))
+}
+
+/// Opens a client whose plan leaves through the Pass-through that the hub `hub`, which controls this
+/// device, shares with it. Every connection takes one standby channel that the hub opened here: this
+/// device never connects to the hub. The App form gets the keyless listener, as for a device.
+#[cfg(unix)]
+pub(crate) async fn launch_through_hub(
+    app: &AppHandle,
+    controller: &Controller,
+    settings: &proxy::ProxySettings,
+    id: &str,
+    hub: String,
+) -> Result<Value, &'static str> {
+    use crate::remote::service::Service;
+    let (form, name) = pass_through_form(settings, id)?;
+    let id = id.to_owned();
+    let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
+        if !shared.pass_through {
+            return Err("hubNotShared");
+        }
+        if !shared.pass_through_on {
+            return Err("passThroughOffOn");
+        }
+        let streams = service.hub_streams()?;
+        match form {
+            PassThroughForm::Keyed(client) => {
+                let shell = crate::actions::login_shell();
+                providers.launch_pass_through(&hub, &client, &shell.to_string_lossy(), &proxy::open_in_terminal, streams)
+            }
+            PassThroughForm::Desktop => providers.launch_pass_through_app(&hub, &id, &name, std::sync::Arc::new(proxy::SystemDesktop), streams),
+        }
+        .map(|()| Value::Null)
+    })
+    .await
+    .map_err(|_| "proxyLaunchFailed")?
+}
+
 /// Opens a client whose plan leaves through the Pass-through of the paired device `device`. That
 /// device says whether this Mac has Control there and whether its Pass-through is on. A desktop app
 /// cannot pass the proxy key of a launch, so this needs the Code form or a command of the user's own.
@@ -2471,25 +2684,8 @@ pub(crate) async fn launch_through_device(
     id: &str,
     device: String,
 ) -> Result<Value, &'static str> {
-    use crate::providers::launch::Client;
     use crate::remote::service::Service;
-    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
-    /// The Code form or a command of the user's own takes the proxy key. A desktop app cannot.
-    enum Form {
-        Keyed(Client),
-        Desktop,
-    }
-    let form = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
-        // `open` gives the proxy to the app itself, so a command of the user's own cannot carry it.
-        ("claude" | "codex", proxy::Variant::App, Some(_)) => return Err("passThroughAppEdited"),
-        ("claude" | "codex", proxy::Variant::App, None) => Form::Desktop,
-        ("claude", proxy::Variant::Code, _) => Form::Keyed(Client::ClaudeCode),
-        ("codex", proxy::Variant::Code, _) => Form::Keyed(Client::Codex),
-        (_, _, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
-        (_, _, Some(command)) => Form::Keyed(Client::Other(command.clone())),
-        (_, _, None) => return Err("proxyLaunchFailed"),
-    };
-    let name = client_app.name.clone();
+    let (form, name) = pass_through_form(settings, id)?;
     let id = id.to_owned();
     let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
     let app = app.clone();
@@ -2505,16 +2701,26 @@ pub(crate) async fn launch_through_device(
         }
         let streams = service.device_streams()?;
         match form {
-            Form::Keyed(client) => {
+            PassThroughForm::Keyed(client) => {
                 let shell = crate::actions::login_shell();
                 providers.launch_pass_through(&device, &client, &shell.to_string_lossy(), &proxy::open_in_terminal, streams)
             }
-            Form::Desktop => providers.launch_pass_through_app(&device, &id, &name, std::sync::Arc::new(proxy::SystemDesktop), streams),
+            PassThroughForm::Desktop => providers.launch_pass_through_app(&device, &id, &name, std::sync::Arc::new(proxy::SystemDesktop), streams),
         }
         .map(|()| Value::Null)
     })
     .await
     .map_err(|_| "proxyLaunchFailed")?
+}
+
+/// How long startup Quick start waits for the hub to say what it shares.
+#[cfg(unix)]
+const HUB_SHARE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Waits without holding a thread of the runtime.
+#[cfg(unix)]
+async fn tokio_sleep(duration: std::time::Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
 }
 
 /// Startup Quick start for the clients that leave through the Pass-through of a paired device. It
@@ -2527,11 +2733,27 @@ pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(St
         let Ok(settings) = controller.lock().map(|tools| tools.activity.preferences().proxy) else {
             return;
         };
-        let Err(code) = launch_through_device(&app, &controller, &settings, &id, device.clone()).await else {
+        let through_hub = settings.apps.iter().any(|entry| entry.id == id && matches!(entry.route, proxy::Route::HubPassThrough { .. }));
+        let outcome = if through_hub {
+            // The hub tells this device what it shares once it reaches it, a moment after launch.
+            let deadline = std::time::Instant::now() + HUB_SHARE_WAIT;
+            while app.state::<Service>().hub_share(&device).is_none() && std::time::Instant::now() < deadline {
+                tokio_sleep(std::time::Duration::from_millis(500)).await;
+            }
+            launch_through_hub(&app, &controller, &settings, &id, device.clone()).await
+        } else {
+            launch_through_device(&app, &controller, &settings, &id, device.clone()).await
+        };
+        let Err(code) = outcome else {
             continue;
         };
         let name = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()).unwrap_or(id);
-        let device_name = app.state::<Service>().device(&device).map_or(device, |found| found.name);
+        let device_name = app
+            .state::<Service>()
+            .device(&device)
+            .map(|found| found.name)
+            .or_else(|| app.state::<Service>().peer_name(&device))
+            .unwrap_or(device);
         inbox::record(&app, startup_failure(&name, &device_name, code), inbox::Alert::No, inbox::Repeat::Allow);
     }
 }
@@ -3264,6 +3486,40 @@ mod tests {
         assert_eq!(allowed(Origin::Local, &check, &preferences), Ok(()));
         assert_eq!(plan(&Route::Device(DEVICE.into()), &check), Plan::Refuse);
         assert_eq!(plan(&Route::Local, &check), Plan::Here);
+    }
+
+    #[test]
+    fn only_the_hub_chooses_what_it_shares_and_only_the_device_it_controls_hears_it() {
+        let preferences = Preferences::default();
+        // What this Mac shares, and the reads and checks of what reaches this device, are the person's here.
+        for value in [
+            json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"passThrough": true, "allProviders": false, "providers": ["p-kimi"]}}}),
+            json!({"command": "getHubShares"}),
+            json!({"command": "checkHubPassThrough", "args": {"hub": DEVICE}}),
+        ] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+            assert!(!parsed.runs_on_viewer(), "{value}");
+            for origin in [NONE, CONTROL, ACTIONS, FILES_WRITE] {
+                assert_eq!(allowed(origin, &parsed, &preferences), Err("localOnly"), "{value}");
+            }
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+            assert_eq!(plan(&Route::Device(DEVICE.into()), &parsed), Plan::Refuse, "{value}");
+        }
+        // What the hub tells a device it controls needs Control there, and changes nothing but that data.
+        let told = request(json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "passThroughOn": true, "providers": []}}}));
+        assert_eq!(told.access(&preferences), Access::Control);
+        assert!(!told.is_read() && !told.runs_on_viewer());
+        assert_eq!(allowed(NONE, &told, &preferences), Err("notPermitted"));
+        assert_eq!(allowed(CONTROL, &told, &preferences), Ok(()));
+        assert!(!told.may_be_called_remotely(), "a window never sends it through RemoteCall");
+        // Unknown fields and a share list that is not text are refused at parsing.
+        for bad in [
+            json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "command": "rm"}}}),
+            json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"passThrough": true, "port": 22}}}),
+        ] {
+            assert!(serde_json::from_value::<Request>(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]
