@@ -319,7 +319,6 @@ impl Request {
             | Self::GetActivityAccessibility
             | Self::GetProxyNetwork
             | Self::DetectProxyApps
-            | Self::ListCaffeinateProcesses
             | Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
@@ -336,6 +335,8 @@ impl Request {
             // A Mac kept awake with its lid closed can overheat in a bag, and a login item starts the
             // app for every later session. Only the person here turns either on.
             Self::SetLoginLaunch { enabled: true } | Self::SetLidMode { .. } => Access::LocalOnly,
+            // The programs a person runs are theirs to see. Another device keeps the Mac awake by time.
+            Self::ListCaffeinateProcesses => Access::LocalOnly,
             // Turning it on arms the next launch to open the proxy clients, which run commands. Only the person here does that.
             Self::SetStartToolsOnLaunch { enabled: true } => Access::LocalOnly,
             Self::SetStartToolsOnLaunch { enabled: false } => Access::Control,
@@ -1919,6 +1920,14 @@ mod tests {
         assert!(!CONTROL.may_check_server("host:8899", "other:22"));
         assert!(!CONTROL.may_check_server("", "other:22"));
         assert!(Origin::Local.may_check_server("host:8899", "other:22"));
+    }
+
+    #[test]
+    fn the_running_processes_are_listed_only_for_the_person_here() {
+        let preferences = Preferences::default();
+        let list = request(json!({"command": "listCaffeinateProcesses"}));
+        assert_eq!(allowed(CONTROL, &list, &preferences), Err("localOnly"));
+        assert_eq!(allowed(Origin::Local, &list, &preferences), Ok(()));
     }
 
     #[test]

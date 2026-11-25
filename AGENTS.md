@@ -68,7 +68,7 @@
 - Keep system input and power APIs inside the activity adapters. Shared scheduling and preferences must work with the unsupported-platform adapter.
 - Change the closed-lid sleep switch only through `src-tauri/src/lid.rs`, and only while Caffeinate is on. Check its permission by the rule file. `sudo -l` also succeeds for a command that still needs a password. Leave a switch the user set before as it is until the user chooses another option. Keep its marker file in step with the switch, so a launch after a forced exit turns it off.
 - Open and close a note that depends on a choice through `.collapse`, and keep its last text while it closes.
-- List Caffeinate process targets by PID and executable basename. Preserve the current sleep assertion if switching to a process fails.
+- List Caffeinate process targets by PID and executable basename. Keep the list Local-only: another device keeps the Mac awake by time. Preserve the current sleep assertion if switching to a process fails.
 - Check Accessibility in the same helper that posts Activity events and keep feedback outside the module layout.
 - Anchor permission notices to their warning icon and keep them outside the scrolling content.
 - Use one pending Accessibility status in Settings for Activity and hiding while sharing. Give each feature its own icon.
