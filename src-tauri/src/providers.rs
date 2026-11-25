@@ -21,6 +21,7 @@ mod relay;
 mod sessions;
 mod settings;
 mod templates;
+pub mod tls_check;
 mod upstream;
 
 pub use gateway::LogEntry;
@@ -112,6 +113,8 @@ struct Inner {
     warmed: AtomicBool,
     /// The model lists that a paired device asked for, by server id, for this session.
     model_lists: Mutex<HashMap<String, ModelList>>,
+    /// The checks of whether the network of a device inspects encrypted traffic, for this session.
+    tls_checks: tls_check::Checks,
     /// The HTTP clients of the streams that paired devices send here.
     device_upstreams: Upstreams,
     handoff: PathBuf,
@@ -169,6 +172,7 @@ impl Providers {
             errors: Mutex::default(),
             warmed: AtomicBool::new(false),
             model_lists: Mutex::default(),
+            tls_checks: tls_check::Checks::default(),
             device_upstreams: Upstreams::default(),
             handoff,
             program,
@@ -575,6 +579,20 @@ impl Providers {
         self.start_session_with(launch, &key, token, Route::Own, None, open, |token| {
             Ok(launch::pass_through_plan(client, &pass_through::proxy_url(port, token), shell))
         })
+    }
+
+    /// Whether the network of the paired device `device` inspects encrypted traffic, as the trust store
+    /// of this Mac sees it through the Pass-through there. The check is kept for the session, and
+    /// `again` runs it anew. It sends no request (`tls_check`).
+    pub fn check_pass_through(
+        &self,
+        device: &str,
+        again: bool,
+        streams: Arc<dyn DeviceStreams>,
+    ) -> Result<tls_check::PassThroughCheck, &'static str> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let verifier = tls_check::system_verifier(provider.clone())?;
+        self.0.tls_checks.get(device, again, || tls_check::check(device, streams, provider, verifier, tls_check::HOST_TIMEOUT))
     }
 
     /// Opens the desktop app of the built-in tool `id` (`name` in the log) through the Pass-through of

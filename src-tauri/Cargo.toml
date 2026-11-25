@@ -48,3 +48,5 @@ zeroize = "1.9"
 # and the system's certificate check. The updater turns on `system-proxy`, so every gateway client calls `no_proxy`.
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
+# The version that reqwest already uses. The check of a device's Pass-through asks the trust store of this Mac through it.
+rustls-platform-verifier = "0.7.1"

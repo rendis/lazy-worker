@@ -2126,6 +2126,7 @@ dependencies = [
  "rand_core",
  "reqwest",
  "rustls",
+ "rustls-platform-verifier",
  "security-framework",
  "serde",
  "serde_json",
