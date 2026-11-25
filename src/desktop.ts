@@ -116,10 +116,14 @@ export type ProviderTemplate = {
   plan: string | null;
 };
 export type ProviderStatus = { id: string; on: boolean; port: number | null; sessions: number; error: string | null };
-/** What a Test found. On a failure, `models` is the template's list. */
+/**
+ * What a Test found, with one list per side: Claude Code takes the Anthropic ids, Codex the Responses ids.
+ * A side without an address has an empty list. A side that gave no list, or a failed Test, has the template's list.
+ */
 export type ProviderTest = {
   ok: boolean;
-  models: string[];
+  anthropicModels: string[];
+  responsesModels: string[];
   error: "providerKeyRejected" | "providerUnreachable" | "providerTimeout" | "providerNoList" | null;
 };
 /** One request through a gateway. It never holds a header or a body. */
@@ -414,6 +418,16 @@ function call<T>(command: string, args?: object): Promise<T> {
 }
 
 /** The templates of `src-tauri/src/providers/templates.rs`, for the browser preview. */
+/** A long list in the shape OpenRouter answers on each side, to try the model search in a preview. */
+function previewOpenRouter(): { anthropic: string[]; responses: string[] } {
+  const makers = ["anthropic", "openai", "google", "meta-llama", "mistralai", "qwen", "deepseek", "x-ai", "upstage", "xiaomi", "moonshotai", "z-ai"];
+  const kinds = ["mini", "flash", "pro", "max", "turbo", "coder", "vision", "instruct", "chat", "reasoner"];
+  const responses: string[] = [];
+  for (const maker of makers) for (const [index, kind] of kinds.entries()) {
+    for (const version of ["3", "4.5"]) responses.push(`${maker}/${maker.split("-")[0]}-${version}-${kind}${index % 3 === 0 ? "-preview" : ""}`);
+  }
+  return { anthropic: responses.map((id, index) => `anthropic/${id}${index % 4 === 0 ? "[1m]" : ""}`), responses };
+}
 const previewTemplates: ProviderTemplate[] = (() => {
   const none = { opus: "", sonnet: "", haiku: "", codex: "" };
   const entry = (
@@ -1646,9 +1660,12 @@ export const desktop = {
     previewGate("testProvider");
     await new Promise(resolve => setTimeout(resolve, 600));
     const fallback = previewTemplates.find(template => template.id === server.template)?.modelList ?? [];
+    const side = (url: string | null, models: string[]) => url ? models : [];
     const error = previewQuery.get("provider-test") as ProviderTest["error"];
-    if (error) return { ok: false, models: fallback, error };
-    return { ok: true, models: [...fallback, "preview-model"], error: null };
+    if (error) return { ok: false, anthropicModels: side(server.anthropicUrl, fallback), responsesModels: side(server.responsesUrl, fallback), error };
+    // OpenRouter names its models differently on each side, and lists hundreds of them.
+    const listed = server.template === "openrouter" ? previewOpenRouter() : { anthropic: [...fallback, "preview-model"], responses: [...fallback, "preview-model"] };
+    return { ok: true, anthropicModels: side(server.anthropicUrl, listed.anthropic), responsesModels: side(server.responsesUrl, listed.responses), error: null };
   },
   async setProviderActive(id: string, active: boolean): Promise<ProviderStatus[]> {
     if (native) return call("setProviderActive", { id, active });
