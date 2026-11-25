@@ -810,6 +810,9 @@ mod tests {
             if server == "p-missing" {
                 return Err("providerInvalid");
             }
+            if server == "p-off" {
+                return Err("providerOff");
+            }
             Ok(Box::new(|mut stream: UnixStream| {
                 let mut head = Vec::new();
                 let mut byte = [0u8; 1];
@@ -968,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_needs_control_now_and_a_server_that_exists() {
+    fn a_stream_needs_control_now_and_a_server_that_exists_and_is_on() {
         let setup = setup("stream-grant");
         setup.pair(ID_A, false, true);
         let request = b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n";
@@ -991,6 +994,8 @@ mod tests {
         // A server that this device does not have.
         set_control(&setup, ID_A, true);
         assert_eq!(refused("p-missing").1, "{\"error\":\"providerInvalid\"}\n");
+        // A server whose gateway is off here serves nobody.
+        assert_eq!(refused("p-off").1, "{\"error\":\"providerOff\"}\n");
         // An unknown device gets nothing either.
         assert_eq!(refused_for(&setup, ID_B), "{\"error\":\"notPaired\"}\n");
         let logged = refusals(&setup);
@@ -999,6 +1004,7 @@ mod tests {
         assert_eq!(counted, [4], "{logged:?}");
         assert!(logged.contains(&("notPermitted".into(), Some("p-kimi".into()))));
         assert!(logged.contains(&("providerInvalid".into(), Some("p-missing".into()))));
+        assert!(logged.contains(&("providerOff".into(), Some("p-off".into()))));
         assert!(logged.contains(&("notPaired".into(), None)));
         let started = setup.log.read().into_iter().filter(|entry| entry.request == "providerStream").count();
         assert_eq!(started, 1);

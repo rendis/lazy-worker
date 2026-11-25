@@ -79,7 +79,8 @@ impl Handler for Dispatcher {
         }
     }
 
-    /// The saved provider server, served by the providers of this app with the key of this Mac.
+    /// The saved provider server, served by the providers of this app with the key of this Mac, while
+    /// its gateway is on here. A server that is off serves nobody (`providerOff`).
     fn provider_stream(&self, peer: &str, server: &str) -> Result<StreamServe, &'static str> {
         let controller = self.0.try_state::<crate::Controller>().ok_or("providerInvalid")?;
         let tools = controller.lock().map_err(|_| "workerUnavailable")?;
@@ -90,6 +91,7 @@ impl Handler for Dispatcher {
             .into_iter()
             .find(|saved| saved.id == server)
             .ok_or("providerInvalid")?;
+        tools.providers.check_stream(server)?;
         let (providers, peer) = (tools.providers.clone(), peer.to_owned());
         Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
     }

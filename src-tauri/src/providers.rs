@@ -4,9 +4,11 @@
 //! requests it sends, and no request answers it. Every client, on this Mac included, reaches the
 //! provider through a gateway on `127.0.0.1` with a token of its own launch.
 //!
-//! A paired device with the providers grant uses a server here over SSH (`serve_stream`), and a
-//! launch here may use a server of a paired device (`launch_device`). See `relay` and
-//! `remote::stream`.
+//! A paired device with Control uses a server here over SSH (`serve_stream`), and a launch here may
+//! use a server of a paired device (`launch_device`). See `relay` and `remote::stream`.
+//!
+//! A server that is off is used by nobody: no launch here and no stream of another device. Its power
+//! button is the one switch.
 
 mod gateway;
 mod keys;
@@ -150,6 +152,11 @@ impl Providers {
             .saved
             .lock()
             .is_ok_and(|saved| saved.get(id).is_some_and(Gateway::is_running))
+    }
+
+    /// A stream of another device reaches a server only while its gateway is on here.
+    pub fn check_stream(&self, id: &str) -> Result<(), &'static str> {
+        self.is_on(id).then_some(()).ok_or("providerOff")
     }
 
     pub fn statuses(&self, servers: &[ProviderServer]) -> Vec<Status> {
@@ -395,9 +402,8 @@ impl Providers {
         self.cleanup(ended);
     }
 
-    /// Opens a client with a provider. The gateway of the server serves it when it runs. Otherwise a
-    /// gateway of its own starts on a free port and ends with the client. Nothing opens when no
-    /// gateway can listen.
+    /// Opens a client with a provider through the gateway of its server. A server that is off opens
+    /// nothing (`providerOff`): off means off for every client, on this Mac and on other devices.
     pub fn launch(
         &self,
         server: &ProviderServer,
@@ -407,17 +413,8 @@ impl Providers {
         shell: &str,
         open: &Opener,
     ) -> Result<(), &'static str> {
-        let launch = random_hex(8);
-        let (port, route) = match self.saved_port(&server.id) {
-            Some(port) => (port, Route::Saved),
-            None => {
-                let gateway = Gateway::start(0, config(server, self.key(&server.id)), self.0.sessions.clone(), self.0.log.clone())?;
-                let port = gateway.port();
-                self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
-                (port, Route::Own)
-            }
-        };
-        self.start_session(launch, &server.id, server, port, route, client, model, proxy, shell, open)
+        let port = self.saved_port(&server.id).ok_or("providerOff")?;
+        self.start_session(random_hex(8), &server.id, server, port, Route::Saved, client, model, proxy, shell, open)
     }
 
     /// Opens a client with a provider server of the paired device `device`. `server` stands for that
@@ -672,20 +669,28 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_without_a_running_gateway_gets_its_own_and_both_end_with_the_client() {
+    fn a_server_that_is_off_opens_nothing_and_a_token_ends_with_its_client() {
         let dir = directory("launch");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
-        let server = sample();
+        let mut server = sample();
+        server.port = suggest_port(&[], 0).unwrap();
         let opened = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = opened.clone();
         let open = move |_: &str, line: &str| {
             seen.lock().unwrap().push(line.to_owned());
             Ok(())
         };
+        // Off means off: no gateway of its own starts, and nothing opens.
+        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &open), Err("providerOff"));
+        assert!(opened.lock().unwrap().is_empty());
+        assert!(providers.0.own.lock().unwrap().is_empty());
+        assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
+
+        providers.start(&server).unwrap();
         providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &open).unwrap();
         let line = opened.lock().unwrap()[0].clone();
         assert!(!line.contains("lw_"), "the script holds no token: {line}");
-        assert_eq!(providers.0.own.lock().unwrap().len(), 1);
+        assert!(providers.0.own.lock().unwrap().is_empty(), "the gateway of the server serves it");
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 1);
 
         // This test process plays the part of the program the script starts.
@@ -698,6 +703,7 @@ mod tests {
             .trim_end_matches("/anthropic")
             .parse()
             .unwrap();
+        assert_eq!(port, server.port);
         // The app learned the id of the process that took the plan: this one, which is alive.
         let deadline = Instant::now() + Duration::from_secs(5);
         let claimed = || providers.0.sessions.0.lock().unwrap().iter().find_map(|session| session.pid);
@@ -707,13 +713,27 @@ mod tests {
         assert_eq!(claimed(), Some(std::process::id() as i32));
         providers.tick();
         assert!(providers.0.sessions.check(&server.id, &token).is_some());
-        // When that process exits, the next tick ends its token and its gateway.
+        // When that process exits, the next tick ends its token. The gateway of the server stays on.
         let launch = providers.0.sessions.0.lock().unwrap()[0].launch.clone();
         providers.0.sessions.claim(&launch, dead_pid());
         providers.tick();
         assert_eq!(providers.0.sessions.check(&server.id, &token), None, "the token ended with its process");
-        assert!(providers.0.own.lock().unwrap().is_empty(), "the gateway of the launch stopped");
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        assert!(providers.is_on(&server.id));
+        providers.stop(&server.id);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_server_that_is_off_serves_no_stream() {
+        let dir = directory("off");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let mut server = sample();
+        server.port = suggest_port(&[], 0).unwrap();
+        assert_eq!(providers.check_stream(&server.id), Err("providerOff"));
+        providers.start(&server).unwrap();
+        assert_eq!(providers.check_stream(&server.id), Ok(()));
+        providers.stop(&server.id);
+        assert_eq!(providers.check_stream(&server.id), Err("providerOff"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -792,11 +812,13 @@ mod tests {
         assert!(!providers.is_on(&server.id));
 
         // A launch that cannot open revokes its token at once.
+        providers.start(&server).unwrap();
         let failing = |_: &str, _: &str| Err("proxyLaunchFailed");
         assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &failing), Err("proxyLaunchFailed"));
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(lines.load(Ordering::SeqCst), 1);
+        providers.stop(&server.id);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -327,8 +327,12 @@ const ELSEWHERE: &str = "https://device.invalid";
 
 impl SharedServer {
     /// The server as a launch on this Mac uses it, checked like a saved one, because another device
-    /// sent it. It holds no address, header, or variable of that device.
+    /// sent it. It holds no address, header, or variable of that device. A server that is off there
+    /// opens nothing here (`providerOff`).
     pub fn stand_in(&self) -> Result<ProviderServer, &'static str> {
+        if !self.on {
+            return Err("providerOff");
+        }
         let models = self.models.clone().ok_or("providerNotShared")?;
         let server = ProviderServer {
             id: self.id.clone(),
@@ -407,6 +411,7 @@ pub(crate) mod tests {
         assert_eq!(refused(|s| s.models.as_mut().unwrap().codex = "x; rm".into()), Some("providerModelInvalid"));
         assert_eq!(refused(|s| s.models = None), Some("providerNotShared"));
         assert_eq!(refused(|s| s.anthropic = false), Some("providerUrlMissing"));
+        assert_eq!(refused(|s| s.on = false), Some("providerOff"));
     }
 
     #[test]
