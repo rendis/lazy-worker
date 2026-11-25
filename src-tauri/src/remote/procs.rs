@@ -1,0 +1,186 @@
+//! The processes that a shell session leaves behind.
+//!
+//! A shell with job control puts each background job in a process group of its own, and a job can
+//! make a session of its own with `setsid`. Ending the shell's group misses those. The helper
+//! therefore follows every descendant of the shell while the session runs, and when the helper
+//! leads a session of its own (sshd made it for this connection), every process of that session.
+//! A program that detaches twice (it forks, makes a session, and its parent exits before the next
+//! look) or that asks launchd to start it can still stay. Only processes of this user are seen.
+
+use std::collections::HashMap;
+
+/// One process of this user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub pid: i32,
+    pub ppid: i32,
+    pub sid: i32,
+    /// When it started, so a process id that the system gives again is not taken for the old one.
+    pub start: (u64, u64),
+}
+
+/// The processes of this user, now. Empty where the system gives no list.
+#[cfg(target_os = "macos")]
+pub fn table() -> Vec<Process> {
+    use std::mem::{size_of, zeroed};
+    // SAFETY: a null buffer asks only for the count.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let Ok(count) = usize::try_from(count) else { return Vec::new() };
+    // Room for processes that start between the two calls.
+    let mut pids: Vec<libc::pid_t> = vec![0; count + 64];
+    let Ok(bytes) = libc::c_int::try_from(pids.len() * size_of::<libc::pid_t>()) else { return Vec::new() };
+    // SAFETY: the buffer holds `bytes` bytes and outlives the call.
+    let found = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    pids.truncate(usize::try_from(found).unwrap_or(0).min(pids.len()));
+    // SAFETY: `geteuid` takes no arguments.
+    let uid = unsafe { libc::geteuid() };
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    pids.into_iter()
+        .filter(|&pid| pid > 0)
+        .filter_map(|pid| {
+            // SAFETY: the struct is plain data, so all zeros is a valid value.
+            let mut info: libc::proc_bsdinfo = unsafe { zeroed() };
+            // SAFETY: the buffer is one `proc_bsdinfo` and outlives the call.
+            let got = unsafe {
+                libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
+            };
+            if got != size || info.pbi_uid != uid {
+                return None;
+            }
+            // SAFETY: `getsid` takes a process id.
+            let sid = unsafe { libc::getsid(pid) };
+            Some(Process {
+                pid,
+                ppid: i32::try_from(info.pbi_ppid).ok()?,
+                sid,
+                start: (info.pbi_start_tvsec, info.pbi_start_tvusec),
+            })
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn table() -> Vec<Process> {
+    Vec::new()
+}
+
+/// The descendants of `root` in a table, not counting `root`.
+fn descendants(table: &[Process], root: i32) -> Vec<Process> {
+    let mut found: Vec<Process> = Vec::new();
+    let mut parents = vec![root];
+    while let Some(parent) = parents.pop() {
+        for process in table.iter().filter(|process| process.ppid == parent && process.pid != root) {
+            if !found.iter().any(|seen| seen.pid == process.pid) {
+                found.push(*process);
+                parents.push(process.pid);
+            }
+        }
+    }
+    found
+}
+
+/// The processes that a session follows. It looks at the table from time to time while the shell
+/// runs, so a job whose parent exits is still known by its id and start time.
+#[derive(Default)]
+pub struct Tracked {
+    known: HashMap<i32, (u64, u64)>,
+}
+
+impl Tracked {
+    /// Adds every descendant of `shell` in `table`.
+    pub fn scan(&mut self, table: &[Process], shell: i32) {
+        for process in descendants(table, shell) {
+            self.known.insert(process.pid, process.start);
+        }
+    }
+
+    /// What to end, from a fresh `table`: each known process that still runs with its start time,
+    /// each descendant of `shell`, and, when `session` is given, each other process of that session.
+    /// Never `me` or a parent of `me`.
+    pub fn targets(&mut self, table: &[Process], shell: i32, me: i32, session: Option<i32>) -> Vec<i32> {
+        self.scan(table, shell);
+        let mut keep = vec![me];
+        let mut current = me;
+        while let Some(parent) = table.iter().find(|process| process.pid == current).map(|process| process.ppid) {
+            if parent <= 1 || keep.contains(&parent) {
+                break;
+            }
+            keep.push(parent);
+            current = parent;
+        }
+        let mut targets: Vec<i32> = table
+            .iter()
+            .filter(|process| {
+                self.known.get(&process.pid) == Some(&process.start) || session.is_some_and(|sid| process.sid == sid)
+            })
+            .map(|process| process.pid)
+            .filter(|pid| *pid > 1 && !keep.contains(pid) && *pid != shell)
+            .collect();
+        targets.sort_unstable();
+        targets.dedup();
+        targets
+    }
+}
+
+/// The session of this process, when this process leads it. sshd makes a new session for each
+/// connection with a terminal, and the helper leads it, so every process in it belongs to this
+/// connection. Anywhere else, such as a test, the session is shared, and nothing is said.
+pub fn own_session() -> Option<i32> {
+    // SAFETY: `getsid(0)` and `getpid` take no pointers.
+    let (sid, pid) = unsafe { (libc::getsid(0), libc::getpid()) };
+    (sid > 1 && sid == pid).then_some(sid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn process(pid: i32, ppid: i32, sid: i32) -> Process {
+        Process { pid, ppid, sid, start: (u64::try_from(pid).unwrap(), 0) }
+    }
+
+    #[test]
+    fn the_targets_are_the_descendants_and_the_own_session_but_never_the_helper_or_its_parents() {
+        // 1 launchd, 50 sshd, 100 helper (leads session 100), 101 shell, 102 a job, 103 its child,
+        // 104 a job that made its own session, 105 a process of the session that is not a child,
+        // 200 a process elsewhere.
+        let table = [
+            process(1, 0, 1),
+            process(50, 1, 50),
+            process(100, 50, 100),
+            process(101, 100, 100),
+            process(102, 101, 100),
+            process(103, 102, 100),
+            process(104, 101, 104),
+            process(105, 1, 100),
+            process(200, 1, 200),
+        ];
+        let mut tracked = Tracked::default();
+        assert_eq!(tracked.targets(&table, 101, 100, Some(100)), [102, 103, 104, 105]);
+        let mut tracked = Tracked::default();
+        assert_eq!(tracked.targets(&table, 101, 100, None), [102, 103, 104]);
+    }
+
+    #[test]
+    fn a_known_job_whose_parent_exited_is_still_a_target_unless_its_id_was_given_again() {
+        let mut tracked = Tracked::default();
+        tracked.scan(&[process(101, 100, 100), process(102, 101, 100), process(103, 102, 103)], 101);
+        // 102 exited, so 103 now has launchd as its parent. Another process then got the id 102.
+        let later = [process(101, 100, 100), process(103, 1, 103), Process { pid: 102, ppid: 1, sid: 300, start: (9, 9) }];
+        assert_eq!(tracked.targets(&later, 101, 100, None), [103]);
+    }
+
+    #[test]
+    fn the_table_holds_this_process_and_its_parent() {
+        if cfg!(not(target_os = "macos")) {
+            return;
+        }
+        let table = table();
+        let me = i32::try_from(std::process::id()).unwrap();
+        let entry = table.iter().find(|process| process.pid == me).expect("this process is listed");
+        // SAFETY: `getppid` takes no arguments.
+        assert_eq!(entry.ppid, unsafe { libc::getppid() });
+        // A test is never the leader of its session, so it never ends a whole session.
+        assert_eq!(own_session(), None);
+    }
+}

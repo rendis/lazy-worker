@@ -1,7 +1,7 @@
 //! The icons of the applications of the devices that this one controls.
 //!
 //! The bytes come from another device, so nothing about them is trusted. A file is kept only when
-//! it is a small PNG. Its name is a hash of the device, the application, and its version, so no
+//! it is a small PNG, and then as a new PNG written from its pixels. Its name is a hash of the device, the application, and its version, so no
 //! text from the other device is ever a part of a path. The webview reads the folder through the
 //! asset protocol, which is scoped to this folder alone.
 
@@ -33,23 +33,37 @@ fn stem(device: &str, bundle_id: &str, version: &str) -> String {
     hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Accepts a PNG of at most `MAX_BYTES` bytes and `MAX_SIDE` pixels on each side that decodes.
-pub fn check_png(bytes: &[u8]) -> Result<(), &'static str> {
+/// Accepts a PNG of at most `MAX_BYTES` bytes and `MAX_SIDE` pixels on each side that decodes, and
+/// gives a new PNG of its first frame's pixels alone. No chunk of the other device's file reaches
+/// the webview's decoder: no text, color profile, or animation.
+pub fn clean_png(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err("appIconFailed");
     }
-    let mut reader = png::Decoder::new(Cursor::new(bytes))
-        .read_info()
-        .map_err(|_| "appIconFailed")?;
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|_| "appIconFailed")?;
     let info = reader.info();
-    if info.width == 0 || info.height == 0 || info.width > MAX_SIDE || info.height > MAX_SIDE {
+    let (width, height) = (info.width, info.height);
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
         return Err("appIconFailed");
     }
     // The size is known now, so the decoded image fits in a small buffer.
     let size = reader.output_buffer_size().ok_or("appIconFailed")?;
     let mut pixels = vec![0; size];
-    reader.next_frame(&mut pixels).map_err(|_| "appIconFailed")?;
-    Ok(())
+    let frame = reader.next_frame(&mut pixels).map_err(|_| "appIconFailed")?;
+    pixels.truncate(frame.buffer_size());
+    let mut clean = Vec::new();
+    let mut encoder = png::Encoder::new(&mut clean, frame.width, frame.height);
+    encoder.set_color(frame.color_type);
+    encoder.set_depth(frame.bit_depth);
+    let mut writer = encoder.write_header().map_err(|_| "appIconFailed")?;
+    writer.write_image_data(&pixels).map_err(|_| "appIconFailed")?;
+    writer.finish().map_err(|_| "appIconFailed")?;
+    if clean.len() > MAX_BYTES {
+        return Err("appIconFailed");
+    }
+    Ok(clean)
 }
 
 impl Icons {
@@ -70,7 +84,7 @@ impl Icons {
         (meta.is_file() && meta.len() as usize <= MAX_BYTES).then_some(path)
     }
 
-    /// Keeps the icon when it is a small PNG. Anything else is dropped.
+    /// Keeps the icon, written again from its pixels, when it is a small PNG. Anything else is dropped.
     pub fn store(
         &self,
         device: &str,
@@ -78,9 +92,9 @@ impl Icons {
         version: &str,
         png: &[u8],
     ) -> Result<PathBuf, &'static str> {
-        check_png(png)?;
+        let clean = clean_png(png)?;
         let path = self.path(device, bundle_id, version);
-        write_atomic(&path, png)?;
+        write_atomic(&path, &clean)?;
         Ok(path)
     }
 
@@ -122,7 +136,7 @@ mod tests {
         let png = picture(128, 128);
         let path = icons.store(DEVICE, "com.apple.Safari", "17.0", &png).unwrap();
         assert_eq!(icons.cached(DEVICE, "com.apple.Safari", "17.0"), Some(path.clone()));
-        assert_eq!(fs::read(&path).unwrap(), png);
+        assert_eq!(fs::read(&path).unwrap(), clean_png(&png).unwrap());
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         // The file is directly in the folder and its name is 64 hexadecimal characters and `.png`.
         assert_eq!(path.parent().unwrap(), icons.dir());
@@ -130,6 +144,28 @@ mod tests {
         assert_eq!(name.len(), 64 + 4);
         assert!(name[..64].bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
         assert!(name.ends_with(".png"));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_kept_file_is_written_again_from_its_pixels_alone() {
+        let base = scratch("icons-clean");
+        let icons = Icons::open(base.join("icons")).unwrap();
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 16, 16);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.add_text_chunk("Comment".to_owned(), "planted-by-the-other-device".to_owned()).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[7; 16 * 16 * 4]).unwrap();
+        writer.finish().unwrap();
+        let path = icons.store(DEVICE, "com.example.x", "1", &bytes).unwrap();
+        let kept = fs::read(&path).unwrap();
+        assert!(!kept.windows(7).any(|window| window == b"planted"), "the text chunk is gone");
+        let mut reader = png::Decoder::new(Cursor::new(&kept)).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(pixels, [7; 16 * 16 * 4]);
         fs::remove_dir_all(base).unwrap();
     }
 

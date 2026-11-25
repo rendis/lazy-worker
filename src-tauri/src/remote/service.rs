@@ -190,11 +190,10 @@ impl Service {
                 }
             }
         }
-        // After a move of the app, the lines must name the new program.
+        // After a move of the app, the lines must name the new program, and a managed line that
+        // this app did not write goes.
         if let Ok(keys) = &keys {
-            if !peers.list().is_empty() {
-                let _ = keys.refresh_all(&peers.list(), &peers.networks());
-            }
+            let _ = keys.refresh_all(&peers.list(), &peers.networks());
         }
         // A pairing line that is still there belongs to a window that ended with the last run.
         if let Ok(keys) = &keys {
@@ -598,7 +597,8 @@ impl Service {
     }
 
     fn protected(&self, running: &Running) -> Vec<PathBuf> {
-        files::protected_paths(running.layout.remote_dir().parent(), running.home.as_deref())
+        let program = std::env::current_exe().ok();
+        files::protected_paths(running.layout.remote_dir().parent(), running.home.as_deref(), program.as_deref())
     }
 
     /// What one device may do with files here, read just now. A device that has no grant, or whose
@@ -615,6 +615,7 @@ impl Service {
             peer: peer.id,
             name: peer.name,
             protected: self.protected(running),
+            startup: files::startup_paths(running.home.as_deref()),
             uploads: running.uploads.clone(),
             log: Some(running.log.clone()),
         })
@@ -647,7 +648,14 @@ impl Service {
         if let Ok(server) = &running.server {
             server.close_shell(id);
         }
-        let outcome = self.rewrite_line(running, id);
+        // Warn about what the shell changed before the lines are written again, and then write
+        // every managed line, so a line that the shell planted with our comment goes too.
+        self.compare_keys(running, |digest| running.watch.check(digest, now()));
+        let outcome = running
+            .keys
+            .as_ref()
+            .map_err(|code| *code)
+            .and_then(|keys| keys.refresh_all(&running.peers.list(), &running.peers.networks()));
         if outcome.is_err() {
             Self::line_failed(running, id);
         }
@@ -686,7 +694,7 @@ impl Service {
 
     /// The hash of the lines of `authorized_keys` that are not ours, and nothing when it cannot be read.
     fn digest(running: &Running) -> Option<String> {
-        running.keys.as_ref().ok()?.foreign_digest().ok()
+        running.keys.as_ref().ok()?.foreign_digest(&running.peers.list(), &running.peers.networks()).ok()
     }
 
     /// Runs a comparison and records each warning in the log.
@@ -1431,5 +1439,19 @@ mod tests {
         fs::write(&file, text).unwrap();
         service.tick(start + 400);
         assert_eq!(service.warnings().len(), 1);
+    }
+
+    #[test]
+    fn a_line_planted_with_our_comment_during_a_shell_warns_and_goes_when_the_grant_ends() {
+        let fixture = fixture("svc-shell-planted");
+        let service = &fixture.service;
+        let file = fixture.home.join(".ssh/authorized_keys");
+        service.grant_shell(ID_A, None).unwrap();
+        service.shell_started(ID_A);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("{text}ssh-ed25519 AAAAattacker lazy-worker:ffffffffffffffffffffffffffffffff\n")).unwrap();
+        service.revoke_shell(ID_A).unwrap();
+        assert_eq!(service.warnings().len(), 1);
+        assert!(!fs::read_to_string(&file).unwrap().contains("AAAAattacker"));
     }
 }

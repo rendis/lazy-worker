@@ -35,7 +35,6 @@ use caffeinate::Caffeinate;
 use proxy::Proxy;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
@@ -185,13 +184,7 @@ fn main() {
     let app = builder
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
-            fs::create_dir_all(&directory)?;
-            // The preferences name provider servers and hold their headers, so only this user reads them.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
-            }
+            preferences::prepare(&directory)?;
             let path = directory.join("preferences.json");
             app.manage(FirstRun(!path.exists()));
             let preferences = preferences::load(&path)?;

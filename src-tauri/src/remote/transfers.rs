@@ -109,11 +109,13 @@ impl Link for AppLink {
     }
 }
 
-/// The last part of a path as text for people. Nothing else of the local path leaves this device.
+/// The last part of a path as text for people, and as the name a download is saved under. Control
+/// and invisible format characters go, so a name cannot hide its real end. Nothing else of the
+/// local path leaves this device.
 fn base_name(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().chars().filter(|c| !c.is_control()).collect())
+    Path::new(path).file_name().map_or_else(String::new, |name| {
+        name.to_string_lossy().chars().filter(|c| !c.is_control() && !super::peers::is_format(*c)).collect()
+    })
 }
 
 /// How long a file that was opened stays on this device.
@@ -462,6 +464,15 @@ mod tests {
     use rand_core::{OsRng, RngCore};
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn a_name_from_the_other_device_loses_its_invisible_format_characters() {
+        // U+202E turns the text around, so `invoice\u{202e}fdp.app` reads as a PDF.
+        assert_eq!(base_name("docs/invoice\u{202e}fdp.app"), "invoicefdp.app");
+        assert_eq!(base_name("a\u{200b}b\u{feff}c\u{2066}d.txt"), "abcd.txt");
+        assert_eq!(base_name("plain name.txt"), "plain name.txt");
+    }
+
+
     /// A link that hands each request to the files of a target device in this process.
     struct Loopback {
         files: Mutex<Files>,
@@ -524,6 +535,7 @@ mod tests {
                 peer: "0123456789abcdef0123456789abcdef".into(),
                 name: "Laptop".into(),
                 protected: Vec::new(),
+                startup: Vec::new(),
                 uploads: Arc::new(Uploads::default()),
                 log: None,
             }),
