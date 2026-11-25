@@ -59,6 +59,10 @@ impl Handler for Dispatcher {
         }
     }
 
+    fn askpass(&self, caller: Option<&super::askpass::Caller>, prompt: &str) -> Result<super::device_key::Secret, &'static str> {
+        self.0.try_state::<Service>().ok_or("askpassNoKey")?.askpass(caller, prompt)
+    }
+
     fn shell_ended(&self, peer: &str) {
         if let Some(service) = self.0.try_state::<Service>() {
             service.shell_ended(peer);
@@ -730,6 +734,19 @@ impl Service {
     pub fn dismiss_warning(&self, id: u64) -> Result<(), &'static str> {
         self.running()?.watch.dismiss(id);
         Ok(())
+    }
+
+    /// The passphrase of this device's key, for an `ssh` that this app started. See `askpass::answer`.
+    pub fn askpass(&self, caller: Option<&super::askpass::Caller>, prompt: &str) -> Result<super::device_key::Secret, &'static str> {
+        let running = self.running()?;
+        let key = running.layout.private_key();
+        let device = super::read_small(&running.layout.device_id_file()).ok().flatten();
+        // SAFETY: `getpid` takes no arguments.
+        let app = unsafe { libc::getpid() };
+        super::askpass::answer(caller, super::askpass::program().as_deref(), app, prompt, &key, || {
+            let device = device?;
+            super::device_key::store().get(device.trim_end()).ok().flatten()
+        })
     }
 
     /// Opens a shell on a device that this one controls, in Terminal. The device decides whether it is
