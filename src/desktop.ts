@@ -239,6 +239,10 @@ export type MailboxItem = {
   done: number;
   missing: boolean;
   place: string | null;
+  /** A secret, such as a key. Its text never reaches the webview: `text` is `null`, and Copy puts it on the pasteboard natively. */
+  secret: boolean;
+  /** When a secret that is still here expires, in seconds since the Unix epoch. */
+  expiresAt: number | null;
 };
 /** The last mailbox check of a device that this one controls: when, and what came back. */
 export type MailboxCheck = { at: number; outcome: "allowed" | "off" | "unreachable"; reason: string | null };
@@ -760,7 +764,7 @@ function previewMailboxItems(party: MailboxParty): MailboxItem[] {
   let items = previewMailbox.get(key);
   if (!items) {
     const now = Math.floor(Date.now() / 1000);
-    const base = { text: null, name: null, size: 0, folder: false, error: null, read: true, done: 0, missing: false, place: null };
+    const base = { text: null, name: null, size: 0, folder: false, error: null, read: true, done: 0, missing: false, place: null, secret: false, expiresAt: null };
     items = "device" in party
       ? [
         { ...base, id: "d1", at: now - 130, mine: true, text: "Here is the staging key note and the clips.", status: "delivered" },
@@ -777,6 +781,7 @@ function previewMailboxItems(party: MailboxParty): MailboxItem[] {
         { ...base, id: "p4", at: now - 60, mine: true, text: "Got it, thanks", status: "delivered" },
         { ...base, id: "p5", at: now - 40, mine: true, name: "screenshot.png", size: 320_000, status: "waiting" },
         { ...base, id: "p6", at: now - 3 * 86400, mine: false, name: "old-notes.txt", size: 1_200, status: "saved", missing: true, place: "~/Downloads/Lazy Worker/MacBook Pro" },
+        { ...base, id: "p7", at: now - 80, mine: false, secret: true, status: "received", read: false, expiresAt: now + 520 },
       ];
     if (previewQuery.has("mailbox-empty")) items = [];
     previewMailbox.set(key, items);
@@ -1410,13 +1415,15 @@ export const desktop = {
   async mailboxCheck(party: MailboxParty): Promise<void> {
     if (native) return call("mailboxCheck", { party });
   },
-  async mailboxSendText(party: MailboxParty, text: string): Promise<void> {
-    if (native) return call("mailboxSendText", { party, text });
+  /** With `secret`, the text stays in memory only on both devices, and expires after 10 minutes. */
+  async mailboxSendText(party: MailboxParty, text: string, secret = false): Promise<void> {
+    if (native) return call("mailboxSendText", { party, text, secret });
     const trimmed = text.trim();
     if (!trimmed) throw "mailboxTextEmpty";
     previewMailboxItems(party).push({
-      id: `t${Date.now()}`, at: Math.floor(Date.now() / 1000), mine: true, text: trimmed, name: null, size: 0, folder: false,
+      id: `t${Date.now()}`, at: Math.floor(Date.now() / 1000), mine: true, text: secret ? null : trimmed, name: null, size: 0, folder: false,
       status: "device" in party ? "delivered" : "waiting", error: null, read: true, done: 0, missing: false, place: null,
+      secret, expiresAt: null,
     });
     previewMailboxChanged(party);
   },
@@ -1428,6 +1435,7 @@ export const desktop = {
       previewMailboxItems(party).push({
         id: `f${Date.now()}${name}`, at: Math.floor(Date.now() / 1000), mine: true, text: null, name, size: 2_000_000, folder: false,
         status: "device" in party ? "sending" : "waiting", error: null, read: true, done: 0, missing: false, place: null,
+        secret: false, expiresAt: null,
       });
     }
     previewMailboxChanged(party);
@@ -1458,6 +1466,10 @@ export const desktop = {
     if (native) return call("mailboxMarkRead", { party });
     for (const item of previewMailboxItems(party)) item.read = true;
     previewMailboxChanged(party);
+  },
+  /** Puts a secret that arrived on the pasteboard. The app reads it from memory, so it never passes through here. */
+  async mailboxCopySecret(party: MailboxParty, id: string): Promise<void> {
+    if (native) return call("mailboxCopySecret", { party, id });
   },
   /** Shows a file that arrived in Finder. A preview has no Finder. */
   async mailboxReveal(party: MailboxParty, id: string): Promise<void> {

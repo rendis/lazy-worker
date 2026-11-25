@@ -8,12 +8,20 @@
 //!
 //! Text and names from the other device are kept as text. File data moves in chunks through the
 //! transfer queue and never reaches the webview.
+//!
+//! A secret, such as a key, is a text that lives in memory only (`Inner::secrets`), on both sides,
+//! and is wiped when it is delivered, acknowledged, removed, or `SECRET_SECONDS` old. Its item on
+//! disk holds no text, and no log, notification, or webview answer holds it: the person here copies
+//! it to the pasteboard natively. It travels only through `mailboxPutSecret` and
+//! `mailboxPollSecrets`, which an older version refuses or never sends, so it never lands in an
+//! older version's files.
 
 use super::{ensure_private_dir, files::{CHUNK, MAX_FILE_SIZE}, now, transfers::{Finish, State as JobState}};
 use base64::Engine;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -46,6 +54,8 @@ const MAX_INCOMING_PER_PEER: usize = 4;
 const INCOMING_IDLE: Duration = Duration::from_secs(120);
 /// The items that one poll may bring.
 const MAX_POLL: usize = 50;
+/// How long a secret lives, on the side that sends it and on the side that receives it.
+pub const SECRET_SECONDS: u64 = 10 * 60;
 /// The new items that one device may bring here in `RATE_WINDOW`: texts and files, sent or picked up.
 /// Each one sounds and shows a banner, so a device cannot flood the person with them.
 pub const MAX_PER_WINDOW: usize = 30;
@@ -158,6 +168,13 @@ pub struct Item {
     /// True when this app made `path` (an outbox copy or a zip) and removes it.
     #[serde(default)]
     pub owned: bool,
+    /// A secret: its text is in `Inner::secrets` only, never in `text`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub secret: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl Item {
@@ -176,6 +193,7 @@ impl Item {
             read: mine,
             path: None,
             owned: false,
+            secret: false,
         }
     }
 }
@@ -199,6 +217,10 @@ pub struct ItemView {
     pub missing: bool,
     /// The folder that a saved file lies in, with `~` for the home folder.
     pub place: Option<String>,
+    /// A secret. Its text never reaches the webview: `text` is empty.
+    pub secret: bool,
+    /// When a secret that is still here expires, in seconds since the Unix epoch.
+    pub expires_at: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -274,6 +296,12 @@ pub trait Host: Send + Sync + 'static {
     }
 }
 
+/// The text of a secret, in memory only. It is wiped when it is dropped.
+struct Secret {
+    text: Zeroizing<String>,
+    until: u64,
+}
+
 /// A file that a device is sending here.
 struct Incoming {
     peer: String,
@@ -308,6 +336,8 @@ struct Inner {
     checks: HashMap<String, Check>,
     /// When each party brought its last new items, for `MAX_PER_WINDOW`.
     arrivals: HashMap<Party, std::collections::VecDeque<Instant>>,
+    /// The texts of secrets, by item id. Nothing of them is ever written.
+    secrets: HashMap<String, Secret>,
 }
 
 pub struct Mailbox {
@@ -376,6 +406,17 @@ fn visible_name(name: &str) -> String {
     match name.strip_prefix('.') {
         Some(rest) => format!("_{rest}"),
         None => name.to_owned(),
+    }
+}
+
+/// Overwrites every text of a JSON value that held a secret, before it is dropped.
+fn wipe(value: &mut Value) {
+    use zeroize::Zeroize;
+    match value {
+        Value::String(text) => text.zeroize(),
+        Value::Array(list) => list.iter_mut().for_each(wipe),
+        Value::Object(map) => map.values_mut().for_each(wipe),
+        _ => {}
     }
 }
 
@@ -475,6 +516,15 @@ impl Mailbox {
                 let Ok(data) = fs::read(entry.path()) else { continue };
                 let Ok(mut items) = serde_json::from_slice::<Vec<Item>>(&data) else { continue };
                 for item in &mut items {
+                    // The text of a secret lived in the memory of the run that ended.
+                    if item.secret {
+                        item.text = None;
+                        if !matches!(item.status, Status::Delivered | Status::Expired | Status::Stopped) {
+                            item.status = Status::Expired;
+                            item.error = None;
+                        }
+                        continue;
+                    }
                     match item.status {
                         Status::PickingUp => item.status = Status::Waiting,
                         status if status.active() => {
@@ -586,6 +636,7 @@ impl Mailbox {
     // ----- What the webview asks -----
 
     pub fn conversation(&self, party: &Party) -> Conversation {
+        self.expire_secrets(now());
         let inner = self.lock();
         let items = inner.conversations.get(party).map(Vec::as_slice).unwrap_or_default();
         let views = items
@@ -605,7 +656,7 @@ impl Mailbox {
                     id: item.id.clone(),
                     at: item.at,
                     mine: item.mine,
-                    text: item.text.clone(),
+                    text: if item.secret { None } else { item.text.clone() },
                     name: item.name.clone(),
                     size: item.size,
                     folder: item.folder,
@@ -615,6 +666,8 @@ impl Mailbox {
                     done,
                     missing,
                     place,
+                    secret: item.secret,
+                    expires_at: if item.secret { inner.secrets.get(&item.id).map(|secret| secret.until) } else { None },
                 }
             })
             .collect();
@@ -769,6 +822,26 @@ impl Mailbox {
     }
 
     pub fn send_text(self: &Arc<Self>, party: &Party, text: &str) -> Result<(), &'static str> {
+        self.send(party, text, false)
+    }
+
+    /// Sends a secret: its text stays in memory only, and expires after `SECRET_SECONDS`.
+    pub fn send_secret(self: &Arc<Self>, party: &Party, text: &str) -> Result<(), &'static str> {
+        self.send(party, text, true)
+    }
+
+    /// Makes an item hold a text, or a secret whose text goes to memory only.
+    fn hold(&self, item: &mut Item, text: String, secret: bool) {
+        if secret {
+            item.secret = true;
+            let until = now() + SECRET_SECONDS;
+            self.lock().secrets.insert(item.id.clone(), Secret { text: Zeroizing::new(text), until });
+        } else {
+            item.text = Some(text);
+        }
+    }
+
+    fn send(self: &Arc<Self>, party: &Party, text: &str, secret: bool) -> Result<(), &'static str> {
         if !self.host.allowed(party) {
             return Err("notPermitted");
         }
@@ -776,7 +849,7 @@ impl Mailbox {
         match party {
             Party::Device(device) => {
                 let mut item = Item::new(true, Status::Sending);
-                item.text = Some(text);
+                self.hold(&mut item, text, secret);
                 let id = item.id.clone();
                 self.add(party, item);
                 // What this device knows already decides at once, so the item never looks pending for nothing.
@@ -788,7 +861,7 @@ impl Mailbox {
             Party::Peer(_) => {
                 self.check_room(party)?;
                 let mut item = Item::new(true, Status::Waiting);
-                item.text = Some(text);
+                self.hold(&mut item, text, secret);
                 self.add(party, item);
             }
         }
@@ -799,9 +872,22 @@ impl Mailbox {
         let this = self.clone();
         self.host.spawn(Box::new(move || {
             let party = Party::Device(device.clone());
-            let text = this.lock().conversations.get(&party).and_then(|items| items.iter().find(|item| item.id == id)).and_then(|item| item.text.clone());
-            let Some(text) = text else { return };
-            let outcome = this.host.call(&device, &json!({ "command": "mailboxPut", "args": { "id": id, "text": text } }));
+            let item = this.lock().conversations.get(&party).and_then(|items| items.iter().find(|item| item.id == id)).cloned();
+            let Some(item) = item else { return };
+            let request = if item.secret {
+                let text = this.lock().secrets.get(&id).map(|secret| secret.text.clone());
+                let Some(text) = text else {
+                    this.failed(&party, &id, "mailboxSecretGone");
+                    return;
+                };
+                json!({ "command": "mailboxPutSecret", "args": { "id": id, "text": text.as_str() } })
+            } else {
+                let Some(text) = item.text else { return };
+                json!({ "command": "mailboxPut", "args": { "id": id, "text": text } })
+            };
+            let mut request = request;
+            let outcome = this.host.call(&device, &request);
+            wipe(&mut request);
             match outcome {
                 Ok(_) | Err("mailboxDuplicate") => {
                     this.set_granted(&device, true);
@@ -809,7 +895,11 @@ impl Mailbox {
                         item.status = Status::Delivered;
                         item.error = None;
                     });
+                    // The other device has it now, so this one keeps nothing of it.
+                    this.lock().secrets.remove(&id);
                 }
+                // An older version does not know the request, and never gets the secret.
+                Err("badRequest") if item.secret => this.failed(&party, &id, "mailboxSecretUnsupported"),
                 Err(code) => this.failed(&party, &id, code),
             }
         }));
@@ -1083,7 +1173,7 @@ impl Mailbox {
             return Err("mailboxBusy");
         };
         if item.mine {
-            if item.text.is_some() {
+            if item.text.is_some() || item.secret {
                 self.change(party, id, |item| {
                     item.status = Status::Sending;
                     item.error = None;
@@ -1116,6 +1206,7 @@ impl Mailbox {
         let index = items.iter().position(|item| item.id == id).ok_or("mailboxUnknown")?;
         let gone = items.remove(index);
         Self::drop_owned(&gone);
+        inner.secrets.remove(&gone.id);
         self.save(&inner, party);
         drop(inner);
         self.host.removed(party, Some(id));
@@ -1133,6 +1224,7 @@ impl Mailbox {
         if let Some(items) = inner.conversations.remove(party) {
             for item in &items {
                 Self::drop_owned(item);
+                inner.secrets.remove(&item.id);
             }
         }
         self.save(&inner, party);
@@ -1166,6 +1258,7 @@ impl Mailbox {
                 item.error = Some("notPermitted".into());
             }
         }
+        Self::collect_secrets(&mut inner);
         self.save(&inner, &party);
         drop(inner);
         let _ = fs::remove_dir_all(self.dir.join("outbox").join(peer));
@@ -1211,6 +1304,15 @@ impl Mailbox {
 
     /// A text from a peer.
     pub fn put(&self, peer: &str, id: &str, text: &str) -> Result<Value, &'static str> {
+        self.put_item(peer, id, text, false)
+    }
+
+    /// A secret from a peer. It stays in memory only.
+    pub fn put_secret(&self, peer: &str, id: &str, text: &str) -> Result<Value, &'static str> {
+        self.put_item(peer, id, text, true)
+    }
+
+    fn put_item(&self, peer: &str, id: &str, text: &str, secret: bool) -> Result<Value, &'static str> {
         if !is_id(id) {
             return Err("badRequest");
         }
@@ -1222,7 +1324,7 @@ impl Mailbox {
         self.admit(&party)?;
         let mut item = Item::new(false, Status::Received);
         item.remote = Some(id.to_owned());
-        item.text = Some(text);
+        self.hold(&mut item, text, secret);
         self.add(&party, item.clone());
         self.host.arrived(&party, &item);
         Ok(Value::Null)
@@ -1400,12 +1502,26 @@ impl Mailbox {
         let items = inner.conversations.get(&Party::Peer(peer.to_owned())).map(Vec::as_slice).unwrap_or_default();
         let list: Vec<Value> = items
             .iter()
-            .filter(|item| item.mine && matches!(item.status, Status::Waiting | Status::PickingUp))
+            .filter(|item| item.mine && !item.secret && matches!(item.status, Status::Waiting | Status::PickingUp))
             .take(MAX_POLL)
             .map(|item| match &item.text {
                 Some(text) => json!({ "id": item.id, "at": item.at, "text": text }),
                 None => json!({ "id": item.id, "at": item.at, "name": item.name, "size": item.size, "folder": item.folder }),
             })
+            .collect();
+        Value::Array(list)
+    }
+
+    /// The secrets that wait in the outbox for a peer, with their text. Only that peer asks for them.
+    pub fn outbox_secrets(&self, peer: &str) -> Value {
+        self.expire_secrets(now());
+        let inner = self.lock();
+        let items = inner.conversations.get(&Party::Peer(peer.to_owned())).map(Vec::as_slice).unwrap_or_default();
+        let list: Vec<Value> = items
+            .iter()
+            .filter(|item| item.mine && item.secret && item.status == Status::Waiting)
+            .filter_map(|item| inner.secrets.get(&item.id).map(|secret| json!({ "id": item.id, "at": item.at, "text": secret.text.as_str() })))
+            .take(MAX_POLL)
             .collect();
         Value::Array(list)
     }
@@ -1468,6 +1584,7 @@ impl Mailbox {
                 item.path = None;
                 item.owned = false;
             });
+            self.lock().secrets.remove(id);
         }
         Ok(Value::Null)
     }
@@ -1535,10 +1652,86 @@ impl Mailbox {
                 }
             }
         }
+        self.poll_secrets(device, &mut acks);
         if !acks.is_empty() {
             let _ = self.host.call(device, &json!({ "command": "mailboxAck", "args": { "ids": acks } }));
         }
         Ok(())
+    }
+
+    /// Takes the secrets that wait for this device. A device of an older version has none to give.
+    fn poll_secrets(&self, device: &str, acks: &mut Vec<String>) {
+        let party = Party::Device(device.to_owned());
+        let Ok(mut answer) = self.host.call(device, &json!({ "command": "mailboxPollSecrets" })) else { return };
+        self.take_secrets(&party, &answer, acks);
+        wipe(&mut answer);
+    }
+
+    fn take_secrets(&self, party: &Party, answer: &Value, acks: &mut Vec<String>) {
+        let Some(list) = answer.as_array() else { return };
+        for entry in list.iter().take(MAX_POLL) {
+            let Some(remote) = entry.get("id").and_then(Value::as_str).filter(|id| is_id(id)) else { continue };
+            let Some(text) = entry.get("text").and_then(Value::as_str) else { continue };
+            if !self.known(party, remote) {
+                if self.admit(party).is_err() {
+                    break;
+                }
+                let Ok(text) = clean_text(text) else { continue };
+                let mut item = Item::new(false, Status::Received);
+                item.remote = Some(remote.to_owned());
+                self.hold(&mut item, text, true);
+                self.add(party, item.clone());
+                self.host.arrived(party, &item);
+            }
+            acks.push(remote.to_owned());
+        }
+    }
+
+    /// The text of a secret that arrived here, while it lives. Only the person here asks for it.
+    pub fn copy_secret(&self, party: &Party, id: &str) -> Result<Zeroizing<String>, &'static str> {
+        self.expire_secrets(now());
+        let inner = self.lock();
+        let item = inner.conversations.get(party).and_then(|items| items.iter().find(|item| item.id == id)).ok_or("mailboxUnknown")?;
+        if !item.secret || item.mine || item.status != Status::Received {
+            return Err("mailboxSecretGone");
+        }
+        inner.secrets.get(id).map(|secret| secret.text.clone()).ok_or("mailboxSecretGone")
+    }
+
+    /// Drops the secrets of items that are gone.
+    fn collect_secrets(inner: &mut Inner) {
+        let ids: HashSet<String> = inner.conversations.values().flatten().filter(|item| item.secret).map(|item| item.id.clone()).collect();
+        inner.secrets.retain(|id, _| ids.contains(id));
+    }
+
+    /// Wipes the secrets that are `SECRET_SECONDS` old, and ends every secret item whose text is gone.
+    pub fn expire_secrets(&self, at: u64) {
+        let mut changed = Vec::new();
+        {
+            let mut inner = self.lock();
+            inner.secrets.retain(|_, secret| secret.until > at);
+            Self::collect_secrets(&mut inner);
+            let parties: Vec<Party> = inner.conversations.keys().cloned().collect();
+            for party in parties {
+                let Inner { conversations, secrets, .. } = &mut *inner;
+                let Some(items) = conversations.get_mut(&party) else { continue };
+                let mut touched = false;
+                for item in items.iter_mut().filter(|item| item.secret && !secrets.contains_key(&item.id)) {
+                    if matches!(item.status, Status::Received | Status::Waiting | Status::PickingUp | Status::Sending | Status::Queued | Status::Failed) {
+                        item.status = Status::Expired;
+                        item.error = None;
+                        touched = true;
+                    }
+                }
+                if touched {
+                    self.save(&inner, &party);
+                    changed.push(party);
+                }
+            }
+        }
+        for party in &changed {
+            self.host.changed(party);
+        }
     }
 
     /// Queues the fetch of a file of a device's outbox.
@@ -1588,8 +1781,9 @@ impl Mailbox {
         }
     }
 
-    /// Ends outbox items that waited too long, and incoming files that stopped moving.
+    /// Ends outbox items that waited too long, secrets that lived too long, and incoming files that stopped moving.
     pub fn expire(&self, at: u64) {
+        self.expire_secrets(at);
         let mut changed = Vec::new();
         {
             let mut inner = self.lock();
@@ -1638,6 +1832,7 @@ impl Mailbox {
                 if items.len() != before {
                     self.save(&inner, &party);
                 }
+                Self::collect_secrets(&mut inner);
             }
         }
     }
@@ -1687,6 +1882,11 @@ pub fn run(app: &tauri::AppHandle, origin: crate::dispatch::Origin, request: cra
             Ok(Value::Null)
         }
         Request::MailboxPut { id, text } => mailbox.put(&peer()?, &id, &text),
+        Request::MailboxPutSecret { id, text } => {
+            let text = Zeroizing::new(text);
+            mailbox.put_secret(&peer()?, &id, &text)
+        }
+        Request::MailboxPollSecrets => Ok(mailbox.outbox_secrets(&peer()?)),
         Request::MailboxBegin { id, name, size } => mailbox.begin(&peer()?, &id, &name, size),
         Request::MailboxWrite { upload_id, offset, data } => mailbox.write(&peer()?, &upload_id, offset, &data),
         Request::MailboxFinish { upload_id } => mailbox.finish(&peer()?, &upload_id),
@@ -1700,7 +1900,19 @@ pub fn run(app: &tauri::AppHandle, origin: crate::dispatch::Origin, request: cra
             Party::Device(id) => mailbox.poll(&id).map(|()| Value::Null).or_else(|code| if code == "notPermitted" { Ok(Value::Null) } else { Err(code) }),
             Party::Peer(_) => Ok(Value::Null),
         },
-        Request::MailboxSendText { party, text } => mailbox.send_text(&party_of(party)?, &text).map(|()| Value::Null),
+        Request::MailboxSendText { party, text, secret } => {
+            let text = Zeroizing::new(text);
+            let party = party_of(party)?;
+            if secret { mailbox.send_secret(&party, &text) } else { mailbox.send_text(&party, &text) }.map(|()| Value::Null)
+        }
+        Request::MailboxCopySecret { party, id } => {
+            // The dispatcher allows it to the person here only. This says so again where the text leaves memory.
+            if !matches!(origin, crate::dispatch::Origin::Local) {
+                return Err("localOnly");
+            }
+            let text = mailbox.copy_secret(&party_of(party)?, &id)?;
+            crate::clipboard::write_concealed(&text).map(|()| Value::Null)
+        }
         Request::MailboxSendPaths { party, paths } => mailbox.send_paths(&party_of(party)?, &paths).map(|()| Value::Null),
         Request::MailboxCancel { party, id } => mailbox.cancel(&party_of(party)?, &id).map(|()| Value::Null),
         Request::MailboxRetry { party, id } => mailbox.retry(&party_of(party)?, &id).map(|()| Value::Null),
@@ -1788,6 +2000,8 @@ impl Host for AppHost {
         let mut params = std::collections::BTreeMap::new();
         params.insert("device".to_owned(), device);
         let key = match (&item.text, &item.name) {
+            // A secret says only that it came, never what it holds.
+            _ if item.secret => "mailboxSecret",
             (Some(text), _) => {
                 params.insert("item".to_owned(), crate::inbox::preview(text));
                 "mailboxText"
@@ -1797,7 +2011,7 @@ impl Host for AppHost {
                 "mailboxFile"
             }
         };
-        params.insert("detail".to_owned(), "mailboxOpen".to_owned());
+        params.insert("detail".to_owned(), if item.secret { "mailboxSecretOpen" } else { "mailboxOpen" }.to_owned());
         params.insert(crate::inbox::ITEM_PARAM.to_owned(), item.id.clone());
         crate::inbox::record(
             &self.0,
@@ -1819,14 +2033,21 @@ impl Host for AppHost {
         let mut params = std::collections::BTreeMap::new();
         params.insert("device".to_owned(), device.clone());
         params.insert("name".to_owned(), device);
-        params.insert("item".to_owned(), crate::inbox::preview(item.text.as_deref().or(item.name.as_deref()).unwrap_or_default()));
+        if !item.secret {
+            params.insert("item".to_owned(), crate::inbox::preview(item.text.as_deref().or(item.name.as_deref()).unwrap_or_default()));
+        }
         if let Some(reason) = &item.error {
             params.insert("detail".to_owned(), reason.clone());
         }
         params.insert(crate::inbox::ITEM_PARAM.to_owned(), item.id.clone());
         crate::inbox::record(
             &self.0,
-            crate::inbox::NewEntry { kind: crate::inbox::Kind::Error, key: "mailboxSendFailed".to_owned(), params, route: Some(party.route()) },
+            crate::inbox::NewEntry {
+                kind: crate::inbox::Kind::Error,
+                key: if item.secret { "mailboxSecretSendFailed" } else { "mailboxSendFailed" }.to_owned(),
+                params,
+                route: Some(party.route()),
+            },
             crate::inbox::Alert::No,
             crate::inbox::Repeat::Allow,
         );
@@ -1918,6 +2139,8 @@ mod tests {
             let number = |name: &str| args.get(name).and_then(Value::as_u64).unwrap_or_default();
             match request.get("command").and_then(Value::as_str).unwrap_or_default() {
                 "mailboxPut" => b.put(A, &text("id"), &text("text")),
+                "mailboxPutSecret" => b.put_secret(A, &text("id"), &text("text")),
+                "mailboxPollSecrets" => Ok(b.outbox_secrets(A)),
                 "mailboxBegin" => b.begin(A, &text("id"), &text("name"), number("size")),
                 "mailboxWrite" => b.write(A, &text("uploadId"), number("offset"), &text("data")),
                 "mailboxFinish" => b.finish(A, &text("uploadId")),
@@ -2105,6 +2328,96 @@ mod tests {
         assert_eq!(pair.a.items(&Party::Device(B.into())).len(), MAX_PER_WINDOW);
         let left = pair.b.items(&peer).into_iter().filter(|item| item.status == Status::Waiting).count();
         assert_eq!(left, 10);
+    }
+
+    /// Whether any file under `root` holds `needle`.
+    fn on_disk(root: &Path, needle: &str) -> bool {
+        let Ok(entries) = fs::read_dir(root) else { return false };
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                on_disk(&path, needle)
+            } else {
+                fs::read(&path).is_ok_and(|data| data.windows(needle.len()).any(|window| window == needle.as_bytes()))
+            }
+        })
+    }
+
+    #[test]
+    fn a_secret_goes_both_ways_in_memory_only_and_is_copied_only_here() {
+        let pair = pair();
+        let (device, peer) = (Party::Device(B.into()), Party::Peer(A.into()));
+        pair.a.send_secret(&device, "sk-from-a-123").unwrap();
+        // The sender keeps nothing of it once it is delivered.
+        let sent = &pair.a.items(&device)[0];
+        assert!(sent.secret && sent.text.is_none() && sent.status == Status::Delivered);
+        assert!(pair.a.lock().secrets.is_empty());
+        let got = pair.b.items(&peer)[0].clone();
+        assert!(got.secret && got.text.is_none() && got.status == Status::Received);
+        // What the bell hears of it holds no text.
+        let arrived = pair.b_arrived.lock().unwrap()[0].clone();
+        assert!(arrived.secret && arrived.text.is_none());
+        // The webview gets no text, only when it expires.
+        let view = pair.b.conversation(&peer);
+        assert!(view.items[0].secret && view.items[0].text.is_none() && view.items[0].expires_at.is_some());
+        assert_eq!(pair.b.copy_secret(&peer, &got.id).unwrap().as_str(), "sk-from-a-123");
+
+        // Back through the outbox: a plain poll, which an older version sends, never carries it.
+        pair.b.send_secret(&peer, "sk-from-b-456").unwrap();
+        assert!(!pair.b.outbox(A).to_string().contains("sk-from-b-456"));
+        assert!(pair.b.outbox_secrets(A).to_string().contains("sk-from-b-456"));
+        pair.a.poll(B).unwrap();
+        let back = pair.a.items(&device).into_iter().find(|item| !item.mine).unwrap();
+        assert!(back.secret && back.text.is_none());
+        assert_eq!(pair.a.copy_secret(&device, &back.id).unwrap().as_str(), "sk-from-b-456");
+        assert!(pair.b.items(&peer).iter().filter(|item| item.mine).all(|item| item.status == Status::Delivered));
+        assert_eq!(pair.b.lock().secrets.len(), 1);
+        // A secret that this device sent is never copied back, and a plain text is no secret.
+        let mine = pair.b.items(&peer).into_iter().find(|item| item.mine).unwrap();
+        assert_eq!(pair.b.copy_secret(&peer, &mine.id).err(), Some("mailboxSecretGone"));
+
+        // Nothing of either secret was ever written.
+        assert!(!on_disk(&pair.root, "sk-from-a-123"));
+        assert!(!on_disk(&pair.root, "sk-from-b-456"));
+    }
+
+    #[test]
+    fn a_secret_expires_is_wiped_on_removal_and_is_gone_after_a_restart() {
+        let pair = pair();
+        let peer = Party::Peer(A.into());
+        pair.b.put_secret(A, &new_id(), "sk-1").unwrap();
+        pair.b.put_secret(A, &new_id(), "sk-2").unwrap();
+        let ids: Vec<String> = pair.b.items(&peer).iter().map(|item| item.id.clone()).collect();
+        pair.b.remove(&peer, &ids[1]).unwrap();
+        assert_eq!(pair.b.lock().secrets.len(), 1);
+        pair.b.expire_secrets(now() + SECRET_SECONDS + 1);
+        assert!(pair.b.lock().secrets.is_empty());
+        assert_eq!(pair.b.items(&peer)[0].status, Status::Expired);
+        assert_eq!(pair.b.copy_secret(&peer, &ids[0]).err(), Some("mailboxSecretGone"));
+
+        // A secret that was here when the app quit is gone at the next start.
+        pair.b.put_secret(A, &new_id(), "sk-3").unwrap();
+        let again = Mailbox::open(
+            pair.root.join("b"),
+            None,
+            None,
+            TestHost { name: "Laptop", to_b: None, transfers: None, allowed: Arc::default(), arrived: Arc::default(), failed: Arc::default(), removed: Arc::default() },
+        )
+        .unwrap();
+        assert!(again.items(&peer).iter().all(|item| item.status == Status::Expired && item.text.is_none()));
+    }
+
+    #[test]
+    fn an_older_device_never_gets_a_secret() {
+        let pair = pair();
+        let device = Party::Device(B.into());
+        // An older version does not know `mailboxPutSecret`.
+        *pair.link_error.lock().unwrap() = Some("badRequest");
+        pair.a.send_secret(&device, "sk-old").unwrap();
+        let item = &pair.a.items(&device)[0];
+        assert_eq!(item.status, Status::Failed);
+        assert_eq!(item.error.as_deref(), Some("mailboxSecretUnsupported"));
+        assert!(pair.b.items(&Party::Peer(A.into())).is_empty());
     }
 
     #[test]
