@@ -46,6 +46,10 @@ export type ModelChoices = {
   /** Names the choice that keeps no model of its own. */
   empty?: string;
   disabled: boolean;
+  /** Shows a loading row while the full list is on its way. */
+  loading?: string;
+  /** A line over the list, such as why only the saved and recommended models show. */
+  note?: string;
 };
 
 let pickers = 0;
@@ -191,8 +195,9 @@ export class ModelPicker {
 
   /** What the open list shows. A long list compares by its length and its ends, not id by id. */
   private signature(): string {
-    const { recommended, options, value, empty } = this.choices;
-    return JSON.stringify([recommended, options.length, options[0], options[options.length - 1], value, empty, this.translate("modelType")]);
+    const { recommended, options, value, empty, loading, note } = this.choices;
+    return JSON.stringify([recommended, options.length, options[0], options[options.length - 1], value, empty, loading, note,
+      this.translate("modelType")]);
   }
 
   /** The text of the closed field: the model, or the name of the choice that keeps none. */
@@ -262,7 +267,7 @@ export class ModelPicker {
 
   /** Builds the matches. `first` marks the first match, so Enter takes it. */
   private renderList(first: boolean): void {
-    const { recommended, options, value, empty } = this.choices;
+    const { recommended, options, value, empty, loading, note } = this.choices;
     this.listed = this.signature();
     // Each word the user types must appear in the id, in any order: "qwen coder" finds "qwen/qwen-3-coder".
     const filter = this.query.trim().toLowerCase();
@@ -281,13 +286,16 @@ export class ModelPicker {
     const groups = picked.length && others.length
       ? [this.group("modelRecommended", picked), this.group("modelAll", others)]
       : picked.length ? [this.group("modelRecommended", picked)] : others;
-    this.list.replaceChildren(...top, ...groups, typeOwn);
+    // The full list may still be on its way. Its row is no option, so the keys pass over it.
+    const waiting = loading ? [h("div", { class: "model-loading", "aria-hidden": "true" }, loading)] : [];
+    this.list.replaceChildren(...top, ...groups, ...waiting, typeOwn);
     const shown = (value && matches(value) ? 1 : 0) + picked.length + found.length;
     let text = "";
     if (filter) text = shown ? this.translate("modelMatches").replace("{count}", String(shown)).replace("{total}", String(total))
       : this.translate("modelNone");
     else if (total) text = this.translate("modelCount").replace("{count}", String(total));
     if (found.length > shownMatches) text += ` · ${this.translate("modelNarrow")}`;
+    text = [loading, note, text].filter(Boolean).join(" · ");
     this.count.textContent = text;
     this.count.hidden = !text;
     this.list.scrollTop = 0;
