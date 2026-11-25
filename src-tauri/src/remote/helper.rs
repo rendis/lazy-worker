@@ -8,7 +8,7 @@
 
 use super::{
     identity::DeviceId,
-    our_uid, peer_uid,
+    our_uid, peer_uid, procs,
     wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
 };
 use std::{
@@ -332,12 +332,21 @@ fn group_alive(group: i32) -> bool {
     unsafe { libc::kill(-group, 0) == 0 }
 }
 
-/// Ends every process of the shell's group: hang up, then kill what is left after `kill_after`.
-/// The child is reaped. Returns its exit code.
-fn end_group(child: &mut Child, kill_after: Duration) -> i32 {
+/// Ends every process of the shell's group, and each other process in `targets`: hang up, then
+/// kill what is left after `kill_after`. The child is reaped. Returns its exit code.
+fn end_group(child: &mut Child, kill_after: Duration, targets: &[i32]) -> i32 {
     let Ok(group) = i32::try_from(child.id()) else { return 1 };
-    // SAFETY: `killpg` takes a group id and a signal number.
-    unsafe { libc::killpg(group, libc::SIGHUP) };
+    let signal_all = |signal: libc::c_int| {
+        // SAFETY: `killpg` and `kill` take a process or group id and a signal number.
+        unsafe { libc::killpg(group, signal) };
+        for &pid in targets {
+            // SAFETY: as above.
+            unsafe { libc::kill(pid, signal) };
+        }
+    };
+    // SAFETY: signal 0 only checks that the process exists.
+    let others_alive = || targets.iter().any(|&pid| unsafe { libc::kill(pid, 0) } == 0);
+    signal_all(libc::SIGHUP);
     let deadline = Instant::now() + kill_after;
     let mut code = None;
     loop {
@@ -346,12 +355,11 @@ fn end_group(child: &mut Child, kill_after: Duration) -> i32 {
                 code = Some(exit_code(status));
             }
         }
-        if code.is_some() && !group_alive(group) {
+        if code.is_some() && !group_alive(group) && !others_alive() {
             break;
         }
         if Instant::now() >= deadline {
-            // SAFETY: as above.
-            unsafe { libc::killpg(group, libc::SIGKILL) };
+            signal_all(libc::SIGKILL);
             break;
         }
         thread::sleep(Duration::from_millis(20));
@@ -364,20 +372,40 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().or_else(|| status.signal().map(|signal| 128 + signal)).unwrap_or(1)
 }
 
-/// Waits for the shell to exit or for `closed` to fire or hang up, and then ends the whole group.
-/// Returns the exit code of the shell.
-fn supervise(child: &mut Child, closed: &mpsc::Receiver<()>, kill_after: Duration) -> i32 {
+/// How often a running session looks for the jobs that the shell started.
+const SCAN_EVERY: Duration = Duration::from_secs(1);
+
+/// Waits for the shell to exit or for `closed` to fire or hang up, and then ends the whole group,
+/// every job that the shell started, and, with `session`, every process of that session. Returns
+/// the exit code of the shell.
+fn supervise(child: &mut Child, closed: &mpsc::Receiver<()>, kill_after: Duration, session: Option<i32>) -> i32 {
+    let shell = i32::try_from(child.id()).unwrap_or(0);
+    let mut tracked = procs::Tracked::default();
+    let mut scanned = Instant::now();
+    tracked.scan(&procs::table(), shell);
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => break,
-            Ok(None) => {}
+        if scanned.elapsed() >= SCAN_EVERY {
+            tracked.scan(&procs::table(), shell);
+            scanned = Instant::now();
+        }
+        // Look before the shell is reaped, while its jobs are still its children.
+        let mut status: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `waitid` with `WNOWAIT` only reads the state of our own child into `status`.
+        let exited = unsafe {
+            libc::waitid(libc::P_PID, shell as libc::id_t, &mut status, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
+        } == 0 && unsafe { status.si_pid() } == shell;
+        if exited {
+            break;
         }
         match closed.recv_timeout(Duration::from_millis(50)) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    end_group(child, kill_after)
+    // SAFETY: `getpid` takes no arguments.
+    let me = unsafe { libc::getpid() };
+    let targets = tracked.targets(&procs::table(), shell, me, session);
+    end_group(child, kill_after, &targets)
 }
 
 /// Runs one shell session: asks the app, starts the login shell, and ends it with the grant.
@@ -443,7 +471,7 @@ pub(crate) fn shell_session_with(
         while matches!(answers.read(&mut sink), Ok(count) if count > 0) {}
         let _ = ended.send(());
     });
-    let code = supervise(&mut child, &closed, kill_after);
+    let code = supervise(&mut child, &closed, kill_after, procs::own_session());
     // The app records the end when this connection closes.
     let _ = writer.shutdown(std::net::Shutdown::Both);
     code
@@ -604,7 +632,7 @@ mod tests {
         let sleeper = first_line(&mut child);
         let (end, closed) = mpsc::channel();
         end.send(()).unwrap();
-        supervise(&mut child, &closed, Duration::from_secs(3));
+        supervise(&mut child, &closed, Duration::from_secs(3), None);
         assert!(gone(sleeper), "a process of the group is still running");
     }
 
@@ -616,7 +644,7 @@ mod tests {
         // A connection that drops ends the session as well as a message does.
         drop(end);
         let started = Instant::now();
-        supervise(&mut child, &closed, Duration::from_millis(400));
+        supervise(&mut child, &closed, Duration::from_millis(400), None);
         assert!(started.elapsed() >= Duration::from_millis(400), "killed before the wait ended");
         assert!(gone(sleeper));
     }
@@ -626,11 +654,11 @@ mod tests {
         let mut child = group("sleep 60 & echo $!").spawn().unwrap();
         let sleeper = first_line(&mut child);
         let (_end, closed) = mpsc::channel();
-        assert_eq!(supervise(&mut child, &closed, Duration::from_secs(3)), 0);
+        assert_eq!(supervise(&mut child, &closed, Duration::from_secs(3), None), 0);
         assert!(gone(sleeper));
         let mut failing = group("exit 7").spawn().unwrap();
         let (_end, closed) = mpsc::channel();
-        assert_eq!(supervise(&mut failing, &closed, Duration::from_secs(3)), 7);
+        assert_eq!(supervise(&mut failing, &closed, Duration::from_secs(3), None), 7);
     }
 
     #[test]
@@ -664,5 +692,29 @@ mod tests {
         assert!(removed);
         assert_eq!(shell_hello(&DeviceId::parse("0123456789abcdef0123456789abcdef").unwrap()).to_string(),
             "{\"hello\":{\"peer\":\"0123456789abcdef0123456789abcdef\",\"shell\":true}}");
+    }
+
+    #[test]
+    fn a_job_that_leaves_the_group_or_the_session_ends_with_the_shell() {
+        // A shell with job control puts a background job in a group of its own, and `setsid` makes
+        // a session of its own. Both stay children of the shell.
+        for script in [
+            "perl -e 'setpgrp(0, 0); sleep 60' & echo $!; wait",
+            "perl -e 'use POSIX; POSIX::setsid(); sleep 60' & echo $!; wait",
+            "nohup perl -e 'setpgrp(0, 0); $SIG{HUP} = \"IGNORE\"; sleep 60' >/dev/null 2>&1 & echo $!; wait",
+        ] {
+            let mut child = group(script).spawn().unwrap();
+            let sleeper = first_line(&mut child);
+            thread::sleep(Duration::from_millis(200));
+            let (end, closed) = mpsc::channel();
+            end.send(()).unwrap();
+            supervise(&mut child, &closed, Duration::from_millis(400), None);
+            let survived = !gone(sleeper);
+            if survived {
+                // SAFETY: the test started this process.
+                unsafe { libc::kill(sleeper, libc::SIGKILL) };
+            }
+            assert!(!survived, "{script}");
+        }
     }
 }
