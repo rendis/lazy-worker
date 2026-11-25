@@ -338,9 +338,29 @@ impl Inbox {
         self.dismiss_where(|entry| entry.route.as_deref() == Some(route) && kind.is_none_or(|kind| entry.kind == kind))
     }
 
+    /// Removes the entries of one item of a place, or of every item of it with `None`.
+    pub fn dismiss_item(&self, route: &str, item: Option<&str>) -> Result<bool, &'static str> {
+        self.dismiss_where(|entry| {
+            entry.route.as_deref() == Some(route)
+                && item.is_none_or(|item| entry.params.get(ITEM_PARAM).map(String::as_str) == Some(item))
+        })
+    }
+
     /// Removes every entry. Dismissed updates stay remembered.
     pub fn clear(&self) -> Result<bool, &'static str> {
         self.dismiss_where(|_| true)
+    }
+}
+
+/// The param that names the item of a conversation that an entry is about. It is never shown.
+pub const ITEM_PARAM: &str = "itemId";
+
+/// Removes the entries of a conversation item that was deleted, or of every item of it with `None`.
+pub fn dismiss_item(app: &AppHandle, route: &str, item: Option<&str>) {
+    if let Some(inbox) = app.try_state::<Inbox>() {
+        if inbox.dismiss_item(route, item).unwrap_or(false) {
+            changed(app);
+        }
     }
 }
 
@@ -451,6 +471,26 @@ mod tests {
         assert!(inbox.dismiss_route("caffeinate", Some(Kind::Error)).unwrap());
         assert!(inbox.dismiss_route("settings", Some(Kind::Update)).unwrap());
         assert_eq!(inbox.count(), 0);
+    }
+
+    #[test]
+    fn a_deleted_message_takes_its_entries_along() {
+        let inbox = Inbox::open(folder().join("notifications.json"));
+        let mailbox = "mailbox:peer:0123456789abcdef0123456789abcdef";
+        for item in ["aa", "bb"] {
+            let mut new = routed(Kind::Message, "mailboxText", mailbox);
+            new.params.insert(ITEM_PARAM.into(), item.into());
+            new.params.insert("item".into(), format!("text {item}"));
+            inbox.add(new, Repeat::Allow).unwrap();
+        }
+        inbox.add(routed(Kind::Error, "caffeinate", "caffeinate"), Repeat::Allow).unwrap();
+        assert!(inbox.dismiss_item(mailbox, Some("aa")).unwrap());
+        assert_eq!(inbox.list().iter().filter(|entry| entry.route.as_deref() == Some(mailbox)).count(), 1);
+        assert!(inbox.dismiss_item(mailbox, None).unwrap());
+        assert_eq!(inbox.count(), 1);
+        // Nothing of the texts stays in the file.
+        let file = fs::read_to_string(&inbox.path).unwrap();
+        assert!(!file.contains("text aa") && !file.contains("text bb"));
     }
 
     #[test]
