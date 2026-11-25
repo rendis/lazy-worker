@@ -33,7 +33,6 @@ use caffeinate::Caffeinate;
 use proxy::Proxy;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
@@ -173,7 +172,7 @@ fn main() {
     let app = builder
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
-            fs::create_dir_all(&directory)?;
+            preferences::prepare(&directory)?;
             let path = directory.join("preferences.json");
             app.manage(FirstRun(!path.exists()));
             let preferences = preferences::load(&path)?;

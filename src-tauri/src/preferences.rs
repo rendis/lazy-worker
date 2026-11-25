@@ -161,6 +161,19 @@ pub fn load(path: &Path) -> Result<Preferences, Box<dyn std::error::Error>> {
     }
 }
 
+/// Makes the app's own folder when it is missing and closes it to other users, and closes the
+/// preferences file in it. Later it may hold names of servers or devices.
+pub fn prepare(directory: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(directory)?;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    let path = directory.join("preferences.json");
+    if path.exists() {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> {
     if preferences.schedule.bounds().is_none() {
         return Err("invalidSchedule");
@@ -168,7 +181,17 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
 
     let data = serde_json::to_vec_pretty(preferences).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, data).map_err(|_| "saveFailed")?;
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let _ = fs::remove_file(&temporary);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)
+            .map_err(|_| "saveFailed")?;
+        file.write_all(&data).map_err(|_| "saveFailed")?;
+    }
     fs::rename(temporary, path).map_err(|_| "saveFailed")
 }
 
@@ -178,6 +201,28 @@ mod tests {
 
     fn time(hour: u32, minute: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(hour, minute, 0).unwrap()
+    }
+
+    #[test]
+    fn the_folder_and_the_file_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = crate::remote::testing::scratch("preferences-private");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = directory.join("preferences.json");
+        fs::write(&path, "{}").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        prepare(&directory).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&directory), 0o700);
+        assert_eq!(mode(&path), 0o600);
+        fs::remove_file(&path).unwrap();
+        save(&path, &Preferences::default()).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        // A folder that is not there yet is made private.
+        let fresh = directory.join("fresh");
+        prepare(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

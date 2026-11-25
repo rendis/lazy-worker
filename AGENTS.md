@@ -44,6 +44,7 @@
 - Open and close content through `.collapse` with `data-open` and `inert`. Keep `hidden` for content that swaps with other content.
 - Give a closed popover no height. A hidden element that keeps its size still adds to the scroll area of its view.
 - Style every scroll bar through the shared `::-webkit-scrollbar` rules, thin and in the line color. Keep the space of the main scroll bar reserved, so content does not shift when it appears.
+- Make the app's config folder only through `preferences::prepare`, which keeps it 0700, and write files there 0600.
 - Keep every image a file under `src/assets`. The content policy allows no `data:` images, so Vite must not inline assets.
 - Show the brand mark of a built-in proxy tool from `src/assets/brands`. The marks come from Simple Icons. To offer a new brand in the icon picker, add its file there and its name to `brandNames` in `src/proxy.ts`.
 - Save a setting without a notice. Show the progress notice only while the app does work the user can wait for, such as starting, stopping, or changing a running session.
