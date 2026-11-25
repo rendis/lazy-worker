@@ -33,6 +33,7 @@
 - Ask before an action that cannot be undone, in the place where the user started it.
 - A remote origin never starts the proxy server or changes where it listens or what it reaches, and its reads hide stored commands. Check the helper path before any managed `authorized_keys` line, and clean every name from the network through `clean_name`.
 - Treat proxy clients as apps to open, with no running state. Start selected opens the marked ones. Stop selected leaves them open.
+- Carry every connection between two devices over SSH, from Lazy Worker to a paired Lazy Worker, encrypted end to end. Bind every server of the app, the proxy included, to loopback, and let another device reach it only through an SSH tunnel. Never open a port of our own to the network. Everything between two Lazy Workers goes this way, data, proxy traffic, AI providers, and screens included; the only exception is the pairing advert, which carries no secret.
 - Reach other devices only through `remote::ssh` with our own `-F` config, a validated `Destination`, and `--` before the host. Never pass user text as ssh options or as the remote command.
 - On the target side, run every remote request through the same dispatcher as the webview, with an `Origin::Remote` built from the peers store on each request. The helper only relays bounded lines. Managed `authorized_keys` lines carry `restrict`.
 - Run the proxy server on standard threads in `src-tauri/src/proxy/server.rs`. Admit only the local network when the allow list is empty. Refuse targets on the server's own machine.
