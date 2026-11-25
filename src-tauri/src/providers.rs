@@ -153,6 +153,8 @@ pub struct CopyView {
     pub id: String,
     pub app: String,
     pub at: u64,
+    /// The line with its key masked.
+    pub line: String,
 }
 
 /// How long a desktop app has to show its process after `open`, and how often it is looked for.
@@ -814,7 +816,7 @@ impl Providers {
             Delivery::Copy(copy) => (None, Some(copy)),
             Delivery::Preview => (None, None),
         };
-        let session = Session {
+        let mut session = Session {
             launch: launch.clone(),
             server: key.to_owned(),
             token: token.clone(),
@@ -840,8 +842,9 @@ impl Providers {
             Err(error) => return fail(error),
         };
         // A copied line holds the token. Nothing opens, and only the pasteboard gets the full line.
-        if session.copy.is_some() {
+        if let Some(copy) = &mut session.copy {
             let line = Line::copied(&plan, &token, &launch);
+            copy.line = line.shown.clone();
             self.0.sessions.add(session);
             return Ok(Some(line));
         }
@@ -873,7 +876,7 @@ impl Providers {
 
     /// The copied lines whose token lives now.
     pub fn copies(&self) -> Vec<CopyView> {
-        self.0.sessions.copies().into_iter().map(|(id, copy)| CopyView { id, app: copy.app, at: copy.at }).collect()
+        self.0.sessions.copies().into_iter().map(|(id, copy)| CopyView { id, app: copy.app, at: copy.at, line: copy.line }).collect()
     }
 
     /// Ends one copied line, its token, and the listener of its launch.
@@ -1492,7 +1495,7 @@ mod tests {
         let opened = streams.opened.clone();
         let desktop = Arc::new(FakeDesktop::default());
         let device = "0123456789abcdef0123456789abcdef";
-        providers.launch_pass_through_app(device, "claude", "Claude", desktop.clone(), streams.clone()).unwrap();
+        providers.launch_pass_through_app(device, "claude-app", "Claude App", desktop.clone(), streams.clone()).unwrap();
         let launch = desktop.opened.lock().unwrap()[0].clone();
         assert_eq!(launch.bundle, "com.anthropic.claudefordesktop");
         let port: u16 = launch.args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
@@ -1507,11 +1510,11 @@ mod tests {
         assert_eq!(&established, b"HTTP/1.1 200 Connection Established\r\n\r\n");
         assert_eq!(opened.load(Ordering::SeqCst), 1);
         let log = providers.connections();
-        assert_eq!((log[0].peer.as_str(), log[0].target.as_str(), log[0].outcome), ("Claude", "claude.ai:443", "ok"));
+        assert_eq!((log[0].peer.as_str(), log[0].target.as_str(), log[0].outcome), ("Claude App", "claude.ai:443", "ok"));
 
         // The app runs now, so a second launch could not give it the proxy.
         assert_eq!(
-            providers.launch_pass_through_app(device, "claude", "Claude", desktop.clone(), streams).err(),
+            providers.launch_pass_through_app(device, "claude-app", "Claude App", desktop.clone(), streams).err(),
             Some("passThroughAppRunning")
         );
         // Its process is found and holds the listener. It quits: the listener and its tunnel end.

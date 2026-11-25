@@ -1,7 +1,7 @@
 mod apps;
 mod server;
 
-pub use apps::{desktop_bundle, desktop_launch, desktop_line, detect, launch, network, open_in_terminal, plan_command, DesktopLaunch, SystemDesktop};
+pub use apps::{desktop_bundle, BuiltIn, desktop_launch, desktop_line, detect, launch, network, open_in_terminal, plan_command, DesktopLaunch, SystemDesktop};
 pub use server::{LogEntry, Peer, Streams};
 
 use serde::{Deserialize, Serialize};
@@ -20,10 +20,11 @@ pub enum Role {
     Client,
 }
 
-/// The form of a built-in tool: its desktop app or its command-line program.
-#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
+/// The form a built-in Claude or Codex had before each form became a client of its own. Read for
+/// migration only.
+#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Variant {
+enum Variant {
     #[default]
     App,
     Code,
@@ -114,22 +115,19 @@ pub struct ProxyApp {
     #[serde(default)]
     pub quick_start: bool,
     #[serde(default)]
-    pub variant: Variant,
-    #[serde(default)]
     pub route: Route,
     #[serde(default)]
     pub models: ClientModels,
 }
 
 impl ProxyApp {
-    fn built_in(id: &str, name: &str, icon: &str) -> Self {
+    fn built_in(built_in: BuiltIn) -> Self {
         Self {
-            id: id.into(),
-            name: name.into(),
-            icon: icon.into(),
+            id: built_in.id().into(),
+            name: built_in.name().into(),
+            icon: built_in.icon().into(),
             command: None,
             quick_start: false,
-            variant: Variant::default(),
             route: Route::default(),
             models: ClientModels::default(),
         }
@@ -147,6 +145,7 @@ struct SavedApp {
     command: Option<String>,
     #[serde(default)]
     quick_start: bool,
+    /// The form of a built-in Claude or Codex saved before each form had its own id.
     #[serde(default)]
     variant: Variant,
     /// Read as it came, because a route saved before step 4 may be `passThrough`.
@@ -174,13 +173,20 @@ impl SavedApp {
                 (None, _) => (Route::Plan, false),
             },
         };
+        // A built-in Claude or Codex becomes the client of its saved form, with its route and options.
+        let id = match (self.id.as_str(), self.variant) {
+            ("claude", Variant::App) => BuiltIn::ClaudeApp.id().into(),
+            ("claude", Variant::Code) => BuiltIn::ClaudeCode.id().into(),
+            ("codex", Variant::App) => BuiltIn::CodexApp.id().into(),
+            ("codex", Variant::Code) => BuiltIn::CodexCode.id().into(),
+            _ => self.id,
+        };
         let app = ProxyApp {
-            id: self.id,
+            id,
             name: self.name,
             icon: self.icon,
             command: self.command,
             quick_start: self.quick_start,
-            variant: self.variant,
             route,
             models: self.models,
         };
@@ -212,10 +218,7 @@ impl Default for ProxySettings {
             role: Role::default(),
             port: DEFAULT_PORT,
             moved: false,
-            apps: vec![
-                ProxyApp::built_in("claude", "Claude", "sparkles"),
-                ProxyApp::built_in("codex", "Codex", "terminal"),
-            ],
+            apps: BuiltIn::ALL.into_iter().map(ProxyApp::built_in).collect(),
         }
     }
 }
@@ -251,7 +254,10 @@ impl<'de> Deserialize<'de> for ProxySettings {
                 .collect(),
             None => Self::default().apps,
         };
-        Ok(Self { role: saved.role, port: saved.port, apps, moved })
+        let mut settings = Self { role: saved.role, port: saved.port, apps, moved };
+        // Each form of a built-in tool is a client of its own, so the form that was not saved starts from its defaults.
+        settings.arrange_built_ins();
+        Ok(settings)
     }
 }
 
@@ -264,34 +270,53 @@ fn is_slug(text: &str) -> bool {
 }
 
 impl ProxySettings {
+    /// Puts the built-in tools first, in their order, each with its own name and icon. A missing one
+    /// starts from its defaults. The tools of the user's own follow in their saved order.
+    fn arrange_built_ins(&mut self) {
+        let mut saved = std::mem::take(&mut self.apps);
+        let mut apps: Vec<ProxyApp> = BuiltIn::ALL
+            .into_iter()
+            .map(|built_in| match saved.iter().position(|app| app.id == built_in.id()) {
+                Some(at) => {
+                    let app = saved.remove(at);
+                    ProxyApp { name: built_in.name().into(), icon: built_in.icon().into(), ..app }
+                }
+                None => ProxyApp::built_in(built_in),
+            })
+            .collect();
+        apps.extend(saved);
+        self.apps = apps;
+    }
+
     /// Keeps only values the server and the launcher can use.
     pub fn sanitize(&mut self) {
         if self.port < 1024 {
             self.port = DEFAULT_PORT;
         }
 
-        let mut apps: Vec<ProxyApp> = Vec::new();
+        self.arrange_built_ins();
+        let mut kept: Vec<ProxyApp> = Vec::new();
         for mut app in std::mem::take(&mut self.apps) {
+            let built_in = BuiltIn::of(&app.id);
             app.name = app.name.trim().chars().take(60).collect();
             app.command = app
                 .command
                 .map(|command| command.trim().to_owned())
                 .filter(|command| !command.is_empty() && command.len() <= MAX_COMMAND);
             // A built-in tool runs as it ships, so its line is the one its route runs. Only a tool of the user's own has a command.
-            if apps::built_in(&app.id, Variant::Code).is_some() {
+            if built_in.is_some() {
                 app.command = None;
             }
             app.route = std::mem::take(&mut app.route).sanitized();
-            // A desktop app may not read a provider's address, so a built-in tool needs its Code form for one.
+            // A desktop app may not read a provider's address, so a provider needs a command-line tool.
             // The Pass-through of a device is the exception: a keyless listener of the launch serves it.
             if !matches!(app.route, Route::Plan | Route::DevicePlan { .. } | Route::HubPassThrough { .. })
-                && app.variant == Variant::App
-                && app.command.is_none()
+                && built_in.is_some_and(BuiltIn::is_app)
             {
                 app.route = Route::Plan;
             }
             // The sign-in of a hub is for Claude Code as it ships.
-            if matches!(app.route, Route::HubClaudePlan { .. }) && (app.id != "claude" || app.command.is_some()) {
+            if matches!(app.route, Route::HubClaudePlan { .. }) && built_in != Some(BuiltIn::ClaudeCode) {
                 app.route = Route::Plan;
             }
             let models = &mut app.models;
@@ -304,18 +329,13 @@ impl ProxySettings {
             let usable = is_slug(&app.id)
                 && is_slug(&app.icon)
                 && !app.name.is_empty()
-                && (app.command.is_some() || apps::built_in(&app.id, app.variant).is_some())
-                && apps.iter().all(|other| other.id != app.id);
-            if usable && apps.len() < MAX_APPS {
-                apps.push(app);
+                && (app.command.is_some() || built_in.is_some())
+                && kept.iter().all(|other| other.id != app.id);
+            if usable && kept.len() < MAX_APPS {
+                kept.push(app);
             }
         }
-        for built_in in Self::default().apps.into_iter().rev() {
-            if apps.iter().all(|app| app.id != built_in.id) {
-                apps.insert(0, built_in);
-            }
-        }
-        self.apps = apps;
+        self.apps = kept;
     }
 
     /// The clients that startup Quick start opens: those it opens as a command, and apart, with their
@@ -475,15 +495,55 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    fn ids(settings: &ProxySettings) -> Vec<&str> {
+        settings.apps.iter().map(|app| app.id.as_str()).collect()
+    }
+
+    const BUILT_INS: [&str; 4] = ["claude-app", "claude-code", "codex-app", "codex-code"];
+
     #[test]
     fn old_preferences_get_the_default_proxy_settings() {
         let settings: ProxySettings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.port, 8899);
         assert!(settings.role == Role::Server);
+        assert_eq!(ids(&settings), BUILT_INS);
         assert_eq!(
-            settings.apps.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(),
-            ["claude", "codex"]
+            settings.apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(),
+            ["Claude App", "Claude Code", "Codex App", "Codex Code"]
         );
+    }
+
+    #[test]
+    fn a_saved_claude_or_codex_becomes_the_client_of_its_form_and_the_other_form_starts_from_defaults() {
+        let settings: ProxySettings = serde_json::from_value(serde_json::json!({
+            "apps": [
+                {"id": "custom-a", "name": "Aider", "icon": "bot", "command": "aider"},
+                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "quickStart": true, "variant": "code",
+                 "route": {"kind": "provider", "server": "p-kimi"}, "models": {"model": "kimi-k3"}},
+                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "quickStart": true,
+                 "route": {"kind": "devicePlan", "device": DEVICE}}
+            ]
+        }))
+        .unwrap();
+        // The built-in tools come first in their order, and a tool of the user's own keeps its place after them.
+        assert_eq!(ids(&settings), [&BUILT_INS[..], &["custom-a"]].concat());
+        // Claude was saved before the form existed, so it was the App. Codex was the Code form.
+        let claude_app = &settings.apps[0];
+        assert_eq!((claude_app.name.as_str(), claude_app.quick_start), ("Claude App", true));
+        assert_eq!(claude_app.route, Route::DevicePlan { device: DEVICE.into() });
+        let codex_code = &settings.apps[3];
+        assert_eq!((codex_code.name.as_str(), codex_code.quick_start), ("Codex Code", true));
+        assert_eq!(codex_code.route, Route::Provider { server: "p-kimi".into() });
+        assert_eq!(codex_code.models.model, "kimi-k3");
+        for fresh in [&settings.apps[1], &settings.apps[2]] {
+            assert!(!fresh.quick_start && fresh.route == Route::Plan && fresh.command.is_none());
+        }
+        // The old form is read, never written again, and a second read keeps the same clients.
+        let written = serde_json::to_value(&settings).unwrap();
+        assert!(written["apps"].as_array().unwrap().iter().all(|app| app.get("variant").is_none()));
+        let again: ProxySettings = serde_json::from_value(written).unwrap();
+        assert_eq!(ids(&again), ids(&settings));
+        assert_eq!(routes(&again), routes(&settings));
     }
 
     #[test]
@@ -497,7 +557,8 @@ mod tests {
                     {"id": "custom-a", "name": " Gemini ", "icon": "bot", "command": " gemini "},
                     {"id": "custom-b", "name": "No command", "icon": "bot", "command": "  "},
                     {"id": "Bad Id", "name": "Bad", "icon": "bot", "command": "x"},
-                    {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "quickStart": true, "variant": "code"}
+                    {"id": "codex-code", "name": "Renamed", "icon": "bot", "command": null, "quickStart": true},
+                    {"id": "claude", "name": "Old", "icon": "bot", "command": "x"}
                 ]
             }"#,
         )
@@ -510,18 +571,19 @@ mod tests {
         let apps: Vec<_> = settings
             .apps
             .iter()
-            .map(|app| (app.id.as_str(), app.name.as_str(), app.command.as_deref(), app.quick_start))
+            .map(|app| (app.id.as_str(), app.name.as_str(), app.icon.as_str(), app.command.as_deref(), app.quick_start))
             .collect();
+        // A built-in tool keeps its own name and icon, and runs as it ships.
         assert_eq!(
             apps,
             [
-                ("claude", "Claude", None, false),
-                ("custom-a", "Gemini", Some("gemini"), false),
-                ("codex", "Codex", None, true),
+                ("claude-app", "Claude App", "sparkles", None, false),
+                ("claude-code", "Claude Code", "sparkles", None, false),
+                ("codex-app", "Codex App", "terminal", None, false),
+                ("codex-code", "Codex Code", "terminal", None, true),
+                ("custom-a", "Gemini", "bot", Some("gemini"), false),
             ]
         );
-        assert!(settings.apps[0].variant == Variant::App);
-        assert!(settings.apps[2].variant == Variant::Code);
     }
 
     fn routes(settings: &ProxySettings) -> Vec<Route> {
@@ -551,15 +613,17 @@ mod tests {
         // The typed Pass-through address is gone, so every plan leaves from this Mac. A client that
         // went through it says so once. A provider keeps answering on this Mac.
         let with_address = saved("studio.local:8899");
-        assert_eq!(routes(&with_address), [Route::Plan, Route::Plan, Route::Plan, provider.clone(), provider.clone()]);
+        let plans = [Route::Plan, Route::Plan, Route::Plan, Route::Plan, Route::Plan];
+        assert_eq!(routes(&with_address), [&plans[..], &[provider.clone(), provider.clone()]].concat());
         assert!(with_address.moved);
         // Without a usable address, nothing went through a Pass-through, so nothing moved.
         let without = saved("studio.local");
-        assert_eq!(routes(&without), [Route::Plan, Route::Plan, Route::Plan, provider.clone(), provider]);
+        assert_eq!(routes(&without), [&plans[..], &[provider.clone(), provider]].concat());
         assert!(!without.moved);
         // The old fields are read, never written again.
         let written = serde_json::to_value(saved("studio.local:8899")).unwrap();
-        let codex = &written["apps"][1];
+        let codex = &written["apps"][2];
+        assert_eq!(codex["id"], "codex-app");
         assert_eq!(codex["route"], serde_json::json!({"kind": "plan"}));
         assert!(codex.get("connection").is_none() && codex.get("provider").is_none());
         // A saved route wins over old fields.
@@ -570,7 +634,7 @@ mod tests {
         .unwrap();
         assert_eq!(settings.apps[0].route, Route::Plan);
         // New preferences start from this Mac.
-        assert_eq!(routes(&ProxySettings::default()), [Route::Plan, Route::Plan]);
+        assert_eq!(routes(&ProxySettings::default()), [Route::Plan, Route::Plan, Route::Plan, Route::Plan]);
     }
 
     #[test]
@@ -584,7 +648,10 @@ mod tests {
             ]
         }))
         .unwrap();
-        assert_eq!(routes(&settings), [Route::Plan, Route::Plan, Route::DevicePlan { device: DEVICE.into() }]);
+        assert_eq!(
+            routes(&settings),
+            [Route::Plan, Route::Plan, Route::Plan, Route::Plan, Route::DevicePlan { device: DEVICE.into() }]
+        );
         assert!(settings.moved);
         // Saved again, it reads as the plan with nothing left to say.
         let again: ProxySettings = serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
@@ -596,10 +663,10 @@ mod tests {
     fn a_client_keeps_a_valid_route_and_valid_models_only() {
         let mut settings: ProxySettings = serde_json::from_value(serde_json::json!({
             "apps": [
-                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "variant": "code",
+                {"id": "claude-code", "name": "Claude Code", "icon": "sparkles", "command": null,
                  "route": {"kind": "provider", "server": "p-0a1b2c3d4e5f"},
                  "models": {"opus": " kimi-k3[1m] ", "sonnet": "bad model; rm", "haiku": "", "model": "x"}},
-                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "variant": "code",
+                {"id": "codex-code", "name": "Codex Code", "icon": "terminal", "command": null,
                  "route": {"kind": "provider", "server": "Not A Slug"}},
                 {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "devicePlan", "device": DEVICE}},
                 {"id": "custom-b", "name": "B", "icon": "bot", "command": "aider",
@@ -611,14 +678,14 @@ mod tests {
         }))
         .unwrap();
         settings.sanitize();
-        let claude = &settings.apps[0];
+        let claude = &settings.apps[1];
         assert_eq!(claude.route, Route::Provider { server: "p-0a1b2c3d4e5f".into() });
         assert_eq!(
             claude.models,
             ClientModels { opus: "kimi-k3[1m]".into(), sonnet: String::new(), haiku: String::new(), model: "x".into() }
         );
         assert_eq!(
-            routes(&settings)[1..],
+            routes(&settings)[3..],
             [
                 Route::Plan,
                 Route::DevicePlan { device: DEVICE.into() },
@@ -629,31 +696,34 @@ mod tests {
         );
         // A provider that is gone leaves its clients on their plan. One of another device stays.
         settings.keep_providers(|id| id == "p-other");
-        assert_eq!(settings.apps[0].route, Route::Plan);
-        assert!(matches!(settings.apps[3].route, Route::DeviceProvider { .. }));
+        assert_eq!(settings.apps[1].route, Route::Plan);
+        assert!(matches!(settings.apps[5].route, Route::DeviceProvider { .. }));
     }
 
     #[test]
     fn a_desktop_app_cannot_keep_a_provider_route_but_keeps_a_device_pass_through() {
         let mut settings = ProxySettings::default();
-        settings.apps[0].route = Route::Provider { server: "p-kimi".into() };
-        settings.apps[1].variant = Variant::Code;
-        settings.apps[1].route = Route::Provider { server: "p-kimi".into() };
+        for app in &mut settings.apps {
+            app.route = Route::Provider { server: "p-kimi".into() };
+        }
         settings.sanitize();
-        assert_eq!(routes(&settings), [Route::Plan, Route::Provider { server: "p-kimi".into() }]);
+        let provider = Route::Provider { server: "p-kimi".into() };
+        assert_eq!(routes(&settings), [Route::Plan, provider.clone(), Route::Plan, provider]);
         // The Pass-through of a device serves a desktop app through a keyless listener of its launch.
-        settings.apps[0].route = Route::DevicePlan { device: DEVICE.into() };
-        settings.apps[1].route = Route::DevicePlan { device: DEVICE.into() };
+        for app in &mut settings.apps {
+            app.route = Route::DevicePlan { device: DEVICE.into() };
+        }
         settings.sanitize();
-        assert_eq!(routes(&settings), [Route::DevicePlan { device: DEVICE.into() }, Route::DevicePlan { device: DEVICE.into() }]);
+        assert!(routes(&settings).iter().all(|route| *route == Route::DevicePlan { device: DEVICE.into() }));
     }
 
     #[test]
     fn a_route_to_the_hub_is_kept_only_with_valid_ids_and_a_desktop_app_keeps_only_its_pass_through() {
         let mut settings: ProxySettings = serde_json::from_value(serde_json::json!({
             "apps": [
-                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "route": {"kind": "hubPassThrough", "hub": DEVICE}},
-                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "route": {"kind": "hubProvider", "hub": DEVICE, "server": "p-kimi"}},
+                {"id": "claude-app", "name": "Claude App", "icon": "sparkles", "command": null, "route": {"kind": "hubPassThrough", "hub": DEVICE}},
+                {"id": "codex-app", "name": "Codex App", "icon": "terminal", "command": null, "route": {"kind": "hubProvider", "hub": DEVICE, "server": "p-kimi"}},
+                {"id": "codex-code", "name": "Codex Code", "icon": "terminal", "command": null, "route": {"kind": "hubProvider", "hub": DEVICE, "server": "p-kimi"}},
                 {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "hubProvider", "hub": DEVICE, "server": "p-kimi"}},
                 {"id": "custom-b", "name": "B", "icon": "bot", "command": "aider", "route": {"kind": "hubPassThrough", "hub": "studio; rm"}},
                 {"id": "custom-c", "name": "C", "icon": "bot", "command": "aider", "route": {"kind": "hubProvider", "hub": DEVICE, "server": "../key"}}
@@ -661,54 +731,51 @@ mod tests {
         }))
         .unwrap();
         settings.sanitize();
+        let hub_provider = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into() };
         assert_eq!(
             routes(&settings),
             [
-                // The App form leaves through the hub's Pass-through with a keyless listener of its launch.
+                // A desktop app leaves through the hub's Pass-through with a keyless listener of its launch.
                 Route::HubPassThrough { hub: DEVICE.into() },
+                Route::Plan,
                 // A desktop app cannot read a provider's address.
                 Route::Plan,
-                Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into() },
+                hub_provider.clone(),
+                hub_provider,
                 Route::Plan,
                 Route::Plan,
             ]
         );
         settings.apps[0].quick_start = true;
-        assert_eq!(settings.quick_start_clients(), (vec![], vec![("claude".to_owned(), DEVICE.to_owned())]));
+        assert_eq!(settings.quick_start_clients(), (vec![], vec![("claude-app".to_owned(), DEVICE.to_owned())]));
         // A provider of this Mac that goes leaves a route to the hub alone.
         settings.keep_providers(|_| false);
-        assert!(matches!(settings.apps[2].route, Route::HubProvider { .. }));
+        assert!(matches!(settings.apps[3].route, Route::HubProvider { .. }));
     }
 
     #[test]
     fn the_sign_in_of_a_hub_is_kept_for_claude_code_only() {
-        let mut settings: ProxySettings = serde_json::from_value(serde_json::json!({
-            "apps": [
-                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "variant": "code", "route": {"kind": "hubClaudePlan", "hub": DEVICE}},
-                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "variant": "code", "route": {"kind": "hubClaudePlan", "hub": DEVICE}},
-                {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "hubClaudePlan", "hub": DEVICE}}
-            ]
-        }))
-        .unwrap();
+        let hub = Route::HubClaudePlan { hub: DEVICE.into() };
+        let mut settings = ProxySettings::default();
+        settings.apps.push(ProxyApp { id: "custom-a".into(), name: "A".into(), icon: "bot".into(), command: Some("aider".into()), ..ProxyApp::built_in(BuiltIn::ClaudeCode) });
+        for app in &mut settings.apps {
+            app.route = hub.clone();
+        }
         settings.sanitize();
-        assert_eq!(routes(&settings), [Route::HubClaudePlan { hub: DEVICE.into() }, Route::Plan, Route::Plan]);
+        assert_eq!(routes(&settings), [Route::Plan, hub.clone(), Route::Plan, Route::Plan, Route::Plan]);
         // A command saved for a built-in tool before it became copy only is dropped.
-        settings.apps[1].command = Some("codex --fast".into());
+        settings.apps[3].command = Some("codex --fast".into());
         settings.sanitize();
-        assert_eq!((settings.apps[1].command.as_deref(), settings.apps[2].command.as_deref()), (None, Some("aider")));
-        // The App form and a bad hub id fall back to the plan from this Mac.
-        settings.apps[0].variant = Variant::App;
+        assert_eq!((settings.apps[3].command.as_deref(), settings.apps[4].command.as_deref()), (None, Some("aider")));
+        // A bad hub id falls back to the plan from this Mac.
+        settings.apps[1].route = Route::HubClaudePlan { hub: "studio; rm".into() };
         settings.sanitize();
-        assert_eq!(settings.apps[0].route, Route::Plan);
-        settings.apps[0].variant = Variant::Code;
-        settings.apps[0].route = Route::HubClaudePlan { hub: "studio; rm".into() };
-        settings.sanitize();
-        assert_eq!(settings.apps[0].route, Route::Plan);
-        assert_eq!(apps::plan_command(&settings, "claude").unwrap(), "claude");
-        settings.apps[0].route = Route::HubClaudePlan { hub: DEVICE.into() };
-        assert_eq!(apps::plan_command(&settings, "claude"), Err("localOnly"));
+        assert_eq!(settings.apps[1].route, Route::Plan);
+        assert_eq!(apps::plan_command(&settings, "claude-code").unwrap(), "claude");
+        settings.apps[1].route = hub;
+        assert_eq!(apps::plan_command(&settings, "claude-code"), Err("localOnly"));
         assert_eq!(
-            desktop_line("claude").unwrap(),
+            desktop_line("claude-app").unwrap(),
             "open -b com.anthropic.claudefordesktop --env HTTPS_PROXY=http://127.0.0.1:<port> --env HTTP_PROXY=http://127.0.0.1:<port> \
              --env NO_PROXY=localhost,127.0.0.1,::1 --args --proxy-server=http://127.0.0.1:<port> '--proxy-bypass-list=localhost;127.0.0.1;::1'"
         );
@@ -719,10 +786,10 @@ mod tests {
         let mut settings = ProxySettings::default();
         settings.apps[0].quick_start = true;
         settings.apps[0].route = Route::DevicePlan { device: DEVICE.into() };
-        settings.apps[1].quick_start = true;
-        assert_eq!(settings.quick_start_clients(), (vec!["codex".to_owned()], vec![("claude".to_owned(), DEVICE.to_owned())]));
+        settings.apps[3].quick_start = true;
+        assert_eq!(settings.quick_start_clients(), (vec!["codex-code".to_owned()], vec![("claude-app".to_owned(), DEVICE.to_owned())]));
         settings.apps[0].quick_start = false;
-        assert_eq!(settings.quick_start_clients(), (vec!["codex".to_owned()], vec![]));
+        assert_eq!(settings.quick_start_clients(), (vec!["codex-code".to_owned()], vec![]));
     }
 
     #[test]

@@ -1242,7 +1242,7 @@ mod tests {
             );
         }
         // Actions are off for this peer.
-        let launch = serde_json::json!({"command": "launchProxyApp", "args": {"id": "claude"}});
+        let launch = serde_json::json!({"command": "launchProxyApp", "args": {"id": "claude-app"}});
         assert_eq!(
             ask(&mut stream, &mut reader, launch),
             serde_json::json!({"ok": "done"})
