@@ -170,8 +170,20 @@ pub fn script_text(
 }
 
 /// The single line that a person can paste in any terminal to open the same shell. It holds paths and
-/// options only: the key stays in its file, and the script's `rm` is not part of it.
+/// options only: the key stays in its encrypted file, and the script's `rm` is not part of it. The
+/// line rides on the master of the shell, which this opens and which waits `SHELL_MASTER_PERSIST`
+/// seconds for it.
 pub fn copy_command(
+    layout: &super::Layout,
+    destination: &super::destination::Destination,
+    peer: &super::identity::DeviceId,
+) -> Result<String, &'static str> {
+    ssh::open_shell_master(layout, destination, peer)?;
+    copy_line(layout, destination, peer)
+}
+
+/// The text of the line of `copy_command`.
+fn copy_line(
     layout: &super::Layout,
     destination: &super::destination::Destination,
     peer: &super::identity::DeviceId,
@@ -316,6 +328,9 @@ pub fn open(
     destination: &super::destination::Destination,
     peer: &super::identity::DeviceId,
 ) -> Result<(), &'static str> {
+    // The terminal is not the app, so it gets no passphrase. The app logs in first, and the
+    // terminal attaches to that connection.
+    ssh::open_shell_master(layout, destination, peer)?;
     let command = ssh::shell_command(layout, destination, peer)?;
     let script = write_script(&layout.remote_dir().join("terminal"), peer.as_str(), &command)?;
     open_in_terminal(&script)
@@ -451,7 +466,7 @@ exec '/usr/bin/ssh' '-F' '/r s/ssh_config' '-t' '--' 'fe80::1%en0' 'shell'\n"
         let written = fs::read_to_string(&path).unwrap();
         let expected = format!(
             "#!/bin/sh\nrm -f -- '{}'\nexec '/usr/bin/ssh' '-F' '{}/ssh_config' '-o' 'HostKeyAlias=lw-{}' \
-'-o' 'AddressFamily=inet' '-o' 'ControlMaster=no' '-t' '-o' 'RequestTTY=force' '-l' 'me' '-p' '2222' '--' 'studio.local' 'shell'\n",
+'-o' 'AddressFamily=inet' '-o' 'ControlMaster=no' '-o' 'BatchMode=yes' '-t' '-o' 'RequestTTY=force' '-l' 'me' '-p' '2222' '--' 'studio.local' 'shell'\n",
             path.display(),
             remote.display(),
             id.as_str()
@@ -479,12 +494,14 @@ exec '/usr/bin/ssh' '-F' '/r s/ssh_config' '-t' '--' 'fe80::1%en0' 'shell'\n"
         let layout = crate::remote::Layout::for_paths(remote.clone(), None);
         let destination = crate::remote::destination::Destination::parse("me@studio.local:2222").unwrap();
         let id = DeviceId::parse("0123456789abcdef0123456789abcdef").unwrap();
-        let line = copy_command(&layout, &destination, &id).unwrap();
+        // Without a master directory there is no shell master, so no line.
+        assert_eq!(copy_command(&layout, &destination, &id), Err("shellUnavailable"));
+        let line = copy_line(&layout, &destination, &id).unwrap();
         assert_eq!(
             line,
             format!(
                 "'/usr/bin/ssh' '-F' '{}/ssh_config' '-o' 'HostKeyAlias=lw-{}' '-o' 'AddressFamily=inet' \
-'-o' 'ControlMaster=no' '-t' '-o' 'RequestTTY=force' '-l' 'me' '-p' '2222' '--' 'studio.local' 'shell'",
+'-o' 'ControlMaster=no' '-o' 'BatchMode=yes' '-t' '-o' 'RequestTTY=force' '-l' 'me' '-p' '2222' '--' 'studio.local' 'shell'",
                 remote.display(),
                 id.as_str()
             )

@@ -22,7 +22,7 @@ pub struct Process {
 /// The processes of this user, now. Empty where the system gives no list.
 #[cfg(target_os = "macos")]
 pub fn table() -> Vec<Process> {
-    use std::mem::{size_of, zeroed};
+    use std::mem::size_of;
     // SAFETY: a null buffer asks only for the count.
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     let Ok(count) = usize::try_from(count) else { return Vec::new() };
@@ -32,31 +32,54 @@ pub fn table() -> Vec<Process> {
     // SAFETY: the buffer holds `bytes` bytes and outlives the call.
     let found = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
     pids.truncate(usize::try_from(found).unwrap_or(0).min(pids.len()));
+    pids.into_iter().filter(|&pid| pid > 0).filter_map(info).collect()
+}
+
+/// One process of this user, or nothing when it is gone or belongs to someone else.
+#[cfg(target_os = "macos")]
+pub fn info(pid: i32) -> Option<Process> {
+    use std::mem::{size_of, zeroed};
     // SAFETY: `geteuid` takes no arguments.
     let uid = unsafe { libc::geteuid() };
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    pids.into_iter()
-        .filter(|&pid| pid > 0)
-        .filter_map(|pid| {
-            // SAFETY: the struct is plain data, so all zeros is a valid value.
-            let mut info: libc::proc_bsdinfo = unsafe { zeroed() };
-            // SAFETY: the buffer is one `proc_bsdinfo` and outlives the call.
-            let got = unsafe {
-                libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
-            };
-            if got != size || info.pbi_uid != uid {
-                return None;
-            }
-            // SAFETY: `getsid` takes a process id.
-            let sid = unsafe { libc::getsid(pid) };
-            Some(Process {
-                pid,
-                ppid: i32::try_from(info.pbi_ppid).ok()?,
-                sid,
-                start: (info.pbi_start_tvsec, info.pbi_start_tvusec),
-            })
-        })
-        .collect()
+    // SAFETY: the struct is plain data, so all zeros is a valid value.
+    let mut info: libc::proc_bsdinfo = unsafe { zeroed() };
+    // SAFETY: the buffer is one `proc_bsdinfo` and outlives the call.
+    let got = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
+    };
+    if got != size || info.pbi_uid != uid {
+        return None;
+    }
+    // SAFETY: `getsid` takes a process id.
+    let sid = unsafe { libc::getsid(pid) };
+    Some(Process {
+        pid,
+        ppid: i32::try_from(info.pbi_ppid).ok()?,
+        sid,
+        start: (info.pbi_start_tvsec, info.pbi_start_tvusec),
+    })
+}
+
+/// The program file of a process, as the kernel knows it.
+#[cfg(target_os = "macos")]
+pub fn program(pid: i32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer holds the size given, and outlives the call.
+    let length = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
+    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..length])))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn info(_pid: i32) -> Option<Process> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn program(_pid: i32) -> Option<std::path::PathBuf> {
+    None
 }
 
 #[cfg(not(target_os = "macos"))]
