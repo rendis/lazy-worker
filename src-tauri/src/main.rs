@@ -165,6 +165,11 @@ fn remember_running(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    // Started by an `ssh` of this app as its askpass: ask the app for the passphrase of the device key and exit.
+    #[cfg(unix)]
+    if let Some(code) = remote::askpass::run_if_requested() {
+        std::process::exit(code);
+    }
     // Started by sshd as `remote --peer <id>` or `remote --pair`: relay lines and exit, before any window code.
     #[cfg(unix)]
     if let Some(code) = remote::helper::run_if_requested() {

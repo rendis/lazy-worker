@@ -180,7 +180,7 @@ fn shell_hello(peer: &DeviceId) -> serde_json::Value {
 }
 
 /// Opens the app socket after the checks that it is ours. The code and the exit code on failure.
-fn connect(socket: &Path) -> Result<UnixStream, (&'static str, i32)> {
+pub(super) fn connect(socket: &Path) -> Result<UnixStream, (&'static str, i32)> {
     check_socket(socket).map_err(|code| (code, EXIT_APP_NOT_RUNNING))?;
     let stream = match UnixStream::connect(socket) {
         Ok(stream) => stream,
