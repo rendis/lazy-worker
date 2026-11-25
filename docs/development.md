@@ -111,6 +111,30 @@ Devices lets one device control another over the system SSH server. [Devices](us
 
 Use two devices. A device cannot pair with itself.
 
+### Set up a test Mac in the local network
+
+Install a test build on another Mac without copying files by hand. The build runs beside an installed Lazy Worker: it has its own identifier, data folder, device key, and pairing.
+
+1. Build it for the other Mac's chip, with its own identifier and name. For an Intel Mac:
+
+   ```sh
+   npm run tauri -- build --target x86_64-apple-darwin --bundles app \
+     --config '{"identifier":"com.rendis.lazyworker.dev","productName":"Lazy Worker Dev"}'
+   ```
+
+   Use `aarch64-apple-darwin` for Apple silicon. The Intel target needs a Rust toolchain that has it (`rustup target add x86_64-apple-darwin`).
+2. Serve it to the local network:
+
+   ```sh
+   npm run serve:test -- --app "src-tauri/target/x86_64-apple-darwin/release/bundle/macos/Lazy Worker Dev.app"
+   ```
+
+   It prints one line. Run that line in Terminal on the other Mac: `curl -s http://<this Mac>:8765/<random>/i.sh | sh`. The script checks the download's SHA-256, quits a running copy, installs the app in `/Applications`, and opens it. The server stops after 30 minutes or with Ctrl-C.
+3. On the other Mac, quit the installed Lazy Worker while you test. Both manage the same SSH server drop-in.
+4. On this Mac, run the app with the same identifier: `npm run tauri -- dev --config '{"identifier":"com.rendis.lazyworker.dev"}'`. Then pair the two as in [Test on two devices](#test-on-two-devices).
+
+The server uses plain HTTP under a random path. Use it only on a network you trust, and never to ship the app to users.
+
 The in-process tests need no second device. `cargo test --manifest-path src-tauri/Cargo.toml` runs the dispatcher routing and access tests, the pairing exchange, the socket server with a fake helper, the client with a fake transport, and the managed `authorized_keys` lines.
 
 ## Add Windows support

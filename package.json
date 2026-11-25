@@ -8,7 +8,8 @@
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "tauri": "tauri",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "serve:test": "node scripts/serve-test-build.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
