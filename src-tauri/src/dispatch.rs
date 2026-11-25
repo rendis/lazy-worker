@@ -2936,6 +2936,7 @@ mod tests {
             control: true,
             applications: true,
             actions: true,
+            screen: true,
             files: Some(FilesMode::ReadWrite),
             peer: None,
         });
