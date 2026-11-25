@@ -2332,6 +2332,22 @@ h1:focus { outline: none; }
 .route-hint { justify-self: end; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
 .route-hint[data-warning] { color: var(--pending-color); }
 .route-item { display: grid; }
+/* A provider option carries the power of its gateway at its end, outside the label so a press never picks the route. */
+.route-line { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 6px; }
+.route-line:has(> .route-power-tip) { grid-template-columns: minmax(0, 1fr) auto; }
+.route-power-tip { display: grid; z-index: 2; }
+.route-power-tip[data-tip]::after { right: -4px; }
+.route-power { --power-size: 26px; }
+.route-power:disabled { cursor: default; }
+.route-power:disabled .lucide { opacity: .45; }
+.route-power[aria-busy="true"] .lucide { animation: route-pulse 1s ease-in-out infinite; }
+@keyframes route-pulse { 50% { opacity: .35; } }
+.route-group[data-unavailable] .route-options .route-power-tip { pointer-events: auto; }
+.route-head-text { flex: 1; }
+.route-refresh-tip { align-self: center; margin-inline-start: auto; }
+.route-refresh-tip[data-tip]::after { right: -4px; }
+.route-refresh[aria-busy="true"] .lucide { animation: route-spin 1s linear infinite; }
+@keyframes route-spin { to { transform: rotate(360deg); } }
 .route-details > div > .route-models { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 12px; padding: 4px 10px 6px 36px; }
 .route-models-title { padding-top: 10px; color: var(--secondary); font-size: 13px; }
 .route-models-lines { display: grid; }

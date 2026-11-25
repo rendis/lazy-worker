@@ -150,15 +150,8 @@ export type ProviderLogEntry = {
   bytesOut: number;
 };
 /**
- * The provider servers of this device that one paired device may use over SSH, with the key of this device:
- * every server with `all`, else the ids in `servers`. Only the person here grants it.
- */
-export type ProvidersGrant = { all: boolean; servers: string[]; until: ShellUntil };
-/** A device that may use provider servers here, and its grant. */
-export type ProviderGrantEntry = { id: string; name: string; grant: ProvidersGrant };
-/**
- * A provider server of a paired device that this one may use. `anthropic` serves Claude Code and `responses` serves Codex.
- * It never holds an address, a header, a variable, or a key.
+ * A provider server of a paired device. `anthropic` serves Claude Code and `responses` serves Codex. `models` is `null`
+ * unless this Mac has Control there, which lets it use the server. It never holds an address, a header, a variable, or a key.
  */
 export type SharedProviderServer = {
   id: string;
@@ -169,10 +162,13 @@ export type SharedProviderServer = {
   hasKey: boolean;
   anthropic: boolean;
   responses: boolean;
-  models: ProviderModels;
+  models: ProviderModels | null;
 };
-/** What a paired device shares of its providers with this one, and whether its Pass-through runs. */
-export type SharedProviders = { servers: SharedProviderServer[]; passThrough: boolean };
+/**
+ * Every provider server of a paired device, whether its Pass-through runs, and whether this Mac has Control there,
+ * which lets it use those servers and turn them on or off.
+ */
+export type SharedProviders = { servers: SharedProviderServer[]; passThrough: boolean; control: boolean };
 export type NotificationMode = "off" | "app" | "system";
 export type SoundName = "tink" | "pop" | "glass";
 export type NotificationSettings = { mode: NotificationMode; sound: boolean; soundName: SoundName };
@@ -592,12 +588,6 @@ const previewTemplates: ProviderTemplate[] = (() => {
 })();
 /** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
 const previewProviderKeys = new Set<string>();
-/**
- * The providers grants that this preview device gave, by device id. A change lasts until the page reloads.
- * `?providers-granted` starts with every provider shared with `studio` for two hours.
- */
-const previewProviderGrants = new Map<string, ProvidersGrant>(previewQuery.has("providers-granted")
-  ? [["studio", { all: true, servers: [], until: Math.floor(Date.now() / 1000) + 2 * 3600 }]] : []);
 const previewProvidersOn = new Set<string>();
 function previewProviderStatuses(): ProviderStatus[] {
   return loadPreviewPreferences().providers.map(server => {
@@ -804,6 +794,9 @@ function previewMailboxChanged(party: MailboxParty): void {
 }
 /** Devices that a preview paired with, so the list shows them. */
 const previewDeviceAdditions: RemoteDevice[] = [];
+let previewOldChecked = false;
+/** The provider servers of sample devices whose gateway runs, by device and server id. A change lasts until the page reloads. */
+const previewRemoteProvidersOn = new Set(["studio p-studio-kimi", "lab p-lab-openrouter"]);
 let previewLog: RemoteLogEntry[] | undefined;
 
 function sampleControllers(now: number): Controller[] {
@@ -1093,6 +1086,11 @@ function previewDevices(): DevicesOverview {
         user: "oficina", host: "192.168.1.40", port: 22, added: now - 90 * 86400,
         online: false, tools: [], apps: { pinned: [] },
       },
+      // `?route-samples` adds a device that gave this Mac no Control, so its provider servers show without use.
+      ...previewQuery.has("route-samples") ? [{
+        id: "lab", name: "Mac mini del laboratorio", kind: "desktop" as const, online: true,
+        user: "lab", host: "mac-mini.local", port: 22, added: now - 3 * 86400, tools: [], apps: { pinned: [] },
+      }] : [],
       ...previewDeviceAdditions.map(device => ({ ...device })),
     ],
   };
@@ -1828,6 +1826,11 @@ export const desktop = {
     await new Promise(resolve => setTimeout(resolve, 700));
     const device = previewDevices().devices.find(item => item.id === id);
     if (!device) throw "notPaired";
+    // `?route-samples`: the offline device answers its first check, so its servers are known when it goes away.
+    if (id === "old" && previewQuery.has("route-samples") && !previewOldChecked) {
+      previewOldChecked = true;
+      return true;
+    }
     return device.online === true;
   },
   /** Opens a window of ten minutes and returns the code to show. The permissions are those this device grants. */
@@ -2034,67 +2037,50 @@ export const desktop = {
     }));
   },
   /**
-   * Lets the paired device `id` use provider servers here, with the key of this device: all of them, or the saved ones in `servers`,
-   * for `minutes` from 1 to 1440 or until the person turns it off. Only the person at this device can do it, and only here.
-   */
-  async grantProviders(id: string, all: boolean, servers: string[], minutes: number | null): Promise<ProvidersGrant> {
-    if (native) return call("grantProviders", { id, all, servers, minutes });
-    const controller = previewControllerList().find(item => item.id === id);
-    if (!controller) throw "notPaired";
-    if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) throw "shellDurationInvalid";
-    const saved = loadPreviewPreferences().providers.map(server => server.id);
-    if (!all && (servers.length === 0 || servers.some(server => !saved.includes(server)))) throw "providerInvalid";
-    const grant: ProvidersGrant = {
-      all, servers: all ? [] : [...new Set(servers)].sort(),
-      until: minutes === null ? "untilOff" : Math.floor(Date.now() / 1000) + minutes * 60,
-    };
-    previewProviderGrants.set(id, grant);
-    previewLogList().unshift({
-      time: Math.floor(Date.now() / 1000), peer: id, name: controller.name, request: "providersGranted", outcome: "ok",
-      detail: all ? "all" : grant.servers.join(" "),
-    });
-    return grant;
-  },
-  /** Ends the provider servers that a device may use, and its open streams, now. */
-  async revokeProviders(id: string): Promise<void> {
-    if (native) return call("revokeProviders", { id });
-    const controller = previewControllerList().find(item => item.id === id);
-    if (!controller) throw "notPaired";
-    if (previewProviderGrants.delete(id)) {
-      previewLogList().unshift({
-        time: Math.floor(Date.now() / 1000), peer: id, name: controller.name, request: "providersRevoked", outcome: "ok",
-      });
-    }
-  },
-  /** The devices that may use provider servers here, with their grants. */
-  async getProviderGrants(): Promise<ProviderGrantEntry[]> {
-    if (native) return call("getProviderGrants");
-    const now = Math.floor(Date.now() / 1000);
-    return previewControllerList().flatMap(controller => {
-      const grant = previewProviderGrants.get(controller.id);
-      return grant && (grant.until === "untilOff" || grant.until > now) ? [{ id: controller.id, name: controller.name, grant }] : [];
-    });
-  },
-  /**
-   * The provider servers of the controlled device `id` that this one may use, and whether its Pass-through runs.
-   * A preview: `studio` shares a Kimi server with both clients and a DeepSeek server for Claude Code only, `?providers-off` shares nothing,
-   * and `?pass-through` runs its Pass-through.
+   * Every provider server of the controlled device `id`, whether its Pass-through runs, and whether this Mac has Control there.
+   * A preview: `studio` gave Control and has a Kimi server for both clients and a DeepSeek server for Claude Code only, `?providers-off`
+   * gives it none, and `?pass-through` runs its Pass-through. With `?route-samples`, `lab` has an OpenRouter server and gave no Control,
+   * and `old` has a Kimi server.
    */
   async remoteSharedProviders(id: string): Promise<SharedProviders> {
     if (native) return call("remoteCall", { id, request: { command: "getSharedProviders" } });
     if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
     const passThrough = previewQuery.has("pass-through");
-    if (id !== "studio" || previewQuery.has("providers-off")) return { servers: [], passThrough };
     await new Promise(resolve => setTimeout(resolve, 400));
-    const models: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
+    const on = (server: string) => previewRemoteProvidersOn.has(`${id} ${server}`);
+    const kimi: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
     const deepseek: ProviderModels = { opus: "deepseek-v4-pro", sonnet: "deepseek-v4-pro", haiku: "deepseek-v4-flash", codex: "", codexReview: null, codexSubagent: null };
+    if (id === "lab") {
+      return {
+        servers: [{ id: "p-lab-openrouter", name: "OpenRouter", template: "openrouter", icon: "openrouter", on: on("p-lab-openrouter"), hasKey: true, anthropic: true, responses: true, models: null }],
+        passThrough, control: false,
+      };
+    }
+    if (id === "old") {
+      return {
+        servers: [{ id: "p-old-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: on("p-old-kimi"), hasKey: true, anthropic: true, responses: true, models: kimi }],
+        passThrough, control: true,
+      };
+    }
+    if (id !== "studio" || previewQuery.has("providers-off")) return { servers: [], passThrough, control: true };
     return {
       servers: [
-        { id: "p-studio-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models },
-        { id: "p-studio-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: false, hasKey: true, anthropic: true, responses: false, models: deepseek },
+        { id: "p-studio-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: on("p-studio-kimi"), hasKey: true, anthropic: true, responses: true, models: kimi },
+        { id: "p-studio-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: on("p-studio-deepseek"), hasKey: true, anthropic: true, responses: false, models: deepseek },
       ],
-      passThrough,
+      passThrough, control: true,
     };
+  },
+  /** Turns the gateway of a provider server of the controlled device `id` on or off. It needs Control there. */
+  async remoteSetProviderActive(id: string, server: string, active: boolean): Promise<void> {
+    if (native) {
+      await call("remoteCall", { id, request: { command: "setProviderActive", args: { id: server, active } } });
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 600));
+    if (id === "lab") throw "notPermitted";
+    if (active) previewRemoteProvidersOn.add(`${id} ${server}`);
+    else previewRemoteProvidersOn.delete(`${id} ${server}`);
   },
   /** Opens a proxy client's Code form, or a command of the user's own, with the provider server of its route. */
   async launchWithProvider(id: string, model: string | null): Promise<void> {
@@ -2105,7 +2091,7 @@ export const desktop = {
     if (app?.route.kind === "deviceProvider") {
       const shared = await desktop.remoteSharedProviders(app.route.device);
       const { server } = app.route;
-      if (!shared.servers.some(entry => entry.id === server)) throw "providerNotShared";
+      if (!shared.control || !shared.servers.some(entry => entry.id === server)) throw "providerNotShared";
     }
   },
   async getActivityAccessibility(): Promise<ActivityAccessibility> {

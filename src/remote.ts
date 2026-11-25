@@ -46,12 +46,12 @@ const localOnly = new Set([
   "grantFiles", "revokeFiles", "pickFiles", "pickFolder", "pickSaveFile", "queueUpload", "queueDownload", "openRemoteFile",
   "getTransfers", "stopTransfer", "clearTransfers", "listCaffeinateProcesses",
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
-  "deleteProviderKey", "testProvider", "setProviderActive", "getProviderLog", "launchWithProvider",
+  "deleteProviderKey", "testProvider", "getProviderLog", "launchWithProvider",
 ]);
 /** The requests that need the Control permission. Only the ones that a control of this window sends. */
 const needsControl = new Set([
   "setToolActive", "setQuickStart", "setDuration", "setSchedule", "saveCaffeinateSettings", "setLidMode",
-  "setStartToolsOnLaunch", "setHideWhileSharing", "setLoginLaunch", "setPinnedTools",
+  "setStartToolsOnLaunch", "setHideWhileSharing", "setLoginLaunch", "setPinnedTools", "setProviderActive",
 ]);
 
 /** The requests that need the Screen permission. Keep it equal to `Access::Screen` in `dispatch.rs`. */
