@@ -56,6 +56,32 @@ use std::{
 pub const WORD: &str = "stream";
 const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
+const SERVE: &str = "serve:";
+
+/// A service that one device offers another: a provider server, by its id, or the Pass-through.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Service {
+    PassThrough,
+    Provider(String),
+}
+
+impl Service {
+    /// Reads `passthrough` or `provider:<slug id>`, and nothing else.
+    pub fn parse(text: &str) -> Option<Self> {
+        if text == PASS_THROUGH {
+            return Some(Self::PassThrough);
+        }
+        let server = text.strip_prefix(PROVIDER)?;
+        crate::providers::is_slug(server).then(|| Self::Provider(server.to_owned()))
+    }
+
+    pub fn argument(&self) -> String {
+        match self {
+            Self::Provider(server) => format!("{PROVIDER}{server}"),
+            Self::PassThrough => PASS_THROUGH.to_owned(),
+        }
+    }
+}
 
 /// The service that a stream reaches. Every name is checked here, on both sides.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +90,10 @@ pub enum StreamName {
     Provider(String),
     /// The Pass-through.
     PassThrough,
+    /// A standby channel of the device that controls this one, which serves `Service` of its own
+    /// to apps here (`serve:<service>`). The controller opens it, and this device only hands one
+    /// connection of an app here to it. See `super::hub`.
+    Serve(Service),
 }
 
 impl StreamName {
@@ -75,17 +105,20 @@ impl StreamName {
         }
     }
 
-    /// Reads a remote command: exactly `stream provider:<id>`, with one space and nothing after it.
+    /// Reads a remote command: exactly `stream <name>`, with one space and nothing after it.
     pub fn from_command(original: &str) -> Option<Self> {
         Self::parse(original.strip_prefix(WORD)?.strip_prefix(' ')?)
     }
 
-    /// Reads a name alone: `provider:<id>` or `passthrough`.
+    /// Reads a name alone: `provider:<id>`, `passthrough`, or `serve:` before one of them.
     pub fn parse(text: &str) -> Option<Self> {
-        if text == PASS_THROUGH {
-            return Some(Self::PassThrough);
+        if let Some(service) = text.strip_prefix(SERVE) {
+            return Service::parse(service).map(Self::Serve);
         }
-        Self::provider(text.strip_prefix(PROVIDER)?).ok()
+        match Service::parse(text)? {
+            Service::PassThrough => Some(Self::PassThrough),
+            Service::Provider(server) => Some(Self::Provider(server)),
+        }
     }
 
     /// The name as the remote command and the hello carry it.
@@ -93,6 +126,7 @@ impl StreamName {
         match self {
             Self::Provider(server) => format!("{PROVIDER}{server}"),
             Self::PassThrough => PASS_THROUGH.to_owned(),
+            Self::Serve(service) => format!("{SERVE}{}", service.argument()),
         }
     }
 
@@ -239,7 +273,14 @@ impl SshStreams {
 
 impl DeviceStreams for SshStreams {
     fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
-        let name = StreamName::of(target)?;
+        self.open_name(device, &StreamName::of(target)?)
+    }
+}
+
+impl SshStreams {
+    /// Opens one stream of any name, a standby channel of the hub too, on the masters of the device.
+    pub fn open_name(&self, device: &str, name: &StreamName) -> Result<DeviceStream, &'static str> {
+        let name = name.clone();
         let peer = DeviceId::parse(device)?;
         if !self.configured.load(Ordering::Acquire) {
             ssh::write_config(&self.layout)?;
@@ -327,6 +368,22 @@ mod tests {
         // An idle master may close, so it is checked again before its next stream.
         assert!(!masters.ready(3));
         assert_eq!(masters.reserve().unwrap().slot, 0);
+    }
+
+    #[test]
+    fn a_standby_channel_names_one_service_exactly() {
+        assert_eq!(StreamName::from_command("stream serve:passthrough"), Some(StreamName::Serve(Service::PassThrough)));
+        let provider = StreamName::from_command("stream serve:provider:p-kimi").unwrap();
+        assert_eq!(provider, StreamName::Serve(Service::Provider("p-kimi".into())));
+        assert_eq!(provider.argument(), "serve:provider:p-kimi");
+        assert_eq!(StreamName::parse(&provider.argument()), Some(provider));
+        for bad in [
+            "stream serve:", "stream serve:serve:passthrough", "stream serve:provider:", "stream serve:provider:../x",
+            "stream serve: passthrough", "stream serve:passthrough ", "stream Serve:passthrough", "stream serve:shell",
+            "stream serve:provider:p-a;id", "stream serve passthrough",
+        ] {
+            assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

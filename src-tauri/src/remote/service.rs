@@ -82,35 +82,140 @@ impl Handler for Dispatcher {
     /// The saved provider server, served by the providers of this app with the key of this Mac, while
     /// its gateway is on here. A server that is off serves nobody (`providerOff`).
     fn provider_stream(&self, peer: &str, server: &str) -> Result<StreamServe, &'static str> {
-        let controller = self.0.try_state::<crate::Controller>().ok_or("providerInvalid")?;
-        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
-        let saved = tools
-            .activity
-            .preferences()
-            .providers
-            .into_iter()
-            .find(|saved| saved.id == server)
-            .ok_or("providerInvalid")?;
-        tools.providers.check_stream(server)?;
-        let (providers, peer) = (tools.providers.clone(), peer.to_owned());
-        Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
+        provider_serve(&self.0, peer, server)
     }
 
     /// The Pass-through of this Mac, while it is on. A target it refuses is a security event, with
     /// its code only: the host stays in the request log in memory.
     fn pass_through_stream(&self, peer: &str) -> Result<StreamServe, &'static str> {
-        let controller = self.0.try_state::<crate::Controller>().ok_or("passThroughOff")?;
-        let streams = controller.lock().map_err(|_| "workerUnavailable")?.proxy.streams().ok_or("passThroughOff")?;
-        let service = self.0.try_state::<Service>();
-        let name = service.as_ref().and_then(|service| service.peer_name(peer));
-        let (app, peer) = (self.0.clone(), peer.to_owned());
-        Ok(Box::new(move |stream| {
-            if let Some(code) = streams.serve(&peer, name, stream) {
-                if let Some(service) = app.try_state::<Service>() {
-                    service.record(Entry::new(Some(&peer), None, "passThroughStreamRefused", code));
-                }
+        pass_through_serve(&self.0, peer)
+    }
+
+    /// A standby channel of the device that controls this one. It waits here until an app here hands
+    /// it one connection (`hub_channels`).
+    fn hub_channel(&self, peer: &str, service: &super::stream::Service) -> Result<StreamServe, &'static str> {
+        let channels = self.0.try_state::<Service>().ok_or("hubUnavailable")?.running()?.hub_channels.clone();
+        let (peer, service) = (peer.to_owned(), service.clone());
+        Ok(Box::new(move |stream| channels.hold(&peer, service, stream)))
+    }
+}
+
+/// Serves a provider server of this Mac to the device `peer`, with the key of this Mac, while its
+/// gateway is on. The key never leaves this Mac.
+fn provider_serve(app: &AppHandle, peer: &str, server: &str) -> Result<StreamServe, &'static str> {
+    let controller = app.try_state::<crate::Controller>().ok_or("providerInvalid")?;
+    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let saved = tools
+        .activity
+        .preferences()
+        .providers
+        .into_iter()
+        .find(|saved| saved.id == server)
+        .ok_or("providerInvalid")?;
+    tools.providers.check_stream(server)?;
+    let (providers, peer) = (tools.providers.clone(), peer.to_owned());
+    Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
+}
+
+/// Serves the Pass-through of this Mac to the device `peer`, while it is on, to the public internet
+/// only. A target it refuses is a security event, with its code only.
+fn pass_through_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'static str> {
+    let controller = app.try_state::<crate::Controller>().ok_or("passThroughOff")?;
+    let streams = controller.lock().map_err(|_| "workerUnavailable")?.proxy.streams().ok_or("passThroughOff")?;
+    let service = app.try_state::<Service>();
+    let name = service.as_ref().and_then(|service| service.peer_name(peer).or_else(|| service.device(peer).map(|device| device.name)));
+    let (app, peer) = (app.clone(), peer.to_owned());
+    Ok(Box::new(move |stream| {
+        if let Some(code) = streams.serve(&peer, name, stream) {
+            if let Some(service) = app.try_state::<Service>() {
+                service.record(Entry::new(Some(&peer), None, "passThroughStreamRefused", code));
             }
-        }))
+        }
+    }))
+}
+
+/// Opens the standby channels of this hub over the stream masters of each device.
+struct SshOpener(super::stream::SshStreams);
+
+impl super::hub::ChannelOpener for SshOpener {
+    fn open(&self, device: &str, service: &super::stream::Service) -> Result<crate::providers::DeviceStream, &'static str> {
+        self.0.open_name(device, &super::stream::StreamName::Serve(service.clone()))
+    }
+}
+
+/// The app around the pool of this hub: what it shares with each device it controls, and how.
+struct HubApp(AppHandle);
+
+impl super::hub::HubServices for HubApp {
+    fn wanted(&self) -> std::collections::HashMap<String, super::hub::Wanted> {
+        use super::stream::Service as Shared;
+        let mut wanted = std::collections::HashMap::new();
+        let Some(service) = self.0.try_state::<Service>() else { return wanted };
+        let Ok(store) = service.running().and_then(|running| running.controlled.as_ref().map_err(|code| *code)) else {
+            return wanted;
+        };
+        let devices: Vec<Controlled> = store.list().into_iter().filter(|device| !device.share.is_empty()).collect();
+        if devices.is_empty() {
+            return wanted;
+        }
+        let Some(controller) = self.0.try_state::<crate::Controller>() else { return wanted };
+        let Ok((servers, providers, pass_through_on)) = controller
+            .lock()
+            .map(|mut tools| (tools.activity.preferences().providers, tools.providers.clone(), tools.proxy.status().mode != "off"))
+        else {
+            return wanted;
+        };
+        for device in devices {
+            let chosen: Vec<_> = servers.iter().filter(|server| device.share.covers_provider(&server.id)).cloned().collect();
+            let mut services: Vec<Shared> = chosen.iter().map(|server| Shared::Provider(server.id.clone())).collect();
+            if device.share.pass_through {
+                services.insert(0, Shared::PassThrough);
+            }
+            if services.is_empty() {
+                continue;
+            }
+            // Model names go with the share, so the device can launch with them. Never a key or an address.
+            let shares = serde_json::json!({
+                "passThrough": device.share.pass_through,
+                "passThroughOn": device.share.pass_through && pass_through_on,
+                "providers": providers.shared(&chosen, true),
+            });
+            wanted.insert(device.id.clone(), super::hub::Wanted { services, shares });
+        }
+        wanted
+    }
+
+    fn shares_now(&self, device: &str, service: &super::stream::Service) -> bool {
+        let Some(found) = self.0.try_state::<Service>().and_then(|app| app.device(device)) else { return false };
+        match service {
+            super::stream::Service::PassThrough => found.share.pass_through,
+            super::stream::Service::Provider(server) => {
+                found.share.covers_provider(server)
+                    && self.0.try_state::<crate::Controller>().is_some_and(|controller| {
+                        controller.lock().is_ok_and(|tools| tools.activity.preferences().providers.iter().any(|saved| saved.id == *server))
+                    })
+            }
+        }
+    }
+
+    fn ready(&self, device: &str, service: &super::stream::Service) -> Result<super::hub::Serve, &'static str> {
+        match service {
+            super::stream::Service::PassThrough => pass_through_serve(&self.0, device),
+            super::stream::Service::Provider(server) => provider_serve(&self.0, device, server),
+        }
+    }
+
+    fn push(&self, device: &str, shares: &Value) -> Result<(), &'static str> {
+        let service = self.0.try_state::<Service>().ok_or("hubUnavailable")?;
+        service.forward(device, &serde_json::json!({ "command": "setHubShares", "args": { "shares": shares } }))?;
+        Ok(())
+    }
+
+    fn record(&self, device: &str, event: &str, outcome: &str, service: &super::stream::Service) {
+        if let Some(app) = self.0.try_state::<Service>() {
+            let name = app.device(device).map(|found| found.name);
+            app.record(Entry::new(Some(device), name.as_deref(), event, outcome).with_detail(&service.argument()));
+        }
     }
 }
 
@@ -140,6 +245,10 @@ struct Running {
     uploads: Arc<Uploads>,
     /// The tokens of the terminal shells that the person here asked for. See `attach`.
     shell_tokens: super::attach::Tokens,
+    /// The standby channels that the device controlling this one opened here, and what it shares.
+    hub_channels: Arc<super::hub_channels::HubChannels>,
+    /// The standby channels this Mac keeps open to the devices it shares something with.
+    hub: std::sync::OnceLock<super::hub::Hub>,
 }
 
 /// What forgetting a device leaves undone: our key stays in its `authorized_keys`, and only that
@@ -197,6 +306,17 @@ impl Service {
         let layout = Layout::open(config_dir, &std::env::temp_dir());
         let service =
             Self(layout.and_then(|layout| Self::open(&layout, home, helper, Dispatcher(app.clone()))));
+        if let Ok(running) = &service.0 {
+            if let Ok(store) = &running.controlled {
+                let store = store.clone();
+                let addresses = Box::new(move |id: &str| {
+                    let device = store.get(id).ok_or("notPaired")?;
+                    store.address(&device)
+                });
+                let opener = SshOpener(super::stream::SshStreams::new(running.layout.clone(), addresses));
+                let _ = running.hub.set(super::hub::Hub::start(opener, HubApp(app.clone()), super::hub::LIMITS));
+            }
+        }
         // The wall clock ends the grants. A sleep of the Mac only delays the next tick.
         if service.0.is_ok() {
             let handle = app.clone();
@@ -272,6 +392,7 @@ impl Service {
             pairing.clone(),
             handler,
         );
+        let hub_channels = Arc::new(super::hub_channels::HubChannels::new(Some(log.clone())));
         Ok(Running {
             layout: layout.clone(),
             peers,
@@ -289,6 +410,8 @@ impl Service {
             home: own_home,
             uploads: Arc::default(),
             shell_tokens: super::attach::Tokens::default(),
+            hub_channels,
+            hub: std::sync::OnceLock::new(),
         })
     }
 
@@ -454,6 +577,8 @@ impl Service {
             if let Ok(server) = &running.server {
                 server.close_streams(id);
             }
+            // Only the device that controls this one shares with it.
+            running.hub_channels.forget(id);
         }
         let _ = running.log.append(&Entry::new(Some(id), Some(&before.name), "peerPermissions", "ok"));
         Ok(before.permissions.actions && !actions)
@@ -528,6 +653,7 @@ impl Service {
         let running = self.running()?;
         let peer = running.peers.remove(id)?.ok_or("notPaired")?;
         running.uploads.cancel_peer(id);
+        running.hub_channels.forget(id);
         if let Ok(server) = &running.server {
             server.close_peer(id);
         }
@@ -721,6 +847,70 @@ impl Service {
             store.address(&device)
         });
         Ok(Arc::new(super::stream::SshStreams::new(running.layout.clone(), addresses)))
+    }
+
+    /// Saves what this Mac shares with a device it controls, and applies it at once: a service that is
+    /// no longer shared loses its channels, those in use too. Only the person here sets it.
+    pub fn set_hub_share(&self, id: &str, share: &super::controlled::Share) -> Result<(), &'static str> {
+        DeviceId::parse(id)?;
+        let running = self.running()?;
+        let store = running.controlled.as_ref().map_err(|code| *code)?;
+        let device = store.get(id).ok_or("notPaired")?;
+        if device.share == *share {
+            return Ok(());
+        }
+        store.set_share(id, share)?;
+        let _ = running.log.append(&Entry::new(Some(id), Some(&device.name), "hubShareChanged", "ok"));
+        if let Some(hub) = running.hub.get() {
+            hub.sync_now();
+        }
+        Ok(())
+    }
+
+    /// Looks at what this Mac shares again, after a provider server or the Pass-through changed.
+    pub fn hub_changed(&self) {
+        if let Some(hub) = self.running().ok().and_then(|running| running.hub.get()) {
+            hub.sync();
+        }
+    }
+
+    /// Keeps what the device `hub`, which controls this one, shares with it now. Data only.
+    pub fn set_hub_shares(&self, hub: &str, shares: super::hub_channels::HubShares) -> Result<super::hub_channels::HubShares, &'static str> {
+        DeviceId::parse(hub)?;
+        let running = self.running()?;
+        running.peers.get(hub).filter(|peer| peer.permissions.control).ok_or("notPermitted")?;
+        Ok(running.hub_channels.set_shares(hub, shares))
+    }
+
+    /// Idle standby channels of a hub for a service now.
+    pub fn hub_idle(&self, hub: &str, service: &super::stream::Service) -> usize {
+        self.running().map_or(0, |running| running.hub_channels.idle(hub, service))
+    }
+
+    /// What each device that controls this one shares with it, with its name as this device knows it.
+    pub fn hub_shares(&self) -> Vec<(String, String, super::hub_channels::HubShares)> {
+        let Ok(running) = self.running() else { return Vec::new() };
+        running
+            .hub_channels
+            .all_shares()
+            .into_iter()
+            .filter_map(|(hub, shares)| {
+                let peer = running.peers.get(&hub).filter(|peer| peer.permissions.control)?;
+                Some((hub, peer.name, shares))
+            })
+            .collect()
+    }
+
+    /// What one device that controls this one shares with it now.
+    pub fn hub_share(&self, hub: &str) -> Option<super::hub_channels::HubShares> {
+        let running = self.running().ok()?;
+        running.peers.get(hub).filter(|peer| peer.permissions.control)?;
+        running.hub_channels.shares(hub)
+    }
+
+    /// The streams of a launch here whose route goes to a device that controls this one.
+    pub fn hub_streams(&self) -> Result<Arc<dyn crate::providers::DeviceStreams>, &'static str> {
+        Ok(Arc::new(super::hub_channels::HubStreams(self.running()?.hub_channels.clone())))
     }
 
     /// Writes the line of a peer again, with `pty` or without it as its grant says.
@@ -958,7 +1148,9 @@ impl Service {
                 } else {
                     online
                 };
-                Remote::new(device, online)
+                let mut remote = Remote::new(device, online);
+                remote.share_channels = running.hub.get().map_or(0, |hub| hub.counts(&device.id).idle);
+                remote
             })
             .collect()
     }
@@ -993,6 +1185,9 @@ impl Service {
         let running = self.running()?;
         let store = running.controlled.as_ref().map_err(|code| *code)?;
         let device = store.remove(id)?.ok_or("notPaired")?;
+        if let Some(hub) = running.hub.get() {
+            hub.cut(id);
+        }
         running.clients.close(id);
         // The device is gone either way. A step that fails is reported after the others ran.
         let unpinned = known_hosts::unpin(&running.layout, &device_id);
@@ -1022,6 +1217,7 @@ impl Service {
         for peer in &gone {
             running.uploads.cancel_peer(&peer.id);
         }
+        running.hub_channels.forget_all();
         if let Ok(server) = &running.server {
             server.close_all();
         }
@@ -1054,6 +1250,10 @@ impl Service {
             running.log.flush();
             // The window and its line must not outlive the app.
             let _ = running.pairing.close();
+            if let Some(hub) = running.hub.get() {
+                hub.stop();
+            }
+            running.hub_channels.forget_all();
             running.clients.close_all();
             if let Ok(server) = &running.server {
                 server.stop();
@@ -1232,6 +1432,52 @@ mod tests {
         assert_eq!(service.cut_all(), Err("peersFileInvalid"));
         assert_eq!(service.socket(), Socket::unavailable("peersFileInvalid"));
         assert!(!layout.socket_file().exists());
+        fs::remove_dir_all(short).unwrap();
+    }
+
+    #[test]
+    fn the_hub_keeps_its_share_and_a_device_hears_only_its_controller() {
+        use crate::remote::{controlled::Share, hub_channels::HubShares};
+        let short = PathBuf::from(format!("/tmp/lw-svc-hub-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&short);
+        fs::create_dir(&short).unwrap();
+        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let layout = Layout::for_paths(short.clone(), None);
+        let service = Service::for_test(&layout, short.clone(), Deny);
+        let running = service.running().unwrap();
+        // As the hub: the share of a device it controls is saved, checked, and logged.
+        let store = running.controlled.as_ref().unwrap();
+        store.insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
+        let share = Share { pass_through: true, all_providers: false, providers: vec!["p-kimi".into()] };
+        assert_eq!(service.set_hub_share(ID_B, &share), Err("notPaired"));
+        let bad = Share { pass_through: false, all_providers: true, providers: vec!["p-kimi".into()] };
+        assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
+        let bad = Share { pass_through: false, all_providers: false, providers: vec!["../key".into()] };
+        assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
+        service.set_hub_share(ID_A, &share).unwrap();
+        assert_eq!(store.get(ID_A).unwrap().share, share);
+        assert_eq!(service.remote_devices()[0].share, share);
+        assert!(service.log().unwrap().iter().any(|entry| entry.request == "hubShareChanged" && entry.peer.as_deref() == Some(ID_A)));
+        // Pairing again keeps it.
+        store.insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
+        assert_eq!(store.get(ID_A).unwrap().share, share);
+
+        // As a device: only a paired device with Control here may say what it shares.
+        let shares = HubShares { pass_through: true, pass_through_on: true, providers: Vec::new() };
+        assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
+        running.peers.insert(peer(ID_B, "Hub")).unwrap();
+        assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
+        running.peers.set_permissions(ID_B, true, false, false, false).unwrap();
+        service.set_hub_shares(ID_B, shares.clone()).unwrap();
+        assert_eq!(service.hub_shares().len(), 1);
+        assert!(service.hub_share(ID_B).is_some_and(|known| known.pass_through));
+        // Losing Control forgets it, and so does a removal.
+        service.set_permissions(ID_B, false, false, false, false).unwrap();
+        assert!(service.hub_share(ID_B).is_none() && service.hub_shares().is_empty());
+        service.set_permissions(ID_B, true, false, false, false).unwrap();
+        service.set_hub_shares(ID_B, shares).unwrap();
+        service.remove_peer(ID_B).unwrap();
+        assert!(service.hub_shares().is_empty());
         fs::remove_dir_all(short).unwrap();
     }
 

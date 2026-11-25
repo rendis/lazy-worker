@@ -33,6 +33,12 @@ pub use settings::{check_model, is_slug, sanitize, ProviderServer, PublicServer,
 pub use templates::{find as template, TEMPLATES};
 pub use upstream::TestResult;
 
+/// A saved server of the tests, for tests outside this module.
+#[cfg(test)]
+pub fn sample_server() -> ProviderServer {
+    settings::tests::sample()
+}
+
 use gateway::{Config, Gateway, Log, Upstreams};
 use launch::{Client, Handoff};
 use serde::Serialize;
@@ -593,6 +599,19 @@ impl Providers {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let verifier = tls_check::system_verifier(provider.clone())?;
         self.0.tls_checks.get(device, again, || tls_check::check(device, streams, provider, verifier, tls_check::HOST_TIMEOUT))
+    }
+
+    /// The same check through the Pass-through that the hub `hub`, which controls this device, shares
+    /// with it, over one of its standby channels. Kept apart from the checks of devices this Mac controls.
+    pub fn check_hub_pass_through(
+        &self,
+        hub: &str,
+        again: bool,
+        streams: Arc<dyn DeviceStreams>,
+    ) -> Result<tls_check::PassThroughCheck, &'static str> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let verifier = tls_check::system_verifier(provider.clone())?;
+        self.0.tls_checks.get(&format!("hub:{hub}"), again, || tls_check::check(hub, streams, provider, verifier, tls_check::HOST_TIMEOUT))
     }
 
     /// Opens the desktop app of the built-in tool `id` (`name` in the log) through the Pass-through of

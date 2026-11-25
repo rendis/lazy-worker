@@ -115,6 +115,13 @@ pub trait Handler: Send + Sync + 'static {
         Err("passThroughOff")
     }
 
+    /// Readies a standby channel that the hub `peer`, which controls this device, opened for its
+    /// `service`: what holds it until an app here hands it one connection (`super::hub_channels`).
+    /// The default refuses.
+    fn hub_channel(&self, _peer: &str, _service: &super::stream::Service) -> Result<StreamServe, &'static str> {
+        Err("hubUnavailable")
+    }
+
     /// Whether the process at the other end of the socket runs this app's own program, as the
     /// helper does. A test that runs the helper in its own process says so.
     fn own_program(&self, stream: &UnixStream) -> bool {
@@ -546,10 +553,12 @@ fn serve_stream(
     let name = super::stream::StreamName::parse(name);
     let (used, refused) = match name {
         Some(super::stream::StreamName::PassThrough) => ("passThroughStream", "passThroughStreamRefused"),
+        Some(super::stream::StreamName::Serve(_)) => ("", "hubChannelRefused"),
         _ => ("providerStream", "providerStreamRefused"),
     };
     let server = match &name {
         Some(super::stream::StreamName::Provider(server)) => server.clone(),
+        Some(super::stream::StreamName::Serve(service)) => service.argument(),
         _ => String::new(),
     };
     let peer_name = || shared.peers.get(id).map(|peer| peer.name);
@@ -569,7 +578,8 @@ fn serve_stream(
     if !shared.handler.own_program(&registered) {
         return refuse("streamCaller");
     }
-    // Control covers the provider servers and the Pass-through of this device.
+    // Control covers the provider servers and the Pass-through of this device. A standby channel
+    // comes only from the device that controls this one, which Control here names.
     let granted = || shared.peers.get(id).is_some_and(|peer| peer.permissions.control);
     if !granted() {
         return refuse("notPermitted");
@@ -586,6 +596,7 @@ fn serve_stream(
     let serve = match &name {
         super::stream::StreamName::Provider(server) => shared.handler.provider_stream(id, server),
         super::stream::StreamName::PassThrough => shared.handler.pass_through_stream(id),
+        super::stream::StreamName::Serve(service) => shared.handler.hub_channel(id, service),
     };
     let serve = match serve {
         Ok(serve) => serve,
@@ -595,8 +606,11 @@ fn serve_stream(
     if writer.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
         return;
     }
-    let entry = Entry::new(Some(id), peer_name().as_deref(), used, "ok");
-    let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(&server) });
+    // A standby channel waits idle and is no use yet. The hub logs each connection it serves.
+    if !used.is_empty() {
+        let entry = Entry::new(Some(id), peer_name().as_deref(), used, "ok");
+        let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(&server) });
+    }
     let stream = reader.into_inner().stream;
     serve(stream);
 }
@@ -1063,6 +1077,33 @@ mod tests {
         assert!(logged.contains(&("notPaired".into(), None)));
         let started = setup.log.read().into_iter().filter(|entry| entry.request == "providerStream").count();
         assert_eq!(started, 1);
+    }
+
+    #[test]
+    fn a_standby_channel_comes_only_from_the_device_that_controls_this_one() {
+        use crate::remote::stream::{Service, StreamName};
+        let setup = setup("stream-hub");
+        setup.pair(ID_A, false, true);
+        let refused = |id: &str| {
+            let (sink, code, _input) = stream_to(&setup, id, StreamName::Serve(Service::PassThrough), b"");
+            (code.recv_timeout(Duration::from_secs(5)).unwrap(), sink.text())
+        };
+        // Pairing, and Actions, are not Control, and an unknown device gets nothing.
+        assert_eq!(refused(ID_A), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        assert_eq!(refused(ID_B).1, "{\"error\":\"notPaired\"}\n");
+        // With Control, the app decides; this one holds no channels.
+        set_control(&setup, ID_A, true);
+        assert_eq!(refused(ID_A).1, "{\"error\":\"hubUnavailable\"}\n");
+        let logged: Vec<(String, Option<String>)> = setup
+            .log
+            .read()
+            .into_iter()
+            .filter(|entry| entry.request == "hubChannelRefused")
+            .map(|entry| (entry.outcome, entry.detail))
+            .collect();
+        assert!(logged.contains(&("notPermitted".into(), Some("passthrough".into()))), "{logged:?}");
+        assert!(logged.contains(&("hubUnavailable".into(), Some("passthrough".into()))), "{logged:?}");
+        assert!(!setup.log.read().iter().any(|entry| entry.request == "passThroughStream" || entry.request == "providerStream"));
     }
 
     #[test]
