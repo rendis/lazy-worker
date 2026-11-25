@@ -86,6 +86,17 @@ fn bounded(names: Vec<String>) -> Vec<String> {
 /// Opens the `.command` line in Terminal. Tests give their own.
 pub type Opener = dyn Fn(&str, &str) -> Result<(), &'static str> + Send + Sync;
 
+/// Opens a desktop app and finds its process by bundle id. Tests give their own.
+pub trait Desktop: Send + Sync {
+    /// The process of the app with this bundle id, while one runs.
+    fn pid(&self, bundle: &str) -> Option<i32>;
+    fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str>;
+}
+
+/// How long a desktop app has to show its process after `open`, and how often it is looked for.
+const APP_START_TIMEOUT: Duration = Duration::from_secs(60);
+const APP_POLL: Duration = Duration::from_millis(250);
+
 struct Inner {
     keys: Box<dyn KeyStore>,
     sessions: Arc<Sessions>,
@@ -558,12 +569,75 @@ impl Providers {
         // A name that no provider server has, so the key of this launch opens no gateway.
         let key = format!("{device}:pass-through");
         let token = new_token();
-        let relay = pass_through::Relay::start(device, &token, streams)?;
+        let relay = pass_through::Relay::start(device, pass_through::Admission::Key(token.clone()), streams)?;
         let port = relay.port();
         self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), relay);
         self.start_session_with(launch, &key, token, Route::Own, None, open, |token| {
             Ok(launch::pass_through_plan(client, &pass_through::proxy_url(port, token), shell))
         })
+    }
+
+    /// Opens the desktop app of the built-in tool `id` (`name` in the log) through the Pass-through of
+    /// the paired device `device`. Its Chromium network stack cannot send a key, so the listener of this
+    /// launch takes connections without one and logs each. It lives while the app's process runs, so an
+    /// app that runs already is refused: `open` would not give it the proxy.
+    pub fn launch_pass_through_app(
+        &self,
+        device: &str,
+        id: &str,
+        name: &str,
+        desktop: Arc<dyn Desktop>,
+        streams: Arc<dyn DeviceStreams>,
+    ) -> Result<(), &'static str> {
+        let bundle = crate::proxy::desktop_bundle(id).ok_or("proxyLaunchFailed")?;
+        if desktop.pid(bundle).is_some() {
+            return Err("passThroughAppRunning");
+        }
+        let relay = pass_through::Relay::start(device, pass_through::Admission::Open { client: name.to_owned() }, streams)?;
+        let plan = crate::proxy::desktop_launch(id, relay.port()).ok_or("proxyLaunchFailed")?;
+        let launch = random_hex(8);
+        self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), relay);
+        // A session holds the listener until the app's process exits, as a token holds a gateway.
+        // Its token and its name open no gateway: no provider server has that name.
+        self.0.sessions.add(Session {
+            launch: launch.clone(),
+            server: format!("{device}:pass-through-app"),
+            token: new_token(),
+            route: Route::Own,
+            proxy: None,
+            pid: None,
+            created: Instant::now(),
+        });
+        if let Err(error) = desktop.open(&plan) {
+            let ended = self.0.sessions.revoke(|session| session.launch == launch);
+            self.cleanup(ended);
+            return Err(error);
+        }
+        // The app's process shows a moment after `open` returns. One that never shows ends with the claim timeout.
+        let sessions = self.0.sessions.clone();
+        thread::spawn(move || {
+            let deadline = Instant::now() + APP_START_TIMEOUT;
+            while Instant::now() < deadline {
+                if let Some(pid) = desktop.pid(bundle) {
+                    sessions.claim(&launch, pid);
+                    return;
+                }
+                thread::sleep(APP_POLL);
+            }
+        });
+        Ok(())
+    }
+
+    /// The connections that the keyless listeners of desktop apps logged, newest first.
+    pub fn connections(&self) -> Vec<crate::proxy::LogEntry> {
+        let mut entries: Vec<_> = self
+            .0
+            .relays
+            .lock()
+            .map(|relays| relays.values().flat_map(pass_through::Relay::log).collect())
+            .unwrap_or_default();
+        entries.sort_by(|a, b| b.time.cmp(&a.time));
+        entries
     }
 
     /// Gives the launch its token, hands it over, and opens the client. Everything of the launch ends
@@ -1055,6 +1129,80 @@ mod tests {
         providers.0.sessions.claim(&launch, dead_pid());
         providers.tick();
         assert!(providers.0.relays.lock().unwrap().is_empty(), "the listener of the launch stopped");
+        assert_eq!(client.read(&mut [0; 1]).unwrap_or(0), 0);
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A desktop that opens an app as a `sleep` process, so a test can end it.
+    #[derive(Default)]
+    struct FakeDesktop {
+        running: Mutex<Option<std::process::Child>>,
+        opened: Mutex<Vec<crate::proxy::DesktopLaunch>>,
+    }
+
+    impl Desktop for FakeDesktop {
+        fn pid(&self, bundle: &str) -> Option<i32> {
+            assert_eq!(bundle, "com.anthropic.claudefordesktop");
+            let mut running = self.running.lock().unwrap();
+            let alive = running.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+            alive.then(|| running.as_ref().unwrap().id() as i32)
+        }
+        fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str> {
+            self.opened.lock().unwrap().push(launch.clone());
+            *self.running.lock().unwrap() = Some(std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_desktop_app_through_a_pass_through_gets_a_keyless_listener_that_ends_with_its_process() {
+        use std::io::{Read, Write};
+        let dir = directory("app");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let streams = Arc::new(pass_through::tests::Device {
+            answer: b"{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\n",
+            received: Arc::default(),
+            opened: Arc::default(),
+        });
+        let opened = streams.opened.clone();
+        let desktop = Arc::new(FakeDesktop::default());
+        let device = "0123456789abcdef0123456789abcdef";
+        providers.launch_pass_through_app(device, "claude", "Claude", desktop.clone(), streams.clone()).unwrap();
+        let launch = desktop.opened.lock().unwrap()[0].clone();
+        assert_eq!(launch.bundle, "com.anthropic.claudefordesktop");
+        let port: u16 = launch.args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
+        assert!(launch.args.iter().chain(&launch.env).all(|value| !value.contains("lw_") && !value.contains('@')));
+
+        // No key: a desktop app cannot send one.
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(client, "CONNECT claude.ai:443 HTTP/1.1\r\nHost: claude.ai:443\r\n\r\n").unwrap();
+        let mut established = [0; 39];
+        client.read_exact(&mut established).unwrap();
+        assert_eq!(&established, b"HTTP/1.1 200 Connection Established\r\n\r\n");
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        let log = providers.connections();
+        assert_eq!((log[0].peer.as_str(), log[0].target.as_str(), log[0].outcome), ("Claude", "claude.ai:443", "ok"));
+
+        // The app runs now, so a second launch could not give it the proxy.
+        assert_eq!(
+            providers.launch_pass_through_app(device, "claude", "Claude", desktop.clone(), streams).err(),
+            Some("passThroughAppRunning")
+        );
+        // Its process is found and holds the listener. It quits: the listener and its tunnel end.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while providers.0.sessions.0.lock().unwrap()[0].pid.is_none() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        providers.tick();
+        assert_eq!(providers.0.relays.lock().unwrap().len(), 1, "the listener lives while the app runs");
+        let mut child = desktop.running.lock().unwrap().take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        providers.tick();
+        assert!(providers.0.relays.lock().unwrap().is_empty(), "the listener of the launch stopped");
+        assert!(providers.connections().is_empty());
         assert_eq!(client.read(&mut [0; 1]).unwrap_or(0), 0);
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
         let _ = std::fs::remove_dir_all(dir);

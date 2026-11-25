@@ -28,6 +28,8 @@ const builtInCommands: Record<string, Record<ProxyApp["variant"], string>> = {
   claude: { app: "open -a Claude", code: "claude" },
   codex: { app: "open -b com.openai.codex", code: "codex" },
 };
+// The desktop apps by bundle id, as `desktop_bundle` in `src-tauri/src/proxy/apps.rs` opens them through a device.
+const desktopBundles: Record<string, string> = { claude: "com.anthropic.claudefordesktop", codex: "com.openai.codex" };
 /** The short words a route option shows for why a provider cannot answer a tool. */
 const providerOffHints: Partial<Record<Message, Message>> = {
   providerNeedsCode: "providerOnlyCode", providerNoClaudeCode: "routeNoClaude", providerNoCodex: "routeNoCodex",
@@ -412,7 +414,8 @@ export function mountProxy(host: Host) {
     if (route.kind === "devicePlan") {
       // Leaving through another device uses this Mac's Control there, so only the person here does it.
       if (locked) return "localOnly";
-      if (isBuiltIn(app) && app.variant === "app") return "passThroughNeedsCode";
+      // A desktop app gets the proxy from `open` itself, so a command of the user's own cannot carry it.
+      if (isBuiltIn(app) && app.variant === "app" && app.command !== null) return "passThroughAppEdited";
       if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
       if (onlineOf(route.device) === false) return "deviceOfflineTip";
       const shared = sharedCache.get(route.device);
@@ -591,9 +594,9 @@ export function mountProxy(host: Host) {
     ].sort((a, b) => b.entry.time - a.entry.time);
   }
 
-  /** The Pass-through or a provider server runs, so requests can arrive. */
+  /** The Pass-through, a provider server, or the proxy of a desktop app's launch runs, so requests can arrive. */
   function serving(): boolean {
-    return running || providers.anyOn();
+    return running || providers.anyOn() || log.length > 0;
   }
 
   /** The window over the view lists the requests, which a row cannot hold. */
@@ -960,19 +963,18 @@ export function mountProxy(host: Host) {
         {
           const known = cached !== undefined && cached !== "failed";
           const on = known && cached.passThrough;
-          const appForm = isBuiltIn(current) && current.variant === "app";
           const checked = selected === routeKey({ kind: "devicePlan", device: device.id });
-          const usable = online !== false && known && control && !appForm;
+          const usable = online !== false && known && control;
           const pending = `${device.id} ${passThroughKey}`;
           entry.plan.update({
             // The server's own name first, as the other device shows it, then whose plan pays.
             title: t("routePassThroughTitle").replace("{plan}", lowerFirst(t(ownPlan))),
             hint: online === false ? t("routeNotAvailable") : !known ? t("routeChecking") : !control ? needsControl
-              : appForm ? t("providerOnlyCode") : on ? t("routeThroughPassThrough") : offThere("routeOffOn"),
+              : on ? t("routeThroughPassThrough") : offThere("routeOffOn"),
             checked,
             disabled: off || !usable || !on,
             tip: off ? undefined : online === false ? t("deviceOfflineTip") : known && !control ? needsControl
-              : appForm ? t("passThroughNeedsCode") : known && !on ? offThere("passThroughOffOn") : undefined,
+              : known && !on ? offThere("passThroughOffOn") : undefined,
             warning: checked && (!usable || !on),
             note: remoteNotes.get(pending),
           });
@@ -1221,16 +1223,20 @@ export function mountProxy(host: Host) {
         const providerOpens = opensWith !== undefined;
         // Through the Pass-through of a device, the command runs with a proxy of its launch, whose key only it gets.
         const throughDevice = route.kind === "devicePlan";
+        // A desktop app cannot send a key, so its proxy takes none and lives only while the app runs.
+        const desktopForm = isBuiltIn(current) && current.variant === "app";
         commandNote.hidden = !providerOpens && !throughDevice;
         if (opensWith) {
           commandNote.textContent = t("clientProviderLaunch").replace("{tool}", title(current)).replace("{provider}", () => opensWith.name);
         } else if (throughDevice) {
-          commandNote.textContent = t("clientPassThroughLaunch").replace("{device}", () => deviceName(route.device));
+          commandNote.textContent = t(desktopForm ? "clientPassThroughAppLaunch" : "clientPassThroughLaunch")
+            .replace("{device}", () => deviceName(route.device)).replace("{tool}", () => title(current));
         }
         // A provider of another device gets a gateway of its own on this Mac, at a port chosen at launch.
         code.textContent = server && providerOpens && route.kind === "provider" ? providerLaunch(current, server.on ? String(server.port) : "<port>")
           : providerOpens ? providerLaunch(current, "<port>")
-            : throughDevice ? `HTTPS_PROXY=http://lw:•••@127.0.0.1:<port> ${command(current)}` : command(current);
+            : throughDevice && desktopForm ? `open -b ${desktopBundles[current.id]} --args --proxy-server=http://127.0.0.1:<port>`
+              : throughDevice ? `HTTPS_PROXY=http://lw:•••@127.0.0.1:<port> ${command(current)}` : command(current);
         code.hidden = editing;
         if (!editing) field.value = command(current);
         field.hidden = !editing;
@@ -1389,20 +1395,18 @@ export function mountProxy(host: Host) {
   }
 
   function refreshPeers(): void {
-    if (!running) {
-      peers = [];
-      log = [];
-    }
+    if (!running) peers = [];
     if (locked || view.hidden || settings?.role !== "server" || performance.now() - peersRequested < 900) return;
     peersRequested = performance.now();
     void providers.refreshLog().then(renderLists);
+    // A desktop app that leaves through another device's Pass-through logs here too, while it runs.
+    void desktop.getProxyLog().catch(() => []).then(current => {
+      log = current;
+      renderLists();
+    });
     if (!running) return;
     void desktop.getProxyPeers().catch(() => []).then(current => {
       peers = current;
-      renderLists();
-    });
-    void desktop.getProxyLog().catch(() => []).then(current => {
-      log = current;
       renderLists();
     });
   }
@@ -1433,13 +1437,13 @@ export function mountProxy(host: Host) {
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
-      // The saved command belongs to the variant it was written for. A desktop app answers with its own plan from
-      // this Mac: it cannot read a provider's address or the proxy key of a launch.
+      // The saved command belongs to the variant it was written for. A desktop app cannot read a provider's address,
+      // so it keeps only its plan, from this Mac or through the Pass-through of a device.
       if (action === "variant") {
         const variant = control.value as ProxyApp["variant"];
         updateApp(app.id, current => ({
           ...current, variant, command: null,
-          route: variant === "app" ? { kind: "plan" } : current.route,
+          route: variant === "app" && current.route.kind !== "devicePlan" ? { kind: "plan" } : current.route,
         }));
       }
       // Another provider starts from its own models.
