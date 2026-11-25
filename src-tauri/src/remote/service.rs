@@ -4,7 +4,7 @@
 use super::{
     authorized_keys::AuthorizedKeys,
     client::{Clients, SshTransport},
-    controlled::{Controlled, Store},
+    controlled::{Controlled, SshProbe, Store},
     destination::Destination,
     files::{self, Files, Uploads},
     icons::Icons,
@@ -30,6 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::HashSet,
+    fs,
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -209,7 +210,12 @@ impl Service {
             keys.clone(),
             own.clone(),
         ));
-        let controlled = Store::open(layout.devices_file());
+        let controlled = Store::open(
+            layout.devices_file(),
+            Arc::new(SshProbe::new(layout.clone())),
+        );
+        // New links ask the store which address of a device answers.
+        let routes = controlled.as_ref().ok().cloned();
         let server = Server::start(
             layout.socket_file(),
             peers.clone(),
@@ -225,7 +231,7 @@ impl Service {
             pairing,
             own,
             controlled,
-            clients: Clients::new(SshTransport::new(layout.clone())),
+            clients: Clients::new(SshTransport::new(layout.clone(), routes)),
             icons: Icons::open(layout.icons_dir()),
             server,
             watch: Watch::default(),
@@ -380,11 +386,12 @@ impl Service {
         control: bool,
         applications: bool,
         actions: bool,
+        screen: bool,
     ) -> Result<bool, &'static str> {
         DeviceId::parse(id)?;
         let running = self.running()?;
         let before = running.peers.get(id).ok_or("notPaired")?;
-        running.peers.set_permissions(id, control, applications, actions)?;
+        running.peers.set_permissions(id, control, applications, actions, screen)?;
         let _ = running.log.append(&Entry::new(Some(id), Some(&before.name), "peerPermissions", "ok"));
         Ok(before.permissions.actions && !actions)
     }
@@ -516,6 +523,13 @@ impl Service {
         let protected = self.protected(running);
         let checked = match scope {
             FilesScope::Folders => files::check_folders(folders, running.home.as_deref(), &protected),
+            FilesScope::Home => running
+                .home
+                .as_deref()
+                .and_then(|home| fs::canonicalize(home).ok())
+                .filter(|home| home.is_dir() && !protected.iter().any(|path| home.starts_with(path)))
+                .and_then(|home| home.to_str().map(|home| vec![home.to_owned()]))
+                .ok_or("filesFolderInvalid"),
             FilesScope::Disk => Ok(Vec::new()),
         };
         let folders = match checked {
@@ -533,7 +547,11 @@ impl Service {
             return Err(code);
         }
         running.uploads.cancel_peer(id);
-        let scope_name = if scope == FilesScope::Disk { "disk" } else { "folders" };
+        let scope_name = match scope {
+            FilesScope::Disk => "disk",
+            FilesScope::Home => "home",
+            FilesScope::Folders => "folders",
+        };
         let mode_name = if mode == FilesMode::ReadWrite { "readWrite" } else { "read" };
         let _ = running.log.append(
             &Entry::new(Some(id), Some(&name), "filesGranted", "ok").with_file(&format!("{scope_name} {mode_name}"), None),
@@ -544,6 +562,23 @@ impl Service {
             mode,
             until,
         })
+    }
+
+    /// Reads each protected location that a grant reaches, one after the other, so macOS asks its
+    /// privacy questions now, while the person is at this device. It waits for the answers.
+    pub fn files_privacy(&self, view: &FilesView) -> Vec<files::Checked> {
+        let Ok(running) = self.running() else { return Vec::new() };
+        let home = running.home.as_deref();
+        let folders: Vec<String> = view
+            .folders
+            .iter()
+            .map(|folder| match (folder.strip_prefix("~"), home) {
+                (Some(rest), Some(home)) => format!("{}{rest}", home.display()),
+                _ => folder.clone(),
+            })
+            .collect();
+        let volumes = if view.scope == FilesScope::Folders || view.scope == FilesScope::Disk { files::mounted_volumes() } else { Vec::new() };
+        files::touch_locations(&files::privacy_locations(view.scope, &folders, home, &volumes), home)
     }
 
     /// Ends the files that a device may reach, and the uploads it has in progress, now.
@@ -675,6 +710,11 @@ impl Service {
     }
 
     /// The changes of `authorized_keys` that the user has not dismissed.
+    /// The home folder of this user, as text, for the window that shares it.
+    pub fn home(&self) -> Option<String> {
+        self.running().ok()?.home.as_deref()?.to_str().map(str::to_owned)
+    }
+
     pub fn warnings(&self) -> Vec<KeysWarning> {
         self.running().map(|running| running.watch.warnings()).unwrap_or_default()
     }
@@ -733,11 +773,13 @@ impl Service {
         control: bool,
         applications: bool,
         actions: bool,
+        screen: bool,
     ) -> Result<Opened, &'static str> {
         self.running()?.pairing.open(PeerPermissions {
             control,
             applications,
             actions,
+            screen,
             shell: false,
         })
     }
@@ -1012,6 +1054,12 @@ mod tests {
                 ("filesRevoked".into(), "ok".into()), granted("ok"), ("filesExpired".into(), "ok".into()), granted("ok"),
             ]
         );
+        // The home folder is one grant of its own: it shows as `~`, and the files of this app and the SSH keys inside it stay out.
+        let view = service.grant_files(ID_A, FilesScope::Home, &[], FilesMode::Read, None).unwrap();
+        assert_eq!((view.scope, view.folders.as_slice()), (FilesScope::Home, ["~".to_owned()].as_slice()));
+        let reach = service.files_for(ID_A).unwrap();
+        assert!(reach.protected.iter().any(|path| path.ends_with(".ssh")));
+        assert_eq!(files::roots(&reach.grant)[0].id, "home");
         service.stop();
         fs::remove_dir_all(home).unwrap();
         fs::remove_dir_all(short).unwrap();
@@ -1243,13 +1291,13 @@ mod tests {
     fn losing_actions_is_reported_once_and_logged() {
         let fixture = fixture("svc-perm-actions");
         let service = &fixture.service;
-        assert_eq!(service.set_permissions(ID_A, true, false, true), Ok(false));
+        assert_eq!(service.set_permissions(ID_A, true, false, true, false), Ok(false));
         assert!(service.peer_may_run_actions(ID_A));
-        assert_eq!(service.set_permissions(ID_A, true, false, false), Ok(true));
+        assert_eq!(service.set_permissions(ID_A, true, false, false, false), Ok(true));
         assert!(!service.peer_may_run_actions(ID_A));
-        assert_eq!(service.set_permissions(ID_A, true, false, false), Ok(false));
+        assert_eq!(service.set_permissions(ID_A, true, false, false, false), Ok(false));
         assert!(!service.peer_may_run_actions(ID_B), "a device that is not paired may run nothing");
-        assert_eq!(service.set_permissions(ID_B, true, false, false), Err("notPaired"));
+        assert_eq!(service.set_permissions(ID_B, true, false, false, false), Err("notPaired"));
         assert_eq!(requests(&fixture).iter().filter(|(name, _)| name == "peerPermissions").count(), 3);
     }
 

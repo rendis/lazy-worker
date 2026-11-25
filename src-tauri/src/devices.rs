@@ -53,11 +53,13 @@ pub enum FilesMode {
     ReadWrite,
 }
 
-/// What a device that has Files reaches: the folders the user chose, or the whole disk.
+/// What a device that has Files reaches: the folders the user chose, the home folder, or the whole
+/// disk. `Disk` is the earlier stored word for `/` and keeps that meaning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FilesScope {
     Folders,
+    Home,
     Disk,
 }
 
@@ -68,7 +70,7 @@ pub enum FilesScope {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub struct FilesGrant {
     pub scope: FilesScope,
-    /// Absolute paths of existing folders. Empty for the whole disk.
+    /// Absolute paths of existing folders. The home folder alone for `Home`, and empty for the whole disk.
     #[serde(default)]
     pub folders: Vec<String>,
     pub mode: FilesMode,
@@ -119,6 +121,10 @@ pub struct RemoteAccess {
     pub user_allowed: Option<bool>,
     /// True while our own drop-in file is in the SSH server configuration.
     pub managed_file: bool,
+    /// True while that file holds the text of this version. An older text gets the same prompt again.
+    pub managed_current: bool,
+    /// True when every check of SSH protection passed. See `remote::access::protected`.
+    pub ssh_protected: bool,
     /// The major version of macOS, which decides what the System Settings guide shows.
     pub macos_major: Option<u32>,
 }
@@ -132,6 +138,8 @@ impl RemoteAccess {
             password_login: PasswordLogin::Unknown,
             user_allowed: None,
             managed_file: false,
+            managed_current: false,
+            ssh_protected: false,
             macos_major: None,
         }
     }
@@ -225,6 +233,7 @@ pub struct ControllerPermissions {
     pub control: bool,
     pub applications: bool,
     pub actions: bool,
+    pub screen: bool,
     pub shell: bool,
     pub files: bool,
 }
@@ -252,6 +261,7 @@ impl Controller {
                 control: peer.permissions.control,
                 applications: peer.permissions.applications,
                 actions: peer.permissions.actions,
+                screen: peer.permissions.screen,
                 shell: peer.permissions.shell,
                 files: files.is_some(),
             },
@@ -301,6 +311,8 @@ pub struct ThisDevice {
     /// The user name of this process, which the Add device window offers as the first guess for
     /// the account on the other device. Nothing when the system gives none.
     pub account: Option<String>,
+    /// The home folder of this user, shown where the person shares it.
+    pub home: Option<String>,
     pub controllers: Vec<Controller>,
     pub socket: Socket,
     /// Changes to `~/.ssh/authorized_keys` that happened while a device had a shell, until dismissed.
@@ -344,6 +356,7 @@ pub struct Stores {
     pub pairing: Pairing,
     pub devices: Vec<Remote>,
     pub warnings: Vec<KeysWarning>,
+    pub home: Option<String>,
 }
 
 /// This device by its name and kind. It runs commands, so call it off the main thread.
@@ -363,6 +376,7 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
             account: crate::remote::pairing::current_account(),
             #[cfg(not(unix))]
             account: None,
+            home: stores.home,
             controllers: stores.controllers,
             socket: stores.socket,
             warnings: stores.warnings,
@@ -430,6 +444,8 @@ mod tests {
                     password_login: PasswordLogin::Blocked,
                     user_allowed: None,
                     managed_file: true,
+                    managed_current: true,
+                    ssh_protected: true,
                     macos_major: Some(26),
                 },
                 pairing: Pairing {
@@ -438,6 +454,7 @@ mod tests {
                     attempts_left: 2,
                 },
                 account: Some("me".into()),
+                home: Some("/Users/me".into()),
                 controllers: Vec::new(),
                 socket: Socket::unavailable("x"),
                 warnings: Vec::new(),
@@ -451,7 +468,7 @@ mod tests {
             value["thisDevice"]["remoteAccess"],
             serde_json::json!({
                 "remoteLogin": "on", "passwordLogin": "blocked", "userAllowed": null, "managedFile": true,
-                "macosMajor": 26
+                "managedCurrent": true, "sshProtected": true, "macosMajor": 26
             })
         );
         assert_eq!(
@@ -463,6 +480,7 @@ mod tests {
             serde_json::json!({"open": false, "expires": null, "attemptsLeft": 0})
         );
         assert_eq!(value["thisDevice"]["account"], "me");
+        assert_eq!(value["thisDevice"]["home"], "/Users/me");
         assert_eq!(value["devices"], serde_json::json!([]));
         assert_eq!(value["thisDevice"]["socket"]["listening"], false);
         assert_eq!(value["thisDevice"]["socket"]["error"], "x");

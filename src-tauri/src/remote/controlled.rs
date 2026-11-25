@@ -1,22 +1,33 @@
-//! The devices that this one controls, as pairing saved them.
+//! The devices that this one controls, as pairing saved them, and the way to reach each one.
 //!
 //! The file is read once at start. Every change is written before the memory copy changes. A
 //! file that is unsafe or malformed is refused and never replaced.
+//!
+//! An address can change, for example when the router hands out another IP. So a device keeps
+//! two: `host`, its Bonjour name (`name.local`) when one is known, and `last_address`, the last
+//! address that worked. A connection tries them in that order. When both fail, the device is
+//! looked for again among the SSH servers that Bonjour announces: each one gets our normal ssh
+//! call, which checks the pinned host key before our key is offered, so only the device itself
+//! gets in. Trust never depends on the address.
 
 use super::{
     check_private_file,
     destination::Destination,
+    discovery,
     identity::DeviceId,
     peers::{clean_name, MAX_PEERS},
-    read_small, write_atomic,
+    read_small, ssh, write_atomic, Layout,
 };
 use crate::devices::Kind;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    net::{TcpStream, ToSocketAddrs},
+    net::{Ipv4Addr, ToSocketAddrs},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -26,9 +37,13 @@ const VERSION: u32 = 1;
 pub const MAX_PINNED: usize = 3;
 /// A device is checked again for reachability at most this often.
 const CHECK_EVERY: Duration = Duration::from_secs(30);
-const CHECK_TIMEOUT: Duration = Duration::from_secs(1);
+/// A device is looked for among the Bonjour servers at most this often.
+const REFIND_EVERY: Duration = Duration::from_secs(5 * 60);
+/// The most Bonjour servers that one search for a device tries.
+const MAX_CANDIDATES: usize = 16;
 
-/// A device that this one controls. `user`, `host`, and `port` are the address pairing found.
+/// A device that this one controls. `user`, `host`, and `port` are its address: `host` is its
+/// Bonjour name once one is known. `last_address` is the last address that worked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Controlled {
@@ -38,6 +53,10 @@ pub struct Controlled {
     pub user: String,
     pub host: String,
     pub port: u16,
+    /// The address of the last connection that worked: an IPv4 address, or the address that
+    /// pairing used. Nothing before the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_address: Option<String>,
     pub added: u64,
     /// The bundle identifiers of the applications that the Devices view shows first.
     #[serde(default)]
@@ -57,6 +76,11 @@ fn valid_pins(pinned: &[String]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// True for an IP literal, which is an address that can change. A name is not one.
+pub fn is_ip(host: &str) -> bool {
+    host.parse::<Ipv4Addr>().is_ok() || host.contains(':')
+}
+
 impl Controlled {
     pub fn new(
         id: &DeviceId,
@@ -65,12 +89,16 @@ impl Controlled {
         destination: &Destination,
         added: u64,
     ) -> Result<Self, &'static str> {
+        let host = destination.host().to_owned();
         let device = Self {
             id: id.as_str().to_owned(),
             name: clean_name(name),
             kind,
             user: destination.user().to_owned(),
-            host: destination.host().to_owned(),
+            // An IP from pairing is also the last address that worked, so it is kept when the
+            // Bonjour name replaces it.
+            last_address: is_ip(&host).then(|| host.clone()),
+            host,
             port: destination.port(),
             added,
             pinned: Vec::new(),
@@ -85,17 +113,29 @@ impl Controlled {
         if self.name.is_empty() || self.name != clean_name(&self.name) {
             return Err("devicesFileInvalid");
         }
-        // The address must be one that `Destination` would give back unchanged.
-        let destination = Destination::new(&self.user, &self.host, Some(self.port))
-            .map_err(|_| "devicesFileInvalid")?;
-        if destination.host() != self.host || destination.user() != self.user {
-            return Err("devicesFileInvalid");
+        // Each address must be one that `Destination` would give back unchanged.
+        for host in std::iter::once(&self.host).chain(&self.last_address) {
+            let destination = Destination::new(&self.user, host, Some(self.port))
+                .map_err(|_| "devicesFileInvalid")?;
+            if destination.host() != host || destination.user() != self.user {
+                return Err("devicesFileInvalid");
+            }
         }
         valid_pins(&self.pinned).map_err(|_| "devicesFileInvalid")
     }
 
+    /// The first address: the Bonjour name when one is known.
     pub fn destination(&self) -> Result<Destination, &'static str> {
         Destination::new(&self.user, &self.host, Some(self.port))
+    }
+
+    /// The addresses in the order they are tried: `host`, then `last_address` when it differs.
+    pub fn destinations(&self) -> Result<Vec<Destination>, &'static str> {
+        let mut list = vec![self.destination()?];
+        if let Some(last) = self.last_address.as_deref().filter(|last| *last != self.host) {
+            list.push(Destination::new(&self.user, last, Some(self.port))?);
+        }
+        Ok(list)
     }
 }
 
@@ -122,12 +162,93 @@ impl Data {
         }
         Ok(data)
     }
+
+    /// A device saved before `last_address` with an IP as its `host` keeps that IP as its last
+    /// address, so the IP is not lost when its Bonjour name replaces it. True when one changed.
+    fn migrate(&mut self) -> bool {
+        let mut changed = false;
+        for device in &mut self.devices {
+            if device.last_address.is_none() && is_ip(&device.host) {
+                device.last_address = Some(device.host.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
+/// How the store reaches devices. The app uses ssh. Tests use a fake.
+pub trait Probe: Send + Sync + 'static {
+    /// True while a master connection for this device is alive. It sends nothing.
+    fn master_alive(&self, device: &Controlled) -> bool;
+    /// Tries one address. `Ok` when the pinned host key matched and our key got in.
+    fn try_address(&self, destination: &Destination, peer: &DeviceId) -> Result<(), &'static str>;
+    /// The SSH servers that Bonjour announces now, as host and port, without this device.
+    fn browse(&self) -> Vec<(String, u16)>;
+    /// The first IPv4 address of a name, as ssh would connect to it.
+    fn resolve(&self, host: &str, port: u16) -> Option<String>;
+}
+
+/// The probe of the app: our ssh config and the system resolver.
+pub struct SshProbe {
+    layout: Layout,
+    configured: AtomicBool,
+}
+
+impl SshProbe {
+    pub fn new(layout: Layout) -> Self {
+        Self {
+            layout,
+            configured: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Probe for SshProbe {
+    fn master_alive(&self, device: &Controlled) -> bool {
+        match (device.destination(), DeviceId::parse(&device.id)) {
+            (Ok(destination), Ok(peer)) => ssh::master_alive(&self.layout, &destination, &peer),
+            _ => false,
+        }
+    }
+
+    fn try_address(&self, destination: &Destination, peer: &DeviceId) -> Result<(), &'static str> {
+        if !self.configured.load(Ordering::Acquire) {
+            ssh::write_config(&self.layout)?;
+            self.configured.store(true, Ordering::Release);
+        }
+        ssh::try_address(&self.layout, destination, peer)
+    }
+
+    fn browse(&self) -> Vec<(String, u16)> {
+        discovery::ssh_servers().unwrap_or_default()
+    }
+
+    fn resolve(&self, host: &str, port: u16) -> Option<String> {
+        (host, port)
+            .to_socket_addrs()
+            .ok()?
+            .find(|address| address.is_ipv4())
+            .map(|address| address.ip().to_string())
+    }
+}
+
+/// True for an error that comes after the host key matched: this is the device, and another
+/// address would not change the answer.
+fn verified(code: &str) -> bool {
+    code == "sshDenied"
+}
+
+#[derive(Clone)]
 pub struct Store {
     path: PathBuf,
-    data: Mutex<Data>,
+    data: Arc<Mutex<Data>>,
     reach: Arc<Mutex<HashMap<String, Reach>>>,
+    /// When each device was last looked for among the Bonjour servers.
+    searched: Arc<Mutex<HashMap<String, Instant>>>,
+    /// One lock per device, so two routes of one device never race on its master connection.
+    routes: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    probe: Arc<dyn Probe>,
 }
 
 /// What the last check of a device found, and whether another check is running.
@@ -143,18 +264,14 @@ fn due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|checked| now.saturating_duration_since(checked) >= CHECK_EVERY)
 }
 
-/// Whether a TCP connection to the address works within a second.
-fn reachable(host: &str, port: u16) -> bool {
-    (host, port)
-        .to_socket_addrs()
-        .is_ok_and(|mut addresses| {
-            addresses.any(|address| TcpStream::connect_timeout(&address, CHECK_TIMEOUT).is_ok())
-        })
+/// True when a device was not looked for within `REFIND_EVERY`.
+fn may_search(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|searched| now.saturating_duration_since(searched) >= REFIND_EVERY)
 }
 
 impl Store {
     /// Reads the file. A missing file is an empty list.
-    pub fn open(path: PathBuf) -> Result<Self, &'static str> {
+    pub fn open(path: PathBuf, probe: Arc<dyn Probe>) -> Result<Self, &'static str> {
         let data = match read_small(&path)? {
             None => Data {
                 version: VERSION,
@@ -162,13 +279,21 @@ impl Store {
             },
             Some(text) => {
                 check_private_file(&path)?;
-                Data::parse(&text)?
+                let mut data = Data::parse(&text)?;
+                if data.migrate() {
+                    let bytes = serde_json::to_vec_pretty(&data).map_err(|_| "remoteIo")?;
+                    write_atomic(&path, &bytes)?;
+                }
+                data
             }
         };
         Ok(Self {
             path,
-            data: Mutex::new(data),
+            data: Arc::new(Mutex::new(data)),
             reach: Arc::default(),
+            searched: Arc::default(),
+            routes: Arc::default(),
+            probe,
         })
     }
 
@@ -241,6 +366,144 @@ impl Store {
         Ok(removed)
     }
 
+    fn route_lock(&self, id: &str) -> Arc<Mutex<()>> {
+        self.routes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entry(id.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// The address that a new link of the device goes to. A live master carries the link
+    /// whatever the address, so it is used as it is. Otherwise see `route`.
+    pub fn address(&self, device: &Controlled) -> Result<Destination, &'static str> {
+        if self.probe.master_alive(device) {
+            return device.destination();
+        }
+        let lock = self.route_lock(&device.id);
+        let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+        self.route(device)
+    }
+
+    /// Finds an address that reaches the device, in order: its Bonjour name, the last address
+    /// that worked, then the SSH servers that Bonjour announces. Saves what worked. The caller
+    /// holds the route lock of the device.
+    fn route(&self, device: &Controlled) -> Result<Destination, &'static str> {
+        let peer = DeviceId::parse(&device.id)?;
+        let mut failed = "sshUnreachable";
+        let mut tried = Vec::new();
+        for destination in device.destinations()? {
+            match self.probe.try_address(&destination, &peer) {
+                Ok(()) => {
+                    self.worked(device, &destination, false);
+                    return Ok(destination);
+                }
+                Err(code) if verified(code) => return Err(code),
+                Err(code) => {
+                    failed = code;
+                    tried.push((destination.host().to_owned(), destination.port()));
+                }
+            }
+        }
+        self.search(device, &peer, &tried).ok_or(failed)
+    }
+
+    /// Looks for the device among the SSH servers that Bonjour announces, at most once in
+    /// `REFIND_EVERY`. Only Bonjour names are tried, and each one with our normal ssh call, so
+    /// a server with another host key fails before our key is offered. The first one that gets
+    /// in is the device, and it becomes its `host`.
+    fn search(
+        &self,
+        device: &Controlled,
+        peer: &DeviceId,
+        tried: &[(String, u16)],
+    ) -> Option<Destination> {
+        {
+            let mut searched = self
+                .searched
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let now = Instant::now();
+            if !may_search(searched.get(&device.id).copied(), now) {
+                return None;
+            }
+            searched.insert(device.id.clone(), now);
+        }
+        let candidates = self
+            .probe
+            .browse()
+            .into_iter()
+            .filter(|(host, port)| ssh::is_local_name(host) && !tried.contains(&(host.clone(), *port)))
+            .take(MAX_CANDIDATES);
+        for (host, port) in candidates {
+            let Ok(destination) = Destination::new(&device.user, &host, Some(port)) else {
+                continue;
+            };
+            if self.probe.try_address(&destination, peer).is_ok() {
+                self.worked(device, &destination, true);
+                return Some(destination);
+            }
+        }
+        None
+    }
+
+    /// Saves the address that just worked. A name that a search found becomes the `host`. The
+    /// IPv4 address of a name, or an IP that worked, becomes the `last_address`. Nothing is
+    /// written when nothing changed, or when the device went or was paired again meanwhile.
+    fn worked(&self, device: &Controlled, destination: &Destination, found: bool) {
+        let host = destination.host();
+        let address = if is_ip(host) {
+            Some(host.to_owned())
+        } else {
+            self.probe.resolve(host, destination.port())
+        };
+        let Some(current) = self.get(&device.id) else {
+            return;
+        };
+        if current.user != device.user || current.host != device.host || current.port != device.port {
+            return;
+        }
+        let mut next = current.clone();
+        if found {
+            next.host = host.to_owned();
+            next.port = destination.port();
+        }
+        if address.is_some() {
+            next.last_address = address;
+        }
+        if next == current || next.validate().is_err() {
+            return;
+        }
+        let _ = self.change(|data| {
+            if let Some(known) = data.devices.iter_mut().find(|known| known.id == next.id) {
+                *known = next;
+            }
+            Ok(())
+        });
+    }
+
+    /// Whether the device answers over SSH, through a live master or a try of its addresses.
+    /// A device whose `host` is still an IP is looked for by its Bonjour name as well.
+    fn answer(&self, device: &Controlled) -> bool {
+        let lock = self.route_lock(&device.id);
+        let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
+        let online = self.probe.master_alive(device)
+            || match self.route(device) {
+                Ok(_) => true,
+                // The host key matched, so the device is there even if it refuses our key.
+                Err(code) => verified(code),
+            };
+        if online {
+            if let (Some(current), Ok(peer)) = (self.get(&device.id), DeviceId::parse(&device.id)) {
+                if is_ip(&current.host) {
+                    self.search(&current, &peer, &[]);
+                }
+            }
+        }
+        online
+    }
+
     /// The last known answer of each device: `Some(true)` or `Some(false)`, or nothing before
     /// the first check ends. It never waits. A device whose answer is old is checked again in
     /// the background, so the next call has a fresh one.
@@ -267,10 +530,10 @@ impl Store {
             .collect()
     }
 
-    /// Checks the device now and keeps the answer, so the next list shows it. It waits up to
-    /// `CHECK_TIMEOUT` for each address, so call it off the main thread.
+    /// Checks the device now and keeps the answer, so the next list shows it. It can wait for
+    /// several tries of ssh, so call it off the main thread.
     pub fn check_now(&self, device: &Controlled) -> bool {
-        let online = reachable(&device.host, device.port);
+        let online = self.answer(device);
         // A device that was removed meanwhile stays out of the table.
         if self.get(&device.id).is_some() {
             self.reach
@@ -290,15 +553,14 @@ impl Store {
 
     /// Starts a check in the background. `table` is the locked table of the caller.
     fn check(&self, table: &mut HashMap<String, Reach>, device: &Controlled) {
-        let (id, host, port) = (device.id.clone(), device.host.clone(), device.port);
-        let shared = Arc::clone(&self.reach);
+        let (store, device_copy) = (self.clone(), device.clone());
         let spawned = thread::Builder::new()
             .name("remote-reach".into())
             .spawn(move || {
-                let online = reachable(&host, port);
-                let mut table = shared.lock().unwrap_or_else(|error| error.into_inner());
+                let online = store.answer(&device_copy);
+                let mut table = store.reach.lock().unwrap_or_else(|error| error.into_inner());
                 // A device that was removed meanwhile stays out of the table.
-                if let Some(reach) = table.get_mut(&id) {
+                if let Some(reach) = table.get_mut(&device_copy.id) {
                     *reach = Reach {
                         checked: Instant::now(),
                         online: Some(online),
@@ -328,11 +590,62 @@ pub(crate) mod testing {
         )
         .unwrap()
     }
+
+    /// A network of hosts for the store. `reach` maps a host to the answer of a try there.
+    #[derive(Default)]
+    pub struct Fake {
+        pub master: AtomicBool,
+        pub reach: Mutex<HashMap<String, Result<(), &'static str>>>,
+        pub bonjour: Mutex<Vec<(String, u16)>>,
+        pub addresses: Mutex<HashMap<String, String>>,
+        pub tried: Mutex<Vec<String>>,
+        pub browsed: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Fake {
+        pub fn answers(&self, host: &str, answer: Result<(), &'static str>) {
+            self.reach.lock().unwrap().insert(host.to_owned(), answer);
+        }
+
+        pub fn take_tried(&self) -> Vec<String> {
+            std::mem::take(&mut *self.tried.lock().unwrap())
+        }
+    }
+
+    impl Probe for Fake {
+        fn master_alive(&self, _: &Controlled) -> bool {
+            self.master.load(Ordering::Acquire)
+        }
+
+        fn try_address(&self, destination: &Destination, _: &DeviceId) -> Result<(), &'static str> {
+            self.tried.lock().unwrap().push(destination.host().to_owned());
+            self.reach
+                .lock()
+                .unwrap()
+                .get(destination.host())
+                .copied()
+                .unwrap_or(Err("sshUnreachable"))
+        }
+
+        fn browse(&self) -> Vec<(String, u16)> {
+            self.browsed.fetch_add(1, Ordering::AcqRel);
+            self.bonjour.lock().unwrap().clone()
+        }
+
+        fn resolve(&self, host: &str, _: u16) -> Option<String> {
+            self.addresses.lock().unwrap().get(host).cloned()
+        }
+    }
+
+    /// A probe for which no device ever answers.
+    pub fn offline() -> Arc<dyn Probe> {
+        Arc::new(Fake::default())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{testing::device, *};
+    use super::{testing::{device, offline, Fake}, *};
     use crate::remote::{
         peers::testing::{ID_A, ID_B},
         testing::scratch,
@@ -347,13 +660,13 @@ mod tests {
     #[test]
     fn devices_are_stored_privately_and_come_back_after_a_restart() {
         let (base, path) = file("ctl-store");
-        let store = Store::open(path.clone()).unwrap();
+        let store = Store::open(path.clone(), offline()).unwrap();
         assert!(store.list().is_empty());
         store.insert(device(ID_A, "Studio")).unwrap();
         store.insert(device(ID_B, "Office")).unwrap();
         store.insert(device(ID_A, "Studio 2")).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        let again = Store::open(path).unwrap();
+        let again = Store::open(path, offline()).unwrap();
         assert_eq!(again.list().len(), 2);
         assert_eq!(again.get(ID_A).unwrap().name, "Studio 2");
         assert_eq!(again.remove(ID_A).unwrap().unwrap().id, ID_A);
@@ -388,14 +701,14 @@ mod tests {
             let (base, path) = file(&format!("ctl-bad-{}", label.replace(' ', "-")));
             fs::write(&path, &text).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-            assert!(Store::open(path.clone()).is_err(), "{label}");
+            assert!(Store::open(path.clone(), offline()).is_err(), "{label}");
             assert_eq!(fs::read_to_string(&path).unwrap(), text, "{label}");
             fs::remove_dir_all(base).unwrap();
         }
         let (base, path) = file("ctl-open-mode");
         fs::write(&path, valid("")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(Store::open(path).err(), Some("remoteFileUnsafe"));
+        assert_eq!(Store::open(path, offline()).err(), Some("remoteFileUnsafe"));
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -408,15 +721,19 @@ mod tests {
         assert!(due(Some(now), now + Duration::from_secs(30)));
     }
 
+    fn with_fake(label: &str) -> (PathBuf, PathBuf, Arc<Fake>, Store) {
+        let (base, path) = file(label);
+        let fake = Arc::new(Fake::default());
+        let store = Store::open(path.clone(), fake.clone()).unwrap();
+        (base, path, fake, store)
+    }
+
     #[test]
-    fn the_online_answer_never_waits_and_a_listener_makes_it_true() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (base, path) = file("ctl-online");
-        let store = Store::open(path).unwrap();
-        let mut here = device(ID_A, "Here");
-        here.host = "127.0.0.1".into();
-        here.port = port;
+    fn the_online_answer_never_waits_and_a_working_try_makes_it_true() {
+        let (base, _, fake, store) = with_fake("ctl-online");
+        let here = device(ID_A, "Here");
+        store.insert(here.clone()).unwrap();
+        fake.answers("studio.local", Ok(()));
         let start = Instant::now();
         assert_eq!(store.online(std::slice::from_ref(&here)), [None]);
         assert!(start.elapsed() < Duration::from_millis(500));
@@ -434,26 +751,159 @@ mod tests {
 
     #[test]
     fn a_check_now_waits_for_the_answer_and_keeps_it() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (base, path) = file("ctl-check-now");
-        let store = Store::open(path).unwrap();
-        let mut here = device(ID_A, "Here");
-        here.host = "127.0.0.1".into();
-        here.port = port;
+        let (base, _, fake, store) = with_fake("ctl-check-now");
+        let here = device(ID_A, "Here");
         store.insert(here.clone()).unwrap();
+        fake.answers("studio.local", Ok(()));
         assert!(store.check_now(&here));
         assert_eq!(store.online(std::slice::from_ref(&here)), [Some(true)]);
-        drop(listener);
+        fake.answers("studio.local", Err("sshUnreachable"));
         assert!(!store.check_now(&here));
         assert_eq!(store.online(std::slice::from_ref(&here)), [Some(false)]);
         fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
+    fn a_live_master_answers_without_a_try() {
+        let (base, _, fake, store) = with_fake("ctl-master");
+        let here = device(ID_A, "Here");
+        store.insert(here.clone()).unwrap();
+        fake.master.store(true, Ordering::Release);
+        assert!(store.check_now(&here));
+        assert_eq!(store.address(&here).unwrap().host(), "studio.local");
+        assert!(fake.take_tried().is_empty());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_device_that_refuses_our_key_is_there_and_no_other_address_is_tried() {
+        let (base, _, fake, store) = with_fake("ctl-denied");
+        let mut here = device(ID_A, "Here");
+        here.last_address = Some("10.0.0.9".into());
+        store.insert(here.clone()).unwrap();
+        fake.answers("studio.local", Err("sshDenied"));
+        fake.bonjour.lock().unwrap().push(("other.local".into(), 22));
+        assert_eq!(store.address(&here), Err("sshDenied"));
+        assert_eq!(fake.take_tried(), ["studio.local"]);
+        assert!(store.check_now(&here));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_name_goes_first_and_its_ipv4_address_is_kept_as_the_last_that_worked() {
+        let (base, path, fake, store) = with_fake("ctl-order");
+        let here = device(ID_A, "Here");
+        assert_eq!(here.last_address, None);
+        store.insert(here.clone()).unwrap();
+        fake.answers("studio.local", Ok(()));
+        fake.addresses.lock().unwrap().insert("studio.local".into(), "192.168.1.20".into());
+        assert_eq!(store.address(&here).unwrap().host(), "studio.local");
+        assert_eq!(fake.take_tried(), ["studio.local"]);
+        let saved = Store::open(path, offline()).unwrap().get(ID_A).unwrap();
+        assert_eq!((saved.host.as_str(), saved.last_address.as_deref()), ("studio.local", Some("192.168.1.20")));
+        // The name stops answering: the last address is next, and it changes nothing.
+        let here = store.get(ID_A).unwrap();
+        fake.answers("studio.local", Err("sshUnreachable"));
+        fake.answers("192.168.1.20", Ok(()));
+        assert_eq!(store.address(&here).unwrap().host(), "192.168.1.20");
+        assert_eq!(fake.take_tried(), ["studio.local", "192.168.1.20"]);
+        assert_eq!(fake.browsed.load(Ordering::Acquire), 0, "no search while an address works");
+        assert_eq!(store.get(ID_A).unwrap(), here);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn when_both_fail_the_bonjour_server_with_the_pinned_key_becomes_the_device() {
+        let (base, path, fake, store) = with_fake("ctl-refind");
+        let mut here = device(ID_A, "Here");
+        here.last_address = Some("192.168.1.20".into());
+        store.insert(here.clone()).unwrap();
+        // The old name now belongs to another Mac, whose host key does not match.
+        fake.answers("studio.local", Err("sshHostKeyChanged"));
+        fake.answers("neighbour.local", Err("sshHostKeyChanged"));
+        fake.answers("studio-2.local", Ok(()));
+        fake.addresses.lock().unwrap().insert("studio-2.local".into(), "192.168.1.31".into());
+        *fake.bonjour.lock().unwrap() = vec![
+            ("studio.local".into(), 22),
+            ("10.0.0.5".into(), 22),
+            ("neighbour.local".into(), 22),
+            ("studio-2.local".into(), 2222),
+            ("later.local".into(), 22),
+        ];
+        let found = store.address(&here).unwrap();
+        assert_eq!((found.host(), found.port()), ("studio-2.local", 2222));
+        // The name already tried and a host that is not a Bonjour name are skipped, and the
+        // search stops at the first match.
+        assert_eq!(fake.take_tried(), ["studio.local", "192.168.1.20", "neighbour.local", "studio-2.local"]);
+        let saved = Store::open(path, offline()).unwrap().get(ID_A).unwrap();
+        assert_eq!(
+            (saved.host.as_str(), saved.port, saved.last_address.as_deref()),
+            ("studio-2.local", 2222, Some("192.168.1.31"))
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_search_is_rate_limited_and_finds_nothing_without_a_match() {
+        let (base, _, fake, store) = with_fake("ctl-limit");
+        let here = device(ID_A, "Here");
+        store.insert(here.clone()).unwrap();
+        *fake.bonjour.lock().unwrap() = vec![("other.local".into(), 22)];
+        fake.answers("other.local", Err("sshHostKeyChanged"));
+        assert_eq!(store.address(&here), Err("sshUnreachable"));
+        assert_eq!(store.address(&here), Err("sshUnreachable"));
+        assert!(!store.check_now(&here));
+        assert_eq!(fake.browsed.load(Ordering::Acquire), 1);
+        assert_eq!(store.get(ID_A).unwrap(), here, "nothing that did not match is saved");
+        let now = Instant::now();
+        assert!(may_search(None, now));
+        assert!(!may_search(Some(now), now + Duration::from_secs(299)));
+        assert!(may_search(Some(now), now + Duration::from_secs(300)));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_ip_from_an_older_file_becomes_the_last_address_and_the_name_is_learned() {
+        let (base, path) = file("ctl-migrate");
+        let text = format!(
+            "{{\"version\":1,\"devices\":[{{\"id\":\"{ID_A}\",\"name\":\"Studio\",\"kind\":\"desktop\",\"user\":\"me\",\"host\":\"192.168.1.20\",\"port\":22,\"added\":1}}]}}"
+        );
+        fs::write(&path, &text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let fake = Arc::new(Fake::default());
+        let store = Store::open(path.clone(), fake.clone()).unwrap();
+        let migrated = store.get(ID_A).unwrap();
+        assert_eq!(migrated.last_address.as_deref(), Some("192.168.1.20"));
+        assert!(fs::read_to_string(&path).unwrap().contains("\"lastAddress\": \"192.168.1.20\""));
+        // The IP still works, and the check looks for the Bonjour name of the same device.
+        fake.answers("192.168.1.20", Ok(()));
+        fake.answers("studio.local", Ok(()));
+        fake.addresses.lock().unwrap().insert("studio.local".into(), "192.168.1.20".into());
+        *fake.bonjour.lock().unwrap() = vec![("studio.local".into(), 22)];
+        assert!(store.check_now(&migrated));
+        let learned = Store::open(path, offline()).unwrap().get(ID_A).unwrap();
+        assert_eq!((learned.host.as_str(), learned.last_address.as_deref()), ("studio.local", Some("192.168.1.20")));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn pairing_by_ip_keeps_it_as_the_last_address_and_a_bad_one_is_refused() {
+        let id = DeviceId::parse(ID_A).unwrap();
+        let by_ip = Controlled::new(&id, "S", Kind::Desktop, &Destination::new("me", "10.0.0.9", None).unwrap(), 1).unwrap();
+        assert_eq!(by_ip.last_address.as_deref(), Some("10.0.0.9"));
+        assert_eq!(by_ip.destinations().unwrap().len(), 1, "the same address is tried once");
+        let mut bad = device(ID_A, "S");
+        bad.last_address = Some("-oProxyCommand=x".into());
+        assert_eq!(bad.validate(), Err("devicesFileInvalid"));
+        bad.last_address = Some("Studio.Local".into());
+        assert_eq!(bad.validate(), Err("devicesFileInvalid"));
+        assert!(is_ip("10.0.0.9") && is_ip("fe80::1%en0") && !is_ip("studio.local"));
+    }
+
+    #[test]
     fn pinned_applications_are_validated_saved_and_kept_when_pairing_again() {
         let (base, path) = file("ctl-pins");
-        let store = Store::open(path.clone()).unwrap();
+        let store = Store::open(path.clone(), offline()).unwrap();
         store.insert(device(ID_A, "Studio")).unwrap();
         let pins = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
         store.set_pinned(ID_A, &pins(&["com.apple.Safari", "com.apple.Notes"])).unwrap();
@@ -473,28 +923,28 @@ mod tests {
         assert_eq!(store.get(ID_A).unwrap().pinned, pins(&["com.apple.Safari", "com.apple.Notes"]));
         // Pairing again keeps them, and a restart reads them back.
         store.insert(device(ID_A, "Studio renamed")).unwrap();
-        let reopened = Store::open(path.clone()).unwrap();
+        let reopened = Store::open(path.clone(), offline()).unwrap();
         assert_eq!(reopened.get(ID_A).unwrap().pinned, pins(&["com.apple.Safari", "com.apple.Notes"]));
         assert_eq!(reopened.get(ID_A).unwrap().name, "Studio renamed");
         // A file that was edited by hand to hold a bad pin is refused.
         let text = fs::read_to_string(&path).unwrap().replace("com.apple.Notes", "bad id");
         fs::write(&path, text).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(matches!(Store::open(path), Err("devicesFileInvalid")));
+        assert!(matches!(Store::open(path, offline()), Err("devicesFileInvalid")));
         fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn a_file_from_before_pins_has_none() {
         let (base, path) = file("ctl-old");
-        let store = Store::open(path.clone()).unwrap();
+        let store = Store::open(path.clone(), offline()).unwrap();
         store.insert(device(ID_A, "Studio")).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         let without: String = text.lines().filter(|line| !line.contains("pinned")).collect::<Vec<_>>().join("\n");
         let cleaned = without.replace("\"added\": 1700000000,", "\"added\": 1700000000");
         fs::write(&path, cleaned).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(Store::open(path).unwrap().get(ID_A).unwrap().pinned.is_empty());
+        assert!(Store::open(path, offline()).unwrap().get(ID_A).unwrap().pinned.is_empty());
         fs::remove_dir_all(base).unwrap();
     }
 }
