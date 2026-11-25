@@ -1,16 +1,78 @@
-use super::{ProxySettings, Route, Variant};
+use super::{ProxySettings, Route};
 use serde::Serialize;
 use std::net::UdpSocket;
 
-/// The command of an app the user has not edited. Keep it equal to `src/proxy.ts`.
-pub fn built_in(id: &str, variant: Variant) -> Option<String> {
-    match (id, variant) {
-        ("claude", Variant::App) => Some("open -a Claude".into()),
-        ("claude", Variant::Code) => Some("claude".into()),
-        ("codex", Variant::App) => Some("open -b com.openai.codex".into()),
-        ("codex", Variant::Code) => Some("codex".into()),
-        _ => None,
+/// A built-in tool: Claude or Codex, as its desktop app or as its command-line program. Each one is a
+/// client of its own, with its own id, route, Quick start, and models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltIn {
+    ClaudeApp,
+    ClaudeCode,
+    CodexApp,
+    CodexCode,
+}
+
+impl BuiltIn {
+    /// In the order the Client view shows them, before the tools of the user's own.
+    pub const ALL: [Self; 4] = [Self::ClaudeApp, Self::ClaudeCode, Self::CodexApp, Self::CodexCode];
+
+    pub fn of(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|built_in| built_in.id() == id)
     }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "claude-app",
+            Self::ClaudeCode => "claude-code",
+            Self::CodexApp => "codex-app",
+            Self::CodexCode => "codex-code",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "Claude App",
+            Self::ClaudeCode => "Claude Code",
+            Self::CodexApp => "Codex App",
+            Self::CodexCode => "Codex Code",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::ClaudeApp | Self::ClaudeCode => "sparkles",
+            Self::CodexApp | Self::CodexCode => "terminal",
+        }
+    }
+
+    /// The command it runs. Keep it equal to `src/proxy.ts`.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "open -a Claude",
+            Self::ClaudeCode => "claude",
+            Self::CodexApp => "open -b com.openai.codex",
+            Self::CodexCode => "codex",
+        }
+    }
+
+    /// A desktop app runs once. It cannot read a provider's address, and it cannot use a copied line.
+    pub fn is_app(self) -> bool {
+        matches!(self, Self::ClaudeApp | Self::CodexApp)
+    }
+
+    /// The bundle id of a desktop app, as `detect` finds it.
+    pub fn bundle(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeApp => Some("com.anthropic.claudefordesktop"),
+            Self::CodexApp => Some("com.openai.codex"),
+            Self::ClaudeCode | Self::CodexCode => None,
+        }
+    }
+}
+
+/// The command of a built-in tool.
+pub fn built_in(id: &str) -> Option<String> {
+    BuiltIn::of(id).map(|built_in| built_in.command().to_owned())
 }
 
 /// How a desktop app opens through the Pass-through of another device: by its bundle id, with the
@@ -26,11 +88,7 @@ pub struct DesktopLaunch {
 
 /// The bundle id of the desktop app of a built-in tool, as `detect` finds it.
 pub fn desktop_bundle(id: &str) -> Option<&'static str> {
-    match id {
-        "claude" => Some("com.anthropic.claudefordesktop"),
-        "codex" => Some("com.openai.codex"),
-        _ => None,
-    }
+    BuiltIn::of(id)?.bundle()
 }
 
 pub fn desktop_launch(id: &str, port: u16) -> Option<DesktopLaunch> {
@@ -96,7 +154,7 @@ fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     let command = app
         .command
         .clone()
-        .or_else(|| built_in(id, app.variant))
+        .or_else(|| built_in(id))
         .ok_or("proxyLaunchFailed")?;
     // A Pass-through reaches a client through HTTPS_PROXY now, so `{server}` names nothing.
     if command.contains("{server}") {
@@ -125,6 +183,9 @@ pub struct Installs {
     pub claude_app: bool,
     pub codex_code: bool,
     pub codex_app: bool,
+    /// The desktop apps that run now. One opens once, so its Open waits until it quits.
+    pub claude_app_running: bool,
+    pub codex_app_running: bool,
 }
 
 pub fn detect() -> Installs {
@@ -273,6 +334,8 @@ mod platform {
             claude_app: has_app(&["Claude.app"], "com.anthropic.claudefordesktop"),
             codex_code: has_command("codex"),
             codex_app: has_app(&["ChatGPT.app", "Codex.app"], "com.openai.codex"),
+            claude_app_running: running_pid("com.anthropic.claudefordesktop").is_some(),
+            codex_app_running: running_pid("com.openai.codex").is_some(),
         }
     }
 
@@ -374,44 +437,43 @@ mod tests {
     #[test]
     fn the_plan_from_this_mac_opens_the_built_in_tool_or_the_command_as_written() {
         let mut settings = ProxySettings::default();
-        assert_eq!(command(&settings, "claude").unwrap(), "open -a Claude");
-        assert_eq!(command(&settings, "codex").unwrap(), "open -b com.openai.codex");
-        settings.apps[0].variant = Variant::Code;
-        settings.apps[1].variant = Variant::Code;
-        assert_eq!(command(&settings, "claude").unwrap(), "claude");
-        assert_eq!(command(&settings, "codex").unwrap(), "codex");
-        settings.apps[1].command = Some("codex --fast".into());
-        assert_eq!(command(&settings, "codex").unwrap(), "codex --fast");
+        assert_eq!(command(&settings, "claude-app").unwrap(), "open -a Claude");
+        assert_eq!(command(&settings, "codex-app").unwrap(), "open -b com.openai.codex");
+        assert_eq!(command(&settings, "claude-code").unwrap(), "claude");
+        assert_eq!(command(&settings, "codex-code").unwrap(), "codex");
+        settings.apps[3].command = Some("codex --fast".into());
+        assert_eq!(command(&settings, "codex-code").unwrap(), "codex --fast");
         // `{server}` stood for a typed Pass-through address, which no longer exists.
-        settings.apps[1].command = Some("ALL_PROXY=http://{server} codex".into());
-        assert_eq!(command(&settings, "codex"), Err("proxyNamesServer"));
+        settings.apps[3].command = Some("ALL_PROXY=http://{server} codex".into());
+        assert_eq!(command(&settings, "codex-code"), Err("proxyNamesServer"));
         assert_eq!(command(&settings, "missing"), Err("proxyLaunchFailed"));
     }
 
     #[test]
     fn a_desktop_app_through_a_device_opens_by_bundle_id_with_the_loopback_proxy_of_its_launch() {
-        let claude = desktop_launch("claude", 49152).unwrap();
+        let claude = desktop_launch("claude-app", 49152).unwrap();
         assert_eq!(claude.bundle, "com.anthropic.claudefordesktop");
         assert_eq!(claude.args, ["--proxy-server=http://127.0.0.1:49152", "--proxy-bypass-list=localhost;127.0.0.1;::1"]);
         assert_eq!(
             claude.env,
             ["HTTPS_PROXY=http://127.0.0.1:49152", "HTTP_PROXY=http://127.0.0.1:49152", "NO_PROXY=localhost,127.0.0.1,::1"]
         );
-        assert_eq!(desktop_launch("codex", 1).unwrap().bundle, "com.openai.codex");
+        assert_eq!(desktop_launch("codex-app", 1).unwrap().bundle, "com.openai.codex");
+        assert_eq!(desktop_launch("codex-code", 1), None);
         assert_eq!(desktop_launch("custom-a", 1), None);
         // The bundle ids are the ones `detect` checks.
-        assert_eq!(built_in("codex", Variant::App).unwrap(), format!("open -b {}", desktop_bundle("codex").unwrap()));
+        assert_eq!(built_in("codex-app").unwrap(), format!("open -b {}", desktop_bundle("codex-app").unwrap()));
     }
 
     #[test]
     fn a_provider_or_another_device_does_not_open_as_a_plain_command() {
         let mut settings = ProxySettings::default();
-        settings.apps[0].route = Route::Provider { server: "p-kimi".into() };
-        assert_eq!(command(&settings, "claude"), Err("localOnly"));
+        settings.apps[1].route = Route::Provider { server: "p-kimi".into() };
+        assert_eq!(command(&settings, "claude-code"), Err("localOnly"));
         let device = "0123456789abcdef0123456789abcdef".to_owned();
-        settings.apps[0].route = Route::DeviceProvider { device: device.clone(), server: "p-kimi".into() };
-        assert_eq!(command(&settings, "claude"), Err("localOnly"));
-        settings.apps[0].route = Route::DevicePlan { device };
-        assert_eq!(command(&settings, "claude"), Err("passThroughNeedsLaunch"));
+        settings.apps[1].route = Route::DeviceProvider { device: device.clone(), server: "p-kimi".into() };
+        assert_eq!(command(&settings, "claude-code"), Err("localOnly"));
+        settings.apps[1].route = Route::DevicePlan { device };
+        assert_eq!(command(&settings, "claude-code"), Err("passThroughNeedsLaunch"));
     }
 }

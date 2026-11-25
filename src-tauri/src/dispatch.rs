@@ -2691,7 +2691,7 @@ async fn provider_route(
     let id = id.to_owned();
     // The sign-in of a hub serves Claude Code only, with its own models.
     if let proxy::Route::HubClaudePlan { hub } = client_app.route.clone() {
-        if (client_app.id.as_str(), client_app.variant, client_app.command.is_some()) != ("claude", proxy::Variant::Code, false) {
+        if proxy::BuiltIn::of(&client_app.id) != Some(proxy::BuiltIn::ClaudeCode) {
             return Err("claudePlanNeedsCode");
         }
         let app = app.clone();
@@ -2705,15 +2705,15 @@ async fn provider_route(
         }))
         .await;
     }
-    let client = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
-        // The desktop apps may not read a per-process environment, so a provider needs the Code form.
-        ("claude" | "codex", proxy::Variant::App, _) => return Err("providerNeedsCode"),
-        ("claude", proxy::Variant::Code, _) => Client::ClaudeCode,
-        ("codex", proxy::Variant::Code, _) => Client::Codex,
+    let client = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
+        // The desktop apps may not read a per-process environment, so a provider needs a command-line tool.
+        (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => return Err("providerNeedsCode"),
+        (Some(proxy::BuiltIn::ClaudeCode), _) => Client::ClaudeCode,
+        (Some(proxy::BuiltIn::CodexCode), _) => Client::Codex,
         // A provider leaves from this Mac, so nothing fills in a Pass-through address.
-        (_, _, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
-        (_, _, Some(command)) => Client::Other(command.clone()),
-        (_, _, None) => return Err("proxyLaunchFailed"),
+        (None, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (None, Some(command)) => Client::Other(command.clone()),
+        (None, None) => return Err("proxyLaunchFailed"),
     };
     let chosen = client_app.models.clone();
     let find = |server: &str| preferences.providers.iter().find(|saved| saved.id == server).cloned().ok_or("providerInvalid");
@@ -2790,15 +2790,14 @@ enum PassThroughForm {
 fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassThroughForm, String), &'static str> {
     use crate::providers::launch::Client;
     let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
-    let form = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
-        // `open` gives the proxy to the app itself, so a command of the user's own cannot carry it.
-        ("claude" | "codex", proxy::Variant::App, Some(_)) => return Err("passThroughAppEdited"),
-        ("claude" | "codex", proxy::Variant::App, None) => PassThroughForm::Desktop,
-        ("claude", proxy::Variant::Code, _) => PassThroughForm::Keyed(Client::ClaudeCode),
-        ("codex", proxy::Variant::Code, _) => PassThroughForm::Keyed(Client::Codex),
-        (_, _, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
-        (_, _, Some(command)) => PassThroughForm::Keyed(Client::Other(command.clone())),
-        (_, _, None) => return Err("proxyLaunchFailed"),
+    let form = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
+        // `open` gives the proxy to the app itself.
+        (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => PassThroughForm::Desktop,
+        (Some(proxy::BuiltIn::ClaudeCode), _) => PassThroughForm::Keyed(Client::ClaudeCode),
+        (Some(proxy::BuiltIn::CodexCode), _) => PassThroughForm::Keyed(Client::Codex),
+        (None, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (None, Some(command)) => PassThroughForm::Keyed(Client::Other(command.clone())),
+        (None, None) => return Err("proxyLaunchFailed"),
     };
     Ok((form, client_app.name.clone()))
 }
@@ -3166,12 +3165,12 @@ mod tests {
     fn a_remote_origin_without_permissions_is_refused_at_every_level() {
         let preferences = Preferences::default();
         let control = request(json!({"command": "getStatuses"}));
-        let actions = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let actions = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         let local_only = request(json!({"command": "requestActivityAccessibility"}));
         let own = own_command_preferences();
         assert_eq!(allowed(NONE, &control, &preferences), Err("notPermitted"));
         assert_eq!(allowed(NONE, &actions, &preferences), Err("notPermitted"));
-        let own_launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let own_launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         assert_eq!(allowed(NONE, &own_launch, &own), Err("notPermitted"));
         assert_eq!(allowed(NONE, &local_only, &preferences), Err("localOnly"));
         assert_eq!(allowed(Origin::Local, &local_only, &preferences), Ok(()));
@@ -3202,7 +3201,7 @@ mod tests {
 
     #[test]
     fn only_the_person_here_opens_a_client_through_the_pass_through_of_another_device() {
-        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         let mut preferences = Preferences::default();
         preferences.proxy.apps[0].route = proxy::Route::DevicePlan { device: "0123456789abcdef0123456789abcdef".into() };
         let all = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: true, mailbox: true, files: None, peer: None });
@@ -3212,7 +3211,7 @@ mod tests {
 
     #[test]
     fn a_proxy_client_with_its_own_command_needs_actions() {
-        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         let built_in = Preferences::default();
         assert_eq!(allowed(CONTROL, &launch, &built_in), Ok(()));
         let own = own_command_preferences();
@@ -3656,8 +3655,8 @@ mod tests {
             (json!({"command": "setClaudePlan", "args": {"token": "sk-ant-oat01-x"}}), false),
             (json!({"command": "deleteClaudePlan"}), false),
             (json!({"command": "testClaudePlan", "args": {"token": null}}), false),
-            (json!({"command": "previewProxyCommand", "args": {"id": "claude"}}), true),
-            (json!({"command": "copyProxyCommand", "args": {"id": "claude"}}), false),
+            (json!({"command": "previewProxyCommand", "args": {"id": "claude-code"}}), true),
+            (json!({"command": "copyProxyCommand", "args": {"id": "claude-code"}}), false),
             (json!({"command": "getProxyCopies"}), true),
             (json!({"command": "revokeProxyCopy", "args": {"id": "0123abcd"}}), false),
         ] {
@@ -4200,8 +4199,8 @@ mod tests {
             (json!({"command": "testProvider", "args": {"server": provider_server(), "key": "sk-1"}}), Access::LocalOnly, false),
             (json!({"command": "testProvider", "args": {"server": provider_server()}}), Access::LocalOnly, false),
             (json!({"command": "getProviderLog"}), Access::LocalOnly, true),
-            (json!({"command": "launchWithProvider", "args": {"id": "claude"}}), Access::LocalOnly, false),
-            (json!({"command": "launchWithProvider", "args": {"id": "codex", "model": "kimi-k3"}}), Access::LocalOnly, false),
+            (json!({"command": "launchWithProvider", "args": {"id": "claude-code"}}), Access::LocalOnly, false),
+            (json!({"command": "launchWithProvider", "args": {"id": "codex-code", "model": "kimi-k3"}}), Access::LocalOnly, false),
         ]
     }
 

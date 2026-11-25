@@ -42,12 +42,14 @@ pub struct Copied {
     pub used: Used,
     /// Seconds since the Unix epoch.
     pub at: u64,
+    /// The line with its key masked, as the Client view lists it.
+    pub line: String,
 }
 
 impl Copied {
     pub fn new(app: &str, scope: Scope) -> Self {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
-        Self { app: app.to_owned(), scope, used: Arc::new(Mutex::new(Instant::now())), at }
+        Self { app: app.to_owned(), scope, used: Arc::new(Mutex::new(Instant::now())), at, line: String::new() }
     }
 
     fn idle(&self) -> bool {
