@@ -2268,52 +2268,88 @@ h1:focus { outline: none; }
 .provider-save-error { margin: 0; color: var(--pending-color); }
 .provider-save-error:empty { display: none; }
 
-/* A client tool's two steps: how it connects, and who answers. */
-.client-step { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; row-gap: 2px; }
-/* The name shares its line with the choice. The notes under it use the full width, so each stays on one line. */
-.client-step > .client-step-text { display: contents; }
-.client-step .client-step-text > .setting-label { grid-column: 2; grid-row: 1; align-self: center; }
-.client-step > .client-step-control { grid-column: 3; grid-row: 1; }
-.client-step .client-step-text > .setting-note { grid-column: 2 / -1; }
-.step-badge {
+/* Where does it go: one radio list grouped by computer. Each option is a radio, a mark, a title, and a hint. */
+.route-head { align-items: start; border-bottom: 0; padding-bottom: 2px; }
+.route-head > .lucide { margin-top: 2px; }
+.route-head-text { display: grid; gap: 2px; min-width: 0; }
+.route-head-title { display: inline-flex; align-items: center; gap: 6px; }
+.route-tip[data-tip]::after { max-width: 290px; white-space: pre-line; }
+.route-list { display: grid; padding: 2px 0 8px 32px; border-bottom: 1px solid var(--hairline); }
+.route-group { display: grid; gap: 2px; padding-top: 6px; }
+.route-heading { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--text); font-size: 13px; font-weight: 650; }
+.route-heading > .lucide { width: 16px; height: 16px; color: var(--secondary); }
+.route-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--secondary); opacity: 0; transition: background-color var(--selection-duration) var(--selection-easing), opacity var(--selection-duration) var(--selection-easing); }
+.route-dot[data-online] { opacity: 1; }
+.route-dot[data-online="true"] { background: var(--online); }
+.route-group[data-unavailable] .route-options { opacity: .5; pointer-events: none; }
+.route-options { display: grid; gap: 2px; padding-inline-start: 12px; }
+.route-option {
+  position: relative;
+  isolation: isolate;
   display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
+  grid-template-columns: 16px 18px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+/* The chosen option sits on a soft terracotta band that fades in, so the change reads at a glance. */
+.route-option::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--choice);
+  opacity: 0;
+  transition: opacity var(--selection-duration) var(--selection-easing);
+}
+.route-option:has(input:checked)::before { opacity: .26; }
+.route-option:hover:not([data-disabled])::before { opacity: .12; }
+.route-option:has(input:checked):hover::before { opacity: .3; }
+.route-option[data-disabled] { cursor: default; }
+.route-option[data-disabled] > :not(.route-hint) { opacity: .45; }
+.route-option[data-disabled] > .route-hint { opacity: .8; }
+.route-option input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
   border: 1.5px solid var(--secondary);
   border-radius: 50%;
-  color: var(--secondary);
-  font-size: 11px;
-  font-weight: 700;
+  background: transparent;
+  transition: border-color var(--selection-duration) var(--selection-easing), box-shadow var(--selection-duration) var(--selection-easing), background-color var(--selection-duration) var(--selection-easing);
 }
-.client-step-text { display: grid; gap: 2px; min-width: 0; }
-.client-step-state { color: var(--text); }
-.client-step-state[data-warning] { color: var(--pending-color); }
-.client-step-control { display: inline-flex; align-items: center; gap: 6px; }
-.client-segments label > span { display: inline-flex; align-items: center; gap: 6px; }
-.client-provider > div > :first-child { padding-top: 6px; }
-.client-provider .client-line { padding-inline-start: 32px; }
-.client-provider-note { margin: 4px 0 0 32px; }
-.client-provider-note:empty { display: none; }
-.client-provider-note[data-warning] { color: var(--pending-color); }
+.route-option input:checked { border-color: var(--choice); background: var(--choice); box-shadow: inset 0 0 0 3px var(--panel); }
+.route-option input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.route-option > .route-mark { width: 18px; height: 18px; color: var(--secondary); }
+.route-title { overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.route-hint { justify-self: end; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+.route-hint[data-warning] { color: var(--pending-color); }
+.route-item { display: grid; }
+.route-details > div > .route-models { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 12px; padding: 4px 10px 6px 36px; }
+.route-models-title { padding-top: 10px; color: var(--secondary); font-size: 13px; }
+.route-models-lines { display: grid; }
+.route-models .client-line { padding-inline-start: 0; }
+.route-models .client-variables { grid-column: 1 / -1; margin-inline-start: 0; }
+.route-empty { margin: 2px 0 4px; padding-inline-start: 10px; }
+.route-note { margin: 6px 0 0; color: var(--pending-color); }
+.route-option.reason[data-tip]::after { right: 6px; }
+/* Each option has its own layer, so the one that shows a tip rises above the options under it. */
+.route-option:is(:hover, :focus-within) { z-index: 1; }
 .client-variables { display: grid; gap: 6px; margin: 8px 0 8px 32px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--glass); }
 .client-variables ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
 .client-variables li { padding-bottom: 3px; border-bottom: 1px solid var(--hairline); }
 .client-variables li:last-child { border-bottom: 0; }
 .client-variables code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .client-variables .setting-note { margin: 0; font-size: 12px; }
-.client-provider + .setting-row { border-top: 1px solid transparent; transition: border-color var(--selection-duration) var(--selection-easing); }
-.client-provider[data-open] + .setting-row { border-top-color: var(--hairline); }
 .provider-key-row > div:nth-child(2) { display: grid; gap: 2px; }
-/* With Proxy, the server address belongs to step 1, so the line under the step moves below the address. */
-.client-step { transition: border-color var(--selection-duration) var(--selection-easing); }
-.client-step:has(+ .client-address-wrap[data-open]) { border-bottom-color: transparent; }
-.client-address-wrap { border-bottom: 1px solid transparent; transition: grid-template-rows var(--selection-duration) var(--selection-easing), border-color var(--selection-duration) var(--selection-easing); }
-.client-address-wrap[data-open] { border-bottom-color: var(--hairline); }
-.client-address { padding-bottom: 6px; padding-inline-start: 34px; }
+/* Advanced also holds the typed Pass-through address, below the command. */
+.client-address { border-top: 1px solid var(--hairline); border-bottom: 0; }
 .client-address .proxy-server-entry { justify-content: flex-end; gap: 10px; min-width: 0; }
-.client-address .field { flex: 1; width: auto; }
+.client-address .field { width: 210px; }
 .client-address .proxy-state[hidden] { display: none; }
 .client-address-note { margin: 0 0 8px 34px; color: var(--pending-color); }
 /* Advanced holds the command. It is closed when the modal opens. */

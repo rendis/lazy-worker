@@ -331,12 +331,9 @@ pub enum Request {
     SetProviderActive { id: String, active: bool },
     GetProviderLog,
     /// Opens the proxy client `id` (its Code form, or a command of the user's own) with the provider
-    /// server `provider`, through a gateway and a token of its own.
+    /// server of its saved route, through a gateway and a token of its own.
     LaunchWithProvider {
         id: String,
-        provider: String,
-        #[serde(default)]
-        pass_through: bool,
         #[serde(default)]
         model: Option<String>,
     },
@@ -1947,32 +1944,27 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
             .await
         }
         Request::GetProviderLog => json(providers.log()),
-        Request::LaunchWithProvider { id, provider, pass_through, model } => {
-            let mut server = find(&provider)?;
+        Request::LaunchWithProvider { id, model } => {
             let app = preferences
                 .proxy
                 .apps
                 .iter()
                 .find(|app| app.id == id)
                 .ok_or("proxyLaunchFailed")?;
-            let saved_server = preferences.proxy.server.clone();
-            let proxy = if pass_through {
-                if !proxy::valid_server(&saved_server) {
-                    return Err("proxyServerInvalid");
+            let mut server = match &app.route {
+                proxy::Route::Provider { server } => find(server)?,
+                proxy::Route::DeviceProvider { .. } => return Err("routeNotYet"),
+                proxy::Route::Plan | proxy::Route::PassThrough | proxy::Route::DevicePlan { .. } => {
+                    return Err("providerInvalid")
                 }
-                Some(saved_server.clone())
-            } else {
-                None
             };
             let client = match (app.id.as_str(), app.variant, &app.command) {
                 // The desktop apps may not read a per-process environment, so a provider needs the Code form.
                 ("claude" | "codex", proxy::Variant::App, _) => return Err("providerNeedsCode"),
                 ("claude", proxy::Variant::Code, _) => Client::ClaudeCode,
                 ("codex", proxy::Variant::Code, _) => Client::Codex,
-                (_, _, Some(command)) if command.contains("{server}") => match &proxy {
-                    Some(address) => Client::Other(command.replace("{server}", address)),
-                    None => return Err("proxyServerInvalid"),
-                },
+                // A provider leaves from this Mac, so nothing fills in a Pass-through address.
+                (_, _, Some(command)) if command.contains("{server}") => return Err("proxyDirectNamesServer"),
                 (_, _, Some(command)) => Client::Other(command.clone()),
                 (_, _, None) => return Err("proxyLaunchFailed"),
             };
@@ -1980,7 +1972,7 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
             blocking(Box::new(move || {
                 let shell = crate::actions::login_shell();
                 providers
-                    .launch(&server, &client, model.as_deref(), proxy.as_deref(), &shell.to_string_lossy(), &proxy::open_in_terminal)
+                    .launch(&server, &client, model.as_deref(), None, &shell.to_string_lossy(), &proxy::open_in_terminal)
                     .map(|()| Value::Null)
             }))
             .await
@@ -3008,12 +3000,8 @@ mod tests {
             (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}}), Access::LocalOnly, false),
             (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": false}}), Access::LocalOnly, false),
             (json!({"command": "getProviderLog"}), Access::LocalOnly, true),
-            (json!({"command": "launchWithProvider", "args": {"id": "claude", "provider": "p-kimi"}}), Access::LocalOnly, false),
-            (
-                json!({"command": "launchWithProvider", "args": {"id": "codex", "provider": "p-kimi", "passThrough": true, "model": "kimi-k3"}}),
-                Access::LocalOnly,
-                false,
-            ),
+            (json!({"command": "launchWithProvider", "args": {"id": "claude"}}), Access::LocalOnly, false),
+            (json!({"command": "launchWithProvider", "args": {"id": "codex", "model": "kimi-k3"}}), Access::LocalOnly, false),
         ]
     }
 
