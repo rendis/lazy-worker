@@ -46,6 +46,10 @@ const MAX_INCOMING_PER_PEER: usize = 4;
 const INCOMING_IDLE: Duration = Duration::from_secs(120);
 /// The items that one poll may bring.
 const MAX_POLL: usize = 50;
+/// The new items that one device may bring here in `RATE_WINDOW`: texts and files, sent or picked up.
+/// Each one sounds and shows a banner, so a device cannot flood the person with them.
+pub const MAX_PER_WINDOW: usize = 30;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
 
 /// The other side of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -302,6 +306,8 @@ struct Inner {
     granted: HashMap<String, bool>,
     /// The last mailbox check of each device that this one controls.
     checks: HashMap<String, Check>,
+    /// When each party brought its last new items, for `MAX_PER_WINDOW`.
+    arrivals: HashMap<Party, std::collections::VecDeque<Instant>>,
 }
 
 pub struct Mailbox {
@@ -1177,6 +1183,21 @@ impl Mailbox {
         }
     }
 
+    /// Counts a new item from a party, or refuses it when the party brought `MAX_PER_WINDOW` in the last `RATE_WINDOW`.
+    fn admit(&self, party: &Party) -> Result<(), &'static str> {
+        let mut inner = self.lock();
+        let at = Instant::now();
+        let times = inner.arrivals.entry(party.clone()).or_default();
+        while times.front().is_some_and(|first| at.duration_since(*first) >= RATE_WINDOW) {
+            times.pop_front();
+        }
+        if times.len() >= MAX_PER_WINDOW {
+            return Err("mailboxTooMany");
+        }
+        times.push_back(at);
+        Ok(())
+    }
+
     // ----- What a device that controls this one asks -----
 
     /// A text from a peer.
@@ -1189,6 +1210,7 @@ impl Mailbox {
         if self.known(&party, id) {
             return Err("mailboxDuplicate");
         }
+        self.admit(&party)?;
         let mut item = Item::new(false, Status::Received);
         item.remote = Some(id.to_owned());
         item.text = Some(text);
@@ -1226,6 +1248,7 @@ impl Mailbox {
                 return Err("mailboxBusy");
             }
         }
+        self.admit(&party)?;
         let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).map_err(|_| "filesDenied")?;
         // A send that broke and begins again replaces its old partial file.
         let stale: Vec<Incoming> = {
@@ -1463,6 +1486,11 @@ impl Mailbox {
         let mut acks = Vec::new();
         for entry in list.iter().take(MAX_POLL) {
             let Some(remote) = entry.get("id").and_then(Value::as_str).filter(|id| is_id(id)) else { continue };
+            // What is past the limit stays in that outbox, unacknowledged, for a later poll.
+            let new = !self.lock().conversations.get(&party).is_some_and(|items| items.iter().any(|item| item.remote.as_deref() == Some(remote)));
+            if new && self.admit(&party).is_err() {
+                break;
+            }
             if let Some(text) = entry.get("text").and_then(Value::as_str) {
                 if !self.known(&party, remote) {
                     let Ok(text) = clean_text(text) else { continue };
@@ -2043,6 +2071,31 @@ mod tests {
         pair.b.clear(&peer);
         assert_eq!(*pair.b_removed.lock().unwrap(), vec![(peer.clone(), Some(first)), (peer.clone(), None)]);
         assert!(pair.b.items(&peer).is_empty());
+    }
+
+    #[test]
+    fn a_device_brings_at_most_thirty_new_items_a_minute() {
+        let pair = pair();
+        let peer = Party::Peer(A.into());
+        for n in 0..MAX_PER_WINDOW {
+            pair.b.put(A, &new_id(), &format!("m{n}")).unwrap();
+        }
+        assert_eq!(pair.b.put(A, &new_id(), "one more"), Err("mailboxTooMany"));
+        assert_eq!(pair.b.begin(A, &new_id(), "x", 1), Err("mailboxTooMany"));
+        assert_eq!(pair.b_arrived.lock().unwrap().len(), MAX_PER_WINDOW);
+        // The same limit holds for what the controller picks up from an outbox. The rest waits there.
+        let waiting: Vec<Item> = (0..MAX_PER_WINDOW + 10)
+            .map(|n| {
+                let mut item = Item::new(true, Status::Waiting);
+                item.text = Some(format!("w{n}"));
+                item
+            })
+            .collect();
+        pair.b.set_items(&peer, waiting);
+        pair.a.poll(B).unwrap();
+        assert_eq!(pair.a.items(&Party::Device(B.into())).len(), MAX_PER_WINDOW);
+        let left = pair.b.items(&peer).into_iter().filter(|item| item.status == Status::Waiting).count();
+        assert_eq!(left, 10);
     }
 
     #[test]
