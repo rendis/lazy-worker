@@ -6,7 +6,7 @@
 //! word that we do not know becomes `remoteFailed`.
 
 use super::{
-    controlled::Controlled,
+    controlled::{Controlled, Store},
     identity::DeviceId,
     ssh::{self, RemoteCommand},
     wire::{read_line, LineError, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
@@ -396,13 +396,16 @@ impl Clients {
 pub struct SshTransport {
     layout: Layout,
     configured: AtomicBool,
+    /// Chooses the address of each new link. Without it a link goes to the first address.
+    routes: Option<Store>,
 }
 
 impl SshTransport {
-    pub fn new(layout: Layout) -> Self {
+    pub fn new(layout: Layout, routes: Option<Store>) -> Self {
         Self {
             layout,
             configured: AtomicBool::new(false),
+            routes,
         }
     }
 }
@@ -455,7 +458,10 @@ impl Transport for SshTransport {
             ssh::write_config(&self.layout)?;
             self.configured.store(true, Ordering::Release);
         }
-        let destination = device.destination()?;
+        let destination = match &self.routes {
+            Some(store) => store.address(device)?,
+            None => device.destination()?,
+        };
         let peer = DeviceId::parse(&device.id)?;
         let mut child = ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?
             .spawn()
