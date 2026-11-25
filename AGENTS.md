@@ -78,7 +78,7 @@
 - Keep the pairing key in `src-tauri/src/remote/pairing_key.rs` public on purpose: it reaches only `remote --pair`, and only while a pairing window is open. The 6-digit code that SPAKE2 checks is the secret. The target saves nothing before it checks the controller's confirmation, and the controller saves nothing before it checks the target's.
 - Open an application of another device only by a bundle id from that device's scanned list, through `/usr/bin/open` with the absolute path that the scan found. Keep its icons in `<remote>/icons` under hash names, keep only a PNG of at most 256 px and 256 KiB, and let the asset protocol scope in `tauri.conf.json` name that folder alone.
 - Keep security events (pairing, removal, shell, key changes, grants and permissions) in their own log file, written only through `Log::append`. Keep what a device does with its grants (file transfers, action runs) in the activity file, counted per minute, so a device can never push a security event out. Write what a device sent through `Log::append_request`, which coalesces repeated refusals. A schedule belongs to the device that set it, and a device that loses its access or Actions loses its schedules and runs.
-- Define an action only on its own device, in `src-tauri/src/actions.rs`. A remote read never includes its command text. Record who set each schedule, and remove a device's schedules when its access goes.
+- Define an action only on its own device, in `src-tauri/src/actions.rs`. Run it with `env_clear` and the `ENV_ALLOWED` list in `actions/run.rs`, and never put a secret in the app's own environment. A remote read never includes its command text. Record who set each schedule, and remove a device's schedules when its access goes.
 
 ## macOS releases
 

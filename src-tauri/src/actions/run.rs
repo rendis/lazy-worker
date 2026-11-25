@@ -34,6 +34,10 @@ pub struct Runner {
     pub kill_after: Duration,
 }
 
+/// The variables of the app's environment that a command keeps. A secret never reaches the
+/// app's own environment, and nothing else of it reaches a command.
+const ENV_ALLOWED: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"];
+
 extern "C" {
     fn geteuid() -> u32;
 }
@@ -225,6 +229,9 @@ fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Do
     if runner.login {
         process.arg("-l");
     }
+    process.env_clear().envs(std::env::vars_os().filter(|(name, _)| {
+        name.to_str().is_some_and(|name| ENV_ALLOWED.contains(&name) || name.starts_with("LC_"))
+    }));
     process
         .arg("-c")
         .arg(command)
@@ -344,6 +351,9 @@ mod tests {
     use crate::remote::testing::scratch;
     use std::{fs, sync::mpsc};
 
+    /// What `/bin/sh` sets by itself.
+    const SHELL_SETS: &[&str] = &["PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"];
+
     fn run(runner: &Runner, command: &str, seconds: u64) -> View {
         let handle = spawn(runner, command, Duration::from_secs(seconds), |_| {});
         wait_done(&handle)
@@ -368,6 +378,19 @@ mod tests {
         let real = fs::canonicalize(&home).unwrap();
         let view = run(&runner(home.clone()), "pwd; echo \"$HOME\"; cat; echo end", 10);
         assert_eq!(view.output, format!("{0}\n{1}\nend\n", real.display(), home.display()));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_command_gets_only_the_plain_environment_of_a_user() {
+        let home = scratch("run-env");
+        // Cargo gives the tests variables of its own, such as `CARGO_PKG_NAME`. None may reach a command.
+        let view = run(&runner(home.clone()), "env", 10);
+        let names: Vec<&str> = view.output.lines().filter_map(|line| line.split('=').next()).collect();
+        assert!(names.contains(&"HOME"), "{names:?}");
+        for name in &names {
+            assert!(ENV_ALLOWED.contains(name) || name.starts_with("LC_") || SHELL_SETS.contains(name), "{name}");
+        }
         fs::remove_dir_all(home).unwrap();
     }
 
