@@ -81,6 +81,15 @@ pub trait Handler: Send + Sync + 'static {
     fn shell_started(&self, _peer: &str) {}
     fn shell_ended(&self, _peer: &str) {}
 
+    /// Opens the master of a terminal shell for a valid token, and answers its name and the ssh
+    /// arguments that attach to it. See `attach`. The default refuses.
+    fn attach(&self, _peer: &str, _token: &str) -> Result<(super::ssh::ShellName, Vec<String>), &'static str> {
+        Err("shellUnavailable")
+    }
+
+    /// The terminal of that shell ended. The default does nothing.
+    fn detach(&self, _peer: &str, _name: &super::ssh::ShellName) {}
+
     /// The passphrase of the device key for an `ssh` of this app, or why it is refused. See
     /// `askpass::answer`. The default refuses.
     fn askpass(&self, _caller: Option<&askpass::Caller>, _prompt: &str) -> Result<Secret, &'static str> {
@@ -104,6 +113,15 @@ struct HelloBody {
     shell: Option<bool>,
     /// The prompt of an `ssh` of this app that needs the passphrase of the device key.
     askpass: Option<String>,
+    /// A terminal shell that the person here started, with its token.
+    attach: Option<AttachBody>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachBody {
+    peer: String,
+    token: String,
 }
 
 /// The registered name of a pairing connection. It is not a device id, so it never matches a peer.
@@ -476,6 +494,31 @@ fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
     }
 }
 
+/// Opens a terminal shell for this app's own program with a valid token, then waits for the
+/// terminal to end and closes its master. A refusal is a security event.
+fn serve_attach(mut reader: BufReader<Dripped>, mut writer: UnixStream, shared: &Shared, attach: &AttachBody) {
+    let ours = askpass::caller_program(&writer)
+        .zip(askpass::program())
+        .is_some_and(|(caller, own)| caller == own);
+    let outcome = if ours { shared.handler.attach(&attach.peer, &attach.token) } else { Err("shellCaller") };
+    let (name, args) = match outcome {
+        Ok(opened) => opened,
+        Err(code) => {
+            let _ = shared.log.append(&Entry::new(None, None, "shellAttachRefused", code));
+            let _ = writer.write_all(error_line(code).as_bytes());
+            return;
+        }
+    };
+    if writer.write_all(format!("{}\n", serde_json::json!({ "ok": args })).as_bytes()).is_ok() {
+        // The program sends nothing more. The read ends when it exits and the socket closes.
+        let stream = &mut reader.get_mut().stream;
+        let _ = stream.set_read_timeout(None);
+        let mut sink = [0u8; 256];
+        while matches!(stream.read(&mut sink), Ok(count) if count > 0) {}
+    }
+    shared.handler.detach(&attach.peer, &name);
+}
+
 fn connection(stream: UnixStream, mut slot: Slot) {
     // Only our own user may talk to the app. The socket mode already says so, and this checks it.
     if peer_uid(&stream) != Some(our_uid()) {
@@ -506,11 +549,17 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         _ => return,
     };
     let Ok(Hello {
-        hello: HelloBody { peer, pair, shell, askpass },
+        hello: HelloBody { peer, pair, shell, askpass, attach },
     }) = serde_json::from_slice(&hello)
     else {
         return reply(&mut writer, "badHello");
     };
+    if let Some(attach) = attach {
+        if peer.is_some() || pair.is_some() || shell.is_some() || askpass.is_some() {
+            return reply(&mut writer, "badHello");
+        }
+        return serve_attach(reader, writer, &shared, &attach);
+    }
     if let Some(prompt) = askpass {
         if peer.is_some() || pair.is_some() || shell.is_some() || prompt.len() > askpass::MAX_PROMPT {
             return reply(&mut writer, "badHello");
