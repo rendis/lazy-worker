@@ -1743,10 +1743,11 @@ mod tests {
         assert_eq!(accepted.matches("Accepted publickey").count(), 1, "{accepted}");
         // This test is not our program under our ssh, so the app answers it nothing.
         let mut stream = std::os::unix::net::UnixStream::connect(layout.socket_file()).unwrap();
+        // Before the hello: once the server has answered and closed, macOS refuses socket options.
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let prompt = askpass::expected_prompt(&layout.private_key());
         writeln!(stream, "{}", serde_json::json!({ "hello": { "askpass": prompt } })).unwrap();
         let mut answer = String::new();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut answer).unwrap();
         assert!(answer.contains("askpassCaller") && !answer.contains(secret), "{answer}");
         let entries = log.read();
@@ -1884,9 +1885,10 @@ mod tests {
         // This test is not our program: a fresh token is refused to it.
         let fresh = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
         let mut stream = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
+        // Before the hello: once the server has answered and closed, macOS refuses socket options.
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         writeln!(stream, "{}", serde_json::json!({ "hello": { "attach": { "peer": peer().as_str(), "token": fresh } } })).unwrap();
         let mut answer = String::new();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut answer).unwrap();
         assert!(answer.contains("shellCaller"), "{answer}");
         let refusals: Vec<String> = rig.log.read().into_iter().filter(|entry| entry.request == "shellAttachRefused").map(|entry| entry.outcome).collect();

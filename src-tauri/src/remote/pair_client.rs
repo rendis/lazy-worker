@@ -382,6 +382,10 @@ mod tests {
         ) -> Result<Paired, &'static str> {
             let (client, relay_client) = UnixStream::pair().unwrap();
             let (relay_target, target) = UnixStream::pair().unwrap();
+            // No side of a test waits for ever: a read with nothing to read ends, and so does the test.
+            for socket in [&client, &relay_client, &relay_target, &target] {
+                bounded(socket);
+            }
             let pairing = self.pairing.clone();
             let served = thread::spawn(move || {
                 let mut writer = target.try_clone().unwrap();
@@ -415,7 +419,12 @@ mod tests {
             let mut reader = BufReader::new(client.try_clone().unwrap());
             let me = own(ID_A, "Laptop", Kind::Laptop, KEY);
             let result = controller_session(&mut reader, &mut writer, code, &me, connected);
+            // Close every handle of the controller's socket before waiting. A shutdown is not enough:
+            // when the target hung up at once, the relay toward the controller may have shut its end
+            // first, and then this shutdown fails, while macOS does not wake a read that is already
+            // blocked on a socket that its own side shut down. Only a closed peer wakes it.
             let _ = client.shutdown(std::net::Shutdown::Both);
+            drop((reader, writer, client));
             served.join().unwrap();
             for relay in relays {
                 relay.join().unwrap();
@@ -776,9 +785,19 @@ mod tests {
         .unwrap()
     }
 
+    /// The longest that a test socket waits for a line. A pairing step takes milliseconds.
+    const TEST_READ: Duration = Duration::from_secs(10);
+
+    fn bounded(socket: &UnixStream) {
+        socket.set_read_timeout(Some(TEST_READ)).unwrap();
+        socket.set_write_timeout(Some(TEST_READ)).unwrap();
+    }
+
     /// Sends raw lines to the target and returns the error code of its last answer.
     fn talk(rig: &Rig, lines: &[&str]) -> String {
         let (client, target) = UnixStream::pair().unwrap();
+        bounded(&client);
+        bounded(&target);
         let pairing = rig.pairing.clone();
         let served = thread::spawn(move || {
             let mut writer = target.try_clone().unwrap();
@@ -813,6 +832,8 @@ mod tests {
         let code = rig.open(true, true, true);
         // The first session is waiting for its start message.
         let (first_client, first_target) = UnixStream::pair().unwrap();
+        bounded(&first_client);
+        bounded(&first_target);
         let pairing = rig.pairing.clone();
         let first = thread::spawn(move || {
             let mut writer = first_target.try_clone().unwrap();
