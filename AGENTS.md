@@ -38,6 +38,12 @@
 - On the target side, run every remote request through the same dispatcher as the webview, with an `Origin::Remote` built from the peers store on each request. The helper only relays bounded lines. Managed `authorized_keys` lines carry `restrict`.
 - Run the proxy server on standard threads in `src-tauri/src/proxy/server.rs`. Admit only the local network when the allow list is empty. Refuse targets on the server's own machine.
 - Keep the built-in client commands equal in `src/proxy.ts` and `src-tauri/src/proxy/apps.rs`. Launch a client from its saved id, and check the server address before it enters a command.
+- A provider key never leaves the app. Keep it in the Keychain through `src-tauri/src/providers/keys.rs`, and let no request answer it. A remote read of a provider server gets its id, name, template, icon, port, on/off, and `hasKey` only. Make every provider request but those two reads Local-only.
+- Keep provider keys in the login Keychain, not synchronizable. The data protection keychain refuses an app without a `keychain-access-groups` entitlement (`-34018`).
+- Run each provider gateway in `src-tauri/src/providers/gateway.rs` on `127.0.0.1` only, on standard threads. Refuse an `Origin` header and a foreign `Host`, forward only the paths listed there, answer a wrong or ended token with 403, never 401, replace the caller's credentials with the key, and log no header or body.
+- Build every provider HTTP client through `upstream::client`: TLS always checked, no redirect, `no_proxy` unless the launch chose Pass-through, and plain HTTP to this machine only.
+- Give a client the gateway address and a token of its launch, never the key. Hand the token over the socket in `src-tauri/src/providers/launch.rs`, never in a file or an argument, start the child from an empty environment and the allow list there, and end the token when its process exits.
+- Keep the provider templates in `src-tauri/src/providers/templates.rs`, with addresses and models from each provider's own guide, and the date they were read.
 - Keep the element of a rendered list row and update it in place, so its switch, selector, and disclosure can animate. Rebuild a row only when its name, icon, or language changes. Open a new row and close a removed one over a short time, so the rows under it move instead of jumping.
 - Open and close content through `.collapse` with `data-open` and `inert`. Keep `hidden` for content that swaps with other content.
 - Give a closed popover no height. A hidden element that keeps its size still adds to the scroll area of its view.

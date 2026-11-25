@@ -132,6 +132,9 @@ pub struct Preferences {
     pub pinned: Vec<String>,
     /// The version whose changes the user has seen.
     pub seen_version: Option<String>,
+    /// The provider servers of this Mac. Their keys are in the Keychain, never here.
+    #[cfg(unix)]
+    pub providers: Vec<crate::providers::ProviderServer>,
 }
 
 impl Default for Preferences {
@@ -149,6 +152,8 @@ impl Default for Preferences {
             lid_awake: crate::lid::LidMode::default(),
             pinned: Vec::new(),
             seen_version: None,
+            #[cfg(unix)]
+            providers: Vec::new(),
         }
     }
 }
@@ -169,6 +174,11 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     let data = serde_json::to_vec_pretty(preferences).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
     fs::write(&temporary, data).map_err(|_| "saveFailed")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600)).map_err(|_| "saveFailed")?;
+    }
     fs::rename(temporary, path).map_err(|_| "saveFailed")
 }
 

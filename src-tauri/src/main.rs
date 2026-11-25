@@ -12,6 +12,8 @@ mod lid;
 mod preferences;
 mod proxy;
 #[cfg(unix)]
+mod providers;
+#[cfg(unix)]
 mod remote;
 mod resume;
 
@@ -60,6 +62,9 @@ struct Tools {
     caffeinate: Caffeinate,
     proxy: Proxy,
     lid: lid::Lid,
+    /// The provider servers and their gateways. It holds its own locks, so a clone works without this one.
+    #[cfg(unix)]
+    providers: providers::Providers,
 }
 
 impl Tools {
@@ -138,6 +143,8 @@ impl Tools {
         if preferences.quick_start.proxy && current.proxy.mode == "off" {
             self.proxy.set_active(true, &preferences.proxy);
         }
+        #[cfg(unix)]
+        self.providers.start_quick(&preferences.providers);
         self.statuses()
     }
 }
@@ -164,6 +171,11 @@ fn main() {
     if let Some(code) = remote::helper::run_if_requested() {
         std::process::exit(code);
     }
+    // Started by the `.command` script of a launch with a provider: take the plan and `exec` the client.
+    #[cfg(unix)]
+    if let Some(code) = providers::launch::run_if_requested() {
+        std::process::exit(code);
+    }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -174,6 +186,12 @@ fn main() {
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
             fs::create_dir_all(&directory)?;
+            // The preferences name provider servers and hold their headers, so only this user reads them.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+            }
             let path = directory.join("preferences.json");
             app.manage(FirstRun(!path.exists()));
             let preferences = preferences::load(&path)?;
@@ -183,6 +201,8 @@ fn main() {
                 caffeinate: Caffeinate::new(),
                 proxy: Proxy::new(),
                 lid: lid::Lid::new(directory.clone()),
+                #[cfg(unix)]
+                providers: providers::Providers::system(),
             };
             // After an update, the tools that were on return. Their clients are still open.
             if let Some(resumed) = resume::take(&directory) {
@@ -287,6 +307,9 @@ fn main() {
                 tools.set_active(ToolId::Activity, false);
                 tools.set_active(ToolId::Caffeinate, false);
                 tools.set_active(ToolId::Proxy, false);
+                // Every token of a launch ends with the app, and so does every gateway.
+                #[cfg(unix)]
+                tools.providers.stop_all();
                 tools.reconcile_lid();
             };
         }

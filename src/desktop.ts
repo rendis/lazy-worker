@@ -59,6 +59,70 @@ export type LidStatus = { supported: boolean; external: boolean };
 /** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
 export type UpdateStatus = { version: string | null; checked: number | null };
 export type ProxyInstalls = { claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean };
+/** How the gateway hands the key to the Anthropic side of a provider. The Responses side always uses Bearer. */
+export type ProviderKeyHeader = "bearer" | "xApiKey";
+export type ProviderModels = {
+  opus: string;
+  sonnet: string;
+  haiku: string;
+  codex: string;
+  /** `null` uses the Codex model. */
+  codexReview: string | null;
+  codexSubagent: string | null;
+};
+/** A provider server as the preferences keep it. It never holds a key: the key is in the Keychain. */
+export type ProviderServer = {
+  /** Empty in a new server. The app gives it an id when it saves it. */
+  id: string;
+  template: string;
+  name: string;
+  icon: string;
+  anthropicUrl: string | null;
+  responsesUrl: string | null;
+  models: ProviderModels;
+  port: number;
+  quickStart: boolean;
+  keyHeader: ProviderKeyHeader;
+  extraHeaders: { name: string; value: string }[];
+  extraEnv: { name: string; value: string }[];
+};
+/** A provider server and its state. A remote device gets only `PublicProviderServer`. */
+export type ProviderServerState = ProviderServer & { on: boolean; hasKey: boolean; sessions: number; error: string | null };
+export type PublicProviderServer = Pick<ProviderServer, "id" | "name" | "template" | "icon" | "port"> & { on: boolean; hasKey: boolean };
+/** A provider the app knows. `{workspace}` in an address stands for the workspace id the user types. */
+export type ProviderTemplate = {
+  id: string;
+  name: string;
+  icon: string;
+  anthropicUrl: string | null;
+  responsesUrl: string | null;
+  models: { opus: string; sonnet: string; haiku: string; codex: string };
+  modelList: string[];
+  needsKey: boolean;
+  workspace: boolean;
+  keyHeader: ProviderKeyHeader;
+  extraEnv: [string, string][];
+};
+export type ProviderStatus = { id: string; on: boolean; port: number | null; sessions: number; error: string | null };
+/** What a Test found. On a failure, `models` is the template's list. */
+export type ProviderTest = {
+  ok: boolean;
+  models: string[];
+  error: "providerKeyRejected" | "providerUnreachable" | "providerTimeout" | "providerNoList" | null;
+};
+/** One request through a gateway. It never holds a header or a body. */
+export type ProviderLogEntry = {
+  id: number;
+  /** Seconds since the Unix epoch. */
+  time: number;
+  server: string;
+  launch: string | null;
+  method: string;
+  path: string;
+  status: number;
+  bytesIn: number;
+  bytesOut: number;
+};
 export type Preferences = {
   language: Language | "system";
   theme: Theme;
@@ -75,6 +139,8 @@ export type Preferences = {
   pinned: ToolId[];
   /** The version whose changes the user has seen. `null` until the setup or What’s new closes. */
   seenVersion: string | null;
+  /** The provider servers of this Mac. A remote device gets only their id, name, template, icon, and port. */
+  providers: ProviderServer[];
 };
 export type Status = {
   mode: "off" | "manual" | "scheduled";
@@ -220,6 +286,7 @@ export const defaults: Preferences = {
   lidAwake: "sleep",
   pinned: [],
   seenVersion: null,
+  providers: [],
   caffeinate: {
     mode: "untilStopped",
     flags: { i: false, d: false, m: false, s: true, u: false },
@@ -314,6 +381,35 @@ function call<T>(command: string, args?: object): Promise<T> {
       throw error;
     },
   );
+}
+
+/** A few templates of `src-tauri/src/providers/templates.rs`, for the browser preview. */
+const previewTemplates: ProviderTemplate[] = [
+  {
+    id: "kimi", name: "Kimi", icon: "kimi", anthropicUrl: "https://api.moonshot.ai/anthropic",
+    responsesUrl: "https://api.moonshot.ai/v1",
+    models: { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3" },
+    modelList: ["kimi-k3"], needsKey: true, workspace: false, keyHeader: "bearer", extraEnv: [],
+  },
+  {
+    id: "ollama", name: "Ollama", icon: "ollama", anthropicUrl: "http://127.0.0.1:11434",
+    responsesUrl: "http://127.0.0.1:11434/v1", models: { opus: "", sonnet: "", haiku: "", codex: "gpt-oss:120b" },
+    modelList: [], needsKey: false, workspace: false, keyHeader: "bearer", extraEnv: [],
+  },
+  {
+    id: "other", name: "Other", icon: "server", anthropicUrl: null, responsesUrl: null,
+    models: { opus: "", sonnet: "", haiku: "", codex: "" }, modelList: [], needsKey: true, workspace: false,
+    keyHeader: "bearer", extraEnv: [],
+  },
+];
+/** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
+const previewProviderKeys = new Set<string>();
+const previewProvidersOn = new Set<string>();
+function previewProviderStatuses(): ProviderStatus[] {
+  return loadPreviewPreferences().providers.map(server => {
+    const on = previewProvidersOn.has(server.id);
+    return { id: server.id, on, port: on ? server.port : null, sessions: 0, error: null };
+  });
 }
 
 /** A preview keeps a saved setting in local storage. Caffeinate and the lid choice have their own calls. */
@@ -1364,6 +1460,101 @@ export const desktop = {
   },
   async launchProxyApp(id: string): Promise<void> {
     if (native) return call("launchProxyApp", { id });
+  },
+  async getProviderTemplates(): Promise<ProviderTemplate[]> {
+    return native ? call("getProviderTemplates") : previewTemplates;
+  },
+  /** On another device, the answer has the public fields only. */
+  async getProviderServers(): Promise<ProviderServerState[]> {
+    if (native) return call("getProviderServers");
+    const statuses = previewProviderStatuses();
+    return loadPreviewPreferences().providers.map((server, index) => ({
+      ...server, on: statuses[index].on, hasKey: previewProviderKeys.has(server.id), sessions: 0, error: null,
+    }));
+  },
+  async suggestProviderPort(): Promise<number | null> {
+    if (native) return call("suggestProviderPort");
+    previewGate("suggestProviderPort");
+    const { providers, proxy } = loadPreviewPreferences();
+    for (let port = 8900; port <= 9100; port++) {
+      if (port !== proxy.port && providers.every(server => server.port !== port)) return port;
+    }
+    return null;
+  },
+  /** Answers the server as saved, with its id. It never carries a key. */
+  async saveProviderServer(server: ProviderServer): Promise<ProviderServer> {
+    if (native) return call("saveProviderServer", { server });
+    previewGate("saveProviderServer");
+    const current = loadPreviewPreferences();
+    if (server.port === current.proxy.port || current.providers.some(other => other.id !== server.id && other.port === server.port)) {
+      throw "providerPortTaken";
+    }
+    const saved = { ...server, id: server.id || `p-${Math.random().toString(16).slice(2, 14).padEnd(12, "0")}` };
+    savePreview(preferences => ({
+      ...preferences,
+      providers: preferences.providers.some(other => other.id === saved.id)
+        ? preferences.providers.map(other => (other.id === saved.id ? saved : other))
+        : [...preferences.providers, saved],
+    }));
+    return saved;
+  },
+  /** Deletes the server with its key. */
+  async deleteProviderServer(id: string): Promise<void> {
+    if (native) return call("deleteProviderServer", { id });
+    previewGate("deleteProviderServer");
+    previewProviderKeys.delete(id);
+    previewProvidersOn.delete(id);
+    savePreview(preferences => ({ ...preferences, providers: preferences.providers.filter(server => server.id !== id) }));
+  },
+  /** Stores the key in the Keychain. No call ever answers a key. */
+  async setProviderKey(id: string, key: string): Promise<void> {
+    if (native) return call("setProviderKey", { id, key });
+    previewGate("setProviderKey");
+    if (!key.trim() || /\s/.test(key.trim())) throw "providerKeyInvalid";
+    previewProviderKeys.add(id);
+  },
+  async hasProviderKey(id: string): Promise<boolean> {
+    if (native) return call("hasProviderKey", { id });
+    previewGate("hasProviderKey");
+    return previewProviderKeys.has(id);
+  },
+  async deleteProviderKey(id: string): Promise<void> {
+    if (native) return call("deleteProviderKey", { id });
+    previewGate("deleteProviderKey");
+    previewProviderKeys.delete(id);
+  },
+  /** With `key` when the user just typed one, else with the saved key. A preview fails with `?provider-test=<error>`. */
+  async testProvider(server: ProviderServer, key: string | null): Promise<ProviderTest> {
+    if (native) return call("testProvider", { server, key });
+    previewGate("testProvider");
+    await new Promise(resolve => setTimeout(resolve, 600));
+    const fallback = previewTemplates.find(template => template.id === server.template)?.modelList ?? [];
+    const error = previewQuery.get("provider-test") as ProviderTest["error"];
+    if (error) return { ok: false, models: fallback, error };
+    return { ok: true, models: [...fallback, "preview-model"], error: null };
+  },
+  async setProviderActive(id: string, active: boolean): Promise<ProviderStatus[]> {
+    if (native) return call("setProviderActive", { id, active });
+    previewGate("setProviderActive");
+    if (active) previewProvidersOn.add(id);
+    else previewProvidersOn.delete(id);
+    return previewProviderStatuses();
+  },
+  async getProviderLog(): Promise<ProviderLogEntry[]> {
+    if (native) return call("getProviderLog");
+    previewGate("getProviderLog");
+    const now = Math.floor(Date.now() / 1000);
+    return [...previewProvidersOn].map((server, index): ProviderLogEntry => ({
+      id: index, time: now - index * 40, server, launch: "preview", method: "POST", path: "/anthropic/v1/messages",
+      status: 200, bytesIn: 2048, bytesOut: 18_432,
+    }));
+  },
+  /** Opens a proxy client's Code form, or a command of the user's own, with a provider server. */
+  async launchWithProvider(id: string, provider: string, passThrough: boolean, model: string | null): Promise<void> {
+    if (native) return call("launchWithProvider", { id, provider, passThrough, model });
+    previewGate("launchWithProvider");
+    const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
+    if (app && app.command === null && app.variant === "app") throw "providerNeedsCode";
   },
   async getActivityAccessibility(): Promise<ActivityAccessibility> {
     // A preview shows a missing permission with `?accessibility=required`.

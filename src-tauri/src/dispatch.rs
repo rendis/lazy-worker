@@ -19,6 +19,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+#[cfg(unix)]
+use crate::providers::ProviderServer;
+/// Providers exist only where the gateway runs. Elsewhere their requests parse and answer `unsupported`.
+#[cfg(not(unix))]
+type ProviderServer = Value;
+
 /// What a request needs from its origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
@@ -291,6 +297,37 @@ pub enum Request {
     CheckDevice { id: String },
     /// Sends one of a few requests to a paired device, for the Devices view.
     RemoteCall { id: String, request: Value },
+    /// The providers the app knows, to start a provider server from.
+    GetProviderTemplates,
+    /// The provider servers with their state. A remote origin gets the id, name, template, icon, port,
+    /// whether it runs, and whether it has a key. Never an address, a header, a variable, or a key.
+    GetProviderServers,
+    /// A free port for a new provider server.
+    SuggestProviderPort,
+    /// Creates a provider server (empty `id`) or changes one. It never carries a key.
+    SaveProviderServer { server: ProviderServer },
+    /// Deletes a provider server with its key.
+    DeleteProviderServer { id: String },
+    /// Stores the key of a provider server in the Keychain. No request ever answers a key.
+    SetProviderKey { id: String, key: String },
+    HasProviderKey { id: String },
+    DeleteProviderKey { id: String },
+    /// Asks the provider for its models, with `key` when the user just typed one, else with the saved key
+    /// and the saved addresses.
+    TestProvider { server: ProviderServer, key: Option<String> },
+    /// Starts or stops the gateway of a provider server on its saved port.
+    SetProviderActive { id: String, active: bool },
+    GetProviderLog,
+    /// Opens the proxy client `id` (its Code form, or a command of the user's own) with the provider
+    /// server `provider`, through a gateway and a token of its own.
+    LaunchWithProvider {
+        id: String,
+        provider: String,
+        #[serde(default)]
+        pass_through: bool,
+        #[serde(default)]
+        model: Option<String>,
+    },
 }
 
 impl Request {
@@ -321,7 +358,9 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
-            | Self::CheckProxyServer { .. } => Access::Control,
+            | Self::CheckProxyServer { .. }
+            | Self::GetProviderTemplates
+            | Self::GetProviderServers => Access::Control,
             // Turning it on arms the next launch to open the proxy clients, which run commands. Only the person here does that.
             Self::SetStartToolsOnLaunch { enabled: true } => Access::LocalOnly,
             Self::SetStartToolsOnLaunch { enabled: false } => Access::Control,
@@ -423,7 +462,18 @@ impl Request {
             | Self::GetTransfers
             | Self::StopTransfer { .. }
             | Self::ClearTransfers
-            | Self::RequestActivityAccessibility => Access::LocalOnly,
+            | Self::RequestActivityAccessibility
+            // A provider server stores where a key goes, and a launch spends this device's key.
+            | Self::SuggestProviderPort
+            | Self::SaveProviderServer { .. }
+            | Self::DeleteProviderServer { .. }
+            | Self::SetProviderKey { .. }
+            | Self::HasProviderKey { .. }
+            | Self::DeleteProviderKey { .. }
+            | Self::TestProvider { .. }
+            | Self::SetProviderActive { .. }
+            | Self::GetProviderLog
+            | Self::LaunchWithProvider { .. } => Access::LocalOnly,
         }
     }
 }
@@ -461,7 +511,12 @@ impl Request {
             | Self::ListFiles { .. }
             | Self::StatFile { .. }
             | Self::ReadFileChunk { .. }
-            | Self::GetTransfers => true,
+            | Self::GetTransfers
+            | Self::GetProviderTemplates
+            | Self::GetProviderServers
+            | Self::SuggestProviderPort
+            | Self::HasProviderKey { .. }
+            | Self::GetProviderLog => true,
             Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
@@ -532,7 +587,14 @@ impl Request {
             | Self::QueueDownload { .. }
             | Self::StopTransfer { .. }
             | Self::ClearTransfers
-            | Self::RemoteCall { .. } => false,
+            | Self::RemoteCall { .. }
+            | Self::SaveProviderServer { .. }
+            | Self::DeleteProviderServer { .. }
+            | Self::SetProviderKey { .. }
+            | Self::DeleteProviderKey { .. }
+            | Self::TestProvider { .. }
+            | Self::SetProviderActive { .. }
+            | Self::LaunchWithProvider { .. } => false,
         }
     }
 
@@ -643,7 +705,19 @@ impl Request {
             | Self::GetTransfers
             | Self::StopTransfer { .. }
             | Self::ClearTransfers
-            | Self::RemoteCall { .. } => false,
+            | Self::RemoteCall { .. }
+            | Self::GetProviderTemplates
+            | Self::GetProviderServers
+            | Self::SuggestProviderPort
+            | Self::SaveProviderServer { .. }
+            | Self::DeleteProviderServer { .. }
+            | Self::SetProviderKey { .. }
+            | Self::HasProviderKey { .. }
+            | Self::DeleteProviderKey { .. }
+            | Self::TestProvider { .. }
+            | Self::SetProviderActive { .. }
+            | Self::GetProviderLog
+            | Self::LaunchWithProvider { .. } => false,
         }
     }
 
@@ -843,6 +917,16 @@ fn preferences_view(preferences: &Preferences, origin: Origin) -> Result<Value, 
             app.insert("command".into(), Value::Null);
         }
     }
+    // A provider server names where its key goes and holds headers. Another device reads what it is only.
+    if let (Origin::Remote(_), Some(servers)) = (origin, value.get_mut("providers").and_then(Value::as_array_mut)) {
+        for server in servers {
+            let public: serde_json::Map<String, Value> = ["id", "name", "template", "icon", "port"]
+                .into_iter()
+                .filter_map(|field| Some((field.to_owned(), server.get(field)?.clone())))
+                .collect();
+            *server = Value::Object(public);
+        }
+    }
     Ok(value)
 }
 
@@ -861,6 +945,8 @@ fn update(
     let hide_while_sharing = preferences.hide_while_sharing;
     change(&mut preferences);
     preferences.proxy.sanitize();
+    #[cfg(unix)]
+    crate::providers::sanitize(&mut preferences.providers);
     let proxy = preferences.proxy.clone();
     let presentation_changed = preferences.hide_while_sharing != hide_while_sharing;
     tools.activity.save_preferences(preferences)?;
@@ -1603,7 +1689,13 @@ async fn run(
             json(locked("saveFailed")?.save_caffeinate_settings(settings)?)
         }
         Request::SetProxyRole { role } => update(app, controller, |p| p.proxy.role = role),
-        Request::SetProxyPort { port } => update(app, controller, |p| p.proxy.port = port),
+        Request::SetProxyPort { port } => {
+            #[cfg(unix)]
+            if locked("saveFailed")?.activity.preferences().providers.iter().any(|server| server.port == port) {
+                return Err("providerPortTaken");
+            }
+            update(app, controller, |p| p.proxy.port = port)
+        }
         Request::SetProxyServer { server } => update(app, controller, |p| p.proxy.server = server),
         Request::SetToolActive { tool, active } => {
             let mut tools = locked("workerUnavailable")?;
@@ -1652,6 +1744,177 @@ async fn run(
                 .await
                 .map_err(|_| "accessibilityRequestFailed")??,
         ),
+        request @ (Request::GetProviderTemplates
+        | Request::GetProviderServers
+        | Request::SuggestProviderPort
+        | Request::SaveProviderServer { .. }
+        | Request::DeleteProviderServer { .. }
+        | Request::SetProviderKey { .. }
+        | Request::HasProviderKey { .. }
+        | Request::DeleteProviderKey { .. }
+        | Request::TestProvider { .. }
+        | Request::SetProviderActive { .. }
+        | Request::GetProviderLog
+        | Request::LaunchWithProvider { .. }) => {
+            #[cfg(unix)]
+            return providers_request(request, origin, controller).await;
+            #[cfg(not(unix))]
+            {
+                let _ = request;
+                Err("unsupported")
+            }
+        }
+    }
+}
+
+/// Runs a provider request. Keys go to the Keychain and come back as `hasKey` only.
+#[cfg(unix)]
+async fn providers_request(request: Request, origin: Origin, controller: &Controller) -> Result<Value, &'static str> {
+    use crate::providers::{self, launch::Client};
+    let (preferences, providers) = {
+        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        (tools.activity.preferences(), tools.providers.clone())
+    };
+    let find = |id: &str| {
+        preferences
+            .providers
+            .iter()
+            .find(|server| server.id == id)
+            .cloned()
+            .ok_or("providerInvalid")
+    };
+    let blocking = |work: Box<dyn FnOnce() -> Result<Value, &'static str> + Send>| async move {
+        tauri::async_runtime::spawn_blocking(work)
+            .await
+            .map_err(|_| "workerUnavailable")?
+    };
+    match request {
+        Request::GetProviderTemplates => json(providers::TEMPLATES),
+        Request::GetProviderServers => {
+            let servers = preferences.providers;
+            blocking(Box::new(move || {
+                if matches!(origin, Origin::Remote(_)) {
+                    return json(providers.public(&servers));
+                }
+                let statuses = providers.statuses(&servers);
+                let mut list = Vec::new();
+                for (server, status) in servers.iter().zip(statuses) {
+                    let mut value = json(server)?;
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("on".into(), Value::Bool(status.on));
+                        object.insert("hasKey".into(), Value::Bool(providers.has_key(&server.id).unwrap_or(false)));
+                        object.insert("sessions".into(), json(status.sessions)?);
+                        object.insert("error".into(), json(status.error)?);
+                    }
+                    list.push(value);
+                }
+                Ok(Value::Array(list))
+            }))
+            .await
+        }
+        Request::SuggestProviderPort => {
+            let (servers, proxy_port) = (preferences.providers, preferences.proxy.port);
+            blocking(Box::new(move || json(providers::suggest_port(&servers, proxy_port)))).await
+        }
+        Request::SaveProviderServer { server } => {
+            let (saved, list) = {
+                let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+                let mut preferences = tools.activity.preferences();
+                let proxy_port = preferences.proxy.port;
+                let saved = providers::save(&mut preferences.providers, server, proxy_port)?;
+                let list = preferences.providers.clone();
+                tools.activity.save_preferences(preferences)?;
+                (saved, list)
+            };
+            providers.apply(&list);
+            json(saved)
+        }
+        Request::DeleteProviderServer { id } => {
+            {
+                let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+                let mut preferences = tools.activity.preferences();
+                let before = preferences.providers.len();
+                preferences.providers.retain(|server| server.id != id);
+                if preferences.providers.len() == before {
+                    return Err("providerInvalid");
+                }
+                tools.activity.save_preferences(preferences)?;
+            }
+            blocking(Box::new(move || providers.delete_server(&id).map(|()| Value::Null))).await
+        }
+        Request::SetProviderKey { id, key } => {
+            find(&id)?;
+            blocking(Box::new(move || providers.set_key(&id, &key).map(|()| Value::Null))).await
+        }
+        Request::HasProviderKey { id } => {
+            find(&id)?;
+            blocking(Box::new(move || providers.has_key(&id).map(Value::Bool))).await
+        }
+        Request::DeleteProviderKey { id } => {
+            find(&id)?;
+            blocking(Box::new(move || providers.delete_key(&id).map(|()| Value::Null))).await
+        }
+        Request::TestProvider { server, key } => {
+            // The draft is checked like a saved server, except for its port, which a Test does not use.
+            let mut draft = server.clone();
+            draft.id = String::new();
+            draft.port = providers::FIRST_PORT;
+            let draft = draft.validated(&[], &[])?;
+            let saved = preferences.providers.iter().find(|saved| saved.id == server.id).cloned();
+            blocking(Box::new(move || json(providers.test(&draft, saved.as_ref(), key.as_deref())?))).await
+        }
+        Request::SetProviderActive { id, active } => {
+            let server = find(&id)?;
+            let servers = preferences.providers.clone();
+            blocking(Box::new(move || {
+                if active {
+                    providers.start(&server)?;
+                } else {
+                    providers.stop(&server.id);
+                }
+                json(providers.statuses(&servers))
+            }))
+            .await
+        }
+        Request::GetProviderLog => json(providers.log()),
+        Request::LaunchWithProvider { id, provider, pass_through, model } => {
+            let server = find(&provider)?;
+            let app = preferences
+                .proxy
+                .apps
+                .iter()
+                .find(|app| app.id == id)
+                .ok_or("proxyLaunchFailed")?;
+            let saved_server = preferences.proxy.server.clone();
+            let proxy = if pass_through {
+                if !proxy::valid_server(&saved_server) {
+                    return Err("proxyServerInvalid");
+                }
+                Some(saved_server.clone())
+            } else {
+                None
+            };
+            let client = match (app.id.as_str(), app.variant, &app.command) {
+                // The desktop apps may not read a per-process environment, so a provider needs the Code form.
+                ("claude" | "codex", proxy::Variant::App, _) => return Err("providerNeedsCode"),
+                ("claude", proxy::Variant::Code, _) => Client::ClaudeCode,
+                ("codex", proxy::Variant::Code, _) => Client::Codex,
+                (_, _, Some(command)) if command.contains("{server}") => match &proxy {
+                    Some(address) => Client::Other(command.replace("{server}", address)),
+                    None => return Err("proxyServerInvalid"),
+                },
+                (_, _, Some(command)) => Client::Other(command.clone()),
+                (_, _, None) => return Err("proxyLaunchFailed"),
+            };
+            blocking(Box::new(move || {
+                let shell = crate::actions::login_shell();
+                providers
+                    .launch(&server, &client, model.as_deref(), proxy.as_deref(), &shell.to_string_lossy(), &proxy::open_in_terminal)
+                    .map(|()| Value::Null)
+            }))
+            .await
+        }
+        _ => Err("badRequest"),
     }
 }
 
@@ -2555,4 +2818,87 @@ mod tests {
         assert_eq!(chunks, ["readFileChunk", "writeFileChunk"]);
     }
 
+
+    fn provider_server() -> Value {
+        json!({
+            "id": "p-kimi", "template": "kimi", "name": "Kimi", "icon": "kimi",
+            "anthropicUrl": "https://api.moonshot.ai/anthropic", "responsesUrl": "https://api.moonshot.ai/v1",
+            "models": {"opus": "kimi-k3", "sonnet": "kimi-k3", "haiku": "kimi-k3", "codex": "kimi-k3"},
+            "port": 8901, "quickStart": false, "keyHeader": "bearer",
+            "extraHeaders": [{"name": "X-Workspace", "value": "ws-secret"}],
+            "extraEnv": [{"name": "API_TIMEOUT_MS", "value": "600000"}],
+        })
+    }
+
+    /// Every provider request with the access it needs and whether it only reads.
+    fn provider_requests() -> Vec<(Value, Access, bool)> {
+        vec![
+            (json!({"command": "getProviderTemplates"}), Access::Control, true),
+            (json!({"command": "getProviderServers"}), Access::Control, true),
+            (json!({"command": "suggestProviderPort"}), Access::LocalOnly, true),
+            (json!({"command": "saveProviderServer", "args": {"server": provider_server()}}), Access::LocalOnly, false),
+            (json!({"command": "deleteProviderServer", "args": {"id": "p-kimi"}}), Access::LocalOnly, false),
+            (json!({"command": "setProviderKey", "args": {"id": "p-kimi", "key": "sk-1"}}), Access::LocalOnly, false),
+            (json!({"command": "hasProviderKey", "args": {"id": "p-kimi"}}), Access::LocalOnly, true),
+            (json!({"command": "deleteProviderKey", "args": {"id": "p-kimi"}}), Access::LocalOnly, false),
+            (json!({"command": "testProvider", "args": {"server": provider_server(), "key": "sk-1"}}), Access::LocalOnly, false),
+            (json!({"command": "testProvider", "args": {"server": provider_server()}}), Access::LocalOnly, false),
+            (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}}), Access::LocalOnly, false),
+            (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": false}}), Access::LocalOnly, false),
+            (json!({"command": "getProviderLog"}), Access::LocalOnly, true),
+            (json!({"command": "launchWithProvider", "args": {"id": "claude", "provider": "p-kimi"}}), Access::LocalOnly, false),
+            (
+                json!({"command": "launchWithProvider", "args": {"id": "codex", "provider": "p-kimi", "passThrough": true, "model": "kimi-k3"}}),
+                Access::LocalOnly,
+                false,
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_provider_request_declares_its_access_and_only_reads_of_what_exists_are_remote() {
+        let preferences = Preferences::default();
+        let everything = Origin::Remote(Permissions {
+            control: true,
+            applications: true,
+            actions: true,
+            files: Some(FilesMode::ReadWrite),
+            peer: None,
+        });
+        for (value, access, read) in provider_requests() {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), access, "{value}");
+            assert_eq!(parsed.is_read(), read, "{value}");
+            assert!(!parsed.runs_on_viewer(), "{value}");
+            assert!(!parsed.may_be_called_remotely(), "{value}");
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+            let remote = allowed(everything, &parsed, &preferences);
+            match access {
+                Access::LocalOnly => assert_eq!(remote, Err("localOnly"), "{value}"),
+                _ => {
+                    assert_eq!(remote, Ok(()), "{value}");
+                    assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"), "{value}");
+                }
+            }
+            // A window that controls a device sends it there, where the device checks it.
+            assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_read_of_the_preferences_shows_what_a_provider_server_is_and_nothing_it_holds() {
+        let mut preferences = Preferences::default();
+        preferences.providers = vec![serde_json::from_value(provider_server()).unwrap()];
+        let remote = preferences_view(&preferences, CONTROL).unwrap();
+        assert_eq!(
+            remote["providers"],
+            json!([{"id": "p-kimi", "name": "Kimi", "template": "kimi", "icon": "kimi", "port": 8901}])
+        );
+        for hidden in ["moonshot", "ws-secret", "X-Workspace", "API_TIMEOUT_MS", "kimi-k3"] {
+            assert!(!remote.to_string().contains(hidden), "{hidden}");
+        }
+        let local = preferences_view(&preferences, Origin::Local).unwrap();
+        assert_eq!(local["providers"][0]["extraHeaders"][0]["value"], "ws-secret");
+    }
 }

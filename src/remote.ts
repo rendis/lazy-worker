@@ -45,6 +45,8 @@ const localOnly = new Set([
   "enableScreenSharing", "openScreenSharingSettings", "openScreen",
   "grantFiles", "revokeFiles", "pickFiles", "pickFolder", "pickSaveFile", "queueUpload", "queueDownload",
   "getTransfers", "stopTransfer", "clearTransfers",
+  "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
+  "deleteProviderKey", "testProvider", "setProviderActive", "getProviderLog", "launchWithProvider",
 ]);
 /** The requests that need the Control permission. Only the ones that a control of this window sends. */
 const needsControl = new Set([

@@ -27,7 +27,7 @@ pub fn built_in(id: &str, variant: Variant) -> Option<String> {
 }
 
 /// A server address is a host and a port. It goes into a shell command, so its characters are limited.
-fn valid_server(server: &str) -> bool {
+pub fn valid_server(server: &str) -> bool {
     let Some((host, port)) = server.rsplit_once(':') else {
         return false;
     };
@@ -62,6 +62,15 @@ fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
 
 pub fn launch(settings: &ProxySettings, id: &str) -> Result<(), &'static str> {
     platform::launch(id, &command(settings, id)?)
+}
+
+/// Runs a command line in Terminal through a `.command` script named `name`.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn open_in_terminal(name: &str, command: &str) -> Result<(), &'static str> {
+    if command.starts_with("open ") {
+        return Err("proxyLaunchFailed");
+    }
+    platform::launch(name, command)
 }
 
 pub fn check_server(address: &str) -> bool {

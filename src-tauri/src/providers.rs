@@ -1,0 +1,665 @@
+//! AI providers on this Mac: provider servers, their keys, their gateways, and the launches that use them.
+//!
+//! A provider key never leaves the app. It is in the Keychain, the gateway reads it to put it in the
+//! requests it sends, and no request answers it. Every client, on this Mac included, reaches the
+//! provider through a gateway on `127.0.0.1` with a token of its own launch.
+
+mod gateway;
+mod keys;
+pub mod launch;
+mod sessions;
+mod settings;
+mod templates;
+mod upstream;
+
+pub use gateway::LogEntry;
+pub use keys::{check_key, KeyStore};
+#[cfg(test)]
+pub use keys::MemoryKeys;
+pub use settings::{sanitize, ProviderServer, PublicServer, FIRST_PORT, MAX_SERVERS};
+pub use templates::{find as template, TEMPLATES};
+pub use upstream::TestResult;
+
+use gateway::{Config, Gateway, Log};
+use launch::{Client, Handoff};
+use serde::Serialize;
+use sessions::{new_token, process_alive, random_hex, Route, Session, Sessions};
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+    sync::{Arc, Mutex, Weak},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// What the panel shows of one provider server's gateway.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub id: String,
+    pub on: bool,
+    pub port: Option<u16>,
+    /// Launches that hold a token for this server.
+    pub sessions: usize,
+    pub error: Option<&'static str>,
+}
+
+/// Opens the `.command` line in Terminal. Tests give their own.
+pub type Opener = dyn Fn(&str, &str) -> Result<(), &'static str> + Send + Sync;
+
+struct Inner {
+    keys: Box<dyn KeyStore>,
+    sessions: Arc<Sessions>,
+    log: Arc<Log>,
+    /// The gateways on their saved ports, by server id.
+    saved: Mutex<HashMap<String, Gateway>>,
+    /// The gateways that live for one launch, by launch id.
+    own: Mutex<HashMap<String, Gateway>>,
+    errors: Mutex<HashMap<String, &'static str>>,
+    handoff: PathBuf,
+    /// The program the `.command` script starts for the hand-off.
+    program: PathBuf,
+    scripts: PathBuf,
+}
+
+#[derive(Clone)]
+pub struct Providers(Arc<Inner>);
+
+/// The handoff sockets live in a private folder of the user's temp folder, or in `/tmp` when that
+/// path is too long for a socket.
+fn handoff_directory() -> PathBuf {
+    let preferred = std::env::temp_dir().join("lw-launch");
+    if preferred.as_os_str().len() + 1 + 16 + 5 <= 103 {
+        preferred
+    } else {
+        PathBuf::from(format!("/tmp/lw-{}-launch", crate::remote::our_uid()))
+    }
+}
+
+fn config(server: &ProviderServer, key: Option<keys::Secret>) -> Config {
+    Config {
+        server: server.id.clone(),
+        anthropic_url: server.anthropic_url.clone(),
+        responses_url: server.responses_url.clone(),
+        key_header: server.key_header,
+        headers: server
+            .extra_headers
+            .iter()
+            .map(|header| (header.name.clone(), header.value.clone()))
+            .collect(),
+        key,
+    }
+}
+
+impl Providers {
+    pub fn new(keys: Box<dyn KeyStore>) -> Self {
+        let program = std::env::current_exe().unwrap_or_default();
+        let providers = Self::with(keys, handoff_directory(), program, std::env::temp_dir().join("lazy-worker"));
+        let watched = Arc::downgrade(&providers.0);
+        thread::spawn(move || watch(watched));
+        providers
+    }
+
+    fn with(keys: Box<dyn KeyStore>, handoff: PathBuf, program: PathBuf, scripts: PathBuf) -> Self {
+        Self(Arc::new(Inner {
+            keys,
+            sessions: Arc::default(),
+            log: Arc::default(),
+            saved: Mutex::default(),
+            own: Mutex::default(),
+            errors: Mutex::default(),
+            handoff,
+            program,
+            scripts,
+        }))
+    }
+
+    /// The store of this system: the Keychain on macOS, nothing elsewhere.
+    pub fn system() -> Self {
+        #[cfg(target_os = "macos")]
+        return Self::new(Box::new(keys::Keychain));
+        #[cfg(not(target_os = "macos"))]
+        Self::new(Box::new(keys::Unsupported))
+    }
+
+    fn key(&self, id: &str) -> Option<keys::Secret> {
+        self.0.keys.get(id).ok().flatten()
+    }
+
+    fn set_error(&self, id: &str, error: Option<&'static str>) {
+        if let Ok(mut errors) = self.0.errors.lock() {
+            match error {
+                Some(error) => errors.insert(id.to_owned(), error),
+                None => errors.remove(id),
+            };
+        }
+    }
+
+    pub fn is_on(&self, id: &str) -> bool {
+        self.0
+            .saved
+            .lock()
+            .is_ok_and(|saved| saved.get(id).is_some_and(Gateway::is_running))
+    }
+
+    pub fn statuses(&self, servers: &[ProviderServer]) -> Vec<Status> {
+        let saved = self.0.saved.lock().ok();
+        let errors = self.0.errors.lock().ok();
+        servers
+            .iter()
+            .map(|server| {
+                let gateway = saved.as_ref().and_then(|saved| saved.get(&server.id)).filter(|gateway| gateway.is_running());
+                Status {
+                    id: server.id.clone(),
+                    on: gateway.is_some(),
+                    port: gateway.map(Gateway::port),
+                    sessions: self.0.sessions.count(&server.id),
+                    error: errors.as_ref().and_then(|errors| errors.get(&server.id).copied()),
+                }
+            })
+            .collect()
+    }
+
+    /// The fields that another device may read. `hasKey` comes from the Keychain without reading the key.
+    pub fn public(&self, servers: &[ProviderServer]) -> Vec<PublicServer> {
+        servers
+            .iter()
+            .map(|server| PublicServer {
+                id: server.id.clone(),
+                name: server.name.clone(),
+                template: server.template.clone(),
+                icon: server.icon.clone(),
+                port: server.port,
+                on: self.is_on(&server.id),
+                has_key: self.has_key(&server.id).unwrap_or(false),
+            })
+            .collect()
+    }
+
+    /// Starts the gateway of a server on its saved port. A port it cannot bind is reported, and
+    /// nothing else happens.
+    pub fn start(&self, server: &ProviderServer) -> Result<(), &'static str> {
+        let mut saved = self.0.saved.lock().map_err(|_| "workerUnavailable")?;
+        if saved.get(&server.id).is_some_and(Gateway::is_running) {
+            return Ok(());
+        }
+        saved.remove(&server.id);
+        match Gateway::start(server.port, config(server, self.key(&server.id)), self.0.sessions.clone(), self.0.log.clone()) {
+            Ok(gateway) => {
+                saved.insert(server.id.clone(), gateway);
+                drop(saved);
+                self.set_error(&server.id, None);
+                Ok(())
+            }
+            Err(error) => {
+                drop(saved);
+                self.set_error(&server.id, Some(error));
+                Err(error)
+            }
+        }
+    }
+
+    /// Stops the gateway of a server and ends the launches that used it.
+    pub fn stop(&self, id: &str) {
+        let gateway = self.0.saved.lock().ok().and_then(|mut saved| saved.remove(id));
+        self.set_error(id, None);
+        let ended = self.0.sessions.revoke(|session| session.server == id && session.route == Route::Saved);
+        self.cleanup(ended);
+        drop(gateway);
+    }
+
+    /// Applies saved servers to the running gateways: new addresses and headers at once, a new port
+    /// with a restart, and a removed server stops.
+    pub fn apply(&self, servers: &[ProviderServer]) {
+        let running: Vec<(String, u16)> = self
+            .0
+            .saved
+            .lock()
+            .map(|saved| saved.iter().map(|(id, gateway)| (id.clone(), gateway.port())).collect())
+            .unwrap_or_default();
+        for (id, port) in running {
+            match servers.iter().find(|server| server.id == id) {
+                None => self.stop(&id),
+                Some(server) if server.port != port => {
+                    self.stop(&id);
+                    let _ = self.start(server);
+                }
+                Some(server) => {
+                    if let Ok(saved) = self.0.saved.lock() {
+                        if let Some(gateway) = saved.get(&id) {
+                            gateway.set_config(config(server, self.key(&id)));
+                        }
+                    }
+                }
+            }
+        }
+        self.reconfigure_own(servers);
+    }
+
+    fn reconfigure_own(&self, servers: &[ProviderServer]) {
+        if let Ok(own) = self.0.own.lock() {
+            for gateway in own.values() {
+                if let Some(server) = servers.iter().find(|server| server.id == gateway.server()) {
+                    gateway.set_config(config(server, self.key(&server.id)));
+                }
+            }
+        }
+    }
+
+    /// Quick start: the gateways of the servers marked for it.
+    pub fn start_quick(&self, servers: &[ProviderServer]) {
+        for server in servers.iter().filter(|server| server.quick_start) {
+            let _ = self.start(server);
+        }
+    }
+
+    /// On app exit: every token ends and every gateway stops.
+    pub fn stop_all(&self) {
+        let ended = self.0.sessions.revoke(|_| true);
+        self.cleanup(ended);
+        if let Ok(mut saved) = self.0.saved.lock() {
+            saved.clear();
+        }
+        if let Ok(mut own) = self.0.own.lock() {
+            own.clear();
+        }
+    }
+
+    pub fn set_key(&self, id: &str, key: &str) -> Result<(), &'static str> {
+        self.0.keys.set(id, key)?;
+        self.refresh_key(id);
+        Ok(())
+    }
+
+    pub fn has_key(&self, id: &str) -> Result<bool, &'static str> {
+        self.0.keys.has(id)
+    }
+
+    pub fn delete_key(&self, id: &str) -> Result<(), &'static str> {
+        self.0.keys.delete(id)?;
+        self.refresh_key(id);
+        Ok(())
+    }
+
+    fn refresh_key(&self, id: &str) {
+        if let Ok(saved) = self.0.saved.lock() {
+            if let Some(gateway) = saved.get(id) {
+                gateway.set_key(self.key(id));
+            }
+        }
+        if let Ok(own) = self.0.own.lock() {
+            for gateway in own.values().filter(|gateway| gateway.server() == id) {
+                gateway.set_key(self.key(id));
+            }
+        }
+    }
+
+    /// A deleted server takes its gateway, its launches, its log, and its key with it.
+    pub fn delete_server(&self, id: &str) -> Result<(), &'static str> {
+        self.stop(id);
+        let ended = self.0.sessions.revoke(|session| session.server == id);
+        self.cleanup(ended);
+        self.0.log.clear(id);
+        self.0.keys.delete(id)
+    }
+
+    /// Tests a draft. A key typed in the form goes to the draft's addresses. Without one, the saved key
+    /// goes only to the saved addresses, so a draft cannot send a stored key somewhere new.
+    pub fn test(&self, draft: &ProviderServer, saved: Option<&ProviderServer>, key: Option<&str>) -> Result<TestResult, &'static str> {
+        let (server, key) = match key.map(str::trim).filter(|key| !key.is_empty()) {
+            Some(key) => {
+                check_key(key)?;
+                (draft, Some(keys::Secret::new(key.as_bytes().to_vec())))
+            }
+            None => match saved {
+                Some(saved) => (saved, self.key(&saved.id)),
+                None => (draft, None),
+            },
+        };
+        let fallback = template(&server.template).map_or(&[][..], |template| template.model_list);
+        let headers: Vec<(String, String)> = server
+            .extra_headers
+            .iter()
+            .map(|header| (header.name.clone(), header.value.clone()))
+            .collect();
+        let probe = upstream::Probe {
+            anthropic_url: server.anthropic_url.as_deref(),
+            responses_url: server.responses_url.as_deref(),
+            key_header: server.key_header,
+            headers: &headers,
+        };
+        // The blocking client keeps its own runtime, which must not live on an async worker.
+        thread::scope(|scope| scope.spawn(|| upstream::test(&probe, key.as_ref(), fallback)).join())
+            .map_err(|_| "providerTestFailed")
+    }
+
+    pub fn log(&self) -> Vec<LogEntry> {
+        self.0.log.list()
+    }
+
+    /// Ends what the sessions held: a gateway of their own and the script that started them.
+    fn cleanup(&self, ended: Vec<Session>) {
+        for session in ended {
+            if session.route == Route::Own {
+                let gateway = self.0.own.lock().ok().and_then(|mut own| own.remove(&session.launch));
+                drop(gateway);
+            }
+            let _ = std::fs::remove_file(self.script_path(&session.launch));
+            let _ = std::fs::remove_file(self.0.handoff.join(format!("{}.sock", session.launch)));
+        }
+    }
+
+    fn script_path(&self, launch: &str) -> PathBuf {
+        self.0.scripts.join(format!("provider-{launch}.command"))
+    }
+
+    pub fn tick(&self) {
+        let ended = self.0.sessions.sweep(process_alive);
+        self.cleanup(ended);
+    }
+
+    /// Opens a client with a provider. The gateway of the server serves it when it runs. Otherwise a
+    /// gateway of its own starts on a free port and ends with the client. Nothing opens when no
+    /// gateway can listen.
+    pub fn launch(
+        &self,
+        server: &ProviderServer,
+        client: &Client,
+        model: Option<&str>,
+        proxy: Option<&str>,
+        shell: &str,
+        open: &Opener,
+    ) -> Result<(), &'static str> {
+        let launch = random_hex(8);
+        let token = new_token();
+        let (port, route) = match self.saved_port(&server.id) {
+            Some(port) => (port, Route::Saved),
+            None => {
+                let gateway = Gateway::start(0, config(server, self.key(&server.id)), self.0.sessions.clone(), self.0.log.clone())?;
+                let port = gateway.port();
+                self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
+                (port, Route::Own)
+            }
+        };
+        let session = Session {
+            launch: launch.clone(),
+            server: server.id.clone(),
+            token: token.clone(),
+            route,
+            proxy: proxy.map(str::to_owned),
+            pid: None,
+            created: Instant::now(),
+        };
+        let fail = |error: &'static str| {
+            let ended = self.0.sessions.revoke(|session| session.launch == launch);
+            self.cleanup(ended);
+            if let Ok(mut own) = self.0.own.lock() {
+                own.remove(&launch);
+            }
+            Err(error)
+        };
+        let plan = match launch::plan(client, server, port, &token, model, proxy, shell) {
+            Ok(plan) => plan,
+            Err(error) => return fail(error),
+        };
+        drop(token);
+        self.0.sessions.add(session);
+        let handoff = match Handoff::create(&self.0.handoff, &launch) {
+            Ok(handoff) => handoff,
+            Err(error) => return fail(error),
+        };
+        let line = launch::script_line(&self.0.program, handoff.path());
+        let sessions = self.0.sessions.clone();
+        let waiting = launch.clone();
+        let weak = Arc::downgrade(&self.0);
+        thread::spawn(move || match handoff.serve(&plan, sessions::CLAIM_TIMEOUT) {
+            Ok(pid) => sessions.claim(&waiting, pid),
+            Err(_) => {
+                let ended = sessions.revoke(|session| session.launch == waiting);
+                if let Some(inner) = weak.upgrade() {
+                    Providers(inner).cleanup(ended);
+                }
+            }
+        });
+        match open(&format!("provider-{launch}"), &line) {
+            Ok(()) => Ok(()),
+            Err(error) => fail(error),
+        }
+    }
+
+    fn saved_port(&self, id: &str) -> Option<u16> {
+        let saved = self.0.saved.lock().ok()?;
+        saved.get(id).filter(|gateway| gateway.is_running()).map(Gateway::port)
+    }
+}
+
+/// Ends the tokens of processes that exited, every second, while the providers exist.
+fn watch(providers: Weak<Inner>) {
+    loop {
+        thread::sleep(Duration::from_secs(1));
+        let Some(inner) = providers.upgrade() else {
+            break;
+        };
+        Providers(inner).tick();
+    }
+}
+
+/// A free port for a new provider server: not the port of another server of the app, and one that
+/// binds on `127.0.0.1` now.
+pub fn suggest_port(servers: &[ProviderServer], proxy_port: u16) -> Option<u16> {
+    (FIRST_PORT..=FIRST_PORT + 200).find(|port| {
+        *port != proxy_port
+            && servers.iter().all(|server| server.port != *port)
+            && TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).is_ok()
+    })
+}
+
+/// Saves a server into the list: a new id for a new one, and the checks of every field.
+pub fn save(servers: &mut Vec<ProviderServer>, server: ProviderServer, proxy_port: u16) -> Result<ProviderServer, &'static str> {
+    let is_new = server.id.is_empty();
+    if !is_new && servers.iter().all(|saved| saved.id != server.id) {
+        return Err("providerInvalid");
+    }
+    if is_new && servers.len() >= MAX_SERVERS {
+        return Err("providerTooMany");
+    }
+    let mut server = server.validated(servers, &[proxy_port])?;
+    if is_new {
+        server.id = format!("p-{}", random_hex(6));
+    }
+    match servers.iter_mut().find(|saved| saved.id == server.id) {
+        Some(saved) => *saved = server.clone(),
+        None => servers.push(server.clone()),
+    }
+    Ok(server)
+}
+
+/// The hand-off folder of a launch, for the tests of other modules.
+#[cfg(test)]
+pub fn test_providers(keys: Box<dyn KeyStore>, directory: &std::path::Path) -> Providers {
+    Providers::with(
+        keys,
+        directory.join("handoff"),
+        std::env::current_exe().unwrap(),
+        directory.join("scripts"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use settings::tests::sample;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn directory(name: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!("lw-prov-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn a_new_port_is_free_and_not_used_by_another_server_and_duplicates_are_refused() {
+        let mut first = sample();
+        first.port = FIRST_PORT;
+        let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, FIRST_PORT + 1)).ok();
+        let suggested = suggest_port(&[first.clone()], FIRST_PORT + 2).unwrap();
+        assert_ne!(suggested, FIRST_PORT);
+        assert_ne!(suggested, FIRST_PORT + 2);
+        if busy.is_some() {
+            assert_ne!(suggested, FIRST_PORT + 1);
+        }
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, suggested)).is_ok());
+
+        let mut servers = Vec::new();
+        let mut draft = sample();
+        draft.id = String::new();
+        let saved = save(&mut servers, draft.clone(), 8899).unwrap();
+        assert!(saved.id.starts_with("p-") && saved.id.len() == 14);
+        assert_eq!(save(&mut servers, draft.clone(), 8899).err(), Some("providerPortTaken"));
+        draft.port = 8899;
+        assert_eq!(save(&mut servers, draft.clone(), 8899).err(), Some("providerPortTaken"));
+        let mut renamed = saved.clone();
+        renamed.name = "Kimi work".into();
+        assert_eq!(save(&mut servers, renamed, 8899).unwrap().name, "Kimi work");
+        assert_eq!(servers.len(), 1);
+        let mut unknown = saved;
+        unknown.id = "p-unknown".into();
+        assert_eq!(save(&mut servers, unknown, 8899).err(), Some("providerInvalid"));
+    }
+
+    #[test]
+    fn key_requests_never_answer_the_key_and_deleting_a_server_deletes_its_key() {
+        let dir = directory("keys");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let server = sample();
+        providers.set_key(&server.id, "sk-very-secret").unwrap();
+        assert_eq!(providers.has_key(&server.id), Ok(true));
+        let public = serde_json::to_string(&providers.public(&[server.clone()])).unwrap();
+        assert!(!public.contains("sk-very-secret"));
+        assert!(!public.contains("moonshot"), "no address goes to another device: {public}");
+        assert!(public.contains("\"hasKey\":true"));
+        let statuses = serde_json::to_string(&providers.statuses(&[server.clone()])).unwrap();
+        assert!(!statuses.contains("sk-very-secret"));
+        assert_eq!(providers.set_key(&server.id, "bad key"), Err("providerKeyInvalid"));
+        providers.delete_server(&server.id).unwrap();
+        assert_eq!(providers.has_key(&server.id), Ok(false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_busy_port_is_coded_and_nothing_launches_without_a_gateway() {
+        let dir = directory("busy");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut server = sample();
+        server.port = busy.local_addr().unwrap().port();
+        assert_eq!(providers.start(&server), Err("providerPortInUse"));
+        let status = &providers.statuses(&[server.clone()])[0];
+        assert_eq!((status.on, status.error), (false, Some("providerPortInUse")));
+        drop(busy);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_launch_without_a_running_gateway_gets_its_own_and_both_end_with_the_client() {
+        let dir = directory("launch");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let server = sample();
+        let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = opened.clone();
+        let open = move |_: &str, line: &str| {
+            seen.lock().unwrap().push(line.to_owned());
+            Ok(())
+        };
+        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &open).unwrap();
+        let line = opened.lock().unwrap()[0].clone();
+        assert!(!line.contains("lw_"), "the script holds no token: {line}");
+        assert_eq!(providers.0.own.lock().unwrap().len(), 1);
+        assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 1);
+
+        // This test process plays the part of the program the script starts.
+        let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
+        let plan = launch::receive(std::path::Path::new(&socket)).unwrap();
+        let token = plan.env.iter().find(|(name, _)| name == "ANTHROPIC_AUTH_TOKEN").unwrap().1.clone();
+        assert!(token.starts_with("lw_"));
+        let port: u16 = plan.env.iter().find(|(name, _)| name == "ANTHROPIC_BASE_URL").unwrap().1
+            ["http://127.0.0.1:".len()..]
+            .trim_end_matches("/anthropic")
+            .parse()
+            .unwrap();
+        // The app learned the id of the process that took the plan: this one, which is alive.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let claimed = || providers.0.sessions.0.lock().unwrap().iter().find_map(|session| session.pid);
+        while claimed().is_none() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(claimed(), Some(std::process::id() as i32));
+        providers.tick();
+        assert!(providers.0.sessions.check(&server.id, &token).is_some());
+        // When that process exits, the next tick ends its token and its gateway.
+        let launch = providers.0.sessions.0.lock().unwrap()[0].launch.clone();
+        providers.0.sessions.claim(&launch, dead_pid());
+        providers.tick();
+        assert_eq!(providers.0.sessions.check(&server.id, &token), None, "the token ended with its process");
+        assert!(providers.0.own.lock().unwrap().is_empty(), "the gateway of the launch stopped");
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The id of a process that already exited.
+    fn dead_pid() -> i32 {
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id() as i32;
+        child.wait().unwrap();
+        pid
+    }
+
+    #[test]
+    fn a_launch_uses_the_running_gateway_and_stopping_it_ends_the_token() {
+        let dir = directory("saved");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let mut server = sample();
+        server.port = suggest_port(&[], 0).unwrap();
+        providers.start(&server).unwrap();
+        assert!(providers.is_on(&server.id));
+        let lines = Arc::new(AtomicUsize::new(0));
+        let count = lines.clone();
+        let open = move |_: &str, _: &str| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        providers.launch(&server, &Client::Codex, None, None, "/bin/zsh", &open).unwrap();
+        assert!(providers.0.own.lock().unwrap().is_empty());
+        assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 1);
+        providers.stop(&server.id);
+        assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
+        assert!(!providers.is_on(&server.id));
+
+        // A launch that cannot open revokes its token at once.
+        let failing = |_: &str, _: &str| Err("proxyLaunchFailed");
+        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &failing), Err("proxyLaunchFailed"));
+        assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
+        assert!(providers.0.own.lock().unwrap().is_empty());
+        assert_eq!(lines.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quitting_ends_every_token_and_gateway() {
+        let dir = directory("quit");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let mut server = sample();
+        server.port = suggest_port(&[], 0).unwrap();
+        server.quick_start = true;
+        providers.start_quick(&[server.clone()]);
+        assert!(providers.is_on(&server.id));
+        let open = |_: &str, _: &str| Ok(());
+        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &open).unwrap();
+        providers.stop_all();
+        assert!(!providers.is_on(&server.id));
+        assert_eq!(providers.statuses(&[server])[0].sessions, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

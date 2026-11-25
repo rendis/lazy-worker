@@ -23,6 +23,8 @@ png = "0.18"
 tauri = { version = "~2.12.7", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-updater = "2.14.1"
+# The version that rustls-platform-verifier already uses. It holds the provider keys in the Keychain.
+security-framework = "3.7.0"
 
 [target.'cfg(unix)'.dependencies]
 base64 = "0.22"
@@ -35,3 +37,7 @@ hmac = "0.12"
 spake2 = "0.4.0"
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.10"
+# The provider gateways. Both versions are the ones the updater already uses: HTTP/1.1, rustls with ring,
+# and the system's certificate check. The updater turns on `system-proxy`, so every gateway client calls `no_proxy`.
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring"] }

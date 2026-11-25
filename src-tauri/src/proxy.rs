@@ -1,7 +1,7 @@
 mod apps;
 mod server;
 
-pub use apps::{check_server, detect, launch, network};
+pub use apps::{check_server, detect, launch, network, open_in_terminal, valid_server};
 pub use server::{LogEntry, Peer};
 
 use serde::{Deserialize, Serialize};
