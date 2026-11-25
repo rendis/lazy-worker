@@ -63,6 +63,16 @@ impl Handler for Dispatcher {
         self.0.try_state::<Service>().ok_or("askpassNoKey")?.askpass(caller, prompt)
     }
 
+    fn attach(&self, peer: &str, token: &str) -> Result<(super::ssh::ShellName, Vec<String>), &'static str> {
+        self.0.try_state::<Service>().ok_or("shellUnavailable")?.attach(peer, token)
+    }
+
+    fn detach(&self, peer: &str, name: &super::ssh::ShellName) {
+        if let Some(service) = self.0.try_state::<Service>() {
+            service.detach(peer, name);
+        }
+    }
+
     fn shell_ended(&self, peer: &str) {
         if let Some(service) = self.0.try_state::<Service>() {
             service.shell_ended(peer);
@@ -94,6 +104,8 @@ struct Running {
     home: Option<PathBuf>,
     /// The uploads that devices have in progress here.
     uploads: Arc<Uploads>,
+    /// The tokens of the terminal shells that the person here asked for. See `attach`.
+    shell_tokens: super::attach::Tokens,
 }
 
 /// What forgetting a device leaves undone: our key stays in its `authorized_keys`, and only that
@@ -242,6 +254,7 @@ impl Service {
             line_needs_rewrite: Mutex::default(),
             home: own_home,
             uploads: Arc::default(),
+            shell_tokens: super::attach::Tokens::default(),
         })
     }
 
@@ -754,8 +767,36 @@ impl Service {
     pub fn open_shell(&self, id: &str) -> Result<(), &'static str> {
         let peer = DeviceId::parse(id)?;
         let running = self.running()?;
+        self.device(id).ok_or("notPermitted")?.destination()?;
+        let program = super::askpass::program().ok_or("terminalFailed")?;
+        let token = running.shell_tokens.issue(&peer, super::attach::OPEN_FOR)?;
+        shell::open(&running.layout, &program, &peer, &token)
+    }
+
+    /// Opens the master of one shell session for a terminal that the person here started, and
+    /// answers its name and the ssh arguments that attach to it. The token works once. The caller
+    /// was checked by the server to be this app's program.
+    pub fn attach(&self, id: &str, token: &str) -> Result<(super::ssh::ShellName, Vec<String>), &'static str> {
+        let peer = DeviceId::parse(id)?;
+        let running = self.running()?;
+        running.shell_tokens.take(id, token)?;
         let destination = self.device(id).ok_or("notPermitted")?.destination()?;
-        shell::open(&running.layout, &destination, &peer)
+        let name = super::ssh::ShellName::random()?;
+        super::ssh::open_shell_master(&running.layout, &destination, &peer, &name)?;
+        let command = super::ssh::shell_command(&running.layout, &destination, &peer, &name)?;
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_str().map(str::to_owned).ok_or("shellUnavailable"))
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok((name, args))
+    }
+
+    /// Closes the master of a shell session when its terminal ended.
+    pub fn detach(&self, id: &str, name: &super::ssh::ShellName) {
+        let (Ok(peer), Ok(running)) = (DeviceId::parse(id), self.running()) else { return };
+        if let Some(destination) = self.device(id).and_then(|device| device.destination().ok()) {
+            super::ssh::close_shell_master(&running.layout, &destination, &peer, name);
+        }
     }
 
     /// Opens the screen of a device that this one controls, in Screen Sharing. macOS asks for the password of the
@@ -770,8 +811,10 @@ impl Service {
     pub fn shell_command(&self, id: &str) -> Result<String, &'static str> {
         let peer = DeviceId::parse(id)?;
         let running = self.running()?;
-        let destination = self.device(id).ok_or("notPermitted")?.destination()?;
-        shell::copy_command(&running.layout, &destination, &peer)
+        self.device(id).ok_or("notPermitted")?.destination()?;
+        let program = super::askpass::program().ok_or("terminalFailed")?;
+        let token = running.shell_tokens.issue(&peer, super::attach::COPY_FOR)?;
+        shell::copy_command(&program, &peer, &token)
     }
 
     /// Runs the text of an action in the default terminal of the user, the way an action runs, so the
