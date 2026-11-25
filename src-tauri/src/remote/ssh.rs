@@ -2491,7 +2491,7 @@ mod tests {
             let head = tunnel.read_until(b"hello\n");
             if !head.ends_with(b"hello\n") {
                 tunnel.stream.end.close();
-                return Err(format!("{:?}", String::from_utf8_lossy(&head)));
+                return Err(format!("{:?} ({})", String::from_utf8_lossy(&head), tunnel.stream.end.reason()));
             }
             Ok(tunnel)
         }

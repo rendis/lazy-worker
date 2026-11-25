@@ -190,6 +190,10 @@ impl StreamEnd for SshStreamEnd {
             lease.release();
         }
     }
+
+    fn reason(&self) -> &'static str {
+        self.end.reason()
+    }
 }
 
 /// Finds where a controlled device answers now.

@@ -11,7 +11,7 @@
 //! (`ssh <device> -- stream passthrough`), which checks Control and serves it as its Pass-through:
 //! the public internet only, on ports 443 and 80. Each tunnel or request takes one stream, over a
 //! pool of master connections to that device (`remote::stream`). Everything of the launch ends when
-//! its client exits.
+//! its client exits. A connection that cannot get through is logged with the code of why.
 //!
 //! A desktop app (the App form of Claude or Codex) has a Chromium network stack, which cannot send
 //! the credentials of a proxy address. Its listener (`Admission::Open`) takes connections without a
@@ -90,8 +90,9 @@ struct Shared {
 }
 
 impl Shared {
-    /// Logs a connection of a keyless listener: when, where to, and how it went. Never its content.
-    fn record(&self, target: &str, outcome: &'static str) {
+    /// Logs a connection of a keyless listener: when, where to, how it went, and, when this Mac could
+    /// not open the way to the device, the code of why. Never its content.
+    fn record(&self, target: &str, outcome: &'static str, reason: Option<&'static str>) {
         let Some(client) = &self.client else { return };
         let entry = crate::proxy::LogEntry {
             id: self.next_entry.fetch_add(1, Ordering::Relaxed),
@@ -99,6 +100,7 @@ impl Shared {
             peer: client.chars().take(LOG_TEXT_LIMIT).collect(),
             target: target.chars().take(LOG_TEXT_LIMIT).collect(),
             outcome,
+            reason,
         };
         if let Ok(mut log) = self.log.lock() {
             if log.len() == LOG_LIMIT {
@@ -272,20 +274,34 @@ fn tunnel_outcome(line: &[u8]) -> &'static str {
     }
 }
 
-/// What the status line of the device means for the client: go on, or an answer of our own words.
-fn device_answer(line: &[u8]) -> Result<(), (&'static str, &'static str)> {
+/// Why the device refused a stream: one of our codes, never its text. `None` when it said nothing.
+fn refusal_code(code: Option<&str>) -> Option<&'static str> {
+    Some(match code? {
+        "notPermitted" => "notPermitted",
+        "notPaired" => "notPaired",
+        "passThroughOff" => "passThroughOff",
+        "busy" => "busy",
+        "appNotRunning" => "appNotRunning",
+        _ => "deviceRefused",
+    })
+}
+
+/// What the status line of the device means for the client: go on, or an answer of our own words,
+/// with the code of the refusal when the device sent one.
+fn device_answer(line: &[u8]) -> Result<(), (&'static str, &'static str, Option<&'static str>)> {
     let value: Option<serde_json::Value> = serde_json::from_slice(line.trim_ascii_end()).ok();
     if value.as_ref().and_then(|value| value.get("ok")).and_then(|ok| ok.as_str()) == Some("stream") {
         return Ok(());
     }
-    let code = value.as_ref().and_then(|value| value.get("error")).and_then(|code| code.as_str());
-    Err(match code {
+    let code = refusal_code(value.as_ref().and_then(|value| value.get("error")).and_then(|code| code.as_str()));
+    let (status, message) = match code {
         Some("notPermitted" | "notPaired") => ("403 Forbidden", "This Mac does not have Control on the other computer now."),
         Some("passThroughOff") => ("503 Service Unavailable", "The Pass-through is off on the other computer. Turn it on to use it."),
         Some("busy") => ("503 Service Unavailable", "The other computer has too many open connections from this Mac."),
         Some("appNotRunning") => ("502 Bad Gateway", "Lazy Worker is not running on the other computer."),
         _ => ("502 Bad Gateway", "Lazy Worker could not reach the other computer."),
-    })
+    };
+    Err((status, message, code))
 }
 
 fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
@@ -295,7 +311,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         let mut open = shared.open.lock().map_err(|_| io::Error::other("poisoned"))?;
         if open.len() >= MAX_OPEN {
             drop(open);
-            shared.record("", "blocked");
+            shared.record("", "blocked", Some("tooManyConnections"));
             return answer_status(&mut client, "503 Service Unavailable", "Too many connections at once.");
         }
         open.insert(id, Open { client: client.try_clone()?, end: None });
@@ -306,7 +322,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     }
     client.set_read_timeout(Some(HEAD_TIMEOUT))?;
     let Some((head, rest)) = read_head(&mut client)? else {
-        shared.record("", "invalid");
+        shared.record("", "invalid", None);
         return answer_status(&mut client, "400 Bad Request", "Lazy Worker could not read the request.");
     };
     // Only the key of this launch opens a stream of a keyed listener. Nothing else is read before it matches.
@@ -320,7 +336,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         }
     }
     if !proxy_request(&head) {
-        shared.record("", "invalid");
+        shared.record("", "invalid", None);
         return answer_status(&mut client, "400 Bad Request", "Lazy Worker forwards proxy requests only.");
     }
     let target = target_of(&head);
@@ -328,8 +344,8 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
 
     let DeviceStream { reader, mut writer, end } = match shared.streams.open(&shared.device, StreamTarget::PassThrough) {
         Ok(opened) => opened,
-        Err(_) => {
-            shared.record(&target, "unreachable");
+        Err(code) => {
+            shared.record(&target, "unreachable", Some(code));
             return answer_status(&mut client, "502 Bad Gateway", "Lazy Worker could not reach the other computer.");
         }
     };
@@ -343,7 +359,8 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         .and_then(|()| writer.write_all(&rest))
         .and_then(|()| writer.flush());
     if sent.is_err() {
-        shared.record(&target, "unreachable");
+        shared.record(&target, "unreachable", Some(end.reason()));
+        end.close();
         return answer_status(&mut client, "502 Bad Gateway", "Lazy Worker could not reach the other computer.");
     }
 
@@ -358,10 +375,12 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     let _ = (&mut reader).take(MAX_ANSWER).read_until(b'\n', &mut line);
-    if let Err((status, message)) = device_answer(&line) {
+    if let Err((status, message, code)) = device_answer(&line) {
         let _ = answered.send(());
+        // A stream that said nothing ended in ssh, which tells why.
+        let reason = code.unwrap_or_else(|| end.reason());
         end.close();
-        shared.record(&target, if status.starts_with("502") { "unreachable" } else { "blocked" });
+        shared.record(&target, if status.starts_with("502") { "unreachable" } else { "blocked" }, Some(reason));
         return answer_status(&mut client, status, message);
     }
     // A keyless listener logs whether the tunnel opened. The device answers its first line before the
@@ -380,7 +399,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         } else {
             "ok"
         };
-        shared.record(&target, outcome);
+        shared.record(&target, outcome, None);
     }
     let _ = answered.send(());
 
@@ -576,13 +595,17 @@ pub(crate) mod tests {
 
     #[test]
     fn a_keyless_listener_logs_refusals_and_a_keyed_one_logs_nothing() {
-        for (answer, request, target, outcome) in [
-            (&b"{\"ok\":\"stream\"}\nHTTP/1.1 403 Forbidden\r\n\r\n"[..], "CONNECT 10.0.0.2:22 HTTP/1.1\r\n\r\n", "10.0.0.2:22", "blocked"),
-            (b"{\"ok\":\"stream\"}\nHTTP/1.1 502 Bad Gateway\r\n\r\n", "CONNECT gone.example:443 HTTP/1.1\r\n\r\n", "gone.example:443", "unreachable"),
-            (b"{\"error\":\"notPermitted\"}\n", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "blocked"),
-            (b"{\"error\":\"appNotRunning\"}\n", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "unreachable"),
-            (b"{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\n\r\n", "GET http://example.com/a?b HTTP/1.1\r\nHost: example.com\r\n\r\n", "example.com:80", "ok"),
-            (b"{\"ok\":\"stream\"}\n", "GET /local HTTP/1.1\r\n\r\n", "", "invalid"),
+        for (answer, request, target, outcome, reason) in [
+            (&b"{\"ok\":\"stream\"}\nHTTP/1.1 403 Forbidden\r\n\r\n"[..], "CONNECT 10.0.0.2:22 HTTP/1.1\r\n\r\n", "10.0.0.2:22", "blocked", None),
+            (b"{\"ok\":\"stream\"}\nHTTP/1.1 502 Bad Gateway\r\n\r\n", "CONNECT gone.example:443 HTTP/1.1\r\n\r\n", "gone.example:443", "unreachable", None),
+            (b"{\"error\":\"notPermitted\"}\n", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "blocked", Some("notPermitted")),
+            (b"{\"error\":\"appNotRunning\"}\n", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "unreachable", Some("appNotRunning")),
+            // Text of the device never becomes a reason, only a code of ours.
+            (b"{\"error\":\"<b>x</b>\"}\n", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "unreachable", Some("deviceRefused")),
+            // A stream that ends without a word says why through its end.
+            (b"", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "unreachable", Some("streamFailed")),
+            (b"{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\n\r\n", "GET http://example.com/a?b HTTP/1.1\r\nHost: example.com\r\n\r\n", "example.com:80", "ok", None),
+            (b"{\"ok\":\"stream\"}\n", "GET /local HTTP/1.1\r\n\r\n", "", "invalid", None),
         ] {
             let (relay, _, _) = open_relay(answer);
             let mut client = connect(&relay);
@@ -591,7 +614,7 @@ pub(crate) mod tests {
             let _ = client.read_to_end(&mut reply);
             let log = relay.log();
             assert_eq!(log.len(), 1, "{request}");
-            assert_eq!((log[0].target.as_str(), log[0].outcome), (target, outcome), "{request}");
+            assert_eq!((log[0].target.as_str(), log[0].outcome, log[0].reason), (target, outcome, reason), "{request}");
         }
         let (relay, _, _) = relay(b"{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\n");
         let mut client = connect(&relay);
@@ -599,6 +622,31 @@ pub(crate) mod tests {
         let mut established = [0; 39];
         client.read_exact(&mut established).unwrap();
         assert!(relay.log().is_empty());
+    }
+
+    /// Opens nothing, as a pool of masters that is full does.
+    struct Refusing(&'static str);
+
+    impl DeviceStreams for Refusing {
+        fn open(&self, _: &str, _: StreamTarget) -> Result<DeviceStream, &'static str> {
+            Err(self.0)
+        }
+    }
+
+    #[test]
+    fn a_stream_that_cannot_open_is_logged_with_its_code_and_never_silent() {
+        for code in ["streamsFull", "sshSessionRefused", "sshUnreachable"] {
+            let relay = Relay::start(DEVICE, Admission::Open { client: "Codex".into() }, Arc::new(Refusing(code))).unwrap();
+            let mut client = connect(&relay);
+            client.write_all(b"CONNECT chatgpt.com:443 HTTP/1.1\r\nHost: chatgpt.com:443\r\n\r\n").unwrap();
+            let mut reply = String::new();
+            let _ = client.read_to_string(&mut reply);
+            assert!(reply.starts_with("HTTP/1.1 502"), "{reply}");
+            let log = relay.log();
+            assert_eq!((log[0].peer.as_str(), log[0].target.as_str(), log[0].outcome, log[0].reason), ("Codex", "chatgpt.com:443", "unreachable", Some(code)));
+            let shown = serde_json::to_value(&log[0]).unwrap();
+            assert_eq!(shown["reason"], code);
+        }
     }
 
     #[test]
