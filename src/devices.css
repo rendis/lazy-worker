@@ -654,3 +654,11 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
   font-variant-numeric: tabular-nums;
 }
 .mailbox-count[hidden] { display: none; }
+
+/* What this Mac shares with a device: the choice sits at the end of its row, and the servers open under it. */
+.share-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.share-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-choice { display: grid; flex: none; width: 272px; }
+.share-choice button { gap: 4px; padding-inline: 6px; font-size: 12.5px; }
+.share-choice button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.share-none { margin: 6px 2px; }

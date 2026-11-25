@@ -1,7 +1,7 @@
 import "./devices.css";
 import {
   desktop, type ActionSchedule, type Controller, type ControllerPermission, type DeviceKind, type DevicesOverview,
-  type DiscoveredDevice, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
+  type DiscoveredDevice, type HubShare, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
   type RemoteLogEntry, type RemoteTool, type SavedAction, type ScreenSharing, type ShellState, type Statuses,
 } from "./desktop";
 import { mountActionWindows, type Target } from "./device-actions";
@@ -13,6 +13,7 @@ import { formatBytes, type FilesGrant, type FileShare } from "./files";
 import guideImage13 from "./assets/guide/remote-login-13.png";
 import { messages, type Language, type Message } from "./messages";
 import { tools } from "./modules";
+import { anyIcon } from "./cards";
 import { h, icon, type Child } from "./proxy";
 import { enterNode, fadeText, only, setHidden } from "./motion";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
@@ -40,6 +41,10 @@ const appPoll = 5000;
 /** How long an application gets to show as open after the device accepted the request. */
 const openSettle = 1000;
 const closeDelay = 300;
+/** How often what is shared with an open device is read again, in milliseconds. It tells whether its connections are ready. */
+const sharePoll = 3000;
+/** How long after a change of what is shared it is read again, so the connections that opened show as ready. */
+const shareSettle = 1600;
 /** How often the tools of an open device are read, in milliseconds. */
 const toolPoll = 2000;
 /** How often the session of an open device is read again, in milliseconds. It tells what the device allows and whether its shell is on. */
@@ -261,6 +266,11 @@ export function mountDevices(host: Host) {
   /** The devices whose Refresh button was pressed and has not finished. */
   const refreshing = new Set<string>();
   let reachTicker: number | undefined;
+  /** The provider servers of this Mac, which it can share with a device. The names are its own. */
+  let providerServers: { id: string; name: string; icon: string }[] = [];
+  /** The devices whose change of what is shared is on its way, with how many. */
+  const savingShares = new Map<string, number>();
+  let shareTicker: number | undefined;
 
   function isOpen(key: string, fallback = false): boolean {
     return opened[key] ?? fallback;
@@ -1371,6 +1381,14 @@ export function mountDevices(host: Host) {
     }
     // A use, a refusal, or a gateway change names its server. Each shows the name the server has here.
     if (["providerStream", "providerStreamRefused", "providerGatewayOn", "providerGatewayOff"].includes(entry.request)) return providerNames.get(entry.detail) ?? entry.detail;
+    // A shared service names what it was: the Pass-through, or a provider server of this Mac.
+    if (entry.request === "hubShareServed" || entry.request === "hubShareRefused") {
+      if (entry.detail === "passthrough") return t("hubSharePassThrough");
+      if (entry.detail.startsWith("provider:")) {
+        const id = entry.detail.slice("provider:".length);
+        return providerNames.get(id) ?? id;
+      }
+    }
     return entry.size === undefined ? entry.detail : `${entry.detail} · ${formatBytes(entry.size, host.language())}`;
   }
 
@@ -2176,6 +2194,7 @@ export function mountDevices(host: Host) {
     watchSessions();
     watchLog();
     watchReach();
+    watchShares();
     confirming = undefined;
     if (cleared || wasConfirming) render();
   }
@@ -2835,6 +2854,178 @@ export function mountDevices(host: Host) {
   bind(appsSearch, "appsSearch", "placeholder");
   bind(appsSearch, "appsSearch", "aria-label");
 
+  type ShareMode = "none" | "all" | "chosen";
+  const shareModes: { id: ShareMode; label: Message; tip: Message; icon: string }[] = [
+    { id: "none", label: "hubShareNone", tip: "hubShareNoneTip", icon: "x" },
+    { id: "all", label: "hubShareAll", tip: "hubShareAllTip", icon: "layers" },
+    { id: "chosen", label: "hubShareChosen", tip: "hubShareChosenTip", icon: "check" },
+  ];
+
+  function sharesAnything(share: HubShare): boolean {
+    return share.passThrough || share.allProviders || share.providers.length > 0;
+  }
+
+  function shareModeOf(share: HubShare): ShareMode {
+    return share.allProviders ? "all" : share.providers.length > 0 ? "chosen" : "none";
+  }
+
+  /**
+   * Saves what this Mac shares with a device. The row shows the change at once, and a failure puts it back and says why.
+   * Turning something off ends its connections there at once.
+   */
+  async function saveShare(id: string, share: HubShare): Promise<void> {
+    const device = overview?.devices.find(item => item.id === id);
+    if (!device) return;
+    if (JSON.stringify(device.share) === JSON.stringify(share)) {
+      render();
+      return;
+    }
+    const before = device.share;
+    device.share = share;
+    if (!sharesAnything(share)) device.shareChannels = 0;
+    savingShares.set(id, (savingShares.get(id) ?? 0) + 1);
+    render();
+    try {
+      await desktop.setHubShare(id, share);
+    } catch (error) {
+      const current = overview?.devices.find(item => item.id === id);
+      if (current) current.share = before;
+      host.fail(error);
+    }
+    const left = (savingShares.get(id) ?? 1) - 1;
+    if (left > 0) savingShares.set(id, left);
+    else savingShares.delete(id);
+    render();
+    void readShares();
+    window.setTimeout(() => void readShares(), shareSettle);
+  }
+
+  /** Reads what is shared with each device again, and how many connections wait there. A device that saves now keeps its choice. */
+  async function readShares(): Promise<void> {
+    if (!overview) return;
+    try {
+      const next = await desktop.getDevices();
+      for (const device of overview.devices) {
+        const fresh = next.devices.find(item => item.id === device.id);
+        if (!fresh || savingShares.has(device.id)) continue;
+        device.share = fresh.share;
+        device.shareChannels = fresh.shareChannels;
+      }
+      render();
+    } catch {
+      // The tab keeps what it showed.
+    }
+  }
+
+  function watchingShares(): boolean {
+    return !deviceList.closest("[hidden]") && (overview?.devices ?? []).some(device => showsTab(`r:${device.id}`, "share", "tools"));
+  }
+
+  /** Reads the shares while a device shows its Share tab. */
+  function watchShares(): void {
+    if (!watchingShares()) {
+      if (shareTicker !== undefined) window.clearInterval(shareTicker);
+      shareTicker = undefined;
+      return;
+    }
+    shareTicker ??= window.setInterval(() => {
+      if (watchingShares()) void readShares();
+      else watchShares();
+    }, sharePoll);
+  }
+
+  /**
+   * What this Mac shares with a device: its Pass-through, and its provider servers as none, all, or chosen. The device
+   * never connects here. This Mac opens the connections, so the device only needs to wait for them.
+   */
+  function shareTab(device: RemoteDevice) {
+    let latest = device;
+    let mode = shareModeOf(device.share);
+    /** The servers chosen last, so choosing Chosen again brings them back. */
+    let remembered = [...device.share.providers];
+    const ownSwitch = (input: HTMLInputElement) => h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" }));
+
+    const passInput = h("input", { type: "checkbox", switch: true, role: "switch" });
+    bind(passInput, "hubSharePassThrough", "aria-label");
+    passInput.addEventListener("change", () => void saveShare(latest.id, { ...latest.share, passThrough: passInput.checked }));
+    const passRow = h("label", { class: "device-row" },
+      h("span", { class: "action-icon" }, icon("server")),
+      h("div", { class: "device-row-text" }, bind(h("strong"), "hubSharePassThrough"), bind(h("span", { class: "setting-note" }), "hubSharePassThroughNote")),
+      h("div", { class: "device-end" }, ownSwitch(passInput)));
+
+    const choose = (next: ShareMode): void => {
+      const share = latest.share;
+      if (share.providers.length > 0) remembered = [...share.providers];
+      mode = next;
+      void saveShare(latest.id, {
+        passThrough: share.passThrough,
+        allProviders: next === "all",
+        providers: next === "chosen" ? remembered.filter(id => providerServers.some(server => server.id === id)) : [],
+      });
+      render();
+    };
+    const buttons = shareModes.map(({ id, label, tip, icon: name }) => {
+      const button = bind(bind(h("button", { type: "button", class: "tip", "aria-pressed": "false" }, icon(name), bind(h("span"), label)), tip, "data-tip"), tip, "aria-description");
+      button.addEventListener("click", () => choose(id));
+      return { id, button };
+    });
+    const choice = h("div", { class: "segments segment-icons share-choice", role: "group", style: `--segment-count: ${buttons.length}` },
+      ...buttons.map(entry => entry.button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+    bind(choice, "hubShareProviders", "aria-label");
+    const providersRow = h("div", { class: "device-row" },
+      h("span", { class: "action-icon" }, icon("key-round")),
+      h("div", { class: "device-row-text" }, bind(h("strong"), "hubShareProviders"), bind(h("span", { class: "setting-note" }), "hubShareProvidersNote")),
+      h("div", { class: "device-end" }, choice));
+
+    type ServerItem = { id: string; name: string; icon: string };
+    const serverHost = h("div", {});
+    const serverList = list<ServerItem>(serverHost, server => JSON.stringify([server.name, server.icon]), server => {
+      const input = h("input", { type: "checkbox", switch: true, role: "switch", "aria-label": server.name });
+      input.addEventListener("change", () => {
+        const chosen = latest.share.providers.filter(id => id !== server.id);
+        if (input.checked) chosen.push(server.id);
+        remembered = chosen;
+        void saveShare(latest.id, { ...latest.share, allProviders: false, providers: chosen });
+      });
+      return {
+        root: h("label", { class: "device-row share-server-row" },
+          h("span", { class: "action-icon" }, anyIcon(server.icon)),
+          h("div", { class: "device-row-text" }, h("strong", {}, server.name)),
+          h("div", { class: "device-end" }, ownSwitch(input))),
+        update(): void {
+          input.checked = latest.share.providers.includes(server.id);
+        },
+      };
+    });
+    const noServers = bind(h("p", { class: "setting-note share-none" }), "hubShareNoServers");
+    const chosenBody = h("div", { class: "collapse", inert: true }, h("div", {}, serverHost, noServers));
+
+    const status = h("span", { class: "section-summary share-status", role: "status" });
+    const tip = bind(bind(h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info")), "hubShareTip", "data-tip"), "hubShareTip", "aria-label");
+    const head = h("div", { class: "tab-head" }, h("span", { class: "share-title" }, bind(h("span", { class: "setting-label" }), "hubShareTitle"), tip), status);
+    const body = tabBody(h("div", { class: "device-rows" }, passRow, providersRow, chosenBody));
+
+    return {
+      panel: tabColumn(body, head),
+      update(current: RemoteDevice): { ready: boolean; shared: boolean } {
+        latest = current;
+        const derived = shareModeOf(current.share);
+        // Chosen with no server yet saves as None, so this tab keeps the choice until a server is picked.
+        if (derived !== "none" || mode === "all") mode = derived;
+        passInput.checked = current.share.passThrough;
+        for (const { id, button } of buttons) setAttribute(button, "aria-pressed", String(id === mode));
+        serverList.sync(providerServers);
+        noServers.hidden = providerServers.length > 0;
+        chosenBody.toggleAttribute("data-open", mode === "chosen");
+        chosenBody.inert = mode !== "chosen";
+        const shared = sharesAnything(current.share);
+        const ready = shared && current.online === true && current.shareChannels > 0;
+        fadeText(status, current.online === false ? t("routeNotAvailable") : !shared ? t("hubShareNothing") : ready ? t("hubShareReady") : t("hubShareConnecting"));
+        return { ready, shared };
+      },
+    };
+  }
+
   function remoteBody(device: RemoteDevice) {
     const key = `r:${device.id}`;
     const toolRows = h("div", {});
@@ -2891,11 +3082,13 @@ export function mountDevices(host: Host) {
       h("div", { class: "device-end shell-buttons" }, filesOpen.root));
     const connectBody = tabBody(h("div", { class: "device-rows" }, terminalRow, screenRow, filesRow));
 
+    const share = shareTab(device);
     const tabs = tabset(key, fill(t("tabListOther"), { name: device.name }), [
       { id: "tools", title: "tools", panel: tabColumn(toolsBody) },
       { id: "apps", title: "sectionApplications", panel: tabColumn(appsBody) },
       { id: "actions", title: "sectionActions", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
       { id: "connect", title: "tabConnect", panel: tabColumn(connectBody) },
+      { id: "share", title: "tabShare", panel: share.panel },
     ], true, () => {});
 
     const offline = h("p", { class: "setting-note device-offline" }, t("deviceOfflineNote"));
@@ -2916,6 +3109,9 @@ export function mountDevices(host: Host) {
         tabs.summary("tools", toolsError ? "" : fill(t("tabToolsSummary"), { on: known.filter(tool => tool.running).length, total: known.length }));
 
         latest = current;
+        const shareState = share.update(current);
+        // The tab shows a dot while the connections wait ready there, and three dots while they open.
+        tabs.summary("share", shareState.ready ? t("hubShareReady") : shareState.shared && current.online === true ? "…" : "", shareState.ready);
         const state = appsOf(current.id);
         const listed = state.apps ?? [];
         const denied = state.permitted === false;
@@ -3090,6 +3286,7 @@ export function mountDevices(host: Host) {
     watchSessions();
     watchLog();
     watchReach();
+    watchShares();
     if (built) {
       built = false;
       host.refreshIcons();
@@ -3105,7 +3302,10 @@ export function mountDevices(host: Host) {
       ]);
       if (current !== requested) return;
       overview = next;
-      if (servers) providerNames = new Map(servers.map(server => [server.id, server.name]));
+      if (servers) {
+        providerNames = new Map(servers.map(server => [server.id, server.name]));
+        providerServers = servers.map(({ id, name, icon }) => ({ id, name, icon }));
+      }
     } catch {
       // Keep the last list. A first failure still shows this device, without its details.
       overview ??= {

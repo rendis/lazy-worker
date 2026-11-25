@@ -42,13 +42,16 @@ export type ProxyApp = {
 };
 /**
  * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `devicePlan` leaves through the
- * Pass-through of a paired device, over SSH.
+ * Pass-through of a paired device, over SSH. `hubPassThrough` and `hubProvider` leave through what a hub shares with this
+ * Mac: the hub controls this Mac, and its connections wait here.
  */
 export type ClientRoute =
   | { kind: "plan" }
   | { kind: "provider"; server: string }
   | { kind: "devicePlan"; device: string }
-  | { kind: "deviceProvider"; device: string; server: string };
+  | { kind: "deviceProvider"; device: string; server: string }
+  | { kind: "hubPassThrough"; hub: string }
+  | { kind: "hubProvider"; hub: string; server: string };
 export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 export type ProxySettings = {
@@ -178,6 +181,14 @@ export type TlsHostCheck = { host: string } & (
   | { state: "untrustedIssuer"; issuer: TlsIssuer }
   | { state: "unreachable"; code: string });
 export type PassThroughCheck = { hosts: TlsHostCheck[]; checkedAt: number };
+/** What a hub shares with this Mac. The names come from another device, so they are only ever set as text. */
+export type HubShareList = {
+  hub: string;
+  name: string;
+  shares: { passThrough: boolean; passThroughOn: boolean; providers: SharedProviderServer[] };
+  /** Keys `passthrough` and `provider:<id>`: whether a standby connection waits now. */
+  ready: Record<string, boolean>;
+};
 /** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
 export type ProviderModelList = { anthropic: string[]; responses: string[] };
 export type NotificationMode = "off" | "app" | "system";
@@ -338,7 +349,16 @@ export type RemoteDevice = {
   tools: RemoteTool[];
   /** The bundle identifiers of the apps the user chose to see first. The view reads the list itself. */
   apps: { pinned: string[] };
+  /** What this Mac shares with the device as its hub. */
+  share: HubShare;
+  /** Idle standby connections that wait on the device now. More than zero means the device can use what is shared. */
+  shareChannels: number;
 };
+/**
+ * What the hub shares with a controlled device. `allProviders` means every provider server of the hub, those added
+ * later too, and then `providers` is empty. Otherwise `providers` holds the chosen server ids.
+ */
+export type HubShare = { passThrough: boolean; allProviders: boolean; providers: string[] };
 /** How this device lets others in over SSH. `macosMajor` is the major version of macOS. */
 export type RemoteAccess = {
   remoteLogin: "off" | "on";
@@ -806,6 +826,17 @@ function previewMailboxChanged(party: MailboxParty): void {
 /** Devices that a preview paired with, so the list shows them. */
 const previewDeviceAdditions: RemoteDevice[] = [];
 let previewOldChecked = false;
+/** What this Mac shares with each sample device as its hub, and when it was last changed. A change lasts until the page reloads. */
+const previewHubShares = new Map<string, HubShare>();
+const previewHubSharedAt = new Map<string, number>();
+/** A device whose share is on shows its connections as ready some seconds after the change. */
+const previewHubReadyAfter = 1500;
+function previewHubShareOf(id: string, online: boolean | null): Pick<RemoteDevice, "share" | "shareChannels"> {
+  const share = previewHubShares.get(id) ?? { passThrough: false, allProviders: false, providers: [] };
+  const shared = share.passThrough || share.allProviders || share.providers.length > 0;
+  const ready = shared && online === true && Date.now() - (previewHubSharedAt.get(id) ?? 0) > previewHubReadyAfter;
+  return { share: { ...share, providers: [...share.providers] }, shareChannels: ready ? 2 : 0 };
+}
 /** The provider servers of sample devices whose gateway runs, by device and server id. A change lasts until the page reloads. */
 const previewRemoteProvidersOn = new Set(["studio p-studio-kimi", "lab p-lab-openrouter"]);
 let previewLog: RemoteLogEntry[] | undefined;
@@ -1090,19 +1121,20 @@ function previewDevices(): DevicesOverview {
         id: "studio", name: "iMac del estudio", kind: "desktop", online: true,
         user: "studio", host: "imac-del-estudio.local", port: 22, added: now - 12 * 86400,
         tools: [{ id: "activity", running: true }, { id: "caffeinate", running: false }],
-        apps: { pinned: [...previewPinned] },
+        apps: { pinned: [...previewPinned] }, ...previewHubShareOf("studio", true),
       },
       {
         id: "old", name: "MacBook Air de la oficina con un nombre muy largo para probar el ajuste", kind: "laptop",
         user: "oficina", host: "192.168.1.40", port: 22, added: now - 90 * 86400,
-        online: false, tools: [], apps: { pinned: [] },
+        online: false, tools: [], apps: { pinned: [] }, ...previewHubShareOf("old", false),
       },
       // `?route-samples` adds a device that gave this Mac no Control, so its provider servers show without use.
       ...previewQuery.has("route-samples") ? [{
         id: "lab", name: "Mac mini del laboratorio", kind: "desktop" as const, online: true,
         user: "lab", host: "mac-mini.local", port: 22, added: now - 3 * 86400, tools: [], apps: { pinned: [] },
+        ...previewHubShareOf("lab", true),
       }] : [],
-      ...previewDeviceAdditions.map(device => ({ ...device })),
+      ...previewDeviceAdditions.map(device => ({ ...device, ...previewHubShareOf(device.id, device.online) })),
     ],
   };
 }
@@ -1839,6 +1871,56 @@ export const desktop = {
       checkedAt: Math.floor(Date.now() / 1000),
     };
   },
+  /**
+   * Saves what this Mac shares with the controlled device `id`: its Pass-through and its provider servers. Turning
+   * something off ends its connections at once. `allProviders` means every server, and then `providers` is empty.
+   */
+  async setHubShare(id: string, share: HubShare): Promise<void> {
+    if (native) return call("setHubShare", { id, share });
+    if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+    if (share.allProviders && share.providers.length > 0) throw "badRequest";
+    previewHubShares.set(id, { ...share, providers: [...share.providers] });
+    previewHubSharedAt.set(id, Date.now());
+  },
+  /**
+   * What the hubs that control this Mac share with it. A preview: with `?hub-samples` the first controller shares its
+   * Pass-through and two provider servers, and `?hub-off` turns its Pass-through off there.
+   */
+  async getHubShares(): Promise<HubShareList[]> {
+    if (native) return call("getHubShares");
+    if (!previewQuery.has("hub-samples")) return [];
+    const controller = previewControllerList()[0];
+    if (!controller) return [];
+    const kimi: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
+    const deepseek: ProviderModels = { opus: "deepseek-v4-pro", sonnet: "deepseek-v4-pro", haiku: "deepseek-v4-flash", codex: "", codexReview: null, codexSubagent: null };
+    const passThroughOn = !previewQuery.has("hub-off");
+    return [{
+      hub: controller.id, name: controller.name,
+      shares: {
+        passThrough: true, passThroughOn,
+        providers: [
+          { id: "p-hub-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models: kimi },
+          { id: "p-hub-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: true, hasKey: true, anthropic: true, responses: false, models: deepseek },
+        ],
+      },
+      ready: { passthrough: true, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false },
+    }];
+  },
+  /** The TLS check of the Pass-through that a hub shares with this Mac. The answer has the shape of `checkPassThrough`. */
+  async checkHubPassThrough(hub: string, again: boolean): Promise<PassThroughCheck> {
+    if (native) return call("checkHubPassThrough", { hub, again });
+    const shared = (await desktop.getHubShares()).find(entry => entry.hub === hub);
+    if (!shared?.shares.passThrough) throw "hubNotShared";
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const issuer = { commonName: "WE1", organization: "Google Trust Services" };
+    return {
+      hosts: [
+        { host: "api.anthropic.com", state: "verified", issuer },
+        { host: "chatgpt.com", state: "verified", issuer },
+      ],
+      checkedAt: Math.floor(Date.now() / 1000),
+    };
+  },
   /** Checks now whether a device that this one controls answers. */
   async checkDevice(id: string): Promise<boolean> {
     if (native) return call("checkDevice", { id });
@@ -1874,7 +1956,7 @@ export const desktop = {
     const device: RemoteDevice = {
       id: Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(""),
       name: host, kind: "desktop", user, host, port: port ?? 22, added: Math.floor(Date.now() / 1000), online: true,
-      tools: [], apps: { pinned: [] },
+      tools: [], apps: { pinned: [] }, share: { passThrough: false, allProviders: false, providers: [] }, shareChannels: 0,
     };
     previewDeviceAdditions.push(device);
     return device;
@@ -1962,6 +2044,12 @@ export const desktop = {
   async launchProxyApp(id: string): Promise<void> {
     if (native) return call("launchProxyApp", { id });
     const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
+    if (app?.route.kind === "hubPassThrough") {
+      const hub = (await desktop.getHubShares()).find(entry => entry.hub === (app.route as { hub: string }).hub);
+      if (!hub?.shares.passThrough) throw "hubNotShared";
+      if (!hub.shares.passThroughOn) throw "passThroughOffOn";
+      if (!hub.ready.passthrough) throw "hubChannelUnavailable";
+    }
     if (app?.route.kind === "devicePlan") {
       if (app.command !== null && app.variant === "app" && (app.id === "claude" || app.id === "codex")) throw "passThroughAppEdited";
       const shared = await desktop.remoteSharedProviders(app.route.device);
@@ -2137,6 +2225,12 @@ export const desktop = {
       const entry = shared.servers.find(candidate => candidate.id === server);
       if (!shared.control || !entry) throw "providerNotShared";
       if (!entry.on) throw "providerOff";
+    }
+    if (app?.route.kind === "hubProvider") {
+      const { hub: id, server } = app.route;
+      const hub = (await desktop.getHubShares()).find(entry => entry.hub === id);
+      if (!hub?.shares.providers.some(entry => entry.id === server)) throw "hubNotShared";
+      if (!hub.ready[`provider:${server}`]) throw "hubChannelUnavailable";
     }
     if (app?.route.kind === "provider" && !previewProvidersOn.has(app.route.server)) throw "providerOff";
   },
