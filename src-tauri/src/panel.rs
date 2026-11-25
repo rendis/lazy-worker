@@ -27,9 +27,8 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
     if crate::presentation::is_hidden(app) {
         return Ok(());
     }
-    let panel = window(app)?;
-    panel.show()?;
-    panel.set_focus()
+    // Before its page has painted, the panel shows when it does.
+    crate::reveal::show(&window(app)?)
 }
 
 pub fn hide_for_presentation(app: &AppHandle) -> tauri::Result<bool> {
