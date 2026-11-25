@@ -1,15 +1,14 @@
 mod apps;
 mod server;
 
-pub use apps::{check_server, detect, launch, network, open_in_terminal};
-pub use server::{LogEntry, Peer};
+pub use apps::{detect, launch, network, open_in_terminal};
+pub use server::{LogEntry, Peer, Streams};
 
 use serde::{Deserialize, Serialize};
 use server::Server;
-use std::{net::IpAddr, time::Instant};
+use std::time::Instant;
 
 const DEFAULT_PORT: u16 = 8899;
-const MAX_ALLOWED: usize = 64;
 const MAX_APPS: usize = 32;
 const MAX_COMMAND: usize = 2000;
 
@@ -38,14 +37,11 @@ pub enum Route {
     /// The tool's own plan, straight from this Mac.
     #[default]
     Plan,
-    /// The tool's own plan, through the Pass-through at the typed server address of the Client view.
-    /// Temporary: the Pass-through of a paired device, reached over SSH, replaces it.
-    PassThrough,
     /// A provider server of this Mac.
     Provider { server: String },
-    /// The tool's own plan, through the Pass-through of a paired device. Not offered yet.
+    /// The tool's own plan, through the Pass-through of a paired device, over SSH.
     DevicePlan { device: String },
-    /// A provider server of a paired device. Not offered yet.
+    /// A provider server of a paired device, over SSH.
     DeviceProvider { device: String, server: String },
 }
 
@@ -53,16 +49,12 @@ impl Route {
     /// Keeps a route whose ids are well formed. Any other falls back to the plan from this Mac.
     fn sanitized(self) -> Self {
         let valid = match &self {
-            Self::Plan | Self::PassThrough => true,
+            Self::Plan => true,
             Self::Provider { server } => is_slug(server),
             Self::DevicePlan { device } => is_device(device),
             Self::DeviceProvider { device, server } => is_device(device) && is_slug(server),
         };
         if valid { self } else { Self::Plan }
-    }
-
-    pub fn is_provider(&self) -> bool {
-        matches!(self, Self::Provider { .. } | Self::DeviceProvider { .. })
     }
 }
 
@@ -146,8 +138,9 @@ struct SavedApp {
     quick_start: bool,
     #[serde(default)]
     variant: Variant,
+    /// Read as it came, because a route saved before step 4 may be `passThrough`.
     #[serde(default)]
-    route: Option<Route>,
+    route: Option<serde_json::Value>,
     #[serde(default)]
     connection: Connection,
     #[serde(default)]
@@ -157,15 +150,20 @@ struct SavedApp {
 }
 
 impl SavedApp {
-    /// A provider answered on this Mac, and its connection is dropped. Otherwise Proxy went through
-    /// the typed address, which counts only when it is one. Direct, or no address, is the plan from this Mac.
-    fn into_app(self, has_server: bool) -> ProxyApp {
-        let route = self.route.unwrap_or(match (self.provider, self.connection) {
-            (Some(server), _) => Route::Provider { server },
-            (None, Connection::Proxy) if has_server => Route::PassThrough,
-            (None, _) => Route::Plan,
-        });
-        ProxyApp {
+    /// A provider answered on this Mac, and its connection is dropped. A client that went through
+    /// a typed Pass-through address, which is gone, leaves from this Mac and says so once: the second
+    /// value is true. Proxy counted only with a usable address. Direct, or no address, is the plan too.
+    fn into_app(self, has_server: bool) -> (ProxyApp, bool) {
+        let (route, moved) = match self.route {
+            Some(value) if value.get("kind").and_then(|kind| kind.as_str()) == Some("passThrough") => (Route::Plan, true),
+            Some(value) => (serde_json::from_value(value).unwrap_or_default(), false),
+            None => match (self.provider, self.connection) {
+                (Some(server), _) => (Route::Provider { server }, false),
+                (None, Connection::Proxy) if has_server => (Route::Plan, true),
+                (None, _) => (Route::Plan, false),
+            },
+        };
+        let app = ProxyApp {
             id: self.id,
             name: self.name,
             icon: self.icon,
@@ -174,18 +172,27 @@ impl SavedApp {
             variant: self.variant,
             route,
             models: self.models,
-        }
+        };
+        (app, moved)
     }
+}
+
+/// A server address of the Client view, before step 4. Read for migration only.
+fn valid_server(server: &str) -> bool {
+    server.rsplit_once(':').is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok_and(|port| port != 0))
 }
 
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxySettings {
     pub role: Role,
+    /// The loopback port of this Mac's Pass-through.
     pub port: u16,
-    pub allowed: Vec<String>,
-    pub server: String,
     pub apps: Vec<ProxyApp>,
+    /// True once, when loading moved a client off the typed Pass-through address that step 4 removed.
+    /// The app then says so in the bell and saves the preferences. Never saved.
+    #[serde(skip)]
+    pub moved: bool,
 }
 
 impl Default for ProxySettings {
@@ -193,8 +200,7 @@ impl Default for ProxySettings {
         Self {
             role: Role::default(),
             port: DEFAULT_PORT,
-            allowed: Vec::new(),
-            server: String::new(),
+            moved: false,
             apps: vec![
                 ProxyApp::built_in("claude", "Claude", "sparkles"),
                 ProxyApp::built_in("codex", "Codex", "terminal"),
@@ -204,34 +210,37 @@ impl Default for ProxySettings {
 }
 
 impl<'de> Deserialize<'de> for ProxySettings {
-    /// Reads saved settings, and moves clients saved before `Route` to a route.
+    /// Reads saved settings, and moves clients saved before `Route` to a route. The address list
+    /// and the typed server address of the LAN listener are gone: their old values are ignored.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(default, rename_all = "camelCase")]
         struct Saved {
             role: Role,
             port: u16,
-            allowed: Vec<String>,
             server: String,
             apps: Option<Vec<SavedApp>>,
         }
         impl Default for Saved {
             fn default() -> Self {
-                Self { role: Role::default(), port: DEFAULT_PORT, allowed: Vec::new(), server: String::new(), apps: None }
+                Self { role: Role::default(), port: DEFAULT_PORT, server: String::new(), apps: None }
             }
         }
         let saved = Saved::deserialize(deserializer)?;
-        let has_server = apps::valid_server(saved.server.trim());
-        Ok(Self {
-            role: saved.role,
-            port: saved.port,
-            allowed: saved.allowed,
-            server: saved.server,
-            apps: match saved.apps {
-                Some(apps) => apps.into_iter().map(|app| app.into_app(has_server)).collect(),
-                None => Self::default().apps,
-            },
-        })
+        let has_server = valid_server(saved.server.trim());
+        let mut moved = false;
+        let apps = match saved.apps {
+            Some(apps) => apps
+                .into_iter()
+                .map(|app| {
+                    let (app, was_moved) = app.into_app(has_server);
+                    moved |= was_moved;
+                    app
+                })
+                .collect(),
+            None => Self::default().apps,
+        };
+        Ok(Self { role: saved.role, port: saved.port, apps, moved })
     }
 }
 
@@ -249,15 +258,6 @@ impl ProxySettings {
         if self.port < 1024 {
             self.port = DEFAULT_PORT;
         }
-        let mut allowed: Vec<String> = Vec::new();
-        for address in self.allowed_addresses() {
-            let address = address.to_string();
-            if !allowed.contains(&address) && allowed.len() < MAX_ALLOWED {
-                allowed.push(address);
-            }
-        }
-        self.allowed = allowed;
-        self.server = self.server.trim().chars().take(255).collect();
 
         let mut apps: Vec<ProxyApp> = Vec::new();
         for mut app in std::mem::take(&mut self.apps) {
@@ -267,8 +267,9 @@ impl ProxySettings {
                 .map(|command| command.trim().to_owned())
                 .filter(|command| !command.is_empty() && command.len() <= MAX_COMMAND);
             app.route = std::mem::take(&mut app.route).sanitized();
-            // A desktop app may not read a provider's address, so a built-in tool needs its Code form for one.
-            if app.route.is_provider() && app.variant == Variant::App && app.command.is_none() {
+            // A desktop app may not read a provider's address or the proxy key of a launch, so a built-in
+            // tool needs its Code form for either.
+            if app.route != Route::Plan && app.variant == Variant::App && app.command.is_none() {
                 app.route = Route::Plan;
             }
             let models = &mut app.models;
@@ -281,7 +282,7 @@ impl ProxySettings {
             let usable = is_slug(&app.id)
                 && is_slug(&app.icon)
                 && !app.name.is_empty()
-                && (app.command.is_some() || apps::built_in(&app.id, app.variant, false).is_some())
+                && (app.command.is_some() || apps::built_in(&app.id, app.variant).is_some())
                 && apps.iter().all(|other| other.id != app.id);
             if usable && apps.len() < MAX_APPS {
                 apps.push(app);
@@ -302,14 +303,6 @@ impl ProxySettings {
                 app.route = Route::Plan;
             }
         }
-    }
-
-    fn allowed_addresses(&self) -> Vec<IpAddr> {
-        self.allowed
-            .iter()
-            .filter_map(|address| address.trim().parse::<IpAddr>().ok())
-            .map(|address| address.to_canonical())
-            .collect()
     }
 }
 
@@ -377,7 +370,6 @@ impl Proxy {
             return;
         };
         if session.server.port() == settings.port {
-            session.server.set_allowed(settings.allowed_addresses());
             return;
         }
         let started_at = session.started_at;
@@ -399,14 +391,43 @@ impl Proxy {
             .unwrap_or_default()
     }
 
+    /// What serves the streams of paired devices, while the Pass-through runs. Off serves nobody.
+    pub fn streams(&mut self) -> Option<Streams> {
+        if self.status().mode == "off" {
+            return None;
+        }
+        self.session.as_ref().map(|session| session.server.streams())
+    }
+
     fn start(&mut self, settings: &ProxySettings, started_at: Instant) {
-        match Server::start(settings.port, settings.allowed_addresses()) {
+        match Server::start(settings.port) {
             Ok(server) => {
                 self.error = None;
                 self.session = Some(Session { server, started_at });
             }
             Err(error) => self.error = Some(error),
         }
+    }
+}
+
+/// A Pass-through for the tests of other modules. `any_target` lets it reach an upstream of the test
+/// on this machine, which the app's own Pass-through always refuses.
+#[cfg(test)]
+pub struct TestPassThrough(Server);
+
+#[cfg(test)]
+impl TestPassThrough {
+    pub fn start(any_target: bool) -> Self {
+        let policy = if any_target { server::Policy::any_target() } else { server::Policy::internet() };
+        Self(Server::start_with(0, policy).unwrap())
+    }
+
+    pub fn streams(&self) -> Streams {
+        self.0.streams()
+    }
+
+    pub fn log(&self) -> Vec<LogEntry> {
+        self.0.log()
     }
 }
 
@@ -431,8 +452,8 @@ mod tests {
         let mut settings: ProxySettings = serde_json::from_str(
             r#"{
                 "port": 80,
-                "allowed": ["192.168.1.33", "not an address", "192.168.1.33", "::ffff:10.0.0.2"],
-                "server": "  studio.local:8899 ",
+                "allowed": ["192.168.1.33"],
+                "server": "studio.local:8899",
                 "apps": [
                     {"id": "custom-a", "name": " Gemini ", "icon": "bot", "command": " gemini "},
                     {"id": "custom-b", "name": "No command", "icon": "bot", "command": "  "},
@@ -444,8 +465,9 @@ mod tests {
         .unwrap();
         settings.sanitize();
         assert_eq!(settings.port, 8899);
-        assert_eq!(settings.allowed, ["192.168.1.33", "10.0.0.2"]);
-        assert_eq!(settings.server, "studio.local:8899");
+        // The address list and the typed server address are gone, and are never written again.
+        let written = serde_json::to_value(&settings).unwrap();
+        assert!(written.get("allowed").is_none() && written.get("server").is_none() && written.get("moved").is_none());
         let apps: Vec<_> = settings
             .apps
             .iter()
@@ -487,18 +509,19 @@ mod tests {
             .unwrap()
         };
         let provider = Route::Provider { server: "p-kimi".into() };
-        // Direct is the plan from this Mac. Proxy, or no choice at all, goes through the typed address.
-        // A provider keeps answering on this Mac, and its connection is dropped.
-        assert_eq!(
-            routes(&saved("studio.local:8899")),
-            [Route::Plan, Route::PassThrough, Route::PassThrough, provider.clone(), provider.clone()]
-        );
-        // Without a usable address, nothing went through a Pass-through, so the plan leaves from this Mac.
-        assert_eq!(routes(&saved("studio.local")), [Route::Plan, Route::Plan, Route::Plan, provider.clone(), provider]);
+        // The typed Pass-through address is gone, so every plan leaves from this Mac. A client that
+        // went through it says so once. A provider keeps answering on this Mac.
+        let with_address = saved("studio.local:8899");
+        assert_eq!(routes(&with_address), [Route::Plan, Route::Plan, Route::Plan, provider.clone(), provider.clone()]);
+        assert!(with_address.moved);
+        // Without a usable address, nothing went through a Pass-through, so nothing moved.
+        let without = saved("studio.local");
+        assert_eq!(routes(&without), [Route::Plan, Route::Plan, Route::Plan, provider.clone(), provider]);
+        assert!(!without.moved);
         // The old fields are read, never written again.
         let written = serde_json::to_value(saved("studio.local:8899")).unwrap();
         let codex = &written["apps"][1];
-        assert_eq!(codex["route"], serde_json::json!({"kind": "passThrough"}));
+        assert_eq!(codex["route"], serde_json::json!({"kind": "plan"}));
         assert!(codex.get("connection").is_none() && codex.get("provider").is_none());
         // A saved route wins over old fields.
         let settings: ProxySettings = serde_json::from_value(serde_json::json!({
@@ -509,6 +532,25 @@ mod tests {
         assert_eq!(settings.apps[0].route, Route::Plan);
         // New preferences start from this Mac.
         assert_eq!(routes(&ProxySettings::default()), [Route::Plan, Route::Plan]);
+    }
+
+    #[test]
+    fn a_saved_pass_through_route_moves_to_the_plan_once_and_an_unknown_route_falls_back() {
+        let settings: ProxySettings = serde_json::from_value(serde_json::json!({
+            "server": "studio.local:8899",
+            "apps": [
+                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "route": {"kind": "passThrough"}},
+                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "route": {"kind": "somethingNew"}},
+                {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "devicePlan", "device": DEVICE}}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(routes(&settings), [Route::Plan, Route::Plan, Route::DevicePlan { device: DEVICE.into() }]);
+        assert!(settings.moved);
+        // Saved again, it reads as the plan with nothing left to say.
+        let again: ProxySettings = serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+        assert!(!again.moved);
+        assert_eq!(routes(&again), routes(&settings));
     }
 
     #[test]
@@ -549,24 +591,27 @@ mod tests {
         // A provider that is gone leaves its clients on their plan. One of another device stays.
         settings.keep_providers(|id| id == "p-other");
         assert_eq!(settings.apps[0].route, Route::Plan);
-        assert!(settings.apps[3].route.is_provider());
+        assert!(matches!(settings.apps[3].route, Route::DeviceProvider { .. }));
     }
 
     #[test]
-    fn a_desktop_app_cannot_keep_a_provider_route() {
+    fn a_desktop_app_cannot_keep_a_provider_or_a_device_route() {
         let mut settings = ProxySettings::default();
         settings.apps[0].route = Route::Provider { server: "p-kimi".into() };
         settings.apps[1].variant = Variant::Code;
         settings.apps[1].route = Route::Provider { server: "p-kimi".into() };
         settings.sanitize();
         assert_eq!(routes(&settings), [Route::Plan, Route::Provider { server: "p-kimi".into() }]);
+        // A desktop app cannot pass the proxy key of a launch either.
+        settings.apps[0].route = Route::DevicePlan { device: DEVICE.into() };
+        settings.apps[1].route = Route::DevicePlan { device: DEVICE.into() };
+        settings.sanitize();
+        assert_eq!(routes(&settings), [Route::Plan, Route::DevicePlan { device: DEVICE.into() }]);
     }
 
     #[test]
     fn a_busy_port_is_reported_and_a_new_port_restarts_the_server() {
-        let busy = TcpListener::bind(("::", 0))
-            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
-            .unwrap();
+        let busy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut settings = ProxySettings {
             port: busy.local_addr().unwrap().port(),
             ..ProxySettings::default()

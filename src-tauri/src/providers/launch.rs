@@ -187,6 +187,21 @@ pub fn plan(
     Ok(plan)
 }
 
+/// What a client runs when its plan leaves through the Pass-through of another computer: the tool
+/// itself, with the proxy of its launch, whose address carries the proxy key. Only the hand-off sees it.
+pub fn pass_through_plan(client: &Client, proxy: &str, shell: &str) -> Plan {
+    let env = vec![
+        ("HTTPS_PROXY".to_owned(), proxy.to_owned()),
+        ("HTTP_PROXY".to_owned(), proxy.to_owned()),
+        ("NO_PROXY".to_owned(), "localhost,127.0.0.1,::1".to_owned()),
+    ];
+    match client {
+        Client::ClaudeCode => Plan { program: "claude".into(), args: Vec::new(), env },
+        Client::Codex => Plan { program: "codex".into(), args: Vec::new(), env },
+        Client::Other(command) => Plan { program: shell.to_owned(), args: vec!["-c".into(), command.clone()], env },
+    }
+}
+
 /// The environment of the child: the kept variables of the starting program, then the plan's.
 pub fn child_env(own: impl IntoIterator<Item = (OsString, OsString)>, plan: &[(String, String)]) -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = own

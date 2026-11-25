@@ -1600,6 +1600,9 @@ mod tests {
         closed: Arc<Mutex<Vec<ShellName>>>,
         /// The provider server that this device serves to a stream, with its providers.
         provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
+        /// The Pass-through of this device, while it is on.
+        pass_through: Arc<Mutex<Option<crate::proxy::TestPassThrough>>>,
+        log: Arc<crate::remote::log::Log>,
     }
 
     impl crate::remote::server::Handler for Answering {
@@ -1650,6 +1653,17 @@ mod tests {
             let peer = peer.to_owned();
             Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
         }
+
+        /// What `Dispatcher::pass_through_stream` does, with the Pass-through of the test.
+        fn pass_through_stream(&self, peer: &str) -> Result<crate::remote::server::StreamServe, &'static str> {
+            let streams = self.pass_through.lock().unwrap().as_ref().map(|server| server.streams()).ok_or("passThroughOff")?;
+            let (log, peer) = (self.log.clone(), peer.to_owned());
+            Ok(Box::new(move |stream| {
+                if let Some(code) = streams.serve(&peer, Some("Laptop".into()), stream) {
+                    let _ = log.append(&crate::remote::log::Entry::new(Some(&peer), None, "passThroughStreamRefused", code));
+                }
+            }))
+        }
     }
 
     /// This device as the app runs it: an encrypted key, and the app socket that answers askpass
@@ -1671,6 +1685,7 @@ mod tests {
         /// The devices that this one knows as peers, as the app socket reads them.
         peers: Arc<crate::remote::peers::Peers>,
         provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
+        pass_through: Arc<Mutex<Option<crate::proxy::TestPassThrough>>>,
     }
 
     impl Drop for Rig {
@@ -1759,6 +1774,7 @@ mod tests {
         let destination = Arc::new(Mutex::new(None));
         let closed = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(Mutex::new(None));
+        let pass_through = Arc::new(Mutex::new(None));
         let answering = Answering {
             key: layout.private_key(),
             device: identity.device_id.as_str().to_owned(),
@@ -1768,6 +1784,8 @@ mod tests {
             destination: destination.clone(),
             closed: closed.clone(),
             provider: provider.clone(),
+            pass_through: pass_through.clone(),
+            log: log.clone(),
         };
         if layout.socket_file() != crate::remote::helper::socket_path(&home) {
             eprintln!("skipped: the app socket does not fit where the program looks for it");
@@ -1775,7 +1793,7 @@ mod tests {
         }
         let app = Server::start(layout.socket_file(), peers.clone(), log.clone(), pairing, answering).ok()?;
         write_config(&layout).ok()?;
-        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed, peers, provider })
+        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed, peers, provider, pass_through })
     }
 
     /// The built app program, when it also has the stream mode: it accepts `stream provider:<id>` and,
@@ -1798,6 +1816,32 @@ mod tests {
             });
             if !ready {
                 eprintln!("skipped: the app program was built before the stream mode. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
+            }
+            ready
+        });
+        ready.then_some(built)
+    }
+
+    /// The built app program, when it also accepts `stream passthrough`: with no app to ask, it says
+    /// so at once. A program built before it refuses the command, so the test skips.
+    fn pass_through_program() -> Option<PathBuf> {
+        static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let built = stream_program()?;
+        let ready = *CHECKED.get_or_init(|| {
+            let mut probe = Command::new(&built);
+            probe
+                .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
+                .env_clear()
+                .env("HOME", "/nonexistent")
+                .env("SSH_ORIGINAL_COMMAND", "stream passthrough")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let ready = execute(probe, b"", Duration::from_secs(10)).is_ok_and(|done| {
+                !done.timed_out && done.code == Some(1) && String::from_utf8_lossy(&done.stdout).contains("appNotRunning")
+            });
+            if !ready {
+                eprintln!("skipped: the app program was built before the Pass-through stream. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
             }
             ready
         });
@@ -1836,8 +1880,8 @@ mod tests {
     }
 
     impl crate::providers::DeviceStreams for Recording {
-        fn open(&self, device: &str, server: &str) -> Result<crate::providers::DeviceStream, &'static str> {
-            let stream = self.inner.open(device, server)?;
+        fn open(&self, device: &str, target: crate::providers::StreamTarget) -> Result<crate::providers::DeviceStream, &'static str> {
+            let stream = self.inner.open(device, target)?;
             Ok(crate::providers::DeviceStream {
                 reader: Box::new(Tee { inner: stream.reader, seen: self.seen.clone() }),
                 writer: Box::new(Tee { inner: stream.writer, seen: self.seen.clone() }),
@@ -2062,6 +2106,149 @@ mod tests {
         let mut answer = String::new();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(&stranger), &mut answer).unwrap();
         assert!(answer.contains("streamCaller"), "{answer}");
+        stop_master(&rig.layout, &destination, &peer()).unwrap();
+        controller.stop_all();
+        drop(sshd);
+    }
+
+    /// The whole path of the Pass-through of another device, with the built program as the helper: a
+    /// client on the controller gets a proxy listener and a proxy key of its launch, its CONNECT rides
+    /// a stream over our ssh and our server drop-in to the helper, the app there serves it as its
+    /// Pass-through, and bytes cross both ways. The key never crosses. Turning the Pass-through off
+    /// there cuts an open tunnel, a refused target is a security event without its host, and losing
+    /// Control refuses the next one.
+    #[test]
+    fn a_tunnel_through_the_pass_through_of_another_device_carries_bytes_both_ways_and_ends_when_it_goes_off() {
+        use crate::{
+            providers::{launch::{self, Client}, test_providers, MemoryKeys},
+            remote::peers::testing::{peer as known, ID_A},
+        };
+        use std::io::Write;
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(program) = pass_through_program() else { return };
+        let Some(rig) = rig("pt") else { return };
+
+        // The target: its Pass-through on, and the controller (ID_A) with Control.
+        *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
+        rig.peers.insert(known(ID_A, "Laptop")).unwrap();
+        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        let host = keygen(&rig.base.join("host_key"));
+        let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
+        let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+
+        // An upstream on the target's machine: it echoes in upper case, after a greeting.
+        let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in upstream.incoming() {
+                let Ok(mut stream) = stream else { break };
+                thread::spawn(move || {
+                    let _ = stream.write_all(b"hello from upstream\n");
+                    let mut chunk = [0u8; 4096];
+                    while let Ok(read) = stream.read(&mut chunk) {
+                        if read == 0 || stream.write_all(&chunk[..read].to_ascii_uppercase()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        // The controller: a launch through that Pass-through, as `launch_through_device` opens it.
+        let controller = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("ctl"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let found = destination.clone();
+        let streams = Arc::new(Recording {
+            inner: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))),
+            seen: seen.clone(),
+        });
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let opened = lines.clone();
+        let open = move |_: &str, line: &str| {
+            opened.lock().unwrap().push(line.to_owned());
+            Ok(())
+        };
+        controller.launch_pass_through(peer().as_str(), &Client::ClaudeCode, "/bin/zsh", &open, streams).unwrap();
+        let line = lines.lock().unwrap()[0].clone();
+        let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
+        let plan = launch::receive(Path::new(&socket)).unwrap();
+        let proxy = plan.env.iter().find(|(name, _)| name == "HTTPS_PROXY").unwrap().1.clone();
+        let (key, port) = proxy.strip_prefix("http://lw:").unwrap().split_once("@127.0.0.1:").unwrap();
+        let (key, port): (String, u16) = (key.to_owned(), port.parse().unwrap());
+        let basic = {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.encode(format!("lw:{key}"))
+        };
+        let tunnel = |target: &str| {
+            let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            write!(client, "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: Basic {basic}\r\n\r\n").unwrap();
+            client
+        };
+        let read_until = |client: &mut std::net::TcpStream, text: &mut String, needle: &str| {
+            let mut chunk = [0u8; 4096];
+            while !text.contains(needle) {
+                match client.read(&mut chunk) {
+                    Ok(0) | Err(_) => return false,
+                    Ok(read) => text.push_str(&String::from_utf8_lossy(&chunk[..read])),
+                }
+            }
+            true
+        };
+
+        // A tunnel carries bytes both ways.
+        let mut client = tunnel(&format!("127.0.0.1:{upstream_port}"));
+        let mut text = String::new();
+        assert!(read_until(&mut client, &mut text, "hello from upstream\n"), "{text}");
+        assert!(text.starts_with("HTTP/1.1 200 Connection Established\r\n\r\n"), "{text}");
+        client.write_all(b"ping over ssh").unwrap();
+        assert!(read_until(&mut client, &mut text, "PING OVER SSH"), "{text}");
+        // Turning the Pass-through off there cuts the open tunnel: off means off for everyone.
+        let off = Instant::now();
+        drop(rig.pass_through.lock().unwrap().take());
+        let mut rest = Vec::new();
+        let _ = client.read_to_end(&mut rest);
+        assert!(off.elapsed() < Duration::from_secs(5), "the tunnel outlived the Pass-through");
+        let mut client = tunnel(&format!("127.0.0.1:{upstream_port}"));
+        let mut refused = String::new();
+        let _ = client.read_to_string(&mut refused);
+        assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+
+        // The app's own filter: this machine and its network are no target, and the refusal is a
+        // security event with its code only.
+        *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(false));
+        let mut client = tunnel("127.0.0.1:443");
+        let mut blocked = String::new();
+        let _ = client.read_to_string(&mut blocked);
+        assert!(blocked.starts_with("HTTP/1.1 403"), "{blocked}");
+        // The host and port stay in the request log in memory, with the name of the device.
+        let memory = rig.pass_through.lock().unwrap().as_ref().unwrap().log();
+        assert_eq!((memory[0].peer.as_str(), memory[0].target.as_str(), memory[0].outcome), ("Laptop", "127.0.0.1:443", "blocked"));
+        // Losing Control refuses the next tunnel at the target.
+        rig.peers.set_permissions(ID_A, false, false, false, false).unwrap();
+        rig.app.close_streams(ID_A);
+        let mut client = tunnel(&format!("127.0.0.1:{upstream_port}"));
+        let mut denied = String::new();
+        let _ = client.read_to_string(&mut denied);
+        assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+
+        // The key never crossed, and the logs hold no host of a request.
+        let crossed = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
+        assert!(crossed.contains("PING OVER SSH") && crossed.contains("CONNECT 127.0.0.1"), "{crossed}");
+        assert!(!crossed.contains(&key) && !crossed.contains(&basic) && !crossed.to_ascii_lowercase().contains("proxy-authorization"), "{crossed}");
+        let log = rig.log.read();
+        let text = serde_json::to_string(&log).unwrap();
+        assert!(!text.contains(&key) && !text.contains("127.0.0.1:"), "{text}");
+        let refusals: Vec<_> = log.iter().filter(|entry| entry.request == "passThroughStreamRefused").map(|entry| entry.outcome.clone()).collect();
+        for code in ["passThroughOff", "targetBlocked", "notPermitted"] {
+            assert!(refusals.iter().any(|outcome| outcome == code), "{code} in {refusals:?}");
+        }
+        assert!(log.iter().any(|entry| entry.request == "passThroughStream" && entry.outcome == "ok"));
         stop_master(&rig.layout, &destination, &peer()).unwrap();
         controller.stop_all();
         drop(sshd);

@@ -202,7 +202,13 @@ fn main() {
             preferences::prepare(&directory)?;
             let path = directory.join("preferences.json");
             app.manage(FirstRun(!path.exists()));
-            let preferences = preferences::load(&path)?;
+            let mut preferences = preferences::load(&path)?;
+            // A client that went through the typed Pass-through address, which is gone, now leaves from
+            // this Mac. The preferences say so once: saved now, and told in the bell below.
+            let moved = std::mem::take(&mut preferences.proxy.moved);
+            if moved {
+                let _ = preferences::save(&path, &preferences);
+            }
             let start_tools_on_launch = preferences.start_tools_on_launch;
             let mut tools = Tools {
                 activity: Activity::new(preferences, path),
@@ -236,6 +242,19 @@ fn main() {
                 reveal::created(app.handle(), "main");
             }
             app.manage(inbox::Inbox::open(directory.join("notifications.json")));
+            if moved {
+                inbox::record(
+                    app.handle(),
+                    inbox::NewEntry {
+                        kind: inbox::Kind::Info,
+                        key: "passThroughMoved".into(),
+                        params: [("detail".to_owned(), "passThroughMovedDetail".to_owned())].into(),
+                        route: Some("proxy".into()),
+                    },
+                    inbox::Alert::No,
+                    inbox::Repeat::Once,
+                );
+            }
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));

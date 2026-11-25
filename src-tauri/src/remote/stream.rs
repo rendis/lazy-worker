@@ -1,5 +1,12 @@
 //! Streams: one byte stream from a paired Lazy Worker to a service of this one, over SSH, for a
-//! service that the person here granted to that device. Today the one service is a provider server.
+//! device with Control here. The services are a provider server (`provider:<id>`) and the
+//! Pass-through (`passthrough`).
+//!
+//! The Pass-through takes the same path. Its step 3 checks that the Pass-through is on here
+//! (`passThroughOff` otherwise), and step 4 serves the connection as the Pass-through does
+//! (`proxy::Streams::serve`): one CONNECT tunnel or one plain HTTP request, to the public internet
+//! only, on ports 443 and 80. The controller's side is a loopback listener of one launch, which
+//! takes only connections with the proxy key of that launch (`providers::pass_through`).
 //!
 //! # The path of one stream
 //!
@@ -30,7 +37,7 @@ use super::{
     identity::DeviceId,
     ssh, Layout,
 };
-use crate::providers::{DeviceStream, DeviceStreams, StreamEnd};
+use crate::providers::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -39,12 +46,15 @@ use std::sync::{
 /// The word of a stream in the remote command.
 pub const WORD: &str = "stream";
 const PROVIDER: &str = "provider:";
+const PASS_THROUGH: &str = "passthrough";
 
 /// The service that a stream reaches. Every name is checked here, on both sides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StreamName {
     /// A provider server, by its id.
     Provider(String),
+    /// The Pass-through.
+    PassThrough,
 }
 
 impl StreamName {
@@ -61,8 +71,11 @@ impl StreamName {
         Self::parse(original.strip_prefix(WORD)?.strip_prefix(' ')?)
     }
 
-    /// Reads a name alone: `provider:<id>`.
+    /// Reads a name alone: `provider:<id>` or `passthrough`.
     pub fn parse(text: &str) -> Option<Self> {
+        if text == PASS_THROUGH {
+            return Some(Self::PassThrough);
+        }
         Self::provider(text.strip_prefix(PROVIDER)?).ok()
     }
 
@@ -70,12 +83,14 @@ impl StreamName {
     pub fn argument(&self) -> String {
         match self {
             Self::Provider(server) => format!("{PROVIDER}{server}"),
+            Self::PassThrough => PASS_THROUGH.to_owned(),
         }
     }
 
-    pub fn server(&self) -> &str {
-        match self {
-            Self::Provider(server) => server,
+    fn of(target: StreamTarget) -> Result<Self, &'static str> {
+        match target {
+            StreamTarget::Provider(server) => Self::provider(server),
+            StreamTarget::PassThrough => Ok(Self::PassThrough),
         }
     }
 }
@@ -92,7 +107,7 @@ impl StreamEnd for SshStreamEnd {
 /// Finds where a controlled device answers now.
 pub type Addresses = dyn Fn(&str) -> Result<Destination, &'static str> + Send + Sync;
 
-/// Streams to the provider servers of devices that this one controls, over the system ssh.
+/// Streams to the services of devices that this one controls, over the system ssh.
 pub struct SshStreams {
     layout: Layout,
     addresses: Box<Addresses>,
@@ -106,8 +121,8 @@ impl SshStreams {
 }
 
 impl DeviceStreams for SshStreams {
-    fn open(&self, device: &str, server: &str) -> Result<DeviceStream, &'static str> {
-        let name = StreamName::provider(server)?;
+    fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
+        let name = StreamName::of(target)?;
         let peer = DeviceId::parse(device)?;
         if !self.configured.load(Ordering::Acquire) {
             ssh::write_config(&self.layout)?;
@@ -152,5 +167,17 @@ mod tests {
         assert_eq!(StreamName::from_command(&format!("stream provider:{}", "a".repeat(65))), None);
         assert!(StreamName::from_command(&format!("stream provider:{}", "a".repeat(64))).is_some());
         assert_eq!(StreamName::provider("p/x").err(), Some("streamInvalid"));
+    }
+
+    #[test]
+    fn the_pass_through_is_one_exact_name() {
+        assert_eq!(StreamName::from_command("stream passthrough"), Some(StreamName::PassThrough));
+        assert_eq!(StreamName::PassThrough.argument(), "passthrough");
+        for bad in [
+            "stream passthrough ", "stream  passthrough", "stream Passthrough", "stream passthrough:443",
+            "stream passthrough\n", "stream pass-through", "stream passthrough provider:p-a", "passthrough",
+        ] {
+            assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
+        }
     }
 }

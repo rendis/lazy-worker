@@ -95,6 +95,23 @@ impl Handler for Dispatcher {
         let (providers, peer) = (tools.providers.clone(), peer.to_owned());
         Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
     }
+
+    /// The Pass-through of this Mac, while it is on. A target it refuses is a security event, with
+    /// its code only: the host stays in the request log in memory.
+    fn pass_through_stream(&self, peer: &str) -> Result<StreamServe, &'static str> {
+        let controller = self.0.try_state::<crate::Controller>().ok_or("passThroughOff")?;
+        let streams = controller.lock().map_err(|_| "workerUnavailable")?.proxy.streams().ok_or("passThroughOff")?;
+        let service = self.0.try_state::<Service>();
+        let name = service.as_ref().and_then(|service| service.peer_name(peer));
+        let (app, peer) = (self.0.clone(), peer.to_owned());
+        Ok(Box::new(move |stream| {
+            if let Some(code) = streams.serve(&peer, name, stream) {
+                if let Some(service) = app.try_state::<Service>() {
+                    service.record(Entry::new(Some(&peer), None, "passThroughStreamRefused", code));
+                }
+            }
+        }))
+    }
 }
 
 struct Running {
@@ -695,8 +712,8 @@ impl Service {
         files::share_view(peer.as_ref().and_then(|peer| peer.files_grant.as_ref()), running.home.as_deref())
     }
 
-    /// Opens streams to the provider servers of the devices that this one controls.
-    pub fn provider_streams(&self) -> Result<std::sync::Arc<dyn crate::providers::DeviceStreams>, &'static str> {
+    /// Opens streams to the provider servers and the Pass-through of the devices that this one controls.
+    pub fn device_streams(&self) -> Result<std::sync::Arc<dyn crate::providers::DeviceStreams>, &'static str> {
         let running = self.running()?;
         let store = running.controlled.as_ref().map_err(|code| *code)?.clone();
         let addresses = Box::new(move |id: &str| {
