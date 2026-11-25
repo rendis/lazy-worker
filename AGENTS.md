@@ -85,7 +85,7 @@
 ## macOS releases
 
 - For signing, Accessibility after an update, or release automation, follow [issue #1](https://github.com/rendis/lazy-worker/issues/1). Describe test platforms by architecture and macOS version.
-- Set `APPLE_SIGNING_IDENTITY` to the Developer ID Application identity for release builds. Verify the app and its Activity helper against that certificate in both architecture bundles.
+- Set `APPLE_SIGNING_IDENTITY` to the Developer ID Application identity for release builds. Ship the app and its helper with no entitlement that loosens the hardened runtime. The release command checks it. Verify the app and its Activity helper against that certificate in both architecture bundles.
 - Check for a newer release again right before an update installs, so one restart reaches the latest version. Show the changes of every version between the one the user had and the one that runs.
 - Run every update check through `check` in `src-tauri/src/updates.rs`, so the time of the last check in Settings stays true. A release needs a few minutes to reach the update address, so keep the automatic checks frequent.
 - Add the changes of a release to `src/changelog.ts` before the release, in English and Spanish, for a user who is not technical. Give a change that adds a tool its `tool`. The release command stops without that entry.
