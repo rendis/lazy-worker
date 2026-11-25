@@ -44,7 +44,7 @@ const localOnly = new Set([
   "grantShell", "revokeShell", "dismissKeysWarning", "openShell", "shellCommand",
   "enableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openScreen",
   "grantFiles", "revokeFiles", "pickFiles", "pickFolder", "pickSaveFile", "queueUpload", "queueDownload", "openRemoteFile",
-  "getTransfers", "stopTransfer", "clearTransfers",
+  "getTransfers", "stopTransfer", "clearTransfers", "listCaffeinateProcesses",
 ]);
 /** The requests that need the Control permission. Only the ones that a control of this window sends. */
 const needsControl = new Set([

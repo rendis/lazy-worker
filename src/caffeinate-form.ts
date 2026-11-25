@@ -38,6 +38,8 @@ export function mountCaffeinateForm() {
   let processesRequested = false;
   let loading = false;
   let loadFailed = false;
+  /** The device refused the list: only the person there sees its programs. */
+  let localOnly = false;
   let pickerOpen = false;
   let query = "";
   let activeOption: HTMLElement | null = null;
@@ -119,7 +121,7 @@ export function mountCaffeinateForm() {
     });
     list.replaceChildren(...entries);
     highlightProcess(entries.find(option => option.dataset.pid === highlightedPid) ?? null);
-    const status = loading ? "loading" : loadFailed ? "error" : matches.length === 0 ? "empty" : "";
+    const status = loading ? "loading" : localOnly ? "local" : loadFailed ? "error" : matches.length === 0 ? "empty" : "";
     for (const message of processFeedback) message.hidden = message.dataset.processStatus !== status;
   }
 
@@ -133,8 +135,10 @@ export function mountCaffeinateForm() {
     try {
       processes = await desktop.listProcesses();
       loadFailed = false;
-    } catch {
+      localOnly = false;
+    } catch (error) {
       loadFailed = true;
+      localOnly = error === "localOnly";
     } finally {
       loading = false;
       list.removeAttribute("aria-busy");
