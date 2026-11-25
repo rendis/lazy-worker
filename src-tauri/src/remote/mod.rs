@@ -22,6 +22,7 @@ pub mod pairing;
 pub mod pairing_key;
 pub mod peers;
 pub mod pick;
+pub mod procs;
 pub mod screen;
 pub mod server;
 pub mod service;

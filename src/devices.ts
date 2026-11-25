@@ -1275,8 +1275,8 @@ export function mountDevices(host: Host) {
   }
 
   function outcomeText(outcome: string): string {
-    const known = logOutcomes[outcome];
-    if (known) return t(known);
+    // An own key only: a word such as `constructor` must not reach the prototype.
+    if (Object.prototype.hasOwnProperty.call(logOutcomes, outcome)) return t(logOutcomes[outcome]);
     return Object.prototype.hasOwnProperty.call(messages.en, outcome) ? t(outcome as Message) : outcome;
   }
 
@@ -2613,7 +2613,8 @@ export function mountDevices(host: Host) {
     const pinned = device.apps.pinned.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
     const taken = new Set(pinned.map(app => app.bundleId));
     // Opened from here comes first, newest first. The apps that the device says are open follow in its own order.
-    const recent = listed.filter(app => !taken.has(app.bundleId) && used[app.bundleId] !== undefined)
+    // The id comes from the other device, so only an own key counts.
+    const recent = listed.filter(app => !taken.has(app.bundleId) && Object.prototype.hasOwnProperty.call(used, app.bundleId))
       .sort((a, b) => used[b.bundleId] - used[a.bundleId]);
     for (const app of recent) taken.add(app.bundleId);
     const open = listed.filter(app => !taken.has(app.bundleId) && app.open);

@@ -34,6 +34,10 @@ pub struct Runner {
     pub kill_after: Duration,
 }
 
+/// The variables of the app's environment that a command keeps. A secret never reaches the
+/// app's own environment, and nothing else of it reaches a command.
+const ENV_ALLOWED: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"];
+
 extern "C" {
     fn geteuid() -> u32;
 }
@@ -225,6 +229,9 @@ fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Do
     if runner.login {
         process.arg("-l");
     }
+    process.env_clear().envs(std::env::vars_os().filter(|(name, _)| {
+        name.to_str().is_some_and(|name| ENV_ALLOWED.contains(&name) || name.starts_with("LC_"))
+    }));
     process
         .arg("-c")
         .arg(command)
@@ -279,6 +286,18 @@ fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Do
         }
         thread::sleep(POLL);
     };
+
+    // An action ends with all it started in its group, so a device that may run actions cannot
+    // leave a program running here. A program that must stay is opened with `open` or launchd.
+    if asked.is_none() {
+        signal_group(group, libc::SIGTERM);
+        let wait = Instant::now() + runner.kill_after;
+        // SAFETY: signal 0 only checks that the group still has a process.
+        while unsafe { libc::kill(-group, 0) } == 0 && Instant::now() < wait {
+            thread::sleep(POLL);
+        }
+        signal_group(group, libc::SIGKILL);
+    }
 
     // A process that the command started can hold the pipe after the command itself ended.
     // After a stop or a time limit it gets the same short wait, and then it is killed with the rest.
@@ -344,6 +363,9 @@ mod tests {
     use crate::remote::testing::scratch;
     use std::{fs, sync::mpsc};
 
+    /// What `/bin/sh` sets by itself.
+    const SHELL_SETS: &[&str] = &["PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"];
+
     fn run(runner: &Runner, command: &str, seconds: u64) -> View {
         let handle = spawn(runner, command, Duration::from_secs(seconds), |_| {});
         wait_done(&handle)
@@ -368,6 +390,19 @@ mod tests {
         let real = fs::canonicalize(&home).unwrap();
         let view = run(&runner(home.clone()), "pwd; echo \"$HOME\"; cat; echo end", 10);
         assert_eq!(view.output, format!("{0}\n{1}\nend\n", real.display(), home.display()));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_command_gets_only_the_plain_environment_of_a_user() {
+        let home = scratch("run-env");
+        // Cargo gives the tests variables of its own, such as `CARGO_PKG_NAME`. None may reach a command.
+        let view = run(&runner(home.clone()), "env", 10);
+        let names: Vec<&str> = view.output.lines().filter_map(|line| line.split('=').next()).collect();
+        assert!(names.contains(&"HOME"), "{names:?}");
+        for name in &names {
+            assert!(ENV_ALLOWED.contains(name) || name.starts_with("LC_") || SHELL_SETS.contains(name), "{name}");
+        }
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -408,6 +443,26 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert!(!alive(child), "the child of the shell is still running");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn what_a_command_leaves_in_its_group_ends_with_it() {
+        let home = scratch("run-leftover");
+        // `nohup` keeps the group, so the job is still the action's own.
+        let view = run(&runner(home.clone()), "nohup sleep 30 >/dev/null 2>&1 & echo $!", 10);
+        assert_eq!((view.state, view.exit_code), (State::Finished, Some(0)));
+        let child: i32 = view.output.trim().parse().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while alive(child) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let left = alive(child);
+        if left {
+            // SAFETY: the test started this process.
+            unsafe { libc::kill(child, libc::SIGKILL) };
+        }
+        assert!(!left, "a process that the action started is still running");
         fs::remove_dir_all(home).unwrap();
     }
 

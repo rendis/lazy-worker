@@ -44,7 +44,7 @@ const localOnly = new Set([
   "grantShell", "revokeShell", "dismissKeysWarning", "openShell", "shellCommand",
   "enableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openScreen",
   "grantFiles", "revokeFiles", "pickFiles", "pickFolder", "pickSaveFile", "queueUpload", "queueDownload", "openRemoteFile",
-  "getTransfers", "stopTransfer", "clearTransfers",
+  "getTransfers", "stopTransfer", "clearTransfers", "listCaffeinateProcesses",
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
   "deleteProviderKey", "testProvider", "setProviderActive", "getProviderLog", "launchWithProvider",
 ]);
@@ -65,9 +65,12 @@ const needsActions = new Set(["listActions", "runAction", "getActionRun", "stopA
 
 /** Why the device will refuse a request, when the window can know it before it asks. */
 export function refusal(
-  command: string, args: { tool?: string; active?: boolean; enabled?: boolean } | undefined, permissions: Session["permissions"] | undefined,
+  command: string, args: { tool?: string; active?: boolean; enabled?: boolean; mode?: string } | undefined, permissions: Session["permissions"] | undefined,
 ): Reason | undefined {
   if (localOnly.has(command)) return "localOnly";
+  // Keeping the Mac awake with the lid closed, and opening the app at login, only the person there turns on.
+  if (command === "setLoginLaunch" && args?.enabled) return "localOnly";
+  if (command === "setLidMode" && args?.mode !== undefined && args.mode !== "sleep") return "localOnly";
   // Starting the proxy server opens a port on the device. Stopping it does not.
   if (command === "setToolActive" && args?.tool === "proxy" && args.active) return "localOnly";
   // Turning on the start at launch arms the next launch to open the proxy clients, which run commands.
