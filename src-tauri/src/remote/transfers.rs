@@ -535,6 +535,7 @@ mod tests {
                 peer: "0123456789abcdef0123456789abcdef".into(),
                 name: "Laptop".into(),
                 protected: Vec::new(),
+                startup: Vec::new(),
                 uploads: Arc::new(Uploads::default()),
                 log: None,
             }),
