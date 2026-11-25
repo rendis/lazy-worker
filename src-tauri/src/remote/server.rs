@@ -1107,7 +1107,9 @@ mod tests {
             .collect();
         thread::sleep(Duration::from_millis(200));
         let mut over = UnixStream::connect(&setup.socket).unwrap();
-        over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // macOS refuses socket options with EINVAL once the server has answered and closed, which a busy
+        // machine can reach before this line. The answer stays readable, so only the timeout is skipped.
+        let _ = over.set_read_timeout(Some(Duration::from_secs(5)));
         let mut reader = BufReader::new(over.try_clone().unwrap());
         let _ = writeln!(over, "{{}}");
         let mut line = String::new();
