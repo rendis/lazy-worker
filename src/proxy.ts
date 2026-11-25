@@ -1,7 +1,7 @@
 import {
   desktop, noClientModels, type ClientModels, type ClientRoute, type DeviceKind, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyNetwork, type ProxyPeer, type ProxySettings,
-  type RemoteDevice, type SharedProviders, type SharedProviderServer,
+  type ProviderModelList, type RemoteDevice, type SharedProviders, type SharedProviderServer,
 } from "./desktop";
 import { formatBytes } from "./files";
 import type { Message } from "./messages";
@@ -68,6 +68,8 @@ function routeFromKey(key: string): ClientRoute | undefined {
 const deviceIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
 /** How often the paired devices are checked while a client tool's modal shows, in milliseconds. */
 const devicePoll = 10_000;
+/** After this many milliseconds a power change of another device says that it waits for that device. */
+const waitNote = 3_000;
 /** The spinner of the route list's refresh button shows at least this long, so the check can be seen. */
 const refreshShown = 500;
 /** The variables a command of the user's own gets with a provider. Names only: their values stay in the launch. */
@@ -237,6 +239,10 @@ export function mountProxy(host: Host) {
   let deviceTicker: number | undefined;
   /** The provider servers of other devices whose power change runs, as `device server`. */
   const remotePending = new Set<string>();
+  /** What the row of a provider server of another device says under it: that it still waits, or why a change failed. */
+  const remoteNotes = new Map<string, string>();
+  /** The full model lists of provider servers of other devices, as `device server`, read while the modal shows. */
+  const remoteModels = new Map<string, ProviderModelList | "loading" | "failed">();
   /** True while the refresh button of the route list reads every device again. */
   let refreshing = false;
 
@@ -283,26 +289,58 @@ export function mountProxy(host: Host) {
   async function refreshRoutes(): Promise<void> {
     if (refreshing || locked !== undefined) return;
     refreshing = true;
+    for (const [key, list] of remoteModels) if (list !== "loading") remoteModels.delete(key);
     renderLists();
     await Promise.all([refreshDevices(true), new Promise(resolve => setTimeout(resolve, refreshShown))]);
     refreshing = false;
     renderLists();
   }
 
-  /** Turns the gateway of a provider server of another device on or off there. It needs Control on that device. */
+  function deviceName(id: string): string {
+    return pairedDevices.find(device => device.id === id)?.name ?? host.translate("routeOtherDevice");
+  }
+
+  /**
+   * Turns the gateway of a provider server of another device on or off there. It needs Control on that device. The
+   * device may wait for its person, whose Keychain may ask first, so after a moment the row says so. A failure says
+   * why under the row, and the button comes back.
+   */
   async function setRemotePower(device: string, server: SharedProviderServer): Promise<void> {
     const key = `${device} ${server.id}`;
     if (remotePending.has(key)) return;
     remotePending.add(key);
+    remoteNotes.delete(key);
     renderLists();
+    const waiting = window.setTimeout(() => {
+      remoteNotes.set(key, host.translate("routePowerWaiting").replace("{device}", () => deviceName(device)));
+      renderLists();
+    }, waitNote);
     try {
       await desktop.remoteSetProviderActive(device, server.id, !server.on);
+      window.clearTimeout(waiting);
+      remoteNotes.delete(key);
     } catch (error) {
-      if (isLinkError(error)) deviceOnline.set(device, false);
-      host.fail(errorKey(error, "providerStartFailed"));
+      window.clearTimeout(waiting);
+      // A long wait is no sign that the device went away: it answered its checks.
+      if (isLinkError(error) && error !== "sshTimeout") deviceOnline.set(device, false);
+      remoteNotes.set(key, host.translate(errorKey(error, "providerStartFailed")));
     }
     await readShared(device);
     remotePending.delete(key);
+    renderLists();
+  }
+
+  /** Reads the full model list of a provider server of another device once while the modal shows. */
+  async function readRemoteModels(device: string, server: string): Promise<void> {
+    const key = `${device} ${server}`;
+    if (remoteModels.has(key)) return;
+    remoteModels.set(key, "loading");
+    renderLists();
+    try {
+      remoteModels.set(key, await desktop.remoteListProviderModels(device, server));
+    } catch {
+      remoteModels.set(key, "failed");
+    }
     renderLists();
   }
 
@@ -407,7 +445,8 @@ export function mountProxy(host: Host) {
         const server = sharedOf(route);
         // Control on that device lets this Mac use its servers.
         if (!server || !shared.control) return "providerNotShared";
-        return sharedOff(app, server);
+        // Off means off for everyone: a server that is off there opens nothing here.
+        return sharedOff(app, server) ?? (server.on ? undefined : "providerOffOn");
       }
       return;
     }
@@ -418,6 +457,7 @@ export function mountProxy(host: Host) {
       if (!server) return "providerChoose";
       const off = providerOff(app, server);
       if (off) return off;
+      if (!server.on) return "providerOff";
       // A provider leaves from this Mac, so nothing fills in a Pass-through address.
       if (!isBuiltIn(app) && command(app).includes("{server}")) return "proxyDirectNamesServer";
       return;
@@ -445,7 +485,7 @@ export function mountProxy(host: Host) {
       return;
     }
     if (reason) {
-      host.fail(reason);
+      host.fail(reason === "providerOffOn" ? "providerOff" : reason);
       return;
     }
     try {
@@ -474,7 +514,13 @@ export function mountProxy(host: Host) {
   type Row = { root: HTMLElement; panel: HTMLElement; update(app: ProxyApp): void };
   type Rows = Map<string, { signature: string; row: Row }>;
   const clientRows: Rows = new Map();
-  type RouteState = { title: string; hint: string; checked: boolean; disabled: boolean; tip?: string; warning?: boolean };
+  /**
+   * `models: false` keeps the models of a chosen option closed, as for a server that is off. `note` is a line under the
+   * option, such as a wait for another device.
+   */
+  type RouteState = {
+    title: string; hint: string; checked: boolean; disabled: boolean; tip?: string; warning?: boolean; models?: boolean; note?: string;
+  };
   type RouteRow = { root: HTMLElement; update(state: RouteState): void };
   let routeGroups = 0;
 
@@ -504,8 +550,8 @@ export function mountProxy(host: Host) {
         button.disabled = reason !== undefined;
         button.setAttribute("aria-label", `${host.translate("open")} ${title(current)}`);
         if (reason) {
-          root.dataset.tip = host.translate(reason);
-          button.setAttribute("aria-description", host.translate(reason));
+          root.dataset.tip = reasonText(current, reason);
+          button.setAttribute("aria-description", reasonText(current, reason));
         } else {
           delete root.dataset.tip;
           button.removeAttribute("aria-description");
@@ -513,6 +559,13 @@ export function mountProxy(host: Host) {
         if (setIcon(button, launchedApp === current.id ? "check" : "play")) host.refreshIcons();
       },
     };
+  }
+
+  /** The words of a reason, with the name of the device of the route in it. */
+  function reasonText(app: ProxyApp, reason: Message): string {
+    const { route } = app;
+    const text = host.translate(reason);
+    return route.kind === "deviceProvider" ? text.replace("{device}", () => deviceName(route.device)) : text;
   }
 
   /** Swaps a button's icon only when it changes, so a steady state keeps its element. */
@@ -717,10 +770,12 @@ export function mountProxy(host: Host) {
     const hint = h("span", { class: "setting-note route-hint" });
     const label = h("label", { class: "route-option" }, input, withClass(mark, "route-mark"), title, hint);
     const details = below && h("div", { class: "collapse route-details", inert: true }, h("div", {}, below));
-    const root = h("div", { class: "route-item" }, h("div", { class: "route-line" }, label, power), details);
+    const rowNote = h("p", { class: "setting-note route-row-note", role: "status" });
+    const rowNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, rowNote));
+    const root = h("div", { class: "route-item" }, h("div", { class: "route-line" }, label, power), rowNoteWrap, details);
     return {
       root,
-      update({ title: text, hint: note, checked, disabled, tip, warning = false }) {
+      update({ title: text, hint: note, checked, disabled, tip, warning = false, models = true, note: rowText }) {
         title.textContent = text;
         flowText(hint, note);
         hint.toggleAttribute("data-warning", warning);
@@ -731,7 +786,10 @@ export function mountProxy(host: Host) {
         label.classList.toggle("reason", tip !== undefined);
         if (tip) label.dataset.tip = tip;
         else delete label.dataset.tip;
-        if (details) setOpen(details, checked);
+        // The line keeps its last text while it closes.
+        if (rowText) rowNote.textContent = rowText;
+        setOpen(rowNoteWrap, rowText !== undefined);
+        if (details) setOpen(details, checked && models);
       },
     };
   }
@@ -746,7 +804,9 @@ export function mountProxy(host: Host) {
 
   /** The power button of a provider server in the route list. The wrapper holds its tip, which says why it is off. */
   function routePower() {
-    const button = h("button", { type: "button", class: "power route-power", role: "switch", "aria-checked": "false" }, icon("power"));
+    // While a change runs, a spinner takes the place of the power mark.
+    const button = h("button", { type: "button", class: "power route-power", role: "switch", "aria-checked": "false" },
+      icon("power"), icon("loader-circle"));
     const root = h("span", { class: "tip route-power-tip" }, button);
     return {
       root,
@@ -861,7 +921,7 @@ export function mountProxy(host: Host) {
      * each time: its models, its template, and the lists it answered, which only a server of this Mac has.
      */
     function modelRow(key: string, mark: HTMLElement, source: () => {
-      models: ProviderModels; template: string; listed?: { anthropic: string[]; responses: string[] };
+      models: ProviderModels; template: string; listed?: { anthropic: string[]; responses: string[] }; loading?: string; note?: string;
     } | undefined, power?: HTMLElement): RouteRow {
       const pickers = clientModels[toolKind].map(([field, label, fallback]) => ({
         field, label, fallback,
@@ -901,6 +961,8 @@ export function mountProxy(host: Host) {
               value: state.checked ? current.models[field] : "",
               empty: set ? t("modelServer").replace("{model}", set) : t("modelServerNone"),
               disabled: locked !== undefined || !state.checked,
+              loading: latest.loading,
+              note: latest.note,
             });
           }
         },
@@ -931,9 +993,17 @@ export function mountProxy(host: Host) {
         const latest = sharedOf(route);
         if (latest) void setRemotePower(device, latest);
       });
+      // Its full list comes from that device, which asks its provider with its own key there.
       const row = modelRow(routeKey(route), anyIcon(server.icon), () => {
         const latest = sharedOf(route);
-        return latest?.models ? { models: latest.models, template: latest.template } : undefined;
+        if (!latest?.models) return undefined;
+        const list = remoteModels.get(`${device} ${server.id}`);
+        return {
+          models: latest.models, template: latest.template,
+          listed: typeof list === "object" ? list : undefined,
+          loading: list === "loading" ? t("modelLoading").replace("{device}", () => deviceName(device)) : undefined,
+          note: list === "failed" ? t("modelListFailed") : undefined,
+        };
       }, power.root);
       return { ...row, power };
     }
@@ -997,18 +1067,26 @@ export function mountProxy(host: Host) {
           const route: ClientRoute = { kind: "deviceProvider", device: device.id, server: server.id };
           const reason = online === false || !control ? undefined : sharedOff(current, server);
           const checked = selected === routeKey(route);
+          const pending = `${device.id} ${server.id}`;
           const { row } = entry.rows.get(server.id)!;
+          // Off means off for everyone: a server that is off there keeps its power button and hides its models.
+          const usable = online !== false && control && reason === undefined;
+          const powered = server.on;
+          const offThere = (key: Message) => t(key).replace("{device}", () => device.name);
           row.update({
             title: server.name,
             hint: online === false ? t("routeNotAvailable") : !control ? needsControl
-              : t(reason ? providerOffHints[reason] ?? reason : "routeKeyThere"),
+              : reason ? t(providerOffHints[reason] ?? reason) : powered ? t("routeKeyThere") : offThere("routeOffOn"),
             checked,
-            disabled: off || online === false || !control || reason !== undefined,
+            disabled: off || !usable || !powered,
             tip: off ? undefined : online === false ? t("deviceOfflineTip") : !control ? needsControl
-              : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason) : undefined,
-            warning: checked && (reason !== undefined || online === false || !control),
+              : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason) : powered ? undefined : offThere("providerOffOn"),
+            warning: checked && (!usable || !powered),
+            models: powered,
+            note: remoteNotes.get(pending),
           });
-          const busy = remotePending.has(`${device.id} ${server.id}`);
+          if (checked && usable && powered && !off) void readRemoteModels(device.id, server.id);
+          const busy = remotePending.has(pending);
           row.power.set({
             on: server.on, busy,
             disabled: off || online === false || !control || busy,
@@ -1132,13 +1210,12 @@ export function mountProxy(host: Host) {
         const server = providerOf(current);
         const route = current.route;
         const shared = sharedOf(route);
-        const device = route.kind === "deviceProvider" ? pairedDevices.find(entry => entry.id === route.device) : undefined;
-        const deviceName = device?.name ?? host.translate("routeOtherDevice");
+        const routeDevice = route.kind === "deviceProvider" ? deviceName(route.device) : "";
         const summary = [
           custom ? host.translate("proxyCommand") : variantLabels[current.variant],
           route.kind === "provider" ? server?.name ?? host.translate("providerChoose")
             : route.kind === "deviceProvider"
-              ? shared ? host.translate("routeOnDevice").replace("{provider}", () => shared.name).replace("{device}", () => deviceName) : deviceName
+              ? shared ? host.translate("routeOnDevice").replace("{provider}", () => shared.name).replace("{device}", () => routeDevice) : routeDevice
               : host.translate(custom ? "whoToolShort" : "whoPlanShort"),
           route.kind === "passThrough" && host.translate("routeVia").replace("{place}", settings!.server.trim().replace(/:\d+$/, "") || "?"),
           route.kind === "devicePlan" && host.translate("routeVia").replace("{place}", host.translate("routeOtherDevice")),
@@ -1178,13 +1255,16 @@ export function mountProxy(host: Host) {
           const reason = providerOff(current, entry);
           const checked = selected === routeKey({ kind: "provider", server: entry.id });
           const { row } = providerRows.get(entry.id)!;
+          // A server that is off is used by nobody. It keeps its power button and hides its models until it is on.
           row.update({
             title: entry.name,
-            hint: t(reason ? providerOffHints[reason] ?? reason : "routeKeyHere"),
+            hint: t(reason ? providerOffHints[reason] ?? reason : entry.on ? "routeKeyHere" : "routeOff"),
             checked,
-            disabled: off || reason !== undefined,
-            tip: reason && !off ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason) : undefined,
-            warning: checked && reason !== undefined,
+            disabled: off || reason !== undefined || !entry.on,
+            tip: off ? undefined : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason)
+              : entry.on ? undefined : t("providerOff"),
+            warning: checked && (reason !== undefined || !entry.on),
+            models: entry.on,
           });
           // The gateway of this Mac: a server that needs a key it does not have cannot start.
           const busy = providers.busy(entry.id);
@@ -1204,11 +1284,13 @@ export function mountProxy(host: Host) {
           typedRow.update({ title: t(ownPlan), hint: t("routeThroughPassThrough"), checked: selected === "passThrough", disabled: off });
         }
         // A route that no option shows says what is missing.
+        // A saved route to a server that is off says so: off means off for everyone.
         const unseen: Message | undefined = route.kind === "passThrough" && !typedShown ? "routeNeedsAddress"
           : route.kind === "devicePlan" ? "routeNotYet"
-            : route.kind === "deviceProvider" ? deviceRouteUnseen(route)
-              : route.kind === "provider" && !server ? "providerChoose" : undefined;
-        if (unseen) routeNote.textContent = t(unseen);
+            : route.kind === "deviceProvider" ? deviceRouteUnseen(route) ?? (shared && !shared.on ? "providerOffOn" : undefined)
+              : route.kind === "provider" && !server ? "providerChoose"
+                : route.kind === "provider" && server && !server.on ? "providerOff" : undefined;
+        if (unseen) routeNote.textContent = reasonText(current, unseen);
         setOpen(routeNoteWrap, unseen !== undefined);
         for (const node of [state, cardState]) {
           // A card shows only a missing tool. The modal says Installed too.
@@ -1394,7 +1476,11 @@ export function mountProxy(host: Host) {
     modal.inert = !modalOpen;
     // A client tool's route lists the providers of other devices: read them again each time it opens.
     const showsRoute = modalOpen && subject?.kind === "app";
-    if (showsRoute && next) void refreshDevices(true);
+    if (showsRoute && next) {
+      remoteNotes.clear();
+      for (const [key, list] of remoteModels) if (list !== "loading") remoteModels.delete(key);
+      void refreshDevices(true);
+    }
     watchDevices(showsRoute && locked === undefined);
     if (next?.kind === "add") resetAdding();
     renderLists();

@@ -169,6 +169,8 @@ export type SharedProviderServer = {
  * which lets it use those servers and turn them on or off.
  */
 export type SharedProviders = { servers: SharedProviderServer[]; passThrough: boolean; control: boolean };
+/** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
+export type ProviderModelList = { anthropic: string[]; responses: string[] };
 export type NotificationMode = "off" | "app" | "system";
 export type SoundName = "tink" | "pop" | "glass";
 export type NotificationSettings = { mode: NotificationMode; sound: boolean; soundName: SoundName };
@@ -2071,16 +2073,35 @@ export const desktop = {
       passThrough, control: true,
     };
   },
-  /** Turns the gateway of a provider server of the controlled device `id` on or off. It needs Control there. */
+  /**
+   * Turns the gateway of a provider server of the controlled device `id` on or off. It needs Control there, and it may
+   * wait for the person there, whose Keychain may ask first. A preview waits 5 s with `?remote-wait` and fails with
+   * `?remote-power=<error>`.
+   */
   async remoteSetProviderActive(id: string, server: string, active: boolean): Promise<void> {
     if (native) {
       await call("remoteCall", { id, request: { command: "setProviderActive", args: { id: server, active } } });
       return;
     }
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await new Promise(resolve => setTimeout(resolve, previewQuery.has("remote-wait") ? 5000 : 600));
     if (id === "lab") throw "notPermitted";
+    const failure = previewQuery.get("remote-power");
+    if (failure) throw failure;
     if (active) previewRemoteProvidersOn.add(`${id} ${server}`);
     else previewRemoteProvidersOn.delete(`${id} ${server}`);
+  },
+  /**
+   * The full model list of a provider server of the controlled device `id`, as it lists them with its own key there. It
+   * needs Control there and a server that is on. A preview fails with `?remote-models=<error>`.
+   */
+  async remoteListProviderModels(id: string, server: string): Promise<ProviderModelList> {
+    if (native) return call("remoteCall", { id, request: { command: "listProviderModels", args: { id: server } } });
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    if (!previewRemoteProvidersOn.has(`${id} ${server}`)) throw "providerOff";
+    const failure = previewQuery.get("remote-models");
+    if (failure) throw failure;
+    const listed = Array.from({ length: 40 }, (_, index) => `preview-${id}-model-${index + 1}`);
+    return { anthropic: ["kimi-k3", "deepseek-v4-pro", ...listed], responses: ["kimi-k3", ...listed] };
   },
   /** Opens a proxy client's Code form, or a command of the user's own, with the provider server of its route. */
   async launchWithProvider(id: string, model: string | null): Promise<void> {
@@ -2091,8 +2112,11 @@ export const desktop = {
     if (app?.route.kind === "deviceProvider") {
       const shared = await desktop.remoteSharedProviders(app.route.device);
       const { server } = app.route;
-      if (!shared.control || !shared.servers.some(entry => entry.id === server)) throw "providerNotShared";
+      const entry = shared.servers.find(candidate => candidate.id === server);
+      if (!shared.control || !entry) throw "providerNotShared";
+      if (!entry.on) throw "providerOff";
     }
+    if (app?.route.kind === "provider" && !previewProvidersOn.has(app.route.server)) throw "providerOff";
   },
   async getActivityAccessibility(): Promise<ActivityAccessibility> {
     // A preview shows a missing permission with `?accessibility=required`.
