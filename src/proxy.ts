@@ -68,6 +68,8 @@ function routeFromKey(key: string): ClientRoute | undefined {
 const deviceIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
 /** How often the paired devices are checked while a client tool's modal shows, in milliseconds. */
 const devicePoll = 10_000;
+/** The spinner of the route list's refresh button shows at least this long, so the check can be seen. */
+const refreshShown = 500;
 /** The variables a command of the user's own gets with a provider. Names only: their values stay in the launch. */
 const commandVariables = ["OPENAI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "LW_MODEL"];
 /** The models each kind of tool asks a provider for, and the server model each one falls back to. */
@@ -233,6 +235,10 @@ export function mountProxy(host: Host) {
   const deviceOnline = new Map<string, boolean>();
   const sharedCache = new Map<string, SharedProviders | "failed">();
   let deviceTicker: number | undefined;
+  /** The provider servers of other devices whose power change runs, as `device server`. */
+  const remotePending = new Set<string>();
+  /** True while the refresh button of the route list reads every device again. */
+  let refreshing = false;
 
   async function readShared(id: string): Promise<void> {
     try {
@@ -254,20 +260,50 @@ export function mountProxy(host: Host) {
     else renderLists();
   }
 
-  /** Reads the paired devices and checks each one. A window that controls another device never reads them. */
-  function refreshDevices(reread: boolean): void {
+  /**
+   * Reads the paired devices and checks each one. A window that controls another device never reads them.
+   * It ends when every device answered its check, and its list when it was read again.
+   */
+  async function refreshDevices(reread: boolean): Promise<void> {
     if (locked !== undefined) return;
     devicesAsked = true;
-    void desktop.getDevices().then(overview => {
-      pairedDevices = overview.devices;
-      devicesLoaded = true;
-      for (const id of [...sharedCache.keys()]) if (!pairedDevices.some(device => device.id === id)) sharedCache.delete(id);
-      for (const device of pairedDevices) {
-        if (device.online !== null && !deviceOnline.has(device.id)) deviceOnline.set(device.id, device.online);
-        void checkDevice(device.id, reread);
-      }
-      renderLists();
-    }, () => undefined);
+    const overview = await desktop.getDevices().catch(() => undefined);
+    if (!overview) return;
+    pairedDevices = overview.devices;
+    devicesLoaded = true;
+    for (const id of [...sharedCache.keys()]) if (!pairedDevices.some(device => device.id === id)) sharedCache.delete(id);
+    for (const device of pairedDevices) {
+      if (device.online !== null && !deviceOnline.has(device.id)) deviceOnline.set(device.id, device.online);
+    }
+    renderLists();
+    await Promise.all(pairedDevices.map(device => checkDevice(device.id, reread)));
+  }
+
+  /** The refresh button of the route list: every device and its provider servers again. Its spinner shows at least a moment. */
+  async function refreshRoutes(): Promise<void> {
+    if (refreshing || locked !== undefined) return;
+    refreshing = true;
+    renderLists();
+    await Promise.all([refreshDevices(true), new Promise(resolve => setTimeout(resolve, refreshShown))]);
+    refreshing = false;
+    renderLists();
+  }
+
+  /** Turns the gateway of a provider server of another device on or off there. It needs Control on that device. */
+  async function setRemotePower(device: string, server: SharedProviderServer): Promise<void> {
+    const key = `${device} ${server.id}`;
+    if (remotePending.has(key)) return;
+    remotePending.add(key);
+    renderLists();
+    try {
+      await desktop.remoteSetProviderActive(device, server.id, !server.on);
+    } catch (error) {
+      if (isLinkError(error)) deviceOnline.set(device, false);
+      host.fail(errorKey(error, "providerStartFailed"));
+    }
+    await readShared(device);
+    remotePending.delete(key);
+    renderLists();
   }
 
   /** Checks the devices again while a client tool's modal shows, so one that comes online offers its providers. */
@@ -369,7 +405,8 @@ export function mountProxy(host: Host) {
       const shared = sharedCache.get(route.device);
       if (shared && shared !== "failed") {
         const server = sharedOf(route);
-        if (!server) return "providerNotShared";
+        // Control on that device lets this Mac use its servers.
+        if (!server || !shared.control) return "providerNotShared";
         return sharedOff(app, server);
       }
       return;
@@ -674,13 +711,13 @@ export function mountProxy(host: Host) {
   }
 
   /** One radio of the route list: its mark, a bold title, and a gray hint at the end. */
-  function routeOption(app: ProxyApp, key: string, mark: HTMLElement, below?: HTMLElement): RouteRow {
+  function routeOption(app: ProxyApp, key: string, mark: HTMLElement, below?: HTMLElement, power?: HTMLElement): RouteRow {
     const input = h("input", { type: "radio", name: `proxy-route-${app.id}`, value: key, "data-action": "route", "data-app": app.id });
     const title = h("strong", { class: "route-title" });
     const hint = h("span", { class: "setting-note route-hint" });
     const label = h("label", { class: "route-option" }, input, withClass(mark, "route-mark"), title, hint);
     const details = below && h("div", { class: "collapse route-details", inert: true }, h("div", {}, below));
-    const root = h("div", { class: "route-item" }, label, details);
+    const root = h("div", { class: "route-item" }, h("div", { class: "route-line" }, label, power), details);
     return {
       root,
       update({ title: text, hint: note, checked, disabled, tip, warning = false }) {
@@ -705,6 +742,23 @@ export function mountProxy(host: Host) {
     if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
     const cached = sharedCache.get(route.device);
     if (cached && cached !== "failed" && !sharedOf(route)) return "providerNotShared";
+  }
+
+  /** The power button of a provider server in the route list. The wrapper holds its tip, which says why it is off. */
+  function routePower() {
+    const button = h("button", { type: "button", class: "power route-power", role: "switch", "aria-checked": "false" }, icon("power"));
+    const root = h("span", { class: "tip route-power-tip" }, button);
+    return {
+      root,
+      button,
+      set({ on, busy, disabled, label, tip }: { on: boolean; busy: boolean; disabled: boolean; label: string; tip?: string }): void {
+        button.setAttribute("aria-checked", String(on));
+        button.setAttribute("aria-busy", String(busy));
+        button.disabled = disabled;
+        button.setAttribute("aria-label", label);
+        root.dataset.tip = tip ?? label;
+      },
+    };
   }
 
   function clientRow(app: ProxyApp): Row {
@@ -767,23 +821,29 @@ export function mountProxy(host: Host) {
     // Where does it go: one radio list, grouped by the computer the requests leave from.
     const ownPlan: Message = toolKind === "claude" ? "whoClaudePlan" : toolKind === "codex" ? "whoChatGptPlan" : "whoTool";
     const routeTitleId = `proxy-route-${app.id}-title`;
+    const refreshButton = h("button", {
+      type: "button", class: "icon-button route-refresh", "aria-label": t("routeRefresh"), "aria-busy": "false",
+    }, icon("refresh-cw"));
+    refreshButton.addEventListener("click", () => void refreshRoutes());
+    const refreshTip = h("span", { class: "tip route-refresh-tip", "data-tip": t("routeRefresh") }, refreshButton);
     const routeHead = h("div", { class: "setting-row route-head" },
       icon("share-2"),
       h("div", { class: "route-head-text" },
         h("span", { class: "route-head-title" }, h("span", { class: "setting-label", id: routeTitleId }, t("routeTitle")),
           withClass(infoTip(t("routeTip")), "route-tip")),
-        h("span", { class: "setting-note" }, t("routeLead"))));
+        h("span", { class: "setting-note" }, t("routeLead"))),
+      refreshTip);
     const here = routeGroup("laptop", "here");
     const planRow = routeOption(app, "plan", appIcon(app));
     const noProviders = h("div", { class: "collapse", inert: true }, h("div", {},
       h("p", { class: "setting-note route-empty" }, t("providerNoneYet"))));
     here.options.append(planRow.root, noProviders);
-    const providerRows = new Map<string, { signature: string; row: RouteRow }>();
+    const providerRows = new Map<string, { signature: string; row: PowerRow }>();
     // Each device this Mac controls heads its own group, with the providers it shares with this Mac.
     const deviceBox = h("div", { class: "route-devices" });
     type DeviceGroup = {
       signature: string; group: ReturnType<typeof routeGroup>; none: HTMLElement; noneWrap: HTMLElement;
-      rows: Map<string, { signature: string; row: RouteRow }>;
+      rows: Map<string, { signature: string; row: PowerRow }>;
     };
     const deviceGroups = new Map<string, DeviceGroup>();
     // Temporary: a typed Pass-through address heads its own group. Step 4 replaces it with paired devices found over SSH.
@@ -802,7 +862,7 @@ export function mountProxy(host: Host) {
      */
     function modelRow(key: string, mark: HTMLElement, source: () => {
       models: ProviderModels; template: string; listed?: { anthropic: string[]; responses: string[] };
-    } | undefined): RouteRow {
+    } | undefined, power?: HTMLElement): RouteRow {
       const pickers = clientModels[toolKind].map(([field, label, fallback]) => ({
         field, label, fallback,
         picker: new ModelPicker(t, value => updateApp(app.id, current => ({ ...current, models: { ...current.models, [field]: value } }))),
@@ -816,7 +876,7 @@ export function mountProxy(host: Host) {
         h("div", { class: "route-models-lines" }, ...pickers.map(({ label, picker }) => h("div", { class: "client-line" },
           h("span", { class: "provider-model-label" }, t(label)), picker.root))),
         variables);
-      const row = routeOption(app, key, mark, models);
+      const row = routeOption(app, key, mark, models, power);
       return {
         ...row,
         update(state) {
@@ -847,20 +907,40 @@ export function mountProxy(host: Host) {
       };
     }
 
-    function providerRow(server: ProviderServerState): RouteRow {
-      return modelRow(routeKey({ kind: "provider", server: server.id }), anyIcon(server.icon), () => {
+    type PowerRow = RouteRow & { power: ReturnType<typeof routePower> };
+
+    /** A provider server of this Mac, with the power of its gateway. */
+    function providerRow(server: ProviderServerState): PowerRow {
+      const power = routePower();
+      power.button.addEventListener("click", () => providers.toggle(server.id));
+      const row = modelRow(routeKey({ kind: "provider", server: server.id }), anyIcon(server.icon), () => {
         const latest = providers.servers().find(entry => entry.id === server.id);
         return latest && { models: latest.models, template: latest.template, listed: providers.models(latest.id) };
-      });
+      }, power.root);
+      return { ...row, power };
     }
 
-    /** A provider server of another device. Its key stays there, and this Mac knows only its model names. */
-    function sharedRow(device: string, server: SharedProviderServer): RouteRow {
+    /**
+     * A provider server of another device, with the power of its gateway there. Its key stays there, and this Mac
+     * knows its model names only with Control on that device.
+     */
+    function sharedRow(device: string, server: SharedProviderServer): PowerRow {
       const route: ClientRoute = { kind: "deviceProvider", device, server: server.id };
-      return modelRow(routeKey(route), anyIcon(server.icon), () => {
+      const power = routePower();
+      power.button.addEventListener("click", () => {
         const latest = sharedOf(route);
-        return latest && { models: latest.models, template: latest.template };
+        if (latest) void setRemotePower(device, latest);
       });
+      const row = modelRow(routeKey(route), anyIcon(server.icon), () => {
+        const latest = sharedOf(route);
+        return latest?.models ? { models: latest.models, template: latest.template } : undefined;
+      }, power.root);
+      return { ...row, power };
+    }
+
+    /** The words of a power button: what a press does, with the name of the server. */
+    function powerLabel(on: boolean, name: string): string {
+      return t(on ? "routePowerOff" : "routePowerOn").replace("{name}", () => name);
     }
 
     /** Keeps each device group and each of its options in place, so a new one opens and a removed one closes. */
@@ -910,18 +990,30 @@ export function mountProxy(host: Host) {
           }
           previous = root;
         }
+        // Control on that device lets this Mac use its servers and turn them on or off. Without it they show, dimmed.
+        const control = cached && cached !== "failed" ? cached.control : false;
+        const needsControl = t("routeNeedsControl").replace("{device}", () => device.name);
         for (const server of servers) {
           const route: ClientRoute = { kind: "deviceProvider", device: device.id, server: server.id };
-          const reason = online === false ? undefined : sharedOff(current, server);
+          const reason = online === false || !control ? undefined : sharedOff(current, server);
           const checked = selected === routeKey(route);
-          entry.rows.get(server.id)!.row.update({
+          const { row } = entry.rows.get(server.id)!;
+          row.update({
             title: server.name,
-            hint: t(online === false ? "routeNotAvailable" : reason ? providerOffHints[reason] ?? reason : "routeKeyThere"),
+            hint: online === false ? t("routeNotAvailable") : !control ? needsControl
+              : t(reason ? providerOffHints[reason] ?? reason : "routeKeyThere"),
             checked,
-            disabled: off || online === false || reason !== undefined,
-            tip: off ? undefined : online === false ? t("deviceOfflineTip")
+            disabled: off || online === false || !control || reason !== undefined,
+            tip: off ? undefined : online === false ? t("deviceOfflineTip") : !control ? needsControl
               : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason) : undefined,
-            warning: checked && (reason !== undefined || online === false),
+            warning: checked && (reason !== undefined || online === false || !control),
+          });
+          const busy = remotePending.has(`${device.id} ${server.id}`);
+          row.power.set({
+            on: server.on, busy,
+            disabled: off || online === false || !control || busy,
+            label: powerLabel(server.on, server.name),
+            tip: off ? locked : online === false ? t("deviceOfflineTip") : !control ? needsControl : undefined,
           });
         }
         // A gray line says why a device offers nothing. It keeps its last text while it closes.
@@ -1072,6 +1164,10 @@ export function mountProxy(host: Host) {
         const selected = routeKey(route);
         const off = locked !== undefined;
         lock(routeList);
+        // A window that controls another device reads no devices, so it has nothing to read again.
+        refreshButton.disabled = off;
+        refreshButton.setAttribute("aria-busy", String(refreshing));
+        refreshTip.dataset.tip = off ? locked! : t("routeRefresh");
         here.set({ title: t("providerThisMacGroup"), online: true, sayOnline: false });
         planRow.update({ title: t(ownPlan), hint: t("routeFromHere"), checked: selected === "plan", disabled: off });
         renderProviderRows();
@@ -1081,13 +1177,23 @@ export function mountProxy(host: Host) {
         for (const entry of servers) {
           const reason = providerOff(current, entry);
           const checked = selected === routeKey({ kind: "provider", server: entry.id });
-          providerRows.get(entry.id)!.row.update({
+          const { row } = providerRows.get(entry.id)!;
+          row.update({
             title: entry.name,
             hint: t(reason ? providerOffHints[reason] ?? reason : "routeKeyHere"),
             checked,
             disabled: off || reason !== undefined,
             tip: reason && !off ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason) : undefined,
             warning: checked && reason !== undefined,
+          });
+          // The gateway of this Mac: a server that needs a key it does not have cannot start.
+          const busy = providers.busy(entry.id);
+          const powerOff = entry.on ? undefined : providers.powerBlocked(entry);
+          row.power.set({
+            on: entry.on, busy,
+            disabled: off || busy || powerOff !== undefined,
+            label: powerLabel(entry.on, entry.name),
+            tip: off ? locked : powerOff ? t(powerOff) : undefined,
           });
         }
         // Temporary: the typed address stands in for the paired devices of step 4.
@@ -1288,7 +1394,7 @@ export function mountProxy(host: Host) {
     modal.inert = !modalOpen;
     // A client tool's route lists the providers of other devices: read them again each time it opens.
     const showsRoute = modalOpen && subject?.kind === "app";
-    if (showsRoute && next) refreshDevices(true);
+    if (showsRoute && next) void refreshDevices(true);
     watchDevices(showsRoute && locked === undefined);
     if (next?.kind === "add") resetAdding();
     renderLists();
@@ -1354,7 +1460,7 @@ export function mountProxy(host: Host) {
       renderLists();
     });
     checkServer(true);
-    if (devicesAsked && settings?.role === "client") refreshDevices(false);
+    if (devicesAsked && settings?.role === "client") void refreshDevices(false);
   }
 
   function findApp(target: EventTarget | null): { action: string; app: ProxyApp } | undefined {
@@ -1656,7 +1762,7 @@ export function mountProxy(host: Host) {
       checkServer();
       refreshPeers();
       providers.render(host.providerLockTip?.());
-      if (!devicesAsked && locked === undefined) refreshDevices(true);
+      if (!devicesAsked && locked === undefined) void refreshDevices(true);
       renderLists();
     },
     hasQuickStart(): boolean {

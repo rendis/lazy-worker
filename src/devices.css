@@ -546,7 +546,6 @@ select.field { padding-inline: 4px 2px; }
 .files-home-path-text { min-width: 0; overflow: hidden; color: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .files-allows { min-height: 3em; }
 /* The provider servers that a device may use: one row per server of this Mac, with its mark, its name, and a switch. */
-.providers-server-name { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 /* The grant window has two steps that swap: the questions, then what macOS answered. */
 .files-step { display: grid; align-content: start; gap: 2px; min-width: 0; }
 .files-step[hidden] { display: none; }

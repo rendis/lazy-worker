@@ -1,14 +1,13 @@
 import "./devices.css";
 import {
   desktop, type ActionSchedule, type Controller, type ControllerPermission, type DeviceKind, type DevicesOverview,
-  type DiscoveredDevice, type KeysWarning, type MailboxParty, type MailboxSummary, type ProvidersGrant, type ProxyNetwork, type RemoteApp, type RemoteDevice,
+  type DiscoveredDevice, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
   type RemoteLogEntry, type RemoteTool, type SavedAction, type ScreenSharing, type ShellState, type Statuses,
 } from "./desktop";
 import { mountActionWindows, type Target } from "./device-actions";
 import { mountFilesExplorer } from "./device-explorer";
 import { mailboxBlocked } from "./mailbox";
 import { mountFilesGrantWindow } from "./device-files";
-import { mountProvidersGrantWindow } from "./device-providers";
 import { mountShellWindow } from "./device-shell";
 import { formatBytes, type FilesGrant, type FileShare } from "./files";
 import guideImage13 from "./assets/guide/remote-login-13.png";
@@ -56,8 +55,7 @@ const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
 /** The least width of a name in a controller row, in pixels. Keep it equal to the `min-width` of `.controller-row .device-row-text`. */
 const MIN_NAME_WIDTH = 120;
 /** `hint` says in one sentence what the permission allows. It shows in the pairing window and as the tip of the chip. */
-/** `providers` is a chip too, but not a permission of the peer: its grant comes from `getProviderGrants`. */
-const permissions: { id: ControllerPermission | "providers"; icon: string; label: Message; hint?: Message }[] = [
+const permissions: { id: ControllerPermission; icon: string; label: Message; hint?: Message }[] = [
   { id: "control", icon: "layout-grid", label: "permControl", hint: "permControlHint" },
   { id: "applications", icon: "app-window", label: "permApplications", hint: "permApplicationsHint" },
   { id: "actions", icon: "play", label: "permActions", hint: "permActionsHint" },
@@ -65,7 +63,6 @@ const permissions: { id: ControllerPermission | "providers"; icon: string; label
   // The second line holds the mailbox, then what the person here grants for a time.
   { id: "mailbox", icon: "mail", label: "permMailbox", hint: "permMailboxHint" },
   { id: "files", icon: "folder", label: "permFiles", hint: "permFilesHint" },
-  { id: "providers", icon: "sparkles", label: "permProviders", hint: "permProvidersHint" },
   { id: "shell", icon: "terminal", label: "permShell" },
 ];
 /** The outcomes that the log shows in words. Any other one shows as it is. */
@@ -375,15 +372,7 @@ export function mountDevices(host: Host) {
     home: () => overview?.thisDevice.home ?? null,
   });
 
-  const providerGrantWindow = mountProvidersGrantWindow({
-    translate: key => host.translate(key),
-    language: () => host.language(),
-    refreshIcons: () => host.refreshIcons(),
-    fail: error => host.fail(error),
-    changed: () => void refresh(),
-  });
-  /** The provider servers of this Mac that each device may use, by device id, and the names of those servers for the log. */
-  let providerGrants = new Map<string, ProvidersGrant>();
+  /** The names of the provider servers of this Mac, for the log. */
   let providerNames = new Map<string, string>();
 
   const explorer = mountFilesExplorer({
@@ -949,23 +938,6 @@ export function mountDevices(host: Host) {
     await refresh();
   }
 
-  /** Stops sharing provider servers with a device now. Its tools that use them stop answering. */
-  async function revokeProviders(controller: Controller): Promise<void> {
-    confirming = undefined;
-    try {
-      await desktop.revokeProviders(controller.id);
-    } catch (error) {
-      host.fail(error);
-    }
-    await refresh();
-  }
-
-  /** `until 17:00` for providers that have an end, and `until off` for those that do not. */
-  function providersChipText(grant: ProvidersGrant): string {
-    return grant.until === "untilOff" ? t("permProvidersUntilOff")
-      : fill(t("permProvidersUntil"), { time: formatClock(grant.until, host.language()) });
-  }
-
   /** `until 17:00` for files that have an end, and `until off` for those that do not. */
   function filesChipText(files: FilesGrant): string {
     return files.until === "untilOff" ? t("permFilesUntilOff")
@@ -993,12 +965,6 @@ export function mountDevices(host: Host) {
       filesChip?.focus();
     });
     let filesChip: HTMLButtonElement | undefined;
-    const providersConfirm = confirmButtons(t("providersTurnOff"), () => { void revokeProviders(current); }, () => {
-      confirming = undefined;
-      render();
-      providersChip?.focus();
-    });
-    let providersChip: HTMLButtonElement | undefined;
     const mailboxConfirm = confirmButtons(t("mailboxTurnOff"), () => {
       confirming = undefined;
       void setMailbox(current, false);
@@ -1020,7 +986,6 @@ export function mountDevices(host: Host) {
       const wrapper = h("span", { class: "tip" }, chip);
       if (permission.id === "shell") shellChip = chip;
       if (permission.id === "files") filesChip = chip;
-      if (permission.id === "providers") providersChip = chip;
       if (permission.id === "mailbox") mailboxChip = chip;
       chip.addEventListener("click", () => {
         const on = chip.getAttribute("aria-pressed") === "true";
@@ -1033,19 +998,17 @@ export function mountDevices(host: Host) {
           } else {
             void setMailbox(current, !on);
           }
-        } else if (permission.id !== "shell" && permission.id !== "files" && permission.id !== "providers") {
+        } else if (permission.id !== "shell" && permission.id !== "files") {
           void setPermission(current, permission.id, !on);
         } else if (on) {
-          // Turning the shell, the files, or the providers off asks first, in the row.
+          // Turning the shell or the files off asks first, in the row.
           confirming = `${permission.id}:${current.id}`;
           render();
-          (permission.id === "shell" ? shellConfirm : permission.id === "files" ? filesConfirm : providersConfirm).cancel.button.focus();
+          (permission.id === "shell" ? shellConfirm : filesConfirm).cancel.button.focus();
         } else if (permission.id === "shell") {
           shells.open({ id: current.id, name: current.name }, chip);
-        } else if (permission.id === "files") {
-          fileGrants.open({ id: current.id, name: current.name }, chip);
         } else {
-          providerGrantWindow.open({ id: current.id, name: current.name }, chip);
+          fileGrants.open({ id: current.id, name: current.name }, chip);
         }
       });
       return { permission, chip, suffix, wrapper };
@@ -1066,8 +1029,6 @@ export function mountDevices(host: Host) {
       h("span", { class: "setting-note" }, t("shellOffConfirm")), shellConfirm.accept.root, shellConfirm.cancel.root);
     const filesOffConfirm = h("div", { class: "device-confirm", hidden: true },
       h("span", { class: "setting-note" }, t("filesOffConfirm")), filesConfirm.accept.root, filesConfirm.cancel.root);
-    const providersOffConfirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("providersOffConfirm")), providersConfirm.accept.root, providersConfirm.cancel.root);
     const mailboxOffText = h("span", { class: "setting-note" });
     const mailboxOffConfirm = h("div", { class: "device-confirm", hidden: true },
       mailboxOffText, mailboxConfirm.accept.root, mailboxConfirm.cancel.root);
@@ -1080,7 +1041,7 @@ export function mountDevices(host: Host) {
     const root = h("div", { class: "device-row controller-row" },
       kindIcon(controller.kind),
       text,
-      chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, providersOffConfirm, mailboxOffConfirm);
+      chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
     /** Chips show their words while the row has room for them and the name keeps its least width. Otherwise they show their icons and times. */
     const fit = (): void => {
       if (!root.isConnected || root.clientWidth === 0) return;
@@ -1096,16 +1057,13 @@ export function mountDevices(host: Host) {
         fadeText(detail, next.connected ? t("connectedNow")
           : next.lastAccess === null ? t("noAccessYet") : fill(t("lastAccess"), { age: elapsed(next.lastAccess) }));
         for (const { permission, chip, suffix, wrapper } of chips) {
-          const providers = providerGrants.get(next.id);
-          const on = permission.id === "providers" ? providers !== undefined : next.permissions[permission.id] === true;
+          const on = next.permissions[permission.id] === true;
           setAttribute(chip, "aria-pressed", String(on));
           chip.toggleAttribute("data-on", on);
           const name = t(permission.label);
-          const until = permission.id === "shell" ? next.shell?.until : permission.id === "files" ? next.files?.until
-            : permission.id === "providers" ? providers?.until : undefined;
+          const until = permission.id === "shell" ? next.shell?.until : permission.id === "files" ? next.files?.until : undefined;
           const full = until === undefined ? name
-            : permission.id === "shell" ? shellChipText(next.shell!) : permission.id === "files" ? filesChipText(next.files!)
-              : providersChipText(providers!);
+            : permission.id === "shell" ? shellChipText(next.shell!) : filesChipText(next.files!);
           const when = until === undefined ? "" : until === "untilOff" ? "∞" : formatClock(until, host.language());
           fadeText(suffix, when);
           // A date and a time (`11/25, 02:00`) take the room of the word, which the tip and the label of the button keep.
@@ -1119,13 +1077,12 @@ export function mountDevices(host: Host) {
         const removing = confirming === next.id;
         const turningOff = confirming === `shell:${next.id}`;
         const turningFilesOff = confirming === `files:${next.id}`;
-        const turningProvidersOff = confirming === `providers:${next.id}`;
         const turningMailboxOff = confirming === `mailbox:${next.id}`;
         fadeText(mailboxOffText, fill(t("mailboxOffConfirm"), { n: mailboxOf({ peer: next.id })?.pending ?? 0 }));
         const normal = [chipBox, mailbox.root, remove.root];
-        only([...normal, confirm, offConfirm, filesOffConfirm, providersOffConfirm, mailboxOffConfirm],
+        only([...normal, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm],
           removing ? [confirm] : turningOff ? [offConfirm] : turningFilesOff ? [filesOffConfirm]
-            : turningProvidersOff ? [providersOffConfirm] : turningMailboxOff ? [mailboxOffConfirm] : normal);
+            : turningMailboxOff ? [mailboxOffConfirm] : normal);
         // The mailbox shows once the person here turned it on for that device. Its place stays, so the chips of every row line up.
         mailbox.root.toggleAttribute("data-absent", !next.permissions.mailbox);
         mailbox.button.inert = !next.permissions.mailbox;
@@ -1412,11 +1369,8 @@ export function mountDevices(host: Host) {
       const [scope, mode] = entry.detail.split(" ");
       return `${t(scope === "disk" ? "filesScopeDisk" : scope === "home" ? "filesScopeHome" : "filesScopeFolders")} · ${t(mode === "readWrite" ? "filesModeWrite" : "filesModeRead")}`;
     }
-    // A providers grant names `all` or the server ids, and a use names its server. Each shows the name the server has here.
-    if (entry.request === "providersGranted") {
-      return entry.detail === "all" ? t("providersAll") : entry.detail.split(" ").map(id => providerNames.get(id) ?? id).join(", ");
-    }
-    if (entry.request === "providerStream" || entry.request === "providerStreamRefused") return providerNames.get(entry.detail) ?? entry.detail;
+    // A use, a refusal, or a gateway change names its server. Each shows the name the server has here.
+    if (["providerStream", "providerStreamRefused", "providerGatewayOn", "providerGatewayOff"].includes(entry.request)) return providerNames.get(entry.detail) ?? entry.detail;
     return entry.size === undefined ? entry.detail : `${entry.detail} · ${formatBytes(entry.size, host.language())}`;
   }
 
@@ -1493,7 +1447,7 @@ export function mountDevices(host: Host) {
 
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    if (explorer.closeTop() || fileGrants.closeTop() || providerGrantWindow.closeTop() || shells.closeTop() || windows.closeTop()) return;
+    if (explorer.closeTop() || fileGrants.closeTop() || shells.closeTop() || windows.closeTop()) return;
     if (addOverlay.isOpen()) addOverlay.close();
     else if (pairOverlay.isOpen()) pairOverlay.close();
     else if (appsWindow.hasAttribute("data-open")) closeApps();
@@ -2200,7 +2154,6 @@ export function mountDevices(host: Host) {
     windows.retranslate();
     shells.retranslate();
     fileGrants.retranslate();
-    providerGrantWindow.retranslate();
     explorer.retranslate();
   }
 
@@ -2215,7 +2168,6 @@ export function mountDevices(host: Host) {
     windows.closeAll();
     shells.closeAll();
     fileGrants.closeAll();
-    providerGrantWindow.closeAll();
     explorer.closeAll();
     syncTicker();
     watchTools();
@@ -3147,14 +3099,12 @@ export function mountDevices(host: Host) {
   async function refresh(): Promise<void> {
     const current = ++requested;
     try {
-      const [next, grants, servers] = await Promise.all([
+      const [next, servers] = await Promise.all([
         desktop.getDevices(),
-        desktop.getProviderGrants().catch(() => undefined),
         desktop.getProviderServers().catch(() => undefined),
       ]);
       if (current !== requested) return;
       overview = next;
-      if (grants) providerGrants = new Map(grants.map(entry => [entry.id, entry.grant]));
       if (servers) providerNames = new Map(servers.map(server => [server.id, server.name]));
     } catch {
       // Keep the last list. A first failure still shows this device, without its details.
