@@ -21,6 +21,37 @@ pub struct TemplateModels {
     pub codex: &'static str,
 }
 
+/// A Codex setting that a provider's guide gives, sent as `-c key=value`. Each variant is one key of
+/// https://learn.chatgpt.com/docs/config-file/config-reference (read 2026-11-25), so no free text, and no
+/// secret, can reach Codex's arguments this way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodexOption {
+    /// `model_reasoning_effort`, a string such as `high` or `max`.
+    ReasoningEffort(&'static str),
+    /// `model_context_window`, a number of tokens.
+    ContextWindow(u32),
+}
+
+/// The values of `model_reasoning_effort` that the config reference names.
+pub const REASONING_EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+
+impl CodexOption {
+    /// The key and its value as TOML.
+    pub fn pair(self) -> (&'static str, String) {
+        match self {
+            Self::ReasoningEffort(effort) => ("model_reasoning_effort", format!("\"{effort}\"")),
+            Self::ContextWindow(tokens) => ("model_context_window", tokens.to_string()),
+        }
+    }
+
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::ReasoningEffort(effort) => REASONING_EFFORTS.contains(&effort),
+            Self::ContextWindow(tokens) => tokens > 0,
+        }
+    }
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Template {
@@ -39,6 +70,9 @@ pub struct Template {
     pub key_header: KeyHeader,
     /// Variables its guide recommends for Claude Code.
     pub extra_env: &'static [(&'static str, &'static str)],
+    /// Codex settings its guide recommends. The launch adds them; the webview never sees or sends them.
+    #[serde(skip)]
+    pub codex_options: &'static [CodexOption],
     /// The chip that groups the templates of one provider, such as several plans. The form offers the plans.
     pub family: Option<&'static str>,
     /// The name of this template within its family.
@@ -51,8 +85,8 @@ pub const TEMPLATES: &[Template] = &[
     // https://platform.kimi.ai/docs/guide/claude-code-kimi.md and
     // https://platform.kimi.ai/docs/guide/codex-kimi.md, read 2026-11-25. Claude Code gets kimi-k3 and
     // Codex gets kimi-k3.1-pro, as each guide says. The guides also set `ANTHROPIC_MODEL` to kimi-k3[1m]
-    // and Codex's `model_context_window = 1048576`. An older guide on platform.kimi.com gives
-    // https://api.moonshot.cn/anthropic for mainland China.
+    // and Codex's `model_context_window = 1048576`, which the launch sends. An older guide on
+    // platform.kimi.com gives https://api.moonshot.cn/anthropic for mainland China.
     Template {
         id: "kimi",
         name: "Kimi",
@@ -75,13 +109,15 @@ pub const TEMPLATES: &[Template] = &[
             ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
             ("CLAUDE_CODE_EFFORT_LEVEL", "max"),
         ],
+        codex_options: &[CodexOption::ContextWindow(1_048_576)],
         family: None,
         plan: None,
     },
     // https://docs.z.ai/devpack/tool/claude, https://docs.z.ai/devpack/quick-start.md and
     // https://docs.z.ai/devpack/tool/codex.md, read 2026-11-25. The addresses take a GLM Coding Plan key,
     // of an Individual or a Team plan; a key of the standard model API is not interchangeable. The Codex
-    // guide also sets `model_reasoning_effort = "max"`. Mainland China: https://open.bigmodel.cn/api/anthropic
+    // guide also sets `model_reasoning_effort = "max"`, which the launch sends. Mainland China:
+    // https://open.bigmodel.cn/api/anthropic
     // (https://docs.bigmodel.cn/cn/coding-plan/tool/claude), whose guide also sets the fable model and a
     // 512000 compact window.
     Template {
@@ -107,6 +143,7 @@ pub const TEMPLATES: &[Template] = &[
             ("DISABLE_TELEMETRY", "1"),
             ("CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", "0"),
         ],
+        codex_options: &[CodexOption::ReasoningEffort("max")],
         family: None,
         plan: None,
     },
@@ -115,7 +152,8 @@ pub const TEMPLATES: &[Template] = &[
     // https://api-docs.deepseek.com/guides/responses_api, read 2026-11-25. The Claude Code guide puts
     // deepseek-flash on every alias; the Anthropic API guide maps claude-opus names to deepseek-v4-pro,
     // which stays in the list. The Codex guide gives `https://api.deepseek.com/` with a trailing slash and
-    // `model_reasoning_effort = "high"`. The Responses API is stateless: no `store`, no `previous_response_id`.
+    // `model_reasoning_effort = "high"`, which the launch sends. The Responses API is stateless: no `store`,
+    // no `previous_response_id`.
     Template {
         id: "deepseek",
         name: "DeepSeek",
@@ -137,6 +175,7 @@ pub const TEMPLATES: &[Template] = &[
             ("CLAUDE_CODE_EFFORT_LEVEL", "max"),
             ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432"),
         ],
+        codex_options: &[CodexOption::ReasoningEffort("high")],
         family: None,
         plan: None,
     },
@@ -177,6 +216,7 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_SUBAGENT_MODEL", "auto"), ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "983616")],
+        codex_options: &[],
         family: Some("Qwen"),
         plan: Some("Token Plan"),
     },
@@ -200,6 +240,7 @@ pub const TEMPLATES: &[Template] = &[
         workspace: true,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-max")],
+        codex_options: &[],
         family: Some("Qwen"),
         plan: Some("Pay-as-you-go"),
     },
@@ -217,14 +258,15 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-plus")],
+        codex_options: &[],
         family: Some("Qwen"),
         plan: Some("Coding Plan"),
     },
     // https://platform.minimax.io/docs/m-plan/claude-code.md, https://platform.minimax.io/docs/m-plan/codex.md,
     // https://platform.minimax.io/docs/api-reference/responses-create.md and
     // https://platform.minimax.io/docs/faq/models.md, read 2026-11-25. The guides use an M Plan key. The
-    // Codex guide also sets `model_context_window = 524288`. The Responses API ignores `store` and
-    // `previous_response_id`. Mainland China: https://api.minimaxi.com/anthropic.
+    // Codex guide also sets `model_context_window = 524288`, which the launch sends. The Responses API
+    // ignores `store` and `previous_response_id`. Mainland China: https://api.minimaxi.com/anthropic.
     Template {
         id: "minimax",
         name: "MiniMax",
@@ -242,6 +284,7 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288"), ("CLAUDE_CODE_EFFORT_LEVEL", "max")],
+        codex_options: &[CodexOption::ContextWindow(524_288)],
         family: None,
         plan: None,
     },
@@ -270,6 +313,7 @@ pub const TEMPLATES: &[Template] = &[
             ("ANTHROPIC_DEFAULT_FABLE_MODEL", "~anthropic/claude-fable-latest[1m]"),
             ("CLAUDE_CODE_SUBAGENT_MODEL", "~anthropic/claude-opus-latest[1m]"),
         ],
+        codex_options: &[],
         family: None,
         plan: None,
     },
@@ -288,6 +332,7 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        codex_options: &[],
         family: None,
         plan: None,
     },
@@ -306,6 +351,7 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_ATTRIBUTION_HEADER", "0")],
+        codex_options: &[],
         family: None,
         plan: None,
     },
@@ -325,6 +371,7 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "1")],
+        codex_options: &[],
         family: None,
         plan: None,
     },
@@ -342,6 +389,7 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        codex_options: &[],
         family: None,
         plan: None,
     },
@@ -375,6 +423,10 @@ mod tests {
                 check_model(model).unwrap();
             }
             assert!(template.responses_url.is_some() || template.models.codex.is_empty(), "{}", template.id);
+            assert!(template.responses_url.is_some() || template.codex_options.is_empty(), "{}", template.id);
+            for option in template.codex_options {
+                assert!(option.is_valid(), "{}: {option:?}", template.id);
+            }
             for (name, value) in template.extra_env {
                 check_env(&EnvVar { name: (*name).into(), value: (*value).into() }).unwrap();
             }
@@ -408,6 +460,15 @@ mod tests {
             };
             server.validated(&[], &[]).unwrap();
         }
+    }
+
+    #[test]
+    fn codex_options_are_known_keys_with_checked_values() {
+        assert_eq!(CodexOption::ReasoningEffort("max").pair(), ("model_reasoning_effort", "\"max\"".to_owned()));
+        assert_eq!(CodexOption::ContextWindow(524_288).pair(), ("model_context_window", "524288".to_owned()));
+        assert!(!CodexOption::ReasoningEffort("max\" -c x=\"y").is_valid());
+        assert!(!CodexOption::ReasoningEffort("").is_valid());
+        assert!(!CodexOption::ContextWindow(0).is_valid());
     }
 
     #[test]
@@ -548,6 +609,17 @@ mod tests {
             ("other", None, None, ["", "", "", ""], &[]),
         ];
         assert_eq!(pins.len(), TEMPLATES.len());
+        let options: Vec<(&str, &[CodexOption])> =
+            TEMPLATES.iter().filter(|template| !template.codex_options.is_empty()).map(|template| (template.id, template.codex_options)).collect();
+        assert_eq!(
+            options,
+            [
+                ("kimi", &[CodexOption::ContextWindow(1_048_576)][..]),
+                ("glm", &[CodexOption::ReasoningEffort("max")][..]),
+                ("deepseek", &[CodexOption::ReasoningEffort("high")][..]),
+                ("minimax", &[CodexOption::ContextWindow(524_288)][..]),
+            ]
+        );
         for (id, anthropic, responses, [opus, sonnet, haiku, codex], env) in pins {
             let template = find(id).unwrap();
             assert_eq!((template.anthropic_url, template.responses_url), (anthropic, responses), "{id}");

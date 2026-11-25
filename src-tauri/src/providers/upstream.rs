@@ -279,7 +279,8 @@ struct Page {
     next: Next,
 }
 
-/// The ids of a model list in either shape: `{"data": [{"id": …}]}` or `{"models": [{"name": …}]}`.
+/// The ids of a model list in any of its shapes: `{"data": [{"id": …}]}`, `{"models": [{"name": …}]}`, or
+/// Codex's own `ModelsResponse`, `{"models": [{"slug": …}]}`, which Vercel's Codex address serves.
 /// Ids that would not pass as a saved model are left out.
 fn read_page(body: &[u8]) -> Option<Page> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
@@ -289,7 +290,7 @@ fn read_page(body: &[u8]) -> Option<Page> {
         .and_then(serde_json::Value::as_array)?;
     let ids = entries
         .iter()
-        .filter_map(|entry| entry.get("id").or_else(|| entry.get("name")))
+        .filter_map(|entry| entry.get("id").or_else(|| entry.get("slug")).or_else(|| entry.get("name")))
         .filter_map(serde_json::Value::as_str)
         .filter(|id| !id.is_empty() && check_model(id).is_ok())
         .map(str::to_owned)
@@ -556,6 +557,9 @@ mod tests {
     #[test]
     fn model_lists_in_both_shapes_are_read() {
         assert_eq!(read_page(br#"{"models":[{"name":"llama3"}]}"#).map(|page| page.ids), Some(vec!["llama3".into()]));
+        // Codex's `ModelsResponse`, as https://ai-gateway.vercel.sh/codex/v1/models answers it.
+        let codex = br#"{"models":[{"slug":"openai/gpt-6-astra","display_name":"GPT 6 Astra"},{"slug":"zai/glm-5.4"}]}"#;
+        assert_eq!(read_page(codex).map(|page| page.ids), Some(vec!["openai/gpt-6-astra".into(), "zai/glm-5.4".into()]));
         assert!(read_page(b"not json").is_none());
     }
 }
