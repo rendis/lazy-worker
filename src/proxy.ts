@@ -1,15 +1,16 @@
 import {
-  desktop, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyNetwork, type ProxyPeer,
-  type ProxySettings,
+  desktop, noClientModels, type ClientModels, type ProviderLogEntry, type ProviderServerState, type ProxyApp, type ProxyInstalls,
+  type ProxyLogEntry, type ProxyNetwork, type ProxyPeer, type ProxySettings,
 } from "./desktop";
+import { formatBytes } from "./files";
 import type { Message } from "./messages";
 import { mountStatus } from "./modules";
+import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
 import { age, formatMoment, type AgeUnit } from "./time";
+import { anyIcon, brandMarks, enter, glide, h, icon, leave, places } from "./cards";
 
-// Brand marks from Simple Icons 16.38.1 (CC0). The marks belong to their owners.
-const brandFiles = import.meta.glob<string>("./assets/brands/*.svg", { eager: true, import: "default", query: "?url" });
-const brandMarks = Object.fromEntries(Object.entries(brandFiles)
-  .map(([path, url]) => [path.slice(path.lastIndexOf("/") + 1, -".svg".length), url]));
+export { h, icon, type Child } from "./cards";
+
 /** Brands the icon picker offers, with the name each one shows. */
 const brandNames: Record<string, string> = {
   claude: "Claude", openai: "OpenAI", googlegemini: "Gemini", deepseek: "DeepSeek", kimi: "Kimi", qwen: "Qwen",
@@ -22,15 +23,29 @@ const builtInBrands: Record<string, string> = { claude: "claude", codex: "openai
 const proxyEnvironment = "HTTPS_PROXY=http://{server} HTTP_PROXY=http://{server} NO_PROXY=localhost,127.0.0.1,::1";
 const chromiumProxy = '--args --proxy-server="http://{server}" --proxy-bypass-list="localhost;127.0.0.1;::1"';
 // Keep these equal to `src-tauri/src/proxy/apps.rs`.
-const builtInCommands: Record<string, Record<ProxyApp["variant"], string>> = {
+const builtInCommands: Record<string, Record<ProxyApp["variant"], Record<ProxyApp["connection"], string>>> = {
   claude: {
-    app: `open -a Claude ${chromiumProxy}`,
-    code: `${proxyEnvironment} claude`,
+    app: { proxy: `open -a Claude ${chromiumProxy}`, direct: "open -a Claude" },
+    code: { proxy: `${proxyEnvironment} claude`, direct: "claude" },
   },
   codex: {
-    app: `open -b com.openai.codex --env HTTPS_PROXY=http://{server} --env HTTP_PROXY=http://{server} --env NO_PROXY=localhost,127.0.0.1,::1 ${chromiumProxy}`,
-    code: `${proxyEnvironment} codex`,
+    app: {
+      proxy: `open -b com.openai.codex --env HTTPS_PROXY=http://{server} --env HTTP_PROXY=http://{server} --env NO_PROXY=localhost,127.0.0.1,::1 ${chromiumProxy}`,
+      direct: "open -b com.openai.codex",
+    },
+    code: { proxy: `${proxyEnvironment} codex`, direct: "codex" },
   },
+};
+const connections = ["direct", "proxy"] as const;
+const connectionLabels: Record<ProxyApp["connection"], Message> = { direct: "connectionDirect", proxy: "connectionProxy" };
+const connectionIcons: Record<ProxyApp["connection"], string> = { direct: "arrow-right", proxy: "server" };
+/** The variables a command of the user's own gets with a provider. Names only: their values stay in the launch. */
+const commandVariables = ["OPENAI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "LW_MODEL"];
+/** The models each kind of tool asks a provider for, and the server model each one falls back to. */
+const clientModels: Record<"claude" | "codex" | "custom", [keyof ClientModels, Message, keyof ProviderServerState["models"]][]> = {
+  claude: [["opus", "modelOpus", "opus"], ["sonnet", "modelSonnet", "sonnet"], ["haiku", "modelHaiku", "haiku"]],
+  codex: [["model", "modelCodex", "codex"]],
+  custom: [["model", "modelCustom", "sonnet"]],
 };
 const variants = ["app", "code"] as const;
 const variantLabels = { app: "App", code: "Code" };
@@ -53,7 +68,8 @@ const ageMessages: Record<AgeUnit, Message> = {
 const ipv4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
 
 /** The modal shows one card's settings: the built-in server, a client tool, or the form that adds one. */
-type Subject = { kind: "server" } | { kind: "app"; id: string } | { kind: "add" };
+type Subject = { kind: "server" } | { kind: "app"; id: string } | { kind: "add" } | { kind: "provider" };
+type LogRow = { kind: "proxy"; entry: ProxyLogEntry } | { kind: "provider"; entry: ProviderLogEntry };
 
 type Host = {
   translate(key: Message): string;
@@ -63,33 +79,10 @@ type Host = {
   refreshIcons(): void;
   /** The reason that the settings of the server and the client commands cannot change here, or nothing when they can. */
   lockTip?(): string | undefined;
+  /** The reason that provider servers cannot change here, or nothing when they can. */
+  providerLockTip?(): string | undefined;
 };
-export type Child = Node | string | false | undefined;
 
-export function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K, attributes: Record<string, string | boolean | undefined> = {}, ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    if (value === true) node.setAttribute(name, "");
-    else if (value !== false && value !== undefined) node.setAttribute(name, value);
-  }
-  node.append(...children.filter((child): child is Node | string => Boolean(child)));
-  return node;
-}
-
-export function icon(name: string): HTMLElement {
-  return h("i", { "data-lucide": name });
-}
-
-/** A brand mark when the name is one, and a line icon otherwise. */
-function anyIcon(name: string): HTMLElement {
-  const mark = brandMarks[name];
-  if (!mark) return icon(name);
-  const node = h("span", { class: "brand-icon", "aria-hidden": "true" });
-  node.style.setProperty("--brand", `url("${mark}")`);
-  return node;
-}
 
 /** A built-in tool keeps its own brand. Any other tool shows the icon the user chose. */
 function appIcon(app: ProxyApp): HTMLElement {
@@ -142,6 +135,19 @@ export function mountProxy(host: Host) {
   mountStatus(element("proxy-passthrough-card").querySelector<HTMLElement>("[data-tool-status]")!, "proxy");
   // The proxy's own row heads the group. Its arrow takes the place of the row's arrow to the module.
   const serverCard = document.querySelector<HTMLElement>('#tool-catalog [data-tool-power="proxy"]')!.closest<HTMLElement>(".tool-row")!;
+  const providers = mountProviders({
+    translate: host.translate,
+    quickStartHint: host.quickStartHint,
+    refreshIcons: host.refreshIcons,
+    fail: host.fail,
+    lockTip: () => host.providerLockTip?.(),
+    openModal: trigger => setModal({ kind: "provider" }, trigger),
+    closeModal: () => {
+      if (subject?.kind === "provider") setModal(undefined);
+    },
+    proxyPort: () => settings?.port ?? 0,
+    changed: () => renderLists(),
+  });
 
   let settings: ProxySettings | undefined;
   let running = false;
@@ -196,7 +202,19 @@ export function mountProxy(host: Host) {
   }
 
   function defaultCommand(app: ProxyApp): string | undefined {
-    return builtInCommands[app.id]?.[app.variant];
+    return builtInCommands[app.id]?.[app.variant][app.connection];
+  }
+
+  function isBuiltIn(app: ProxyApp): boolean {
+    return app.id in builtInCommands;
+  }
+
+  function kind(app: ProxyApp): "claude" | "codex" | "custom" {
+    return app.id === "claude" || app.id === "codex" ? app.id : "custom";
+  }
+
+  function providerOf(app: ProxyApp): ProviderServerState | undefined {
+    return app.provider === null ? undefined : providers.servers().find(server => server.id === app.provider);
   }
 
   function command(app: ProxyApp): string {
@@ -213,14 +231,28 @@ export function mountProxy(host: Host) {
     return true;
   }
 
-  /** A command needs the server address only when it names it. */
+  /** A command needs the server address only when it goes through the proxy and names it. */
   function needsServer(app: ProxyApp): boolean {
-    return command(app).includes("{server}") && !hasServer();
+    return app.connection === "proxy" && command(app).includes("{server}") && !hasServer();
   }
 
   /** Why a tool cannot open now. The Open button shows it as its tooltip. */
   function blocked(app: ProxyApp): Message | undefined {
     if (!installed(app)) return "proxyNotDetected";
+    if (app.provider !== null) {
+      // Opening with a provider spends this device's key, so only the person here does it.
+      if (locked) return "localOnly";
+      const server = providerOf(app);
+      if (!server) return "providerChoose";
+      if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
+      if (app.id === "claude" && !server.anthropicUrl) return "providerNoClaudeCode";
+      if (app.id === "codex" && !server.responsesUrl) return "providerNoCodex";
+      if ((providers.template(server.template)?.needsKey ?? true) && !server.hasKey) return "providerNeedsKey";
+      if (app.connection === "proxy" && !hasServer()) return "proxyNeedsServer";
+    }
+    if (app.connection === "direct" && command(app).includes("{server}") && (app.provider === null || !isBuiltIn(app))) {
+      return "proxyDirectNamesServer";
+    }
     if (needsServer(app)) return "proxyNeedsServer";
   }
 
@@ -234,22 +266,31 @@ export function mountProxy(host: Host) {
 
   async function launch(app: ProxyApp): Promise<void> {
     if (!installed(app)) return;
-    if (needsServer(app)) {
+    const reason = blocked(app);
+    if (reason === "proxyNeedsServer") {
       // Start selected reaches this point for a marked tool without a server address.
       serverRequested = true;
       host.fail("proxyServerMissing");
       renderLists();
       return;
     }
+    if (reason) {
+      host.fail(reason);
+      return;
+    }
     try {
-      await desktop.launchProxyApp(app.id);
+      if (app.provider !== null) {
+        await desktop.launchWithProvider(app.id, app.provider, app.connection === "proxy", app.models.model || null);
+      } else {
+        await desktop.launchProxyApp(app.id);
+      }
       launchedApp = app.id;
       window.setTimeout(() => {
         if (launchedApp === app.id) launchedApp = undefined;
         renderLists();
       }, 1400);
-    } catch {
-      host.fail("proxyLaunchFailed");
+    } catch (error) {
+      host.fail(errorKey(error, "proxyLaunchFailed"));
     }
     renderLists();
   }
@@ -387,37 +428,65 @@ export function mountProxy(host: Host) {
     });
   }
 
-  function logItem(entry: ProxyLogEntry): HTMLElement {
+  function logItem(row: LogRow): HTMLElement {
+    const language = document.documentElement.lang;
+    if (row.kind === "provider") {
+      // A provider request shows where it went and how big it was, never what it said.
+      const { entry } = row;
+      const ok = entry.status > 0 && entry.status < 400;
+      const server = providers.servers().find(candidate => candidate.id === entry.server)?.name ?? entry.server;
+      return h("li", { class: "proxy-log-entry", "data-outcome": ok ? "ok" : "error" },
+        h("time", {}, formatMoment(entry.time, language)),
+        h("span", { class: "proxy-log-target" }, server),
+        h("span", { class: "proxy-log-target" }, formatBytes(entry.bytesIn + entry.bytesOut, language)),
+        h("span", { class: "proxy-log-outcome" },
+          ok ? host.translate("logAnswered") : host.translate("logStatus").replace("{status}", String(entry.status))));
+    }
+    const { entry } = row;
     return h("li", { class: "proxy-log-entry", "data-outcome": entry.outcome },
-      h("time", {}, formatMoment(entry.time, document.documentElement.lang)),
+      h("time", {}, formatMoment(entry.time, language)),
       h("span", {}, entry.peer),
       h("span", { class: "proxy-log-target" }, entry.target || "—"),
       h("span", { class: "proxy-log-outcome" }, host.translate(logOutcomes[entry.outcome])));
   }
 
+  /** The requests of the Pass-through and of the provider servers, newest first. */
+  function logRows(): LogRow[] {
+    return [
+      ...log.map((entry): LogRow => ({ kind: "proxy", entry })),
+      ...providers.log().map((entry): LogRow => ({ kind: "provider", entry })),
+    ].sort((a, b) => b.entry.time - a.entry.time);
+  }
+
+  /** The Pass-through or a provider server runs, so requests can arrive. */
+  function serving(): boolean {
+    return running || providers.anyOn();
+  }
+
   /** One window over the view lists what a row cannot hold: requests, allowed addresses, or computers. */
   function renderWindow(): void {
-    const count = !running ? "" : host.translate("proxyLogCount").replace("{count}", String(log.length));
+    const rows = logRows();
+    const count = !serving() ? "" : host.translate("proxyLogCount").replace("{count}", String(rows.length));
     logCount.textContent = count;
     logTip.dataset.tip = locked ?? host.translate("proxyLogShow");
     logToggle.disabled = locked !== undefined;
     const mode = windowMode;
     if (!mode) return;
-    const items = { log, access: settings!.allowed, peers }[mode];
+    const items = { log: rows, access: settings!.allowed, peers }[mode];
     windowTitle.textContent = host.translate(windowTitles[mode]);
     logWindowCount.textContent = mode === "log" ? count : String(items.length);
     windowNote.textContent = mode === "log" ? host.translate("proxyLogNote")
       : mode === "access" ? host.translate(items.length ? "proxyAccessLimited" : "proxyAccessOpen") : "";
     windowNote.hidden = windowNote.textContent === "";
-    sync("window", [mode, running, items, settings!.allowed, host.translate("logOk")], () => {
+    sync("window", [mode, serving(), items, settings!.allowed, host.translate("logOk")], () => {
       logList.dataset.mode = mode;
       if (items.length === 0) {
         const empty: Message = mode === "access" ? "proxyAccessOpen"
-          : mode === "peers" ? (running ? "proxyPeersNone" : "proxyPeersOff") : running ? "proxyLogEmpty" : "proxyLogOff";
+          : mode === "peers" ? (running ? "proxyPeersNone" : "proxyPeersOff") : serving() ? "proxyLogEmpty" : "proxyLogOff";
         logList.replaceChildren(h("li", { class: "setting-note" }, host.translate(empty)));
         return;
       }
-      logList.replaceChildren(...(mode === "log" ? log.map(logItem)
+      logList.replaceChildren(...(mode === "log" ? rows.map(logItem)
         : mode === "access" ? settings!.allowed.map(allowedItem) : peers.map(peerItem)));
     });
   }
@@ -468,6 +537,63 @@ export function mountProxy(host: Host) {
       h("span", { class: "setting-note" }, host.translate("proxyDeleteConfirm")),
       tipButton("confirm-delete", app, "trash-2", "remove", "danger"), tipButton("cancel", app, "x", "cancel"));
     const hint = h("p", { class: "setting-note proxy-command-hint", hidden: true }, host.translate("proxyCommandHint"));
+    const t = host.translate;
+    const toolKind = kind(app);
+
+    // Step 1: how the tool reaches its own service.
+    const connectionInputs = connections.map(value =>
+      h("input", { type: "radio", name: `proxy-connection-${app.id}`, value, "data-action": "connection", "data-app": app.id }));
+    const connection = h("div", {
+      class: "segments radio-segments mini-segments segment-icons client-segments", role: "radiogroup",
+      "aria-label": t(toolKind === "claude" ? "connectionClaude" : toolKind === "codex" ? "connectionOpenAi" : "connectionTitle"),
+    }, ...connectionInputs.map(input => h("label", {}, input,
+      h("span", {}, icon(connectionIcons[input.value as ProxyApp["connection"]]), t(connectionLabels[input.value as ProxyApp["connection"]])))),
+    h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+    const connectionNote = h("span", { class: "setting-note client-step-state" });
+    const connectionRow = h("div", { class: "setting-row client-step" },
+      h("span", { class: "step-badge", "aria-hidden": "true" }, "1"),
+      h("div", { class: "client-step-text" },
+        h("span", { class: "setting-label" },
+          t(toolKind === "claude" ? "connectionClaude" : toolKind === "codex" ? "connectionOpenAi" : "connectionTitle")),
+        h("span", { class: "setting-note" }, t(toolKind === "custom" ? "connectionLeadCommand" : "connectionLead")),
+        connectionNote),
+      h("span", { class: "client-step-control" }, connection, infoTip(t("connectionTip"))));
+
+    // Step 2: who answers, the tool's own plan or a provider server.
+    const ownPlan: Message = toolKind === "claude" ? "whoClaudePlan" : toolKind === "codex" ? "whoChatGptPlan" : "whoTool";
+    const whoInputs = (["plan", "provider"] as const).map(value =>
+      h("input", { type: "radio", name: `proxy-who-${app.id}`, value, "data-action": "who", "data-app": app.id }));
+    const providerChoice = h("label", { class: "tip" }, whoInputs[1],
+      h("span", {}, icon("server"), t("whoProvider")));
+    const who = h("div", { class: "segments radio-segments mini-segments segment-icons client-segments", role: "radiogroup", "aria-label": t("whoTitle") },
+      h("label", {}, whoInputs[0], h("span", {}, icon(toolKind === "custom" ? "terminal" : "user-round"), t(ownPlan))),
+      providerChoice,
+      h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+    const whoNote = h("span", { class: "setting-note client-step-state" });
+    const whoRow = h("div", { class: "setting-row client-step" },
+      h("span", { class: "step-badge", "aria-hidden": "true" }, "2"),
+      h("div", { class: "client-step-text" },
+        h("span", { class: "setting-label" }, t("whoTitle")), h("span", { class: "setting-note" }, t("whoLead")), whoNote),
+      h("span", { class: "client-step-control" }, who));
+    const providerSelect = h("select", { "data-action": "provider", "data-app": app.id, id: `proxy-provider-${app.id}` });
+    const providerRow = h("div", { class: "client-line" },
+      h("label", { class: "provider-model-label", for: `proxy-provider-${app.id}` }, t("providerLabel")),
+      h("span", { class: "select-control" }, providerSelect, icon("chevron-down")));
+    const pickers = clientModels[toolKind].map(([field, label, fallback]) => ({
+      field, label, fallback,
+      picker: new ModelPicker(t, value => updateApp(app.id, current => ({ ...current, models: { ...current.models, [field]: value } }))),
+    }));
+    const providerNote = h("p", { class: "setting-note client-provider-note" });
+    const variables = toolKind === "custom" && h("div", { class: "client-variables" },
+      h("span", { class: "setting-label" }, t("variablesTitle")),
+      h("ul", {}, ...commandVariables.map(name => h("li", {}, h("code", {}, name)))),
+      h("p", { class: "setting-note" }, t("variablesNote")));
+    const providerDetails = h("div", { class: "collapse client-provider", inert: true }, h("div", {},
+      providerRow,
+      ...pickers.map(({ label, picker }) => h("div", { class: "client-line" },
+        h("span", { class: "provider-model-label" }, t(label)), picker.root)),
+      providerNote,
+      variables));
     const nameId = `proxy-app-${app.id}-name`;
     const quickId = `proxy-app-${app.id}-quick`;
     cardQuick.input.removeAttribute("aria-label");
@@ -496,6 +622,9 @@ export function mountProxy(host: Host) {
         h("div", { class: "proxy-command-main" },
           h("span", { class: "setting-label" }, host.translate("proxyCommand")), code, field, hint),
         h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks)),
+      connectionRow,
+      whoRow,
+      providerDetails,
       h("div", { class: "setting-row" },
         icon("zap"), h("span", { class: "setting-label" }, host.translate("quickStart")), quick.root),
       h("footer", { class: "proxy-modal-footer" }, open.root));
@@ -512,15 +641,72 @@ export function mountProxy(host: Host) {
         link.setAttribute("aria-expanded", String(isOpen));
         if (variant) variant.dataset.selection = current.variant;
         for (const input of variantInputs) input.checked = input.value === current.variant;
-        const formKey = custom ? "custom" : current.variant;
+        // The card says the choices in words: the form, who answers, and the connection.
+        const server = providerOf(current);
+        const summary = [
+          custom ? host.translate("proxyCommand") : variantLabels[current.variant],
+          current.provider !== null ? server?.name ?? host.translate("providerChoose")
+            : host.translate(custom ? "whoToolShort" : "whoPlanShort"),
+          host.translate(current.connection === "direct" ? "connectionDirectShort" : "connectionProxyShort"),
+        ].join(" · ");
+        const formKey = JSON.stringify([custom ? "custom" : current.variant, summary]);
         if (form.dataset.form !== formKey) {
           form.dataset.form = formKey;
-          form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]),
-            custom ? host.translate("proxyCommand") : variantLabels[current.variant]);
+          form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]), summary);
           host.refreshIcons();
         }
+        connection.dataset.selection = current.connection;
+        for (const input of connectionInputs) {
+          input.checked = input.value === current.connection;
+          input.disabled = locked !== undefined;
+        }
+        lock(connection);
+        const address = settings!.server.trim();
+        connectionNote.textContent = current.connection === "direct" ? t("connectionDirectNote")
+          : hasServer() ? t("connectionProxyNote").replace("{server}", address) : t("proxyNeedsServer");
+        connectionNote.toggleAttribute("data-warning", current.connection === "proxy" && !hasServer());
+        const answer = current.provider === null ? "plan" : "provider";
+        who.dataset.selection = answer;
+        for (const input of whoInputs) input.checked = input.value === answer;
+        whoInputs[0].disabled = locked !== undefined;
+        // A desktop app may not read the provider's address, so a provider needs the Code form.
+        const providerOff: Message | undefined = !custom && current.variant === "app" ? "providerOnlyCode"
+          : providers.servers().length === 0 ? "providerNoneYet" : undefined;
+        whoInputs[1].disabled = locked !== undefined || (providerOff !== undefined && current.provider === null);
+        lock(who);
+        if (providerOff && !locked) providerChoice.dataset.tip = t(providerOff);
+        else delete providerChoice.dataset.tip;
+        whoNote.textContent = t(current.provider === null ? (custom ? "whoToolNote" : "whoPlanNote")
+          : toolKind === "claude" ? "whoProviderClaude" : toolKind === "codex" ? "whoProviderChatGpt" : "whoProviderCommand");
+        providerDetails.toggleAttribute("data-open", current.provider !== null);
+        providerDetails.inert = current.provider === null;
+        const list = providers.servers();
+        const optionsKey = JSON.stringify([list.map(entry => [entry.id, entry.name, entry.on, entry.hasKey]), t("providerThisMacGroup"), t("providerChoose")]);
+        if (providerSelect.dataset.options !== optionsKey) {
+          providerSelect.dataset.options = optionsKey;
+          providerSelect.replaceChildren(
+            h("option", { value: "", disabled: true }, t("providerChoose")),
+            // Other devices join as groups of their own in a later step.
+            h("optgroup", { label: t("providerThisMacGroup") }, ...list.map(entry => h("option", { value: entry.id },
+              (providers.template(entry.template)?.needsKey ?? true) && !entry.hasKey
+                ? `${entry.name} · ${t("providerNoKeyShort")}` : `${entry.name} · ${t(entry.on ? "providerOn" : "off")}`))));
+        }
+        providerSelect.value = current.provider ?? "";
+        providerSelect.disabled = locked !== undefined;
+        lock(providerSelect.parentElement!);
+        for (const { field, label, fallback, picker } of pickers) {
+          const own = server?.models[fallback] ?? "";
+          const choices = server ? [server.models.opus, server.models.sonnet, server.models.haiku, server.models.codex,
+            server.models.codexReview ?? "", server.models.codexSubagent ?? ""] : [];
+          picker.set(t(label), choices, current.models[field],
+            own ? t("modelServer").replace("{model}", own) : t("modelServerNone"), locked !== undefined || !server);
+        }
+        const reason = current.provider === null ? undefined : blocked(current);
+        providerNote.textContent = reason && reason !== "proxyNeedsServer" && reason !== "localOnly" ? t(reason) : "";
+        providerNote.toggleAttribute("data-warning", Boolean(providerNote.textContent));
         for (const node of [state, cardState]) {
-          node.hidden = !installs || custom;
+          // A card shows only a missing tool. The modal says Installed too.
+          node.hidden = !installs || custom || (node === cardState && present);
           if (node.dataset.present === String(present)) continue;
           node.dataset.present = String(present);
           node.replaceChildren(...[present && icon("check"),
@@ -557,59 +743,6 @@ export function mountProxy(host: Host) {
     };
   }
 
-  const rowMotion = { duration: 240, easing: "cubic-bezier(.22, .7, .36, 1)" };
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
-  /** Opens a new card from nothing. */
-  function enter(root: HTMLElement): void {
-    if (reducedMotion.matches || !root.animate) return;
-    root.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], rowMotion);
-  }
-
-  /** A hidden window can pause animations, so a timer also ends the change. */
-  function settle(animation: Animation, done: () => void): void {
-    void animation.finished.catch(() => {}).then(done);
-    window.setTimeout(() => {
-      animation.cancel();
-      done();
-    }, rowMotion.duration + 80);
-  }
-
-  /** Where each card of a grid stands now, so `glide` can move it from there. */
-  function places(container: HTMLElement): Map<Element, DOMRect> {
-    return new Map([...container.children].map(child => [child, child.getBoundingClientRect()]));
-  }
-
-  /** Moves the cards that changed place from where they stood, so the grid slides instead of jumping. */
-  function glide(before: Map<Element, DOMRect>): void {
-    if (reducedMotion.matches) return;
-    for (const [child, from] of before) {
-      if (!child.isConnected || child.hasAttribute("data-leaving") || !(child instanceof HTMLElement)) continue;
-      const to = child.getBoundingClientRect();
-      const x = from.left - to.left;
-      const y = from.top - to.top;
-      if (x || y) child.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], rowMotion);
-    }
-  }
-
-  /** Closes a removed card before it leaves. The cards after it then slide into its place. */
-  function leave(root: HTMLElement): void {
-    if (reducedMotion.matches || !root.animate) {
-      root.remove();
-      return;
-    }
-    root.toggleAttribute("data-leaving", true);
-    root.inert = true;
-    settle(root.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }],
-      { ...rowMotion, fill: "forwards" }), () => {
-      const container = root.parentElement;
-      if (!container) return;
-      const before = places(container);
-      before.delete(root);
-      root.remove();
-      glide(before);
-    });
-  }
 
   /** Keeps each card's element across updates, so its controls can animate between states. */
   function reconcile(container: HTMLElement, rows: Rows, build: (app: ProxyApp) => Row): void {
@@ -681,9 +814,21 @@ export function mountProxy(host: Host) {
       return;
     }
     passthroughOpen.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "server"));
+    providers.panel.hidden = subject?.kind !== "provider";
     addButton.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "add"));
     passthroughPort.textContent = `:${settings!.port}`;
     if (!subject) return;
+    if (subject.kind === "provider") {
+      const heading = providers.heading();
+      modalTitle.textContent = heading?.title ?? "";
+      modalNote.textContent = heading?.note ?? "";
+      modalNote.hidden = !heading?.note;
+      modalLock.hidden = true;
+      serverSettings.hidden = true;
+      addForm.hidden = true;
+      sync("modal", [subject, heading?.icon], () => modalIcon.replaceChildren(anyIcon(heading?.icon ?? "server")));
+      return;
+    }
     const app = subject.kind === "app" ? settings!.apps.find(entry => entry.id === (subject as { id: string }).id) : undefined;
     const builtIn = subject.kind === "server" || (app !== undefined && defaultCommand(app) !== undefined);
     modalTitle.textContent = app?.name ?? host.translate(subject.kind === "server" ? "proxyPassThrough" : "proxyAddCommand");
@@ -705,6 +850,8 @@ export function mountProxy(host: Host) {
       modalTrigger = trigger;
     }
     modalOpen = next !== undefined;
+    // The provider form keeps nothing typed in it once it closes or shows something else.
+    if (next?.kind !== "provider") providers.discard();
     editingApp = undefined;
     deletingApp = undefined;
     addIcons.hidden = true;
@@ -713,7 +860,8 @@ export function mountProxy(host: Host) {
     modal.inert = !modalOpen;
     if (next?.kind === "add") resetAdding();
     renderLists();
-    if (next) (next.kind === "add" ? addName : modalClose).focus();
+    if (next?.kind === "provider") providers.focus();
+    else if (next) (next.kind === "add" ? addName : modalClose).focus();
     else if (!view.hidden) {
       const back = previous?.isConnected && !previous.closest("[data-leaving]") ? previous
         : !addButton.disabled && !clientPanel.hidden ? addButton : view.querySelector<HTMLElement>("h1");
@@ -749,10 +897,11 @@ export function mountProxy(host: Host) {
     if (!running) {
       peers = [];
       log = [];
-      return;
     }
     if (locked || view.hidden || settings?.role !== "server" || performance.now() - peersRequested < 900) return;
     peersRequested = performance.now();
+    void providers.refreshLog().then(renderLists);
+    if (!running) return;
     void desktop.getProxyPeers().catch(() => []).then(current => {
       peers = current;
       renderLists();
@@ -787,14 +936,28 @@ export function mountProxy(host: Host) {
     const { action, app } = found;
     const control = event.target as HTMLInputElement;
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
-    if (event.type === "click" && (action === "quick" || action === "variant")) return;
+    if (event.type === "click" && ["quick", "variant", "connection", "who", "provider"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    if (locked && ["quick", "variant", "edit", "restore", "delete", "confirm-delete", "save"].includes(action)) return;
+    const saving = ["quick", "variant", "connection", "who", "provider", "edit", "restore", "delete", "confirm-delete", "save"];
+    if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
-      // The saved command belongs to the variant it was written for.
+      // The saved command belongs to the variant it was written for. A desktop app answers with its own plan.
       if (action === "variant") {
-        updateApp(app.id, current => ({ ...current, variant: control.value as ProxyApp["variant"], command: null }));
+        const variant = control.value as ProxyApp["variant"];
+        updateApp(app.id, current => ({ ...current, variant, command: null, provider: variant === "app" ? null : current.provider }));
+      }
+      if (action === "connection") {
+        updateApp(app.id, current => ({ ...current, connection: control.value as ProxyApp["connection"] }));
+      }
+      if (action === "who") {
+        const first = providers.servers()[0]?.id ?? null;
+        updateApp(app.id, current => ({
+          ...current, provider: control.value === "provider" ? current.provider ?? first : null, models: noClientModels,
+        }));
+      }
+      if (action === "provider" && control.value) {
+        updateApp(app.id, current => ({ ...current, provider: control.value, models: noClientModels }));
       }
       return;
     }
@@ -964,6 +1127,9 @@ export function mountProxy(host: Host) {
       command: entered,
       quickStart: false,
       variant: "code",
+      connection: "proxy",
+      provider: null,
+      models: noClientModels,
     };
     host.update(current => ({ ...current, apps: [...current.apps, app] }));
     setModal(undefined);
@@ -1044,6 +1210,7 @@ export function mountProxy(host: Host) {
       if (document.activeElement !== serverAddress && addressDelay === undefined) serverAddress.value = current.server;
       checkServer();
       refreshPeers();
+      providers.render(host.providerLockTip?.());
       renderLists();
     },
     hasQuickStart(): boolean {

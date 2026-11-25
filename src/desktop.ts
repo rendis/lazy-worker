@@ -35,7 +35,15 @@ export type ProxyApp = {
   quickStart: boolean;
   /** The desktop app or the command-line program of a built-in tool. */
   variant: "app" | "code";
+  /** How the tool reaches its own service: straight, or through the Pass-through of the server. */
+  connection: "direct" | "proxy";
+  /** The provider server that answers, or `null` for the tool's own plan. */
+  provider: string | null;
+  /** The models the tool asks the provider for. An empty name keeps the one the server sets. */
+  models: ClientModels;
 };
+export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
+export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 export type ProxySettings = {
   role: "server" | "client";
   port: number;
@@ -305,8 +313,14 @@ export const defaults: Preferences = {
     allowed: [],
     server: "",
     apps: [
-      { id: "claude", name: "Claude", icon: "sparkles", command: null, quickStart: false, variant: "app" },
-      { id: "codex", name: "Codex", icon: "terminal", command: null, quickStart: false, variant: "app" },
+      {
+        id: "claude", name: "Claude", icon: "sparkles", command: null, quickStart: false, variant: "app",
+        connection: "proxy", provider: null, models: noClientModels,
+      },
+      {
+        id: "codex", name: "Codex", icon: "terminal", command: null, quickStart: false, variant: "app",
+        connection: "proxy", provider: null, models: noClientModels,
+      },
     ],
   },
 };
@@ -354,7 +368,13 @@ function loadPreviewPreferences(): Preferences {
     proxy: {
       ...defaults.proxy,
       ...saved.proxy,
-      apps: (saved.proxy?.apps ?? defaults.proxy.apps).map(app => ({ ...app, variant: app.variant ?? "app" })),
+      apps: (saved.proxy?.apps ?? defaults.proxy.apps).map(app => ({
+        ...app,
+        variant: app.variant ?? "app",
+        connection: app.connection ?? "proxy",
+        provider: app.provider ?? null,
+        models: { ...noClientModels, ...app.models },
+      })),
     },
     caffeinate: {
       mode: !mode || mode === "command" ? defaults.caffeinate.mode : mode,

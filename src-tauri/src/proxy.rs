@@ -30,6 +30,35 @@ pub enum Variant {
     Code,
 }
 
+/// How a client reaches its own service (login, updates, plan): straight, or through the Pass-through.
+/// A client saved before this choice existed always went through the proxy.
+#[derive(Clone, Copy, Debug, PartialEq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Connection {
+    Direct,
+    #[default]
+    Proxy,
+}
+
+/// The models a client asks a provider for. An empty name keeps the one the provider server sets.
+#[derive(Clone, Debug, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClientModels {
+    pub opus: String,
+    pub sonnet: String,
+    pub haiku: String,
+    /// The Codex model, or the `LW_MODEL` of a command of the user's own.
+    pub model: String,
+}
+
+/// Letters, digits, and the few signs that model ids use, as `providers::settings::check_model` accepts.
+fn is_model(text: &str) -> bool {
+    text.len() <= 128
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-:/@[]~+".contains(&byte))
+}
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyApp {
@@ -42,6 +71,13 @@ pub struct ProxyApp {
     pub quick_start: bool,
     #[serde(default)]
     pub variant: Variant,
+    #[serde(default)]
+    pub connection: Connection,
+    /// The provider server that answers, or `None` for the tool's own plan.
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub models: ClientModels,
 }
 
 impl ProxyApp {
@@ -53,6 +89,9 @@ impl ProxyApp {
             command: None,
             quick_start: false,
             variant: Variant::default(),
+            connection: Connection::default(),
+            provider: None,
+            models: ClientModels::default(),
         }
     }
 }
@@ -113,10 +152,18 @@ impl ProxySettings {
                 .command
                 .map(|command| command.trim().to_owned())
                 .filter(|command| !command.is_empty() && command.len() <= MAX_COMMAND);
+            app.provider = app.provider.filter(|provider| is_slug(provider));
+            let models = &mut app.models;
+            for model in [&mut models.opus, &mut models.sonnet, &mut models.haiku, &mut models.model] {
+                *model = model.trim().to_owned();
+                if !is_model(model) {
+                    model.clear();
+                }
+            }
             let usable = is_slug(&app.id)
                 && is_slug(&app.icon)
                 && !app.name.is_empty()
-                && (app.command.is_some() || apps::built_in(&app.id, app.variant).is_some())
+                && (app.command.is_some() || apps::built_in(&app.id, app.variant, app.connection).is_some())
                 && apps.iter().all(|other| other.id != app.id);
             if usable && apps.len() < MAX_APPS {
                 apps.push(app);
@@ -128,6 +175,15 @@ impl ProxySettings {
             }
         }
         self.apps = apps;
+    }
+
+    /// Forgets a provider server that no longer exists, so a client falls back to its own plan.
+    pub fn keep_providers(&mut self, exists: impl Fn(&str) -> bool) {
+        for app in &mut self.apps {
+            if app.provider.as_deref().is_some_and(|provider| !exists(provider)) {
+                app.provider = None;
+            }
+        }
     }
 
     fn allowed_addresses(&self) -> Vec<IpAddr> {
@@ -287,6 +343,34 @@ mod tests {
         );
         assert!(settings.apps[0].variant == Variant::App);
         assert!(settings.apps[2].variant == Variant::Code);
+    }
+
+    #[test]
+    fn a_client_keeps_its_connection_provider_and_valid_models_only() {
+        let mut settings: ProxySettings = serde_json::from_str(
+            r#"{
+                "apps": [
+                    {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "variant": "code",
+                     "connection": "direct", "provider": "p-0a1b2c3d4e5f",
+                     "models": {"opus": " kimi-k3[1m] ", "sonnet": "bad model; rm", "haiku": "", "model": "x"}},
+                    {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "provider": "Not A Slug"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        settings.sanitize();
+        let claude = &settings.apps[0];
+        assert_eq!(claude.connection, Connection::Direct);
+        assert_eq!(claude.provider.as_deref(), Some("p-0a1b2c3d4e5f"));
+        assert_eq!(
+            claude.models,
+            ClientModels { opus: "kimi-k3[1m]".into(), sonnet: String::new(), haiku: String::new(), model: "x".into() }
+        );
+        // A client saved before the choice existed keeps going through the proxy.
+        assert_eq!(settings.apps[1].connection, Connection::Proxy);
+        assert_eq!(settings.apps[1].provider, None);
+        settings.keep_providers(|id| id == "p-other");
+        assert_eq!(settings.apps[0].provider, None);
     }
 
     #[test]

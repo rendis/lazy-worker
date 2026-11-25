@@ -1,4 +1,4 @@
-use super::{ProxySettings, Variant};
+use super::{Connection, ProxySettings, Variant};
 use serde::Serialize;
 use std::{
     net::{TcpStream, ToSocketAddrs, UdpSocket},
@@ -13,7 +13,16 @@ const CHROMIUM_PROXY: &str =
     r#"--args --proxy-server="http://{server}" --proxy-bypass-list="localhost;127.0.0.1;::1""#;
 
 /// The command of an app the user has not edited. Keep it equal to `src/proxy.ts`.
-pub fn built_in(id: &str, variant: Variant) -> Option<String> {
+pub fn built_in(id: &str, variant: Variant, connection: Connection) -> Option<String> {
+    if connection == Connection::Direct {
+        return match (id, variant) {
+            ("claude", Variant::App) => Some("open -a Claude".into()),
+            ("claude", Variant::Code) => Some("claude".into()),
+            ("codex", Variant::App) => Some("open -b com.openai.codex".into()),
+            ("codex", Variant::Code) => Some("codex".into()),
+            _ => None,
+        };
+    }
     match (id, variant) {
         ("claude", Variant::App) => Some(format!("open -a Claude {CHROMIUM_PROXY}")),
         ("claude", Variant::Code) => Some(format!("{ENVIRONMENT} claude")),
@@ -48,11 +57,14 @@ fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     let template = app
         .command
         .clone()
-        .or_else(|| built_in(id, app.variant))
+        .or_else(|| built_in(id, app.variant, app.connection))
         .ok_or("proxyLaunchFailed")?;
     // A command of the user's own runs as written. Only one that names the server needs its address.
     if !template.contains("{server}") {
         return Ok(template);
+    }
+    if app.connection == Connection::Direct {
+        return Err("proxyDirectNamesServer");
     }
     if !valid_server(&settings.server) {
         return Err("proxyServerInvalid");
@@ -339,5 +351,25 @@ mod tests {
         assert_eq!(command(&settings, "claude"), Err("proxyServerInvalid"));
         settings.apps[1].command = Some("gemini --sandbox".into());
         assert_eq!(command(&settings, "codex").unwrap(), "gemini --sandbox");
+    }
+
+    #[test]
+    fn a_direct_connection_opens_the_same_tool_without_the_proxy() {
+        let mut settings = ProxySettings::default();
+        for app in &mut settings.apps {
+            app.connection = Connection::Direct;
+        }
+        // No server address is needed when nothing goes through the proxy.
+        assert_eq!(command(&settings, "claude").unwrap(), "open -a Claude");
+        assert_eq!(command(&settings, "codex").unwrap(), "open -b com.openai.codex");
+        settings.apps[0].variant = Variant::Code;
+        settings.apps[1].variant = Variant::Code;
+        assert_eq!(command(&settings, "claude").unwrap(), "claude");
+        assert_eq!(command(&settings, "codex").unwrap(), "codex");
+        settings.apps[1].command = Some("ALL_PROXY=http://{server} codex".into());
+        settings.server = "studio.local:8899".into();
+        assert_eq!(command(&settings, "codex"), Err("proxyDirectNamesServer"));
+        settings.apps[1].command = Some("codex --fast".into());
+        assert_eq!(command(&settings, "codex").unwrap(), "codex --fast");
     }
 }

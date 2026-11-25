@@ -1,0 +1,1055 @@
+import {
+  desktop, type ProviderKeyHeader, type ProviderLogEntry, type ProviderServer, type ProviderServerState, type ProviderTemplate,
+  type ProviderTest,
+} from "./desktop";
+import { messages, type Message } from "./messages";
+import { anyIcon, enter, glide, h, icon, leave, places } from "./cards";
+
+/** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
+export type ProvidersHost = {
+  translate(key: Message): string;
+  quickStartHint(): string;
+  refreshIcons(): void;
+  fail(message: Message): void;
+  /** The reason that this window may not change provider servers, or nothing when it may. */
+  lockTip(): string | undefined;
+  /** Shows the shared modal with the provider form. */
+  openModal(trigger: HTMLElement): void;
+  closeModal(): void;
+  proxyPort(): number;
+  /** The list or the state of the servers changed, so the client tools render again. */
+  changed(): void;
+};
+
+/** The error code of a failed call when the interface has words for it. */
+export function errorKey(error: unknown, fallback: Message): Message {
+  return typeof error === "string" && Object.prototype.hasOwnProperty.call(messages.en, error) ? error as Message : fallback;
+}
+
+/** Model ids use letters, digits, and a few signs, as `check_model` in `src-tauri/src/providers/settings.rs` accepts. */
+const modelSigns = /[^A-Za-z0-9._\-:/@[\]~+]/g;
+const typeOwn = "\u0000type";
+
+export function infoTip(text: string): HTMLElement {
+  return h("span", { class: "tip option-info", tabindex: "0", role: "img", "data-tip": text, "aria-label": text }, icon("info"));
+}
+
+/** A model choice: a list, plus "Type a model name…", which swaps the list for a field. */
+export class ModelPicker {
+  readonly root: HTMLElement;
+  private readonly select: HTMLSelectElement;
+  private readonly field: HTMLInputElement;
+  private readonly back: HTMLButtonElement;
+  private readonly backTip: HTMLElement;
+  private typing = false;
+  private value = "";
+  private signature = "";
+
+  constructor(private readonly translate: (key: Message) => string, private readonly onChange: (value: string) => void) {
+    this.select = h("select");
+    this.field = h("input", {
+      class: "field model-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "128", hidden: true,
+    });
+    this.back = h("button", { type: "button", class: "icon-button" }, icon("list"));
+    this.backTip = h("span", { class: "tip", hidden: true }, this.back);
+    this.root = h("span", { class: "model-picker" }, h("span", { class: "select-control" }, this.select, icon("chevron-down")),
+      this.field, this.backTip);
+    this.select.addEventListener("change", () => {
+      if (this.select.value === typeOwn) {
+        this.typing = true;
+        this.field.value = this.value;
+        this.show();
+        this.field.focus();
+        return;
+      }
+      this.value = this.select.value;
+      this.onChange(this.value);
+    });
+    // Only the signs of a model id can reach the field.
+    this.field.addEventListener("input", () => {
+      const clean = this.field.value.replace(modelSigns, "");
+      if (clean !== this.field.value) this.field.value = clean;
+    });
+    this.field.addEventListener("change", () => {
+      this.value = this.field.value.trim();
+      this.onChange(this.value);
+    });
+    this.back.addEventListener("click", () => {
+      this.typing = false;
+      this.signature = "";
+      this.show();
+      this.select.focus();
+    });
+  }
+
+  /** `empty` names the choice that keeps no model of its own. */
+  set(label: string, options: string[], value: string, empty: string | undefined, disabled: boolean): void {
+    this.value = value;
+    const list = [...new Set(options.filter(Boolean))];
+    if (value && !list.includes(value)) list.push(value);
+    const signature = JSON.stringify([label, list, empty, this.translate("modelType")]);
+    if (signature !== this.signature) {
+      this.signature = signature;
+      this.select.replaceChildren(
+        ...(empty === undefined ? [] : [h("option", { value: "" }, empty)]),
+        ...(list.length === 0 && empty === undefined ? [h("option", { value: "", disabled: true }, "—")] : []),
+        ...list.map(model => h("option", { value: model }, model)),
+        h("option", { value: typeOwn }, this.translate("modelType")));
+    }
+    this.select.value = value;
+    if (!this.typing) this.field.value = value;
+    this.select.setAttribute("aria-label", label);
+    this.field.setAttribute("aria-label", label);
+    const back = this.translate("modelChoose");
+    this.backTip.dataset.tip = back;
+    this.back.setAttribute("aria-label", back);
+    for (const control of [this.select, this.field, this.back]) control.disabled = disabled;
+    this.show();
+  }
+
+  private show(): void {
+    this.select.parentElement!.hidden = this.typing;
+    this.field.hidden = !this.typing;
+    this.backTip.hidden = !this.typing;
+  }
+
+  reset(): void {
+    this.typing = false;
+    this.show();
+  }
+}
+
+type Draft = {
+  server: ProviderServer;
+  template: ProviderTemplate;
+  workspace: string;
+  /** The saved server this form changes, or nothing for a new one. */
+  saved: ProviderServerState | undefined;
+  /** The saved key shows as Saved. Replace opens the field, and Remove asks first. */
+  keyMode: "saved" | "enter" | "confirm";
+  test: ProviderTest | "testing" | undefined;
+  more: boolean;
+  advanced: boolean;
+  deleting: boolean;
+  busy: boolean;
+  error: Message | undefined;
+  suggestion: number | null | undefined;
+};
+
+const otherIcons = ["server", "sparkles", "bot", "brain", "cpu", "cloud"];
+const firstPort = 8900;
+
+function toServer(state: ProviderServerState): ProviderServer {
+  const { on: _on, hasKey: _hasKey, sessions: _sessions, error: _error, ...server } = state;
+  return server;
+}
+
+export function mountProviders(host: ProvidersHost) {
+  const t = host.translate;
+  const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const cards = element("proxy-server-cards");
+  const passthrough = element("proxy-passthrough-card");
+  const chips = element("provider-templates");
+  const empty = element("provider-empty");
+  const panel = element("provider-panel");
+
+  let templates: ProviderTemplate[] = [];
+  let servers: ProviderServerState[] = [];
+  let loaded = false;
+  let shown = false;
+  let lastHeading: { title: string; note: string; icon: string } | undefined;
+  let requested = 0;
+  let locked: string | undefined;
+  let draft: Draft | undefined;
+  const pending = new Set<string>();
+  let log: ProviderLogEntry[] = [];
+  /** Words that change with the language, and the nodes that show them. */
+  const words: [HTMLElement, Message, string?][] = [];
+  function word<K extends keyof HTMLElementTagNameMap>(tag: K, key: Message, attributes: Record<string, string> = {}) {
+    const node = h(tag, attributes);
+    words.push([node, key]);
+    return node;
+  }
+  function tipWord(key: Message): HTMLElement {
+    const node = infoTip(t(key));
+    words.push([node, key, "tip"]);
+    return node;
+  }
+
+  const template = (id: string) => templates.find(entry => entry.id === id);
+  const templateName = (id: string) => template(id)?.name ?? id;
+
+  // ---- The form --------------------------------------------------------------------------------
+
+  const iconChoices = h("div", { class: "provider-icons", role: "group" }, ...otherIcons.map(name =>
+    h("button", { type: "button", class: "icon-button", "data-icon": name, "aria-pressed": "false" }, anyIcon(name))));
+  const iconRow = h("div", { class: "setting-row" }, icon("image"), word("span", "proxyIcon", { class: "setting-label" }), iconChoices);
+  const name = h("input", { class: "field provider-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "60", id: "provider-name" });
+  const nameRow = h("div", { class: "setting-row" }, icon("tag"),
+    word("label", "proxyName", { class: "setting-label", for: "provider-name" }), name);
+  const workspace = h("input", {
+    class: "field provider-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "63", id: "provider-workspace",
+  });
+  const workspaceRow = h("div", { class: "setting-row" }, icon("building-2"),
+    h("span", { class: "provider-label" }, word("label", "providerWorkspace", { class: "setting-label", for: "provider-workspace" }),
+      tipWord("providerWorkspaceTip")),
+    workspace);
+
+  const anthropicUrl = h("input", {
+    class: "field provider-field provider-url", type: "url", autocomplete: "off", spellcheck: "false", maxlength: "512",
+    id: "provider-anthropic-url", placeholder: "https://…/anthropic",
+  });
+  const responsesUrl = h("input", {
+    class: "field provider-field provider-url", type: "url", autocomplete: "off", spellcheck: "false", maxlength: "512",
+    id: "provider-responses-url", placeholder: "https://…/v1",
+  });
+  const addresses = h("div", { class: "provider-block" },
+    h("div", { class: "provider-block-head" }, word("h3", "providerAddresses"), word("span", "providerAddressesNote", { class: "setting-note" })),
+    h("div", { class: "provider-line" },
+      h("span", { class: "provider-label" },
+        h("span", {}, word("label", "providerForClaudeCode", { class: "setting-label", for: "provider-anthropic-url" }),
+          word("span", "providerAnthropicApi", { class: "setting-note" })),
+        tipWord("providerAnthropicTip")),
+      anthropicUrl),
+    h("div", { class: "provider-line" },
+      h("span", { class: "provider-label" },
+        h("span", {}, word("label", "providerForCodex", { class: "setting-label", for: "provider-responses-url" }),
+          word("span", "providerResponsesApi", { class: "setting-note" })),
+        tipWord("providerResponsesTip")),
+      responsesUrl));
+
+  const key = h("input", {
+    class: "field provider-field", type: "password", autocomplete: "off", spellcheck: "false", id: "provider-key",
+  });
+  const keyNote = h("span", { class: "setting-note" });
+  const savedKey = h("span", { class: "provider-key-saved" }, icon("check"), word("span", "providerKeySaved"));
+  const replace = word("button", "providerKeyReplace", { type: "button", class: "text-link" });
+  const removeKey = word("button", "providerKeyRemove", { type: "button", class: "text-link danger-link" });
+  const keepKey = word("button", "cancel", { type: "button", class: "text-link" });
+  const savedLinks = h("span", { class: "provider-key-links" }, savedKey, replace, removeKey);
+  const confirmKey = h("span", { class: "provider-key-links" },
+    word("span", "providerKeyRemoveConfirm", { class: "setting-note provider-warning" }),
+    word("button", "providerKeyRemove", { type: "button", class: "text-link danger-link", "data-confirm-key": "" }),
+    word("button", "cancel", { type: "button", class: "text-link", "data-keep-key": "" }));
+  const test = h("button", { type: "button", class: "provider-test" }, icon("plug-zap"), word("span", "providerTest"));
+  const testState = h("p", { class: "setting-note provider-test-state", role: "status" });
+  const keyRow = h("div", { class: "setting-row provider-key-row" }, icon("key-round"),
+    h("div", {}, word("label", "providerKey", { class: "setting-label", for: "provider-key" }), keyNote),
+    h("div", { class: "provider-key-entry" },
+      h("div", { class: "provider-key-control" }, key, keepKey, savedLinks, confirmKey, test),
+      testState));
+
+  const pickers = {
+    opus: new ModelPicker(t, value => setModel("opus", value)),
+    sonnet: new ModelPicker(t, value => setModel("sonnet", value)),
+    haiku: new ModelPicker(t, value => setModel("haiku", value)),
+    codex: new ModelPicker(t, value => setModel("codex", value)),
+    codexReview: new ModelPicker(t, value => setModel("codexReview", value)),
+    codexSubagent: new ModelPicker(t, value => setModel("codexSubagent", value)),
+  };
+  const modelLine = (label: Message, picker: ModelPicker) =>
+    h("div", { class: "provider-line" }, word("span", label, { class: "provider-model-label" }), picker.root);
+  const claudeBlock = h("div", { class: "provider-block" },
+    h("div", { class: "provider-block-head" }, word("h3", "providerClaudeCode")),
+    modelLine("modelOpus", pickers.opus), modelLine("modelSonnet", pickers.sonnet), modelLine("modelHaiku", pickers.haiku));
+  const moreButton = h("button", { type: "button", class: "text-link provider-more", "aria-expanded": "false" },
+    icon("chevron-right"), word("span", "providerMore"));
+  const more = h("div", { class: "collapse", inert: true },
+    h("div", {}, modelLine("modelReview", pickers.codexReview), modelLine("modelSubagent", pickers.codexSubagent)));
+  const codexBlock = h("div", { class: "provider-block" },
+    h("div", { class: "provider-block-head" }, word("h3", "providerCodex"), moreButton),
+    modelLine("modelCodex", pickers.codex), more);
+  const claudeWrap = h("div", { class: "collapse" }, h("div", {}, claudeBlock));
+  const codexWrap = h("div", { class: "collapse" }, h("div", {}, codexBlock));
+
+  const port = h("input", { class: "field provider-port", type: "number", min: "1024", max: "65535", step: "1", inputmode: "numeric", id: "provider-port" });
+  const portNote = h("span", { class: "setting-note provider-port-note", role: "status" });
+  const usePort = h("button", { type: "button", class: "provider-use-port" });
+  const portRow = h("div", { class: "setting-row" }, icon("hash"),
+    word("label", "proxyPort", { class: "setting-label", for: "provider-port" }),
+    h("div", { class: "provider-port-entry" }, portNote, usePort, port));
+  const whoRow = h("div", { class: "setting-row" }, icon("shield"),
+    h("span", { class: "provider-label" }, word("span", "providerWho", { class: "setting-label" }), tipWord("providerWhoTip")),
+    h("span", { class: "provider-who" }, icon("lock-keyhole"), word("span", "providerWhoThisMac")));
+  const quick = h("input", { type: "checkbox", role: "switch", "data-quick-start": true, "aria-labelledby": "provider-quick-label" });
+  const quickSwitch = h("label", { class: "switch", "data-quick-start-hint": "" }, quick, h("span", { "aria-hidden": "true" }));
+  const quickRow = h("div", { class: "setting-row" }, icon("zap"),
+    word("span", "quickStart", { class: "setting-label", id: "provider-quick-label" }), quickSwitch);
+
+  const headerInputs = h("div", { class: "segments radio-segments mini-segments provider-key-header", role: "radiogroup" },
+    ...(["bearer", "xApiKey"] as const).map(value => h("label", {},
+      h("input", { type: "radio", name: "provider-key-header", value }),
+      h("span", {}, value === "bearer" ? "Bearer" : "x-api-key"))),
+    h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+  const headerRow = h("div", { class: "setting-row" }, icon("key-square"),
+    h("span", { class: "provider-label" }, word("span", "providerKeyHeader", { class: "setting-label" }), tipWord("providerKeyHeaderTip")),
+    headerInputs);
+  const headerList = h("div", { class: "provider-pairs" });
+  const envList = h("div", { class: "provider-pairs" });
+  const addHeader = h("button", { type: "button", class: "text-link", "data-add": "extraHeaders" }, word("span", "providerAdd"));
+  const addEnv = h("button", { type: "button", class: "text-link", "data-add": "extraEnv" }, word("span", "providerAdd"));
+  const pairsRow = (iconName: string, label: Message, tip: Message, list: HTMLElement, add: HTMLElement) =>
+    h("div", { class: "setting-row provider-pairs-row" }, icon(iconName),
+      h("span", { class: "provider-label" }, word("span", label, { class: "setting-label" }), tipWord(tip)),
+      h("div", { class: "provider-pairs-entry" }, list, add));
+  const advancedButton = h("button", { type: "button", class: "provider-advanced", "aria-expanded": "false" },
+    icon("chevron-right"), word("span", "providerAdvanced", { class: "setting-label" }),
+    word("span", "providerAdvancedNote", { class: "setting-note" }));
+  const advancedBody = h("div", {});
+  const advanced = h("div", { class: "collapse", inert: true }, advancedBody);
+  advancedBody.append(
+    headerRow,
+    pairsRow("list-plus", "providerHeaders", "providerHeadersTip", headerList, addHeader),
+    pairsRow("sliders-horizontal", "providerEnv", "providerEnvTip", envList, addEnv));
+
+  const gated = h("fieldset", { class: "provider-gated" }, claudeWrap, codexWrap, portRow, whoRow, quickRow, advancedButton, advanced);
+  const saveError = h("p", { class: "setting-note provider-save-error", role: "alert" });
+  const deleteButton = h("button", { type: "button", class: "text-link danger-link provider-delete" }, word("span", "providerDelete"));
+  const deleteConfirm = h("span", { class: "provider-key-links" },
+    word("span", "providerDeleteConfirm", { class: "setting-note provider-warning" }),
+    word("button", "remove", { type: "button", class: "text-link danger-link", "data-confirm-delete": "" }),
+    word("button", "cancel", { type: "button", class: "text-link", "data-keep-server": "" }));
+  const save = h("button", { type: "button", class: "open-button" }, icon("check"), word("span", "save"));
+  const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteButton, deleteConfirm, saveError, save);
+  panel.append(iconRow, nameRow, workspaceRow, addresses, keyRow, gated, footer);
+
+  function setModel(field: keyof ProviderServer["models"], value: string): void {
+    if (!draft) return;
+    const nullable = field === "codexReview" || field === "codexSubagent";
+    draft.server.models = { ...draft.server.models, [field]: nullable ? value || null : value };
+    render();
+  }
+
+  const fill = (url: string | null) => {
+    const text = url?.trim() ?? "";
+    return text ? text.split("{workspace}").join(draft!.workspace.trim()) : null;
+  };
+
+  /** The server as it would be saved: the workspace in its addresses, and no empty extra lines. */
+  function effective(): ProviderServer {
+    const server = draft!.server;
+    return {
+      ...server,
+      name: server.name.trim(),
+      anthropicUrl: fill(server.anthropicUrl),
+      responsesUrl: fill(server.responsesUrl),
+      extraHeaders: server.extraHeaders.filter(pair => pair.name.trim()).map(pair => ({ name: pair.name.trim(), value: pair.value })),
+      extraEnv: server.extraEnv.filter(pair => pair.name.trim()).map(pair => ({ name: pair.name.trim(), value: pair.value })),
+    };
+  }
+
+  /** Everything under the key waits for a Test. A saved server was tested when it was made. */
+  function unlocked(): boolean {
+    if (!draft) return false;
+    if (draft.saved) return true;
+    return typeof draft.test === "object" && draft.test.error !== "providerKeyRejected";
+  }
+
+  function hasKey(): boolean {
+    return Boolean(draft?.saved?.hasKey) && draft?.keyMode !== "enter";
+  }
+
+  function canTest(): boolean {
+    if (!draft || draft.busy || draft.test === "testing" || locked) return false;
+    const server = effective();
+    if (!server.anthropicUrl && !server.responsesUrl) return false;
+    if (draft.template.workspace && !draft.saved && !draft.workspace.trim()) return false;
+    return Boolean(key.value.trim()) || hasKey() || !draft.template.needsKey;
+  }
+
+  /** A port problem in plain words, and the port to use instead. */
+  function portProblem(): Message | undefined {
+    if (!draft) return;
+    const value = draft.server.port;
+    if (!Number.isInteger(value) || value < 1024 || value > 65535) return "providerPortInvalid";
+    if (value === host.proxyPort()) return "providerPortPassThrough";
+    if (servers.some(other => other.id !== draft!.server.id && other.port === value)) return "providerPortTaken";
+    if (draft.saved && draft.saved.port === value && draft.saved.error === "providerPortInUse") return "providerPortBusy";
+    if (draft.error === "providerPortTaken" || draft.error === "providerPortInUse") return draft.error;
+  }
+
+  function suggest(): void {
+    if (!draft || draft.suggestion !== undefined) return;
+    draft.suggestion = null;
+    const current = draft;
+    void desktop.suggestProviderPort().catch(() => null).then(port => {
+      if (draft !== current) return;
+      current.suggestion = port;
+      render();
+    });
+  }
+
+  function testLine(): { text: string; tone: string } {
+    const result = draft!.test;
+    if (result === "testing") return { text: t("providerTesting"), tone: "idle" };
+    if (result?.ok) return { text: t("providerTestOk").replace("{count}", String(result.models.length)), tone: "ok" };
+    if (result?.error) {
+      // A missing list already says to write the names. Other failures offer the template's list.
+      const fallback = result.error !== "providerKeyRejected" && result.error !== "providerNoList" && result.models.length
+        ? ` ${t("providerTestFallback").replace("{name}", draft!.template.name)}` : "";
+      return { text: `${t(result.error)}${fallback}`, tone: "error" };
+    }
+    if (draft!.saved) return { text: "", tone: "idle" };
+    return { text: t(draft!.template.needsKey ? "providerTestFirst" : "providerTestFirstNoKey"), tone: "idle" };
+  }
+
+  function renderPairs(list: HTMLElement, field: "extraHeaders" | "extraEnv"): void {
+    const pairs = draft!.server[field];
+    const placeholder = field === "extraHeaders" ? ["X-Workspace", "value"] : ["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "32000"];
+    if (list.children.length !== pairs.length) {
+      list.replaceChildren(...pairs.map((_, index) => h("div", { class: "provider-pair" },
+        h("input", { class: "field", type: "text", autocomplete: "off", spellcheck: "false", "data-pair": field, "data-index": String(index), "data-part": "name", placeholder: placeholder[0] }),
+        h("input", { class: "field", type: "text", autocomplete: "off", spellcheck: "false", "data-pair": field, "data-index": String(index), "data-part": "value", placeholder: placeholder[1] }),
+        h("button", { type: "button", class: "icon-button", "data-pair-remove": field, "data-index": String(index) }, icon("x")))));
+      host.refreshIcons();
+    }
+    pairs.forEach((pair, index) => {
+      const [nameField, valueField, remove] = list.children[index].children as unknown as [HTMLInputElement, HTMLInputElement, HTMLButtonElement];
+      if (document.activeElement !== nameField) nameField.value = pair.name;
+      if (document.activeElement !== valueField) valueField.value = pair.value;
+      nameField.setAttribute("aria-label", t("providerPairName"));
+      valueField.setAttribute("aria-label", t("providerPairValue"));
+      remove.setAttribute("aria-label", t("remove"));
+    });
+  }
+
+  function setCollapse(node: HTMLElement, open: boolean): void {
+    node.toggleAttribute("data-open", open);
+    node.inert = !open;
+  }
+
+  function renderForm(): void {
+    if (!draft) return;
+    for (const [node, key, attribute] of words) {
+      const text = t(key);
+      if (attribute === "tip") {
+        node.dataset.tip = text;
+        node.setAttribute("aria-label", text);
+      } else if (node.textContent !== text) node.textContent = text;
+    }
+    const other = draft.template.id === "other";
+    const server = draft.server;
+    iconRow.hidden = !other;
+    for (const button of iconChoices.querySelectorAll<HTMLButtonElement>("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.icon === server.icon));
+      button.setAttribute("aria-label", button.dataset.icon!);
+    }
+    iconChoices.setAttribute("aria-label", t("proxyIcon"));
+    if (document.activeElement !== name) name.value = server.name;
+    workspaceRow.hidden = !draft.template.workspace || draft.saved !== undefined;
+    if (document.activeElement !== workspace) workspace.value = draft.workspace;
+    // The addresses lead the form of a provider of the user's own. A template keeps them under Advanced.
+    const addressParent = other ? panel : advancedBody;
+    if (addresses.parentElement !== addressParent) {
+      if (other) panel.insertBefore(addresses, keyRow);
+      else advancedBody.prepend(addresses);
+    }
+    if (document.activeElement !== anthropicUrl) anthropicUrl.value = server.anthropicUrl ?? "";
+    if (document.activeElement !== responsesUrl) responsesUrl.value = server.responsesUrl ?? "";
+
+    keyNote.textContent = t(draft.template.needsKey ? "providerKeyNote" : "providerKeyOptional");
+    const mode = draft.saved?.hasKey ? draft.keyMode : "enter";
+    key.hidden = mode !== "enter";
+    keepKey.hidden = !(mode === "enter" && draft.saved?.hasKey);
+    savedLinks.hidden = mode !== "saved";
+    confirmKey.hidden = mode !== "confirm";
+    key.placeholder = draft.template.needsKey ? t("providerKeyPlaceholder") : t("providerKeyOptionalPlaceholder");
+    test.disabled = !canTest();
+    test.dataset.state = draft.test === "testing" ? "testing" : "";
+    const line = testLine();
+    testState.textContent = line.text;
+    testState.dataset.tone = line.tone;
+    for (const control of [replace, removeKey, key]) control.toggleAttribute("disabled", Boolean(locked));
+
+    const open = unlocked();
+    gated.disabled = !open || Boolean(locked);
+    const current = effective();
+    setCollapse(claudeWrap, Boolean(current.anthropicUrl));
+    setCollapse(codexWrap, Boolean(current.responsesUrl));
+    const tested = typeof draft.test === "object" ? draft.test.models : [];
+    const models = server.models;
+    const list = [...tested, ...draft.template.modelList, models.opus, models.sonnet, models.haiku, models.codex];
+    const off = !open || Boolean(locked);
+    pickers.opus.set(t("modelOpus"), list, models.opus, undefined, off);
+    pickers.sonnet.set(t("modelSonnet"), list, models.sonnet, undefined, off);
+    pickers.haiku.set(t("modelHaiku"), list, models.haiku, undefined, off);
+    pickers.codex.set(t("modelCodex"), list, models.codex, undefined, off);
+    pickers.codexReview.set(t("modelReview"), list, models.codexReview ?? "", t("modelSame"), off);
+    pickers.codexSubagent.set(t("modelSubagent"), list, models.codexSubagent ?? "", t("modelSame"), off);
+    moreButton.setAttribute("aria-expanded", String(draft.more));
+    setCollapse(more, draft.more);
+
+    if (document.activeElement !== port) port.value = server.port ? String(server.port) : "";
+    const problem = portProblem();
+    if (problem) suggest();
+    const replacement = draft.suggestion && draft.suggestion !== server.port ? draft.suggestion : undefined;
+    portNote.textContent = problem ? t(problem).replace("{port}", String(problem === "providerPortPassThrough" ? host.proxyPort() : server.port)) : "";
+    portNote.dataset.tone = problem ? "error" : "idle";
+    port.toggleAttribute("aria-invalid", Boolean(problem));
+    usePort.hidden = !problem || replacement === undefined;
+    usePort.textContent = t("providerUsePort").replace("{port}", String(replacement ?? ""));
+    usePort.dataset.port = String(replacement ?? "");
+    quick.checked = server.quickStart;
+    quickSwitch.dataset.quickStartHint = host.quickStartHint();
+    headerInputs.dataset.selection = server.keyHeader;
+    headerInputs.setAttribute("aria-label", t("providerKeyHeader"));
+    for (const input of headerInputs.querySelectorAll("input")) input.checked = input.value === server.keyHeader;
+    renderPairs(headerList, "extraHeaders");
+    renderPairs(envList, "extraEnv");
+    advancedButton.setAttribute("aria-expanded", String(draft.advanced));
+    setCollapse(advanced, draft.advanced);
+
+    deleteButton.hidden = !draft.saved || draft.deleting;
+    deleteButton.disabled = Boolean(locked) || draft.busy;
+    deleteConfirm.hidden = !draft.saved || !draft.deleting;
+    saveError.textContent = draft.error && !portProblem() ? t(draft.error) : "";
+    save.disabled = !open || draft.busy || Boolean(locked) || Boolean(problem) || !current.name;
+  }
+
+  // ---- Cards -----------------------------------------------------------------------------------
+
+  type Card = { root: HTMLElement; update(server: ProviderServerState): void };
+  const rows = new Map<string, { signature: string; card: Card }>();
+
+  function lockReason(server: ProviderServerState): Message | undefined {
+    const needsKey = template(server.template)?.needsKey ?? true;
+    if (!server.on && needsKey && !server.hasKey) return "providerNeedsKey";
+  }
+
+  function card(server: ProviderServerState): Card {
+    const nameId = `provider-${server.id}-name`;
+    const quickId = `provider-${server.id}-quick`;
+    const link = h("button", {
+      type: "button", class: "tool-row-link", "data-provider": server.id, "aria-labelledby": nameId,
+      "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal",
+    });
+    const tag = h("span", { class: "provider-tag" }, templateName(server.template));
+    const portText = h("span", { class: "proxy-card-port" });
+    const status = h("span", { class: "status", role: "status" });
+    const note = h("span", { class: "provider-card-note" });
+    const quickInput = h("input", {
+      type: "checkbox", role: "switch", "data-quick-start": true, "data-provider-quick": server.id, "aria-labelledby": `${quickId} ${nameId}`,
+    });
+    const quickLabel = h("label", { class: "switch catalog-switch", "data-quick-start-hint": host.quickStartHint() },
+      quickInput, h("span", { "aria-hidden": "true" }));
+    const power = h("button", {
+      type: "button", class: "power catalog-power", role: "switch", "aria-checked": "false", "aria-labelledby": nameId,
+      "data-provider-power": server.id,
+    }, icon("power"));
+    const powerTip = h("span", { class: "tip provider-power" }, power);
+    const root = h("div", { class: "tool-row proxy-card provider-card" },
+      link,
+      h("span", { class: "tool-name" }, anyIcon(server.icon), h("strong", { id: nameId }, server.name)),
+      tag,
+      h("span", { class: "proxy-card-line" }, portText, status, note),
+      quickLabel,
+      h("span", { class: "visually-hidden", id: quickId }, t("quickStart")),
+      powerTip);
+    return {
+      root,
+      update(current) {
+        portText.textContent = `:${current.port}`;
+        status.dataset.mode = current.on ? "manual" : "off";
+        status.textContent = t(current.on ? "providerOn" : "off");
+        const reason = lockReason(current);
+        const error = current.error ? errorKey(current.error, "providerStartFailed") : undefined;
+        const uses = [current.anthropicUrl && "Claude Code", current.responsesUrl && "Codex"].filter(Boolean).join(" · ");
+        note.textContent = error ? t(error) : reason ? t(reason) : current.on && current.sessions
+          ? t("providerSessions").replace("{count}", String(current.sessions)) : uses || t("providerThisMac");
+        note.toggleAttribute("data-warning", Boolean(error || reason));
+        quickInput.checked = current.quickStart;
+        quickInput.disabled = Boolean(locked);
+        quickLabel.classList.toggle("reason", Boolean(locked));
+        if (locked) quickLabel.dataset.tip = locked;
+        else delete quickLabel.dataset.tip;
+        power.setAttribute("aria-checked", String(current.on));
+        power.setAttribute("aria-busy", String(pending.has(current.id)));
+        power.disabled = Boolean(locked) || pending.has(current.id) || (reason !== undefined && !current.on);
+        const tip = locked ?? (reason && !current.on ? t(reason) : undefined);
+        if (tip) powerTip.dataset.tip = tip;
+        else delete powerTip.dataset.tip;
+        link.disabled = Boolean(locked);
+        link.setAttribute("aria-expanded", String(draft?.saved?.id === current.id));
+      },
+    };
+  }
+
+  function renderCards(): void {
+    // The cards that the first list brings appear at once. Only a card added later opens.
+    const first = !shown;
+    if (loaded) shown = true;
+    const before = !first && servers.some(server => !rows.has(server.id)) ? places(cards) : undefined;
+    const added: HTMLElement[] = [];
+    const labels = [t("quickStart"), t("off"), t("providerOn"), host.quickStartHint(), templates.length];
+    let built = false;
+    for (const server of servers) {
+      const signature = JSON.stringify([server.name, server.icon, server.template, labels]);
+      let entry = rows.get(server.id);
+      if (entry?.signature !== signature) {
+        const next = card(server);
+        if (entry) entry.card.root.replaceWith(next.root);
+        else if (!first) added.push(next.root);
+        entry = { signature, card: next };
+        rows.set(server.id, entry);
+        built = true;
+      }
+      entry.card.update(server);
+    }
+    for (const [id, entry] of rows) {
+      if (servers.every(server => server.id !== id)) {
+        leave(entry.card.root);
+        rows.delete(id);
+      }
+    }
+    // The Pass-through card leads. A card that is closing keeps its place and does not count for the order.
+    servers.forEach((server, index) => {
+      const root = rows.get(server.id)!.card.root;
+      const placed = [...cards.children].filter(child => !child.hasAttribute("data-leaving") && child !== passthrough);
+      if (placed[index] !== root) cards.insertBefore(root, placed[index] ?? null);
+    });
+    if (built) host.refreshIcons();
+    added.forEach(enter);
+    if (before) glide(before);
+  }
+
+  function renderChips(): void {
+    const signature = JSON.stringify([templates.map(entry => entry.id), t("providerAddTemplate")]);
+    if (chips.dataset.signature !== signature) {
+      chips.dataset.signature = signature;
+      chips.replaceChildren(...templates.map(entry => {
+        const label = entry.id === "other" ? t("providerOther") : entry.name;
+        return h("span", { class: "provider-chip-wrap" }, h("button", {
+          type: "button", class: "provider-chip", "data-template": entry.id, "aria-haspopup": "dialog", "aria-controls": "proxy-modal",
+          "aria-label": t("providerAddTemplate").replace("{name}", label),
+        }, anyIcon(entry.id === "other" ? "circle-plus" : entry.icon), h("span", {}, label), icon("plus")));
+      }));
+      host.refreshIcons();
+    }
+    for (const wrap of chips.querySelectorAll<HTMLElement>(".provider-chip-wrap")) {
+      const button = wrap.firstElementChild as HTMLButtonElement;
+      button.disabled = Boolean(locked);
+      wrap.classList.toggle("tip", Boolean(locked));
+      if (locked) wrap.dataset.tip = locked;
+      else delete wrap.dataset.tip;
+    }
+    setCollapse(empty, loaded && servers.length === 0);
+  }
+
+  function render(): void {
+    renderCards();
+    renderChips();
+    renderForm();
+  }
+
+  // ---- State -----------------------------------------------------------------------------------
+
+  async function refresh(force = false): Promise<void> {
+    if (!force && performance.now() - requested < 2000) return;
+    requested = performance.now();
+    try {
+      if (templates.length === 0) templates = await desktop.getProviderTemplates();
+      servers = await desktop.getProviderServers();
+      loaded = true;
+      if (draft?.saved) {
+        const saved = servers.find(server => server.id === draft!.saved!.id);
+        // A deleted server takes its form with it.
+        if (!saved) host.closeModal();
+        else draft.saved = saved;
+      }
+    } catch {
+      // A window that controls another device keeps the last list when the link drops.
+    }
+    render();
+    host.changed();
+  }
+
+  function begin(next: Draft, trigger: HTMLElement): void {
+    draft = next;
+    key.value = "";
+    for (const picker of Object.values(pickers)) picker.reset();
+    render();
+    host.openModal(trigger);
+    if (!next.saved) suggestNew(next);
+  }
+
+  function suggestNew(next: Draft): void {
+    void desktop.suggestProviderPort().catch(() => null).then(port => {
+      if (draft !== next || next.server.port) return;
+      next.server.port = port ?? firstPort;
+      render();
+    });
+  }
+
+  function blank(entry: ProviderTemplate): ProviderServer {
+    const taken = new Set(servers.map(server => server.name));
+    let label = entry.id === "other" ? "" : entry.name;
+    for (let count = 2; label && taken.has(label); count++) label = `${entry.name} ${count}`;
+    return {
+      id: "", template: entry.id, name: label, icon: entry.icon, anthropicUrl: entry.anthropicUrl, responsesUrl: entry.responsesUrl,
+      models: { ...entry.models, codexReview: null, codexSubagent: null }, port: 0, quickStart: false, keyHeader: entry.keyHeader,
+      extraHeaders: [], extraEnv: entry.extraEnv.map(([name, value]) => ({ name, value })),
+    };
+  }
+
+  function fresh(server: ProviderServer, entry: ProviderTemplate, saved?: ProviderServerState): Draft {
+    return {
+      server: structuredClone(server), template: entry, workspace: "", saved, keyMode: "saved", test: undefined, more: false,
+      advanced: false, deleting: false, busy: false, error: undefined, suggestion: undefined,
+    };
+  }
+
+  /** Any change to where a Test goes, or with what key, asks for a new Test. */
+  function untested(): void {
+    if (draft && !draft.saved && draft.test !== "testing") draft.test = undefined;
+  }
+
+  async function runTest(): Promise<void> {
+    if (!draft || !canTest()) return;
+    const current = draft;
+    current.test = "testing";
+    render();
+    let result: ProviderTest;
+    try {
+      result = await desktop.testProvider(effective(), key.value.trim() || null);
+    } catch (error) {
+      result = { ok: false, models: current.template.modelList, error: errorKey(error, "providerTestFailed") as ProviderTest["error"] };
+    }
+    if (draft !== current) return;
+    current.test = result;
+    // A model the template left empty takes the first one the provider lists.
+    const models = current.server.models;
+    const firstModel = result.models[0] ?? "";
+    for (const field of ["opus", "sonnet", "haiku", "codex"] as const) {
+      if (!models[field]) models[field] = firstModel;
+    }
+    render();
+  }
+
+  async function saveDraft(): Promise<void> {
+    if (!draft || draft.busy) return;
+    const current = draft;
+    const typed = key.value.trim();
+    if (current.template.needsKey && !typed && !hasKey()) {
+      current.error = "providerKeyMissing";
+      render();
+      return;
+    }
+    current.busy = true;
+    current.error = undefined;
+    render();
+    try {
+      const saved = await desktop.saveProviderServer(effective());
+      current.server.id = saved.id;
+      if (typed) {
+        try {
+          await desktop.setProviderKey(saved.id, typed);
+        } catch (error) {
+          // The server is saved without its key. The form stays open on it, so the key can go in again.
+          await refresh(true);
+          current.saved = servers.find(server => server.id === saved.id);
+          current.keyMode = "enter";
+          throw error;
+        }
+      }
+      key.value = "";
+      await refresh(true);
+      if (draft === current) host.closeModal();
+    } catch (error) {
+      current.error = errorKey(error, "saveFailed");
+    } finally {
+      current.busy = false;
+      render();
+    }
+  }
+
+  async function removeServer(): Promise<void> {
+    if (!draft?.saved) return;
+    const current = draft;
+    current.busy = true;
+    render();
+    try {
+      await desktop.deleteProviderServer(current.saved!.id);
+      await refresh(true);
+      host.closeModal();
+    } catch (error) {
+      current.error = errorKey(error, "saveFailed");
+    } finally {
+      current.busy = false;
+      current.deleting = false;
+      render();
+    }
+  }
+
+  async function forgetKey(): Promise<void> {
+    if (!draft?.saved) return;
+    const current = draft;
+    current.busy = true;
+    try {
+      await desktop.deleteProviderKey(current.saved!.id);
+      await refresh(true);
+      current.keyMode = "enter";
+    } catch (error) {
+      current.error = errorKey(error, "providerKeyFailed");
+      current.keyMode = "saved";
+    } finally {
+      current.busy = false;
+      render();
+    }
+  }
+
+  async function setActive(server: ProviderServerState): Promise<void> {
+    pending.add(server.id);
+    render();
+    try {
+      const statuses = await desktop.setProviderActive(server.id, !server.on);
+      servers = servers.map(entry => {
+        const status = statuses.find(candidate => candidate.id === entry.id);
+        return status ? { ...entry, on: status.on, sessions: status.sessions, error: status.error } : entry;
+      });
+    } catch (error) {
+      host.fail(errorKey(error, "providerStartFailed"));
+      await refresh(true);
+    } finally {
+      pending.delete(server.id);
+      render();
+      host.changed();
+    }
+  }
+
+  async function setQuick(server: ProviderServerState, quickStart: boolean): Promise<void> {
+    servers = servers.map(entry => entry.id === server.id ? { ...entry, quickStart } : entry);
+    render();
+    try {
+      await desktop.saveProviderServer({ ...toServer(server), quickStart });
+    } catch (error) {
+      host.fail(errorKey(error, "saveFailed"));
+    }
+    await refresh(true);
+  }
+
+  // ---- Events ----------------------------------------------------------------------------------
+
+  chips.addEventListener("click", event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>("[data-template]");
+    const entry = button && template(button.dataset.template!);
+    if (!entry || locked) return;
+    begin(fresh(blank(entry), entry), button!);
+  });
+  cards.addEventListener("click", event => {
+    const target = event.target as Element;
+    const open = target.closest<HTMLElement>("[data-provider]");
+    const power = target.closest<HTMLElement>("[data-provider-power]");
+    if (open && !locked) {
+      const server = servers.find(entry => entry.id === open.dataset.provider);
+      if (!server) return;
+      const entry = template(server.template) ?? template("other")!;
+      begin(fresh(toServer(server), entry, server), open);
+    }
+    if (power && !locked) {
+      const server = servers.find(entry => entry.id === power.dataset.providerPower);
+      if (server) void setActive(server);
+    }
+  });
+  cards.addEventListener("change", event => {
+    const input = event.target as HTMLInputElement;
+    const server = servers.find(entry => entry.id === input.dataset.providerQuick);
+    if (server && !locked) void setQuick(server, input.checked);
+  });
+
+  iconChoices.addEventListener("click", event => {
+    const choice = (event.target as Element).closest<HTMLElement>("[data-icon]")?.dataset.icon;
+    if (!draft || !choice) return;
+    draft.server.icon = choice;
+    render();
+  });
+  name.addEventListener("input", () => {
+    if (!draft) return;
+    draft.server.name = name.value;
+    render();
+  });
+  // A workspace id is part of an address, so only letters, digits, and dashes reach the field.
+  workspace.addEventListener("input", () => {
+    if (!draft) return;
+    const clean = workspace.value.replace(/[^A-Za-z0-9-]/g, "");
+    if (clean !== workspace.value) workspace.value = clean;
+    draft.workspace = clean;
+    untested();
+    render();
+  });
+  for (const [field, input] of [["anthropicUrl", anthropicUrl], ["responsesUrl", responsesUrl]] as const) {
+    input.addEventListener("input", () => {
+      if (!draft) return;
+      draft.server[field] = input.value.trim() || null;
+      untested();
+      render();
+    });
+  }
+  key.addEventListener("input", () => {
+    untested();
+    if (draft) draft.error = undefined;
+    render();
+  });
+  key.addEventListener("keydown", event => {
+    if (event.key === "Enter") void runTest();
+  });
+  test.addEventListener("click", () => void runTest());
+  replace.addEventListener("click", () => {
+    if (!draft) return;
+    draft.keyMode = "enter";
+    render();
+    key.focus();
+  });
+  keepKey.addEventListener("click", () => {
+    if (!draft) return;
+    key.value = "";
+    draft.keyMode = "saved";
+    render();
+  });
+  removeKey.addEventListener("click", () => {
+    if (!draft) return;
+    draft.keyMode = "confirm";
+    render();
+  });
+  confirmKey.addEventListener("click", event => {
+    const target = event.target as Element;
+    if (target.closest("[data-confirm-key]")) void forgetKey();
+    if (target.closest("[data-keep-key]") && draft) {
+      draft.keyMode = "saved";
+      render();
+    }
+  });
+  moreButton.addEventListener("click", () => {
+    if (!draft) return;
+    draft.more = !draft.more;
+    render();
+  });
+  advancedButton.addEventListener("click", () => {
+    if (!draft) return;
+    draft.advanced = !draft.advanced;
+    render();
+  });
+  port.addEventListener("input", () => {
+    if (!draft) return;
+    draft.server.port = port.valueAsNumber;
+    if (draft.error === "providerPortTaken" || draft.error === "providerPortInUse") draft.error = undefined;
+    render();
+  });
+  usePort.addEventListener("click", () => {
+    if (!draft || !usePort.dataset.port) return;
+    draft.server.port = Number(usePort.dataset.port);
+    draft.suggestion = undefined;
+    draft.error = undefined;
+    port.value = usePort.dataset.port;
+    render();
+  });
+  quick.addEventListener("change", () => {
+    if (!draft) return;
+    draft.server.quickStart = quick.checked;
+    render();
+  });
+  headerInputs.addEventListener("change", event => {
+    if (!draft) return;
+    draft.server.keyHeader = (event.target as HTMLInputElement).value as ProviderKeyHeader;
+    untested();
+    render();
+  });
+  for (const list of [headerList, envList]) {
+    list.addEventListener("input", event => {
+      const input = event.target as HTMLInputElement;
+      if (!draft || !input.dataset.pair) return;
+      const field = input.dataset.pair as "extraHeaders" | "extraEnv";
+      const index = Number(input.dataset.index);
+      // A variable name has capitals, digits, and underscores only.
+      if (field === "extraEnv" && input.dataset.part === "name") {
+        const clean = input.value.toUpperCase().replace(/[^A-Z0-9_]/g, "");
+        if (clean !== input.value) input.value = clean;
+      }
+      if (field === "extraHeaders" && input.dataset.part === "name") {
+        const clean = input.value.replace(/[^A-Za-z0-9-]/g, "");
+        if (clean !== input.value) input.value = clean;
+      }
+      draft.server[field] = draft.server[field].map((pair, at) =>
+        at === index ? { ...pair, [input.dataset.part!]: input.value } : pair);
+      if (field === "extraHeaders") untested();
+      render();
+    });
+    list.addEventListener("click", event => {
+      const button = (event.target as Element).closest<HTMLElement>("[data-pair-remove]");
+      if (!draft || !button) return;
+      const field = button.dataset.pairRemove as "extraHeaders" | "extraEnv";
+      draft.server[field] = draft.server[field].filter((_, at) => at !== Number(button.dataset.index));
+      list.replaceChildren();
+      render();
+    });
+  }
+  for (const add of [addHeader, addEnv]) {
+    add.addEventListener("click", () => {
+      if (!draft) return;
+      const field = add.dataset.add as "extraHeaders" | "extraEnv";
+      draft.server[field] = [...draft.server[field], { name: "", value: "" }];
+      render();
+      (add.previousElementSibling?.lastElementChild?.firstElementChild as HTMLElement | null)?.focus();
+    });
+  }
+  deleteButton.addEventListener("click", () => {
+    if (!draft) return;
+    draft.deleting = true;
+    render();
+  });
+  deleteConfirm.addEventListener("click", event => {
+    const target = event.target as Element;
+    if (target.closest("[data-confirm-delete]")) void removeServer();
+    if (target.closest("[data-keep-server]") && draft) {
+      draft.deleting = false;
+      render();
+    }
+  });
+  save.addEventListener("click", () => void saveDraft());
+
+  void refresh(true);
+
+  return {
+    panel,
+    /** The servers with their state. Another device sends only what they are and whether they run. */
+    servers: () => servers,
+    template,
+    anyOn: () => servers.some(server => server.on),
+    refresh,
+    log: () => log,
+    async refreshLog(): Promise<void> {
+      if (locked || !servers.some(server => server.on)) {
+        log = [];
+        return;
+      }
+      log = await desktop.getProviderLog().catch(() => log);
+    },
+    render(lockTip: string | undefined): void {
+      locked = lockTip;
+      void refresh();
+      render();
+    },
+    /** The head of the modal while it shows the form. */
+    heading(): { title: string; note: string; icon: string } | undefined {
+      // A closing modal keeps the head it had.
+      if (!draft) return lastHeading;
+      const other = draft.template.id === "other";
+      return lastHeading = {
+        title: draft.saved ? draft.saved.name : other ? t("providerNewOther") : t("providerNew").replace("{name}", draft.template.name),
+        note: draft.saved ? draft.template.name : other ? t("providerOwn") : "",
+        icon: draft.server.icon,
+      };
+    },
+    /** Leaving the form discards what was typed in it. */
+    discard(): void {
+      draft = undefined;
+      key.value = "";
+      for (const picker of Object.values(pickers)) picker.reset();
+      for (const card of rows.values()) card.card.root.querySelector(".tool-row-link")?.setAttribute("aria-expanded", "false");
+    },
+    focus(): void {
+      (draft?.saved ? name : name.value ? key : name).focus();
+    },
+  };
+}
+
+export type Providers = ReturnType<typeof mountProviders>;

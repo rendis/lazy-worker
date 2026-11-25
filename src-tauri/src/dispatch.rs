@@ -974,7 +974,11 @@ fn update(
     change(&mut preferences);
     preferences.proxy.sanitize();
     #[cfg(unix)]
-    crate::providers::sanitize(&mut preferences.providers);
+    {
+        crate::providers::sanitize(&mut preferences.providers);
+        let providers = &preferences.providers;
+        preferences.proxy.keep_providers(|id| providers.iter().any(|server| server.id == id));
+    }
     let proxy = preferences.proxy.clone();
     let presentation_changed = preferences.hide_while_sharing != hide_while_sharing;
     tools.activity.save_preferences(preferences)?;
@@ -1902,6 +1906,8 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
                 if preferences.providers.len() == before {
                     return Err("providerInvalid");
                 }
+                // A client that used it falls back to its own plan.
+                preferences.proxy.keep_providers(|provider| provider != id);
                 tools.activity.save_preferences(preferences)?;
             }
             blocking(Box::new(move || providers.delete_server(&id).map(|()| Value::Null))).await
@@ -1942,7 +1948,7 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
         }
         Request::GetProviderLog => json(providers.log()),
         Request::LaunchWithProvider { id, provider, pass_through, model } => {
-            let server = find(&provider)?;
+            let mut server = find(&provider)?;
             let app = preferences
                 .proxy
                 .apps
@@ -1970,6 +1976,7 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
                 (_, _, Some(command)) => Client::Other(command.clone()),
                 (_, _, None) => return Err("proxyLaunchFailed"),
             };
+            let model = with_client_models(&mut server, &app.models, &client, model)?;
             blocking(Box::new(move || {
                 let shell = crate::actions::login_shell();
                 providers
@@ -1980,6 +1987,35 @@ async fn providers_request(request: Request, origin: Origin, controller: &Contro
         }
         _ => Err("badRequest"),
     }
+}
+
+/// Puts the models a client chose over the ones its provider server sets. An empty name keeps the
+/// server's. Answers the model of a command of the user's own: the one the request names, else the saved one.
+#[cfg(unix)]
+fn with_client_models(
+    server: &mut ProviderServer,
+    chosen: &proxy::ClientModels,
+    client: &crate::providers::launch::Client,
+    model: Option<String>,
+) -> Result<Option<String>, &'static str> {
+    use crate::providers::launch::Client;
+    let pairs: Vec<(&mut String, &String)> = match client {
+        Client::ClaudeCode => vec![
+            (&mut server.models.opus, &chosen.opus),
+            (&mut server.models.sonnet, &chosen.sonnet),
+            (&mut server.models.haiku, &chosen.haiku),
+        ],
+        Client::Codex => vec![(&mut server.models.codex, &chosen.model)],
+        Client::Other(_) => Vec::new(),
+    };
+    for (model, chosen) in pairs {
+        if !chosen.is_empty() {
+            crate::providers::check_model(chosen)?;
+            model.clone_from(chosen);
+        }
+    }
+    let model = model.filter(|model| !model.is_empty()).or_else(|| Some(chosen.model.clone()).filter(|model| !model.is_empty()));
+    Ok(if matches!(client, Client::Other(_)) { model } else { None })
 }
 
 /// Who answers, what the caller may do here, and the version. It runs commands that name this
@@ -2054,6 +2090,31 @@ async fn set_lid_mode(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_client_choice_of_models_goes_over_the_servers_own() {
+        use crate::providers::launch::Client;
+        let mut server: ProviderServer = serde_json::from_value(json!({
+            "id": "p-0a1b2c3d4e5f", "template": "kimi", "name": "Kimi", "icon": "kimi", "port": 8900,
+            "anthropicUrl": "https://api.moonshot.ai/anthropic", "responsesUrl": "https://api.moonshot.ai/v1",
+            "models": {"opus": "kimi-k3", "sonnet": "kimi-k3", "haiku": "kimi-k3", "codex": "kimi-k3"}
+        }))
+        .unwrap();
+        let chosen = proxy::ClientModels { opus: "kimi-k3.1-pro".into(), sonnet: String::new(), haiku: String::new(), model: "kimi-mini".into() };
+        let mut claude = server.clone();
+        assert_eq!(with_client_models(&mut claude, &chosen, &Client::ClaudeCode, None), Ok(None));
+        assert_eq!((claude.models.opus.as_str(), claude.models.sonnet.as_str()), ("kimi-k3.1-pro", "kimi-k3"));
+        let mut codex = server.clone();
+        assert_eq!(with_client_models(&mut codex, &chosen, &Client::Codex, None), Ok(None));
+        assert_eq!(codex.models.codex, "kimi-mini");
+        // A command of the user's own takes the model of the request, else the saved one.
+        let other = Client::Other("aider".into());
+        assert_eq!(with_client_models(&mut server, &chosen, &other, Some("typed".into())), Ok(Some("typed".into())));
+        assert_eq!(with_client_models(&mut server, &chosen, &other, None), Ok(Some("kimi-mini".into())));
+        let bad = proxy::ClientModels { opus: "bad model".into(), ..chosen };
+        assert_eq!(with_client_models(&mut server, &bad, &Client::ClaudeCode, None), Err("providerModelInvalid"));
+    }
 
     const NONE: Origin = Origin::Remote(Permissions {
         control: false,
