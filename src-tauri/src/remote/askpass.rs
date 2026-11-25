@@ -115,6 +115,11 @@ pub fn caller(stream: &UnixStream) -> Option<Caller> {
     })
 }
 
+/// The program of the process at the other end of a connection.
+pub fn caller_program(stream: &UnixStream) -> Option<PathBuf> {
+    procs::program(peer_pid(stream)?)
+}
+
 /// Whether the caller is this app's program, run by `/usr/bin/ssh`, run by this app.
 pub fn allowed(caller: &Caller, own_program: &Path, app_pid: i32) -> bool {
     caller.program == own_program && caller.parent_program == Path::new(SSH) && caller.grandparent == app_pid

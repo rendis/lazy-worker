@@ -6,6 +6,7 @@
 pub mod access;
 pub mod advert;
 pub mod askpass;
+pub mod attach;
 pub mod authorized_keys;
 pub mod client;
 pub mod controlled;
