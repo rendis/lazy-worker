@@ -338,6 +338,13 @@ impl Service {
         running.clients.call(&device, request)
     }
 
+    /// `forward` with its own wait for the answer, for a request that may wait for the person there.
+    pub fn forward_within(&self, id: &str, request: &Value, timeout: Duration) -> Result<Value, &'static str> {
+        let running = self.running()?;
+        let device = self.device(id).ok_or("notPermitted")?;
+        running.clients.call_within(&device, request, timeout)
+    }
+
     /// Where the icon of an application of a device is kept. It asks the device for the icon when
     /// none is kept, and drops one that is not a small PNG. It waits for the device, so call it
     /// off the main thread.

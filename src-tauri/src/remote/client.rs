@@ -27,6 +27,9 @@ use std::{
 
 /// How long one request may take, from its first byte out to the end of its answer.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a request may take that can wait for the person at the other device, such as a
+/// Keychain prompt when a provider server reads its key there.
+pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 /// After a link fails, the next try waits this long. The calls in between get the same error.
 pub const BACKOFF: Duration = Duration::from_secs(5);
 
@@ -55,6 +58,9 @@ const KNOWN_CODES: &[&str] = &[
     "sshHostKeyChanged", "sshHostKeyUnknown", "sshInputTooLarge", "sshOutputTooLarge",
     "sshTimeout", "sshUnreachable", "unsupported", "updateChanged", "updateCheckFailed",
     "updateFailed", "workerExited", "workerUnavailable",
+    "providerClientFailed", "providerInvalid", "providerKeyFailed", "providerKeyRejected", "providerNoList",
+    "providerNotShared", "providerOff", "providerPortInUse", "providerStartFailed", "providerTestFailed",
+    "providerTimeout", "providerUnreachable", "providerUrlInvalid", "providerUrlNotLocal",
     "filesChunkInvalid", "filesDenied", "filesDiskFull", "filesExists", "filesFolderInvalid", "filesIncomplete", "filesIo", "filesIsFolder", "filesNotEmpty", "filesNotFolder", "filesNotFound", "filesNotRegular", "filesOffsetInvalid", "filesOutside", "filesPathInvalid", "filesPrivacyDenied", "filesProtected", "filesRootUnknown", "filesTooLarge", "filesTooMany", "filesTooManyUploads", "filesUploadUnknown",
 ];
 
@@ -213,19 +219,17 @@ pub struct Client {
     end: Mutex<Option<Arc<dyn End>>>,
     live: AtomicBool,
     closed: AtomicBool,
-    timeout: Duration,
     backoff: Duration,
 }
 
 impl Client {
-    fn new(transport: Arc<dyn Transport>, timeout: Duration, backoff: Duration) -> Self {
+    fn new(transport: Arc<dyn Transport>, backoff: Duration) -> Self {
         Self {
             transport,
             state: Mutex::default(),
             end: Mutex::new(None),
             live: AtomicBool::new(false),
             closed: AtomicBool::new(false),
-            timeout,
             backoff,
         }
     }
@@ -257,9 +261,9 @@ impl Client {
         }
     }
 
-    /// Sends one request and returns what the device answered. It waits, so call it off the
-    /// main thread. A link that ended is opened again once for the same request.
-    pub fn call(&self, device: &Controlled, request: &Value) -> Result<Value, &'static str> {
+    /// Sends one request and returns what the device answered, waiting up to `timeout` for it. It
+    /// waits, so call it off the main thread. A link that ended is opened again once for the same request.
+    pub fn call_within(&self, device: &Controlled, request: &Value, timeout: Duration) -> Result<Value, &'static str> {
         let line = format!("{}\n", serde_json::json!({ "request": request })).into_bytes();
         if line.len() > MAX_DISPATCH_LINE {
             return Err("lineTooLong");
@@ -298,7 +302,7 @@ impl Client {
             let Some(link) = state.link.as_ref() else {
                 return Err("remoteFailed");
             };
-            match link.exchange(line.clone(), self.timeout) {
+            match link.exchange(line.clone(), timeout) {
                 Ok(answer) => {
                     self.live.store(true, Ordering::Release);
                     match answer {
@@ -361,14 +365,19 @@ impl Clients {
 
     /// Sends a request to a device. It waits, so call it off the main thread.
     pub fn call(&self, device: &Controlled, request: &Value) -> Result<Value, &'static str> {
+        self.call_within(device, request, self.timeout)
+    }
+
+    /// `call` with its own wait for the answer, for a request that may wait for the person there.
+    pub fn call_within(&self, device: &Controlled, request: &Value, timeout: Duration) -> Result<Value, &'static str> {
         let client = self
             .map()
             .entry(device.id.clone())
             .or_insert_with(|| {
-                Arc::new(Client::new(self.transport.clone(), self.timeout, self.backoff))
+                Arc::new(Client::new(self.transport.clone(), self.backoff))
             })
             .clone();
-        client.call(device, request)
+        client.call_within(device, request, timeout)
     }
 
     /// True while the device has an open session.
@@ -561,6 +570,8 @@ mod tests {
         answers: Mutex<Vec<Vec<u8>>>,
         opened: Arc<AtomicUsize>,
         hold: bool,
+        /// How long each answer takes.
+        delay: Duration,
     }
 
     impl Script {
@@ -571,6 +582,7 @@ mod tests {
                     answers: Mutex::new(answers.iter().rev().map(|line| line.to_vec()).collect()),
                     opened: opened.clone(),
                     hold: false,
+                    delay: Duration::ZERO,
                 },
                 opened,
             )
@@ -582,7 +594,7 @@ mod tests {
             self.opened.fetch_add(1, Ordering::SeqCst);
             let (ours, theirs) = UnixStream::pair().map_err(|_| "sshFailed")?;
             let answers: Vec<Vec<u8>> = std::mem::take(&mut *self.answers.lock().unwrap());
-            let hold = self.hold;
+            let (hold, delay) = (self.hold, self.delay);
             let mut reader = BufReader::new(theirs.try_clone().unwrap());
             let mut writer = theirs;
             thread::spawn(move || {
@@ -597,6 +609,7 @@ mod tests {
                         return;
                     }
                     let Some(answer) = answers.pop() else { return };
+                    thread::sleep(delay);
                     let _ = writer.write_all(&answer);
                     let _ = writer.write_all(b"\n");
                 }
@@ -662,6 +675,20 @@ mod tests {
         assert_eq!(opened.load(Ordering::SeqCst), 1, "one link serves both");
         clients.close(ID_A);
         assert!(!clients.connected(ID_A));
+    }
+
+    #[test]
+    fn a_request_that_may_wait_for_the_person_there_gets_a_longer_wait() {
+        let slow = || {
+            let (mut script, _) = Script::of(&[b"{\"ok\":\"on\"}"]);
+            script.delay = Duration::from_millis(600);
+            quick(script)
+        };
+        let device = device(ID_A, "Studio");
+        let request = serde_json::json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}});
+        assert_eq!(slow().call(&device, &request), Err("sshTimeout"));
+        assert_eq!(slow().call_within(&device, &request, Duration::from_secs(3)), Ok(serde_json::json!("on")));
+        assert!(PROMPT_TIMEOUT > REQUEST_TIMEOUT);
     }
 
     #[test]

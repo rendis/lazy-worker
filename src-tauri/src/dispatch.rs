@@ -1024,6 +1024,12 @@ impl Request {
         )
     }
 
+    /// True for a call to another device that may wait for the person there: a provider server
+    /// reads its key, and the Keychain may ask first. It gets `PROMPT_TIMEOUT` in `remote::client`.
+    fn may_wait_for_person(&self) -> bool {
+        matches!(self, Self::SetProviderActive { .. } | Self::ListProviderModels { .. })
+    }
+
     /// The requests that the Devices view may send to a device through `RemoteCall`.
     fn may_be_called_remotely(&self) -> bool {
         matches!(
@@ -1116,7 +1122,7 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
             Ok(Value::Null)
         }
         Plan::Here => handle(app, Origin::Local, parsed).await,
-        Plan::Forward(id) => forward(app, &id, request).await,
+        Plan::Forward(id) => forward(app, &id, request, parsed.may_wait_for_person()).await,
         Plan::Refuse => Err("notPermitted"),
     }
 }
@@ -1160,21 +1166,25 @@ fn answer_line(line: String, copy: bool) -> Result<Value, &'static str> {
     }
 }
 
-/// Sends a request to a device that this one controls and returns its answer as it came.
-async fn forward(app: &AppHandle, id: &str, request: Value) -> Result<Value, &'static str> {
+/// Sends a request to a device that this one controls and returns its answer as it came. `person`
+/// gives a longer wait to a request that may wait for the person there. It waits on a blocking
+/// thread, never on the UI thread.
+async fn forward(app: &AppHandle, id: &str, request: Value, person: bool) -> Result<Value, &'static str> {
     #[cfg(unix)]
     {
+        use crate::remote::client::{PROMPT_TIMEOUT, REQUEST_TIMEOUT};
+        let wait = if person { PROMPT_TIMEOUT } else { REQUEST_TIMEOUT };
         let (app, id) = (app.clone(), id.to_owned());
         return tauri::async_runtime::spawn_blocking(move || {
             app.state::<crate::remote::service::Service>()
-                .forward(&id, &request)
+                .forward_within(&id, &request, wait)
         })
         .await
         .map_err(|_| "workerUnavailable")?;
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, id, request);
+        let _ = (app, id, request, person);
         Err("unsupported")
     }
 }
@@ -1787,7 +1797,7 @@ async fn run(
             if !parsed.may_be_called_remotely() {
                 return Err("notPermitted");
             }
-            forward(app, &id, request).await
+            forward(app, &id, request, parsed.may_wait_for_person()).await
         }
         Request::ListApplications => json(
             tauri::async_runtime::spawn_blocking(apps::list)
@@ -3661,6 +3671,14 @@ mod tests {
         assert_eq!(allowed(CONTROL, &parsed, &preferences), Ok(()));
         assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
         assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
+    }
+
+    #[test]
+    fn a_provider_request_that_reads_a_key_there_waits_longer_for_the_person_there() {
+        // The device may read its key first, and the Keychain may ask the person there.
+        assert!(request(json!({"command": "listProviderModels", "args": {"id": "p-kimi"}})).may_wait_for_person());
+        assert!(request(json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}})).may_wait_for_person());
+        assert!(!request(json!({"command": "getSharedProviders"})).may_wait_for_person());
     }
 
     #[test]
