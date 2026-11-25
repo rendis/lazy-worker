@@ -391,14 +391,18 @@ pub enum Request {
     // The mailbox, as a device that controls this one asks it. They run here, for that device.
     /// A text from the caller.
     MailboxPut { id: String, text: String },
+    /// A secret from the caller, such as a key. It stays in memory only, and an older version refuses the request.
+    MailboxPutSecret { id: String, text: String },
     /// The caller begins to send a file of `size` bytes, and gets its upload id.
     MailboxBegin { id: String, name: String, size: u64 },
     /// The next chunk of that file. `offset` must be the bytes written so far, and `data` is base64 text.
     MailboxWrite { upload_id: String, offset: u64, data: String },
     MailboxFinish { upload_id: String },
     MailboxAbort { upload_id: String },
-    /// What waits in the outbox for the caller.
+    /// What waits in the outbox for the caller. Never a secret, so an older version never stores one.
     MailboxPoll,
+    /// The secrets that wait in the outbox for the caller, with their text.
+    MailboxPollSecrets,
     /// A chunk of a file of that outbox.
     MailboxRead { id: String, offset: u64 },
     /// The caller has these items now.
@@ -408,7 +412,15 @@ pub enum Request {
     MailboxSummary,
     /// Asks a device that this one controls for its outbox now.
     MailboxCheck { party: MailboxParty },
-    MailboxSendText { party: MailboxParty, text: String },
+    /// With `secret`, the text is kept in memory only and expires after 10 minutes.
+    MailboxSendText {
+        party: MailboxParty,
+        text: String,
+        #[serde(default)]
+        secret: bool,
+    },
+    /// Puts a secret that arrived on the pasteboard of the person here. The webview never reads it.
+    MailboxCopySecret { party: MailboxParty, id: String },
     /// Sends files and folders that the person chose here. A folder is compressed first.
     MailboxSendPaths { party: MailboxParty, paths: Vec<String> },
     MailboxCancel { party: MailboxParty, id: String },
@@ -619,8 +631,11 @@ impl Request {
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
             | Self::MailboxSetFolder { .. }
+            | Self::MailboxCopySecret { .. }
             | Self::RequestActivityAccessibility => Access::LocalOnly,
             Self::MailboxPut { .. }
+            | Self::MailboxPutSecret { .. }
+            | Self::MailboxPollSecrets
             | Self::MailboxBegin { .. }
             | Self::MailboxWrite { .. }
             | Self::MailboxFinish { .. }
@@ -768,6 +783,8 @@ impl Request {
             | Self::OpenNotificationSettings
             | Self::SetPeerMailbox { .. }
             | Self::MailboxPut { .. }
+            | Self::MailboxPutSecret { .. }
+            | Self::MailboxCopySecret { .. }
             | Self::MailboxBegin { .. }
             | Self::MailboxWrite { .. }
             | Self::MailboxFinish { .. }
@@ -784,7 +801,11 @@ impl Request {
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
             | Self::MailboxSetFolder { .. } => false,
-            Self::MailboxPoll | Self::MailboxRead { .. } | Self::MailboxList { .. } | Self::MailboxSummary => true,
+            Self::MailboxPoll
+            | Self::MailboxPollSecrets
+            | Self::MailboxRead { .. }
+            | Self::MailboxList { .. }
+            | Self::MailboxSummary => true,
         }
     }
 
@@ -932,6 +953,9 @@ impl Request {
             | Self::SetPeerMailbox { .. }
             // The mailbox of this device, or of a device that this one controls, as the person here uses it.
             | Self::MailboxPut { .. }
+            | Self::MailboxPutSecret { .. }
+            | Self::MailboxPollSecrets
+            | Self::MailboxCopySecret { .. }
             | Self::MailboxBegin { .. }
             | Self::MailboxWrite { .. }
             | Self::MailboxFinish { .. }
@@ -982,6 +1006,9 @@ impl Request {
                 // A window that controls a device has no mailbox. The app itself sends the device's part.
                 | Self::SetPeerMailbox { .. }
                 | Self::MailboxPut { .. }
+                | Self::MailboxPutSecret { .. }
+                | Self::MailboxPollSecrets
+                | Self::MailboxCopySecret { .. }
                 | Self::MailboxBegin { .. }
                 | Self::MailboxWrite { .. }
                 | Self::MailboxFinish { .. }
@@ -1647,6 +1674,9 @@ async fn run(
         }),
         request @ (Request::SetPeerMailbox { .. }
         | Request::MailboxPut { .. }
+        | Request::MailboxPutSecret { .. }
+        | Request::MailboxPollSecrets
+        | Request::MailboxCopySecret { .. }
         | Request::MailboxBegin { .. }
         | Request::MailboxWrite { .. }
         | Request::MailboxFinish { .. }
@@ -2738,6 +2768,8 @@ mod tests {
             (json!({"command": "mailboxFinish", "args": {"uploadId": id}}), false),
             (json!({"command": "mailboxAbort", "args": {"uploadId": id}}), false),
             (json!({"command": "mailboxPoll"}), true),
+            (json!({"command": "mailboxPutSecret", "args": {"id": id, "text": "sk-1"}}), false),
+            (json!({"command": "mailboxPollSecrets"}), true),
             (json!({"command": "mailboxRead", "args": {"id": id, "offset": 0}}), true),
             (json!({"command": "mailboxAck", "args": {"ids": [id]}}), false),
         ];
@@ -2759,6 +2791,8 @@ mod tests {
             (json!({"command": "mailboxSummary"}), true),
             (json!({"command": "mailboxCheck", "args": {"party": device()}}), false),
             (json!({"command": "mailboxSendText", "args": {"party": {"peer": id}, "text": "hi"}}), false),
+            (json!({"command": "mailboxSendText", "args": {"party": device(), "text": "sk-1", "secret": true}}), false),
+            (json!({"command": "mailboxCopySecret", "args": {"party": {"peer": id}, "id": id}}), false),
             (json!({"command": "mailboxSendPaths", "args": {"party": device(), "paths": ["/tmp/x"]}}), false),
             (json!({"command": "mailboxCancel", "args": {"party": device(), "id": id}}), false),
             (json!({"command": "mailboxRetry", "args": {"party": device(), "id": id}}), false),

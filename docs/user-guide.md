@@ -251,6 +251,8 @@ What you send goes at once from the device that controls. What the controlled de
 
 The header says whether the other device is reachable and whether its mailbox is on. When it is not, a note says why in plain words, when it was checked, and offers **Check now**. The circular arrow on the row of the device checks the mailbox too.
 
+To send a secret, such as an API key, select the lock beside **Send** before you write. The field hides what you type, and the lock turns off after each secret. A secret is never saved to disk on either device, never shows in a notification or in the bell (they say only who sent it), and never shows in the window: it shows as **Secret** with dots. Select the copy button to put it on the clipboard, marked so that clipboard managers skip it. It expires 10 minutes after it arrives, when you remove it, or when Lazy Worker quits, and then nothing of it is kept. A device with an older version of Lazy Worker does not receive secrets.
+
 Where things go:
 
 - Received files go to **Downloads/Lazy Worker/<device name>**. Select **Change…** at the bottom of the window to pick another folder. A name that is taken gets a number, for example **report 2.pdf**. macOS checks a received file the first time you open it.

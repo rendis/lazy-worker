@@ -2564,6 +2564,12 @@ h1:focus { outline: none; }
 }
 .mailbox-composer .icon-button { width: 34px; height: 34px; }
 .mailbox-composer .icon-button.outlined { border: 1px solid var(--line); }
+/* A secret is typed masked. Its toggle shows a closed lock in the accent while it is on. */
+.mailbox-composer textarea[data-secret] { -webkit-text-security: disc; }
+#mailbox-secret [data-secret-icon="on"], #mailbox-secret[aria-pressed="true"] [data-secret-icon="off"] { display: none; }
+#mailbox-secret[aria-pressed="true"] [data-secret-icon="on"] { display: block; }
+#mailbox-secret[aria-pressed="true"] { border-color: var(--choice); color: var(--choice); }
+.mailbox-secret-tip[data-tip]::after { width: 220px; white-space: normal; }
 .mailbox-send { background: var(--choice); color: var(--choice-ink); }
 .mailbox-send:hover:enabled { background: var(--choice-hover); color: var(--choice-ink); }
 .mailbox-error { margin: 0; color: var(--pending-color); font-size: 12.5px; }

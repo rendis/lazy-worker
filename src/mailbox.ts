@@ -1,7 +1,7 @@
 import { desktop, type MailboxCheck, type MailboxConversation, type MailboxItem, type MailboxParty } from "./desktop";
 import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
-import { age, type AgeUnit } from "./time";
+import { age, formatCountdown, type AgeUnit } from "./time";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -102,6 +102,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   const filesButton = document.getElementById("mailbox-files") as HTMLButtonElement;
   const folderButton = document.getElementById("mailbox-folder") as HTMLButtonElement;
   const send = document.getElementById("mailbox-send") as HTMLButtonElement;
+  const secretToggle = document.getElementById("mailbox-secret") as HTMLButtonElement;
   const error = document.getElementById("mailbox-error")!;
   const idle = document.getElementById("mailbox-footer-idle")!;
   const confirm = document.getElementById("mailbox-footer-confirm")!;
@@ -188,9 +189,11 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     const target = () => party!;
     const actions = {
       copy: action("mailboxCopy", "copy", row => {
-        void desktop.copyText(row.item.text ?? "").then(() => {
+        // A secret is copied by the app from its memory. The window never holds its text.
+        const copied = row.item.secret ? desktop.mailboxCopySecret(target(), row.item.id) : desktop.copyText(row.item.text ?? "");
+        void copied.then(() => {
           row.actions.copy.root.dataset.tip = translate("mailboxCopied");
-          window.setTimeout(() => { row.actions.copy.root.dataset.tip = translate("mailboxCopy"); }, copiedFor);
+          window.setTimeout(() => { row.actions.copy.root.dataset.tip = translate(row.actions.copy.root.dataset.tipLabel as Message); }, copiedFor);
         }).catch(code => showError(code));
       }, current),
       open: action("mailboxOpenFile", "square-arrow-out-up-right", row => run(desktop.mailboxOpen(target(), row.item.id)), current),
@@ -211,6 +214,10 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
 
   function statusText(item: MailboxItem): string {
     const values = { name, age: elapsed(item.at), done: size(item.done), total: size(item.size), folder: item.place ?? "" };
+    if (item.secret && item.status === "expired") return translate("mailboxSecretExpired");
+    if (item.secret && item.status === "received" && item.expiresAt !== null) {
+      return fill(translate("mailboxSecretLeft"), { name, left: formatCountdown(item.expiresAt - Date.now() / 1000) });
+    }
     const reason = item.error && isMessage(item.error) ? ` · ${fill(translate(item.error), values)}` : "";
     switch (item.status) {
       case "compressing": return translate("mailboxCompressing");
@@ -230,7 +237,8 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
 
   function update(row: Row, item: MailboxItem): string | undefined {
     row.item = item;
-    const isText = item.text !== null;
+    // A secret shows as a masked line with a lock, in the place of a file.
+    const isText = item.text !== null && !item.secret;
     row.root.toggleAttribute("data-mine", item.mine);
     row.root.toggleAttribute("data-ghost", item.status === "arriving");
     row.root.toggleAttribute("data-failed", item.status === "failed");
@@ -238,13 +246,16 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     row.file.hidden = isText;
     if (isText && row.text.textContent !== item.text) row.text.textContent = item.text;
     let iconChanged: string | undefined;
+    row.root.toggleAttribute("data-secret", item.secret);
     if (!isText) {
-      const fileName = item.name ?? "";
+      const fileName = item.secret ? translate("mailboxSecretLabel") : item.name ?? "";
       if (row.fileName.textContent !== fileName) row.fileName.textContent = fileName;
       row.fileName.title = fileName;
-      const sizeText = item.folder ? fill(translate("mailboxFromFolder"), { size: size(item.size) }) : size(item.size);
+      const sizeText = item.secret ? "••••••••••••"
+        : item.folder ? fill(translate("mailboxFromFolder"), { size: size(item.size) }) : size(item.size);
       if (row.fileSize.textContent !== sizeText) row.fileSize.textContent = sizeText;
-      const iconName = item.folder ? "file-archive" : /\.(png|jpe?g|gif|heic|webp)$/i.test(fileName) ? "image" : "file";
+      const iconName = item.secret ? "lock-keyhole"
+        : item.folder ? "file-archive" : /\.(png|jpe?g|gif|heic|webp)$/i.test(fileName) ? "image" : "file";
       if (row.iconName !== iconName) {
         row.iconName = iconName;
         const glyph = document.createElement("i");
@@ -260,8 +271,9 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     if (row.status.textContent !== status) row.status.textContent = status;
     const isDevice = party !== undefined && "device" in party;
     const ended = !moving(item);
+    const secretHere = item.secret && !item.mine && item.status === "received" && item.expiresAt !== null;
     const show = {
-      copy: isText,
+      copy: isText || secretHere,
       open: item.status === "saved" && !item.missing,
       reveal: item.status === "saved" && !item.missing,
       retry: isDevice && (item.status === "failed" || item.status === "stopped"),
@@ -269,6 +281,12 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       remove: ended,
     };
     for (const [key, entry] of Object.entries(row.actions) as [keyof Row["actions"], Action][]) entry.root.hidden = !show[key];
+    const copyLabel: Message = item.secret ? "mailboxCopySecret" : "mailboxCopy";
+    if (row.actions.copy.root.dataset.tipLabel !== copyLabel) {
+      row.actions.copy.root.dataset.tipLabel = copyLabel;
+      row.actions.copy.root.dataset.tip = translate(copyLabel);
+      row.actions.copy.button.setAttribute("aria-label", translate(copyLabel));
+    }
     return iconChanged;
   }
 
@@ -277,7 +295,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     const languageChanged = renderedLanguage !== language();
     renderedLanguage = language();
     if (languageChanged) {
-      input.placeholder = translate("mailboxWrite");
+      showSecretMode();
       for (const row of rows.values()) {
         for (const entry of Object.values(row.actions)) {
           const label = entry.root.dataset.tipLabel as Message;
@@ -315,7 +333,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       if (noteChecked.textContent !== blocked.checked) noteChecked.textContent = blocked.checked;
     }
     const notGranted = "device" in party && conversation.granted === false;
-    for (const control of [input, filesButton, folderButton, send]) control.disabled = notGranted;
+    for (const control of [input, filesButton, folderButton, secretToggle, send]) control.disabled = notGranted;
     showState();
     folderText.textContent = fill(translate("mailboxSaveTo"), { folder: conversation.folder });
     folderText.title = conversation.folder;
@@ -371,6 +389,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       for (const row of rows.values()) row.root.remove();
       rows.clear();
       input.value = "";
+      setSecretMode(false);
       trigger?.focus();
       onChange();
     }
@@ -415,12 +434,29 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     }, devicePoll);
   }
 
+  /** Whether the next text goes as a secret. It turns off after each secret, so a plain text never goes as one by surprise, nor the reverse. */
+  function setSecretMode(on: boolean): void {
+    secretToggle.setAttribute("aria-pressed", String(on));
+    showSecretMode();
+  }
+
+  function showSecretMode(): void {
+    const on = secretToggle.getAttribute("aria-pressed") === "true";
+    input.toggleAttribute("data-secret", on);
+    input.placeholder = translate(on ? "mailboxWriteSecret" : "mailboxWrite");
+    // A secret is not offered to spelling or text suggestions.
+    input.spellcheck = !on;
+    input.autocomplete = on ? "off" : "on";
+  }
+
   function submit(): void {
     if (!party || !input.value.trim()) return;
     const text = input.value;
+    const secret = secretToggle.getAttribute("aria-pressed") === "true";
     input.value = "";
     resize();
-    run(desktop.mailboxSendText(party, text));
+    if (secret) setSecretMode(false);
+    run(desktop.mailboxSendText(party, text, secret));
   }
 
   function sendPaths(paths: string[]): void {
@@ -449,6 +485,10 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   });
   input.addEventListener("input", resize);
   send.addEventListener("click", submit);
+  secretToggle.addEventListener("click", () => {
+    setSecretMode(secretToggle.getAttribute("aria-pressed") !== "true");
+    input.focus();
+  });
   filesButton.addEventListener("click", () => void desktop.pickFiles().then(sendPaths).catch(code => showError(code)));
   folderButton.addEventListener("click", () => void desktop.pickFolder().then(path => path && sendPaths([path])).catch(code => showError(code)));
   changeFolder.addEventListener("click", () => {
