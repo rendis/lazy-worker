@@ -344,7 +344,7 @@ mod tests {
             length,
         ).with_advertiser(advertiser));
         Rig {
-            store: Store::open(layout.devices_file()).unwrap(),
+            store: Store::open(layout.devices_file(), crate::remote::controlled::testing::offline()).unwrap(),
             host_key: HostKey::new("ssh-ed25519", HOST_KEY.split(' ').nth(1).unwrap()).unwrap(),
             base,
             home,
@@ -366,6 +366,7 @@ mod tests {
                     control,
                     applications,
                     actions,
+                    screen: false,
                     shell: false,
                 })
                 .unwrap()
@@ -464,6 +465,7 @@ mod tests {
                 control: true,
                 applications: false,
                 actions: true,
+                screen: false,
                 shell: false
             }
         );

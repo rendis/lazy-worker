@@ -6,13 +6,14 @@
 
 use super::{destination::Destination, identity::DeviceId, known_hosts, write_temp, Layout};
 use std::{
+    collections::HashMap,
     fs,
     io::{Read, Write},
     path::Path,
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -22,6 +23,106 @@ const STDOUT_CAP: usize = 1024 * 1024;
 const STDERR_CAP: usize = 8 * 1024;
 pub const MAX_INPUT: usize = 1024 * 1024;
 const SSH: &str = "/usr/bin/ssh";
+/// How long a try of one address may take. `ConnectTimeout` ends a silent address before that.
+const TRY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The algorithms we allow, strongest first. The config holds the ones that the local ssh knows,
+/// in this order, because an unknown name breaks the whole file on an older OpenSSH, such as 8.6
+/// on macOS 12, which has no ML-KEM.
+const KEX: [&str; 5] = [
+    "mlkem768x25519-sha256",
+    "sntrup761x25519-sha512",
+    "sntrup761x25519-sha512@openssh.com",
+    "curve25519-sha256",
+    "curve25519-sha256@libssh.org",
+];
+const CIPHERS: [&str; 3] = [
+    "chacha20-poly1305@openssh.com",
+    "aes256-gcm@openssh.com",
+    "aes128-gcm@openssh.com",
+];
+const MACS: [&str; 2] = ["hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com"];
+/// Host keys and our own keys are ed25519 only.
+const KEYS: [&str; 1] = ["ssh-ed25519"];
+
+/// The algorithm lists of our config: what we allow and the local ssh knows. None is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pins {
+    pub kex: Vec<&'static str>,
+    pub ciphers: Vec<&'static str>,
+    pub macs: Vec<&'static str>,
+    pub keys: Vec<&'static str>,
+}
+
+/// The names of `allowed` that the output of `ssh -Q` lists, in the order of `allowed`.
+fn intersect(allowed: &[&'static str], supported: &str) -> Vec<&'static str> {
+    let known: Vec<&str> = supported.lines().map(str::trim).collect();
+    allowed
+        .iter()
+        .copied()
+        .filter(|name| known.contains(name))
+        .collect()
+}
+
+impl Pins {
+    /// Builds the lists from the output of `ssh -Q kex`, `cipher`, `mac` and `key`. An empty list
+    /// means that this ssh cannot meet our rules, so it is refused.
+    fn from_queries(kex: &str, cipher: &str, mac: &str, key: &str) -> Result<Self, &'static str> {
+        let pins = Self {
+            kex: intersect(&KEX, kex),
+            ciphers: intersect(&CIPHERS, cipher),
+            macs: intersect(&MACS, mac),
+            keys: intersect(&KEYS, key),
+        };
+        if pins.kex.is_empty()
+            || pins.ciphers.is_empty()
+            || pins.macs.is_empty()
+            || pins.keys.is_empty()
+        {
+            return Err("sshAlgorithmsUnsupported");
+        }
+        Ok(pins)
+    }
+}
+
+/// Asks an ssh binary which algorithms it knows. The answer is kept for each binary, because it
+/// changes only when the system updates OpenSSH, and a restart follows that. A failure is not kept.
+fn pins_of(program: &str) -> Result<Pins, &'static str> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Pins>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Mutex::default);
+    if let Some(pins) = cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(program)
+    {
+        return Ok(pins.clone());
+    }
+    let query = |kind: &str| -> Result<String, &'static str> {
+        let mut command = tool(program);
+        command.args(["-Q", kind]).stdin(Stdio::null());
+        let output = command.output().map_err(|_| "sshFailed")?;
+        if !output.status.success() {
+            return Err("sshFailed");
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let pins = Pins::from_queries(
+        &query("kex")?,
+        &query("cipher")?,
+        &query("mac")?,
+        &query("key")?,
+    )?;
+    cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(program.to_owned(), pins.clone());
+    Ok(pins)
+}
+
+/// The pinned lists of the system ssh, or the code that says why it cannot meet our rules.
+pub fn pins() -> Result<Pins, &'static str> {
+    pins_of(SSH)
+}
 
 /// What the remote side runs. The words are fixed here and never come from the caller's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +158,11 @@ enum Mode {
     Remote(RemoteCommand),
     /// Ask the multiplexing master of the destination to exit.
     ControlExit,
+    /// Ask whether the multiplexing master of the destination is alive.
+    ControlCheck,
+    /// Open a dispatch session that sends nothing, on a connection of its own. It proves the host
+    /// key and our key, and it never rides on a master that another address made.
+    Try,
     /// Print the settings that would apply, and connect to nothing.
     PrintConfig(Profile),
 }
@@ -66,9 +172,10 @@ impl Mode {
         match self {
             Self::Remote(RemoteCommand::Pair) => Profile::Pairing,
             Self::PrintConfig(profile) => profile,
-            Self::Remote(RemoteCommand::Dispatch | RemoteCommand::Shell) | Self::ControlExit => {
-                Profile::Device
-            }
+            Self::Remote(RemoteCommand::Dispatch | RemoteCommand::Shell)
+            | Self::ControlExit
+            | Self::ControlCheck
+            | Self::Try => Profile::Device,
         }
     }
 }
@@ -100,7 +207,7 @@ fn quote(path: &Path, suffix: &str) -> Result<String, &'static str> {
     Ok(format!("\"{}{suffix}\"", text.replace('%', "%%")))
 }
 
-fn options(layout: &Layout, profile: Profile) -> Result<Vec<Opt>, &'static str> {
+fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &'static str> {
     let identity = match profile {
         Profile::Device => layout.private_key(),
         Profile::Pairing => layout.pairing_key_file(),
@@ -132,6 +239,11 @@ fn options(layout: &Layout, profile: Profile) -> Result<Vec<Opt>, &'static str> 
         // The name that OpenSSH before 8.7 knows. It is an alias of the one above after that.
         opt("ChallengeResponseAuthentication", "no", false),
         opt("PreferredAuthentications", "publickey", true),
+        opt("KexAlgorithms", &pins.kex.join(","), true),
+        opt("Ciphers", &pins.ciphers.join(","), true),
+        opt("MACs", &pins.macs.join(","), true),
+        opt("HostKeyAlgorithms", &pins.keys.join(","), true),
+        opt("PubkeyAcceptedAlgorithms", &pins.keys.join(","), true),
         opt("ForwardAgent", "no", true),
         opt("ForwardX11", "no", true),
         opt("ClearAllForwardings", "yes", true),
@@ -161,10 +273,11 @@ fn options(layout: &Layout, profile: Profile) -> Result<Vec<Opt>, &'static str> 
 fn render_config(
     layout: &Layout,
     profile: Profile,
+    pins: &Pins,
     dropped: &[String],
 ) -> Result<String, &'static str> {
     let mut text = String::from("# Written by Lazy Worker. Changes are replaced.\nHost *\n");
-    for option in options(layout, profile)? {
+    for option in options(layout, profile, pins)? {
         if !dropped
             .iter()
             .any(|name| name.eq_ignore_ascii_case(option.name))
@@ -206,13 +319,14 @@ pub fn write_pairing_config(layout: &Layout) -> Result<Vec<String>, &'static str
 }
 
 fn write_profile(layout: &Layout, profile: Profile) -> Result<Vec<String>, &'static str> {
+    let pins = pins()?;
     let mut dropped: Vec<String> = Vec::new();
     let path = match profile {
         Profile::Device => layout.config_file(),
         Profile::Pairing => layout.pairing_config_file(),
     };
     for _ in 0..32 {
-        let temp = write_temp(&path, render_config(layout, profile, &dropped)?.as_bytes())?;
+        let temp = write_temp(&path, render_config(layout, profile, &pins, &dropped)?.as_bytes())?;
         let stderr = match probe(layout, profile, &temp) {
             Ok(stderr) => stderr,
             Err(code) => {
@@ -231,7 +345,7 @@ fn write_profile(layout: &Layout, profile: Profile) -> Result<Vec<String>, &'sta
             };
         }
         let _ = fs::remove_file(&temp);
-        let known = options(layout, profile)?;
+        let known = options(layout, profile, &pins)?;
         for name in rejected {
             let Some(option) = known
                 .iter()
@@ -290,7 +404,7 @@ pub(super) fn tool(program: &str) -> Command {
 }
 
 /// True for a multicast DNS name: a host that ends in `.local`, with or without the final dot.
-fn is_local_name(host: &str) -> bool {
+pub(super) fn is_local_name(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     host.ends_with(".local") || host.ends_with(".local.")
 }
@@ -321,8 +435,11 @@ fn build(
     // pairing shares no connection.
     // A shell never shares a connection. The line of the key is checked when a connection is made,
     // so a shared one could carry a terminal that a grant no longer allows.
-    let shell = matches!(mode, Mode::Remote(RemoteCommand::Shell));
-    if let (Profile::Device, Some(directory), false) = (profile, layout.control_dir(), shell) {
+    // A try has a connection of its own too, so a live master never answers for another address.
+    let own_connection = matches!(mode, Mode::Remote(RemoteCommand::Shell) | Mode::Try);
+    if let (Profile::Device, Some(directory), false) =
+        (profile, layout.control_dir(), own_connection)
+    {
         command.arg("-o").arg(format!(
             "ControlPath={}",
             quote(directory, &format!("/{}", peer.as_str()))?
@@ -336,6 +453,12 @@ fn build(
         Mode::ControlExit => {
             command.args(["-O", "exit"]);
         }
+        Mode::ControlCheck => {
+            command.args(["-O", "check"]);
+        }
+        Mode::Try => {
+            command.args(["-o", "ControlMaster=no"]);
+        }
         Mode::PrintConfig(_) => {
             command.arg("-G");
         }
@@ -347,10 +470,47 @@ fn build(
         .arg(destination.port().to_string())
         .arg("--")
         .arg(destination.host());
-    if let Mode::Remote(remote) = mode {
-        command.arg(remote.word());
+    match mode {
+        Mode::Remote(remote) => {
+            command.arg(remote.word());
+        }
+        Mode::Try => {
+            command.arg(RemoteCommand::Dispatch.word());
+        }
+        Mode::ControlExit | Mode::ControlCheck | Mode::PrintConfig(_) => {}
     }
     Ok(command)
+}
+
+/// True while a multiplexing master for this peer is alive. It sends nothing over the network.
+pub fn master_alive(layout: &Layout, destination: &Destination, peer: &DeviceId) -> bool {
+    if layout.control_dir().is_none() {
+        return false;
+    }
+    build(layout, destination, peer, Mode::ControlCheck)
+        .and_then(|command| execute(command, &[], Duration::from_secs(5)))
+        .is_ok_and(|done| done.success)
+}
+
+/// Tries one address of a peer: a dispatch session that sends nothing, on a connection of its own.
+/// A host whose key is not the pinned one fails in the key exchange, before our key is offered.
+/// `Ok` means that the pinned host key matched and our key got in. The helper there may still
+/// say that its app is not running, which is a working link all the same.
+pub fn try_address(
+    layout: &Layout,
+    destination: &Destination,
+    peer: &DeviceId,
+) -> Result<(), &'static str> {
+    let done = execute(build(layout, destination, peer, Mode::Try)?, &[], TRY_TIMEOUT)?;
+    if done.timed_out {
+        return Err("sshTimeout");
+    }
+    // 255 is ssh itself failing. Any other code comes from the helper, after both keys passed.
+    match done.code {
+        Some(255) => Err(classify_stderr(&done.stderr)),
+        Some(_) => Ok(()),
+        None => Err("sshFailed"),
+    }
 }
 
 /// The command that runs one remote word on the destination. Data travels on stdin.
@@ -529,6 +689,9 @@ pub fn classify_stderr(stderr: &str) -> &'static str {
         || has("offending")
     {
         "sshHostKeyChanged"
+    } else if has("unable to negotiate") {
+        // The other server offers none of our pinned algorithms.
+        "sshAlgorithmsUnsupported"
     } else if has("permission denied") {
         "sshDenied"
     } else if has("timed out") {
@@ -561,13 +724,132 @@ mod tests {
         Layout::for_paths(PathBuf::from(remote), control.map(PathBuf::from))
     }
 
+    /// `ssh -Q kex`, `cipher`, `mac` and `key` of OpenSSH_10.3p1 on macOS 26.6, captured.
+    const Q10_KEX: &str = "diffie-hellman-group1-sha1\ndiffie-hellman-group14-sha1\ndiffie-hellman-group14-sha256\ndiffie-hellman-group16-sha512\ndiffie-hellman-group18-sha512\ndiffie-hellman-group-exchange-sha1\ndiffie-hellman-group-exchange-sha256\necdh-sha2-nistp256\necdh-sha2-nistp384\necdh-sha2-nistp521\ncurve25519-sha256\ncurve25519-sha256@libssh.org\nsntrup761x25519-sha512\nsntrup761x25519-sha512@openssh.com\nmlkem768x25519-sha256\n";
+    const Q10_CIPHER: &str = "3des-cbc\naes128-cbc\naes192-cbc\naes256-cbc\naes128-ctr\naes192-ctr\naes256-ctr\naes128-gcm@openssh.com\naes256-gcm@openssh.com\nchacha20-poly1305@openssh.com\n";
+    const Q10_MAC: &str = "hmac-sha1\nhmac-sha1-96\nhmac-sha2-256\nhmac-sha2-512\nhmac-md5\nhmac-md5-96\numac-64@openssh.com\numac-128@openssh.com\nhmac-sha1-etm@openssh.com\nhmac-sha1-96-etm@openssh.com\nhmac-sha2-256-etm@openssh.com\nhmac-sha2-512-etm@openssh.com\nhmac-md5-etm@openssh.com\nhmac-md5-96-etm@openssh.com\numac-64-etm@openssh.com\numac-128-etm@openssh.com\n";
+    const Q10_KEY: &str = "ssh-ed25519\nssh-ed25519-cert-v01@openssh.com\nsk-ssh-ed25519@openssh.com\nsk-ssh-ed25519-cert-v01@openssh.com\necdsa-sha2-nistp256\necdsa-sha2-nistp256-cert-v01@openssh.com\necdsa-sha2-nistp384\necdsa-sha2-nistp384-cert-v01@openssh.com\necdsa-sha2-nistp521\necdsa-sha2-nistp521-cert-v01@openssh.com\nsk-ecdsa-sha2-nistp256@openssh.com\nsk-ecdsa-sha2-nistp256-cert-v01@openssh.com\nssh-rsa\nssh-rsa-cert-v01@openssh.com\n";
+    /// The same lists of OpenSSH_8.6p1, the version of macOS 12. They come from the algorithm
+    /// tables of the 8.6p1 source (`kex.c`, `cipher.c`, `mac.c`, `sshkey.c`), not from a Monterey
+    /// machine. It has no ML-KEM and only the `@openssh.com` name of sntrup761.
+    const Q86_KEX: &str = "diffie-hellman-group1-sha1\ndiffie-hellman-group14-sha1\ndiffie-hellman-group14-sha256\ndiffie-hellman-group16-sha512\ndiffie-hellman-group18-sha512\ndiffie-hellman-group-exchange-sha1\ndiffie-hellman-group-exchange-sha256\necdh-sha2-nistp256\necdh-sha2-nistp384\necdh-sha2-nistp521\ncurve25519-sha256\ncurve25519-sha256@libssh.org\nsntrup761x25519-sha512@openssh.com\n";
+    const Q86_CIPHER: &str = Q10_CIPHER;
+    const Q86_MAC: &str = Q10_MAC;
+    const Q86_KEY: &str = "ssh-ed25519\nssh-ed25519-cert-v01@openssh.com\nsk-ssh-ed25519@openssh.com\nsk-ssh-ed25519-cert-v01@openssh.com\necdsa-sha2-nistp256\necdsa-sha2-nistp256-cert-v01@openssh.com\necdsa-sha2-nistp384\necdsa-sha2-nistp384-cert-v01@openssh.com\necdsa-sha2-nistp521\necdsa-sha2-nistp521-cert-v01@openssh.com\nsk-ecdsa-sha2-nistp256@openssh.com\nsk-ecdsa-sha2-nistp256-cert-v01@openssh.com\nssh-dss\nssh-dss-cert-v01@openssh.com\nssh-rsa\nssh-rsa-cert-v01@openssh.com\n";
+
+    fn modern() -> Pins {
+        Pins::from_queries(Q10_KEX, Q10_CIPHER, Q10_MAC, Q10_KEY).unwrap()
+    }
+
+    #[test]
+    fn the_pins_follow_what_each_openssh_knows_strongest_first() {
+        let ten = modern();
+        assert_eq!(ten.kex, KEX);
+        assert_eq!(ten.ciphers, CIPHERS);
+        assert_eq!(ten.macs, MACS);
+        assert_eq!(ten.keys, ["ssh-ed25519"]);
+        let monterey = Pins::from_queries(Q86_KEX, Q86_CIPHER, Q86_MAC, Q86_KEY).unwrap();
+        assert_eq!(
+            monterey.kex,
+            ["sntrup761x25519-sha512@openssh.com", "curve25519-sha256", "curve25519-sha256@libssh.org"]
+        );
+        assert_eq!(monterey.ciphers, CIPHERS);
+        assert_eq!(monterey.macs, MACS);
+        assert_eq!(monterey.keys, ["ssh-ed25519"]);
+        // A name must match a whole line: a longer name that starts the same does not count.
+        assert!(intersect(&KEYS, "ssh-ed25519-cert-v01@openssh.com\n").is_empty());
+    }
+
+    #[test]
+    fn an_ssh_without_one_of_our_algorithms_is_refused() {
+        let weak_kex = "diffie-hellman-group14-sha256\necdh-sha2-nistp256\n";
+        let weak_cipher = "aes128-ctr\naes256-cbc\n";
+        let weak_mac = "hmac-sha2-256\nhmac-sha1\n";
+        let rsa_only = "ssh-rsa\necdsa-sha2-nistp256\n";
+        for (kex, cipher, mac, key) in [
+            (weak_kex, Q10_CIPHER, Q10_MAC, Q10_KEY),
+            (Q10_KEX, weak_cipher, Q10_MAC, Q10_KEY),
+            (Q10_KEX, Q10_CIPHER, weak_mac, Q10_KEY),
+            (Q10_KEX, Q10_CIPHER, Q10_MAC, rsa_only),
+            ("", "", "", ""),
+        ] {
+            assert_eq!(
+                Pins::from_queries(kex, cipher, mac, key),
+                Err("sshAlgorithmsUnsupported")
+            );
+        }
+    }
+
+    #[test]
+    fn both_profiles_require_the_pinned_algorithms() {
+        let layout = layout_at("/r", Some("/tmp/lw-501"));
+        let monterey = Pins::from_queries(Q86_KEX, Q86_CIPHER, Q86_MAC, Q86_KEY).unwrap();
+        for profile in [Profile::Device, Profile::Pairing] {
+            let text = render_config(&layout, profile, &monterey, &[]).unwrap();
+            for line in [
+                "    KexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org\n",
+                "    Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com\n",
+                "    MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com\n",
+                "    HostKeyAlgorithms ssh-ed25519\n",
+                "    PubkeyAcceptedAlgorithms ssh-ed25519\n",
+            ] {
+                assert!(text.contains(line), "{profile:?} {line}");
+            }
+            for name in ["KexAlgorithms", "Ciphers", "MACs", "HostKeyAlgorithms", "PubkeyAcceptedAlgorithms"] {
+                let option = options(&layout, profile, &monterey)
+                    .unwrap()
+                    .into_iter()
+                    .find(|option| option.name == name)
+                    .unwrap();
+                assert!(option.required, "{name} must fail closed");
+            }
+        }
+    }
+
+    #[test]
+    fn the_system_ssh_gives_pins_and_keeps_them() {
+        if !Path::new(SSH).exists() {
+            return;
+        }
+        let first = pins().unwrap();
+        assert!(first.kex.contains(&"curve25519-sha256"), "{first:?}");
+        assert_eq!(first.keys, ["ssh-ed25519"]);
+        assert_eq!(pins().unwrap(), first);
+        // A program that cannot be run gives an error, which is not kept.
+        assert_eq!(pins_of("/nonexistent/ssh"), Err("sshFailed"));
+        assert_eq!(pins_of("/nonexistent/ssh"), Err("sshFailed"));
+    }
+
+    #[test]
+    fn a_try_and_a_master_check_have_their_own_arguments() {
+        let layout = layout_at("/r s", Some("/tmp/lw-501"));
+        let destination = Destination::parse("me@studio.local").unwrap();
+        let args = |mode| -> Vec<String> {
+            build(&layout, &destination, &peer(), mode)
+                .unwrap()
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let tried = args(Mode::Try);
+        // Its own connection: no socket path, no master, and the dispatch word.
+        assert!(!tried.iter().any(|arg| arg.starts_with("ControlPath")), "{tried:?}");
+        assert!(tried.windows(2).any(|pair| pair == ["-o", "ControlMaster=no"]));
+        assert_eq!(tried.last().map(String::as_str), Some("dispatch"));
+        assert!(tried.windows(2).any(|pair| pair == ["--", "studio.local"]));
+        let checked = args(Mode::ControlCheck);
+        assert!(checked.iter().any(|arg| arg.starts_with("ControlPath=")));
+        assert!(checked.windows(2).any(|pair| pair == ["-O", "check"]));
+        assert_eq!(checked.last().map(String::as_str), Some("studio.local"));
+    }
+
     #[test]
     fn config_quotes_paths_and_escapes_percent() {
         let layout = layout_at(
             "/Users/me/Library/Application Support/app 100%/remote",
             Some("/tmp/lw-501"),
         );
-        let text = render_config(&layout, Profile::Device, &[]).unwrap();
+        let text = render_config(&layout, Profile::Device, &modern(), &[]).unwrap();
         assert!(text.contains(
             "    IdentityFile \"/Users/me/Library/Application Support/app 100%%/remote/id_ed25519\"\n"
         ));
@@ -582,7 +864,7 @@ mod tests {
     #[test]
     fn the_pairing_config_offers_the_pairing_key_alone_and_shares_no_connection() {
         let layout = layout_at("/r s/100%", Some("/tmp/lw-501"));
-        let text = render_config(&layout, Profile::Pairing, &[]).unwrap();
+        let text = render_config(&layout, Profile::Pairing, &modern(), &[]).unwrap();
         assert_eq!(text.matches("IdentityFile").count(), 1);
         assert!(text.contains("    IdentityFile \"/r s/100%%/pairing_key\"\n"));
         assert!(!text.contains("id_ed25519"));
@@ -596,7 +878,7 @@ mod tests {
 
     #[test]
     fn config_without_a_socket_path_turns_multiplexing_off() {
-        let text = render_config(&layout_at("/r", None), Profile::Device, &[]).unwrap();
+        let text = render_config(&layout_at("/r", None), Profile::Device, &modern(), &[]).unwrap();
         assert!(text.contains("    ControlMaster no\n"));
         assert!(!text.contains("ControlPath") && !text.contains("ControlPersist"));
     }
@@ -614,7 +896,7 @@ mod tests {
             "/a\rb",
         ] {
             assert_eq!(
-                render_config(&layout_at(path, None), Profile::Device, &[]).unwrap_err(),
+                render_config(&layout_at(path, None), Profile::Device, &modern(), &[]).unwrap_err(),
                 "configPathInvalid",
                 "{path:?}"
             );
@@ -628,7 +910,7 @@ mod tests {
             "usekeychain".to_owned(),
             "KBDINTERACTIVEAUTHENTICATION".to_owned(),
         ];
-        let text = render_config(&layout, Profile::Device, &dropped).unwrap();
+        let text = render_config(&layout, Profile::Device, &modern(), &dropped).unwrap();
         assert!(!text.contains("UseKeychain") && !text.contains("KbdInteractive"));
         assert!(
             text.contains("BatchMode yes") && text.contains("ChallengeResponseAuthentication no")
@@ -825,6 +1107,8 @@ mod tests {
             ("Offending ED25519 key in /r/known_hosts:1\nHost key verification failed.", "sshHostKeyChanged"),
             ("No ED25519 host key is known for lw-ab and you have requested strict checking.\nHost key verification failed.", "sshHostKeyUnknown"),
             ("me@imac.local: Permission denied (publickey).", "sshDenied"),
+            ("Unable to negotiate with 10.0.0.9 port 22: no matching key exchange method found. Their offer: diffie-hellman-group14-sha256", "sshAlgorithmsUnsupported"),
+            ("Unable to negotiate with 10.0.0.9 port 22: no matching host key type found. Their offer: ssh-rsa", "sshAlgorithmsUnsupported"),
             ("ssh: connect to host imac.local port 22: Operation timed out", "sshTimeout"),
             ("Connection timed out during banner exchange", "sshTimeout"),
             ("ssh: connect to host 10.0.0.9 port 22: Connection refused", "sshUnreachable"),
@@ -933,6 +1217,18 @@ mod tests {
                 "missing {expected}\n{text}"
             );
         }
+        // The effective algorithms are exactly the pinned lists, in our order.
+        let pins = pins().unwrap();
+        for (name, list) in [
+            ("kexalgorithms", &pins.kex),
+            ("ciphers", &pins.ciphers),
+            ("macs", &pins.macs),
+            ("hostkeyalgorithms", &pins.keys),
+            ("pubkeyacceptedalgorithms", &pins.keys),
+        ] {
+            let expected = format!("{name} {}", list.join(","));
+            assert!(text.lines().any(|line| line == expected), "missing {expected}\n{text}");
+        }
         let known = text
             .lines()
             .find(|line| line.starts_with("userknownhostsfile "))
@@ -976,6 +1272,10 @@ mod tests {
             );
         }
         assert!(!text.lines().any(|line| line.starts_with("controlpath /")), "{text}");
+        let pins = pins().unwrap();
+        assert!(text.lines().any(|line| line == format!("kexalgorithms {}", pins.kex.join(","))), "{text}");
+        assert!(text.lines().any(|line| line == "hostkeyalgorithms ssh-ed25519"), "{text}");
+        assert!(text.lines().any(|line| line == "pubkeyacceptedalgorithms ssh-ed25519"), "{text}");
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -989,6 +1289,118 @@ mod tests {
         write_config(&layout).unwrap();
         let destination = Destination::new("user", "example.invalid", None).unwrap();
         assert_eq!(stop_master(&layout, &destination, &peer()), Ok(()));
+        assert!(!master_alive(&layout, &destination, &peer()));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A server of our own, run without root on a free loopback port, with our real drop-in
+    /// text. The system SSH server is never touched.
+    struct Server {
+        child: std::process::Child,
+        port: u16,
+        log: PathBuf,
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn keygen(path: &Path) -> String {
+        let made = Command::new("/usr/bin/ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", ""])
+            .arg("-f")
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let public = fs::read_to_string(path.with_extension("pub")).unwrap();
+        public.split_whitespace().nth(1).unwrap().to_owned()
+    }
+
+    /// Starts the server, or nothing when this machine cannot run one without root.
+    fn server(dir: &Path, host_key: &Path, client_public: &str) -> Option<Server> {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
+        let keys = dir.join("authorized_keys");
+        fs::write(&keys, format!("restrict,command=\"/usr/bin/true\" {client_public}\n")).unwrap();
+        let config = dir.join("sshd_config");
+        fs::write(
+            &config,
+            format!(
+                "{}Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nUsePAM no\nStrictModes no\nPidFile {}\nLogLevel VERBOSE\n",
+                crate::remote::access::drop_in_text(),
+                host_key.display(),
+                keys.display(),
+                dir.join("pid").display(),
+            ),
+        )
+        .unwrap();
+        let checked = Command::new("/usr/sbin/sshd").arg("-t").arg("-f").arg(&config).output().ok()?;
+        if !checked.status.success() {
+            eprintln!("skipped: {}", String::from_utf8_lossy(&checked.stderr));
+            return None;
+        }
+        let log = dir.join("sshd.log");
+        let child = Command::new("/usr/sbin/sshd")
+            .args(["-D", "-E"])
+            .arg(&log)
+            .arg("-f")
+            .arg(&config)
+            .spawn()
+            .ok()?;
+        let server = Server { child, port, log };
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                return Some(server);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        None
+    }
+
+    /// The whole path between two devices: our client config against our server drop-in. The
+    /// right host gets in. A host with another key fails in the key exchange, and the server
+    /// log shows that our key was never offered to it.
+    #[test]
+    fn a_try_reaches_the_pinned_host_and_never_offers_the_key_to_another() {
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let base = scratch("live-sshd");
+        let remote = base.join("remote");
+        ensure_private_dir(&remote).unwrap();
+        let layout = Layout::for_paths(remote, None);
+        let identity = crate::remote::identity::load_or_create(&layout).unwrap();
+        let host = keygen(&base.join("host_key"));
+        let other = keygen(&base.join("other_key"));
+        let Some(server) = server(&base, &base.join("host_key"), &identity.public_key) else {
+            fs::remove_dir_all(base).unwrap();
+            return;
+        };
+        write_config(&layout).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(server.port)).unwrap();
+        known_hosts::pin(&layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let started = Instant::now();
+        assert_eq!(try_address(&layout, &destination, &peer()), Ok(()));
+        eprintln!("right host: {:?}", started.elapsed());
+        let accepted = |log: &str| log.matches("Accepted publickey").count();
+        let after_right = fs::read_to_string(&server.log).unwrap();
+        assert_eq!(accepted(&after_right), 1, "{after_right}");
+        // The same address now stands for another device: its pinned key is a different one.
+        known_hosts::pin(&layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &other).unwrap()).unwrap();
+        let started = Instant::now();
+        assert_eq!(try_address(&layout, &destination, &peer()), Err("sshHostKeyChanged"));
+        eprintln!("wrong host: {:?}", started.elapsed());
+        thread::sleep(Duration::from_millis(200));
+        let after_wrong = fs::read_to_string(&server.log).unwrap();
+        assert_eq!(accepted(&after_wrong), 1, "{after_wrong}");
+        let tail = &after_wrong[after_right.len()..];
+        assert!(tail.contains("Connection from 127.0.0.1"), "{tail}");
+        assert!(!tail.contains("publickey") && !tail.contains("Accepted key"), "{tail}");
+        drop(server);
         fs::remove_dir_all(base).unwrap();
     }
 }
