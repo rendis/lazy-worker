@@ -663,6 +663,12 @@ mod tests {
         directory
     }
 
+    /// A port that the system just gave out, so tests that run at once do not pick the same one, as
+    /// they would from `suggest_port`.
+    fn free_port() -> u16 {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port()
+    }
+
     #[test]
     fn a_new_port_is_free_and_not_used_by_another_server_and_duplicates_are_refused() {
         let mut first = sample();
@@ -753,7 +759,7 @@ mod tests {
         let dir = directory("launch");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = suggest_port(&[], 0).unwrap();
+        server.port = free_port();
         let opened = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = opened.clone();
         let open = move |_: &str, line: &str| {
@@ -867,7 +873,7 @@ mod tests {
         let dir = directory("off");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = suggest_port(&[], 0).unwrap();
+        server.port = free_port();
         assert_eq!(providers.check_stream(&server.id), Err("providerOff"));
         providers.start(&server).unwrap();
         assert_eq!(providers.check_stream(&server.id), Ok(()));
@@ -881,7 +887,7 @@ mod tests {
         let dir = directory("models");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = suggest_port(&[], 0).unwrap();
+        server.port = free_port();
         assert_eq!(providers.list_models(&server), Err("providerOff"));
         providers.start(&server).unwrap();
         // A list that the session keeps answers without asking the provider again.
@@ -957,7 +963,7 @@ mod tests {
         let dir = directory("saved");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = suggest_port(&[], 0).unwrap();
+        server.port = free_port();
         providers.start(&server).unwrap();
         assert!(providers.is_on(&server.id));
         let lines = Arc::new(AtomicUsize::new(0));
@@ -989,7 +995,7 @@ mod tests {
         let dir = directory("quit");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = suggest_port(&[], 0).unwrap();
+        server.port = free_port();
         server.quick_start = true;
         providers.start_quick(&[server.clone()]);
         assert!(providers.is_on(&server.id));
