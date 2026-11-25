@@ -4,6 +4,7 @@ import {
 } from "./desktop";
 import { messages, type Message } from "./messages";
 import { anyIcon, enter, glide, h, icon, leave, places, reducedMotion } from "./cards";
+import { flowText } from "./motion";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
 export type ProvidersHost = {
@@ -720,8 +721,7 @@ export function mountProviders(host: ProvidersHost) {
     test.disabled = !canTest();
     test.dataset.state = draft.test === "testing" ? "testing" : "";
     const line = testLine();
-    testState.textContent = line.text;
-    testState.dataset.tone = line.tone;
+    flowText(testState, line.text, () => { testState.dataset.tone = line.tone; });
     for (const control of [replace, removeKey, key]) control.toggleAttribute("disabled", Boolean(locked));
 
     const open = unlocked();

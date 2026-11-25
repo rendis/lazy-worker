@@ -51,6 +51,49 @@ export function fadeText(node: HTMLElement, text: string): void {
   });
 }
 
+/**
+ * Like `fadeText`, for a note whose new text may take another number of lines: its height glides to the new
+ * one while the words crossfade, so the rows under it move instead of jumping. `apply` runs with the new text,
+ * for example to change its tone at the same moment.
+ */
+export function flowText(node: HTMLElement, text: string, apply?: () => void): void {
+  if (!swapping.has(node) && node.textContent === text) {
+    apply?.();
+    return;
+  }
+  nextText.set(node, text);
+  nextApply.set(node, apply);
+  if (swapping.has(node)) return;
+  const set = (): void => {
+    const latest = nextText.get(node);
+    const run = nextApply.get(node);
+    nextText.delete(node);
+    nextApply.delete(node);
+    if (latest !== undefined) node.textContent = latest;
+    run?.();
+  };
+  if (still(node)) {
+    set();
+    return;
+  }
+  swapping.add(node);
+  fadeOut(node, () => {
+    swapping.delete(node);
+    const before = node.getBoundingClientRect().height;
+    set();
+    const after = node.getBoundingClientRect().height;
+    node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
+    if (Math.abs(after - before) > 0.5) {
+      node.animate(
+        [{ height: `${before}px`, overflow: "hidden" }, { height: `${after}px`, overflow: "hidden" }],
+        { duration: 200, easing: inTiming.easing },
+      );
+    }
+  });
+}
+
+const nextApply = new WeakMap<HTMLElement, (() => void) | undefined>();
+
 const hiddenTarget = new WeakMap<HTMLElement, boolean>();
 const targetOf = (node: HTMLElement): boolean => hiddenTarget.get(node) ?? node.hidden;
 
