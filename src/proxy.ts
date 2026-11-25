@@ -102,6 +102,11 @@ function appIcon(app: ProxyApp): HTMLElement {
   return anyIcon(builtInBrands[app.id] ?? app.icon);
 }
 
+/** "Your Claude plan" → "your Claude plan", to sit inside another sentence. */
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLocaleLowerCase() + text.slice(1);
+}
+
 export function mountProxy(host: Host) {
   const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const view = document.querySelector<HTMLElement>('[data-module-view="proxy"]')!;
@@ -960,7 +965,8 @@ export function mountProxy(host: Host) {
           const usable = online !== false && known && control && !appForm;
           const pending = `${device.id} ${passThroughKey}`;
           entry.plan.update({
-            title: t(ownPlan),
+            // The server's own name first, as the other device shows it, then whose plan pays.
+            title: t("routePassThroughTitle").replace("{plan}", lowerFirst(t(ownPlan))),
             hint: online === false ? t("routeNotAvailable") : !known ? t("routeChecking") : !control ? needsControl
               : appForm ? t("providerOnlyCode") : on ? t("routeThroughPassThrough") : offThere("routeOffOn"),
             checked,
