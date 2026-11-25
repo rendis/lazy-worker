@@ -929,7 +929,8 @@ export function mountProviders(host: ProvidersHost) {
     // The Pass-through card leads. A card that is closing keeps its place and does not count for the order.
     servers.forEach((server, index) => {
       const root = rows.get(server.id)!.card.root;
-      const placed = [...cards.children].filter(child => !child.hasAttribute("data-leaving") && child !== passthrough);
+      // The Claude sign-in follows the Pass-through and does not count for the order either.
+      const placed = [...cards.children].filter(child => !child.hasAttribute("data-leaving") && child !== passthrough && !child.classList.contains("claude-plan-card"));
       if (placed[index] !== root) cards.insertBefore(root, placed[index] ?? null);
     });
     if (built) host.refreshIcons();

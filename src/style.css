@@ -2563,3 +2563,18 @@ h1:focus { outline: none; }
 .mailbox-footer-actions { display: flex; flex: none; align-items: center; gap: 12px; }
 .mailbox-footer-actions .accessibility-button { margin: 0; }
 .mailbox-footer .text-link:disabled { opacity: .45; cursor: default; }
+/* Each form of a built-in tool says whether it is on this Mac: a dot when it is, a ring and muted words when it is not. */
+.proxy-app-meta .mini-segments label > span { grid-auto-flow: column; gap: 5px; }
+.form-state { width: 6px; height: 6px; border-radius: 50%; background: var(--online); transition: background-color .16s ease, box-shadow .16s ease, opacity .16s ease; }
+.form-state[data-state="missing"] { background: transparent; box-shadow: inset 0 0 0 1.2px currentColor; opacity: .7; }
+.form-state[data-state="unknown"] { opacity: 0; }
+.mini-segments label:has(.form-state[data-state="missing"]) > span { color: var(--secondary); }
+/* A copied line with a key of its own shows while it lives, with Revoke. */
+.copy-row { align-items: start; }
+.copy-row > .lucide { margin-top: 2px; }
+.copy-main { display: grid; gap: 4px; min-width: 0; }
+.copy-main .setting-note { margin: 0; }
+.copy-list { display: grid; gap: 2px; margin: 2px 0 0; padding: 0; list-style: none; }
+.copy-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.proxy-command-main code { overflow-wrap: anywhere; }
+.proxy-command-main code[data-muted] { color: var(--secondary); }

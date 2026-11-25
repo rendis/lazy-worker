@@ -375,6 +375,7 @@ const proxy = mountProxy({
     key: "proxySettings",
     apply: current => ({ ...current, proxy: apply(current.proxy) }),
   }),
+  saved: () => queue,
   fail: message => {
     feedback.proxy = message;
     delete dismissedFeedback.proxy;
@@ -945,7 +946,7 @@ async function save(next: Preferences): Promise<void> {
 function updatePreference(target: FeedbackTarget, change: PreferenceChange): void {
   clearFeedback(target);
   pendingPreferences.push(change);
-  renderPendingPreferences();
+  // The queue holds this change before the render, so a view that waits for `queue` waits for it too.
   queue = queue.then(async () => {
     try {
       await save(change.apply(savedPreferences));
@@ -959,6 +960,7 @@ function updatePreference(target: FeedbackTarget, change: PreferenceChange): voi
       renderPendingPreferences();
     }
   });
+  renderPendingPreferences();
 }
 
 function updateChoice<Key extends PreferenceChoice>(

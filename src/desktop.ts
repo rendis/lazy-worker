@@ -42,8 +42,9 @@ export type ProxyApp = {
 };
 /**
  * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `devicePlan` leaves through the
- * Pass-through of a paired device, over SSH. `hubPassThrough` and `hubProvider` leave through what a hub shares with this
- * Mac: the hub controls this Mac, and its connections wait here.
+ * Pass-through of a paired device, over SSH. `hubPassThrough`, `hubProvider`, and `hubClaudePlan` leave through what a hub
+ * shares with this Mac: the hub controls this Mac, and its connections wait here. `hubClaudePlan` is the Claude sign-in of
+ * the hub, for Claude Code only.
  */
 export type ClientRoute =
   | { kind: "plan" }
@@ -51,7 +52,14 @@ export type ClientRoute =
   | { kind: "devicePlan"; device: string }
   | { kind: "deviceProvider"; device: string; server: string }
   | { kind: "hubPassThrough"; hub: string }
-  | { kind: "hubProvider"; hub: string; server: string };
+  | { kind: "hubProvider"; hub: string; server: string }
+  | { kind: "hubClaudePlan"; hub: string };
+/** The line of a client's route. `keyed` says that a copy of it holds a key of its own. */
+export type CommandLine = { line: string; keyed: boolean };
+/** A line copied with a key of its own: the line with its key masked, and the session that Revoke ends. */
+export type CopiedLine = { line: string; session: string | null };
+/** A copied line whose key lives now. `at` is in seconds since the Unix epoch. */
+export type ProxyCopy = { id: string; app: string; at: number };
 export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 export type ProxySettings = {
@@ -185,8 +193,8 @@ export type PassThroughCheck = { hosts: TlsHostCheck[]; checkedAt: number };
 export type HubShareList = {
   hub: string;
   name: string;
-  shares: { passThrough: boolean; passThroughOn: boolean; providers: SharedProviderServer[] };
-  /** Keys `passthrough` and `provider:<id>`: whether a standby connection waits now. */
+  shares: { passThrough: boolean; passThroughOn: boolean; providers: SharedProviderServer[]; claudePlan?: boolean };
+  /** Keys `passthrough`, `claudeplan`, and `provider:<id>`: whether a standby connection waits now. */
   ready: Record<string, boolean>;
 };
 /** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
@@ -358,7 +366,7 @@ export type RemoteDevice = {
  * What the hub shares with a controlled device. `allProviders` means every provider server of the hub, those added
  * later too, and then `providers` is empty. Otherwise `providers` holds the chosen server ids.
  */
-export type HubShare = { passThrough: boolean; allProviders: boolean; providers: string[] };
+export type HubShare = { passThrough: boolean; allProviders: boolean; providers: string[]; claudePlan?: boolean };
 /** How this device lets others in over SSH. `macosMajor` is the major version of macOS. */
 export type RemoteAccess = {
   remoteLogin: "off" | "on";
@@ -828,12 +836,15 @@ const previewDeviceAdditions: RemoteDevice[] = [];
 let previewOldChecked = false;
 /** What this Mac shares with each sample device as its hub, and when it was last changed. A change lasts until the page reloads. */
 const previewHubShares = new Map<string, HubShare>();
+/** The copied lines of the browser preview, and whether its hub keeps a Claude sign-in. */
+const previewCopies: ProxyCopy[] = [];
+const previewClaudePlan = { saved: previewQuery.has("claude-plan") };
 const previewHubSharedAt = new Map<string, number>();
 /** A device whose share is on shows its connections as ready some seconds after the change. */
 const previewHubReadyAfter = 1500;
 function previewHubShareOf(id: string, online: boolean | null): Pick<RemoteDevice, "share" | "shareChannels"> {
   const share = previewHubShares.get(id) ?? { passThrough: false, allProviders: false, providers: [] };
-  const shared = share.passThrough || share.allProviders || share.providers.length > 0;
+  const shared = share.passThrough || share.allProviders || share.providers.length > 0 || share.claudePlan === true;
   const ready = shared && online === true && Date.now() - (previewHubSharedAt.get(id) ?? 0) > previewHubReadyAfter;
   return { share: { ...share, providers: [...share.providers] }, shareChannels: ready ? 2 : 0 };
 }
@@ -1902,8 +1913,9 @@ export const desktop = {
           { id: "p-hub-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models: kimi },
           { id: "p-hub-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: true, hasKey: true, anthropic: true, responses: false, models: deepseek },
         ],
+        claudePlan: true,
       },
-      ready: { passthrough: true, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false },
+      ready: { passthrough: true, claudeplan: true, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false },
     }];
   },
   /** The TLS check of the Pass-through that a hub shares with this Mac. The answer has the shape of `checkPassThrough`. */
@@ -2213,6 +2225,68 @@ export const desktop = {
     const listed = Array.from({ length: 40 }, (_, index) => `preview-${id}-model-${index + 1}`);
     return { anthropic: ["kimi-k3", "deepseek-v4-pro", ...listed], responses: ["kimi-k3", ...listed] };
   },
+  /** The line that the route of a proxy client runs, with `•••` for a key and `<port>` for a port of each launch. */
+  async previewProxyCommand(id: string): Promise<CommandLine> {
+    if (native) return call("previewProxyCommand", { id });
+    const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
+    if (!app) throw "proxyLaunchFailed";
+    const tool = app.command ?? (app.id === "claude" ? (app.variant === "app" ? "open -a Claude" : "claude") : app.variant === "app" ? "open -b com.openai.codex" : "codex");
+    const proxy = "http://lw:•••@127.0.0.1:<port>";
+    switch (app.route.kind) {
+      case "plan": return { line: tool, keyed: false };
+      case "devicePlan":
+      case "hubPassThrough": return { line: `HTTPS_PROXY=${proxy} HTTP_PROXY=${proxy} NO_PROXY=localhost,127.0.0.1,::1 ${tool}`, keyed: true };
+      case "hubClaudePlan":
+        return { line: "ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/anthropic CLAUDE_CODE_OAUTH_TOKEN=••• ANTHROPIC_API_KEY= CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude", keyed: true };
+      default:
+        return app.id === "codex"
+          ? { line: "LAZY_WORKER_TOKEN=••• codex -c 'model_provider=\"lazyworker\"' -c 'model_providers.lazyworker.base_url=\"http://127.0.0.1:<port>/openai/v1\"'", keyed: true }
+          : { line: "ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/anthropic ANTHROPIC_AUTH_TOKEN=••• ANTHROPIC_API_KEY= CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude", keyed: true };
+    }
+  },
+  /** Copies that line. The app writes the pasteboard itself: a line with a key goes there whole, marked concealed, and comes back masked. */
+  async copyProxyCommand(id: string): Promise<CopiedLine> {
+    if (native) return call("copyProxyCommand", { id });
+    const { line, keyed } = await desktop.previewProxyCommand(id);
+    if (!keyed) return { line, session: null };
+    const session = `preview-${previewCopies.length + 1}`;
+    previewCopies.push({ id: session, app: id, at: Math.floor(Date.now() / 1000) });
+    return { line: line.replace("<port>", "52044"), session };
+  },
+  async getProxyCopies(): Promise<ProxyCopy[]> {
+    if (native) return call("getProxyCopies");
+    return [...previewCopies];
+  },
+  async revokeProxyCopy(id: string): Promise<void> {
+    if (native) return call("revokeProxyCopy", { id });
+    const at = previewCopies.findIndex(copy => copy.id === id);
+    if (at < 0) throw "copyEnded";
+    previewCopies.splice(at, 1);
+  },
+  /** Whether this Mac keeps a Claude sign-in to share. Never the sign-in. A preview has one with `?claude-plan`. */
+  async getClaudePlan(): Promise<{ hasToken: boolean }> {
+    if (native) return call("getClaudePlan");
+    return { hasToken: previewClaudePlan.saved };
+  },
+  async setClaudePlan(token: string): Promise<void> {
+    if (native) return call("setClaudePlan", { token });
+    if (!token.trim() || /\s/.test(token.trim())) throw "claudePlanTokenInvalid";
+    if (token.trim().startsWith("sk-ant-api")) throw "claudePlanIsApiKey";
+    previewClaudePlan.saved = true;
+  },
+  async deleteClaudePlan(): Promise<void> {
+    if (native) return call("deleteClaudePlan");
+    previewClaudePlan.saved = false;
+  },
+  /** With `token` when the person just pasted one, else with the saved sign-in. A preview fails with `?provider-test=<error>`. */
+  async testClaudePlan(token: string | null): Promise<ProviderTest> {
+    if (native) return call("testClaudePlan", { token });
+    await new Promise(resolve => setTimeout(resolve, 600));
+    if (!token && !previewClaudePlan.saved) throw "claudePlanMissing";
+    const error = previewQuery.get("provider-test") as ProviderTest["error"];
+    if (error) return { ok: false, anthropicModels: [], responsesModels: [], error };
+    return { ok: true, anthropicModels: ["claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5"], responsesModels: [], error: null };
+  },
   /** Opens a proxy client's Code form, or a command of the user's own, with the provider server of its route. */
   async launchWithProvider(id: string, model: string | null): Promise<void> {
     if (native) return call("launchWithProvider", { id, model });
@@ -2231,6 +2305,11 @@ export const desktop = {
       const hub = (await desktop.getHubShares()).find(entry => entry.hub === id);
       if (!hub?.shares.providers.some(entry => entry.id === server)) throw "hubNotShared";
       if (!hub.ready[`provider:${server}`]) throw "hubChannelUnavailable";
+    }
+    if (app?.route.kind === "hubClaudePlan") {
+      const hub = (await desktop.getHubShares()).find(entry => entry.hub === (app.route as { hub: string }).hub);
+      if (!hub?.shares.claudePlan) throw "hubNotShared";
+      if (!hub.ready.claudeplan) throw "hubChannelUnavailable";
     }
     if (app?.route.kind === "provider" && !previewProvidersOn.has(app.route.server)) throw "providerOff";
   },

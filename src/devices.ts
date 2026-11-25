@@ -271,6 +271,8 @@ export function mountDevices(host: Host) {
   /** The devices whose change of what is shared is on its way, with how many. */
   const savingShares = new Map<string, number>();
   let shareTicker: number | undefined;
+  /** Whether this Mac keeps a Claude sign-in that it can share. Never the sign-in. */
+  let claudePlanSaved = false;
 
   function isOpen(key: string, fallback = false): boolean {
     return opened[key] ?? fallback;
@@ -1384,6 +1386,7 @@ export function mountDevices(host: Host) {
     // A shared service names what it was: the Pass-through, or a provider server of this Mac.
     if (entry.request === "hubShareServed" || entry.request === "hubShareRefused") {
       if (entry.detail === "passthrough") return t("hubSharePassThrough");
+      if (entry.detail === "claudeplan") return t("hubShareClaudePlan");
       if (entry.detail.startsWith("provider:")) {
         const id = entry.detail.slice("provider:".length);
         return providerNames.get(id) ?? id;
@@ -2862,7 +2865,7 @@ export function mountDevices(host: Host) {
   ];
 
   function sharesAnything(share: HubShare): boolean {
-    return share.passThrough || share.allProviders || share.providers.length > 0;
+    return share.passThrough || share.allProviders || share.providers.length > 0 || share.claudePlan === true;
   }
 
   function shareModeOf(share: HubShare): ShareMode {
@@ -2903,6 +2906,11 @@ export function mountDevices(host: Host) {
   /** Reads what is shared with each device again, and how many connections wait there. A device that saves now keeps its choice. */
   async function readShares(): Promise<void> {
     if (!overview) return;
+    try {
+      claudePlanSaved = (await desktop.getClaudePlan()).hasToken;
+    } catch {
+      claudePlanSaved = false;
+    }
     try {
       const next = await desktop.getDevices();
       for (const device of overview.devices) {
@@ -2953,12 +2961,28 @@ export function mountDevices(host: Host) {
       h("div", { class: "device-row-text" }, bind(h("strong"), "hubSharePassThrough"), bind(h("span", { class: "setting-note" }), "hubSharePassThroughNote")),
       h("div", { class: "device-end" }, ownSwitch(passInput)));
 
+    // The Claude sign-in of this Mac. A device gets only its requests through this Mac, never the sign-in.
+    const planInput = h("input", { type: "checkbox", switch: true, role: "switch" });
+    bind(planInput, "hubShareClaudePlan", "aria-label");
+    planInput.addEventListener("change", () => void saveShare(latest.id, { ...latest.share, claudePlan: planInput.checked }));
+    const planNote = bind(h("span", { class: "setting-note" }), "hubShareClaudePlanNote");
+    const planSwitch = h("span", { class: "tip" }, ownSwitch(planInput));
+    void desktop.getClaudePlan().then(plan => {
+      if (plan.hasToken === claudePlanSaved) return;
+      claudePlanSaved = plan.hasToken;
+      render();
+    }).catch(() => {});
+    const planRow = h("label", { class: "device-row" },
+      h("span", { class: "action-icon" }, anyIcon("claude")),
+      h("div", { class: "device-row-text" }, bind(h("strong"), "hubShareClaudePlan"), planNote),
+      h("div", { class: "device-end" }, planSwitch));
+
     const choose = (next: ShareMode): void => {
       const share = latest.share;
       if (share.providers.length > 0) remembered = [...share.providers];
       mode = next;
       void saveShare(latest.id, {
-        passThrough: share.passThrough,
+        ...share,
         allProviders: next === "all",
         providers: next === "chosen" ? remembered.filter(id => providerServers.some(server => server.id === id)) : [],
       });
@@ -3003,7 +3027,7 @@ export function mountDevices(host: Host) {
     const status = h("span", { class: "section-summary share-status", role: "status" });
     const tip = bind(bind(h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info")), "hubShareTip", "data-tip"), "hubShareTip", "aria-label");
     const head = h("div", { class: "tab-head" }, h("span", { class: "share-title" }, bind(h("span", { class: "setting-label" }), "hubShareTitle"), tip), status);
-    const body = tabBody(h("div", { class: "device-rows" }, passRow, providersRow, chosenBody));
+    const body = tabBody(h("div", { class: "device-rows" }, passRow, planRow, providersRow, chosenBody));
 
     return {
       panel: tabColumn(body, head),
@@ -3013,6 +3037,12 @@ export function mountDevices(host: Host) {
         // Chosen with no server yet saves as None, so this tab keeps the choice until a server is picked.
         if (derived !== "none" || mode === "all") mode = derived;
         passInput.checked = current.share.passThrough;
+        // A sign-in shared before it was removed stays on, so it comes back with a new one. Turning it on needs one.
+        const planOn = current.share.claudePlan === true;
+        planInput.checked = planOn;
+        planInput.disabled = !planOn && !claudePlanSaved;
+        if (planInput.disabled) planSwitch.dataset.tip = t("hubShareClaudePlanMissing");
+        else delete planSwitch.dataset.tip;
         for (const { id, button } of buttons) setAttribute(button, "aria-pressed", String(id === mode));
         serverList.sync(providerServers);
         noServers.hidden = providerServers.length > 0;
