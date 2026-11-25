@@ -184,10 +184,9 @@ mod platform {
     /// Installs the sudoers rule through the macOS administrator prompt.
     /// `visudo` checks the rule first, so a bad file never reaches `/etc/sudoers.d`.
     pub fn authorize() -> Result<(), &'static str> {
-        let user = std::env::var("USER").map_err(|_| "lidAuthorizationFailed")?;
-        if !super::safe_user(&user) {
-            return Err("lidAuthorizationFailed");
-        }
+        // The name comes from the user id of this process, never from the environment, which
+        // whoever started the app can set.
+        let user = crate::remote::access::current_user().ok_or("lidAuthorizationFailed")?;
         // The script holds no double quote or backslash, so it needs no AppleScript escaping.
         let script = format!(
             "tmp=$(/usr/bin/mktemp) && echo '{user} ALL=(root) NOPASSWD: {PMSET} -a disablesleep 0, {PMSET} -a disablesleep 1' > $tmp \
