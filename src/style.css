@@ -2269,7 +2269,12 @@ h1:focus { outline: none; }
 .provider-save-error:empty { display: none; }
 
 /* A client tool's two steps: how it connects, and who answers. */
-.client-step { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; }
+.client-step { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; row-gap: 2px; }
+/* The name shares its line with the choice. The notes under it use the full width, so each stays on one line. */
+.client-step > .client-step-text { display: contents; }
+.client-step .client-step-text > .setting-label { grid-column: 2; grid-row: 1; align-self: center; }
+.client-step > .client-step-control { grid-column: 3; grid-row: 1; }
+.client-step .client-step-text > .setting-note { grid-column: 2 / -1; }
 .step-badge {
   display: grid;
   place-items: center;
@@ -2298,5 +2303,21 @@ h1:focus { outline: none; }
 .client-variables li:last-child { border-bottom: 0; }
 .client-variables code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .client-variables .setting-note { margin: 0; font-size: 12px; }
-.client-provider + .setting-row { border-top: 1px solid var(--hairline); }
+.client-provider + .setting-row { border-top: 1px solid transparent; transition: border-color var(--selection-duration) var(--selection-easing); }
+.client-provider[data-open] + .setting-row { border-top-color: var(--hairline); }
 .provider-key-row > div:nth-child(2) { display: grid; gap: 2px; }
+/* With Proxy, the server address belongs to step 1, so the line under the step moves below the address. */
+.client-step { transition: border-color var(--selection-duration) var(--selection-easing); }
+.client-step:has(+ .client-address-wrap[data-open]) { border-bottom-color: transparent; }
+.client-address-wrap { border-bottom: 1px solid transparent; transition: grid-template-rows var(--selection-duration) var(--selection-easing), border-color var(--selection-duration) var(--selection-easing); }
+.client-address-wrap[data-open] { border-bottom-color: var(--hairline); }
+.client-address { padding-bottom: 6px; padding-inline-start: 34px; }
+.client-address .proxy-server-entry { justify-content: flex-end; gap: 10px; min-width: 0; }
+.client-address .field { flex: 1; width: auto; }
+.client-address .proxy-state[hidden] { display: none; }
+.client-address-note { margin: 0 0 8px 34px; color: var(--pending-color); }
+/* Advanced holds the command. It is closed when the modal opens. */
+.client-advanced { border-bottom-color: transparent; }
+.client-advanced-body .proxy-command-row { border-top: 1px solid var(--hairline); border-bottom: 0; }
+.proxy-command-note { margin: 0; }
+.proxy-command-note[hidden] { display: none; }

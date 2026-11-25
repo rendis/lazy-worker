@@ -6,6 +6,7 @@ import { formatBytes } from "./files";
 import type { Message } from "./messages";
 import { mountStatus } from "./modules";
 import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
+import { flowText } from "./motion";
 import { age, formatMoment, type AgeUnit } from "./time";
 import { anyIcon, brandMarks, enter, glide, h, icon, leave, places } from "./cards";
 
@@ -62,6 +63,8 @@ const maxAllowed = 64;
 type WindowMode = "log" | "access" | "peers";
 const windowTitles: Record<WindowMode, Message> = { log: "proxyLog", access: "proxyAccess", peers: "proxyPeers" };
 const serverAddressPattern = /^[A-Za-z0-9.\-[\]:]+:\d{1,5}$/;
+/** A server address uses only these signs, so the fields drop any other as the user types. */
+const addressSigns = /[^A-Za-z0-9.\-[\]:]/g;
 const ageMessages: Record<AgeUnit, Message> = {
   seconds: "secondsAgo", minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
@@ -151,6 +154,7 @@ export function mountProxy(host: Host) {
 
   let settings: ProxySettings | undefined;
   let running = false;
+  let enabled = false;
   /** Set while this window controls another device: its address list, port, role, and commands stay with the person there. */
   let locked: string | undefined;
   /** Turns off a control of the proxy that this window may not change, or back on, and gives the reason as its tip. */
@@ -187,6 +191,9 @@ export function mountProxy(host: Host) {
   let copied: string | undefined;
   let addIcon = customIcons[0];
   let addressDelay: number | undefined;
+  let typedAddress: string | undefined;
+  /** The client tool whose Advanced part is open. It closes with the modal. */
+  let advancedApp: string | undefined;
   const signatures: Record<string, string> = {};
 
   function sync(region: string, state: unknown, build: () => void): void {
@@ -247,7 +254,7 @@ export function mountProxy(host: Host) {
       if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
       if (app.id === "claude" && !server.anthropicUrl) return "providerNoClaudeCode";
       if (app.id === "codex" && !server.responsesUrl) return "providerNoCodex";
-      if ((providers.template(server.template)?.needsKey ?? true) && !server.hasKey) return "providerNeedsKey";
+      if ((providers.template(server.template)?.needsKey ?? true) && !server.hasKey) return "openNeedsKey";
       if (app.connection === "proxy" && !hasServer()) return "proxyNeedsServer";
     }
     if (app.connection === "direct" && command(app).includes("{server}") && (app.provider === null || !isBuiltIn(app))) {
@@ -558,6 +565,20 @@ export function mountProxy(host: Host) {
         h("span", { class: "setting-note" }, t(toolKind === "custom" ? "connectionLeadCommand" : "connectionLead")),
         connectionNote),
       h("span", { class: "client-step-control" }, connection, infoTip(t("connectionTip"))));
+    // With Proxy, the server address shows under step 1. It is the same setting as the Server row of Client.
+    const addressId = `proxy-server-address-${app.id}`;
+    const addressInput = h("input", {
+      class: "field", id: addressId, type: "text", autocomplete: "off", spellcheck: "false", placeholder: "studio.local:8899",
+      "data-server-address": true, "aria-describedby": `${addressId}-note`,
+    });
+    const addressState = h("span", { class: "proxy-state", role: "status", "data-tone": "idle" });
+    const addressNote = h("p", { class: "setting-note client-address-note", id: `${addressId}-note` });
+    const addressNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, addressNote));
+    const addressLine = h("div", { class: "client-line client-address" },
+      h("label", { class: "provider-model-label", for: addressId }, t("clientAddress")),
+      h("div", { class: "proxy-server-entry" }, addressState, addressInput));
+    const addressDetails = h("div", { class: "collapse client-address-wrap", inert: true },
+      h("div", {}, addressLine, addressNoteWrap));
 
     // Step 2: who answers, the tool's own plan or a provider server.
     const ownPlan: Message = toolKind === "claude" ? "whoClaudePlan" : toolKind === "codex" ? "whoChatGptPlan" : "whoTool";
@@ -574,7 +595,7 @@ export function mountProxy(host: Host) {
       h("span", { class: "step-badge", "aria-hidden": "true" }, "2"),
       h("div", { class: "client-step-text" },
         h("span", { class: "setting-label" }, t("whoTitle")), h("span", { class: "setting-note" }, t("whoLead")), whoNote),
-      h("span", { class: "client-step-control" }, who));
+      h("span", { class: "client-step-control" }, who, infoTip(t("whoTip"))));
     const providerSelect = h("select", { "data-action": "provider", "data-app": app.id, id: `proxy-provider-${app.id}` });
     const providerRow = h("div", { class: "client-line" },
       h("label", { class: "provider-model-label", for: `proxy-provider-${app.id}` }, t("providerLabel")),
@@ -613,20 +634,32 @@ export function mountProxy(host: Host) {
       cardQuick.root,
       h("span", { class: "visually-hidden", id: quickId }, host.translate("quickStart")),
       cardOpen.root);
+    // The command is for those who want to see or change it, so it waits under Advanced.
+    const advancedId = `proxy-advanced-${app.id}`;
+    const advancedButton = h("button", {
+      type: "button", class: "provider-advanced client-advanced", "data-action": "advanced", "data-app": app.id,
+      "aria-expanded": "false", "aria-controls": advancedId,
+    }, icon("chevron-right"), h("span", { class: "setting-label" }, t("clientAdvanced")),
+    h("span", { class: "setting-note" }, t("clientAdvancedNote")));
+    const commandNote = h("p", { class: "setting-note proxy-command-note" });
+    const advanced = h("div", { class: "collapse client-advanced-body", id: advancedId, inert: true }, h("div", {},
+      h("div", { class: "setting-row proxy-command-row" },
+        icon("terminal"),
+        h("div", { class: "proxy-command-main" },
+          h("span", { class: "setting-label" }, host.translate("proxyCommand")), commandNote, code, field, hint),
+        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks))));
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
       variant && h("div", { class: "setting-row" },
         icon("layout-grid"), h("span", { class: "setting-label" }, host.translate("proxyForm")),
         h("span", { class: "proxy-app-meta" }, state, variant)),
-      h("div", { class: "setting-row proxy-command-row" },
-        icon("terminal"),
-        h("div", { class: "proxy-command-main" },
-          h("span", { class: "setting-label" }, host.translate("proxyCommand")), code, field, hint),
-        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks)),
       connectionRow,
+      addressDetails,
       whoRow,
       providerDetails,
       h("div", { class: "setting-row" },
         icon("zap"), h("span", { class: "setting-label" }, host.translate("quickStart")), quick.root),
+      advancedButton,
+      advanced,
       h("footer", { class: "proxy-modal-footer" }, open.root));
 
     return {
@@ -661,10 +694,22 @@ export function mountProxy(host: Host) {
           input.disabled = locked !== undefined;
         }
         lock(connection);
-        const address = settings!.server.trim();
-        connectionNote.textContent = current.connection === "direct" ? t("connectionDirectNote")
-          : hasServer() ? t("connectionProxyNote").replace("{server}", address) : t("proxyNeedsServer");
-        connectionNote.toggleAttribute("data-warning", current.connection === "proxy" && !hasServer());
+        flowText(connectionNote, t(current.connection === "direct" ? "connectionDirectNote" : "connectionProxyNote"));
+        const viaProxy = current.connection === "proxy";
+        addressDetails.toggleAttribute("data-open", viaProxy);
+        addressDetails.inert = !viaProxy;
+        if (document.activeElement !== addressInput && addressDelay === undefined) addressInput.value = settings!.server;
+        addressInput.disabled = !enabled || locked !== undefined;
+        lock(addressLine);
+        // The state shows once the address has a port. Before that, the note under the field says what is missing.
+        const status = serverStatus();
+        addressState.hidden = !hasServer();
+        addressState.textContent = t(status.key);
+        addressState.dataset.tone = status.tone;
+        const missing = !hasServer();
+        if (missing) addressNote.textContent = t(settings!.server.trim() ? "proxyServerNoPort" : "proxyNeedsServer");
+        addressNoteWrap.toggleAttribute("data-open", missing);
+        addressNoteWrap.inert = !missing;
         const answer = current.provider === null ? "plan" : "provider";
         who.dataset.selection = answer;
         for (const input of whoInputs) input.checked = input.value === answer;
@@ -676,8 +721,8 @@ export function mountProxy(host: Host) {
         lock(who);
         if (providerOff && !locked) providerChoice.dataset.tip = t(providerOff);
         else delete providerChoice.dataset.tip;
-        whoNote.textContent = t(current.provider === null ? (custom ? "whoToolNote" : "whoPlanNote")
-          : toolKind === "claude" ? "whoProviderClaude" : toolKind === "codex" ? "whoProviderChatGpt" : "whoProviderCommand");
+        flowText(whoNote, t(current.provider === null ? (custom ? "whoToolNote" : "whoPlanNote")
+          : toolKind === "claude" ? "whoProviderClaude" : toolKind === "codex" ? "whoProviderChatGpt" : "whoProviderCommand"));
         providerDetails.toggleAttribute("data-open", current.provider !== null);
         providerDetails.inert = current.provider === null;
         const list = providers.servers();
@@ -742,12 +787,22 @@ export function mountProxy(host: Host) {
         if (setIcon(copy, copiedApp === current.id ? "check" : "copy")) host.refreshIcons();
         // The modal keeps the panel it shows while it closes.
         panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
-        code.textContent = resolved(current);
+        // A built-in tool with a provider opens through Lazy Worker, so its command is not used then.
+        const providerOpens = !custom && current.provider !== null && server !== undefined;
+        commandNote.hidden = !providerOpens;
+        if (providerOpens) {
+          commandNote.textContent = t("clientProviderLaunch").replace("{tool}", title(current)).replace("{provider}", server.name);
+        }
+        code.textContent = providerOpens ? providerLaunch(current, server) : resolved(current);
         code.hidden = editing;
         if (!editing) field.value = command(current);
         field.hidden = !editing;
         const deleting = isOpen && deletingApp === current.id;
-        viewLinks.hidden = editing || deleting;
+        const advancedOpen = subject?.kind === "app" && subject.id === current.id && (advancedApp === current.id || editing || deleting);
+        advancedButton.setAttribute("aria-expanded", String(advancedOpen));
+        advanced.toggleAttribute("data-open", advancedOpen);
+        advanced.inert = !advancedOpen;
+        viewLinks.hidden = editing || deleting || providerOpens;
         editLinks.hidden = !editing;
         confirmLinks.hidden = !deleting;
         hint.hidden = !editing;
@@ -807,14 +862,30 @@ export function mountProxy(host: Host) {
     reconcile(apps, clientRows, clientRow);
   }
 
-  function renderServerState(): void {
+  /** What the server address fields say about the saved address. Every field shows the same state. */
+  function serverStatus(): { key: Message; tone: string } {
     const address = settings!.server.trim();
-    if (hasServer()) serverRequested = false;
     const key: Message = !address ? "proxyServerEmpty" : !hasServer() ? "proxyServerNoPort"
       : reachable === undefined ? "proxyServerChecking" : reachable ? "proxyServerAvailable" : "proxyServerUnreachable";
-    serverState.textContent = host.translate(key);
-    serverState.dataset.tone = !hasServer() ? (serverRequested || address ? "error" : "idle")
+    const tone = !hasServer() ? (serverRequested || address ? "error" : "idle")
       : reachable === undefined ? "idle" : reachable ? "ok" : "error";
+    return { key, tone };
+  }
+
+  function renderServerState(): void {
+    if (hasServer()) serverRequested = false;
+    const { key, tone } = serverStatus();
+    serverState.textContent = host.translate(key);
+    serverState.dataset.tone = tone;
+  }
+
+  /** What Lazy Worker runs for a built-in tool with a provider, without the key. */
+  function providerLaunch(app: ProxyApp, server: ProviderServerState): string {
+    const port = server.on ? String(server.port) : "<port>";
+    const proxy = app.connection === "proxy" ? `${proxyEnvironment.split("{server}").join(settings!.server.trim() || "{server}")} ` : "";
+    return app.id === "claude"
+      ? `${proxy}ANTHROPIC_BASE_URL=http://127.0.0.1:${port}/anthropic claude`
+      : `${proxy}codex -c model_provider="lazyworker" -c model_providers.lazyworker.base_url="http://127.0.0.1:${port}/openai/v1"`;
   }
 
   /** Fills the modal's head for its subject, and shows that subject's panel. */
@@ -860,6 +931,7 @@ export function mountProxy(host: Host) {
     if (next) {
       subject = next;
       modalTrigger = trigger;
+      advancedApp = undefined;
     }
     modalOpen = next !== undefined;
     // The provider form keeps nothing typed in it once it closes or shows something else.
@@ -988,6 +1060,7 @@ export function mountProxy(host: Host) {
       setModal({ kind: "app", id: app.id }, (event.target as Element).closest<HTMLElement>("[data-action]")!);
       return;
     }
+    if (action === "advanced") advancedApp = advancedApp === app.id ? undefined : app.id;
     if (action === "edit") editingApp = app.id;
     if (action === "cancel") {
       editingApp = undefined;
@@ -1073,14 +1146,30 @@ export function mountProxy(host: Host) {
     if (addressDelay === undefined) return;
     window.clearTimeout(addressDelay);
     addressDelay = undefined;
-    const server = serverAddress.value.trim();
+    const server = (typedAddress ?? "").trim();
+    typedAddress = undefined;
     host.update(current => ({ ...current, server }));
   }
-  serverAddress.addEventListener("input", () => {
+  /** The Server row of Client and the field in each client tool's modal hold one value. Typing in one fills the others. */
+  function typeAddress(event: Event): void {
+    const field = event.target;
+    if (!(field instanceof HTMLInputElement) || (field !== serverAddress && !field.hasAttribute("data-server-address"))) return;
+    const clean = field.value.replace(addressSigns, "");
+    if (clean !== field.value) field.value = clean;
+    for (const other of [serverAddress, ...appPanels.querySelectorAll<HTMLInputElement>("[data-server-address]")]) {
+      if (other !== field) other.value = clean;
+    }
+    typedAddress = clean;
     window.clearTimeout(addressDelay);
     addressDelay = window.setTimeout(saveServerAddress, 500);
-  });
-  serverAddress.addEventListener("change", saveServerAddress);
+  }
+  for (const container of [serverAddress, appPanels]) {
+    container.addEventListener("input", typeAddress);
+    container.addEventListener("change", event => {
+      const target = event.target as HTMLElement;
+      if (target === serverAddress || target.hasAttribute("data-server-address")) saveServerAddress();
+    });
+  }
   for (const container of [apps, appPanels]) {
     container.addEventListener("click", act);
     container.addEventListener("change", act);
@@ -1198,9 +1287,10 @@ export function mountProxy(host: Host) {
 
   return {
     refresh: refreshEnvironment,
-    render(current: ProxySettings, quickStart: boolean, active: boolean, enabled: boolean): void {
+    render(current: ProxySettings, quickStart: boolean, active: boolean, isEnabled: boolean): void {
       settings = current;
       running = active;
+      enabled = isEnabled;
       locked = host.lockTip?.();
       view.dataset.role = current.role;
       roles.dataset.selection = current.role;
