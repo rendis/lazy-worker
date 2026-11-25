@@ -1952,7 +1952,7 @@ mod tests {
         let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
 
         // The controller: what the target shares, and a launch of Claude Code with it.
-        let shared = target.shared(&[server.clone()]);
+        let shared = target.shared(&[server.clone()], |_| true);
         assert!(serde_json::to_string(&shared).unwrap().find(&base).is_none(), "no address crosses");
         let stand_in = shared[0].stand_in().unwrap();
         let controller = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("ctl"));

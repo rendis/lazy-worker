@@ -301,8 +301,9 @@ pub struct PublicServer {
     pub has_key: bool,
 }
 
-/// A server of this device as a paired device that may use it reads it: what it is, whether it runs and
-/// has a key, which clients it serves, and its model names. Never an address, a header, a variable, or a key.
+/// A server of this device as any paired device reads it: what it is, whether it runs and has a key,
+/// which clients it serves, and whether the providers grant of that device covers it. Only a covered
+/// server gives its model names. Never an address, a header, a variable, or a key.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedServer {
@@ -316,7 +317,15 @@ pub struct SharedServer {
     pub anthropic: bool,
     /// It answers Codex (the Responses side).
     pub responses: bool,
-    pub models: Models,
+    /// The grant of the asking device covers it. A device that answers without this field listed only those.
+    #[serde(default = "covered")]
+    pub shared: bool,
+    /// `None` for a server that the grant does not cover.
+    pub models: Option<Models>,
+}
+
+fn covered() -> bool {
+    true
 }
 
 /// Stands for every address of a server of another device. Only whether it is there matters here:
@@ -327,6 +336,7 @@ impl SharedServer {
     /// The server as a launch on this Mac uses it, checked like a saved one, because another device
     /// sent it. It holds no address, header, or variable of that device.
     pub fn stand_in(&self) -> Result<ProviderServer, &'static str> {
+        let models = self.models.clone().filter(|_| self.shared).ok_or("providerNotShared")?;
         let server = ProviderServer {
             id: self.id.clone(),
             template: self.template.clone(),
@@ -334,7 +344,7 @@ impl SharedServer {
             icon: self.icon.clone(),
             anthropic_url: self.anthropic.then(|| ELSEWHERE.to_owned()),
             responses_url: self.responses.then(|| ELSEWHERE.to_owned()),
-            models: self.models.clone(),
+            models,
             port: FIRST_PORT,
             quick_start: false,
             key_header: KeyHeader::Bearer,
@@ -387,7 +397,8 @@ pub(crate) mod tests {
             has_key: true,
             anthropic: true,
             responses: false,
-            models: sample().models,
+            shared: true,
+            models: Some(sample().models),
         };
         let server = shared.stand_in().unwrap();
         assert_eq!((server.anthropic_url.is_some(), server.responses_url.is_some()), (true, false));
@@ -401,7 +412,9 @@ pub(crate) mod tests {
         assert_eq!(refused(|s| s.id = String::new()), Some("providerInvalid"));
         assert_eq!(refused(|s| s.template = "unknown".into()), Some("providerTemplateUnknown"));
         assert_eq!(refused(|s| s.name = "a\u{7}b".into()), Some("providerNameInvalid"));
-        assert_eq!(refused(|s| s.models.codex = "x; rm".into()), Some("providerModelInvalid"));
+        assert_eq!(refused(|s| s.models.as_mut().unwrap().codex = "x; rm".into()), Some("providerModelInvalid"));
+        assert_eq!(refused(|s| s.shared = false), Some("providerNotShared"));
+        assert_eq!(refused(|s| s.models = None), Some("providerNotShared"));
         assert_eq!(refused(|s| s.anthropic = false), Some("providerUrlMissing"));
     }
 
