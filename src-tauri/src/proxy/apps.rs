@@ -43,6 +43,20 @@ pub fn desktop_launch(id: &str, port: u16) -> Option<DesktopLaunch> {
     })
 }
 
+/// The line that opens the desktop app of `id` through a Pass-through, as `open_desktop` runs it, with
+/// `<port>` for the port of its listener.
+pub fn desktop_line(id: &str) -> Option<String> {
+    let launch = desktop_launch(id, 0)?;
+    let mut args = vec!["-b".to_owned(), launch.bundle.to_owned()];
+    for item in launch.env {
+        args.extend(["--env".to_owned(), item]);
+    }
+    args.push("--args".to_owned());
+    args.extend(launch.args);
+    let plan = crate::providers::launch::Plan { program: "open".into(), args, env: Vec::new() };
+    Some(crate::providers::launch::shell_line(&plan).replace("127.0.0.1:0", "127.0.0.1:<port>"))
+}
+
 /// Opens desktop apps through the system and finds their processes.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub struct SystemDesktop;
@@ -58,6 +72,11 @@ impl crate::providers::Desktop for SystemDesktop {
     }
 }
 
+/// The command of a client whose route leaves from this Mac, as it runs.
+pub fn plan_command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
+    command(settings, id)
+}
+
 /// The command of a client whose route leaves from this Mac.
 fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     let app = settings
@@ -68,7 +87,9 @@ fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     match &app.route {
         Route::Plan => {}
         // A provider spends this device's key, so it opens through `LaunchWithProvider`, which only the person here sends.
-        Route::Provider { .. } | Route::DeviceProvider { .. } | Route::HubProvider { .. } => return Err("localOnly"),
+        Route::Provider { .. } | Route::DeviceProvider { .. } | Route::HubProvider { .. } | Route::HubClaudePlan { .. } => {
+            return Err("localOnly")
+        }
         // The Pass-through of a device needs a relay of this launch, which `dispatch` starts.
         Route::DevicePlan { .. } | Route::HubPassThrough { .. } => return Err("passThroughNeedsLaunch"),
     }

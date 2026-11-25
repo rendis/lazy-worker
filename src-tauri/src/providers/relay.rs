@@ -55,6 +55,8 @@ pub enum StreamTarget<'a> {
     Provider(&'a str),
     /// The Pass-through of that device.
     PassThrough,
+    /// The Claude sign-in that the hub of this device shares with it.
+    ClaudePlan,
 }
 
 /// Opens streams to the services of paired devices. The app opens them over SSH. A test gives its own.
@@ -62,17 +64,28 @@ pub trait DeviceStreams: Send + Sync {
     fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str>;
 }
 
-/// Where a gateway of one launch relays: a server of a device, and the streams open to it now.
+/// Where a gateway of one launch relays: a server of a device or the Claude sign-in of a hub, and
+/// the streams open to it now.
 pub struct Relay {
     device: String,
-    server: String,
+    /// The provider server, or `None` for the Claude sign-in.
+    server: Option<String>,
     streams: Arc<dyn DeviceStreams>,
     ends: Mutex<HashMap<u64, Arc<dyn StreamEnd>>>,
 }
 
 impl Relay {
     pub fn new(device: &str, server: &str, streams: Arc<dyn DeviceStreams>) -> Self {
-        Self { device: device.to_owned(), server: server.to_owned(), streams, ends: Mutex::default() }
+        Self { device: device.to_owned(), server: Some(server.to_owned()), streams, ends: Mutex::default() }
+    }
+
+    /// A relay to the Claude sign-in that the hub `hub` shares with this device.
+    pub fn claude_plan(hub: &str, streams: Arc<dyn DeviceStreams>) -> Self {
+        Self { device: hub.to_owned(), server: None, streams, ends: Mutex::default() }
+    }
+
+    fn target(&self) -> StreamTarget<'_> {
+        self.server.as_deref().map_or(StreamTarget::ClaudePlan, StreamTarget::Provider)
     }
 
     /// Ends every open stream, when the gateway stops.
@@ -126,7 +139,7 @@ fn http_status(start: &[u8]) -> Option<u16> {
 
 /// The request as the device gets it: the line, the forwarded headers, the framing of the body,
 /// and nothing that names the caller. The token stays here.
-fn head_for_device(head: &Head) -> String {
+fn head_for_device(head: &Head, extra: &[&str]) -> String {
     let mut out = format!("{} {}", head.method, head.path);
     if let Some(query) = &head.query {
         out.push('?');
@@ -134,7 +147,7 @@ fn head_for_device(head: &Head) -> String {
     }
     out.push_str(" HTTP/1.1\r\n");
     for (name, value) in &head.headers {
-        if FORWARDED.contains(&name.as_str()) || FRAMING.contains(&name.as_str()) {
+        if FORWARDED.contains(&name.as_str()) || extra.contains(&name.as_str()) || FRAMING.contains(&name.as_str()) {
             out.push_str(&format!("{name}: {value}\r\n"));
         }
     }
@@ -172,7 +185,7 @@ pub(super) fn relay(stream: &mut TcpStream, shared: &Shared, relay: &Relay, id: 
         entry.status = 502;
         reply(stream, 502, "api_error", "Lazy Worker could not reach the other computer.")
     };
-    let DeviceStream { reader, mut writer, end } = match relay.streams.open(&relay.device, StreamTarget::Provider(&relay.server)) {
+    let DeviceStream { reader, mut writer, end } = match relay.streams.open(&relay.device, relay.target()) {
         Ok(opened) => opened,
         Err(_) => return unreachable(stream, entry),
     };
@@ -181,7 +194,7 @@ pub(super) fn relay(stream: &mut TcpStream, shared: &Shared, relay: &Relay, id: 
     }
     let _listed = Listed { relay, id, end: end.clone() };
     let sent = writer
-        .write_all(head_for_device(&head).as_bytes())
+        .write_all(head_for_device(&head, shared.config().map_or(&[][..], |config| config.extra_forwarded)).as_bytes())
         .and_then(|()| writer.write_all(&rest))
         .and_then(|()| writer.flush());
     if sent.is_err() {
@@ -317,6 +330,7 @@ pub(crate) mod tests {
             proxy: None,
             pid: None,
             created: Instant::now(),
+            copy: None,
         });
         let received = Arc::new(Mutex::new(Vec::new()));
         let streams = Arc::new(Fake { answer: answer.to_vec(), received: received.clone(), opened: Arc::default() });
@@ -327,6 +341,7 @@ pub(crate) mod tests {
             key_header: KeyHeader::Bearer,
             headers: Vec::new(),
             key: None,
+            extra_forwarded: &[],
         };
         let relay = Relay::new("0123456789abcdef0123456789abcdef", "p-remote", streams);
         (Gateway::start_relay(config, sessions, log.clone(), relay).unwrap(), token, received, log)

@@ -56,20 +56,26 @@ use std::{
 pub const WORD: &str = "stream";
 const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
+const CLAUDE_PLAN: &str = "claudeplan";
 const SERVE: &str = "serve:";
 
-/// A service that one device offers another: a provider server, by its id, or the Pass-through.
+/// A service that one device offers another: a provider server, by its id, the Pass-through, or
+/// the Claude sign-in of a hub, which only a hub serves (`serve:claudeplan`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Service {
     PassThrough,
     Provider(String),
+    ClaudePlan,
 }
 
 impl Service {
-    /// Reads `passthrough` or `provider:<slug id>`, and nothing else.
+    /// Reads `passthrough`, `claudeplan`, or `provider:<slug id>`, and nothing else.
     pub fn parse(text: &str) -> Option<Self> {
         if text == PASS_THROUGH {
             return Some(Self::PassThrough);
+        }
+        if text == CLAUDE_PLAN {
+            return Some(Self::ClaudePlan);
         }
         let server = text.strip_prefix(PROVIDER)?;
         crate::providers::is_slug(server).then(|| Self::Provider(server.to_owned()))
@@ -79,6 +85,7 @@ impl Service {
         match self {
             Self::Provider(server) => format!("{PROVIDER}{server}"),
             Self::PassThrough => PASS_THROUGH.to_owned(),
+            Self::ClaudePlan => CLAUDE_PLAN.to_owned(),
         }
     }
 }
@@ -118,6 +125,8 @@ impl StreamName {
         match Service::parse(text)? {
             Service::PassThrough => Some(Self::PassThrough),
             Service::Provider(server) => Some(Self::Provider(server)),
+            // Only a hub serves its sign-in, over a channel it opened itself.
+            Service::ClaudePlan => None,
         }
     }
 
@@ -134,6 +143,8 @@ impl StreamName {
         match target {
             StreamTarget::Provider(server) => Self::provider(server),
             StreamTarget::PassThrough => Ok(Self::PassThrough),
+            // A device reaches the sign-in of its hub only over the standby channels of that hub.
+            StreamTarget::ClaudePlan => Err("streamInvalid"),
         }
     }
 }
@@ -377,7 +388,13 @@ mod tests {
         assert_eq!(provider, StreamName::Serve(Service::Provider("p-kimi".into())));
         assert_eq!(provider.argument(), "serve:provider:p-kimi");
         assert_eq!(StreamName::parse(&provider.argument()), Some(provider));
+        // The Claude sign-in of a hub comes only on a channel of that hub, never as a stream of its own.
+        let plan = StreamName::from_command("stream serve:claudeplan").unwrap();
+        assert_eq!((plan.argument().as_str(), &plan), ("serve:claudeplan", &StreamName::Serve(Service::ClaudePlan)));
+        assert_eq!(StreamName::from_command("stream claudeplan"), None);
+        assert_eq!(StreamName::of(StreamTarget::ClaudePlan).err(), Some("streamInvalid"));
         for bad in [
+            "stream serve:claudeplan ", "stream serve:claudeplan:x", "stream serve:Claudeplan",
             "stream serve:", "stream serve:serve:passthrough", "stream serve:provider:", "stream serve:provider:../x",
             "stream serve: passthrough", "stream serve:passthrough ", "stream Serve:passthrough", "stream serve:shell",
             "stream serve:provider:p-a;id", "stream serve passthrough",

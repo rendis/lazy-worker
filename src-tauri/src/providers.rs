@@ -12,7 +12,15 @@
 //!
 //! A server that is off is used by nobody: no launch here, no stream of another device, and no model
 //! list. Its power button is the one switch.
+//!
+//! The Claude sign-in of this Mac (`claude_plan`) is a key of the same kind, which this Mac shares as a
+//! hub. A launch on a device uses the one its hub shares (`launch_claude_plan`).
+//!
+//! Every launch may also give its line to copy instead of opening it (`Delivery::Copy`): the person
+//! runs it in any terminal, and its token lives until revoked, idle for `sessions::COPY_IDLE`, its
+//! route ends, or the app quits. Only the pasteboard gets the full line, marked concealed.
 
+mod claude_plan;
 mod gateway;
 mod keys;
 pub mod launch;
@@ -29,6 +37,7 @@ pub use keys::{check_key, KeyStore};
 #[cfg(test)]
 pub use keys::MemoryKeys;
 pub use relay::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
+pub use sessions::{Copied, Scope};
 pub use settings::{check_model, is_slug, sanitize, ProviderServer, PublicServer, SharedServer, FIRST_PORT, MAX_SERVERS};
 pub use templates::{find as template, TEMPLATES};
 pub use upstream::TestResult;
@@ -43,6 +52,7 @@ use gateway::{Config, Gateway, Log, Upstreams};
 use launch::{Client, Handoff};
 use serde::Serialize;
 use sessions::{new_token, process_alive, random_hex, Route, Session, Sessions};
+pub use keys::Secret;
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, TcpListener},
@@ -100,6 +110,51 @@ pub trait Desktop: Send + Sync {
     fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str>;
 }
 
+/// What a launch does with its plan: opens it in Terminal, gives its line to copy with a token that
+/// lives without a process, or shows its line with no token and no listener.
+pub enum Delivery<'a> {
+    Open(&'a Opener),
+    Copy(Copied),
+    Preview,
+}
+
+/// What the line of a copied token or a preview shows in place of its token.
+pub const MASK: &str = "•••";
+/// The token of a preview, which `MASK` replaces.
+const PREVIEW_TOKEN: &str = "lw_preview";
+
+/// A line of a launch, for any terminal. `shown` never holds a token. `secret` is the full line of a
+/// copy, for the pasteboard only.
+#[derive(Debug)]
+pub struct Line {
+    pub shown: String,
+    pub secret: Option<Secret>,
+    /// The id of the copied session, for Revoke.
+    pub session: Option<String>,
+}
+
+impl Line {
+    fn copied(plan: &launch::Plan, token: &str, session: &str) -> Self {
+        let full = launch::shell_line(plan);
+        Self { shown: full.replace(token, MASK), secret: Some(Secret::new(full.into_bytes())), session: Some(session.to_owned()) }
+    }
+
+    /// A plan built with `PREVIEW_TOKEN` and port 0, which a launch gives its own port in place of.
+    fn preview(plan: &launch::Plan) -> Self {
+        let shown = launch::shell_line(plan).replace(PREVIEW_TOKEN, MASK).replace("127.0.0.1:0", "127.0.0.1:<port>");
+        Self { shown, secret: None, session: None }
+    }
+}
+
+/// A copied session as the panel lists it.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyView {
+    pub id: String,
+    pub app: String,
+    pub at: u64,
+}
+
 /// How long a desktop app has to show its process after `open`, and how often it is looked for.
 const APP_START_TIMEOUT: Duration = Duration::from_secs(60);
 const APP_POLL: Duration = Duration::from_millis(250);
@@ -127,6 +182,8 @@ struct Inner {
     /// The program the `.command` script starts for the hand-off.
     program: PathBuf,
     scripts: PathBuf,
+    /// Where the Claude sign-in goes: `claude_plan::UPSTREAM`, or a stub of a test.
+    claude_upstream: std::sync::OnceLock<String>,
 }
 
 #[derive(Clone)]
@@ -155,6 +212,7 @@ fn config(server: &ProviderServer, key: Option<keys::Secret>) -> Config {
             .map(|header| (header.name.clone(), header.value.clone()))
             .collect(),
         key,
+        extra_forwarded: &[],
     }
 }
 
@@ -183,7 +241,14 @@ impl Providers {
             handoff,
             program,
             scripts,
+            claude_upstream: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// Sends the Claude sign-in to a stub instead of the Anthropic API, for a test.
+    #[cfg(test)]
+    pub fn set_claude_upstream(&self, base: &str) {
+        let _ = self.0.claude_upstream.set(base.to_owned());
     }
 
     /// The store of this system: the Keychain on macOS, nothing elsewhere.
@@ -226,13 +291,13 @@ impl Providers {
         if self.0.warmed.swap(true, Ordering::AcqRel) {
             return;
         }
-        for server in servers {
-            match self.0.keys.get(&server.id) {
+        for id in servers.iter().map(|server| server.id.as_str()).chain([claude_plan::ID]) {
+            match self.0.keys.get(id) {
                 // The key is wiped when it drops here.
                 Ok(key) => drop(key),
                 Err(error) => {
                     if let Ok(mut errors) = self.0.errors.lock() {
-                        errors.entry(server.id.clone()).or_insert(error);
+                        errors.entry(id.to_owned()).or_insert(error);
                     }
                 }
             }
@@ -524,10 +589,13 @@ impl Providers {
         model: Option<&str>,
         proxy: Option<&str>,
         shell: &str,
-        open: &Opener,
-    ) -> Result<(), &'static str> {
+        delivery: Delivery,
+    ) -> Result<Option<Line>, &'static str> {
+        if let Delivery::Preview = delivery {
+            return Ok(Some(Line::preview(&launch::plan(client, server, server.port, PREVIEW_TOKEN, model, proxy, shell)?)));
+        }
         let port = self.saved_port(&server.id).ok_or("providerOff")?;
-        self.start_session(random_hex(8), &server.id, Route::Saved, proxy, open, |token| {
+        self.start_session(random_hex(8), &server.id, Route::Saved, proxy, delivery, |token| {
             launch::plan(client, server, port, token, model, proxy, shell)
         })
     }
@@ -543,9 +611,12 @@ impl Providers {
         client: &Client,
         model: Option<&str>,
         shell: &str,
-        open: &Opener,
+        delivery: Delivery,
         streams: Arc<dyn DeviceStreams>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<Line>, &'static str> {
+        if let Delivery::Preview = delivery {
+            return Ok(Some(Line::preview(&launch::plan(client, server, 0, PREVIEW_TOKEN, model, None, shell)?)));
+        }
         let launch = random_hex(8);
         // A name that no server of this Mac has, so a token of this launch opens no gateway of this Mac.
         let key = format!("{device}/{}", server.id);
@@ -557,11 +628,38 @@ impl Providers {
             key_header: settings::KeyHeader::Bearer,
             headers: Vec::new(),
             key: None,
+            extra_forwarded: &[],
         };
         let gateway = Gateway::start_relay(config, self.0.sessions.clone(), self.0.log.clone(), relay)?;
         let port = gateway.port();
         self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
-        self.start_session(launch, &key, Route::Own, None, open, |token| launch::plan(client, server, port, token, model, None, shell))
+        self.start_session(launch, &key, Route::Own, None, delivery, |token| launch::plan(client, server, port, token, model, None, shell))
+    }
+
+    /// Opens Claude Code with the Claude sign-in that the hub `hub` shares with this device. A gateway
+    /// of this launch takes its requests with a token of its own, which Claude Code holds as its sign-in
+    /// token, and relays each over a standby channel of the hub, which puts its sign-in in. It ends with
+    /// the client.
+    pub fn launch_claude_plan(&self, hub: &str, delivery: Delivery, streams: Arc<dyn DeviceStreams>) -> Result<Option<Line>, &'static str> {
+        if let Delivery::Preview = delivery {
+            return Ok(Some(Line::preview(&launch::claude_plan_plan(0, PREVIEW_TOKEN))));
+        }
+        let launch = random_hex(8);
+        // A name that no server of this Mac has, so a token of this launch opens nothing else.
+        let key = format!("{hub}/{}", claude_plan::ID);
+        let config = Config {
+            server: key.clone(),
+            anthropic_url: None,
+            responses_url: None,
+            key_header: settings::KeyHeader::Bearer,
+            headers: Vec::new(),
+            key: None,
+            extra_forwarded: &claude_plan::FORWARDED,
+        };
+        let gateway = Gateway::start_relay(config, self.0.sessions.clone(), self.0.log.clone(), relay::Relay::claude_plan(hub, streams))?;
+        let port = gateway.port();
+        self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
+        self.start_session(launch, &key, Route::Own, None, delivery, |token| Ok(launch::claude_plan_plan(port, token)))
     }
 
     /// Opens a client whose plan leaves through the Pass-through of the paired device `device`. A
@@ -572,17 +670,23 @@ impl Providers {
         device: &str,
         client: &Client,
         shell: &str,
-        open: &Opener,
+        delivery: Delivery,
         streams: Arc<dyn DeviceStreams>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<Line>, &'static str> {
+        if let Delivery::Preview = delivery {
+            return Ok(Some(Line::preview(&launch::pass_through_plan(client, &pass_through::proxy_url(0, PREVIEW_TOKEN), shell))));
+        }
         let launch = random_hex(8);
         // A name that no provider server has, so the key of this launch opens no gateway.
         let key = format!("{device}:pass-through");
         let token = new_token();
         let relay = pass_through::Relay::start(device, pass_through::Admission::Key(token.clone()), streams)?;
+        if let Delivery::Copy(copy) = &delivery {
+            relay.track(copy.used.clone());
+        }
         let port = relay.port();
         self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), relay);
-        self.start_session_with(launch, &key, token, Route::Own, None, open, |token| {
+        self.start_session_with(launch, &key, token, Route::Own, None, delivery, |token| {
             Ok(launch::pass_through_plan(client, &pass_through::proxy_url(port, token), shell))
         })
     }
@@ -644,6 +748,7 @@ impl Providers {
             proxy: None,
             pid: None,
             created: Instant::now(),
+            copy: None,
         });
         if let Err(error) = desktop.open(&plan) {
             let ended = self.0.sessions.revoke(|session| session.launch == launch);
@@ -677,18 +782,18 @@ impl Providers {
         entries
     }
 
-    /// Gives the launch its token, hands it over, and opens the client. Everything of the launch ends
-    /// when it cannot open.
+    /// Gives the launch its token, hands it over, and opens the client, or gives its line to copy.
+    /// Everything of the launch ends when it cannot open.
     fn start_session(
         &self,
         launch: String,
         key: &str,
         route: Route,
         proxy: Option<&str>,
-        open: &Opener,
+        delivery: Delivery,
         plan: impl FnOnce(&str) -> Result<launch::Plan, &'static str>,
-    ) -> Result<(), &'static str> {
-        self.start_session_with(launch, key, new_token(), route, proxy, open, plan)
+    ) -> Result<Option<Line>, &'static str> {
+        self.start_session_with(launch, key, new_token(), route, proxy, delivery, plan)
     }
 
     /// `start_session` with a token made before, for a listener that needed it first.
@@ -700,9 +805,15 @@ impl Providers {
         token: String,
         route: Route,
         proxy: Option<&str>,
-        open: &Opener,
+        delivery: Delivery,
         plan: impl FnOnce(&str) -> Result<launch::Plan, &'static str>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<Line>, &'static str> {
+        // A preview never gets here: it starts nothing.
+        let (open, copy) = match delivery {
+            Delivery::Open(open) => (Some(open), None),
+            Delivery::Copy(copy) => (None, Some(copy)),
+            Delivery::Preview => (None, None),
+        };
         let session = Session {
             launch: launch.clone(),
             server: key.to_owned(),
@@ -711,6 +822,7 @@ impl Providers {
             proxy: proxy.map(str::to_owned),
             pid: None,
             created: Instant::now(),
+            copy,
         };
         let fail = |error: &'static str| {
             let ended = self.0.sessions.revoke(|session| session.launch == launch);
@@ -727,7 +839,14 @@ impl Providers {
             Ok(plan) => plan,
             Err(error) => return fail(error),
         };
+        // A copied line holds the token. Nothing opens, and only the pasteboard gets the full line.
+        if session.copy.is_some() {
+            let line = Line::copied(&plan, &token, &launch);
+            self.0.sessions.add(session);
+            return Ok(Some(line));
+        }
         drop(token);
+        let Some(open) = open else { return fail("proxyLaunchFailed") };
         self.0.sessions.add(session);
         let handoff = match Handoff::create(&self.0.handoff, &launch) {
             Ok(handoff) => handoff,
@@ -747,9 +866,69 @@ impl Providers {
             }
         });
         match open(&format!("provider-{launch}"), &line) {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(None),
             Err(error) => fail(error),
         }
+    }
+
+    /// The copied lines whose token lives now.
+    pub fn copies(&self) -> Vec<CopyView> {
+        self.0.sessions.copies().into_iter().map(|(id, copy)| CopyView { id, app: copy.app, at: copy.at }).collect()
+    }
+
+    /// Ends one copied line, its token, and the listener of its launch.
+    pub fn revoke_copy(&self, id: &str) -> Result<(), &'static str> {
+        let ended = self.0.sessions.revoke(|session| session.launch == id && session.copy.is_some());
+        if ended.is_empty() {
+            return Err("copyEnded");
+        }
+        self.cleanup(ended);
+        Ok(())
+    }
+
+    /// Ends the copied lines whose route ended: a device this Mac no longer controls, or a hub that no
+    /// longer shares that route.
+    pub fn end_copies(&self, keep: impl Fn(&Copied) -> bool) {
+        let ended = self.0.sessions.revoke(|session| session.copy.as_ref().is_some_and(|copy| !keep(copy)));
+        self.cleanup(ended);
+    }
+
+    pub fn has_claude_plan(&self) -> Result<bool, &'static str> {
+        self.0.keys.has(claude_plan::ID)
+    }
+
+    /// Keeps the Claude sign-in of this Mac in the Keychain. No request answers it.
+    pub fn set_claude_plan(&self, token: &str) -> Result<(), &'static str> {
+        claude_plan::check_token(token)?;
+        self.0.keys.set(claude_plan::ID, token)
+    }
+
+    pub fn delete_claude_plan(&self) -> Result<(), &'static str> {
+        self.0.keys.delete(claude_plan::ID)
+    }
+
+    /// Asks the Anthropic API for its models with a token just pasted, or with the saved one.
+    pub fn test_claude_plan(&self, token: Option<&str>) -> Result<TestResult, &'static str> {
+        let key = match token.map(str::trim).filter(|token| !token.is_empty()) {
+            Some(token) => {
+                claude_plan::check_token(token)?;
+                Some(keys::Secret::new(token.as_bytes().to_vec()))
+            }
+            None => self.key(claude_plan::ID),
+        };
+        let key = key.ok_or("claudePlanMissing")?;
+        let probe = claude_plan::probe();
+        thread::scope(|scope| scope.spawn(|| upstream::test(&probe, Some(&key), &[])).join()).map_err(|_| "providerTestFailed")
+    }
+
+    /// Serves one request of the device `peer` with the Claude sign-in of this Mac, by the rules of every
+    /// gateway. The hub checked that it shares the sign-in with that device.
+    pub fn serve_claude_plan(&self, peer: &str, stream: std::os::unix::net::UnixStream) {
+        let mut config = claude_plan::config(self.key(claude_plan::ID));
+        if let Some(base) = self.0.claude_upstream.get() {
+            config.anthropic_url = Some(base.clone());
+        }
+        gateway::serve_device(stream, &config, peer, &self.0.device_upstreams, &self.0.log);
     }
 
     fn saved_port(&self, id: &str) -> Option<u16> {
@@ -927,13 +1106,13 @@ mod tests {
             Ok(())
         };
         // Off means off: no gateway of its own starts, and nothing opens.
-        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &open), Err("providerOff"));
+        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open)).err(), Some("providerOff"));
         assert!(opened.lock().unwrap().is_empty());
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
 
         providers.start(&server).unwrap();
-        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &open).unwrap();
+        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open)).unwrap();
         let line = opened.lock().unwrap()[0].clone();
         assert!(!line.contains("lw_"), "the script holds no token: {line}");
         assert!(providers.0.own.lock().unwrap().is_empty(), "the gateway of the server serves it");
@@ -1009,10 +1188,12 @@ mod tests {
         store.reads.lock().unwrap().clear();
         let servers = [first.clone(), second.clone()];
         providers.warm_up(&servers);
-        assert_eq!(*store.reads.lock().unwrap(), HashMap::from([(first.id.clone(), 1), (second.id.clone(), 1)]));
+        // The Claude sign-in is read too, so its prompt also shows while the person is here.
+        let expected = HashMap::from([(first.id.clone(), 1), (second.id.clone(), 1), (claude_plan::ID.to_owned(), 1)]);
+        assert_eq!(*store.reads.lock().unwrap(), expected);
         // Once per launch: a second call reads nothing.
         providers.warm_up(&servers);
-        assert_eq!(store.reads.lock().unwrap().values().sum::<usize>(), 2);
+        assert_eq!(store.reads.lock().unwrap().values().sum::<usize>(), 3);
         // Nothing of the key is kept or shown.
         let shown = serde_json::to_string(&(providers.statuses(&servers), providers.public(&servers), providers.shared(&servers, true))).unwrap();
         assert!(!shown.contains("secret"), "{shown}");
@@ -1024,7 +1205,7 @@ mod tests {
         let other = test_providers(Box::new(refusing.clone()), &dir);
         other.warm_up(&servers);
         assert!(other.statuses(&servers).iter().all(|status| status.error == Some("providerKeyFailed")));
-        assert_eq!(refusing.reads.lock().unwrap().values().sum::<usize>(), 2);
+        assert_eq!(refusing.reads.lock().unwrap().values().sum::<usize>(), 3);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1084,7 +1265,7 @@ mod tests {
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
-        providers.launch_device(device, &server, &Client::ClaudeCode, None, "/bin/zsh", &open, streams).unwrap();
+        providers.launch_device(device, &server, &Client::ClaudeCode, None, "/bin/zsh", Delivery::Open(&open), streams).unwrap();
         // A token of this launch opens no gateway of a server of this Mac with the same id.
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
         let line = lines.lock().unwrap()[0].clone();
@@ -1128,7 +1309,7 @@ mod tests {
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
-        providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", &open, streams).unwrap();
+        providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", Delivery::Open(&open), streams).unwrap();
         let (name, line) = lines.lock().unwrap()[0].clone();
         let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
         let plan = launch::receive(std::path::Path::new(&socket)).unwrap();
@@ -1168,6 +1349,112 @@ mod tests {
         assert!(providers.0.relays.lock().unwrap().is_empty(), "the listener of the launch stopped");
         assert_eq!(client.read(&mut [0; 1]).unwrap_or(0), 0);
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_claude_sign_in_is_write_only_and_a_test_without_one_asks_nobody() {
+        let dir = directory("plan");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        assert_eq!(providers.has_claude_plan(), Ok(false));
+        assert_eq!(providers.test_claude_plan(None).err(), Some("claudePlanMissing"));
+        assert_eq!(providers.set_claude_plan("sk-ant-api03-key"), Err("claudePlanIsApiKey"));
+        assert_eq!(providers.set_claude_plan("not a token"), Err("claudePlanTokenInvalid"));
+        providers.set_claude_plan(" sk-ant-oat01-very-secret ").unwrap();
+        assert_eq!(providers.has_claude_plan(), Ok(true));
+        // Only the gateway reads it. Nothing that a request answers holds it.
+        let server = sample();
+        let shown = serde_json::to_string(&(providers.statuses(&[server.clone()]), providers.public(&[server.clone()]), providers.shared(&[server], true), providers.copies())).unwrap();
+        assert!(!shown.contains("very-secret"), "{shown}");
+        assert_eq!(providers.key(claude_plan::ID).unwrap().as_str(), Some("sk-ant-oat01-very-secret"));
+        providers.delete_claude_plan().unwrap();
+        assert_eq!(providers.has_claude_plan(), Ok(false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_preview_shows_the_line_of_each_route_with_no_key_and_starts_nothing() {
+        let dir = directory("preview");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let streams = Arc::new(relay::tests::Fake { answer: Vec::new(), received: Arc::default(), opened: Arc::default() });
+        let device = "0123456789abcdef0123456789abcdef";
+        let plan = providers.launch_claude_plan(device, Delivery::Preview, streams.clone()).unwrap().unwrap();
+        assert_eq!(
+            plan.shown,
+            "ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/anthropic CLAUDE_CODE_OAUTH_TOKEN=••• ANTHROPIC_API_KEY= CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude"
+        );
+        let through = providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", Delivery::Preview, streams.clone()).unwrap().unwrap();
+        assert_eq!(
+            through.shown,
+            "HTTPS_PROXY=http://lw:•••@127.0.0.1:<port> HTTP_PROXY=http://lw:•••@127.0.0.1:<port> NO_PROXY=localhost,127.0.0.1,::1 claude"
+        );
+        let mut server = sample();
+        server.port = free_port();
+        // A preview of a server that is off shows its saved port and opens nothing.
+        let codex = providers.launch(&server, &Client::Codex, None, None, "/bin/zsh", Delivery::Preview).unwrap().unwrap();
+        assert!(codex.shown.starts_with("LAZY_WORKER_TOKEN=••• codex -c 'model_provider=\"lazyworker\"'"), "{}", codex.shown);
+        assert!(codex.shown.contains(&format!("http://127.0.0.1:{}/openai/v1", server.port)), "{}", codex.shown);
+        assert!(plan.secret.is_none() && plan.session.is_none());
+        assert!(providers.0.sessions.0.lock().unwrap().is_empty() && providers.0.own.lock().unwrap().is_empty());
+        assert!(providers.0.relays.lock().unwrap().is_empty());
+        assert_eq!(streams.opened.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_copied_line_holds_its_own_key_for_any_terminal_until_revoked_idle_or_its_route_ends() {
+        use std::io::{Read, Write};
+        let dir = directory("copy");
+        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
+        let streams = Arc::new(pass_through::tests::Device {
+            answer: b"{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\n",
+            received: Arc::default(),
+            opened: Arc::default(),
+        });
+        let device = "0123456789abcdef0123456789abcdef";
+        let copy = Copied::new("claude", Scope::Device(device.into()));
+        let used = copy.used.clone();
+        let line = providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", Delivery::Copy(copy), streams.clone()).unwrap().unwrap();
+        let full = line.secret.as_ref().and_then(Secret::as_str).unwrap().to_owned();
+        let proxy = full.split("HTTPS_PROXY=").nth(1).unwrap().split(' ').next().unwrap().to_owned();
+        let (key, port) = proxy.strip_prefix("http://lw:").unwrap().split_once("@127.0.0.1:").unwrap();
+        let (key, port): (String, u16) = (key.to_owned(), port.parse().unwrap());
+        assert!(key.starts_with("lw_") && full.ends_with(" claude"));
+        // The shown line masks the key, and nothing of it reaches a file.
+        assert!(!line.shown.contains(&key) && line.shown.contains("http://lw:•••@127.0.0.1:"), "{}", line.shown);
+        for folder in [dir.join("handoff"), dir.join("scripts")] {
+            assert!(std::fs::read_dir(&folder).map_or(true, |mut entries| entries.next().is_none()), "{folder:?}");
+        }
+        assert_eq!(providers.copies().iter().map(|copy| (copy.id.clone(), copy.app.as_str())).collect::<Vec<_>>(), [(line.session.clone().unwrap(), "claude")]);
+
+        // Any terminal with the key goes through, and that use keeps the line alive.
+        *used.lock().unwrap() = Instant::now() - sessions::COPY_IDLE - Duration::from_secs(1);
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(client, "CONNECT api.anthropic.com:443 HTTP/1.1\r\nProxy-Authorization: {}\r\n\r\n", pass_through::tests::authorization(&key)).unwrap();
+        let mut established = [0; 39];
+        client.read_exact(&mut established).unwrap();
+        providers.tick();
+        assert_eq!(providers.copies().len(), 1, "a used line stays");
+
+        // Nothing used it for the idle time: it ends with its listener.
+        drop(client);
+        thread::sleep(Duration::from_millis(100));
+        *used.lock().unwrap() = Instant::now() - sessions::COPY_IDLE - Duration::from_secs(1);
+        providers.tick();
+        assert!(providers.copies().is_empty() && providers.0.relays.lock().unwrap().is_empty());
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+
+        // Revoke, and the end of its route, end a line at once.
+        let again = providers
+            .launch_pass_through(device, &Client::Codex, "/bin/zsh", Delivery::Copy(Copied::new("codex", Scope::Device(device.into()))), streams.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(providers.revoke_copy(&again.session.unwrap()), Ok(()));
+        assert_eq!(providers.revoke_copy("missing"), Err("copyEnded"));
+        providers.launch_pass_through(device, &Client::Codex, "/bin/zsh", Delivery::Copy(Copied::new("codex", Scope::Device(device.into()))), streams).unwrap();
+        providers.end_copies(|copy| copy.scope == Scope::Here);
+        assert!(providers.copies().is_empty() && providers.0.relays.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1267,7 +1554,7 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         };
-        providers.launch(&server, &Client::Codex, None, None, "/bin/zsh", &open).unwrap();
+        providers.launch(&server, &Client::Codex, None, None, "/bin/zsh", Delivery::Open(&open)).unwrap();
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 1);
         providers.stop(&server.id);
@@ -1277,7 +1564,7 @@ mod tests {
         // A launch that cannot open revokes its token at once.
         providers.start(&server).unwrap();
         let failing = |_: &str, _: &str| Err("proxyLaunchFailed");
-        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &failing), Err("proxyLaunchFailed"));
+        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&failing)).err(), Some("proxyLaunchFailed"));
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(lines.load(Ordering::SeqCst), 1);
@@ -1295,7 +1582,7 @@ mod tests {
         providers.start_quick(&[server.clone()]);
         assert!(providers.is_on(&server.id));
         let open = |_: &str, _: &str| Ok(());
-        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", &open).unwrap();
+        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open)).unwrap();
         providers.stop_all();
         assert!(!providers.is_on(&server.id));
         assert_eq!(providers.statuses(&[server])[0].sessions, 0);
