@@ -170,6 +170,14 @@ export type SharedProviderServer = {
  * which lets it use those servers and turn them on or off.
  */
 export type SharedProviders = { servers: SharedProviderServer[]; passThrough: boolean; control: boolean };
+/** Who signed the certificate that a host presented. Both come from the network of another device, so they are text only. */
+export type TlsIssuer = { commonName: string | null; organization: string | null };
+/** What one host answered to a TLS handshake through the Pass-through of a device, as the trust store of this Mac sees it. */
+export type TlsHostCheck = { host: string } & (
+  | { state: "verified"; issuer: TlsIssuer }
+  | { state: "untrustedIssuer"; issuer: TlsIssuer }
+  | { state: "unreachable"; code: string });
+export type PassThroughCheck = { hosts: TlsHostCheck[]; checkedAt: number };
 /** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
 export type ProviderModelList = { anthropic: string[]; responses: string[] };
 export type NotificationMode = "off" | "app" | "system";
@@ -1810,6 +1818,26 @@ export const desktop = {
     } catch {
       throw "copyFailed";
     }
+  },
+  /**
+   * Whether the network of the controlled device `id` inspects encrypted traffic: a TLS handshake through its Pass-through,
+   * checked against the trust store of this Mac. Kept for the session; `again` runs it anew. A preview: `studio` is
+   * verified, and `?inspected` makes its network sign with an authority of its own.
+   */
+  async checkPassThrough(id: string, again: boolean): Promise<PassThroughCheck> {
+    if (native) return call("checkPassThrough", { device: id, again });
+    if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const inspected = previewQuery.has("inspected");
+    const issuer = inspected ? { commonName: "ca.example.goskope.com", organization: "Netskope" } : { commonName: "WE1", organization: "Google Trust Services" };
+    const state = inspected ? "untrustedIssuer" as const : "verified" as const;
+    return {
+      hosts: [
+        { host: "api.anthropic.com", state, issuer },
+        { host: "chatgpt.com", state, issuer },
+      ],
+      checkedAt: Math.floor(Date.now() / 1000),
+    };
   },
   /** Checks now whether a device that this one controls answers. */
   async checkDevice(id: string): Promise<boolean> {

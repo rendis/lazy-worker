@@ -2300,6 +2300,19 @@ h1:focus { outline: none; }
 .route-power[aria-busy="true"] .lucide-loader-circle { opacity: .8; animation: route-turn 1s linear infinite; }
 @keyframes route-turn { to { rotate: 360deg; } }
 .route-row-note { margin: 0; padding: 0 10px 4px 36px; color: var(--pending-color); }
+/* The Pass-through of a device ends with the check of its network, Test again, and its power. Their places stay, so a change only crossfades. */
+.route-line:has(> .route-end) { grid-template-columns: minmax(0, 1fr) auto; }
+.route-end { display: flex; align-items: center; gap: 2px; }
+.route-tls { position: relative; display: grid; place-items: center; width: 22px; height: 22px; color: var(--secondary); }
+.route-tls .lucide { grid-area: 1 / 1; width: 15px; height: 15px; opacity: 0; transition: opacity var(--selection-duration) var(--selection-easing); }
+.route-tls[data-state="checking"] .lucide-loader-circle { opacity: .7; animation: route-turn 1s linear infinite; }
+.route-tls[data-state="verified"] .lucide-shield-check { opacity: .6; }
+.route-tls[data-state="inspected"] { color: var(--pending-color); }
+.route-tls[data-state="inspected"] .lucide-triangle-alert { opacity: 1; }
+.route-tls[data-state="unchecked"] .lucide-circle-help { opacity: .6; }
+.route-tls[data-tip]::after, .route-tls-again-tip[data-tip]::after { right: -4px; }
+.route-tls-again-tip { display: grid; opacity: 0; visibility: hidden; transition: opacity var(--selection-duration) var(--selection-easing), visibility 0s var(--selection-duration); }
+.route-end:is([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { opacity: 1; visibility: visible; transition-delay: 0s; }
 .route-group[data-unavailable] .route-options .route-power-tip { pointer-events: auto; }
 .route-head-text { flex: 1; }
 .route-refresh-tip { align-self: center; margin-inline-start: auto; }

@@ -1,7 +1,7 @@
 import {
   desktop, noClientModels, type ClientModels, type ClientRoute, type DeviceKind, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
-  type ProviderModelList, type RemoteDevice, type SharedProviders, type SharedProviderServer,
+  type PassThroughCheck, type ProviderModelList, type RemoteDevice, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
 import { formatBytes } from "./files";
 import type { Message } from "./messages";
@@ -227,6 +227,60 @@ export function mountProxy(host: Host) {
   const remoteModels = new Map<string, ProviderModelList | "loading" | "failed">();
   /** True while the refresh button of the route list reads every device again. */
   let refreshing = false;
+  /**
+   * Whether the network of each device inspects encrypted traffic, as a TLS handshake through its Pass-through shows it,
+   * for this session. A check runs while the Pass-through there is on and usable here.
+   */
+  const tlsChecks = new Map<string, PassThroughCheck | "checking">();
+  /** Devices whose kept check is out of date, because their Pass-through went off or they went offline. */
+  const tlsStale = new Set<string>();
+
+  /** Runs the check of a device. The app keeps its answer, so `again` asks for a new one. */
+  async function checkTls(device: string, again: boolean): Promise<void> {
+    if (tlsChecks.get(device) === "checking") return;
+    tlsChecks.set(device, "checking");
+    const fresh = again || tlsStale.has(device);
+    let check: PassThroughCheck;
+    try {
+      check = await desktop.checkPassThrough(device, fresh);
+    } catch {
+      check = { hosts: [], checkedAt: 0 };
+    }
+    // A Pass-through that went off while the check ran keeps no answer.
+    if (tlsChecks.get(device) === "checking") {
+      tlsChecks.set(device, check);
+      if (fresh) tlsStale.delete(device);
+    }
+    renderLists();
+  }
+
+  /** Forgets the check of a device, so the next one runs anew. */
+  function dropTls(device: string): void {
+    if (!tlsChecks.has(device)) return;
+    tlsChecks.delete(device);
+    tlsStale.add(device);
+  }
+
+  /** The name of who signed a certificate. It comes from the network of another device, so it is only ever set as text. */
+  function issuerText(issuer: TlsIssuer): string {
+    const { commonName: name, organization } = issuer;
+    if (name && organization && name !== organization) return `${name}, ${organization}`;
+    return name ?? organization ?? host.translate("tlsIssuerUnknown");
+  }
+
+  /** What the check of a device says: nothing yet, running, verified, inspected, or not checked. */
+  function tlsView(device: string): { state: "none" | "checking" | "verified" | "inspected" | "unchecked"; text?: string } {
+    const check = tlsChecks.get(device);
+    if (!check) return { state: "none" };
+    if (check === "checking") return { state: "checking", text: host.translate("tlsChecking") };
+    const inspected = check.hosts.find(entry => entry.state === "untrustedIssuer");
+    if (inspected?.state === "untrustedIssuer") {
+      return { state: "inspected", text: host.translate("tlsInspected").replace("{issuer}", () => issuerText(inspected.issuer)) };
+    }
+    const issuers = [...new Set(check.hosts.flatMap(entry => entry.state === "verified" ? [issuerText(entry.issuer)] : []))];
+    if (issuers.length > 0) return { state: "verified", text: host.translate("tlsVerified").replace("{issuer}", () => issuers.join("; ")) };
+    return { state: "unchecked", text: host.translate("tlsUnchecked") };
+  }
 
   async function readShared(id: string): Promise<void> {
     try {
@@ -272,6 +326,7 @@ export function mountProxy(host: Host) {
     if (refreshing || locked !== undefined) return;
     refreshing = true;
     for (const [key, list] of remoteModels) if (list !== "loading") remoteModels.delete(key);
+    for (const [device, check] of tlsChecks) if (check !== "checking") dropTls(device);
     renderLists();
     await Promise.all([refreshDevices(true), new Promise(resolve => setTimeout(resolve, refreshShown))]);
     refreshing = false;
@@ -532,9 +587,14 @@ export function mountProxy(host: Host) {
         const reason = blocked(current);
         button.disabled = reason !== undefined;
         button.setAttribute("aria-label", `${host.translate("open")} ${title(current)}`);
+        // Through a device whose network inspects encrypted traffic, Open still works, and its tip warns first.
+        const inspected = !reason && current.route.kind === "devicePlan" ? tlsView(current.route.device) : undefined;
         if (reason) {
           root.dataset.tip = reasonText(current, reason);
           button.setAttribute("aria-description", reasonText(current, reason));
+        } else if (inspected?.state === "inspected") {
+          root.dataset.tip = inspected.text!;
+          button.setAttribute("aria-description", inspected.text!);
         } else {
           delete root.dataset.tip;
           button.removeAttribute("aria-description");
@@ -824,7 +884,7 @@ export function mountProxy(host: Host) {
     // Each group starts with the plan through the Pass-through of that device: the reason to pair.
     type DeviceGroup = {
       signature: string; group: ReturnType<typeof routeGroup>; none: HTMLElement; noneWrap: HTMLElement;
-      plan: PowerRow; rows: Map<string, { signature: string; row: PowerRow }>;
+      plan: PassThroughRow; rows: Map<string, { signature: string; row: PowerRow }>;
     };
     const deviceGroups = new Map<string, DeviceGroup>();
     const routeNote = h("p", { class: "setting-note route-note" });
@@ -886,6 +946,7 @@ export function mountProxy(host: Host) {
     }
 
     type PowerRow = RouteRow & { power: ReturnType<typeof routePower> };
+    type PassThroughRow = PowerRow & { setTls(view: ReturnType<typeof tlsView>): void };
 
     /** A provider server of this Mac, with the power of its gateway. */
     function providerRow(server: ProviderServerState): PowerRow {
@@ -925,14 +986,40 @@ export function mountProxy(host: Host) {
     }
 
     /** The plan of this tool through the Pass-through of another device, with the power of that Pass-through there. */
-    function passThroughRow(device: string): PowerRow {
+    function passThroughRow(device: string): PassThroughRow {
       const power = routePower();
       power.button.addEventListener("click", () => {
         const shared = sharedCache.get(device);
         if (shared && shared !== "failed") void setRemotePassThrough(device, shared.passThrough);
       });
+      // Whether the network there inspects encrypted traffic: a quiet mark, and Test again when it does or is unknown.
+      const tls = h("span", { class: "route-tls tip", role: "img", "data-state": "none" },
+        icon("loader-circle"), icon("shield-check"), icon("triangle-alert"), icon("circle-help"));
+      const again = h("button", { type: "button", class: "icon-button route-tls-again", "aria-label": t("tlsTestAgain") }, icon("rotate-ccw"));
+      again.addEventListener("click", () => void checkTls(device, true));
+      const end = h("span", { class: "route-end" }, tls, h("span", { class: "tip route-tls-again-tip", "data-tip": t("tlsTestAgain") }, again), power.root);
       // The mark of the Pass-through server, as its card shows it, not the mark of the tool.
-      return { ...routeOption(app, routeKey({ kind: "devicePlan", device }), icon("server"), undefined, power.root), power };
+      const row = routeOption(app, routeKey({ kind: "devicePlan", device }), icon("server"), undefined, end);
+      return {
+        ...row, power,
+        setTls({ state, text }: ReturnType<typeof tlsView>): void {
+          tls.dataset.state = state;
+          end.dataset.tls = state;
+          if (text) {
+            tls.dataset.tip = text;
+            tls.setAttribute("aria-label", text);
+            tls.tabIndex = 0;
+          } else {
+            delete tls.dataset.tip;
+            tls.removeAttribute("aria-label");
+            tls.tabIndex = -1;
+          }
+          tls.setAttribute("aria-hidden", String(!text));
+          const offered = state === "inspected" || state === "unchecked";
+          again.disabled = !offered;
+          again.tabIndex = offered ? 0 : -1;
+        },
+      };
     }
 
     /** The words of a power button: what a press does, with the name of the server. */
@@ -997,6 +1084,12 @@ export function mountProxy(host: Host) {
           const checked = selected === routeKey({ kind: "devicePlan", device: device.id });
           const usable = online !== false && known && control;
           const pending = `${device.id} ${passThroughKey}`;
+          // The check runs while the Pass-through there is on and usable here, and again after it was not.
+          if (!usable || !on) dropTls(device.id);
+          else if (!off && !tlsChecks.has(device.id)) void checkTls(device.id, false);
+          const tls = tlsView(device.id);
+          const inspected = tls.state === "inspected";
+          entry.plan.setTls(tls);
           entry.plan.update({
             // The server's own name first, as the other device shows it, then whose plan pays.
             title: t("routePassThroughTitle").replace("{plan}", lowerFirst(t(ownPlan))),
@@ -1006,8 +1099,9 @@ export function mountProxy(host: Host) {
             disabled: off || !usable || !on,
             tip: off ? undefined : online === false ? t("deviceOfflineTip") : known && !control ? needsControl
               : known && !on ? offThere("passThroughOffOn") : undefined,
-            warning: checked && (!usable || !on),
-            note: remoteNotes.get(pending),
+            warning: checked && (!usable || !on || inspected),
+            // The row stays a choice, and while it is the chosen one it says what that network does.
+            note: remoteNotes.get(pending) ?? (checked && inspected ? tls.text : undefined),
           });
           const busy = remotePending.has(pending);
           entry.plan.power.set({
