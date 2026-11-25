@@ -3,6 +3,7 @@ import {
   type ProxySettings,
 } from "./desktop";
 import type { Message } from "./messages";
+import { mountStatus } from "./modules";
 import { age, formatMoment, type AgeUnit } from "./time";
 
 // Brand marks from Simple Icons 16.38.1 (CC0). The marks belong to their owners.
@@ -50,6 +51,9 @@ const ageMessages: Record<AgeUnit, Message> = {
   seconds: "secondsAgo", minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
 const ipv4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+
+/** The modal shows one card's settings: the built-in server, a client tool, or the form that adds one. */
+type Subject = { kind: "server" } | { kind: "app"; id: string } | { kind: "add" };
 
 type Host = {
   translate(key: Message): string;
@@ -99,6 +103,7 @@ export function mountProxy(host: Host) {
   const roleInputs = roles.querySelectorAll<HTMLInputElement>("input");
   const roleCaption = element("proxy-role-caption");
   const serverPanel = element("proxy-server");
+  const serverSettings = element("proxy-server-settings");
   const clientPanel = element("proxy-client");
   const addresses = element("proxy-addresses");
   const port = element<HTMLInputElement>("proxy-port");
@@ -125,6 +130,16 @@ export function mountProxy(host: Host) {
   const addIcons = element("proxy-add-icons");
   const addName = element<HTMLInputElement>("proxy-add-name");
   const addCommand = element<HTMLInputElement>("proxy-add-command");
+  const passthroughOpen = element<HTMLButtonElement>("proxy-passthrough-open");
+  const passthroughPort = element("proxy-passthrough-port");
+  const modal = element("proxy-modal");
+  const modalIcon = element("proxy-modal-icon");
+  const modalTitle = element("proxy-modal-title");
+  const modalLock = element("proxy-modal-lock");
+  const modalNote = element("proxy-modal-note");
+  const modalClose = element<HTMLButtonElement>("proxy-modal-close");
+  const appPanels = element("proxy-app-panels");
+  mountStatus(element("proxy-passthrough-card").querySelector<HTMLElement>("[data-tool-status]")!, "proxy");
   // The proxy's own row heads the group. Its arrow takes the place of the row's arrow to the module.
   const serverCard = document.querySelector<HTMLElement>('#tool-catalog [data-tool-power="proxy"]')!.closest<HTMLElement>(".tool-row")!;
 
@@ -154,7 +169,10 @@ export function mountProxy(host: Host) {
   let installs: ProxyInstalls | undefined;
   let reachable: boolean | undefined;
   let checkedAddress: string | undefined;
-  let openApp: string | undefined;
+  /** What the modal shows. It keeps its content while it closes, so only `modalOpen` changes then. */
+  let subject: Subject | undefined;
+  let modalOpen = false;
+  let modalTrigger: HTMLElement | undefined;
   let editingApp: string | undefined;
   let launchedApp: string | undefined;
   let copiedApp: string | undefined;
@@ -241,18 +259,19 @@ export function mountProxy(host: Host) {
     return host.translate(ageMessages[unit]).replace("{n}", String(value));
   }
 
-  type Row = { root: HTMLElement; update(app: ProxyApp): void };
+  /** A client tool has a card in the grid and a panel in the modal. Both keep their elements across updates. */
+  type Row = { root: HTMLElement; panel: HTMLElement; update(app: ProxyApp): void };
   type Rows = Map<string, { signature: string; row: Row }>;
   const clientRows: Rows = new Map();
 
-  function quickSwitch(app: ProxyApp): { root: HTMLElement; input: HTMLInputElement } {
+  function quickSwitch(app: ProxyApp, card: boolean): { root: HTMLElement; input: HTMLInputElement } {
     const input = h("input", {
       type: "checkbox", role: "switch", "data-quick-start": true, "data-action": "quick", "data-app": app.id,
       "aria-label": `${host.translate("quickStart")} ${title(app)}`,
     });
     return {
       input,
-      root: h("label", { class: "switch catalog-switch", "data-quick-start-hint": host.quickStartHint() },
+      root: h("label", { class: card ? "switch catalog-switch" : "switch", "data-quick-start-hint": host.quickStartHint() },
         input, h("span", { "aria-hidden": "true" })),
     };
   }
@@ -403,21 +422,30 @@ export function mountProxy(host: Host) {
     });
   }
 
+  function builtInLock(): HTMLElement {
+    const tip = host.translate("proxyBuiltIn");
+    return h("span", { class: "tip option-info proxy-built-in", tabindex: "0", role: "img", "data-tip": tip, "aria-label": tip },
+      icon("lock-keyhole"));
+  }
+
   function clientRow(app: ProxyApp): Row {
     const custom = defaultCommand(app) === undefined;
     const variantInputs = custom ? [] : variants.map(value =>
       h("input", { type: "radio", name: `proxy-variant-${app.id}`, value, "data-action": "variant", "data-app": app.id }));
     const variant = variantInputs.length > 0 && h("div", {
-      class: "segments radio-segments mini-segments", role: "radiogroup", "aria-label": app.name,
+      class: "segments radio-segments mini-segments", role: "radiogroup", "aria-label": `${host.translate("proxyForm")} ${app.name}`,
     }, ...variantInputs.map(input => {
       const value = input.value as ProxyApp["variant"];
       const hint = host.translate(variantHints[value]);
       input.setAttribute("aria-label", hint);
-      return h("label", { class: "tip", "data-tip": hint }, input, h("span", {}, icon(variantIcons[value])));
+      return h("label", { class: "tip", "data-tip": hint }, input,
+        h("span", { "aria-hidden": "true" }, icon(variantIcons[value]), variantLabels[value]));
     }),
     h("span", { class: "segment-indicator", "aria-hidden": "true" }));
     const state = h("span", { class: "proxy-app-state" });
-    const quick = quickSwitch(app);
+    const cardQuick = quickSwitch(app, true);
+    const quick = quickSwitch(app, false);
+    const cardOpen = openButton(app, false);
     const open = openButton(app, false);
     const copy = h("button", {
       type: "button", class: "icon-button", "data-action": "copy", "data-app": app.id,
@@ -432,7 +460,7 @@ export function mountProxy(host: Host) {
     const restore = !custom && tipButton("restore", app, "rotate-ccw", "restore");
     const edit = tipButton("edit", app, "pencil", "edit");
     const remove = custom && tipButton("delete", app, "trash-2", "remove", "danger");
-    const viewLinks = h("span", { class: "proxy-app-links" }, edit, restore, remove);
+    const viewLinks = h("span", { class: "proxy-app-links" }, copyTip, edit, restore, remove);
     const editLinks = h("span", { class: "proxy-app-links", hidden: true },
       tipButton("save", app, "check", "save", "confirm"), tipButton("cancel", app, "x", "cancel"));
     // Deleting asks first, in the same place, because it cannot be undone.
@@ -440,38 +468,69 @@ export function mountProxy(host: Host) {
       h("span", { class: "setting-note" }, host.translate("proxyDeleteConfirm")),
       tipButton("confirm-delete", app, "trash-2", "remove", "danger"), tipButton("cancel", app, "x", "cancel"));
     const hint = h("p", { class: "setting-note proxy-command-hint", hidden: true }, host.translate("proxyCommandHint"));
-    const detail = h("div", { class: "collapse", id: `proxy-app-${app.id}-detail`, inert: true },
-      h("div", { class: "proxy-app-detail" },
-        h("span", { class: "setting-note" }, host.translate("proxyCommand")), code, field, viewLinks, editLinks,
-        confirmLinks, hint));
-    const disclosure = h("button", {
-      type: "button", class: "icon-button disclosure", "data-action": "toggle", "data-app": app.id,
-      "aria-controls": detail.id, "aria-label": host.translate("showCommand").replace("{app}", title(app)),
-    }, icon("chevron-right"));
-    const root = h("div", { class: "proxy-app" },
-      h("div", { class: "setting-row proxy-app-row" },
-        appIcon(app), h("span", { class: "setting-label" }, app.name),
-        h("span", { class: "proxy-app-meta" }, variant, state), quick.root, copyTip, open.root, disclosure),
-      detail);
+    const nameId = `proxy-app-${app.id}-name`;
+    const quickId = `proxy-app-${app.id}-quick`;
+    cardQuick.input.removeAttribute("aria-label");
+    cardQuick.input.setAttribute("aria-labelledby", `${quickId} ${nameId}`);
+    const link = h("button", {
+      type: "button", class: "tool-row-link", "data-action": "toggle", "data-app": app.id, "aria-labelledby": nameId,
+      "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal",
+    });
+    const form = h("span", { class: "proxy-card-form" });
+    const cardState = h("span", { class: "proxy-app-state" });
+    cardOpen.root.classList.add("proxy-card-open");
+    const root = h("div", { class: "tool-row proxy-card proxy-app-card" },
+      link,
+      h("span", { class: "tool-name" }, appIcon(app), h("strong", { id: nameId }, app.name)),
+      !custom && builtInLock(),
+      h("span", { class: "proxy-card-line" }, form, cardState),
+      cardQuick.root,
+      h("span", { class: "visually-hidden", id: quickId }, host.translate("quickStart")),
+      cardOpen.root);
+    const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
+      variant && h("div", { class: "setting-row" },
+        icon("layout-grid"), h("span", { class: "setting-label" }, host.translate("proxyForm")),
+        h("span", { class: "proxy-app-meta" }, state, variant)),
+      h("div", { class: "setting-row proxy-command-row" },
+        icon("terminal"),
+        h("div", { class: "proxy-command-main" },
+          h("span", { class: "setting-label" }, host.translate("proxyCommand")), code, field, hint),
+        h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks)),
+      h("div", { class: "setting-row" },
+        icon("zap"), h("span", { class: "setting-label" }, host.translate("quickStart")), quick.root),
+      h("footer", { class: "proxy-modal-footer" }, open.root));
 
     return {
       root,
+      panel,
       update(current) {
         const present = installed(current);
-        const isOpen = openApp === current.id;
+        const isOpen = modalOpen && subject?.kind === "app" && subject.id === current.id;
         const editing = isOpen && editingApp === current.id;
         root.toggleAttribute("data-missing", !present);
+        panel.toggleAttribute("data-missing", !present);
+        link.setAttribute("aria-expanded", String(isOpen));
         if (variant) variant.dataset.selection = current.variant;
         for (const input of variantInputs) input.checked = input.value === current.variant;
-        state.hidden = !installs || custom;
-        if (state.dataset.present !== String(present)) {
-          state.dataset.present = String(present);
-          state.replaceChildren(...[present && icon("check"),
+        const formKey = custom ? "custom" : current.variant;
+        if (form.dataset.form !== formKey) {
+          form.dataset.form = formKey;
+          form.replaceChildren(icon(custom ? "terminal" : variantIcons[current.variant]),
+            custom ? host.translate("proxyCommand") : variantLabels[current.variant]);
+          host.refreshIcons();
+        }
+        for (const node of [state, cardState]) {
+          node.hidden = !installs || custom;
+          if (node.dataset.present === String(present)) continue;
+          node.dataset.present = String(present);
+          node.replaceChildren(...[present && icon("check"),
             host.translate(present ? "proxyInstalled" : "proxyMissing")].filter(Boolean) as (Node | string)[]);
           host.refreshIcons();
         }
-        quick.input.checked = current.quickStart;
-        quick.input.disabled = !present || locked !== undefined;
+        for (const { input } of [quick, cardQuick]) {
+          input.checked = current.quickStart;
+          input.disabled = !present || locked !== undefined;
+        }
         for (const input of variantInputs) input.disabled = locked !== undefined;
         for (const [button, name] of [[edit, "edit"], [restore, "restore"], [remove, "remove"]] as const) {
           if (!button) continue;
@@ -479,12 +538,12 @@ export function mountProxy(host: Host) {
           lock(button, host.translate(name));
         }
         open.update(current);
+        cardOpen.update(current);
         copy.disabled = needsServer(current);
         copyTip.dataset.tip = host.translate(needsServer(current) ? "proxyNeedsServer" : "copyCommand");
         if (setIcon(copy, copiedApp === current.id ? "check" : "copy")) host.refreshIcons();
-        disclosure.setAttribute("aria-expanded", String(isOpen));
-        detail.toggleAttribute("data-open", isOpen);
-        detail.inert = !isOpen;
+        // The modal keeps the panel it shows while it closes.
+        panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
         code.textContent = resolved(current);
         code.hidden = editing;
         if (!editing) field.value = command(current);
@@ -501,13 +560,10 @@ export function mountProxy(host: Host) {
   const rowMotion = { duration: 240, easing: "cubic-bezier(.22, .7, .36, 1)" };
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-  /** Opens a new row from nothing, so the rows under it move down instead of jumping. */
+  /** Opens a new card from nothing. */
   function enter(root: HTMLElement): void {
     if (reducedMotion.matches || !root.animate) return;
-    const height = `${root.offsetHeight}px`;
-    root.style.overflow = "hidden";
-    settle(root.animate([{ height: "0px", opacity: 0 }, { height, opacity: 1 }], rowMotion),
-      () => { root.style.overflow = ""; });
+    root.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], rowMotion);
   }
 
   /** A hidden window can pause animations, so a timer also ends the change. */
@@ -519,7 +575,24 @@ export function mountProxy(host: Host) {
     }, rowMotion.duration + 80);
   }
 
-  /** Closes a removed row before it leaves, so the rows under it move up instead of jumping. */
+  /** Where each card of a grid stands now, so `glide` can move it from there. */
+  function places(container: HTMLElement): Map<Element, DOMRect> {
+    return new Map([...container.children].map(child => [child, child.getBoundingClientRect()]));
+  }
+
+  /** Moves the cards that changed place from where they stood, so the grid slides instead of jumping. */
+  function glide(before: Map<Element, DOMRect>): void {
+    if (reducedMotion.matches) return;
+    for (const [child, from] of before) {
+      if (!child.isConnected || child.hasAttribute("data-leaving") || !(child instanceof HTMLElement)) continue;
+      const to = child.getBoundingClientRect();
+      const x = from.left - to.left;
+      const y = from.top - to.top;
+      if (x || y) child.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], rowMotion);
+    }
+  }
+
+  /** Closes a removed card before it leaves. The cards after it then slide into its place. */
   function leave(root: HTMLElement): void {
     if (reducedMotion.matches || !root.animate) {
       root.remove();
@@ -527,24 +600,40 @@ export function mountProxy(host: Host) {
     }
     root.toggleAttribute("data-leaving", true);
     root.inert = true;
-    root.style.overflow = "hidden";
-    settle(root.animate([{ height: `${root.offsetHeight}px`, opacity: 1 }, { height: "0px", opacity: 0 }], rowMotion),
-      () => root.remove());
+    settle(root.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }],
+      { ...rowMotion, fill: "forwards" }), () => {
+      const container = root.parentElement;
+      if (!container) return;
+      const before = places(container);
+      before.delete(root);
+      root.remove();
+      glide(before);
+    });
   }
 
-  /** Keeps each row's element across updates, so its controls can animate between states. */
+  /** Keeps each card's element across updates, so its controls can animate between states. */
   function reconcile(container: HTMLElement, rows: Rows, build: (app: ProxyApp) => Row): void {
     const first = rows.size === 0;
+    // Measuring costs a layout, so it happens only when a card arrives.
+    const before = !first && settings!.apps.some(app => !rows.has(app.id)) ? places(container) : undefined;
     const added: HTMLElement[] = [];
-    const labels = [host.translate("open"), host.translate("proxyInstalled"), host.translate("variantApp"), host.quickStartHint()];
+    const labels = [
+      host.translate("open"), host.translate("proxyInstalled"), host.translate("variantApp"), host.translate("proxyBuiltIn"),
+      host.quickStartHint(),
+    ];
     let built = false;
     for (const app of settings!.apps) {
       const signature = JSON.stringify([app.name, app.icon, labels]);
       let entry = rows.get(app.id);
       if (entry?.signature !== signature) {
         const row = build(app);
-        if (entry) entry.row.root.replaceWith(row.root);
-        else if (!first) added.push(row.root);
+        if (entry) {
+          entry.row.root.replaceWith(row.root);
+          entry.row.panel.replaceWith(row.panel);
+        } else {
+          appPanels.append(row.panel);
+          if (!first) added.push(row.root);
+        }
         entry = { signature, row };
         rows.set(app.id, entry);
         built = true;
@@ -553,11 +642,12 @@ export function mountProxy(host: Host) {
     }
     for (const [id, entry] of rows) {
       if (settings!.apps.every(app => app.id !== id)) {
+        entry.row.panel.remove();
         leave(entry.row.root);
         rows.delete(id);
       }
     }
-    // A row that is closing keeps its place and does not count for the order.
+    // A card that is closing keeps its place and does not count for the order.
     settings!.apps.forEach((app, index) => {
       const root = rows.get(app.id)!.row.root;
       const placed = [...container.children].filter(child => !child.hasAttribute("data-leaving"));
@@ -565,6 +655,7 @@ export function mountProxy(host: Host) {
     });
     if (built) host.refreshIcons();
     added.forEach(enter);
+    if (before) glide(before);
   }
 
   function renderApps(): void {
@@ -581,6 +672,55 @@ export function mountProxy(host: Host) {
       : reachable === undefined ? "idle" : reachable ? "ok" : "error";
   }
 
+  /** Fills the modal's head for its subject, and shows that subject's panel. */
+  function renderModal(): void {
+    if (subject?.kind === "app" && !settings!.apps.some(app => app.id === (subject as { id: string }).id)) {
+      // A deleted tool takes its modal with it.
+      subject = undefined;
+      setModal(undefined);
+      return;
+    }
+    passthroughOpen.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "server"));
+    addButton.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "add"));
+    passthroughPort.textContent = `:${settings!.port}`;
+    if (!subject) return;
+    const app = subject.kind === "app" ? settings!.apps.find(entry => entry.id === (subject as { id: string }).id) : undefined;
+    const builtIn = subject.kind === "server" || (app !== undefined && defaultCommand(app) !== undefined);
+    modalTitle.textContent = app?.name ?? host.translate(subject.kind === "server" ? "proxyPassThrough" : "proxyAddCommand");
+    modalNote.textContent = builtIn ? host.translate("proxyBuiltIn") : "";
+    modalNote.hidden = !builtIn;
+    modalLock.hidden = !builtIn;
+    serverSettings.hidden = subject.kind !== "server";
+    addForm.hidden = subject.kind !== "add";
+    sync("modal", [subject, app?.icon], () => {
+      modalIcon.replaceChildren(app ? appIcon(app) : icon(subject!.kind === "server" ? "server" : "plus"));
+    });
+  }
+
+  /** Opens the modal for one card, or closes it. Focus goes back to the card that opened it. */
+  function setModal(next: Subject | undefined, trigger?: HTMLElement): void {
+    const previous = modalTrigger;
+    if (next) {
+      subject = next;
+      modalTrigger = trigger;
+    }
+    modalOpen = next !== undefined;
+    editingApp = undefined;
+    deletingApp = undefined;
+    addIcons.hidden = true;
+    addIconButton.setAttribute("aria-expanded", "false");
+    modal.toggleAttribute("data-open", modalOpen);
+    modal.inert = !modalOpen;
+    if (next?.kind === "add") resetAdding();
+    renderLists();
+    if (next) (next.kind === "add" ? addName : modalClose).focus();
+    else if (!view.hidden) {
+      const back = previous?.isConnected && !previous.closest("[data-leaving]") ? previous
+        : !addButton.disabled && !clientPanel.hidden ? addButton : view.querySelector<HTMLElement>("h1");
+      back?.focus({ preventScroll: true });
+    }
+  }
+
   function renderLists(): void {
     if (!settings) return;
     renderAddresses();
@@ -589,6 +729,7 @@ export function mountProxy(host: Host) {
     renderWindow();
     renderApps();
     renderServerState();
+    renderModal();
   }
 
   function checkServer(force = false): void {
@@ -669,9 +810,8 @@ export function mountProxy(host: Host) {
       }).catch(() => {});
     }
     if (action === "toggle") {
-      openApp = openApp === app.id ? undefined : app.id;
-      editingApp = undefined;
-      deletingApp = undefined;
+      setModal({ kind: "app", id: app.id }, (event.target as Element).closest<HTMLElement>("[data-action]")!);
+      return;
     }
     if (action === "edit") editingApp = app.id;
     if (action === "cancel") {
@@ -685,26 +825,20 @@ export function mountProxy(host: Host) {
       host.update(current => ({ ...current, apps: current.apps.filter(entry => entry.id !== app.id) }));
     }
     if (action === "save") {
-      const value = apps.querySelector<HTMLInputElement>(`[data-command="${app.id}"]`)!.value.trim();
+      const value = appPanels.querySelector<HTMLInputElement>(`[data-command="${app.id}"]`)!.value.trim();
       if (!value) return;
       updateApp(app.id, current => ({ ...current, command: value === defaultCommand(app) ? null : value }));
       editingApp = undefined;
     }
     renderLists();
-    if (action === "edit") apps.querySelector<HTMLInputElement>(`[data-command="${app.id}"]`)?.focus();
+    if (action === "edit") appPanels.querySelector<HTMLInputElement>(`[data-command="${app.id}"]`)?.focus();
   }
 
-  function setAdding(adding: boolean): void {
-    addButton.hidden = adding;
-    addForm.hidden = !adding;
-    addIcons.hidden = true;
-    addIconButton.setAttribute("aria-expanded", "false");
-    if (adding) {
-      addName.value = "";
-      addCommand.value = "";
-      chooseIcon(customIcons[0]);
-      addName.focus();
-    }
+  /** The add form starts empty each time its modal opens, so input left in it earlier does not come back. */
+  function resetAdding(): void {
+    addName.value = "";
+    addCommand.value = "";
+    chooseIcon(customIcons[0]);
   }
 
   function chooseIcon(name: string): void {
@@ -772,32 +906,37 @@ export function mountProxy(host: Host) {
     addressDelay = window.setTimeout(saveServerAddress, 500);
   });
   serverAddress.addEventListener("change", saveServerAddress);
-  apps.addEventListener("click", act);
-  apps.addEventListener("change", act);
-  apps.addEventListener("keydown", event => {
+  for (const container of [apps, appPanels]) {
+    container.addEventListener("click", act);
+    container.addEventListener("change", act);
+  }
+  appPanels.addEventListener("keydown", event => {
     const field = event.target instanceof HTMLInputElement && event.target.dataset.command;
     if (!field) return;
-    if (event.key === "Enter") apps.querySelector<HTMLElement>(`[data-action="save"][data-app="${field}"]`)?.click();
+    if (event.key === "Enter") appPanels.querySelector<HTMLElement>(`[data-action="save"][data-app="${field}"]`)?.click();
     if (event.key === "Escape") {
+      // Escape leaves the edit first. The modal stays open.
       event.stopPropagation();
-      apps.querySelector<HTMLElement>(`[data-action="cancel"][data-app="${field}"]`)?.click();
+      appPanels.querySelector<HTMLElement>(`[data-action="cancel"][data-app="${field}"]`)?.click();
     }
   });
   // Leaving the view discards unsaved input, so it does not reappear later.
   new MutationObserver(() => {
     if (!view.hidden) return;
     setLogOpen(false);
-    setAdding(false);
-    editingApp = undefined;
-    deletingApp = undefined;
-    renderLists();
+    setModal(undefined);
   }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("pointerdown", event => {
     if (addIcons.hidden || (event.target instanceof Node && addIconButton.parentElement!.contains(event.target))) return;
     addIcons.hidden = true;
     addIconButton.setAttribute("aria-expanded", "false");
   });
-  addButton.addEventListener("click", () => setAdding(true));
+  addButton.addEventListener("click", () => setModal({ kind: "add" }, addButton));
+  passthroughOpen.addEventListener("click", () => setModal({ kind: "server" }, passthroughOpen));
+  modalClose.addEventListener("click", () => setModal(undefined));
+  modal.addEventListener("pointerdown", event => {
+    if (event.target === modal) setModal(undefined);
+  });
   addIconButton.addEventListener("click", () => {
     addIcons.hidden = !addIcons.hidden;
     addIconButton.setAttribute("aria-expanded", String(!addIcons.hidden));
@@ -809,9 +948,9 @@ export function mountProxy(host: Host) {
     addIcons.hidden = true;
     addIconButton.setAttribute("aria-expanded", "false");
   });
-  addForm.addEventListener("reset", () => window.setTimeout(() => setAdding(false)));
-  addForm.addEventListener("keydown", event => {
-    if (event.key === "Escape") setAdding(false);
+  addForm.addEventListener("reset", event => {
+    event.preventDefault();
+    setModal(undefined);
   });
   addForm.addEventListener("submit", event => {
     event.preventDefault();
@@ -827,7 +966,7 @@ export function mountProxy(host: Host) {
       variant: "code",
     };
     host.update(current => ({ ...current, apps: [...current.apps, app] }));
-    setAdding(false);
+    setModal(undefined);
   });
   function setWindow(mode: WindowMode | undefined, trigger?: HTMLElement): void {
     if (windowMode === mode) return;
@@ -855,15 +994,22 @@ export function mountProxy(host: Host) {
     host.update(current => current.allowed.includes(address) || current.allowed.length >= maxAllowed
       ? current : { ...current, allowed: [...current.allowed, address] });
   }
-  serverPanel.addEventListener("click", listAction);
+  serverSettings.addEventListener("click", listAction);
   logList.addEventListener("click", listAction);
   logToggle.addEventListener("click", () => setLogOpen(true));
   logClose.addEventListener("click", () => setLogOpen(false));
   logPanel.addEventListener("pointerdown", event => {
     if (event.target === logPanel) setLogOpen(false);
   });
+  // Escape closes the top layer only: the list window, then the icon picker, then the modal.
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") setLogOpen(false);
+    if (event.key !== "Escape") return;
+    if (windowMode) setLogOpen(false);
+    else if (!addIcons.hidden) {
+      addIcons.hidden = true;
+      addIconButton.setAttribute("aria-expanded", "false");
+      addIconButton.focus();
+    } else if (modalOpen) setModal(undefined);
   });
   // The server's card in Tools leads to the server, whatever role was showing last.
   serverCard.addEventListener("click", event => {
@@ -887,7 +1033,7 @@ export function mountProxy(host: Host) {
       lock(roles);
       for (const field of [port, allow, serverAddress]) lock(field.closest<HTMLElement>(".setting-row")!);
       lock(addButton);
-      serverPanel.toggleAttribute("data-locked", locked !== undefined);
+      serverSettings.toggleAttribute("data-locked", locked !== undefined);
       roleCaption.textContent = host.translate(current.role === "server" ? "roleServerCaption" : "roleClientCaption");
       addName.placeholder = host.translate("proxyName");
       addCommand.placeholder = host.translate("proxyCommand");

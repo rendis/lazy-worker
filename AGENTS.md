@@ -54,6 +54,7 @@
 - Screen Sharing is macOS's own, so Lazy Worker adds no permission for it: any device with Control reads its state, and only the person at the exposed device turns it on. Open a screen with `vnc://` built from the validated `Destination` of a controlled device, from the main window only.
 - Keep the proxy request log in memory with a fixed size. Drop the oldest entry first and clear the log when the server stops.
 - Show a live list, such as the proxy requests, in a `.log-overlay` window over the view, so the layout under it does not move. Keep the overlay row at the overlay's own height, so a long list scrolls inside the window and never makes the panel scroll.
+- Open the settings of a card in a modal built on `.log-overlay`, one per view, which swaps its panel with `hidden` for each card. Close it on Escape, its close button, and an outside click, return focus to the card, and let Escape close only the top window. Open the tips of its last line upward, because a hidden tip still adds to its scroll area.
 - Show at most three entries of a list inside a row. Put the rest behind a count that opens the full list in that window.
 - Filter a field as the user types when its value has a fixed alphabet, and show its error in the row's own note.
 - Center the macOS window buttons in the 42 px title bar through `trafficLightPosition`. Its `y` plus the 16 px button height gives the height of the band that centers them.

@@ -1347,11 +1347,11 @@ h1:focus { outline: none; }
   white-space: nowrap;
 }
 .text-link:hover:enabled { color: var(--text); }
-.text-link:enabled:active, .icon-button:enabled:active, .proxy-add-button:enabled:active { box-shadow: none; }
+.text-link:enabled:active, .icon-button:enabled:active { box-shadow: none; }
 .danger-link { color: var(--pending-color); }
 .proxy-addresses { display: grid; justify-items: end; gap: 2px; }
 .proxy-address { display: flex; align-items: center; gap: 4px; }
-.proxy-address code, .proxy-app-detail code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.proxy-address code, .proxy-command-main code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 #proxy-port { width: 76px; text-align: end; }
 .proxy-access { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; }
 .proxy-access form { display: flex; align-items: center; gap: 2px; }
@@ -1475,7 +1475,7 @@ h1:focus { outline: none; }
 .proxy-state:not([data-tone="idle"])::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--online); }
 .proxy-state[data-tone="error"]::before { background: var(--control-accent); }
 .proxy-state[data-tone="error"] { color: var(--pending-color); }
-#proxy-server:not([hidden]), #proxy-client:not([hidden]), .proxy-add-form:not([hidden]) { animation: view-enter .18s ease-out; }
+#proxy-server:not([hidden]), #proxy-client:not([hidden]) { animation: view-enter .18s ease-out; }
 .brand-icon {
   display: block;
   flex: none;
@@ -1487,12 +1487,9 @@ h1:focus { outline: none; }
 }
 .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name .brand-icon { width: 19px; height: 19px; }
-.proxy-app { border-bottom: 1px solid var(--hairline); }
-.proxy-app-row { grid-template-columns: 20px auto minmax(0, 1fr) auto auto auto auto; border-bottom: 0; }
 .proxy-app-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .proxy-app-state { display: inline-flex; align-items: center; gap: 4px; color: var(--secondary); font-size: 13px; }
 .proxy-app-state .lucide { width: 14px; height: 14px; color: var(--online); }
-.proxy-app[data-missing] :is(.proxy-app-row > .lucide, .proxy-app-row > .brand-icon, .setting-label, .proxy-app-state) { opacity: .55; }
 .open-button {
   display: inline-flex;
   align-items: center;
@@ -1511,26 +1508,14 @@ h1:focus { outline: none; }
 .open-button:hover:enabled { background: var(--choice-hover); }
 .open-button .lucide { width: 14px; height: 14px; }
 .open-button:disabled { background: var(--track); color: var(--secondary); box-shadow: none; }
-.disclosure .lucide { transition: transform .16s ease; }
-.disclosure[aria-expanded="true"] .lucide { transform: rotate(90deg); }
-.proxy-app-detail {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 12px;
-  padding: 0 2px 12px 34px;
-}
-.proxy-app-detail code { overflow-wrap: anywhere; }
 .proxy-app-links { display: flex; align-items: center; gap: 2px; }
 .proxy-delete-confirm .setting-note { margin-inline-end: 6px; color: var(--pending-color); white-space: nowrap; }
-.proxy-command-hint { grid-column: 2 / -1; }
-.proxy-add-button { width: 100%; border-width: 0 0 1px; background: transparent; color: var(--secondary); text-align: start; }
-.proxy-add-button:hover:enabled { color: var(--text); }
-.proxy-add-form .setting-row { grid-template-columns: 30px minmax(0, 1fr) auto; border-bottom: 0; padding-bottom: 2px; }
-.proxy-add-form { padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
-.proxy-add-form > .setting-note { padding-inline-start: 44px; }
+.proxy-add-form .setting-row { grid-template-columns: 30px minmax(0, 1fr); }
+/* The add form is short, so its icon picker may open past the modal's edge instead of being clipped by its scroll area. */
+.proxy-modal-body:has(> .proxy-add-form:not([hidden])) { overflow: visible; }
+.proxy-add-form .proxy-icons { inset: calc(100% + 6px) auto auto 0; }
+.proxy-add-hint { padding: 8px 2px 0 44px; }
 .proxy-add-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
-.proxy-add-actions { display: flex; gap: 4px; }
 .proxy-icon-picker { position: relative; }
 .proxy-icon-picker > .icon-button { border: 1px solid var(--hairline); color: var(--text); }
 .proxy-icons {
@@ -1615,7 +1600,7 @@ h1:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
   .power::before, .power .lucide { transform: none; }
-  [data-module-view]:not([hidden]), #proxy-server, #proxy-client, .proxy-add-form { animation: none !important; }
+  [data-module-view]:not([hidden]), #proxy-server, #proxy-client { animation: none !important; }
 }
 
 /* The first-run setup covers the panel. The canvas stays visible, so the theme crossfades under it. */
@@ -1913,7 +1898,7 @@ h1:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { .remote-banner[data-state="lost"] .remote-banner-dot { animation: none; } }
 @media (max-width: 580px) { .workspace[data-remote] { grid-template-rows: auto auto 1fr; } }
 /* The address list belongs to the person at the device, so a window that controls it only shows the list. */
-#proxy-server[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
+#proxy-server-settings[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
 /* A card: its name and pin on top, its status in the middle, Quick start and power at the bottom. */
 .tool-catalog > .tool-row {
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -1958,3 +1943,67 @@ h1:focus { outline: none; }
 .tool-pin:hover { background: var(--glass); color: var(--text); }
 .tool-pin[aria-pressed="true"] { opacity: 1; color: var(--choice); transform: rotate(-35deg); }
 .tool-pin-tip[data-tip]::after { right: -4px; }
+
+/* AI proxy: servers and client tools stand as cards like the tools in Tools. A card opens its settings in the modal. */
+.proxy-cards { --catalog-power-size: 34px; margin-top: 10px; }
+.proxy-card .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
+.proxy-built-in { grid-area: pin; z-index: 2; justify-self: end; }
+.proxy-built-in[data-tip]::after { right: -4px; left: auto; }
+.proxy-card-line { grid-area: status; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+/* The port comes first: the status after it keeps room for its longest word, so the line never shifts. */
+.proxy-card-port { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.proxy-card-form { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 13px; }
+.proxy-card-form .lucide { width: 15px; height: 15px; }
+.proxy-card-line .proxy-app-state:not([hidden])::before { content: "·"; margin-inline-end: 4px; color: var(--secondary); }
+.proxy-card-line .proxy-app-state .lucide { display: none; }
+.proxy-card-open { grid-area: power; z-index: 2; justify-self: end; }
+.proxy-card[data-missing] :is(.tool-name, .proxy-card-line) { opacity: .55; }
+.proxy-requests { margin-top: 12px; border-top: 1px solid var(--hairline); }
+.proxy-add-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 112px;
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 14px;
+  font-weight: 620;
+  transition: border-color .2s ease, color .2s ease, background-color .2s ease;
+}
+.proxy-add-card .lucide { width: 22px; height: 22px; }
+.proxy-add-card:hover:enabled { border-color: var(--secondary); background: var(--glass); color: var(--text); }
+.proxy-add-card:disabled { opacity: .6; }
+.proxy-modal {
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(560px, 100%);
+  height: auto;
+  max-height: 100%;
+  padding: 16px 18px 18px;
+}
+.proxy-modal header { align-items: flex-start; padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
+.proxy-modal-icon { display: grid; place-items: center; width: 26px; height: 26px; color: var(--secondary); }
+.proxy-modal-icon :is(.lucide, .brand-icon) { width: 22px; height: 22px; }
+.proxy-modal-heading { min-width: 0; }
+.proxy-modal-title { display: flex; align-items: center; gap: 7px; }
+.proxy-modal h2 { font-size: 19px; }
+#proxy-modal-lock { display: inline-flex; color: var(--secondary); }
+#proxy-modal-lock[hidden] { display: none; }
+#proxy-modal-lock .lucide { width: 15px; height: 15px; }
+.proxy-modal-body { min-height: 0; overflow-x: hidden; overflow-y: auto; }
+/* A hidden tip still adds to the scroll area, so the tips of the last line open upward, inside the modal. */
+.proxy-modal-panel > :last-child :is(.switch[data-quick-start-hint], .tip[data-tip], .reason[data-tip])::after { top: auto; bottom: calc(100% + 8px); }
+.proxy-modal-panel .setting-row:last-of-type { border-bottom: 0; }
+.proxy-modal-panel[data-missing] .proxy-app-state { color: var(--pending-color); }
+.proxy-modal .mini-segments label > span { display: inline-flex; align-items: center; gap: 6px; }
+.proxy-command-row { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; }
+.proxy-command-row > .lucide { margin-top: 2px; }
+.proxy-command-main { display: grid; gap: 6px; min-width: 0; }
+.proxy-command-main code { overflow-wrap: anywhere; color: var(--secondary); }
+.proxy-command-actions { display: flex; align-items: center; }
+.proxy-modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }

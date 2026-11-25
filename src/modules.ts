@@ -54,7 +54,7 @@ function label(node: HTMLElement, message: Message): void {
   node.textContent = messages.en[message];
 }
 
-function mountStatus(status: HTMLElement, id: ToolId): void {
+export function mountStatus(status: HTMLElement, id: ToolId): void {
   status.dataset.toolStatus = id;
   const content = document.createElement("span");
   content.className = "tool-status-content";

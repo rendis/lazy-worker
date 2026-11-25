@@ -309,38 +309,28 @@
             </div>
 
             <div id="proxy-server">
-              <div class="setting-row">
-                <i data-lucide="link"></i>
-                <span class="setting-label" data-text="proxyAddress">Address</span>
-                <div class="proxy-addresses" id="proxy-addresses"></div>
-              </div>
-              <div class="setting-row">
-                <i data-lucide="hash"></i>
-                <label class="setting-label" for="proxy-port" data-text="proxyPort">Port</label>
-                <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
-              </div>
-              <div class="setting-row">
-                <i data-lucide="shield"></i>
-                <div>
-                  <span class="setting-label" data-text="proxyAccess">Access</span>
-                  <p class="setting-note" id="proxy-access-note"></p>
-                </div>
-                <div class="proxy-access">
-                  <ul class="chips" id="proxy-allowed"></ul>
-                  <form id="proxy-allow-form" novalidate>
-                    <input class="field" id="proxy-allow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"
-                      placeholder="192.168.1.33" maxlength="15" data-label="proxyAllow" aria-label="Allow an IP address"
-                      aria-describedby="proxy-access-note" disabled />
-                    <button type="submit" class="icon-button" data-label="proxyAllow" aria-label="Allow an IP address"><i data-lucide="plus"></i></button>
-                  </form>
+              <h2 class="section-label" data-text="proxyServers">Servers</h2>
+              <div class="tool-catalog proxy-cards" id="proxy-server-cards">
+                <div class="tool-row proxy-card" id="proxy-passthrough-card">
+                  <button class="tool-row-link" type="button" id="proxy-passthrough-open" aria-labelledby="proxy-passthrough-name"
+                    aria-haspopup="dialog" aria-expanded="false" aria-controls="proxy-modal"></button>
+                  <span class="tool-name"><i data-lucide="server"></i><strong id="proxy-passthrough-name" data-text="proxyPassThrough">Pass-through</strong></span>
+                  <span class="tip option-info proxy-built-in" tabindex="0" role="img" data-tip-text="proxyBuiltIn"><i data-lucide="lock-keyhole" aria-hidden="true"></i></span>
+                  <span class="proxy-card-line">
+                    <span class="proxy-card-port" id="proxy-passthrough-port"></span>
+                    <span class="status" data-tool-status="proxy" data-mode="off" role="status">Off</span>
+                  </span>
+                  <label class="switch catalog-switch" data-quick-start-hint>
+                    <input type="checkbox" role="switch" data-tool-include="proxy" aria-labelledby="proxy-passthrough-quick proxy-passthrough-name" disabled /><span aria-hidden="true"></span>
+                  </label>
+                  <span class="visually-hidden" id="proxy-passthrough-quick" data-text="quickStart">Quick start</span>
+                  <button class="power catalog-power" type="button" role="switch" aria-checked="false" data-tool-power="proxy"
+                    aria-labelledby="proxy-passthrough-name" disabled>
+                    <i data-lucide="power"></i>
+                  </button>
                 </div>
               </div>
-              <div class="setting-row">
-                <i data-lucide="monitor"></i>
-                <span class="setting-label" data-text="proxyPeers">Connected</span>
-                <ul class="proxy-peers" id="proxy-peers"></ul>
-              </div>
-              <div class="setting-row">
+              <div class="setting-row proxy-requests">
                 <i data-lucide="scroll-text"></i>
                 <span class="setting-label" data-text="proxyLog">Requests</span>
                 <div class="proxy-log-summary">
@@ -366,30 +356,12 @@
                 </div>
               </div>
               <h2 class="section-label" data-text="proxyOpenWith">Open through the proxy</h2>
-              <div id="proxy-apps"></div>
-              <button type="button" class="setting-row proxy-add-button" id="proxy-add-button" disabled>
-                <i data-lucide="plus"></i><span class="setting-label" data-text="proxyAddCommand">Other command</span>
-              </button>
-              <form class="proxy-add-form" id="proxy-add-form" hidden>
-                <div class="setting-row">
-                  <div class="proxy-icon-picker">
-                    <button type="button" class="icon-button" id="proxy-add-icon" data-label="proxyIcon" aria-label="Icon"
-                      aria-expanded="false" aria-controls="proxy-add-icons"></button>
-                    <div class="proxy-icons" id="proxy-add-icons" role="group" data-label="proxyIcon" aria-label="Icon" hidden></div>
-                  </div>
-                  <div class="proxy-add-fields">
-                    <input class="field" id="proxy-add-name" type="text" autocomplete="off" spellcheck="false" required
-                      data-label="proxyName" aria-label="Name" />
-                    <input class="field proxy-command-field" id="proxy-add-command" type="text" autocomplete="off" spellcheck="false" required
-                      data-label="proxyCommand" aria-label="Command" />
-                  </div>
-                  <div class="proxy-add-actions">
-                    <button type="submit" class="icon-button confirm" data-label="save" aria-label="Save"><i data-lucide="check"></i></button>
-                    <button type="reset" class="icon-button" data-label="cancel" aria-label="Cancel"><i data-lucide="x"></i></button>
-                  </div>
-                </div>
-                <p class="setting-note" data-text="proxyCustomHint">The proxy is added to the command.</p>
-              </form>
+              <div class="tool-catalog proxy-cards" id="proxy-apps">
+                <button type="button" class="proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
+                  aria-controls="proxy-modal" disabled>
+                  <i data-lucide="plus"></i><span data-text="proxyAddCommand">Other command</span>
+                </button>
+              </div>
             </div>
           </section>
         </div>
@@ -678,6 +650,81 @@
           </footer>
         </div>
       </section>
+      <div class="log-overlay" id="proxy-modal" inert>
+        <section class="log-window proxy-modal" role="dialog" aria-labelledby="proxy-modal-title" aria-describedby="proxy-modal-note">
+          <header>
+            <span class="proxy-modal-icon" id="proxy-modal-icon"></span>
+            <div class="proxy-modal-heading">
+              <div class="proxy-modal-title"><h2 id="proxy-modal-title"></h2><span id="proxy-modal-lock" aria-hidden="true" hidden><i data-lucide="lock-keyhole"></i></span></div>
+              <p class="setting-note" id="proxy-modal-note"></p>
+            </div>
+            <button type="button" class="icon-button" id="proxy-modal-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <div class="proxy-modal-body" id="proxy-modal-body">
+            <div class="proxy-modal-panel" id="proxy-server-settings" hidden>
+              <div class="setting-row">
+                <i data-lucide="hash"></i>
+                <label class="setting-label" for="proxy-port" data-text="proxyPort">Port</label>
+                <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
+              </div>
+              <div class="setting-row">
+                <i data-lucide="link"></i>
+                <span class="setting-label" data-text="proxyAddress">Address</span>
+                <div class="proxy-addresses" id="proxy-addresses"></div>
+              </div>
+              <div class="setting-row">
+                <i data-lucide="shield"></i>
+                <div>
+                  <span class="setting-label" data-text="proxyAccess">Access</span>
+                  <p class="setting-note" id="proxy-access-note"></p>
+                </div>
+                <div class="proxy-access">
+                  <ul class="chips" id="proxy-allowed"></ul>
+                  <form id="proxy-allow-form" novalidate>
+                    <input class="field" id="proxy-allow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"
+                      placeholder="192.168.1.33" maxlength="15" data-label="proxyAllow" aria-label="Allow an IP address"
+                      aria-describedby="proxy-access-note" disabled />
+                    <button type="submit" class="icon-button" data-label="proxyAllow" aria-label="Allow an IP address"><i data-lucide="plus"></i></button>
+                  </form>
+                </div>
+              </div>
+              <div class="setting-row">
+                <i data-lucide="monitor"></i>
+                <span class="setting-label" data-text="proxyPeers">Connected</span>
+                <ul class="proxy-peers" id="proxy-peers"></ul>
+              </div>
+              <div class="setting-row">
+                <i data-lucide="zap"></i>
+                <span class="setting-label" id="proxy-server-quick" data-text="quickStart">Quick start</span>
+                <label class="switch" data-quick-start-hint>
+                  <input type="checkbox" role="switch" data-tool-include="proxy" aria-labelledby="proxy-server-quick proxy-passthrough-name" disabled /><span aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+            <div id="proxy-app-panels"></div>
+            <form class="proxy-modal-panel proxy-add-form" id="proxy-add-form" hidden>
+              <div class="setting-row">
+                <div class="proxy-icon-picker">
+                  <button type="button" class="icon-button" id="proxy-add-icon" data-label="proxyIcon" aria-label="Icon"
+                    aria-expanded="false" aria-controls="proxy-add-icons"></button>
+                  <div class="proxy-icons" id="proxy-add-icons" role="group" data-label="proxyIcon" aria-label="Icon" hidden></div>
+                </div>
+                <div class="proxy-add-fields">
+                  <input class="field" id="proxy-add-name" type="text" autocomplete="off" spellcheck="false" required
+                    data-label="proxyName" aria-label="Name" />
+                  <input class="field proxy-command-field" id="proxy-add-command" type="text" autocomplete="off" spellcheck="false" required
+                    data-label="proxyCommand" aria-label="Command" />
+                </div>
+              </div>
+              <p class="setting-note proxy-add-hint" data-text="proxyCustomHint">The proxy is added to the command.</p>
+              <footer class="proxy-modal-footer">
+                <button type="reset" class="text-link" data-text="cancel">Cancel</button>
+                <button type="submit" class="open-button"><i data-lucide="check"></i><span data-text="save">Save</span></button>
+              </footer>
+            </form>
+          </div>
+        </section>
+      </div>
       <div class="log-overlay" id="proxy-log-window" inert>
         <section class="log-window" role="dialog" aria-labelledby="proxy-log-title">
           <header>
