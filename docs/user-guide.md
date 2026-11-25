@@ -93,9 +93,10 @@ On the computer that uses the connection:
 - A desktop app cannot send a key. Its proxy takes connections from this Mac without one, lists each one under **Requests** (time, target, and result, never the content), and closes when the app quits. Quit the app before you open it from Lazy Worker: an app that is already open cannot take the proxy.
 - A computer never lists its own Pass-through. It shows in the group of that computer on your other computers.
 - **Connected** in the Pass-through window counts the computers that use it now. **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its button to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
-- Claude and Codex have one row each. Choose **App** for the desktop app or **Code** for the command-line tool. A tool that is not installed shows **Not detected** and stays off.
+- Claude and Codex have one row each. Choose **App** for the desktop app or **Code** for the command-line tool. Each form shows a dot when it is installed on this Mac, and a ring when it is not, so you see both at once. Its tip says which. A tool that is not installed shows **Not detected** and stays off.
 - A command-line tool needs a terminal for its interface, so it opens in Terminal, in your home folder. The desktop app opens directly.
-- Open **Advanced** in a tool to see its command. **Edit** changes it, and **Restore** brings back the built-in command. Switching between App and Code also restores it. The copy button copies a command that leaves from this Mac.
+- Open **Advanced** in a tool to see the exact line that its route runs. `•••` stands for a key, and `<port>` for a port that each launch gets. Claude and Codex run as they ship, so their line cannot be edited. A command of your own can.
+- The copy button copies that line, to run in any terminal. When the route leaves from this Mac with your own plan, it copies the plain command. Any other route needs a key: the copy gets a listener and a key of its own, and only the clipboard gets the full line, marked so that clipboard managers skip it. **Copied lines** then lists it with the time and **Revoke**. Treat it like an API key: anyone with the line can use this route from this Mac until you revoke it, nothing uses it for 30 minutes, the route stops being shared or the computer is removed, or Lazy Worker quits. A desktop app cannot use a copied line.
 - **Other command** adds a tool of your own. Enter a name and the command that starts it. The command runs as you write it. Through a Pass-through, it gets the proxy in `HTTPS_PROXY`. **Delete** asks before it removes the command.
 - The Quick start switch works on the server and on each client. **Start selected** starts a marked server and opens each marked client in the form you chose, App or Code. **Stop selected** stops the server and leaves the clients open.
 - Before this version, a client could use a Pass-through by its typed address. That address is gone. Such a client now leaves from this Mac, and the bell says so once.
@@ -117,6 +118,22 @@ On the other computer, open **AI**, choose **Client**, and select a tool. Under 
 - Only the hub changes what it shares. The other computer cannot turn these choices on or off.
 - The hub needs **Control** on the other computer. When the person there turns **Control** off, the connections end at once.
 - Each use shows in the security log of the hub. The other computer logs a connection that it could not hand over.
+
+#### Share your Claude plan
+
+The hub can also share its Claude sign-in, so Claude Code on a computer it controls uses the hub's Claude plan. The sign-in never leaves the hub.
+
+On the hub:
+
+1. In Terminal, run `claude setup-token` and follow its steps. It shows a long token.
+2. Open **AI**, choose **Server**, and select **Claude sign-in**. Paste the token and select **Save**. **Test** asks Anthropic for its models with it. The token goes to the Keychain, and Lazy Worker never shows it again. **Replace** and **Remove** change it.
+3. Open **Devices**, open the computer, and turn on **Your Claude plan (sign-in)** in its **Share** tab.
+
+On the other computer, select **Claude**, choose **Code**, and choose **Claude plan (shared sign-in)** in the group of the hub. Lazy Worker opens Claude Code with a token of its own launch in place of the sign-in. The hub swaps it for its sign-in on each request, so the plan's own models answer.
+
+- Only Claude Code uses a shared sign-in. The desktop app and commands of your own cannot.
+- What the other computers do counts toward the limits of your plan.
+- An API key is not a sign-in token. Add an API key as a provider server instead.
 
 ## Devices
 
