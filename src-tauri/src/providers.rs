@@ -36,7 +36,10 @@ use std::{
     collections::HashMap,
     net::{Ipv4Addr, TcpListener},
     path::PathBuf,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, Weak,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -65,6 +68,8 @@ struct Inner {
     /// The gateways that live for one launch, by launch id.
     own: Mutex<HashMap<String, Gateway>>,
     errors: Mutex<HashMap<String, &'static str>>,
+    /// True once this launch read the saved keys (`warm_up`).
+    warmed: AtomicBool,
     /// The HTTP clients of the streams that paired devices send here.
     device_upstreams: Upstreams,
     handoff: PathBuf,
@@ -119,6 +124,7 @@ impl Providers {
             saved: Mutex::default(),
             own: Mutex::default(),
             errors: Mutex::default(),
+            warmed: AtomicBool::new(false),
             device_upstreams: Upstreams::default(),
             handoff,
             program,
@@ -157,6 +163,26 @@ impl Providers {
     /// A stream of another device reaches a server only while its gateway is on here.
     pub fn check_stream(&self, id: &str) -> Result<(), &'static str> {
         self.is_on(id).then_some(()).ok_or("providerOff")
+    }
+
+    /// Reads each saved key once and drops it at once, so a Keychain prompt shows now, while the
+    /// person is at this Mac, and not later when another device turns a server on. It runs once per
+    /// launch and answers nothing: a key that cannot be read leaves `providerKeyFailed` in its status.
+    pub fn warm_up(&self, servers: &[ProviderServer]) {
+        if self.0.warmed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        for server in servers {
+            match self.0.keys.get(&server.id) {
+                // The key is wiped when it drops here.
+                Ok(key) => drop(key),
+                Err(error) => {
+                    if let Ok(mut errors) = self.0.errors.lock() {
+                        errors.entry(server.id.clone()).or_insert(error);
+                    }
+                }
+            }
+        }
     }
 
     pub fn statuses(&self, servers: &[ProviderServer]) -> Vec<Status> {
@@ -574,7 +600,7 @@ pub fn test_providers(keys: Box<dyn KeyStore>, directory: &std::path::Path) -> P
 mod tests {
     use super::*;
     use settings::tests::sample;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     fn directory(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!("lw-prov-{name}-{}", std::process::id()));
@@ -720,6 +746,65 @@ mod tests {
         assert_eq!(providers.0.sessions.check(&server.id, &token), None, "the token ended with its process");
         assert!(providers.is_on(&server.id));
         providers.stop(&server.id);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A store that counts each read of a key and can refuse them all.
+    #[derive(Default)]
+    struct Counted {
+        keys: MemoryKeys,
+        reads: Mutex<HashMap<String, usize>>,
+        refuse: AtomicBool,
+    }
+
+    impl KeyStore for Arc<Counted> {
+        fn set(&self, id: &str, key: &str) -> Result<(), &'static str> {
+            self.keys.set(id, key)
+        }
+        fn get(&self, id: &str) -> Result<Option<keys::Secret>, &'static str> {
+            *self.reads.lock().unwrap().entry(id.to_owned()).or_default() += 1;
+            if self.refuse.load(Ordering::SeqCst) {
+                return Err("providerKeyFailed");
+            }
+            self.keys.get(id)
+        }
+        fn has(&self, id: &str) -> Result<bool, &'static str> {
+            self.keys.has(id)
+        }
+        fn delete(&self, id: &str) -> Result<(), &'static str> {
+            self.keys.delete(id)
+        }
+    }
+
+    #[test]
+    fn the_warm_up_reads_each_saved_key_once_per_launch_and_answers_nothing() {
+        let dir = directory("warm");
+        let store = Arc::new(Counted::default());
+        let providers = test_providers(Box::new(store.clone()), &dir);
+        let first = sample();
+        let mut second = sample();
+        second.id = "p-other".into();
+        providers.set_key(&first.id, "sk-very-secret").unwrap();
+        providers.set_key(&second.id, "sk-other-secret").unwrap();
+        store.reads.lock().unwrap().clear();
+        let servers = [first.clone(), second.clone()];
+        providers.warm_up(&servers);
+        assert_eq!(*store.reads.lock().unwrap(), HashMap::from([(first.id.clone(), 1), (second.id.clone(), 1)]));
+        // Once per launch: a second call reads nothing.
+        providers.warm_up(&servers);
+        assert_eq!(store.reads.lock().unwrap().values().sum::<usize>(), 2);
+        // Nothing of the key is kept or shown.
+        let shown = serde_json::to_string(&(providers.statuses(&servers), providers.public(&servers), providers.shared(&servers, true))).unwrap();
+        assert!(!shown.contains("secret"), "{shown}");
+        assert!(providers.statuses(&servers).iter().all(|status| status.error.is_none()));
+
+        // A Keychain that refuses leaves a status only.
+        let refusing = Arc::new(Counted::default());
+        refusing.refuse.store(true, Ordering::SeqCst);
+        let other = test_providers(Box::new(refusing.clone()), &dir);
+        other.warm_up(&servers);
+        assert!(other.statuses(&servers).iter().all(|status| status.error == Some("providerKeyFailed")));
+        assert_eq!(refusing.reads.lock().unwrap().values().sum::<usize>(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 
