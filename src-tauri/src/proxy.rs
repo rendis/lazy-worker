@@ -1,7 +1,7 @@
 mod apps;
 mod server;
 
-pub use apps::{desktop_bundle, desktop_launch, detect, launch, network, open_in_terminal, DesktopLaunch, SystemDesktop};
+pub use apps::{desktop_bundle, desktop_launch, desktop_line, detect, launch, network, open_in_terminal, plan_command, DesktopLaunch, SystemDesktop};
 pub use server::{LogEntry, Peer, Streams};
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,9 @@ pub enum Route {
     HubPassThrough { hub: String },
     /// A provider server that the hub shares with this device, the same way. Its key stays there.
     HubProvider { hub: String, server: String },
+    /// The Claude sign-in that the hub shares with this device, the same way, for Claude Code only.
+    /// The sign-in stays there.
+    HubClaudePlan { hub: String },
 }
 
 impl Route {
@@ -60,6 +63,7 @@ impl Route {
             Self::DeviceProvider { device, server } => is_device(device) && is_slug(server),
             Self::HubPassThrough { hub } => is_device(hub),
             Self::HubProvider { hub, server } => is_device(hub) && is_slug(server),
+            Self::HubClaudePlan { hub } => is_device(hub),
         };
         if valid { self } else { Self::Plan }
     }
@@ -273,6 +277,10 @@ impl ProxySettings {
                 .command
                 .map(|command| command.trim().to_owned())
                 .filter(|command| !command.is_empty() && command.len() <= MAX_COMMAND);
+            // A built-in tool runs as it ships, so its line is the one its route runs. Only a tool of the user's own has a command.
+            if apps::built_in(&app.id, Variant::Code).is_some() {
+                app.command = None;
+            }
             app.route = std::mem::take(&mut app.route).sanitized();
             // A desktop app may not read a provider's address, so a built-in tool needs its Code form for one.
             // The Pass-through of a device is the exception: a keyless listener of the launch serves it.
@@ -280,6 +288,10 @@ impl ProxySettings {
                 && app.variant == Variant::App
                 && app.command.is_none()
             {
+                app.route = Route::Plan;
+            }
+            // The sign-in of a hub is for Claude Code as it ships.
+            if matches!(app.route, Route::HubClaudePlan { .. }) && (app.id != "claude" || app.command.is_some()) {
                 app.route = Route::Plan;
             }
             let models = &mut app.models;
@@ -666,6 +678,40 @@ mod tests {
         // A provider of this Mac that goes leaves a route to the hub alone.
         settings.keep_providers(|_| false);
         assert!(matches!(settings.apps[2].route, Route::HubProvider { .. }));
+    }
+
+    #[test]
+    fn the_sign_in_of_a_hub_is_kept_for_claude_code_only() {
+        let mut settings: ProxySettings = serde_json::from_value(serde_json::json!({
+            "apps": [
+                {"id": "claude", "name": "Claude", "icon": "sparkles", "command": null, "variant": "code", "route": {"kind": "hubClaudePlan", "hub": DEVICE}},
+                {"id": "codex", "name": "Codex", "icon": "terminal", "command": null, "variant": "code", "route": {"kind": "hubClaudePlan", "hub": DEVICE}},
+                {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "hubClaudePlan", "hub": DEVICE}}
+            ]
+        }))
+        .unwrap();
+        settings.sanitize();
+        assert_eq!(routes(&settings), [Route::HubClaudePlan { hub: DEVICE.into() }, Route::Plan, Route::Plan]);
+        // A command saved for a built-in tool before it became copy only is dropped.
+        settings.apps[1].command = Some("codex --fast".into());
+        settings.sanitize();
+        assert_eq!((settings.apps[1].command.as_deref(), settings.apps[2].command.as_deref()), (None, Some("aider")));
+        // The App form and a bad hub id fall back to the plan from this Mac.
+        settings.apps[0].variant = Variant::App;
+        settings.sanitize();
+        assert_eq!(settings.apps[0].route, Route::Plan);
+        settings.apps[0].variant = Variant::Code;
+        settings.apps[0].route = Route::HubClaudePlan { hub: "studio; rm".into() };
+        settings.sanitize();
+        assert_eq!(settings.apps[0].route, Route::Plan);
+        assert_eq!(apps::plan_command(&settings, "claude").unwrap(), "claude");
+        settings.apps[0].route = Route::HubClaudePlan { hub: DEVICE.into() };
+        assert_eq!(apps::plan_command(&settings, "claude"), Err("localOnly"));
+        assert_eq!(
+            desktop_line("claude").unwrap(),
+            "open -b com.anthropic.claudefordesktop --env HTTPS_PROXY=http://127.0.0.1:<port> --env HTTP_PROXY=http://127.0.0.1:<port> \
+             --env NO_PROXY=localhost,127.0.0.1,::1 --args --proxy-server=http://127.0.0.1:<port> '--proxy-bypass-list=localhost;127.0.0.1;::1'"
+        );
     }
 
     #[test]

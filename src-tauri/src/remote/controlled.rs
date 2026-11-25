@@ -66,9 +66,9 @@ pub struct Controlled {
     pub share: Share,
 }
 
-/// What this Mac shares with a device it controls: its Pass-through, and provider servers, all of
-/// them or the ones chosen. The device reaches them only through channels that this Mac opens to it
-/// (`super::hub`).
+/// What this Mac shares with a device it controls: its Pass-through, provider servers, all of them or
+/// the ones chosen, and its Claude sign-in. The device reaches them only through channels that this
+/// Mac opens to it (`super::hub`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Share {
@@ -80,11 +80,14 @@ pub struct Share {
     /// The chosen provider servers, by id, when not all of them.
     #[serde(default)]
     pub providers: Vec<String>,
+    /// The Claude sign-in of this Mac. The device never gets it: requests carry it from here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claude_plan: bool,
 }
 
 impl Share {
     pub fn is_empty(&self) -> bool {
-        !self.pass_through && !self.all_providers && self.providers.is_empty()
+        !self.pass_through && !self.all_providers && self.providers.is_empty() && !self.claude_plan
     }
 
     /// Valid ids only, each once, at most `providers::MAX_SERVERS`. `all_providers` makes a list pointless.

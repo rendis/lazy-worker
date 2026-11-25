@@ -1,14 +1,59 @@
 //! Per-launch tokens. A launch gets a fresh token that only the gateway of its provider server
 //! accepts. The token ends when its process exits, when its gateway stops, or when the app quits.
+//!
+//! A copied line holds a token too (`Copied`): no process holds it, so it ends when the person
+//! revokes it, when nothing used it for `COPY_IDLE`, when its route ends, or when the app quits.
 
 use rand_core::{OsRng, RngCore};
 use std::{
-    sync::Mutex,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// A process that never came to take its token gives it up after this long.
 pub const CLAIM_TIMEOUT: Duration = Duration::from_secs(120);
+/// A copied line that nothing used for this long ends.
+pub const COPY_IDLE: Duration = Duration::from_secs(30 * 60);
+
+/// When something last used a copied line. The listener of its route sets it on each connection.
+pub type Used = Arc<Mutex<Instant>>;
+
+pub fn touch(used: &Used) {
+    if let Ok(mut at) = used.lock() {
+        *at = Instant::now();
+    }
+}
+
+/// What a copied line may still reach: a route of this Mac, of a device this Mac controls, or a
+/// service that a hub shares with this device, named as `remote::stream::Service::argument` names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Here,
+    Device(String),
+    Hub { hub: String, service: String },
+}
+
+/// A token that a copied line holds instead of a process.
+#[derive(Clone, Debug)]
+pub struct Copied {
+    /// The client tool it was copied for.
+    pub app: String,
+    pub scope: Scope,
+    pub used: Used,
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+}
+
+impl Copied {
+    pub fn new(app: &str, scope: Scope) -> Self {
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
+        Self { app: app.to_owned(), scope, used: Arc::new(Mutex::new(Instant::now())), at }
+    }
+
+    fn idle(&self) -> bool {
+        self.used.lock().map_or(true, |at| at.elapsed() > COPY_IDLE)
+    }
+}
 
 pub fn random_hex(bytes: usize) -> String {
     let mut data = vec![0u8; bytes];
@@ -49,6 +94,8 @@ pub struct Session {
     /// The process that holds the token, once it took it.
     pub pid: Option<i32>,
     pub created: Instant,
+    /// A line that the person copied holds the token instead of a process.
+    pub copy: Option<Copied>,
 }
 
 /// What the gateway needs to know about a request whose token matched.
@@ -75,6 +122,9 @@ impl Sessions {
         let mut found = None;
         for session in sessions.iter() {
             if same(session.token.as_bytes(), token.as_bytes()) && session.server == server {
+                if let Some(copy) = &session.copy {
+                    touch(&copy.used);
+                }
                 found = Some(Grant {
                     launch: session.launch.clone(),
                     proxy: session.proxy.clone(),
@@ -102,12 +152,20 @@ impl Sessions {
         gone
     }
 
-    /// Ends the sessions whose process exited, and those that nobody took in time.
+    /// Ends the sessions whose process exited, those that nobody took in time, and copied lines
+    /// that nothing used for `COPY_IDLE`.
     pub fn sweep(&self, alive: impl Fn(i32) -> bool) -> Vec<Session> {
-        self.revoke(|session| match session.pid {
-            Some(pid) => !alive(pid),
-            None => session.created.elapsed() > CLAIM_TIMEOUT,
+        self.revoke(|session| match (&session.copy, session.pid) {
+            (Some(copy), _) => copy.idle(),
+            (None, Some(pid)) => !alive(pid),
+            (None, None) => session.created.elapsed() > CLAIM_TIMEOUT,
         })
+    }
+
+    /// The copied lines that hold a token now, oldest first.
+    pub fn copies(&self) -> Vec<(String, Copied)> {
+        let Ok(sessions) = self.0.lock() else { return Vec::new() };
+        sessions.iter().filter_map(|session| Some((session.launch.clone(), session.copy.clone()?))).collect()
     }
 
     pub fn count(&self, server: &str) -> usize {
@@ -142,6 +200,7 @@ mod tests {
             proxy: None,
             pid: None,
             created: Instant::now(),
+            copy: None,
         }
     }
 
@@ -185,6 +244,26 @@ mod tests {
         child.wait().unwrap();
         let gone = sessions.sweep(process_alive);
         assert_eq!(gone.len(), 1);
+        assert_eq!(sessions.check("p-a", &token), None);
+    }
+
+    #[test]
+    fn a_copied_token_waits_for_no_process_and_ends_when_idle() {
+        let sessions = Sessions::default();
+        let mut copied = session("c1", "p-a");
+        copied.created = Instant::now() - CLAIM_TIMEOUT - Duration::from_secs(1);
+        let copy = Copied::new("claude", Scope::Here);
+        copied.copy = Some(copy.clone());
+        let token = copied.token.clone();
+        sessions.add(copied);
+        // No process takes it, and it stays past the claim timeout while it is used.
+        assert!(sessions.sweep(|_| false).is_empty());
+        *copy.used.lock().unwrap() = Instant::now() - COPY_IDLE - Duration::from_secs(1);
+        // A request with its token counts as a use.
+        assert!(sessions.check("p-a", &token).is_some());
+        assert!(sessions.sweep(|_| false).is_empty());
+        *copy.used.lock().unwrap() = Instant::now() - COPY_IDLE - Duration::from_secs(1);
+        assert_eq!(sessions.sweep(|_| true).len(), 1);
         assert_eq!(sessions.check("p-a", &token), None);
     }
 

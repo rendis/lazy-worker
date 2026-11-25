@@ -117,6 +117,18 @@ fn provider_serve(app: &AppHandle, peer: &str, server: &str) -> Result<StreamSer
     Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
 }
 
+/// Serves the Claude sign-in of this Mac to the device `peer`, while this Mac has one. The sign-in
+/// never leaves this Mac.
+fn claude_plan_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'static str> {
+    let controller = app.try_state::<crate::Controller>().ok_or("claudePlanMissing")?;
+    let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
+    if !providers.has_claude_plan()? {
+        return Err("claudePlanMissing");
+    }
+    let peer = peer.to_owned();
+    Ok(Box::new(move |stream| providers.serve_claude_plan(&peer, stream)))
+}
+
 /// Serves the Pass-through of this Mac to the device `peer`, while it is on, to the public internet
 /// only. A target it refuses is a security event, with its code only.
 fn pass_through_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'static str> {
@@ -171,15 +183,24 @@ impl super::hub::HubServices for HubApp {
             if device.share.pass_through {
                 services.insert(0, Shared::PassThrough);
             }
+            // The sign-in is shared only while this Mac has one.
+            let claude_plan = device.share.claude_plan && providers.has_claude_plan().unwrap_or(false);
+            if claude_plan {
+                services.push(Shared::ClaudePlan);
+            }
             if services.is_empty() {
                 continue;
             }
             // Model names go with the share, so the device can launch with them. Never a key or an address.
-            let shares = serde_json::json!({
+            let mut shares = serde_json::json!({
                 "passThrough": device.share.pass_through,
                 "passThroughOn": device.share.pass_through && pass_through_on,
                 "providers": providers.shared(&chosen, true),
             });
+            // Only while true, so a device of an older version, which knows no such field, reads the rest.
+            if claude_plan {
+                shares["claudePlan"] = Value::Bool(true);
+            }
             wanted.insert(device.id.clone(), super::hub::Wanted { services, shares });
         }
         wanted
@@ -195,6 +216,7 @@ impl super::hub::HubServices for HubApp {
                         controller.lock().is_ok_and(|tools| tools.activity.preferences().providers.iter().any(|saved| saved.id == *server))
                     })
             }
+            super::stream::Service::ClaudePlan => found.share.claude_plan,
         }
     }
 
@@ -202,6 +224,7 @@ impl super::hub::HubServices for HubApp {
         match service {
             super::stream::Service::PassThrough => pass_through_serve(&self.0, device),
             super::stream::Service::Provider(server) => provider_serve(&self.0, device, server),
+            super::stream::Service::ClaudePlan => claude_plan_serve(&self.0, device),
         }
     }
 
@@ -324,6 +347,7 @@ impl Service {
                 std::thread::sleep(TICK);
                 if let Some(service) = handle.try_state::<Service>() {
                     service.tick(now());
+                    service.end_copies(&handle);
                 }
             });
         }
@@ -865,6 +889,23 @@ impl Service {
             hub.sync_now();
         }
         Ok(())
+    }
+
+    /// Ends the copied lines whose route ended: a device this Mac no longer controls, or a service that
+    /// a hub no longer shares with this device.
+    fn end_copies(&self, app: &AppHandle) {
+        use crate::providers::Scope;
+        let Some(providers) = app.try_state::<crate::Controller>().and_then(|controller| controller.lock().ok().map(|tools| tools.providers.clone())) else {
+            return;
+        };
+        providers.end_copies(|copy| match &copy.scope {
+            Scope::Here => true,
+            Scope::Device(id) => self.device(id).is_some(),
+            Scope::Hub { hub, service } => {
+                let shared = super::stream::Service::parse(service);
+                self.hub_share(hub).is_some_and(|shares| shared.is_some_and(|shared| shares.covers(&shared)))
+            }
+        });
     }
 
     /// Looks at what this Mac shares again, after a provider server or the Pass-through changed.
@@ -1448,11 +1489,11 @@ mod tests {
         // As the hub: the share of a device it controls is saved, checked, and logged.
         let store = running.controlled.as_ref().unwrap();
         store.insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
-        let share = Share { pass_through: true, all_providers: false, providers: vec!["p-kimi".into()] };
+        let share = Share { pass_through: true, all_providers: false, providers: vec!["p-kimi".into()], ..Default::default() };
         assert_eq!(service.set_hub_share(ID_B, &share), Err("notPaired"));
-        let bad = Share { pass_through: false, all_providers: true, providers: vec!["p-kimi".into()] };
+        let bad = Share { pass_through: false, all_providers: true, providers: vec!["p-kimi".into()], ..Default::default() };
         assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
-        let bad = Share { pass_through: false, all_providers: false, providers: vec!["../key".into()] };
+        let bad = Share { pass_through: false, all_providers: false, providers: vec!["../key".into()], ..Default::default() };
         assert_eq!(service.set_hub_share(ID_A, &bad), Err("badRequest"));
         service.set_hub_share(ID_A, &share).unwrap();
         assert_eq!(store.get(ID_A).unwrap().share, share);
@@ -1463,7 +1504,7 @@ mod tests {
         assert_eq!(store.get(ID_A).unwrap().share, share);
 
         // As a device: only a paired device with Control here may say what it shares.
-        let shares = HubShares { pass_through: true, pass_through_on: true, providers: Vec::new() };
+        let shares = HubShares { pass_through: true, pass_through_on: true, ..Default::default() };
         assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
         running.peers.insert(peer(ID_B, "Hub")).unwrap();
         assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));

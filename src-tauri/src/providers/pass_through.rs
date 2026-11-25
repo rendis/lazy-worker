@@ -22,7 +22,7 @@
 use super::{
     gateway::{read_head, HEAD_TIMEOUT},
     relay::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget},
-    sessions::same,
+    sessions::{same, touch, Used},
 };
 use base64::Engine;
 use std::{
@@ -87,6 +87,8 @@ struct Shared {
     stop: AtomicBool,
     open: Mutex<HashMap<u64, Open>>,
     next: AtomicU64,
+    /// For the listener of a copied line: when a connection last came or ended.
+    used: Mutex<Option<Used>>,
 }
 
 impl Shared {
@@ -107,6 +109,12 @@ impl Shared {
                 log.pop_back();
             }
             log.push_front(entry);
+        }
+    }
+
+    fn touch(&self) {
+        if let Some(used) = self.used.lock().ok().and_then(|used| used.clone()) {
+            touch(&used);
         }
     }
 
@@ -145,6 +153,7 @@ impl Relay {
             stop: AtomicBool::new(false),
             open: Mutex::default(),
             next: AtomicU64::new(0),
+            used: Mutex::default(),
         });
         let accepting = shared.clone();
         let listener = thread::spawn(move || accept(listener, accepting));
@@ -153,6 +162,13 @@ impl Relay {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Marks `used` on each connection with the key, for the listener of a copied line.
+    pub fn track(&self, used: Used) {
+        if let Ok(mut slot) = self.shared.used.lock() {
+            *slot = Some(used);
+        }
     }
 
     /// The connections a keyless listener logged, newest first. A keyed one logs none.
@@ -200,6 +216,15 @@ struct Listed<'a> {
 impl Drop for Listed<'_> {
     fn drop(&mut self) {
         self.shared.unlist(self.id);
+    }
+}
+
+/// Marks the listener used when it comes and when it drops.
+struct Touched<'a>(&'a Shared);
+
+impl Drop for Touched<'_> {
+    fn drop(&mut self) {
+        self.0.touch();
     }
 }
 
@@ -335,6 +360,9 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
             return client.flush();
         }
     }
+    // A connection with the key uses a copied line when it comes and when it ends. One without does not.
+    shared.touch();
+    let _used = Touched(shared);
     if !proxy_request(&head) {
         shared.record("", "invalid", None);
         return answer_status(&mut client, "400 Bad Request", "Lazy Worker forwards proxy requests only.");
