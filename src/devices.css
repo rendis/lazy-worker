@@ -98,10 +98,10 @@
 .device-row-text strong { font-size: 14.5px; }
 /* A controller row keeps its height: its status is one line too. Its chips take the width they need first. */
 .controller-row .device-row-text { min-width: 120px; }
-/* Two lines of three chips. The row is as high as the two lines and keeps that height, so a controller never changes it. */
+/* Two lines of four chips. The row is as high as the two lines and keeps that height, so a controller never changes it. */
 .controller-row { min-height: 76px; }
 .controller-row[data-compact] .chip-label, .permission-chip[data-long] .chip-label { display: none; }
-.controller-row[data-compact] .permission-chips { grid-template-columns: repeat(3, auto); }
+.controller-row[data-compact] .permission-chips { grid-template-columns: repeat(4, auto); }
 .controller-row .device-row-text > .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description[hidden] { display: none; }
@@ -116,7 +116,7 @@
 .app-icon img { display: block; width: 100%; height: 100%; }
 .app-icon .lucide { width: 20px; height: 20px; color: var(--secondary); }
 
-.permission-chips { display: grid; flex: none; grid-template-columns: repeat(3, 132px); gap: 6px; justify-items: stretch; }
+.permission-chips { display: grid; flex: none; grid-template-columns: repeat(4, 124px); gap: 6px; justify-items: stretch; }
 .permission-chips > .tip { display: grid; min-width: 0; }
 /* A tip is as tall as its hint, and a hidden tip still counts for the scroll area. From the third controller on, tips open upward, so
    they stay inside the panel instead of making it scroll or being cut at its bottom edge. */
@@ -545,6 +545,8 @@ select.field { padding-inline: 4px 2px; }
 .files-home-path .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 .files-home-path-text { min-width: 0; overflow: hidden; color: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .files-allows { min-height: 3em; }
+/* The provider servers that a device may use: one row per server of this Mac, with its mark, its name, and a switch. */
+.providers-server-name { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 /* The grant window has two steps that swap: the questions, then what macOS answered. */
 .files-step { display: grid; align-content: start; gap: 2px; min-width: 0; }
 .files-step[hidden] { display: none; }
