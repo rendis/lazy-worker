@@ -181,6 +181,11 @@ pub struct Remote {
     pub online: Option<bool>,
     pub tools: Vec<()>,
     pub apps: RemoteApps,
+    /// What this Mac shares with the device, as its hub.
+    #[cfg(unix)]
+    pub share: crate::remote::controlled::Share,
+    /// Standby channels that wait on the device now, for what is shared.
+    pub share_channels: usize,
 }
 
 /// `pinned` holds bundle identifiers. The view reads the list itself, because it changes while the view is open.
@@ -205,6 +210,8 @@ impl Remote {
             apps: RemoteApps {
                 pinned: device.pinned.clone(),
             },
+            share: device.share.clone(),
+            share_channels: 0,
         }
     }
 }

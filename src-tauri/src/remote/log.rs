@@ -58,6 +58,12 @@ const SECURITY: &[&str] = &[
     "passThroughStreamRefused",
     "passThroughOn",
     "passThroughOff",
+    "hubShareChanged",
+    "hubShareServed",
+    "hubShareRefused",
+    "hubChannelRefused",
+    "hubChannelUnavailable",
+    "hubSharesSet",
 ];
 
 /// Security events that a device can cause as often as it likes. Each repeat within a minute is
@@ -69,6 +75,11 @@ const COUNTED_SECURITY: &[&str] = &[
     "passThroughStreamRefused",
     "passThroughOn",
     "passThroughOff",
+    "hubShareServed",
+    "hubShareRefused",
+    "hubChannelRefused",
+    "hubChannelUnavailable",
+    "hubSharesSet",
 ];
 
 /// The events that a device causes as often as it likes with a grant it has. They have the activity

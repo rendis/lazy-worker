@@ -15,6 +15,8 @@ pub mod device_key;
 pub mod discovery;
 pub mod files;
 pub mod helper;
+pub mod hub;
+pub mod hub_channels;
 pub mod icons;
 pub mod identity;
 pub mod known_hosts;

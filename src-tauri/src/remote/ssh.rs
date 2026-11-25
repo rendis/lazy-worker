@@ -1763,6 +1763,8 @@ mod tests {
         /// The Pass-through of this device, while it is on.
         pass_through: Arc<Mutex<Option<crate::proxy::TestPassThrough>>>,
         log: Arc<crate::remote::log::Log>,
+        /// The standby channels that a hub opened here, as `Service` keeps them.
+        hub_channels: Arc<crate::remote::hub_channels::HubChannels>,
     }
 
     impl crate::remote::server::Handler for Answering {
@@ -1814,6 +1816,12 @@ mod tests {
             Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
         }
 
+        /// What `Dispatcher::hub_channel` does.
+        fn hub_channel(&self, peer: &str, service: &crate::remote::stream::Service) -> Result<crate::remote::server::StreamServe, &'static str> {
+            let (channels, peer, service) = (self.hub_channels.clone(), peer.to_owned(), service.clone());
+            Ok(Box::new(move |stream| channels.hold(&peer, service, stream)))
+        }
+
         /// What `Dispatcher::pass_through_stream` does, with the Pass-through of the test.
         fn pass_through_stream(&self, peer: &str) -> Result<crate::remote::server::StreamServe, &'static str> {
             let streams = self.pass_through.lock().unwrap().as_ref().map(|server| server.streams()).ok_or("passThroughOff")?;
@@ -1846,6 +1854,7 @@ mod tests {
         peers: Arc<crate::remote::peers::Peers>,
         provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
         pass_through: Arc<Mutex<Option<crate::proxy::TestPassThrough>>>,
+        hub_channels: Arc<crate::remote::hub_channels::HubChannels>,
     }
 
     impl Drop for Rig {
@@ -1935,6 +1944,7 @@ mod tests {
         let closed = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(Mutex::new(None));
         let pass_through = Arc::new(Mutex::new(None));
+        let hub_channels = Arc::new(crate::remote::hub_channels::HubChannels::new(Some(log.clone())));
         let answering = Answering {
             key: layout.private_key(),
             device: identity.device_id.as_str().to_owned(),
@@ -1946,6 +1956,7 @@ mod tests {
             provider: provider.clone(),
             pass_through: pass_through.clone(),
             log: log.clone(),
+            hub_channels: hub_channels.clone(),
         };
         if layout.socket_file() != crate::remote::helper::socket_path(&home) {
             eprintln!("skipped: the app socket does not fit where the program looks for it");
@@ -1953,7 +1964,7 @@ mod tests {
         }
         let app = Server::start(layout.socket_file(), peers.clone(), log.clone(), pairing, answering).ok()?;
         write_config(&layout).ok()?;
-        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed, peers, provider, pass_through })
+        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed, peers, provider, pass_through, hub_channels })
     }
 
     /// The built app program, when it also has the stream mode: it accepts `stream provider:<id>` and,
@@ -2006,6 +2017,277 @@ mod tests {
             ready
         });
         ready.then_some(built)
+    }
+
+    /// The built app program, when it also accepts the standby channels of a hub
+    /// (`stream serve:<service>`): with no app to ask, it says so at once. A program built before them
+    /// refuses the command, so the test skips and says why.
+    fn hub_program() -> Option<PathBuf> {
+        static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let built = pass_through_program()?;
+        let ready = *CHECKED.get_or_init(|| {
+            let mut probe = Command::new(&built);
+            probe
+                .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
+                .env_clear()
+                .env("HOME", "/nonexistent")
+                .env("SSH_ORIGINAL_COMMAND", "stream serve:passthrough")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let ready = execute(probe, b"", Duration::from_secs(10)).is_ok_and(|done| {
+                !done.timed_out && done.code == Some(1) && String::from_utf8_lossy(&done.stdout).contains("appNotRunning")
+            });
+            if !ready {
+                eprintln!("skipped: the app program was built before the standby channels of a hub. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
+            }
+            ready
+        });
+        ready.then_some(built)
+    }
+
+    /// The hub opens standby channels over its own ssh, keeping every byte that crosses.
+    struct HubOpener {
+        streams: crate::remote::stream::SshStreams,
+        seen: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl crate::remote::hub::ChannelOpener for HubOpener {
+        fn open(&self, device: &str, service: &crate::remote::stream::Service) -> Result<crate::providers::DeviceStream, &'static str> {
+            let stream = self.streams.open_name(device, &crate::remote::stream::StreamName::Serve(service.clone()))?;
+            Ok(crate::providers::DeviceStream {
+                reader: Box::new(Tee { inner: stream.reader, seen: self.seen.clone() }),
+                writer: Box::new(Tee { inner: stream.writer, seen: self.seen.clone() }),
+                end: stream.end,
+            })
+        }
+    }
+
+    /// The hub of the test: it shares what `shared` holds with the device, serves its Pass-through
+    /// (public internet only) and its provider server with its own key, and tells the device straight
+    /// into the channels of the rig, as `setHubShares` does.
+    struct TestHub {
+        device: String,
+        shared: Arc<Mutex<Vec<crate::remote::stream::Service>>>,
+        pass_through: crate::proxy::Streams,
+        provider: (crate::providers::Providers, crate::providers::ProviderServer),
+        channels: Arc<crate::remote::hub_channels::HubChannels>,
+        events: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl crate::remote::hub::HubServices for TestHub {
+        fn wanted(&self) -> std::collections::HashMap<String, crate::remote::hub::Wanted> {
+            use crate::remote::stream::Service;
+            let services = self.shared.lock().unwrap().clone();
+            if services.is_empty() {
+                return std::collections::HashMap::new();
+            }
+            let (providers, server) = &self.provider;
+            let chosen: Vec<_> = [server.clone()].into_iter().filter(|server| services.contains(&Service::Provider(server.id.clone()))).collect();
+            let shares = serde_json::json!({
+                "passThrough": services.contains(&Service::PassThrough),
+                "passThroughOn": services.contains(&Service::PassThrough),
+                "providers": providers.shared(&chosen, true),
+            });
+            std::collections::HashMap::from([(self.device.clone(), crate::remote::hub::Wanted { services, shares })])
+        }
+
+        fn ready(&self, device: &str, service: &crate::remote::stream::Service) -> Result<crate::remote::hub::Serve, &'static str> {
+            match service {
+                crate::remote::stream::Service::PassThrough => {
+                    let (streams, device) = (self.pass_through.clone(), device.to_owned());
+                    Ok(Box::new(move |stream| {
+                        let _ = streams.serve(&device, None, stream);
+                    }))
+                }
+                crate::remote::stream::Service::Provider(id) => {
+                    let (providers, server) = self.provider.clone();
+                    if server.id != *id {
+                        return Err("providerInvalid");
+                    }
+                    providers.check_stream(id)?;
+                    let device = device.to_owned();
+                    Ok(Box::new(move |stream| providers.serve_stream(&server, &device, stream)))
+                }
+            }
+        }
+
+        fn push(&self, _device: &str, shares: &serde_json::Value) -> Result<(), &'static str> {
+            let shares = serde_json::from_value(shares.clone()).map_err(|_| "badRequest")?;
+            self.channels.set_shares(crate::remote::peers::testing::ID_A, shares);
+            Ok(())
+        }
+
+        fn record(&self, _device: &str, event: &str, outcome: &str, _service: &crate::remote::stream::Service) {
+            self.events.lock().unwrap().push((event.to_owned(), outcome.to_owned()));
+        }
+    }
+
+    /// The whole path of the hub, with the built program as the helper of the device and the test
+    /// process as the hub. The hub opens standby channels to the device over its own ssh; the device
+    /// app holds them and hands one connection of an app there to each. A provider answers with the key
+    /// of the hub, which never crosses; the Pass-through of the hub refuses a target on its own machine;
+    /// unsharing ends the channels at once; and with nothing shared the device reaches nothing.
+    #[test]
+    fn the_hub_serves_a_device_over_standby_channels_that_only_the_hub_opens() {
+        use crate::{
+            providers::{launch::{self, Client}, test_providers, DeviceStreams, MemoryKeys, ProviderServer, StreamTarget},
+            remote::{
+                hub::{Hub, Limits, LIMITS},
+                hub_channels::HubStreams,
+                peers::testing::{peer as known, ID_A},
+                stream::Service,
+            },
+        };
+        use std::io::Write;
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            eprintln!("skipped: no system ssh and sshd");
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(program) = hub_program() else { return };
+        let Some(rig) = rig("hub") else { return };
+        const KEY: &str = "sk-hub-only-key-0123456789";
+        const PROMPT: &str = "my-private-prompt-text";
+
+        // The hub: a provider server with its key, and a Pass-through to the public internet only.
+        let (base, upstream_requests) = provider_stub();
+        let server = ProviderServer {
+            id: "p-kimi".into(),
+            template: "kimi".into(),
+            name: "Kimi".into(),
+            icon: "kimi".into(),
+            anthropic_url: Some(format!("{base}/anthropic")),
+            responses_url: None,
+            models: Default::default(),
+            port: crate::providers::suggest_port(&[], 0).unwrap(),
+            quick_start: false,
+            key_header: Default::default(),
+            extra_headers: Vec::new(),
+            extra_env: Vec::new(),
+        }
+        .validated(&[], &[])
+        .unwrap();
+        let hub_providers = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("hub"));
+        hub_providers.set_key(&server.id, KEY).unwrap();
+        hub_providers.start(&server).unwrap();
+        let pass_through = crate::proxy::TestPassThrough::start(false);
+
+        // The device knows the hub as ID_A, with Control.
+        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        let host = keygen(&rig.base.join("host_key"));
+        let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
+        let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+
+        let shared = Arc::new(Mutex::new(vec![Service::PassThrough, Service::Provider(server.id.clone())]));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let found = destination.clone();
+        let opener = HubOpener { streams: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))), seen: seen.clone() };
+        let services = TestHub {
+            device: peer().as_str().to_owned(),
+            shared: shared.clone(),
+            pass_through: pass_through.streams(),
+            provider: (hub_providers.clone(), server.clone()),
+            channels: rig.hub_channels.clone(),
+            events: events.clone(),
+        };
+        let limits = Limits { idle_pass_through: 2, idle_provider: 2, per_device: 8, tick: Duration::from_millis(50), ..LIMITS };
+        let hub = Hub::start(opener, services, limits);
+        let until = |what: &str, check: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !check() {
+                assert!(Instant::now() < deadline, "timed out: {what}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let provider = Service::Provider(server.id.clone());
+        until("standby channels on the device", &|| {
+            rig.hub_channels.idle(ID_A, &Service::PassThrough) == 2 && rig.hub_channels.idle(ID_A, &provider) == 2
+        });
+        until("the device was told", &|| rig.hub_channels.shares(ID_A).is_some_and(|shares| shares.providers.len() == 1));
+
+        // The device: Claude Code with the provider of the hub, through a gateway of its launch.
+        let shares = rig.hub_channels.shares(ID_A).unwrap();
+        assert!(serde_json::to_string(&shares).unwrap().find(&base).is_none(), "no address crosses");
+        let stand_in = shares.providers[0].stand_in().unwrap();
+        let device = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("device"));
+        let streams: Arc<dyn DeviceStreams> = Arc::new(HubStreams(rig.hub_channels.clone()));
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let opened = lines.clone();
+        let open = move |_: &str, line: &str| {
+            opened.lock().unwrap().push(line.to_owned());
+            Ok(())
+        };
+        device.launch_device(ID_A, &stand_in, &Client::ClaudeCode, None, "/bin/zsh", &open, streams.clone()).unwrap();
+        let line = lines.lock().unwrap()[0].clone();
+        let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
+        let plan = launch::receive(Path::new(&socket)).unwrap();
+        let env = |name: &str| plan.env.iter().find(|(key, _)| key == name).unwrap().1.clone();
+        let token = env("ANTHROPIC_AUTH_TOKEN");
+        let port: u16 = env("ANTHROPIC_BASE_URL")["http://127.0.0.1:".len()..].trim_end_matches("/anthropic").parse().unwrap();
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        let body = format!(r#"{{"model":"kimi-k3","messages":"{PROMPT}"}}"#);
+        write!(
+            client,
+            "POST /anthropic/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nanthropic-version: 2023-06-01\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut answer = String::new();
+        let _ = client.read_to_string(&mut answer);
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("event: last"), "{answer}");
+        // The provider got the key of the hub, and nothing of the device's token.
+        let upstream = upstream_requests.lock().unwrap()[0].to_ascii_lowercase();
+        assert!(upstream.contains(&format!("authorization: bearer {}", KEY.to_ascii_lowercase())), "{upstream}");
+        assert!(!upstream.contains(&token.to_ascii_lowercase()), "{upstream}");
+        // One channel carried that one request, and a new one took its place.
+        until("replaced", &|| rig.hub_channels.idle(ID_A, &provider) == 2);
+
+        // The Pass-through of the hub refuses a target on its own machine.
+        let mut tunnel = streams.open(ID_A, StreamTarget::PassThrough).unwrap();
+        tunnel.writer.write_all(b"CONNECT 127.0.0.1:22 HTTP/1.1\r\nHost: 127.0.0.1:22\r\n\r\n").unwrap();
+        tunnel.writer.flush().unwrap();
+        let mut refused = Vec::new();
+        let mut chunk = [0u8; 512];
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !String::from_utf8_lossy(&refused).contains("HTTP/1.1") && Instant::now() < deadline {
+            match tunnel.reader.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => refused.extend_from_slice(&chunk[..read]),
+            }
+        }
+        let refused = String::from_utf8_lossy(&refused).to_string();
+        assert!(refused.starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 403"), "{refused}");
+        tunnel.end.close();
+
+        // What crossed holds the request and the answer, never the key or the token.
+        let crossed = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
+        assert!(crossed.contains(PROMPT) && crossed.contains("event: first"), "{crossed}");
+        assert!(!crossed.contains(KEY) && !crossed.contains(&token), "{crossed}");
+        assert!(!crossed.to_ascii_lowercase().contains("authorization"), "{crossed}");
+        let served = events.lock().unwrap().iter().filter(|(event, outcome)| event == "hubShareServed" && outcome == "ok").count();
+        assert_eq!(served, 2, "{:?}", events.lock().unwrap());
+
+        // Unsharing ends the channels at once, and then the device reaches nothing.
+        let cut = Instant::now();
+        shared.lock().unwrap().clear();
+        hub.sync_now();
+        until("cut", &|| rig.hub_channels.idle(ID_A, &Service::PassThrough) == 0 && rig.hub_channels.idle(ID_A, &provider) == 0);
+        eprintln!("cut after {:?}", cut.elapsed());
+        assert!(cut.elapsed() < Duration::from_secs(5), "the channels outlived the share");
+        until("told nothing", &|| rig.hub_channels.shares(ID_A).is_none());
+        assert_eq!(streams.open(ID_A, StreamTarget::PassThrough).err(), Some("hubNotShared"));
+
+        hub.stop();
+        stop_stream_masters(&rig.layout, &destination, &peer(), crate::remote::stream::MAX_MASTERS);
+        device.stop_all();
+        hub_providers.stop_all();
+        drop(sshd);
     }
 
     /// Keeps every byte that passes a stream, both ways, to show what the controller saw.

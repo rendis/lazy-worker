@@ -61,6 +61,45 @@ pub struct Controlled {
     /// The bundle identifiers of the applications that the Devices view shows first.
     #[serde(default)]
     pub pinned: Vec<String>,
+    /// What this Mac shares with the device, as the hub. Only the person here sets it.
+    #[serde(default, skip_serializing_if = "Share::is_empty")]
+    pub share: Share,
+}
+
+/// What this Mac shares with a device it controls: its Pass-through, and provider servers, all of
+/// them or the ones chosen. The device reaches them only through channels that this Mac opens to it
+/// (`super::hub`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Share {
+    #[serde(default)]
+    pub pass_through: bool,
+    /// Every provider server of this Mac, those added later too.
+    #[serde(default)]
+    pub all_providers: bool,
+    /// The chosen provider servers, by id, when not all of them.
+    #[serde(default)]
+    pub providers: Vec<String>,
+}
+
+impl Share {
+    pub fn is_empty(&self) -> bool {
+        !self.pass_through && !self.all_providers && self.providers.is_empty()
+    }
+
+    /// Valid ids only, each once, at most `providers::MAX_SERVERS`. `all_providers` makes a list pointless.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let mut seen = HashSet::new();
+        let valid = self.providers.len() <= crate::providers::MAX_SERVERS
+            && self.providers.iter().all(|id| crate::providers::is_slug(id) && seen.insert(id.as_str()))
+            && (!self.all_providers || self.providers.is_empty());
+        if valid { Ok(()) } else { Err("badRequest") }
+    }
+
+    /// Whether the provider server `id` is shared.
+    pub fn covers_provider(&self, id: &str) -> bool {
+        self.all_providers || self.providers.iter().any(|shared| shared == id)
+    }
 }
 
 /// At most `MAX_PINNED` different, valid bundle identifiers.
@@ -102,6 +141,7 @@ impl Controlled {
             port: destination.port(),
             added,
             pinned: Vec::new(),
+            share: Share::default(),
         };
         device.validate()?;
         Ok(device)
@@ -121,7 +161,8 @@ impl Controlled {
                 return Err("devicesFileInvalid");
             }
         }
-        valid_pins(&self.pinned).map_err(|_| "devicesFileInvalid")
+        valid_pins(&self.pinned).map_err(|_| "devicesFileInvalid")?;
+        self.share.validate().map_err(|_| "devicesFileInvalid")
     }
 
     /// The first address: the Bonjour name when one is known.
@@ -327,10 +368,12 @@ impl Store {
         device.validate()?;
         self.change(|data| {
             if let Some(known) = data.devices.iter_mut().find(|known| known.id == device.id) {
-                // Pairing again keeps what the user pinned.
+                // Pairing again keeps what the user pinned and shared.
                 let pinned = std::mem::take(&mut known.pinned);
+                let share = std::mem::take(&mut known.share);
                 *known = device;
                 known.pinned = pinned;
+                known.share = share;
             } else if data.devices.len() >= MAX_PEERS {
                 return Err("devicesFull");
             } else {
@@ -350,6 +393,16 @@ impl Store {
                 .find(|device| device.id == id)
                 .ok_or("notPaired")?;
             device.pinned = pinned.to_vec();
+            Ok(())
+        })
+    }
+
+    /// Saves what this Mac shares with a device.
+    pub fn set_share(&self, id: &str, share: &Share) -> Result<(), &'static str> {
+        share.validate()?;
+        self.change(|data| {
+            let device = data.devices.iter_mut().find(|device| device.id == id).ok_or("notPaired")?;
+            device.share = share.clone();
             Ok(())
         })
     }
