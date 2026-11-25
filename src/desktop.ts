@@ -110,6 +110,10 @@ export type ProviderTemplate = {
   workspace: boolean;
   keyHeader: ProviderKeyHeader;
   extraEnv: [string, string][];
+  /** The chip that groups this template with others of the same provider, such as "Qwen", or nothing. */
+  family: string | null;
+  /** The name of this template within its family, such as "Coding Plan". */
+  plan: string | null;
 };
 export type ProviderStatus = { id: string; on: boolean; port: number | null; sessions: number; error: string | null };
 /** What a Test found. On a failure, `models` is the template's list. */
@@ -409,25 +413,61 @@ function call<T>(command: string, args?: object): Promise<T> {
   );
 }
 
-/** A few templates of `src-tauri/src/providers/templates.rs`, for the browser preview. */
-const previewTemplates: ProviderTemplate[] = [
-  {
-    id: "kimi", name: "Kimi", icon: "kimi", anthropicUrl: "https://api.moonshot.ai/anthropic",
-    responsesUrl: "https://api.moonshot.ai/v1",
-    models: { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3" },
-    modelList: ["kimi-k3"], needsKey: true, workspace: false, keyHeader: "bearer", extraEnv: [],
-  },
-  {
-    id: "ollama", name: "Ollama", icon: "ollama", anthropicUrl: "http://127.0.0.1:11434",
-    responsesUrl: "http://127.0.0.1:11434/v1", models: { opus: "", sonnet: "", haiku: "", codex: "gpt-oss:120b" },
-    modelList: [], needsKey: false, workspace: false, keyHeader: "bearer", extraEnv: [],
-  },
-  {
-    id: "other", name: "Other", icon: "server", anthropicUrl: null, responsesUrl: null,
-    models: { opus: "", sonnet: "", haiku: "", codex: "" }, modelList: [], needsKey: true, workspace: false,
-    keyHeader: "bearer", extraEnv: [],
-  },
-];
+/** The templates of `src-tauri/src/providers/templates.rs`, for the browser preview. */
+const previewTemplates: ProviderTemplate[] = (() => {
+  const none = { opus: "", sonnet: "", haiku: "", codex: "" };
+  const entry = (
+    id: string, name: string, icon: string, anthropicUrl: string | null, responsesUrl: string | null,
+    rest: Partial<ProviderTemplate> = {},
+  ): ProviderTemplate => ({
+    id, name, icon, anthropicUrl, responsesUrl, models: none, modelList: [], needsKey: true, workspace: false, keyHeader: "bearer",
+    extraEnv: [], family: null, plan: null, ...rest,
+  });
+  const aliyun = "ap-southeast-1.maas.aliyuncs.com";
+  return [
+    entry("kimi", "Kimi", "kimi", "https://api.moonshot.ai/anthropic", "https://api.moonshot.ai/v1", {
+      models: { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3" }, modelList: ["kimi-k3"],
+    }),
+    entry("glm", "GLM", "bot", "https://api.z.ai/api/anthropic", "https://api.z.ai/api/v1", {
+      models: { opus: "glm-5.4[1m]", sonnet: "glm-5.4[1m]", haiku: "glm-5.3-flash[1m]", codex: "glm-5.4" }, modelList: ["glm-5.4", "glm-5.3-flash"],
+    }),
+    entry("deepseek", "DeepSeek", "deepseek", "https://api.deepseek.com/anthropic", "https://api.deepseek.com", {
+      models: { opus: "deepseek-v4-pro", sonnet: "deepseek-v4-pro", haiku: "deepseek-flash", codex: "deepseek-v4-pro" },
+      modelList: ["deepseek-v4-pro", "deepseek-flash"],
+    }),
+    entry("qwen-token-plan", "Qwen (Token Plan)", "qwen", `https://token-plan.${aliyun}/apps/anthropic`,
+      `https://token-plan.${aliyun}/compatible-mode/v1`, {
+        models: { opus: "qwen4-max-preview", sonnet: "qwen3.8-flash", haiku: "qwen3.6-flash", codex: "auto" },
+        modelList: ["auto", "qwen4-max-preview", "qwen4-max", "qwen3.8-flash", "qwen3.6-flash"],
+        extraEnv: [["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "983616"], ["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000"]],
+        family: "Qwen", plan: "Token Plan",
+      }),
+    entry("qwen-pay-as-you-go", "Qwen (Pay-as-you-go)", "qwen", `https://{workspace}.${aliyun}/apps/anthropic`,
+      `https://{workspace}.${aliyun}/compatible-mode/v1`, {
+        models: { opus: "qwen3.7-max", sonnet: "qwen3.7-max", haiku: "qwen3.6-flash", codex: "qwen3.7-max" },
+        modelList: ["qwen3.7-max", "qwen3.6-flash"], workspace: true, family: "Qwen", plan: "Pay-as-you-go",
+      }),
+    entry("qwen-coding-plan", "Qwen (Coding Plan)", "qwen", "https://coding-intl.dashscope.aliyuncs.com/apps/anthropic", null, {
+      models: { opus: "qwen3.7-plus", sonnet: "qwen3.7-plus", haiku: "qwen3.7-plus", codex: "" }, modelList: ["qwen3.7-plus"],
+      family: "Qwen", plan: "Coding Plan",
+    }),
+    entry("minimax", "MiniMax", "minimax", "https://api.minimax.io/anthropic", "https://api.minimax.io/v1", {
+      models: { opus: "MiniMax-M3.1-Flash[1m]", sonnet: "MiniMax-M3.1-Flash[1m]", haiku: "MiniMax-M3.1-Flash[1m]", codex: "MiniMax-M3.1-Flash" },
+      modelList: ["MiniMax-M3.1-Flash", "MiniMax-M3"], extraEnv: [["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288"]],
+    }),
+    entry("openrouter", "OpenRouter", "openrouter", "https://openrouter.ai/api", "https://openrouter.ai/api/v1", {
+      models: { opus: "~anthropic/claude-opus-latest[1m]", sonnet: "~anthropic/claude-sonnet-latest[1m]", haiku: "~anthropic/claude-haiku-latest", codex: "" },
+    }),
+    entry("ollama", "Ollama", "ollama", "http://127.0.0.1:11434", "http://127.0.0.1:11434/v1", {
+      models: { ...none, codex: "gpt-oss:120b" }, needsKey: false,
+    }),
+    entry("lmstudio", "LM Studio", "lmstudio", "http://127.0.0.1:1234", "http://127.0.0.1:1234/v1", { needsKey: false }),
+    entry("vercel", "Vercel AI Gateway", "bot", "https://ai-gateway.vercel.sh/claude-code", null, {
+      extraEnv: [["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "1"]],
+    }),
+    entry("other", "Other", "server", null, null),
+  ];
+})();
 /** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
 const previewProviderKeys = new Set<string>();
 const previewProvidersOn = new Set<string>();

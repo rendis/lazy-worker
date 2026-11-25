@@ -3,7 +3,7 @@ import {
   type ProviderTest,
 } from "./desktop";
 import { messages, type Message } from "./messages";
-import { anyIcon, enter, glide, h, icon, leave, places } from "./cards";
+import { anyIcon, enter, glide, h, icon, leave, places, reducedMotion } from "./cards";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
 export type ProvidersHost = {
@@ -137,6 +137,18 @@ type Draft = {
 };
 
 const otherIcons = ["server", "sparkles", "bot", "brain", "cpu", "cloud"];
+/** One plain line about the provider of each chip, by chip: the family name in lower case, or the template id. */
+const chipAbout: Record<string, Message> = {
+  kimi: "providerAboutKimi", glm: "providerAboutGlm", deepseek: "providerAboutDeepseek", qwen: "providerAboutQwen",
+  minimax: "providerAboutMinimax", openrouter: "providerAboutOpenrouter", ollama: "providerAboutOllama",
+  lmstudio: "providerAboutLmstudio", vercel: "providerAboutVercel", other: "providerAboutOther",
+};
+/** What each plan of a family is, and its icon. */
+const planAbout: Record<string, { note: Message; icon: string }> = {
+  "qwen-token-plan": { note: "providerPlanQwenToken", icon: "box" },
+  "qwen-pay-as-you-go": { note: "providerPlanQwenPayg", icon: "receipt" },
+  "qwen-coding-plan": { note: "providerPlanQwenCoding", icon: "code" },
+};
 const firstPort = 8900;
 
 function toServer(state: ProviderServerState): ProviderServer {
@@ -177,6 +189,8 @@ export function mountProviders(host: ProvidersHost) {
   }
 
   const template = (id: string) => templates.find(entry => entry.id === id);
+  /** The templates of a family, in their order, or the template alone. */
+  const plans = (entry: ProviderTemplate) => entry.family ? templates.filter(other => other.family === entry.family) : [entry];
   const templateName = (id: string) => template(id)?.name ?? id;
 
   // ---- The form --------------------------------------------------------------------------------
@@ -185,6 +199,12 @@ export function mountProviders(host: ProvidersHost) {
     h("button", { type: "button", class: "icon-button", "data-icon": name, "aria-pressed": "false" }, anyIcon(name))));
   const iconRow = h("div", { class: "setting-row" }, icon("image"), word("span", "proxyIcon", { class: "setting-label" }), iconChoices);
   const name = h("input", { class: "field provider-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "60", id: "provider-name" });
+  const planInputs = h("div", { class: "segments radio-segments segment-icons provider-plans", role: "radiogroup", "aria-labelledby": "provider-plan-label" });
+  const planTip = h("span", { class: "provider-plans-wrap" }, planInputs);
+  const planNote = h("span", { class: "setting-note", id: "provider-plan-note" });
+  planInputs.setAttribute("aria-describedby", "provider-plan-note");
+  const planRow = h("div", { class: "setting-row provider-plan-row" }, icon("layers"),
+    word("span", "providerPlan", { class: "setting-label", id: "provider-plan-label" }), planTip, planNote);
   const nameRow = h("div", { class: "setting-row" }, icon("tag"),
     word("label", "proxyName", { class: "setting-label", for: "provider-name" }), name);
   const workspace = h("input", {
@@ -311,7 +331,7 @@ export function mountProviders(host: ProvidersHost) {
     word("button", "cancel", { type: "button", class: "text-link", "data-keep-server": "" }));
   const save = h("button", { type: "button", class: "open-button" }, icon("check"), word("span", "save"));
   const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteButton, deleteConfirm, saveError, save);
-  panel.append(iconRow, nameRow, workspaceRow, addresses, keyRow, gated, footer);
+  panel.append(iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gated, footer);
 
   function setModel(field: keyof ProviderServer["models"], value: string): void {
     if (!draft) return;
@@ -435,6 +455,7 @@ export function mountProviders(host: ProvidersHost) {
       button.setAttribute("aria-label", button.dataset.icon!);
     }
     iconChoices.setAttribute("aria-label", t("proxyIcon"));
+    renderPlans();
     if (document.activeElement !== name) name.value = server.name;
     workspaceRow.hidden = !draft.template.workspace || draft.saved !== undefined;
     if (document.activeElement !== workspace) workspace.value = draft.workspace;
@@ -504,6 +525,41 @@ export function mountProviders(host: ProvidersHost) {
     deleteConfirm.hidden = !draft.saved || !draft.deleting;
     saveError.textContent = draft.error && !portProblem() ? t(draft.error) : "";
     save.disabled = !open || draft.busy || Boolean(locked) || Boolean(problem) || !current.name;
+  }
+
+  /** The plans of the template's family as one choice. A saved server shows its plan and keeps it. */
+  function renderPlans(): void {
+    const current = draft!.template;
+    const options = plans(current);
+    planRow.hidden = options.length < 2;
+    if (planRow.hidden) return;
+    const signature = JSON.stringify(options.map(entry => [entry.id, entry.plan]));
+    if (planInputs.dataset.signature !== signature) {
+      planInputs.dataset.signature = signature;
+      planInputs.replaceChildren(...options.map(entry => h("label", {},
+        h("input", { type: "radio", name: "provider-plan", value: entry.id }),
+        h("span", {}, icon(planAbout[entry.id]?.icon ?? "layers"), h("span", {}, entry.plan ?? entry.name)))),
+      h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+      host.refreshIcons();
+    }
+    const at = Math.max(0, options.indexOf(current));
+    planInputs.style.setProperty("--segment-count", String(options.length));
+    planInputs.style.setProperty("--segment-position", String(at));
+    for (const input of planInputs.querySelectorAll("input")) {
+      input.checked = input.value === current.id;
+      input.disabled = draft!.saved !== undefined || Boolean(locked);
+    }
+    const kept = draft!.saved ? t("providerPlanKept") : undefined;
+    planTip.classList.toggle("tip", kept !== undefined);
+    if (kept) planTip.dataset.tip = kept;
+    else delete planTip.dataset.tip;
+    const about = planAbout[current.id];
+    const text = about ? t(about.note) : "";
+    if (planNote.textContent !== text) {
+      const changed = planNote.textContent !== "";
+      planNote.textContent = text;
+      if (changed && !reducedMotion.matches) planNote.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+    }
   }
 
   // ---- Cards -----------------------------------------------------------------------------------
@@ -612,24 +668,45 @@ export function mountProviders(host: ProvidersHost) {
     if (before) glide(before);
   }
 
+  /** One chip per provider. The templates of a family share a chip that opens their first plan. */
+  function chipList(): { key: string; label: string; icon: string; open: string; about: string }[] {
+    const list: { key: string; label: string; icon: string; open: string; about: string }[] = [];
+    for (const entry of templates) {
+      const key = entry.family?.toLowerCase() ?? entry.id;
+      if (list.some(chip => chip.key === key)) continue;
+      const about = chipAbout[key];
+      list.push({
+        key,
+        label: entry.family ?? (entry.id === "other" ? t("providerOther") : entry.name),
+        icon: entry.id === "other" ? "circle-plus" : entry.icon,
+        open: entry.id,
+        about: about ? t(about) : "",
+      });
+    }
+    return list;
+  }
+
   function renderChips(): void {
-    const signature = JSON.stringify([templates.map(entry => entry.id), t("providerAddTemplate")]);
+    const list = chipList();
+    const signature = JSON.stringify([list, t("providerAddTemplate")]);
     if (chips.dataset.signature !== signature) {
       chips.dataset.signature = signature;
-      chips.replaceChildren(...templates.map(entry => {
-        const label = entry.id === "other" ? t("providerOther") : entry.name;
-        return h("span", { class: "provider-chip-wrap" }, h("button", {
-          type: "button", class: "provider-chip", "data-template": entry.id, "aria-haspopup": "dialog", "aria-controls": "proxy-modal",
-          "aria-label": t("providerAddTemplate").replace("{name}", label),
-        }, anyIcon(entry.id === "other" ? "circle-plus" : entry.icon), h("span", {}, label), icon("plus")));
+      chips.replaceChildren(...list.map(chip => {
+        const aboutId = `provider-chip-${chip.key}-about`;
+        return h("span", { class: "provider-chip-wrap tip", "data-about": chip.about },
+          h("button", {
+            type: "button", class: "provider-chip", "data-template": chip.open, "aria-haspopup": "dialog", "aria-controls": "proxy-modal",
+            "aria-label": t("providerAddTemplate").replace("{name}", chip.label), "aria-describedby": chip.about ? aboutId : undefined,
+          }, anyIcon(chip.icon), h("span", {}, chip.label), icon("plus")),
+          chip.about ? h("span", { class: "visually-hidden", id: aboutId }, chip.about) : undefined);
       }));
       host.refreshIcons();
     }
     for (const wrap of chips.querySelectorAll<HTMLElement>(".provider-chip-wrap")) {
       const button = wrap.firstElementChild as HTMLButtonElement;
       button.disabled = Boolean(locked);
-      wrap.classList.toggle("tip", Boolean(locked));
-      if (locked) wrap.dataset.tip = locked;
+      const tip = locked ?? wrap.dataset.about;
+      if (tip) wrap.dataset.tip = tip;
       else delete wrap.dataset.tip;
     }
     setCollapse(empty, loaded && servers.length === 0);
@@ -829,6 +906,16 @@ export function mountProviders(host: ProvidersHost) {
 
   // ---- Events ----------------------------------------------------------------------------------
 
+  // A tip opens toward the middle of the row, so it stays inside the view at both ends.
+  const placeTip = (event: Event) => {
+    const wrap = (event.target as Element).closest<HTMLElement>(".provider-chip-wrap");
+    if (!wrap) return;
+    const row = chips.getBoundingClientRect();
+    const box = wrap.getBoundingClientRect();
+    wrap.dataset.tipSide = box.left + box.width / 2 > row.left + row.width / 2 ? "end" : "start";
+  };
+  chips.addEventListener("pointerover", placeTip);
+  chips.addEventListener("focusin", placeTip);
   chips.addEventListener("click", event => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-template]");
     const entry = button && template(button.dataset.template!);
@@ -856,6 +943,23 @@ export function mountProviders(host: ProvidersHost) {
     if (server && !locked) void setQuick(server, input.checked);
   });
 
+  // Another plan is another template: its addresses, models, and settings replace the ones of the plan before.
+  planInputs.addEventListener("change", event => {
+    const next = template((event.target as HTMLInputElement).value);
+    if (!draft || draft.saved || locked || !next || next === draft.template) return;
+    const before = draft.server;
+    const server = blank(next);
+    if (before.name !== blank(draft.template).name) server.name = before.name;
+    server.port = before.port;
+    server.quickStart = before.quickStart;
+    server.extraHeaders = before.extraHeaders;
+    draft.template = next;
+    draft.server = server;
+    draft.test = undefined;
+    draft.error = undefined;
+    for (const picker of Object.values(pickers)) picker.reset();
+    render();
+  });
   iconChoices.addEventListener("click", event => {
     const choice = (event.target as Element).closest<HTMLElement>("[data-icon]")?.dataset.icon;
     if (!draft || !choice) return;
@@ -1034,7 +1138,8 @@ export function mountProviders(host: ProvidersHost) {
       if (!draft) return lastHeading;
       const other = draft.template.id === "other";
       return lastHeading = {
-        title: draft.saved ? draft.saved.name : other ? t("providerNewOther") : t("providerNew").replace("{name}", draft.template.name),
+        title: draft.saved ? draft.saved.name : other ? t("providerNewOther")
+          : t("providerNew").replace("{name}", draft.template.family ?? draft.template.name),
         note: draft.saved ? draft.template.name : other ? t("providerOwn") : "",
         icon: draft.server.icon,
       };

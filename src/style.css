@@ -1999,7 +1999,11 @@ h1:focus { outline: none; }
 #proxy-modal-lock { display: inline-flex; color: var(--secondary); }
 #proxy-modal-lock[hidden] { display: none; }
 #proxy-modal-lock .lucide { width: 15px; height: 15px; }
-.proxy-modal-body { min-height: 0; overflow-x: hidden; overflow-y: auto; }
+/* The scroll bar sits in the modal's own padding, so it never touches the content and the content keeps its width. */
+.proxy-modal-body {
+  min-height: 0; overflow-x: hidden; overflow-y: auto;
+  margin-inline-end: -14px; padding-inline-end: 14px; scrollbar-gutter: stable;
+}
 /* A hidden tip still adds to the scroll area, so the tips of the last line open upward, inside the modal. */
 .proxy-modal-panel > :last-child :is(.switch[data-quick-start-hint], .tip[data-tip], .reason[data-tip])::after { top: auto; bottom: calc(100% + 8px); }
 .proxy-modal-panel .setting-row:last-of-type { border-bottom: 0; }
@@ -2040,14 +2044,14 @@ h1:focus { outline: none; }
 
 /* Add a server: one chip per template. With no provider server yet, the chips are the way in. */
 .provider-empty { padding: 4px 2px 2px; }
-.provider-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
-.provider-chip-wrap { display: flex; min-width: 0; }
+/* Each chip is as wide as its name, so a name never gets cut. The rows wrap. */
+.provider-templates { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.provider-chip-wrap { display: flex; }
+.provider-chip-wrap.tip[data-tip][data-tip-side="start"]::after { right: auto; left: -4px; }
 .provider-chip {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: 9px;
-  min-width: 0;
   min-height: 42px;
   padding: 6px 12px;
   border: 1px solid var(--line);
@@ -2057,7 +2061,7 @@ h1:focus { outline: none; }
   font-weight: 640;
   transition: border-color .2s ease, background-color .2s ease;
 }
-.provider-chip > span { flex: 1; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.provider-chip > span { text-align: start; white-space: nowrap; }
 .provider-chip :is(.lucide, .brand-icon) { flex: none; width: 17px; height: 17px; color: var(--secondary); }
 .provider-chip .brand-icon { color: var(--text); }
 .provider-chip:hover:enabled { border-color: var(--secondary); }
@@ -2177,6 +2181,10 @@ h1:focus { outline: none; }
 .provider-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; align-items: center; gap: 6px; }
 .provider-pair .field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .provider-key-header { --segment-count: 2; }
+/* The plan choice, with one line under it that says what the chosen plan is. */
+.provider-panel .provider-plan-row { grid-template-columns: 20px auto minmax(0, 1fr); row-gap: 6px; }
+.provider-panel .provider-plan-row > .provider-plans-wrap { justify-self: end; }
+.provider-panel .provider-plan-row > .setting-note { grid-column: 2 / -1; justify-self: stretch; }
 .provider-panel .setting-row > .provider-key-header { justify-self: end; }
 .provider-footer { justify-content: flex-start; }
 .provider-footer > .open-button { margin-inline-start: auto; }
