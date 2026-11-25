@@ -460,9 +460,16 @@ impl Files {
         if mine >= MAX_UPLOADS_PER_PEER {
             return Err("filesTooManyUploads");
         }
+        let live: Vec<PathBuf> = map
+            .values()
+            .map(|upload| upload.lock().unwrap_or_else(|e| e.into_inner()).temp.clone())
+            .collect();
+        sweep_partials(&folder, &live);
+        // Private while it is written, and after: only this user reads what another device sent.
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&temp)
             .map_err(|error| io_code(&error))?;
@@ -637,6 +644,26 @@ impl Files {
         }
         self.record("fileDelete", "ok", &root, path, size);
         Ok(Value::Null)
+    }
+}
+
+/// Removes the partial files in a folder that a crash or a forced quit left: our name, a plain
+/// file, idle past `UPLOAD_IDLE`, and not one of the uploads that run now.
+fn sweep_partials(folder: &Path, live: &[PathBuf]) {
+    let Ok(entries) = fs::read_dir(folder) else { return };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_prefix(".lw-upload-")?.strip_suffix(".part")) else {
+            continue;
+        };
+        let path = entry.path();
+        let ours = id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let idle = fs::symlink_metadata(&path).is_ok_and(|meta| {
+            meta.is_file() && meta.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= UPLOAD_IDLE))
+        });
+        if ours && idle && !live.contains(&path) {
+            let _ = fs::remove_file(&path);
+        }
     }
 }
 
@@ -1162,6 +1189,29 @@ mod tests {
         }
         assert_eq!(back, data);
         assert_eq!(s.files.uploads.count(), 0);
+        s.done();
+    }
+
+    #[test]
+    fn an_upload_is_private_and_clears_partial_files_that_a_crash_left() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = setup("files-stale", FilesMode::ReadWrite);
+        let stale = s.shared.join(".lw-upload-00000000000000000000000000000000.part");
+        let fresh = s.shared.join(".lw-upload-11111111111111111111111111111111.part");
+        fs::write(&stale, b"left").unwrap();
+        fs::write(&fresh, b"busy").unwrap();
+        let old = std::ffi::CString::new(stale.to_str().unwrap()).unwrap();
+        let hour_ago = libc::timeval { tv_sec: crate::remote::now() as libc::time_t - 3600, tv_usec: 0 };
+        // SAFETY: the path ends with a zero, and both times are valid values.
+        assert_eq!(unsafe { libc::utimes(old.as_ptr(), [hour_ago, hour_ago].as_ptr()) }, 0);
+        let id = s.begin("", "new.bin", 2).unwrap()["uploadId"].as_str().unwrap().to_owned();
+        assert!(!stale.exists(), "a partial file past the idle time goes");
+        assert!(fresh.exists(), "a recent one may belong to an upload of another moment");
+        let part = s.shared.join(format!(".lw-upload-{id}.part"));
+        assert_eq!(fs::metadata(&part).unwrap().permissions().mode() & 0o777, 0o600);
+        s.put(&id, 0, b"ok").unwrap();
+        s.finish(&id).unwrap();
+        assert_eq!(fs::metadata(s.shared.join("new.bin")).unwrap().permissions().mode() & 0o777, 0o600);
         s.done();
     }
 
