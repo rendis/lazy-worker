@@ -186,13 +186,12 @@ impl Providers {
             .collect()
     }
 
-    /// Every server of `servers` as a paired device reads it. `covers` says which ones its grant lets
-    /// it use: only those give their model names.
-    pub fn shared(&self, servers: &[ProviderServer], covers: impl Fn(&str) -> bool) -> Vec<SharedServer> {
+    /// Every server of `servers` as a paired device reads it. Only a device with `control`, which may
+    /// use them, reads their model names.
+    pub fn shared(&self, servers: &[ProviderServer], control: bool) -> Vec<SharedServer> {
         servers
             .iter()
-            .map(|server| (server, covers(&server.id)))
-            .map(|(server, shared)| SharedServer {
+            .map(|server| SharedServer {
                 id: server.id.clone(),
                 name: server.name.clone(),
                 template: server.template.clone(),
@@ -201,8 +200,7 @@ impl Providers {
                 has_key: self.has_key(&server.id).unwrap_or(false),
                 anthropic: server.anthropic_url.is_some(),
                 responses: server.responses_url.is_some(),
-                shared,
-                models: shared.then(|| server.models.clone()),
+                models: control.then(|| server.models.clone()),
             })
             .collect()
     }
@@ -619,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn every_server_is_listed_to_a_paired_device_and_only_a_covered_one_gives_its_models() {
+    fn every_server_is_listed_to_a_paired_device_and_only_control_reads_its_models() {
         let dir = directory("shared");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut first = sample();
@@ -627,11 +625,13 @@ mod tests {
         let mut second = sample();
         second.id = "p-other".into();
         providers.set_key(&first.id, "sk-very-secret").unwrap();
-        let shared = providers.shared(&[first.clone(), second], |id| id == "p-kimi");
-        assert_eq!(shared.iter().map(|server| (server.id.as_str(), server.shared)).collect::<Vec<_>>(), [("p-kimi", true), ("p-other", false)]);
-        assert_eq!(shared[0].models, Some(first.models.clone()));
-        assert_eq!(shared[1].models, None);
-        let text = serde_json::to_string(&shared).unwrap();
+        let paired = providers.shared(&[first.clone(), second.clone()], false);
+        assert_eq!(paired.iter().map(|server| server.id.as_str()).collect::<Vec<_>>(), ["p-kimi", "p-other"]);
+        assert!(paired.iter().all(|server| server.models.is_none()));
+        assert!(paired[0].has_key && paired[0].anthropic && paired[0].responses);
+        let control = providers.shared(&[first.clone(), second], true);
+        assert_eq!(control[0].models, Some(first.models.clone()));
+        let text = serde_json::to_string(&[paired, control]).unwrap();
         for hidden in ["sk-very-secret", "moonshot", "ws-secret", "X-Workspace", "anthropicUrl", "extraEnv", "port"] {
             assert!(!text.contains(hidden), "{hidden}: {text}");
         }

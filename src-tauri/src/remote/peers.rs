@@ -8,7 +8,7 @@ use super::{
     identity::{parse_public_key, DeviceId},
     now, read_small, write_atomic,
 };
-use crate::devices::{FilesGrant, Kind, ProvidersGrant, ShellUntil};
+use crate::devices::{FilesGrant, Kind, ShellUntil};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -62,9 +62,9 @@ pub struct Peer {
     /// The files that the user shared with this device at this device. Only `Peers::set_files` sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_grant: Option<FilesGrant>,
-    /// The provider servers that the user shared with this device at this device. Only `Peers::set_providers` sets it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub providers_grant: Option<ProvidersGrant>,
+    /// A providers grant that an older version saved. Control covers provider servers now, so it is read and dropped.
+    #[serde(default, rename = "providersGrant", skip_serializing)]
+    retired_providers_grant: Option<serde::de::IgnoredAny>,
 }
 
 /// True for an invisible format character (Unicode Cf) that can reorder or hide text:
@@ -160,7 +160,7 @@ impl Peer {
             last_access: None,
             shell_until: None,
             files_grant: None,
-            providers_grant: None,
+            retired_providers_grant: None,
         };
         peer.validate()?;
         Ok(peer)
@@ -178,13 +178,6 @@ impl Peer {
         if let Some(grant) = &self.files_grant {
             if grant.folders.len() > crate::remote::files::MAX_FOLDERS
                 || grant.folders.iter().any(|folder| folder.len() > 4096 || !folder.starts_with('/'))
-            {
-                return Err("peerInvalid");
-            }
-        }
-        if let Some(grant) = &self.providers_grant {
-            if grant.servers.len() > crate::providers::MAX_SERVERS
-                || grant.servers.iter().any(|id| !crate::providers::is_slug(id))
             {
                 return Err("peerInvalid");
             }
@@ -367,54 +360,16 @@ impl Peers {
         })
     }
 
-    /// The ids of the peers whose providers grant ended at or before `at`, and has not been cleared.
-    pub fn providers_expired(&self, at: u64) -> Vec<String> {
-        self.lock()
-            .data
-            .peers
-            .iter()
-            .filter(|peer| {
-                peer.providers_grant
-                    .as_ref()
-                    .is_some_and(|grant| matches!(grant.until, ShellUntil::At(end) if end <= at))
-            })
-            .map(|peer| peer.id.clone())
-            .collect()
-    }
-
-    /// Sets or clears the providers grant of a peer, and returns the grant it had.
-    pub fn set_providers(
-        &self,
-        id: &str,
-        grant: Option<ProvidersGrant>,
-    ) -> Result<Option<ProvidersGrant>, &'static str> {
-        self.change(|data| {
-            let peer = data
-                .peers
-                .iter_mut()
-                .find(|peer| peer.id == id)
-                .ok_or("notPaired")?;
-            if let Some(grant) = &grant {
-                if grant.servers.len() > crate::providers::MAX_SERVERS
-                    || grant.servers.iter().any(|id| !crate::providers::is_slug(id))
-                {
-                    return Err("providerInvalid");
-                }
-            }
-            Ok(std::mem::replace(&mut peer.providers_grant, grant))
-        })
-    }
-
     pub fn networks(&self) -> Vec<String> {
         self.lock().data.networks.clone()
     }
 
-    /// Adds a peer, or replaces the one with the same id. A shell, files, or providers grant is never carried in.
+    /// Adds a peer, or replaces the one with the same id. A shell or files grant is never carried in.
     pub fn insert(&self, mut peer: Peer) -> Result<(), &'static str> {
         peer.validate()?;
         peer.shell_until = None;
         peer.files_grant = None;
-        peer.providers_grant = None;
+        peer.retired_providers_grant = None;
         peer.permissions.shell = false;
         self.change(|data| {
             if let Some(known) = data.peers.iter_mut().find(|known| known.id == peer.id) {
@@ -849,32 +804,17 @@ mod tests {
     }
 
     #[test]
-    fn the_providers_grant_is_stored_expires_covers_its_servers_and_is_never_carried_in() {
-        use crate::devices::ProvidersGrant;
+    fn a_providers_grant_that_an_older_version_saved_is_read_and_dropped() {
         let (dir, peers) = store("peers-providers");
         peers.insert(peer(ID_A, "A")).unwrap();
-        let grant = |until| ProvidersGrant { all: false, servers: vec!["p-kimi".into()], until };
-        assert_eq!(peers.set_providers(ID_A, Some(grant(ShellUntil::At(5)))).unwrap(), None);
-        let stored = Peers::open(dir.join("peers.json")).unwrap().get(ID_A).unwrap().providers_grant.unwrap();
-        assert_eq!(stored, grant(ShellUntil::At(5)));
-        assert!(stored.covers("p-kimi", 4) && !stored.covers("p-kimi", 5) && !stored.covers("p-other", 4));
-        assert!(ProvidersGrant { all: true, servers: vec![], until: ShellUntil::OFF }.covers("p-any", u64::MAX));
-        assert_eq!(peers.providers_expired(5), [ID_A]);
-        assert!(peers.providers_expired(4).is_empty());
-        peers.set_permissions(ID_A, true, true, true, true).unwrap();
-        assert!(peers.get(ID_A).unwrap().providers_grant.is_some());
-        let mut forged = peer(ID_B, "B");
-        forged.providers_grant = Some(grant(ShellUntil::OFF));
-        peers.insert(forged).unwrap();
-        assert!(peers.get(ID_B).unwrap().providers_grant.is_none());
-        assert_eq!(
-            peers.set_providers(ID_A, Some(ProvidersGrant { servers: vec!["../key".into()], ..grant(ShellUntil::OFF) })),
-            Err("providerInvalid")
-        );
-        assert_eq!(peers.set_providers("0".repeat(32).as_str(), None), Err("notPaired"));
-        let mut bad = peer(ID_A, "A");
-        bad.providers_grant = Some(ProvidersGrant { servers: vec!["P A".into()], ..grant(ShellUntil::OFF) });
-        assert_eq!(Data { version: 1, networks: vec![], peers: vec![bad] }.to_bytes().map(|bytes| Data::parse(&String::from_utf8(bytes).unwrap()).err()), Ok(Some("peersFileInvalid")));
+        let path = dir.join("peers.json");
+        let mut text: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        text["peers"][0]["providersGrant"] = serde_json::json!({"all": true, "servers": [], "until": "untilOff"});
+        fs::write(&path, text.to_string()).unwrap();
+        let reopened = Peers::open(path.clone()).unwrap();
+        assert!(reopened.get(ID_A).is_some());
+        reopened.set_permissions(ID_A, true, false, false, false).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("providersGrant"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

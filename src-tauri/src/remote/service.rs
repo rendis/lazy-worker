@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     apps,
-    devices::{self, Controller, FilesGrant, FilesMode, FilesScope, FilesView, KeysWarning, ProvidersGrant, Remote, ShellGrant, ShellUntil, Socket},
+    devices::{self, Controller, FilesGrant, FilesMode, FilesScope, FilesView, KeysWarning, Remote, ShellGrant, ShellUntil, Socket},
     dispatch::{self, Origin, Request},
 };
 use serde::Serialize;
@@ -218,14 +218,6 @@ impl Service {
             if let Some(peer) = peers.get(&id) {
                 if peers.set_files(&id, None).is_ok() {
                     let _ = log.append(&Entry::new(Some(&id), Some(&peer.name), "filesExpired", "ok"));
-                }
-            }
-        }
-        // And the provider servers that a device was allowed to use.
-        for id in peers.providers_expired(now()) {
-            if let Some(peer) = peers.get(&id) {
-                if peers.set_providers(&id, None).is_ok() {
-                    let _ = log.append(&Entry::new(Some(&id), Some(&peer.name), "providersExpired", "ok"));
                 }
             }
         }
@@ -431,6 +423,12 @@ impl Service {
         let running = self.running()?;
         let before = running.peers.get(id).ok_or("notPaired")?;
         running.peers.set_permissions(id, control, applications, actions, screen)?;
+        // Control covers the provider servers here, so its open streams end with it.
+        if before.permissions.control && !control {
+            if let Ok(server) = &running.server {
+                server.close_streams(id);
+            }
+        }
         let _ = running.log.append(&Entry::new(Some(id), Some(&before.name), "peerPermissions", "ok"));
         Ok(before.permissions.actions && !actions)
     }
@@ -688,87 +686,6 @@ impl Service {
         files::share_view(peer.as_ref().and_then(|peer| peer.files_grant.as_ref()), running.home.as_deref())
     }
 
-    /// Lets a device use provider servers here, with the key of this Mac, for `minutes` (1 to 1440)
-    /// or until the person turns it off: every server with `all`, else the ones in `servers`, which
-    /// the caller checked to exist. Only the person at this device grants it. A grant that no longer
-    /// covers what the last one did ends the open streams of the device.
-    pub fn grant_providers(
-        &self,
-        id: &str,
-        all: bool,
-        servers: Vec<String>,
-        minutes: Option<u32>,
-    ) -> Result<ProvidersGrant, &'static str> {
-        DeviceId::parse(id)?;
-        if minutes.is_some_and(|minutes| !(1..=MAX_SHELL_MINUTES).contains(&minutes)) {
-            return Err("shellDurationInvalid");
-        }
-        let running = self.running()?;
-        let name = running.peers.get(id).ok_or("notPaired")?.name;
-        let until = minutes.map_or(ShellUntil::OFF, |minutes| ShellUntil::At(now() + u64::from(minutes) * 60));
-        let mut servers = servers;
-        servers.sort();
-        servers.dedup();
-        let grant = ProvidersGrant { all, servers: if all { Vec::new() } else { servers }, until };
-        let previous = match running.peers.set_providers(id, Some(grant.clone())) {
-            Ok(previous) => previous,
-            Err(code) => {
-                let _ = running.log.append(&Entry::new(Some(id), Some(&name), "providersGranted", code));
-                return Err(code);
-            }
-        };
-        let wider = previous.is_none_or(|previous| {
-            grant.all || (!previous.all && previous.servers.iter().all(|server| grant.servers.contains(server)))
-        });
-        if !wider {
-            if let Ok(server) = &running.server {
-                server.close_streams(id);
-            }
-        }
-        let detail = if all { "all".to_owned() } else { grant.servers.join(" ") };
-        let _ = running.log.append(&Entry::new(Some(id), Some(&name), "providersGranted", "ok").with_detail(&detail));
-        Ok(grant)
-    }
-
-    /// Ends the provider servers that a device may use, and its open streams, now.
-    pub fn revoke_providers(&self, id: &str) -> Result<(), &'static str> {
-        DeviceId::parse(id)?;
-        self.end_providers(self.running()?, id, "providersRevoked")
-    }
-
-    fn end_providers(&self, running: &Running, id: &str, event: &str) -> Result<(), &'static str> {
-        let name = running.peers.get(id).ok_or("notPaired")?.name;
-        let previous = running.peers.set_providers(id, None)?;
-        // The streams end in any case, so none outlives a grant that a file edit took away.
-        if let Ok(server) = &running.server {
-            server.close_streams(id);
-        }
-        if previous.is_some() {
-            let _ = running.log.append(&Entry::new(Some(id), Some(&name), event, "ok"));
-        }
-        Ok(())
-    }
-
-    /// The providers grant that a device has now, when it lasts.
-    pub fn providers_grant_of(&self, id: &str) -> Option<ProvidersGrant> {
-        let peer = self.running().ok()?.peers.get(id)?;
-        peer.providers_grant.filter(|grant| grant.until.active(now()))
-    }
-
-    /// Every device with a providers grant that lasts, for the person here.
-    pub fn provider_grants(&self) -> Vec<(String, String, ProvidersGrant)> {
-        let Ok(running) = self.running() else { return Vec::new() };
-        running
-            .peers
-            .list()
-            .into_iter()
-            .filter_map(|peer| {
-                let grant = peer.providers_grant.filter(|grant| grant.until.active(now()))?;
-                Some((peer.id, peer.name, grant))
-            })
-            .collect()
-    }
-
     /// Opens streams to the provider servers of the devices that this one controls.
     pub fn provider_streams(&self) -> Result<std::sync::Arc<dyn crate::providers::DeviceStreams>, &'static str> {
         let running = self.running()?;
@@ -829,9 +746,6 @@ impl Service {
         }
         for id in running.peers.files_expired(at) {
             let _ = self.end_files(running, &id, "filesExpired");
-        }
-        for id in running.peers.providers_expired(at) {
-            let _ = self.end_providers(running, &id, "providersExpired");
         }
         running.uploads.sweep(Instant::now(), |peer| {
             running.peers.get(peer).is_some_and(|peer| {
@@ -1197,54 +1111,6 @@ mod tests {
             ""
         );
         assert_eq!(service.log().unwrap()[0].request, "cutAll");
-        service.stop();
-        fs::remove_dir_all(home).unwrap();
-        fs::remove_dir_all(short).unwrap();
-    }
-
-    #[test]
-    fn providers_are_granted_for_a_time_expire_on_the_tick_and_every_change_is_a_security_event() {
-        let home = scratch("svc-prov-home");
-        let short = PathBuf::from(format!("/tmp/lw-svc-prov-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&short);
-        fs::create_dir(&short).unwrap();
-        fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        let layout = Layout::for_paths(short.clone(), None);
-        let service = Service::for_test(&layout, home.clone(), Deny);
-        let running = service.running().unwrap();
-        running.peers.insert(peer(ID_A, "Studio")).unwrap();
-        assert_eq!(service.providers_grant_of(ID_A), None);
-        assert_eq!(service.grant_providers(ID_A, false, vec!["p-a".into()], Some(0)).err(), Some("shellDurationInvalid"));
-        assert_eq!(service.grant_providers(ID_B, true, vec![], None).err(), Some("notPaired"));
-        assert_eq!(service.grant_providers("bad", true, vec![], None).err(), Some("deviceIdInvalid"));
-        let grant = service.grant_providers(ID_A, false, vec!["p-b".into(), "p-a".into(), "p-a".into()], Some(5)).unwrap();
-        assert_eq!(grant.servers, ["p-a", "p-b"]);
-        assert!(grant.covers("p-a", now()) && !grant.covers("p-c", now()));
-        assert_eq!(service.provider_grants().len(), 1);
-        // With `all`, the list is empty, and every server is covered.
-        assert!(service.grant_providers(ID_A, true, vec!["p-a".into()], None).unwrap().servers.is_empty());
-        assert!(service.providers_grant_of(ID_A).unwrap().covers("p-z", now()));
-        service.grant_providers(ID_A, false, vec!["p-a".into()], Some(1)).unwrap();
-        // The tick ends a grant whose time has come.
-        service.tick(now() + 61);
-        assert_eq!(service.providers_grant_of(ID_A), None);
-        assert!(running.peers.get(ID_A).unwrap().providers_grant.is_none());
-        service.grant_providers(ID_A, true, vec![], None).unwrap();
-        service.revoke_providers(ID_A).unwrap();
-        assert_eq!(service.providers_grant_of(ID_A), None);
-        let events: Vec<(String, String)> = service
-            .log()
-            .unwrap()
-            .into_iter()
-            .filter(|entry| entry.request.starts_with("providers"))
-            .map(|entry| (entry.request, entry.outcome))
-            .rev()
-            .collect();
-        let granted = |outcome: &str| ("providersGranted".to_owned(), outcome.to_owned());
-        assert_eq!(
-            events,
-            [granted("ok"), granted("ok"), granted("ok"), ("providersExpired".into(), "ok".into()), granted("ok"), ("providersRevoked".into(), "ok".into())]
-        );
         service.stop();
         fs::remove_dir_all(home).unwrap();
         fs::remove_dir_all(short).unwrap();

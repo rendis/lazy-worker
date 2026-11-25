@@ -349,22 +349,9 @@ pub enum Request {
         #[serde(default)]
         model: Option<String>,
     },
-    /// Lets the paired device `id` use provider servers of this device over SSH, with this device's
-    /// key: every server with `all`, else the saved servers in `servers`. For `minutes` (1 to 1440)
-    /// or until it is turned off. Only the person here grants it.
-    GrantProviders {
-        id: String,
-        all: bool,
-        #[serde(default)]
-        servers: Vec<String>,
-        minutes: Option<u32>,
-    },
-    RevokeProviders { id: String },
-    /// The devices that may use provider servers here, with their grants.
-    GetProviderGrants,
-    /// The provider servers here that the asking device may use, and whether the Pass-through of this
-    /// device runs. A device without a providers grant gets an empty list. Never an address, a header,
-    /// a variable, or a key.
+    /// Every provider server here, whether the Pass-through of this device runs, and whether the
+    /// asking device has Control, which lets it use them and gives their model names. Never an
+    /// address, a header, a variable, or a key.
     GetSharedProviders,
     /// The notifications of the bell, newest first.
     ListNotifications,
@@ -499,7 +486,7 @@ impl Request {
             } => Access::LocalOnly,
             Self::SetQuickStart { .. } => Access::Control,
             // The list says what each server is, never where it sends or its key, and gives model names only
-            // for the servers that the grant of the asking device covers. Pairing is enough to ask.
+            // to a device with Control. Pairing is enough to ask.
             Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Screen,
@@ -609,10 +596,6 @@ impl Request {
             | Self::TestProvider { .. }
             | Self::GetProviderLog
             | Self::LaunchWithProvider { .. }
-            // A providers grant spends this device's key from another device. Only the person here gives it.
-            | Self::GrantProviders { .. }
-            | Self::RevokeProviders { .. }
-            | Self::GetProviderGrants
             // The bell belongs to the person at this device.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -693,7 +676,6 @@ impl Request {
             | Self::SuggestProviderPort
             | Self::HasProviderKey { .. }
             | Self::GetProviderLog
-            | Self::GetProviderGrants
             | Self::GetSharedProviders
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
@@ -778,8 +760,6 @@ impl Request {
             | Self::TestProvider { .. }
             | Self::SetProviderActive { .. }
             | Self::LaunchWithProvider { .. }
-            | Self::GrantProviders { .. }
-            | Self::RevokeProviders { .. }
             | Self::DismissNotifications { .. }
             | Self::DismissNotificationRoute { .. }
             | Self::ClearNotifications
@@ -943,9 +923,6 @@ impl Request {
             | Self::SetProviderActive { .. }
             | Self::GetProviderLog
             | Self::LaunchWithProvider { .. }
-            | Self::GrantProviders { .. }
-            | Self::RevokeProviders { .. }
-            | Self::GetProviderGrants
             | Self::GetSharedProviders
             // The bell is hidden in a window that controls a device, and a device never reads another's bell.
             | Self::ListNotifications
@@ -2216,9 +2193,6 @@ async fn run(
         | Request::SetProviderActive { .. }
         | Request::GetProviderLog
         | Request::LaunchWithProvider { .. }
-        | Request::GrantProviders { .. }
-        | Request::RevokeProviders { .. }
-        | Request::GetProviderGrants
         | Request::GetSharedProviders) => {
             #[cfg(unix)]
             return providers_request(request, origin, app, controller).await;
@@ -2377,17 +2351,20 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                     }))
                     .await
                 }
-                // The device says which of its servers this Mac may use now. Its key stays there.
+                // The device says whether this Mac has Control there now, which lets it use its servers. Its key stays there.
                 proxy::Route::DeviceProvider { device, server } => {
                     let app = app.clone();
                     blocking(Box::new(move || {
                         let service = app.state::<Service>();
                         let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
                         let shared: SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+                        if !shared.control {
+                            return Err("providerNotShared");
+                        }
                         let mut stand_in = shared
                             .servers
                             .iter()
-                            .find(|shared| shared.id == server && shared.shared)
+                            .find(|shared| shared.id == server)
                             .ok_or("providerNotShared")?
                             .stand_in()?;
                         let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
@@ -2410,36 +2387,16 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                 proxy::Route::Plan | proxy::Route::PassThrough | proxy::Route::DevicePlan { .. } => Err("providerInvalid"),
             }
         }
-        Request::GrantProviders { id, all, servers, minutes } => {
-            if !all && (servers.is_empty() || servers.iter().any(|server| find(server).is_err())) {
-                return Err("providerInvalid");
-            }
-            let app = app.clone();
-            blocking(Box::new(move || json(app.state::<Service>().grant_providers(&id, all, servers, minutes)?))).await
-        }
-        Request::RevokeProviders { id } => app.state::<Service>().revoke_providers(&id).map(|()| Value::Null),
-        Request::GetProviderGrants => {
-            let grants: Vec<Value> = app
-                .state::<Service>()
-                .provider_grants()
-                .into_iter()
-                .map(|(id, name, grant)| serde_json::json!({ "id": id, "name": name, "grant": grant }))
-                .collect();
-            Ok(Value::Array(grants))
-        }
         Request::GetSharedProviders => {
-            let (grant, control) = match origin {
-                Origin::Local => (Some(devices::ProvidersGrant { all: true, servers: Vec::new(), until: devices::ShellUntil::OFF }), true),
-                Origin::Remote(permissions) => {
-                    (origin.peer().and_then(|peer| app.state::<Service>().providers_grant_of(peer)), permissions.control)
-                }
+            // Control covers the provider servers here. The origin comes from the peers store on each request.
+            let control = match origin {
+                Origin::Local => true,
+                Origin::Remote(permissions) => permissions.control,
             };
-            let at = crate::remote::now();
             let servers = preferences.providers;
             let pass_through = controller.lock().map_err(|_| "workerUnavailable")?.proxy.status().mode != "off";
             blocking(Box::new(move || {
-                let covers = |id: &str| grant.as_ref().is_some_and(|grant| grant.covers(id, at));
-                json(SharedProviders { servers: providers.shared(&servers, covers), pass_through, control })
+                json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control })
             }))
             .await
         }
@@ -2447,8 +2404,8 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
     }
 }
 
-/// What a paired device reads of the provider servers of this one: every server, marked by whether its
-/// grant covers it, and whether it has Control here, which turns a gateway on or off.
+/// What a paired device reads of the provider servers of this one: every server, and whether it has
+/// Control here, which lets it use them and turn their gateways on or off.
 #[cfg(unix)]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -3652,30 +3609,8 @@ mod tests {
     }
 
     #[test]
-    fn a_providers_grant_is_set_only_here_and_any_paired_device_may_ask_what_it_covers() {
+    fn any_paired_device_may_ask_which_provider_servers_a_device_has() {
         let preferences = Preferences::default();
-        let everything = Origin::Remote(Permissions {
-            control: true,
-            applications: true,
-            actions: true,
-            screen: true,
-            mailbox: true,
-            files: Some(FilesMode::ReadWrite),
-            peer: None,
-        });
-        let id = "0123456789abcdef0123456789abcdef";
-        for (value, read) in [
-            (json!({"command": "grantProviders", "args": {"id": id, "all": true, "minutes": null}}), false),
-            (json!({"command": "grantProviders", "args": {"id": id, "all": false, "servers": ["p-kimi"], "minutes": 30}}), false),
-            (json!({"command": "revokeProviders", "args": {"id": id}}), false),
-            (json!({"command": "getProviderGrants"}), true),
-        ] {
-            let parsed = request(value.clone());
-            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
-            assert_eq!(parsed.is_read(), read, "{value}");
-            assert!(!parsed.runs_on_viewer() && !parsed.may_be_called_remotely(), "{value}");
-            assert_eq!(allowed(everything, &parsed, &preferences), Err("localOnly"), "{value}");
-        }
         // The answer says what each server is and gives models only for what the grant covers, so pairing is enough to ask.
         let shared = request(json!({"command": "getSharedProviders"}));
         assert_eq!(shared.access(&preferences), Access::Paired);
