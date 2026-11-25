@@ -79,6 +79,18 @@ const customIcons = [
 const logOutcomes: Record<ProxyLogEntry["outcome"], Message> = {
   ok: "logOk", blocked: "logBlocked", unreachable: "logUnreachable", invalid: "logInvalid",
 };
+/** A note shows when this many connections of one app fail within `troubleWindow` seconds. */
+const troubleCount = 3;
+const troubleWindow = 60;
+
+/** The plain words of a reason code that a failed connection carries. */
+function reasonWords(reason: string): Message {
+  if (reason === "streamsFull" || reason === "tooManyConnections" || reason === "busy") return "logReasonFull";
+  if (reason === "notPermitted" || reason === "notPaired") return "logReasonControl";
+  if (reason === "passThroughOff") return "logReasonOff";
+  if (reason === "appNotRunning") return "logReasonApp";
+  return "logReasonLink";
+}
 /** The key of the Pass-through of a device among its power changes, which a provider id never is. */
 const passThroughKey = "pass-through";
 
@@ -579,11 +591,29 @@ export function mountProxy(host: Host) {
           ok ? host.translate("logAnswered") : host.translate("logStatus").replace("{status}", String(entry.status))));
     }
     const { entry } = row;
+    // A connection that could not get through another device says why, in plain words and its code.
+    const why = entry.reason ? `${host.translate(reasonWords(entry.reason))} (${entry.reason})` : undefined;
     return h("li", { class: "proxy-log-entry", "data-outcome": entry.outcome },
       h("time", {}, formatMoment(entry.time, language)),
       h("span", {}, entry.peer),
       h("span", { class: "proxy-log-target" }, entry.target || "—"),
-      h("span", { class: "proxy-log-outcome" }, host.translate(logOutcomes[entry.outcome])));
+      why
+        ? h("span", { class: "proxy-log-outcome tip", tabindex: "0", "data-tip": why, "aria-label": `${host.translate(logOutcomes[entry.outcome])}. ${why}` },
+          host.translate(logOutcomes[entry.outcome]))
+        : h("span", { class: "proxy-log-outcome" }, host.translate(logOutcomes[entry.outcome])));
+  }
+
+  /** A note when connections of an app through another device keep failing, or nothing. */
+  function troubleText(app: ProxyApp): string | undefined {
+    if (app.route.kind !== "devicePlan") return;
+    const since = Date.now() / 1000 - troubleWindow;
+    const failed = log.filter(entry => entry.reason && entry.peer === app.name && entry.time >= since);
+    if (failed.length < troubleCount) return;
+    return host.translate("passThroughTrouble")
+      .replace("{tool}", () => title(app))
+      .replace("{count}", String(failed.length))
+      .replace("{reason}", () => host.translate(reasonWords(failed[0].reason!)).toLowerCase())
+      .replace("{device}", () => deviceName((app.route as { device: string }).device));
   }
 
   /** The requests of the Pass-through and of the provider servers, newest first. */
@@ -1192,8 +1222,11 @@ export function mountProxy(host: Host) {
           : route.kind === "deviceProvider" ? deviceRouteUnseen(route) ?? (shared && !shared.on ? "providerOffOn" : undefined)
               : route.kind === "provider" && !server ? "providerChoose"
                 : route.kind === "provider" && server && !server.on ? "providerOff" : undefined;
+        // Connections that keep failing on their way to the device say so, so a failure is never silent.
+        const trouble = unseen ? undefined : troubleText(current);
         if (unseen) routeNote.textContent = reasonText(current, unseen);
-        setOpen(routeNoteWrap, unseen !== undefined);
+        else if (trouble) routeNote.textContent = trouble;
+        setOpen(routeNoteWrap, unseen !== undefined || trouble !== undefined);
         for (const node of [state, cardState]) {
           // A card shows only a missing tool. The modal says Installed too.
           node.hidden = !installs || custom || (node === cardState && present);
@@ -1397,14 +1430,16 @@ export function mountProxy(host: Host) {
 
   function refreshPeers(): void {
     if (!running) peers = [];
-    if (locked || view.hidden || settings?.role !== "server" || performance.now() - peersRequested < 900) return;
+    if (locked || view.hidden || performance.now() - peersRequested < 900) return;
     peersRequested = performance.now();
-    void providers.refreshLog().then(renderLists);
-    // A desktop app that leaves through another device's Pass-through logs here too, while it runs.
+    // A desktop app that leaves through another device's Pass-through logs here too, while it runs, in
+    // either role: its failures show as a note on its route.
     void desktop.getProxyLog().catch(() => []).then(current => {
       log = current;
       renderLists();
     });
+    if (settings?.role !== "server") return;
+    void providers.refreshLog().then(renderLists);
     if (!running) return;
     void desktop.getProxyPeers().catch(() => []).then(current => {
       peers = current;
