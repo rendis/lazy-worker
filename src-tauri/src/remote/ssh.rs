@@ -285,6 +285,10 @@ fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &
         opt("ProxyCommand", "none", true),
         opt("Tunnel", "no", false),
         opt("RequestTTY", "no", false),
+        // A Bonjour name also resolves to an IPv6 link-local address (`fe80::…%en0`). sshd cannot match such a
+        // scoped address against the `from=` list of our authorized_keys lines, so it refuses the key. Checked
+        // against OpenSSH 8.6 on macOS 12: the same key gets in over IPv4 and is refused over link-local.
+        opt("AddressFamily", "inet", true),
         opt("ConnectTimeout", "5", false),
         opt("ServerAliveInterval", "15", false),
         opt("ServerAliveCountMax", "2", false),
