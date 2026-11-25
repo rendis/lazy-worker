@@ -1,8 +1,13 @@
 //! The providers the app knows, as data. The webview builds a new provider server from one of them.
 //!
-//! Addresses and model ids come from each provider's own guide for Claude Code and Codex, read on
-//! 2026-11-24. A model id ending in `[1m]` tells Claude Code that the model has a 1M-token window.
+//! Addresses, model ids, and Claude Code variables come from each provider's own guide for Claude Code
+//! and Codex. Each template names its pages and the date they were read. A model id ending in `[1m]`
+//! tells Claude Code that the model has a 1M-token window; Claude Code strips it before the request.
 //! `{workspace}` in an address stands for the workspace id that the user types.
+//!
+//! The gateway joins `/v1/messages` to the Anthropic address and `/responses` to the Responses address,
+//! so each address is the base the guide gives to Claude Code or Codex. Codex accepts only
+//! `wire_api = "responses"`, so a provider without a Responses API is for Claude Code only.
 
 use super::settings::KeyHeader;
 use serde::Serialize;
@@ -43,21 +48,42 @@ pub struct Template {
 const NO_MODELS: TemplateModels = TemplateModels { opus: "", sonnet: "", haiku: "", codex: "" };
 
 pub const TEMPLATES: &[Template] = &[
+    // https://platform.kimi.ai/docs/guide/claude-code-kimi.md and
+    // https://platform.kimi.ai/docs/guide/codex-kimi.md, read 2026-11-25. Claude Code gets kimi-k3 and
+    // Codex gets kimi-k3.1-pro, as each guide says. The guides also set `ANTHROPIC_MODEL` to kimi-k3[1m]
+    // and Codex's `model_context_window = 1048576`. An older guide on platform.kimi.com gives
+    // https://api.moonshot.cn/anthropic for mainland China.
     Template {
         id: "kimi",
         name: "Kimi",
         icon: "kimi",
         anthropic_url: Some("https://api.moonshot.ai/anthropic"),
         responses_url: Some("https://api.moonshot.ai/v1"),
-        models: TemplateModels { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3" },
-        model_list: &["kimi-k3"],
+        models: TemplateModels {
+            opus: "kimi-k3[1m]",
+            sonnet: "kimi-k3[1m]",
+            haiku: "kimi-k3[1m]",
+            codex: "kimi-k3.1-pro",
+        },
+        model_list: &["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"],
         needs_key: true,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[],
+        extra_env: &[
+            ("ANTHROPIC_DEFAULT_FABLE_MODEL", "kimi-k3[1m]"),
+            ("CLAUDE_CODE_SUBAGENT_MODEL", "kimi-k3[1m]"),
+            ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
+            ("CLAUDE_CODE_EFFORT_LEVEL", "max"),
+        ],
         family: None,
         plan: None,
     },
+    // https://docs.z.ai/devpack/tool/claude, https://docs.z.ai/devpack/quick-start.md and
+    // https://docs.z.ai/devpack/tool/codex.md, read 2026-11-25. The addresses take a GLM Coding Plan key,
+    // of an Individual or a Team plan; a key of the standard model API is not interchangeable. The Codex
+    // guide also sets `model_reasoning_effort = "max"`. Mainland China: https://open.bigmodel.cn/api/anthropic
+    // (https://docs.bigmodel.cn/cn/coding-plan/tool/claude), whose guide also sets the fable model and a
+    // 512000 compact window.
     Template {
         id: "glm",
         name: "GLM",
@@ -74,10 +100,22 @@ pub const TEMPLATES: &[Template] = &[
         needs_key: true,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[],
+        extra_env: &[
+            ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
+            ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
+            ("API_TIMEOUT_MS", "3000000"),
+            ("DISABLE_TELEMETRY", "1"),
+            ("CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", "0"),
+        ],
         family: None,
         plan: None,
     },
+    // https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/,
+    // https://api-docs.deepseek.com/quick_start/agent_integrations/codex/ and
+    // https://api-docs.deepseek.com/guides/responses_api, read 2026-11-25. The Claude Code guide puts
+    // deepseek-flash on every alias; the Anthropic API guide maps claude-opus names to deepseek-v4-pro,
+    // which stays in the list. The Codex guide gives `https://api.deepseek.com/` with a trailing slash and
+    // `model_reasoning_effort = "high"`. The Responses API is stateless: no `store`, no `previous_response_id`.
     Template {
         id: "deepseek",
         name: "DeepSeek",
@@ -85,19 +123,28 @@ pub const TEMPLATES: &[Template] = &[
         anthropic_url: Some("https://api.deepseek.com/anthropic"),
         responses_url: Some("https://api.deepseek.com"),
         models: TemplateModels {
-            opus: "deepseek-v4-pro",
-            sonnet: "deepseek-v4-pro",
+            opus: "deepseek-flash[1m]",
+            sonnet: "deepseek-flash[1m]",
             haiku: "deepseek-flash",
-            codex: "deepseek-v4-pro",
+            codex: "deepseek-flash",
         },
-        model_list: &["deepseek-v4-pro", "deepseek-flash"],
+        model_list: &["deepseek-flash", "deepseek-v4-pro"],
         needs_key: true,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[],
+        extra_env: &[
+            ("CLAUDE_CODE_SUBAGENT_MODEL", "deepseek-flash"),
+            ("CLAUDE_CODE_EFFORT_LEVEL", "max"),
+            ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432"),
+        ],
         family: None,
         plan: None,
     },
+    // https://www.alibabacloud.com/help/en/model-studio/claude-code and
+    // https://www.alibabacloud.com/help/en/model-studio/codex, both updated and read 2026-11-25, Singapore.
+    // The guide's main model is `auto` through `ANTHROPIC_MODEL`. It asks for
+    // `CLAUDE_CODE_MAX_OUTPUT_TOKENS=131072` only when long answers are cut. The list is the Codex catalog
+    // of the Personal Token Plan.
     Template {
         id: "qwen-token-plan",
         name: "Qwen (Token Plan)",
@@ -105,19 +152,37 @@ pub const TEMPLATES: &[Template] = &[
         anthropic_url: Some("https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic"),
         responses_url: Some("https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"),
         models: TemplateModels {
-            opus: "qwen4-max-preview",
+            opus: "qwen4-max",
             sonnet: "qwen3.8-flash",
             haiku: "qwen3.6-flash",
             codex: "auto",
         },
-        model_list: &["auto", "qwen4-max-preview", "qwen4-max", "qwen3.8-flash", "qwen3.6-flash"],
+        model_list: &[
+            "auto",
+            "qwen4-max",
+            "qwen3.8-max",
+            "qwen3.8-flash",
+            "qwen3.7-max",
+            "qwen3.7-plus",
+            "qwen3.6-flash",
+            "glm-5.3",
+            "glm-5.2",
+            "deepseek-v4.1-flash",
+            "deepseek-v4.1-flash-1017",
+            "deepseek-v4-pro",
+            "deepseek-v4-pro-0813",
+            "deepseek-v4-flash-0731",
+        ],
         needs_key: true,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "983616"), ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000")],
+        extra_env: &[("CLAUDE_CODE_SUBAGENT_MODEL", "auto"), ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "983616")],
         family: Some("Qwen"),
         plan: Some("Token Plan"),
     },
+    // The same pages, read 2026-11-25. The workspace id is the first label of the host. The guide's FAQ
+    // also names https://dashscope-intl.aliyuncs.com/apps/anthropic, with no workspace, and does not say
+    // when it applies. The list is the Codex catalog of Pay-as-you-go, with the haiku model.
     Template {
         id: "qwen-pay-as-you-go",
         name: "Qwen (Pay-as-you-go)",
@@ -130,15 +195,16 @@ pub const TEMPLATES: &[Template] = &[
             haiku: "qwen3.6-flash",
             codex: "qwen3.7-max",
         },
-        model_list: &["qwen3.7-max", "qwen3.6-flash"],
+        model_list: &["qwen3.8-max", "qwen3.7-max", "qwen3.6-flash", "deepseek-v4-pro", "glm-5.2"],
         needs_key: true,
         workspace: true,
         key_header: KeyHeader::Bearer,
-        extra_env: &[],
+        extra_env: &[("CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-max")],
         family: Some("Qwen"),
         plan: Some("Pay-as-you-go"),
     },
-    // The Coding Plan speaks only Chat Completions to Codex, which Codex no longer supports.
+    // The same pages, read 2026-11-25. The Coding Plan speaks only Chat Completions to Codex, which needs
+    // Codex 0.93.0 or earlier, so it is for Claude Code only.
     Template {
         id: "qwen-coding-plan",
         name: "Qwen (Coding Plan)",
@@ -150,10 +216,15 @@ pub const TEMPLATES: &[Template] = &[
         needs_key: true,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[],
+        extra_env: &[("CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-plus")],
         family: Some("Qwen"),
         plan: Some("Coding Plan"),
     },
+    // https://platform.minimax.io/docs/m-plan/claude-code.md, https://platform.minimax.io/docs/m-plan/codex.md,
+    // https://platform.minimax.io/docs/api-reference/responses-create.md and
+    // https://platform.minimax.io/docs/faq/models.md, read 2026-11-25. The guides use an M Plan key. The
+    // Codex guide also sets `model_context_window = 524288`. The Responses API ignores `store` and
+    // `previous_response_id`. Mainland China: https://api.minimaxi.com/anthropic.
     Template {
         id: "minimax",
         name: "MiniMax",
@@ -170,10 +241,15 @@ pub const TEMPLATES: &[Template] = &[
         needs_key: true,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288")],
+        extra_env: &[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288"), ("CLAUDE_CODE_EFFORT_LEVEL", "max")],
         family: None,
         plan: None,
     },
+    // https://openrouter.ai/docs/guides/guides/claude-code-integration,
+    // https://openrouter.ai/docs/guides/guides/codex-cli and
+    // https://openrouter.ai/docs/api/reference/responses/overview, read 2026-11-25. The Responses API is
+    // stateless and refuses `store: true` and a `previous_response_id`. Model discovery is optional in the
+    // guide and left out, because OpenRouter lists hundreds of models.
     Template {
         id: "openrouter",
         name: "OpenRouter",
@@ -184,16 +260,22 @@ pub const TEMPLATES: &[Template] = &[
             opus: "~anthropic/claude-opus-latest[1m]",
             sonnet: "~anthropic/claude-sonnet-latest[1m]",
             haiku: "~anthropic/claude-haiku-latest",
-            codex: "",
+            codex: "~openai/gpt-sol-latest",
         },
         model_list: &[],
         needs_key: true,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[],
+        extra_env: &[
+            ("ANTHROPIC_DEFAULT_FABLE_MODEL", "~anthropic/claude-fable-latest[1m]"),
+            ("CLAUDE_CODE_SUBAGENT_MODEL", "~anthropic/claude-opus-latest[1m]"),
+        ],
         family: None,
         plan: None,
     },
+    // https://docs.ollama.com/integrations/claude-code and https://docs.ollama.com/integrations/codex,
+    // read 2026-11-25. The guides write localhost; the local models come from Test. Ollama's cloud,
+    // https://ollama.com with an Ollama key, is the alternative for Claude Code.
     Template {
         id: "ollama",
         name: "Ollama",
@@ -209,29 +291,35 @@ pub const TEMPLATES: &[Template] = &[
         family: None,
         plan: None,
     },
+    // https://lmstudio.ai/docs/integrations/claude-code, https://lmstudio.ai/docs/integrations/codex and
+    // https://lmstudio.ai/docs/developer/openai-compat/responses, read 2026-11-25. A key is needed only when
+    // "Require Authentication" is on, and LM Studio then takes it in either header.
     Template {
         id: "lmstudio",
         name: "LM Studio",
         icon: "lmstudio",
         anthropic_url: Some("http://127.0.0.1:1234"),
         responses_url: Some("http://127.0.0.1:1234/v1"),
-        models: NO_MODELS,
+        models: TemplateModels { opus: "", sonnet: "", haiku: "", codex: "openai/gpt-oss-20b" },
         model_list: &[],
         needs_key: false,
         workspace: false,
         key_header: KeyHeader::Bearer,
-        extra_env: &[],
+        extra_env: &[("CLAUDE_CODE_ATTRIBUTION_HEADER", "0")],
         family: None,
         plan: None,
     },
-    // For Claude Code only, as the gateway's Codex address is a separate product.
+    // https://vercel.com/docs/ai-gateway/coding-agents/claude-code and
+    // https://vercel.com/docs/ai-gateway/coding-agents/codex, both updated 2026-09-13 and read 2026-11-25.
+    // One AI Gateway key serves both compatibility addresses. The Codex address lists its models in Codex's
+    // own shape, keyed by `slug`.
     Template {
         id: "vercel",
         name: "Vercel AI Gateway",
         icon: "bot",
         anthropic_url: Some("https://ai-gateway.vercel.sh/claude-code"),
-        responses_url: None,
-        models: NO_MODELS,
+        responses_url: Some("https://ai-gateway.vercel.sh/codex/v1"),
+        models: TemplateModels { opus: "", sonnet: "", haiku: "", codex: "openai/gpt-6-astra" },
         model_list: &[],
         needs_key: true,
         workspace: false,
@@ -240,6 +328,8 @@ pub const TEMPLATES: &[Template] = &[
         family: None,
         plan: None,
     },
+    // https://code.claude.com/docs/en/llm-gateway-connect, read 2026-11-25: when a provider does not say
+    // which header it reads, use `ANTHROPIC_AUTH_TOKEN`, which is `Authorization: Bearer`.
     Template {
         id: "other",
         name: "Other",
@@ -347,11 +437,134 @@ mod tests {
 
     #[test]
     fn claude_code_only_templates_have_no_codex_address() {
-        for id in ["vercel", "qwen-coding-plan"] {
-            assert!(find(id).unwrap().responses_url.is_none());
-        }
+        let only: Vec<&str> =
+            TEMPLATES.iter().filter(|template| template.anthropic_url.is_some() && template.responses_url.is_none()).map(|template| template.id).collect();
+        assert_eq!(only, ["qwen-coding-plan"]);
         assert!(find("ollama").is_some_and(|template| !template.needs_key));
         assert!(find("lmstudio").is_some_and(|template| !template.needs_key));
         assert!(find("missing").is_none());
+    }
+
+    /// The addresses, models, and variables of each provider's guide, as the comment above its template
+    /// cites them. A change here is a change to what a guide says, so check the guide first.
+    #[test]
+    fn each_template_keeps_the_values_of_its_guide() {
+        type Pin = (&'static str, Option<&'static str>, Option<&'static str>, [&'static str; 4], &'static [(&'static str, &'static str)]);
+        let pins: [Pin; 12] = [
+            (
+                "kimi",
+                Some("https://api.moonshot.ai/anthropic"),
+                Some("https://api.moonshot.ai/v1"),
+                ["kimi-k3[1m]", "kimi-k3[1m]", "kimi-k3[1m]", "kimi-k3.1-pro"],
+                &[
+                    ("ANTHROPIC_DEFAULT_FABLE_MODEL", "kimi-k3[1m]"),
+                    ("CLAUDE_CODE_SUBAGENT_MODEL", "kimi-k3[1m]"),
+                    ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
+                    ("CLAUDE_CODE_EFFORT_LEVEL", "max"),
+                ],
+            ),
+            (
+                "glm",
+                Some("https://api.z.ai/api/anthropic"),
+                Some("https://api.z.ai/api/v1"),
+                ["glm-5.4[1m]", "glm-5.4[1m]", "glm-5.3-flash[1m]", "glm-5.4"],
+                &[
+                    ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
+                    ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
+                    ("API_TIMEOUT_MS", "3000000"),
+                    ("DISABLE_TELEMETRY", "1"),
+                    ("CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", "0"),
+                ],
+            ),
+            (
+                "deepseek",
+                Some("https://api.deepseek.com/anthropic"),
+                Some("https://api.deepseek.com"),
+                ["deepseek-flash[1m]", "deepseek-flash[1m]", "deepseek-flash", "deepseek-flash"],
+                &[
+                    ("CLAUDE_CODE_SUBAGENT_MODEL", "deepseek-flash"),
+                    ("CLAUDE_CODE_EFFORT_LEVEL", "max"),
+                    ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432"),
+                ],
+            ),
+            (
+                "qwen-token-plan",
+                Some("https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic"),
+                Some("https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"),
+                ["qwen4-max", "qwen3.8-flash", "qwen3.6-flash", "auto"],
+                &[("CLAUDE_CODE_SUBAGENT_MODEL", "auto"), ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "983616")],
+            ),
+            (
+                "qwen-pay-as-you-go",
+                Some("https://{workspace}.ap-southeast-1.maas.aliyuncs.com/apps/anthropic"),
+                Some("https://{workspace}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"),
+                ["qwen3.7-max", "qwen3.7-max", "qwen3.6-flash", "qwen3.7-max"],
+                &[("CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-max")],
+            ),
+            (
+                "qwen-coding-plan",
+                Some("https://coding-intl.dashscope.aliyuncs.com/apps/anthropic"),
+                None,
+                ["qwen3.7-plus", "qwen3.7-plus", "qwen3.7-plus", ""],
+                &[("CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-plus")],
+            ),
+            (
+                "minimax",
+                Some("https://api.minimax.io/anthropic"),
+                Some("https://api.minimax.io/v1"),
+                ["MiniMax-M3.1-Flash[1m]", "MiniMax-M3.1-Flash[1m]", "MiniMax-M3.1-Flash[1m]", "MiniMax-M3.1-Flash"],
+                &[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288"), ("CLAUDE_CODE_EFFORT_LEVEL", "max")],
+            ),
+            (
+                "openrouter",
+                Some("https://openrouter.ai/api"),
+                Some("https://openrouter.ai/api/v1"),
+                [
+                    "~anthropic/claude-opus-latest[1m]",
+                    "~anthropic/claude-sonnet-latest[1m]",
+                    "~anthropic/claude-haiku-latest",
+                    "~openai/gpt-sol-latest",
+                ],
+                &[
+                    ("ANTHROPIC_DEFAULT_FABLE_MODEL", "~anthropic/claude-fable-latest[1m]"),
+                    ("CLAUDE_CODE_SUBAGENT_MODEL", "~anthropic/claude-opus-latest[1m]"),
+                ],
+            ),
+            ("ollama", Some("http://127.0.0.1:11434"), Some("http://127.0.0.1:11434/v1"), ["", "", "", "gpt-oss:120b"], &[]),
+            (
+                "lmstudio",
+                Some("http://127.0.0.1:1234"),
+                Some("http://127.0.0.1:1234/v1"),
+                ["", "", "", "openai/gpt-oss-20b"],
+                &[("CLAUDE_CODE_ATTRIBUTION_HEADER", "0")],
+            ),
+            (
+                "vercel",
+                Some("https://ai-gateway.vercel.sh/claude-code"),
+                Some("https://ai-gateway.vercel.sh/codex/v1"),
+                ["", "", "", "openai/gpt-6-astra"],
+                &[("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "1")],
+            ),
+            ("other", None, None, ["", "", "", ""], &[]),
+        ];
+        assert_eq!(pins.len(), TEMPLATES.len());
+        for (id, anthropic, responses, [opus, sonnet, haiku, codex], env) in pins {
+            let template = find(id).unwrap();
+            assert_eq!((template.anthropic_url, template.responses_url), (anthropic, responses), "{id}");
+            let models = &template.models;
+            assert_eq!([models.opus, models.sonnet, models.haiku, models.codex], [opus, sonnet, haiku, codex], "{id}");
+            assert_eq!(template.extra_env, env, "{id}");
+            // Every provider's guide sends the key as a bearer token, and the app sets nothing it sets itself.
+            assert_eq!(template.key_header, KeyHeader::Bearer, "{id}");
+            for (name, _) in template.extra_env {
+                assert!(!["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"].contains(name), "{id}");
+                assert!(!name.starts_with("ANTHROPIC_DEFAULT_") || name.ends_with("FABLE_MODEL"), "{id}: {name}");
+            }
+            // The default models are offered in the form's list when the provider gives none.
+            for model in [opus, sonnet, haiku, codex] {
+                let bare = model.trim_end_matches("[1m]");
+                assert!(model.is_empty() || template.model_list.is_empty() || template.model_list.contains(&bare), "{id}: {model}");
+            }
+        }
     }
 }
