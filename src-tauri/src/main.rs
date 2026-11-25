@@ -219,6 +219,8 @@ fn main() {
                 providers: providers::Providers::system(),
             };
             // After an update, the tools that were on return. Their clients are still open.
+            #[cfg_attr(not(unix), allow(unused_variables))]
+            let mut through_devices = Vec::new();
             if let Some(resumed) = resume::take(&directory) {
                 for tool in resumed {
                     tools.set_active(tool, true);
@@ -227,9 +229,11 @@ fn main() {
                 tools.start_selected();
                 // Opening an app can wait for a shell, so it stays off the startup path.
                 let settings = tools.activity.preferences().proxy;
+                let (here, devices) = settings.quick_start_clients();
+                through_devices = devices;
                 thread::spawn(move || {
-                    for app in settings.apps.iter().filter(|app| app.quick_start) {
-                        let _ = proxy::launch(&settings, &app.id);
+                    for id in here {
+                        let _ = proxy::launch(&settings, &id);
                     }
                 });
             }
@@ -258,6 +262,10 @@ fn main() {
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));
+                // A client through the Pass-through of a device needs the service, so it opens after it.
+                if !through_devices.is_empty() {
+                    tauri::async_runtime::spawn(dispatch::quick_start_through_devices(app.handle().clone(), through_devices));
+                }
                 app.manage(remote::transfers::Transfers::new(remote::transfers::AppLink(app.handle().clone())));
                 // The mailbox needs the transfers and the service. A folder that cannot be opened leaves it off.
                 match remote::mailbox::Mailbox::open(

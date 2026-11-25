@@ -296,6 +296,20 @@ impl ProxySettings {
         self.apps = apps;
     }
 
+    /// The clients that startup Quick start opens: those it opens as a command, and apart, with their
+    /// device, those that leave through the Pass-through of a paired device, which need the remote service.
+    pub fn quick_start_clients(&self) -> (Vec<String>, Vec<(String, String)>) {
+        let mut here = Vec::new();
+        let mut through_devices = Vec::new();
+        for app in self.apps.iter().filter(|app| app.quick_start) {
+            match &app.route {
+                Route::DevicePlan { device } => through_devices.push((app.id.clone(), device.clone())),
+                _ => here.push(app.id.clone()),
+            }
+        }
+        (here, through_devices)
+    }
+
     /// Forgets a provider server of this Mac that no longer exists, so a client falls back to its own plan.
     pub fn keep_providers(&mut self, exists: impl Fn(&str) -> bool) {
         for app in &mut self.apps {
@@ -607,6 +621,17 @@ mod tests {
         settings.apps[1].route = Route::DevicePlan { device: DEVICE.into() };
         settings.sanitize();
         assert_eq!(routes(&settings), [Route::DevicePlan { device: DEVICE.into() }, Route::DevicePlan { device: DEVICE.into() }]);
+    }
+
+    #[test]
+    fn startup_quick_start_opens_a_client_through_a_device_apart_from_the_others() {
+        let mut settings = ProxySettings::default();
+        settings.apps[0].quick_start = true;
+        settings.apps[0].route = Route::DevicePlan { device: DEVICE.into() };
+        settings.apps[1].quick_start = true;
+        assert_eq!(settings.quick_start_clients(), (vec!["codex".to_owned()], vec![("claude".to_owned(), DEVICE.to_owned())]));
+        settings.apps[0].quick_start = false;
+        assert_eq!(settings.quick_start_clients(), (vec!["codex".to_owned()], vec![]));
     }
 
     #[test]
