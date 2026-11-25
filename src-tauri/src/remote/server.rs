@@ -1531,16 +1531,19 @@ mod tests {
     fn connections_past_the_cap_are_turned_away() {
         // The held connections never say hello. A long hello limit keeps a slow machine from closing them first.
         let setup = setup_with(Limits { hello: Duration::from_secs(10 * 60), ..LIMITS });
-        // Connections that have not said hello yet count too.
-        let held: Vec<_> = (0..MAX_CONNECTIONS)
-            .map(|_| UnixStream::connect(&setup.socket).unwrap())
-            .collect();
-        // Wait until the server has counted every held connection, then the next one must be refused.
+        // Connections that have not said hello yet count too. Each one waits until the server counted it:
+        // the listen backlog can be shorter than the cap, so a slow accept thread can refuse a later connect.
         let deadline = Instant::now() + Duration::from_secs(30);
-        while setup.server.shared.live.load(Ordering::SeqCst) < MAX_CONNECTIONS {
-            assert!(Instant::now() < deadline, "the server did not count the held connections");
-            thread::sleep(Duration::from_millis(5));
-        }
+        let held: Vec<_> = (0..MAX_CONNECTIONS)
+            .map(|count| {
+                let stream = UnixStream::connect(&setup.socket).unwrap();
+                while setup.server.shared.live.load(Ordering::SeqCst) <= count {
+                    assert!(Instant::now() < deadline, "the server did not count the held connections");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                stream
+            })
+            .collect();
         let over = UnixStream::connect(&setup.socket).unwrap();
         // The test sends nothing. The server never reads, and a close with unread input can reset the
         // connection on macOS before the answer is read. A busy machine can also make the server close
