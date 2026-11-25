@@ -2114,6 +2114,9 @@ h1:focus { outline: none; }
 }
 .model-option[data-current] { color: var(--choice); font-weight: 650; }
 .model-option[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
+.model-loading { padding: 6px 8px; color: var(--secondary); font-size: 13px; animation: route-pulse 1.2s ease-in-out infinite; }
+@keyframes route-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .model-loading { animation: none; } }
 .model-option.model-type-own { margin-top: 4px; border-top: 1px solid var(--hairline); border-radius: 0 0 6px 6px; color: var(--secondary); font-family: inherit; font-size: 13px; }
 .model-option.model-type-own[aria-selected="true"] { color: var(--selected-ink); }
 .model-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
@@ -2340,8 +2343,13 @@ h1:focus { outline: none; }
 .route-power { --power-size: 26px; }
 .route-power:disabled { cursor: default; }
 .route-power:disabled .lucide { opacity: .45; }
-.route-power[aria-busy="true"] .lucide { animation: route-pulse 1s ease-in-out infinite; }
-@keyframes route-pulse { 50% { opacity: .35; } }
+/* While a change runs, a spinner crossfades in where the power mark was. It turns with `rotate`, so the face offset stays. */
+.route-power .lucide { grid-area: 1 / 1; transition: transform var(--power-release), opacity var(--selection-duration) var(--selection-easing); }
+.route-power:not([aria-busy="true"]) .lucide-loader-circle { opacity: 0; }
+.route-power[aria-busy="true"] .lucide-power { opacity: 0; }
+.route-power[aria-busy="true"] .lucide-loader-circle { opacity: .8; animation: route-turn 1s linear infinite; }
+@keyframes route-turn { to { rotate: 360deg; } }
+.route-row-note { margin: 0; padding: 0 10px 4px 36px; color: var(--pending-color); }
 .route-group[data-unavailable] .route-options .route-power-tip { pointer-events: auto; }
 .route-head-text { flex: 1; }
 .route-refresh-tip { align-self: center; margin-inline-start: auto; }
