@@ -694,12 +694,24 @@ export function mountProxy(host: Host) {
         providerSelect.value = current.provider ?? "";
         providerSelect.disabled = locked !== undefined;
         lock(providerSelect.parentElement!);
+        // Claude Code takes the provider's Anthropic ids, Codex its Responses ids, and a command of its own both.
+        const listed = server ? providers.models(server.id) : undefined;
+        const recommended = providers.recommended(server?.template ?? "");
+        const side = toolKind === "claude" ? ["anthropic"] as const : toolKind === "codex" ? ["responses"] as const
+          : ["anthropic", "responses"] as const;
+        const serverModels = server ? toolKind === "codex" ? [server.models.codex, server.models.codexReview ?? "",
+          server.models.codexSubagent ?? ""] : toolKind === "claude" ? [server.models.opus, server.models.sonnet, server.models.haiku]
+          : [server.models.opus, server.models.sonnet, server.models.haiku, server.models.codex] : [];
         for (const { field, label, fallback, picker } of pickers) {
           const own = server?.models[fallback] ?? "";
-          const choices = server ? [server.models.opus, server.models.sonnet, server.models.haiku, server.models.codex,
-            server.models.codexReview ?? "", server.models.codexSubagent ?? ""] : [];
-          picker.set(t(label), choices, current.models[field],
-            own ? t("modelServer").replace("{model}", own) : t("modelServerNone"), locked !== undefined || !server);
+          picker.set({
+            label: t(label),
+            recommended: [...serverModels, ...side.flatMap(name => recommended[name])],
+            options: listed ? side.flatMap(name => listed[name]) : [],
+            value: current.models[field],
+            empty: own ? t("modelServer").replace("{model}", own) : t("modelServerNone"),
+            disabled: locked !== undefined || !server,
+          });
         }
         const reason = current.provider === null ? undefined : blocked(current);
         providerNote.textContent = reason && reason !== "proxyNeedsServer" && reason !== "localOnly" ? t(reason) : "";

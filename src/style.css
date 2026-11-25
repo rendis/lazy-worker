@@ -2039,7 +2039,83 @@ h1:focus { outline: none; }
 .select-control select:disabled { color: var(--secondary); cursor: default; }
 .select-control > .lucide { position: absolute; top: calc(50% - 7px); right: 4px; width: 14px; height: 14px; color: var(--secondary); pointer-events: none; }
 .model-picker { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.model-picker > .select-control, .model-field { flex: 1; }
+.model-picker > .model-combo, .model-field { flex: 1; min-width: 0; }
+/* A model choice filters as the user types. Its list opens over the lines under it, inside the modal's scroll area. */
+.model-combo { position: relative; display: block; }
+.model-combo[hidden] { display: none; }
+.model-combo-input {
+  display: block;
+  width: 100%;
+  height: 32px;
+  padding: 0 24px 0 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color .16s ease;
+}
+.model-combo-input:hover:enabled { border-bottom-color: var(--secondary); }
+.model-combo-input:focus { outline: none; border-bottom-color: var(--focus); cursor: text; }
+.model-combo-input:disabled { color: var(--secondary); cursor: default; }
+.model-combo-input::placeholder { color: var(--secondary); }
+.model-combo-control > .lucide { transition: transform .18s var(--selection-easing); }
+.model-combo-input[aria-expanded="true"] + .lucide { transform: rotate(180deg); }
+.model-popup {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  width: max(100%, 380px);
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+  box-shadow: 0 7px 20px var(--shadow);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  /* A closed list has no height, so it never adds to the scroll area of the modal. */
+  max-height: 0;
+  overflow: hidden;
+  transition: opacity .15s ease, transform .18s var(--selection-easing), visibility 0s linear .15s, max-height 0s linear .15s;
+}
+.model-popup[data-above] { top: auto; bottom: calc(100% + 6px); transform: translateY(4px); }
+.model-popup[data-open] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  max-height: var(--model-popup-height, 300px);
+  transition-delay: 0s;
+}
+.model-count { flex: none; margin: 0 0 3px; padding: 2px 7px 5px; border-bottom: 1px solid var(--line); color: var(--secondary); font-size: 12px; }
+.model-count[hidden] { display: none; }
+.model-list { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.model-group + .model-group, .model-option + .model-group, .model-group + .model-option { margin-top: 4px; }
+.model-group-label { display: block; padding: 4px 8px 2px; color: var(--secondary); font-size: 11px; font-weight: 650; }
+.model-option {
+  min-height: 30px;
+  padding: 6px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.model-option[data-current] { color: var(--choice); font-weight: 650; }
+.model-option[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
+.model-option.model-type-own { margin-top: 4px; border-top: 1px solid var(--hairline); border-radius: 0 0 6px 6px; color: var(--secondary); font-family: inherit; font-size: 13px; }
+.model-option.model-type-own[aria-selected="true"] { color: var(--selected-ink); }
 .model-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 
 /* Add a server: one chip per template. With no provider server yet, the chips are the way in. */
@@ -2071,16 +2147,17 @@ h1:focus { outline: none; }
 .provider-tag {
   grid-area: pin;
   justify-self: end;
-  max-width: 9em;
-  overflow: hidden;
+  /* A plan name such as "Qwen · Token Plan" shows in full. A longer one wraps at its dot. */
+  max-width: 11em;
   padding: 1px 8px;
   border: 1px solid var(--line);
   border-radius: 9px;
   color: var(--secondary);
   font-size: 11px;
   font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .provider-card-note { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .provider-card-note[data-warning] { color: var(--pending-color); }

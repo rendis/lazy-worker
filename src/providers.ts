@@ -28,94 +28,313 @@ export function errorKey(error: unknown, fallback: Message): Message {
 
 /** Model ids use letters, digits, and a few signs, as `check_model` in `src-tauri/src/providers/settings.rs` accepts. */
 const modelSigns = /[^A-Za-z0-9._\-:/@[\]~+]/g;
-const typeOwn = "\u0000type";
+const typeOwnValue = "\u0000type";
 
 export function infoTip(text: string): HTMLElement {
   return h("span", { class: "tip option-info", tabindex: "0", role: "img", "data-tip": text, "aria-label": text }, icon("info"));
 }
 
-/** A model choice: a list, plus "Type a model name…", which swaps the list for a field. */
+/** What a `ModelPicker` offers. */
+export type ModelChoices = {
+  label: string;
+  /** The template's models, first in a small Recommended group. */
+  recommended: string[];
+  /** The provider's list, in its order. */
+  options: string[];
+  value: string;
+  /** Names the choice that keeps no model of its own. */
+  empty?: string;
+  disabled: boolean;
+};
+
+let pickers = 0;
+/** A provider may list thousands of models. The list shows this many matches, and typing narrows it. */
+const shownMatches = 300;
+const unique = (list: string[]) => [...new Set(list.filter(Boolean))];
+
+/** The models a template's guide names, for each side. */
+export function recommendedModels(template: ProviderTemplate | undefined): { anthropic: string[]; responses: string[] } {
+  if (!template) return { anthropic: [], responses: [] };
+  const { opus, sonnet, haiku, codex } = template.models;
+  return {
+    anthropic: unique([opus, sonnet, haiku, ...(template.anthropicUrl ? template.modelList : [])]),
+    responses: unique([codex, ...(template.responsesUrl ? template.modelList : [])]),
+  };
+}
+
+/**
+ * A model choice: a combobox that filters the list as the user types, plus "Type a model name…", which
+ * swaps it for a free field. The current value stays at the top, then the template's models, then the rest.
+ * The list opens below the field, or above it when the scroll area has more room there, and never past it.
+ */
 export class ModelPicker {
   readonly root: HTMLElement;
-  private readonly select: HTMLSelectElement;
+  private readonly combo: HTMLInputElement;
+  private readonly control: HTMLElement;
+  private readonly popup: HTMLElement;
+  private readonly count: HTMLElement;
+  private readonly list: HTMLElement;
   private readonly field: HTMLInputElement;
   private readonly back: HTMLButtonElement;
   private readonly backTip: HTMLElement;
+  private readonly id = `model-picker-${++pickers}`;
+  private choices: ModelChoices = { label: "", recommended: [], options: [], value: "", disabled: false };
   private typing = false;
-  private value = "";
-  private signature = "";
+  private open = false;
+  private query = "";
+  private active: HTMLElement | null = null;
+  private listed = "";
+  private area: HTMLElement | null = null;
+  private options = 0;
+  private readonly place = () => this.position();
 
   constructor(private readonly translate: (key: Message) => string, private readonly onChange: (value: string) => void) {
-    this.select = h("select");
+    this.combo = h("input", {
+      class: "model-combo-input", type: "text", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false",
+      "aria-haspopup": "listbox", "aria-controls": `${this.id}-list`, autocomplete: "off", spellcheck: "false", maxlength: "128",
+    });
+    this.control = h("span", { class: "select-control model-combo-control" }, this.combo, icon("chevron-down"));
+    this.count = h("p", { class: "model-count", role: "status", id: `${this.id}-count` });
+    this.list = h("div", { class: "model-list", role: "listbox", id: `${this.id}-list`, "aria-describedby": `${this.id}-count` });
+    this.popup = h("div", { class: "model-popup", "aria-hidden": "true" }, this.count, this.list);
     this.field = h("input", {
       class: "field model-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "128", hidden: true,
     });
     this.back = h("button", { type: "button", class: "icon-button" }, icon("list"));
     this.backTip = h("span", { class: "tip", hidden: true }, this.back);
-    this.root = h("span", { class: "model-picker" }, h("span", { class: "select-control" }, this.select, icon("chevron-down")),
+    this.root = h("span", { class: "model-picker" }, h("span", { class: "model-combo" }, this.control, this.popup),
       this.field, this.backTip);
-    this.select.addEventListener("change", () => {
-      if (this.select.value === typeOwn) {
-        this.typing = true;
-        this.field.value = this.value;
-        this.show();
-        this.field.focus();
-        return;
-      }
-      this.value = this.select.value;
-      this.onChange(this.value);
+
+    this.combo.addEventListener("focus", () => this.combo.select());
+    this.combo.addEventListener("click", () => {
+      if (this.open) return;
+      this.openList("");
+      this.combo.select();
     });
+    this.combo.addEventListener("input", () => {
+      if (!this.open) this.openList(this.combo.value);
+      else {
+        this.query = this.combo.value;
+        this.renderList(true);
+      }
+    });
+    this.combo.addEventListener("keydown", event => {
+      if (event.isComposing) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!this.open) {
+          this.openList("");
+          return;
+        }
+        this.move(event.key === "ArrowDown" ? 1 : -1);
+      } else if (event.key === "Enter" && this.open) {
+        event.preventDefault();
+        if (this.active) this.choose(this.active);
+      } else if (event.key === "Escape" && this.open) {
+        // Escape closes the list only. The modal stays open.
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeList();
+      } else if (event.key === "Tab") this.closeList();
+    });
+    this.combo.addEventListener("blur", () => this.closeList());
+    // A click on an option keeps the focus in the field, so the field's blur does not close the list first.
+    this.list.addEventListener("pointerdown", event => event.preventDefault());
+    this.list.addEventListener("click", event => {
+      const option = (event.target as Element).closest<HTMLElement>("[role=option]");
+      if (option) this.choose(option);
+    });
+    this.list.addEventListener("pointermove", event => {
+      const option = (event.target as Element).closest<HTMLElement>("[role=option]");
+      if (option && option !== this.active) this.highlight(option, false);
+    });
+
     // Only the signs of a model id can reach the field.
     this.field.addEventListener("input", () => {
       const clean = this.field.value.replace(modelSigns, "");
       if (clean !== this.field.value) this.field.value = clean;
     });
     this.field.addEventListener("change", () => {
-      this.value = this.field.value.trim();
-      this.onChange(this.value);
+      this.choices.value = this.field.value.trim();
+      this.onChange(this.choices.value);
     });
     this.back.addEventListener("click", () => {
       this.typing = false;
-      this.signature = "";
       this.show();
-      this.select.focus();
+      this.combo.focus();
     });
   }
 
-  /** `empty` names the choice that keeps no model of its own. */
-  set(label: string, options: string[], value: string, empty: string | undefined, disabled: boolean): void {
-    this.value = value;
-    const list = [...new Set(options.filter(Boolean))];
-    if (value && !list.includes(value)) list.push(value);
-    const signature = JSON.stringify([label, list, empty, this.translate("modelType")]);
-    if (signature !== this.signature) {
-      this.signature = signature;
-      this.select.replaceChildren(
-        ...(empty === undefined ? [] : [h("option", { value: "" }, empty)]),
-        ...(list.length === 0 && empty === undefined ? [h("option", { value: "", disabled: true }, "—")] : []),
-        ...list.map(model => h("option", { value: model }, model)),
-        h("option", { value: typeOwn }, this.translate("modelType")));
-    }
-    this.select.value = value;
-    if (!this.typing) this.field.value = value;
-    this.select.setAttribute("aria-label", label);
-    this.field.setAttribute("aria-label", label);
+  set(choices: ModelChoices): void {
+    this.choices = { ...choices, recommended: unique(choices.recommended) };
+    if (!this.open) this.combo.value = this.shown();
+    else if (this.signature() !== this.listed) this.renderList(false);
+    if (!this.typing) this.field.value = choices.value;
+    this.combo.setAttribute("aria-label", choices.label);
+    this.list.setAttribute("aria-label", choices.label);
+    this.field.setAttribute("aria-label", choices.label);
+    this.combo.placeholder = this.translate("modelSearch");
     const back = this.translate("modelChoose");
     this.backTip.dataset.tip = back;
     this.back.setAttribute("aria-label", back);
-    for (const control of [this.select, this.field, this.back]) control.disabled = disabled;
+    for (const control of [this.combo, this.field, this.back]) control.disabled = choices.disabled;
+    if (choices.disabled) this.closeList();
     this.show();
-  }
-
-  private show(): void {
-    this.select.parentElement!.hidden = this.typing;
-    this.field.hidden = !this.typing;
-    this.backTip.hidden = !this.typing;
   }
 
   reset(): void {
     this.typing = false;
+    this.closeList();
     this.show();
+  }
+
+  /** What the open list shows. A long list compares by its length and its ends, not id by id. */
+  private signature(): string {
+    const { recommended, options, value, empty } = this.choices;
+    return JSON.stringify([recommended, options.length, options[0], options[options.length - 1], value, empty, this.translate("modelType")]);
+  }
+
+  /** The text of the closed field: the model, or the name of the choice that keeps none. */
+  private shown(): string {
+    return this.choices.value || this.choices.empty || "";
+  }
+
+  private show(): void {
+    this.control.parentElement!.hidden = this.typing;
+    this.field.hidden = !this.typing;
+    this.backTip.hidden = !this.typing;
+  }
+
+  private openList(query: string): void {
+    if (this.choices.disabled) return;
+    this.open = true;
+    this.query = query;
+    this.area = this.root.closest<HTMLElement>(".proxy-modal-body") ?? this.root.closest("main");
+    this.area?.addEventListener("scroll", this.place, { passive: true });
+    window.addEventListener("resize", this.place);
+    // The list opens first, so the highlight can scroll within its real height.
+    this.position();
+    this.popup.toggleAttribute("data-open", true);
+    this.popup.setAttribute("aria-hidden", "false");
+    this.combo.setAttribute("aria-expanded", "true");
+    this.renderList(query !== "");
+  }
+
+  private closeList(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.area?.removeEventListener("scroll", this.place);
+    window.removeEventListener("resize", this.place);
+    this.popup.removeAttribute("data-open");
+    this.popup.setAttribute("aria-hidden", "true");
+    this.combo.setAttribute("aria-expanded", "false");
+    this.highlight(null, false);
+    this.combo.value = this.shown();
+  }
+
+  /** Opens below the field, or above it when the scroll area has more room there. */
+  private position(): void {
+    if (!this.open) return;
+    const bounds = this.area?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+    const anchor = this.control.getBoundingClientRect();
+    const below = bounds.bottom - anchor.bottom;
+    const above = anchor.top - bounds.top;
+    const up = below < 180 && above > below;
+    this.popup.toggleAttribute("data-above", up);
+    this.popup.style.setProperty("--model-popup-height", `${Math.max(96, Math.min(320, (up ? above : below) - 10))}px`);
+  }
+
+  private option(value: string, text: string, current: boolean): HTMLElement {
+    const node = h("div", {
+      class: "model-option", role: "option", id: `${this.id}-option-${++this.options}`,
+      "aria-selected": "false", "data-value": value, title: text,
+    }, text);
+    if (current) node.setAttribute("data-current", "");
+    return node;
+  }
+
+  private group(label: Message, options: HTMLElement[]): HTMLElement {
+    const head = `${this.id}-${label}`;
+    return h("div", { role: "group", class: "model-group", "aria-labelledby": head },
+      h("span", { class: "model-group-label", id: head }, this.translate(label)), ...options);
+  }
+
+  /** Builds the matches. `first` marks the first match, so Enter takes it. */
+  private renderList(first: boolean): void {
+    const { recommended, options, value, empty } = this.choices;
+    this.listed = this.signature();
+    // Each word the user types must appear in the id, in any order: "qwen coder" finds "qwen/qwen-3-coder".
+    const filter = this.query.trim().toLowerCase();
+    const words = filter.split(/\s+/).filter(Boolean);
+    const matches = (id: string) => words.every(word => id.toLowerCase().includes(word));
+    const rest = unique(options).filter(id => id !== value && !recommended.includes(id));
+    const total = unique([value, ...recommended, ...rest]).length;
+    const top: HTMLElement[] = [];
+    if (empty !== undefined && matches(empty)) top.push(this.option("", empty, value === ""));
+    if (value && matches(value)) top.push(this.option(value, value, true));
+    const picked = recommended.filter(id => id !== value && matches(id)).map(id => this.option(id, id, false));
+    const found = rest.filter(matches);
+    const others = found.slice(0, shownMatches).map(id => this.option(id, id, false));
+    const typeOwn = this.option(typeOwnValue, this.translate("modelType"), false);
+    typeOwn.classList.add("model-type-own");
+    const groups = picked.length && others.length
+      ? [this.group("modelRecommended", picked), this.group("modelAll", others)]
+      : picked.length ? [this.group("modelRecommended", picked)] : others;
+    this.list.replaceChildren(...top, ...groups, typeOwn);
+    const shown = (value && matches(value) ? 1 : 0) + picked.length + found.length;
+    let text = "";
+    if (filter) text = shown ? this.translate("modelMatches").replace("{count}", String(shown)).replace("{total}", String(total))
+      : this.translate("modelNone");
+    else if (total) text = this.translate("modelCount").replace("{count}", String(total));
+    if (found.length > shownMatches) text += ` · ${this.translate("modelNarrow")}`;
+    this.count.textContent = text;
+    this.count.hidden = !text;
+    this.list.scrollTop = 0;
+    const candidates = [...this.list.querySelectorAll<HTMLElement>("[role=option]")];
+    this.highlight(first ? candidates[0] ?? null : candidates.find(node => node.hasAttribute("data-current")) ?? null, true);
+  }
+
+  private move(step: number): void {
+    const candidates = [...this.list.querySelectorAll<HTMLElement>("[role=option]")];
+    if (!candidates.length) return;
+    const index = this.active ? candidates.indexOf(this.active) : -1;
+    const next = index < 0 ? (step > 0 ? 0 : candidates.length - 1) : Math.min(candidates.length - 1, Math.max(0, index + step));
+    this.highlight(candidates[next], true);
+  }
+
+  private highlight(option: HTMLElement | null, scroll: boolean): void {
+    this.active?.setAttribute("aria-selected", "false");
+    this.active = option;
+    if (!option) {
+      this.combo.removeAttribute("aria-activedescendant");
+      return;
+    }
+    option.setAttribute("aria-selected", "true");
+    this.combo.setAttribute("aria-activedescendant", option.id);
+    if (!scroll) return;
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (top < this.list.scrollTop) this.list.scrollTop = top;
+    else if (bottom > this.list.scrollTop + this.list.clientHeight) this.list.scrollTop = bottom - this.list.clientHeight;
+  }
+
+  private choose(option: HTMLElement): void {
+    const value = option.dataset.value ?? "";
+    if (value === typeOwnValue) {
+      const typed = this.query.replace(modelSigns, "");
+      this.closeList();
+      this.typing = true;
+      this.field.value = typed || this.choices.value;
+      this.show();
+      this.field.focus();
+      return;
+    }
+    this.closeList();
+    if (value !== this.choices.value) {
+      this.choices.value = value;
+      this.combo.value = this.shown();
+      this.onChange(value);
+    }
   }
 }
 
@@ -175,6 +394,16 @@ export function mountProviders(host: ProvidersHost) {
   let draft: Draft | undefined;
   const pending = new Set<string>();
   let log: ProviderLogEntry[] = [];
+  /**
+   * The lists the last Test of each saved server found, for this session, so the client tools offer them too.
+   * `where` holds the addresses they came from: a server that moves lists again.
+   */
+  const lists = new Map<string, { where: string; anthropic: string[]; responses: string[] }>();
+  const asked = new Set<string>();
+  const where = (server: Pick<ProviderServer, "anthropicUrl" | "responsesUrl">) => JSON.stringify([server.anthropicUrl, server.responsesUrl]);
+  function remember(id: string, server: ProviderServer, result: ProviderTest): void {
+    if (id && result.ok) lists.set(id, { where: where(server), anthropic: result.anthropicModels, responses: result.responsesModels });
+  }
   /** Words that change with the language, and the nodes that show them. */
   const words: [HTMLElement, Message, string?][] = [];
   function word<K extends keyof HTMLElementTagNameMap>(tag: K, key: Message, attributes: Record<string, string> = {}) {
@@ -191,7 +420,11 @@ export function mountProviders(host: ProvidersHost) {
   const template = (id: string) => templates.find(entry => entry.id === id);
   /** The templates of a family, in their order, or the template alone. */
   const plans = (entry: ProviderTemplate) => entry.family ? templates.filter(other => other.family === entry.family) : [entry];
-  const templateName = (id: string) => template(id)?.name ?? id;
+  /** A plan shows as "Qwen · Token Plan", so a card names it in full. */
+  const templateName = (id: string) => {
+    const entry = template(id);
+    return entry?.family && entry.plan ? `${entry.family} · ${entry.plan}` : entry?.name ?? id;
+  };
 
   // ---- The form --------------------------------------------------------------------------------
 
@@ -402,10 +635,19 @@ export function mountProviders(host: ProvidersHost) {
   function testLine(): { text: string; tone: string } {
     const result = draft!.test;
     if (result === "testing") return { text: t("providerTesting"), tone: "idle" };
-    if (result?.ok) return { text: t("providerTestOk").replace("{count}", String(result.models.length)), tone: "ok" };
+    if (result?.ok) {
+      const both = result.anthropicModels.length && result.responsesModels.length;
+      return {
+        text: both ? t("providerTestOkBoth").replace("{claude}", String(result.anthropicModels.length))
+          .replace("{codex}", String(result.responsesModels.length))
+          : t("providerTestOk").replace("{count}", String(result.anthropicModels.length || result.responsesModels.length)),
+        tone: "ok",
+      };
+    }
     if (result?.error) {
       // A missing list already says to write the names. Other failures offer the template's list.
-      const fallback = result.error !== "providerKeyRejected" && result.error !== "providerNoList" && result.models.length
+      const fallback = result.error !== "providerKeyRejected" && result.error !== "providerNoList"
+        && result.anthropicModels.length + result.responsesModels.length
         ? ` ${t("providerTestFallback").replace("{name}", draft!.template.name)}` : "";
       return { text: `${t(result.error)}${fallback}`, tone: "error" };
     }
@@ -487,16 +729,24 @@ export function mountProviders(host: ProvidersHost) {
     const current = effective();
     setCollapse(claudeWrap, Boolean(current.anthropicUrl));
     setCollapse(codexWrap, Boolean(current.responsesUrl));
-    const tested = typeof draft.test === "object" ? draft.test.models : [];
+    // Claude Code takes the ids of the Anthropic side, and Codex the ids of the Responses side.
+    const found = typeof draft.test === "object" ? draft.test
+      : draft.saved && lists.get(draft.saved.id)?.where === where(current) ? lists.get(draft.saved.id) : undefined;
+    const claudeList = found ? "anthropicModels" in found ? found.anthropicModels : found.anthropic : [];
+    const codexList = found ? "responsesModels" in found ? found.responsesModels : found.responses : [];
     const models = server.models;
-    const list = [...tested, ...draft.template.modelList, models.opus, models.sonnet, models.haiku, models.codex];
     const off = !open || Boolean(locked);
-    pickers.opus.set(t("modelOpus"), list, models.opus, undefined, off);
-    pickers.sonnet.set(t("modelSonnet"), list, models.sonnet, undefined, off);
-    pickers.haiku.set(t("modelHaiku"), list, models.haiku, undefined, off);
-    pickers.codex.set(t("modelCodex"), list, models.codex, undefined, off);
-    pickers.codexReview.set(t("modelReview"), list, models.codexReview ?? "", t("modelSame"), off);
-    pickers.codexSubagent.set(t("modelSubagent"), list, models.codexSubagent ?? "", t("modelSame"), off);
+    const recommended = recommendedModels(draft.template);
+    const claude = (label: Message, value: string) =>
+      ({ label: t(label), recommended: recommended.anthropic, options: claudeList, value, disabled: off });
+    const codex = (label: Message, value: string | null, empty?: string) =>
+      ({ label: t(label), recommended: recommended.responses, options: codexList, value: value ?? "", empty, disabled: off });
+    pickers.opus.set(claude("modelOpus", models.opus));
+    pickers.sonnet.set(claude("modelSonnet", models.sonnet));
+    pickers.haiku.set(claude("modelHaiku", models.haiku));
+    pickers.codex.set(codex("modelCodex", models.codex));
+    pickers.codexReview.set(codex("modelReview", models.codexReview, t("modelSame")));
+    pickers.codexSubagent.set(codex("modelSubagent", models.codexSubagent, t("modelSame")));
     moreButton.setAttribute("aria-expanded", String(draft.more));
     setCollapse(more, draft.more);
 
@@ -789,16 +1039,22 @@ export function mountProviders(host: ProvidersHost) {
     try {
       result = await desktop.testProvider(effective(), key.value.trim() || null);
     } catch (error) {
-      result = { ok: false, models: current.template.modelList, error: errorKey(error, "providerTestFailed") as ProviderTest["error"] };
+      const server = effective();
+      result = {
+        ok: false, anthropicModels: server.anthropicUrl ? current.template.modelList : [],
+        responsesModels: server.responsesUrl ? current.template.modelList : [],
+        error: errorKey(error, "providerTestFailed") as ProviderTest["error"],
+      };
     }
     if (draft !== current) return;
     current.test = result;
     // A model the template left empty takes the first one the provider lists.
     const models = current.server.models;
-    const firstModel = result.models[0] ?? "";
-    for (const field of ["opus", "sonnet", "haiku", "codex"] as const) {
-      if (!models[field]) models[field] = firstModel;
+    for (const field of ["opus", "sonnet", "haiku"] as const) {
+      if (!models[field]) models[field] = result.anthropicModels[0] ?? "";
     }
+    if (!models.codex) models.codex = result.responsesModels[0] ?? "";
+    if (current.saved) remember(current.saved.id, effective(), result);
     render();
   }
 
@@ -817,6 +1073,7 @@ export function mountProviders(host: ProvidersHost) {
     try {
       const saved = await desktop.saveProviderServer(effective());
       current.server.id = saved.id;
+      if (typeof current.test === "object") remember(saved.id, effective(), current.test);
       if (typed) {
         try {
           await desktop.setProviderKey(saved.id, typed);
@@ -1117,6 +1374,27 @@ export function mountProviders(host: ProvidersHost) {
     /** The servers with their state. Another device sends only what they are and whether they run. */
     servers: () => servers,
     template,
+    recommended: (id: string) => recommendedModels(template(id)),
+    /**
+     * The lists of a saved server on this Mac. The first ask in a session runs a Test with the saved key, in the
+     * background, and `changed` tells the client tools when it answers. Another device's servers have none.
+     */
+    models(id: string): { anthropic: string[]; responses: string[] } | undefined {
+      const server = servers.find(entry => entry.id === id);
+      if (!server || locked || !("anthropicUrl" in server)) return undefined;
+      const known = lists.get(id);
+      if (known?.where === where(server)) return known;
+      const needsKey = template(server.template)?.needsKey ?? true;
+      const ask = `${id} ${where(server)}`;
+      if (!asked.has(ask) && (server.hasKey || !needsKey)) {
+        asked.add(ask);
+        void desktop.testProvider(toServer(server), null).then(result => {
+          remember(id, server, result);
+          if (result.ok) host.changed();
+        }).catch(() => undefined);
+      }
+      return undefined;
+    },
     anyOn: () => servers.some(server => server.on),
     refresh,
     log: () => log,
