@@ -18,7 +18,7 @@ pub fn plugin() -> plugin::TauriPlugin<Wry> {
     plugin::Builder::new("single-instance")
         .setup(|app, _| {
             let directory = app.path().app_config_dir()?;
-            fs::create_dir_all(&directory)?;
+            crate::preferences::prepare(&directory)?;
             let request = directory.join("reopen-panel");
             let file = OpenOptions::new()
                 .write(true)
