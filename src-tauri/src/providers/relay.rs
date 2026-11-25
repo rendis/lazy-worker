@@ -33,6 +33,12 @@ const FRAMING: [&str; 3] = ["content-length", "transfer-encoding", "expect"];
 /// Ends one stream: the pipes fail, and the stream to the device is gone.
 pub trait StreamEnd: Send + Sync {
     fn close(&self);
+
+    /// A code for why a stream that gave no answer ended, read after it ended. A stream that cannot
+    /// tell says only that it failed.
+    fn reason(&self) -> &'static str {
+        "streamFailed"
+    }
 }
 
 /// One byte stream to a provider server of a paired device.

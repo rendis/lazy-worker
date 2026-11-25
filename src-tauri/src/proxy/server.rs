@@ -43,6 +43,9 @@ pub struct LogEntry {
     pub peer: String,
     pub target: String,
     pub outcome: &'static str,
+    /// Why this Mac could not open the way to another device's Pass-through, as a code of ours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
 }
 
 /// A computer that used the Pass-through in the last day.
@@ -297,6 +300,7 @@ impl Shared {
             peer: peer.chars().take(LOG_TARGET_LIMIT).collect(),
             target: target.chars().take(LOG_TARGET_LIMIT).collect(),
             outcome,
+            reason: None,
         };
         if let Ok(mut log) = self.log.lock() {
             if log.len() == LOG_LIMIT {
