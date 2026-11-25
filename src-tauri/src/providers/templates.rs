@@ -34,6 +34,10 @@ pub struct Template {
     pub key_header: KeyHeader,
     /// Variables its guide recommends for Claude Code.
     pub extra_env: &'static [(&'static str, &'static str)],
+    /// The chip that groups the templates of one provider, such as several plans. The form offers the plans.
+    pub family: Option<&'static str>,
+    /// The name of this template within its family.
+    pub plan: Option<&'static str>,
 }
 
 const NO_MODELS: TemplateModels = TemplateModels { opus: "", sonnet: "", haiku: "", codex: "" };
@@ -51,10 +55,12 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: None,
+        plan: None,
     },
     Template {
         id: "glm",
-        name: "GLM (Z.ai)",
+        name: "GLM",
         icon: "bot",
         anthropic_url: Some("https://api.z.ai/api/anthropic"),
         responses_url: Some("https://api.z.ai/api/v1"),
@@ -69,6 +75,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: None,
+        plan: None,
     },
     Template {
         id: "deepseek",
@@ -87,6 +95,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: None,
+        plan: None,
     },
     Template {
         id: "qwen-token-plan",
@@ -105,6 +115,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "983616"), ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000")],
+        family: Some("Qwen"),
+        plan: Some("Token Plan"),
     },
     Template {
         id: "qwen-pay-as-you-go",
@@ -123,6 +135,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: true,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: Some("Qwen"),
+        plan: Some("Pay-as-you-go"),
     },
     // The Coding Plan speaks only Chat Completions to Codex, which Codex no longer supports.
     Template {
@@ -137,6 +151,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: Some("Qwen"),
+        plan: Some("Coding Plan"),
     },
     Template {
         id: "minimax",
@@ -155,6 +171,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288")],
+        family: None,
+        plan: None,
     },
     Template {
         id: "openrouter",
@@ -173,6 +191,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: None,
+        plan: None,
     },
     Template {
         id: "ollama",
@@ -186,6 +206,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: None,
+        plan: None,
     },
     Template {
         id: "lmstudio",
@@ -199,6 +221,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: None,
+        plan: None,
     },
     // For Claude Code only, as the gateway's Codex address is a separate product.
     Template {
@@ -213,6 +237,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "1")],
+        family: None,
+        plan: None,
     },
     Template {
         id: "other",
@@ -226,6 +252,8 @@ pub const TEMPLATES: &[Template] = &[
         workspace: false,
         key_header: KeyHeader::Bearer,
         extra_env: &[],
+        family: None,
+        plan: None,
     },
 ];
 
@@ -290,6 +318,31 @@ mod tests {
             };
             server.validated(&[], &[]).unwrap();
         }
+    }
+
+    #[test]
+    fn a_family_is_one_run_of_named_plans() {
+        let mut seen: Vec<&str> = Vec::new();
+        for (at, template) in TEMPLATES.iter().enumerate() {
+            assert_eq!(template.family.is_some(), template.plan.is_some(), "{}", template.id);
+            let (Some(family), Some(plan)) = (template.family, template.plan) else { continue };
+            for text in [family, plan] {
+                assert!(!text.is_empty() && text.len() <= 24 && text.trim() == text, "{}", template.id);
+            }
+            // The chip opens the first plan, so the plans of a family sit together, each with its own name.
+            let previous = at.checked_sub(1).and_then(|before| TEMPLATES[before].family);
+            if previous != Some(family) {
+                assert!(!seen.contains(&family), "{family} is split");
+                seen.push(family);
+            }
+            assert!(
+                TEMPLATES.iter().filter(|other| other.family == Some(family) && other.plan == Some(plan)).count() == 1,
+                "{}",
+                template.id
+            );
+            assert!(template.id != "other");
+        }
+        assert_eq!(TEMPLATES.iter().filter(|template| template.family == Some("Qwen")).count(), 3);
     }
 
     #[test]
