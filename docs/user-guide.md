@@ -100,13 +100,31 @@ On the computer that uses the connection:
 - The Quick start switch works on the server and on each client. **Start selected** starts a marked server and opens each marked client in the form you chose, App or Code. **Stop selected** stops the server and leaves the clients open.
 - Before this version, a client could use a Pass-through by its typed address. That address is gone. Such a client now leaves from this Mac, and the bell says so once.
 
+#### Share with the computers you control
+
+The computer that controls others is the hub. It can also share its own Pass-through and provider servers with each computer it controls. The other computer never connects back to the hub, and the hub needs no Remote Login for this. The hub opens the connections itself, over SSH, and keeps a few ready.
+
+On the hub:
+
+1. Open **Devices** and open the computer. Select the **Share** tab.
+2. Turn on **Pass-through** to share your plan. Choose **None**, **All**, or **Chosen** for your provider servers. With **Chosen**, turn on each server to share.
+3. Wait for **Ready**. The tab shows it as a green dot. **Connecting…** means the hub is still opening the connections.
+
+On the other computer, open **AI**, choose **Client**, and select a tool. Under **Where does it go?**, a group named after the hub says **shares with this Mac**. Choose the Pass-through or a provider server there, close the window, and select **Open**. **Not ready** means no free connection waits for this Mac yet. Try again in a moment.
+
+- Each change saves at once. When you turn a choice off, its connections end at once.
+- A provider key never leaves the hub. The other computer only sends its requests through the connection.
+- Only the hub changes what it shares. The other computer cannot turn these choices on or off.
+- The hub needs **Control** on the other computer. When the person there turns **Control** off, the connections end at once.
+- Each use shows in the security log of the hub. The other computer logs a connection that it could not hand over.
+
 ## Devices
 
 Devices lets you control one device from another. It is not a tool, so it has no power button. Use it to start a tool, open an application, or run a saved action on a device that is not in front of you. Both devices need Lazy Worker. They talk over SSH, the secure connection that macOS already has. Every device decides what the other one may do.
 
 Open **Devices** in the sidebar. **This device** comes first. The devices you control from here follow it. One device is open at a time. Select a device to open it.
 
-Each open device has tabs on one line. **This device** has **Access** (remote access, pairing, and **Cut all access**), **Permissions**, **Actions**, and **Log**. In **Permissions**, each device shows its permissions as chips in two lines: **Control**, **Applications**, **Actions**, and **Screen**, then **Mailbox**, **Files**, and **Shell**. **Control** also lets that device use your AI provider servers and turn them on or off. The key stays on this Mac. A provider server that is off is used by nobody, here or on another device, until someone turns it on. Each row has the height of two lines, and the tab holds three of them before it scrolls. Hover a chip to read what it allows. A device that you control has **Tools**, **Applications**, **Actions**, and **Connect**. A small badge after the name of a tab shows its state, for example **1/3** tools on, the number of applications that are open, the number of actions, or a green dot when a way into the device is on. Every tab of a device has the same height: the tabs of a device that you control hold four rows. A tab with more rows than fit scrolls inside. The title of the view and **Add device** stay at the top while the devices scroll. **Applications** lists your pinned applications first, then the ones you opened last from here, and a count that opens the rest. **Actions** has a search field. **Connect** lists the ways into the device: a terminal, the screen, and files. Use the arrow keys, **Home**, and **End** to move between tabs. Each device remembers its last tab.
+Each open device has tabs on one line. **This device** has **Access** (remote access, pairing, and **Cut all access**), **Permissions**, **Actions**, and **Log**. In **Permissions**, each device shows its permissions as chips in two lines: **Control**, **Applications**, **Actions**, and **Screen**, then **Mailbox**, **Files**, and **Shell**. **Control** also lets that device use your AI provider servers and turn them on or off. The key stays on this Mac. A provider server that is off is used by nobody, here or on another device, until someone turns it on. Each row has the height of two lines, and the tab holds three of them before it scrolls. Hover a chip to read what it allows. A device that you control has **Tools**, **Applications**, **Actions**, **Connect**, and **Share**. In **Share**, you choose what this Mac shares with the device, as described under [Proxy](#share-with-the-computers-you-control). A small badge after the name of a tab shows its state, for example **1/3** tools on, the number of applications that are open, the number of actions, or a green dot when a way into the device is on. Every tab of a device has the same height: the tabs of a device that you control hold four rows. A tab with more rows than fit scrolls inside. The title of the view and **Add device** stay at the top while the devices scroll. **Applications** lists your pinned applications first, then the ones you opened last from here, and a count that opens the rest. **Actions** has a search field. **Connect** lists the ways into the device: a terminal, the screen, and files. Use the arrow keys, **Home**, and **End** to move between tabs. Each device remembers its last tab.
 
 Each device you control shows if it is online. Lazy Worker checks every few seconds while Devices is open, and when you come back to the window. Select **Check this device now** (the circular arrow) to check at once and read its state again.
 
