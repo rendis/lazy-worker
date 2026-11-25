@@ -1,5 +1,5 @@
 import {
-  desktop, noClientModels, type ClientModels, type ClientRoute, type DeviceKind, type ProviderLogEntry, type ProviderModels,
+  desktop, noClientModels, type ClientModels, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
   type PassThroughCheck, type ProviderModelList, type RemoteDevice, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
@@ -43,6 +43,8 @@ function routeKey(route: ClientRoute): string {
     case "provider": return `provider:${route.server}`;
     case "devicePlan": return `device:${route.device}`;
     case "deviceProvider": return `device:${route.device}:${route.server}`;
+    case "hubPassThrough": return `hub:${route.hub}`;
+    case "hubProvider": return `hub:${route.hub}:${route.server}`;
   }
 }
 
@@ -51,7 +53,8 @@ function routeFromKey(key: string): ClientRoute | undefined {
   if (key === "plan") return { kind: key };
   if (key.startsWith("provider:")) return { kind: "provider", server: key.slice("provider:".length) };
   const [word, device, server, ...rest] = key.split(":");
-  if (word !== "device" || !device || rest.length > 0) return undefined;
+  if ((word !== "device" && word !== "hub") || !device || rest.length > 0) return undefined;
+  if (word === "hub") return server ? { kind: "hubProvider", hub: device, server } : { kind: "hubPassThrough", hub: device };
   return server ? { kind: "deviceProvider", device, server } : { kind: "devicePlan", device };
 }
 const deviceIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
@@ -219,6 +222,12 @@ export function mountProxy(host: Host) {
   const deviceOnline = new Map<string, boolean>();
   const sharedCache = new Map<string, SharedProviders | "failed">();
   let deviceTicker: number | undefined;
+  /**
+   * What each hub that controls this Mac shares with it, for this session. The hub chooses it, and its connections wait
+   * here, so this Mac only reads it. Names come from those hubs, so they are only ever set as text.
+   */
+  let hubShares: HubShareList[] = [];
+  let hubsLoaded = false;
   /** The provider servers and Pass-throughs of other devices whose power change runs, as `device server` or `device pass-through`. */
   const remotePending = new Set<string>();
   /** What the row of a provider server of another device says under it: that it still waits, or why a change failed. */
@@ -242,7 +251,9 @@ export function mountProxy(host: Host) {
     const fresh = again || tlsStale.has(device);
     let check: PassThroughCheck;
     try {
-      check = await desktop.checkPassThrough(device, fresh);
+      // A hub's check is kept under `hub:<id>`.
+      check = device.startsWith("hub:") ? await desktop.checkHubPassThrough(device.slice("hub:".length), fresh)
+        : await desktop.checkPassThrough(device, fresh);
     } catch {
       check = { hosts: [], checkedAt: 0 };
     }
@@ -292,6 +303,32 @@ export function mountProxy(host: Host) {
     renderLists();
   }
 
+  /** Reads what the hubs share with this Mac. A window that controls another device never reads it. */
+  async function readHubs(): Promise<void> {
+    if (locked !== undefined) return;
+    try {
+      hubShares = await desktop.getHubShares();
+      hubsLoaded = true;
+    } catch {
+      // The groups keep what they showed.
+      return;
+    }
+    renderLists();
+  }
+
+  function hubOf(id: string): HubShareList | undefined {
+    return hubShares.find(hub => hub.hub === id);
+  }
+
+  function hubName(id: string): string {
+    return hubOf(id)?.name ?? host.translate("routeOtherDevice");
+  }
+
+  /** The key a route's TLS check is kept under: its device, or `hub:<id>` for what a hub shares. */
+  function tlsKeyOf(route: ClientRoute): string | undefined {
+    return route.kind === "devicePlan" ? route.device : route.kind === "hubPassThrough" ? `hub:${route.hub}` : undefined;
+  }
+
   /** Checks one device. It reads what the device shares when it comes online, or always with `reread`. */
   async function checkDevice(id: string, reread: boolean): Promise<void> {
     const online = await desktop.checkDevice(id).catch(() => undefined);
@@ -309,8 +346,12 @@ export function mountProxy(host: Host) {
   async function refreshDevices(reread: boolean): Promise<void> {
     if (locked !== undefined) return;
     devicesAsked = true;
+    const hubs = readHubs();
     const overview = await desktop.getDevices().catch(() => undefined);
-    if (!overview) return;
+    if (!overview) {
+      await hubs;
+      return;
+    }
     pairedDevices = overview.devices;
     devicesLoaded = true;
     for (const id of [...sharedCache.keys()]) if (!pairedDevices.some(device => device.id === id)) sharedCache.delete(id);
@@ -318,7 +359,7 @@ export function mountProxy(host: Host) {
       if (device.online !== null && !deviceOnline.has(device.id)) deviceOnline.set(device.id, device.online);
     }
     renderLists();
-    await Promise.all(pairedDevices.map(device => checkDevice(device.id, reread)));
+    await Promise.all([hubs, ...pairedDevices.map(device => checkDevice(device.id, reread))]);
   }
 
   /** The refresh button of the route list: every device and its provider servers again. Its spinner shows at least a moment. */
@@ -401,6 +442,7 @@ export function mountProxy(host: Host) {
     window.clearInterval(deviceTicker);
     deviceTicker = on ? window.setInterval(() => {
       for (const device of pairedDevices) void checkDevice(device.id, false);
+      void readHubs();
     }, devicePoll) : undefined;
   }
 
@@ -410,6 +452,8 @@ export function mountProxy(host: Host) {
 
   /** The provider server of a device that a route names, while this Mac knows what that device shares. */
   function sharedOf(route: ClientRoute): SharedProviderServer | undefined {
+    // A provider server that a hub shares with this Mac: the hub's own list says what it is.
+    if (route.kind === "hubProvider") return hubOf(route.hub)?.shares.providers.find(server => server.id === route.server);
     if (route.kind !== "deviceProvider") return undefined;
     const shared = sharedCache.get(route.device);
     return shared && shared !== "failed" ? shared.servers.find(server => server.id === route.server) : undefined;
@@ -493,6 +537,32 @@ export function mountProxy(host: Host) {
       }
       return;
     }
+    if (route.kind === "hubPassThrough") {
+      // Leaving through what a hub shares uses the connections that the hub opened, so only the person here does it.
+      if (locked) return "localOnly";
+      if (isBuiltIn(app) && app.variant === "app" && app.command !== null) return "passThroughAppEdited";
+      const hub = hubOf(route.hub);
+      if (hubsLoaded) {
+        if (!hub?.shares.passThrough) return "hubNotShared";
+        if (!hub.shares.passThroughOn) return "passThroughOffOn";
+        if (!hub.ready.passthrough) return "hubChannelUnavailable";
+      }
+      return;
+    }
+    if (route.kind === "hubProvider") {
+      if (locked) return "localOnly";
+      if (isBuiltIn(app) && app.variant === "app") return "providerNeedsCode";
+      if (hubsLoaded) {
+        const hub = hubOf(route.hub);
+        const server = sharedOf(route);
+        if (!hub || !server) return "hubNotShared";
+        const off = sharedOff(app, server);
+        if (off) return off;
+        if (!server.on) return "providerOffOn";
+        if (!hub.ready[`provider:${server.id}`]) return "hubChannelUnavailable";
+      }
+      return;
+    }
     if (route.kind === "deviceProvider") {
       // Opening with a provider of another device spends the key of that device, so only the person here does it.
       if (locked) return "localOnly";
@@ -532,7 +602,7 @@ export function mountProxy(host: Host) {
       return;
     }
     try {
-      if (app.route.kind === "provider" || app.route.kind === "deviceProvider") {
+      if (app.route.kind === "provider" || app.route.kind === "deviceProvider" || app.route.kind === "hubProvider") {
         await desktop.launchWithProvider(app.id, app.models.model || null);
       } else {
         await desktop.launchProxyApp(app.id);
@@ -588,7 +658,8 @@ export function mountProxy(host: Host) {
         button.disabled = reason !== undefined;
         button.setAttribute("aria-label", `${host.translate("open")} ${title(current)}`);
         // Through a device whose network inspects encrypted traffic, Open still works, and its tip warns first.
-        const inspected = !reason && current.route.kind === "devicePlan" ? tlsView(current.route.device) : undefined;
+        const tlsKey = tlsKeyOf(current.route);
+        const inspected = !reason && tlsKey ? tlsView(tlsKey) : undefined;
         if (reason) {
           root.dataset.tip = reasonText(current, reason);
           button.setAttribute("aria-description", reasonText(current, reason));
@@ -608,6 +679,7 @@ export function mountProxy(host: Host) {
   function reasonText(app: ProxyApp, reason: Message): string {
     const { route } = app;
     const text = host.translate(reason);
+    if (route.kind === "hubProvider" || route.kind === "hubPassThrough") return text.replace("{device}", () => hubName(route.hub));
     return route.kind === "deviceProvider" || route.kind === "devicePlan" ? text.replace("{device}", () => deviceName(route.device)) : text;
   }
 
@@ -796,6 +868,16 @@ export function mountProxy(host: Host) {
     if (route.kind === "deviceProvider" && cached && cached !== "failed" && !sharedOf(route)) return "providerNotShared";
   }
 
+  /** What a route through a hub says when no option shows it, or nothing while it shows or this Mac still asks. */
+  function hubRouteUnseen(route: Extract<ClientRoute, { kind: "hubProvider" | "hubPassThrough" }>): Message | undefined {
+    if (locked !== undefined) return route.kind === "hubPassThrough" ? "routeDevicePlanHidden" : "routeDeviceHidden";
+    if (!hubsLoaded) return;
+    const hub = hubOf(route.hub);
+    if (route.kind === "hubPassThrough") return !hub?.shares.passThrough ? "routeHubGone" : hub.shares.passThroughOn ? undefined : "passThroughOffOn";
+    const server = sharedOf(route);
+    return !server ? "routeHubGone" : server.on ? undefined : "providerOffOn";
+  }
+
   /** The power button of a provider server in the route list. The wrapper holds its tip, which says why it is off. */
   function routePower() {
     // While a change runs, a spinner takes the place of the power mark.
@@ -887,10 +969,17 @@ export function mountProxy(host: Host) {
       plan: PassThroughRow; rows: Map<string, { signature: string; row: PowerRow }>;
     };
     const deviceGroups = new Map<string, DeviceGroup>();
+    // Each hub that shares with this Mac heads a group of its own, under the devices. It has no power button: only the hub changes it.
+    const hubBox = h("div", { class: "route-devices" });
+    type HubGroup = {
+      group: ReturnType<typeof routeGroup>; plan?: PassThroughRow; rows: Map<string, { signature: string; row: RouteRow }>;
+      none: HTMLElement; noneWrap: HTMLElement;
+    };
+    const hubGroups = new Map<string, HubGroup>();
     const routeNote = h("p", { class: "setting-note route-note" });
     const routeNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, routeNote));
     const routeList = h("div", { class: "route-list", role: "radiogroup", "aria-labelledby": routeTitleId },
-      here.root, deviceBox, routeNoteWrap);
+      here.root, deviceBox, hubBox, routeNoteWrap);
 
     /**
      * A provider option carries its own models, which open under it while it is chosen. `source` reads the server
@@ -986,20 +1075,23 @@ export function mountProxy(host: Host) {
     }
 
     /** The plan of this tool through the Pass-through of another device, with the power of that Pass-through there. */
-    function passThroughRow(device: string): PassThroughRow {
+    function passThroughRow(device: string, hub = false): PassThroughRow {
       const power = routePower();
       power.button.addEventListener("click", () => {
         const shared = sharedCache.get(device);
         if (shared && shared !== "failed") void setRemotePassThrough(device, shared.passThrough);
       });
+      // The check of a hub's Pass-through is kept under `hub:<id>`.
+      const checkKey = hub ? `hub:${device}` : device;
       // Whether the network there inspects encrypted traffic: a quiet mark, and Test again when it does or is unknown.
       const tls = h("span", { class: "route-tls tip", role: "img", "data-state": "none" },
         icon("loader-circle"), icon("shield-check"), icon("triangle-alert"), icon("circle-help"));
       const again = h("button", { type: "button", class: "icon-button route-tls-again", "aria-label": t("tlsTestAgain") }, icon("rotate-ccw"));
-      again.addEventListener("click", () => void checkTls(device, true));
-      const end = h("span", { class: "route-end" }, tls, h("span", { class: "tip route-tls-again-tip", "data-tip": t("tlsTestAgain") }, again), power.root);
+      again.addEventListener("click", () => void checkTls(checkKey, true));
+      // Only the hub turns what it shares on or off, so its option has no power button.
+      const end = h("span", { class: "route-end" }, tls, h("span", { class: "tip route-tls-again-tip", "data-tip": t("tlsTestAgain") }, again), ...hub ? [] : [power.root]);
       // The mark of the Pass-through server, as its card shows it, not the mark of the tool.
-      const row = routeOption(app, routeKey({ kind: "devicePlan", device }), icon("server"), undefined, end);
+      const row = routeOption(app, routeKey(hub ? { kind: "hubPassThrough", hub: device } : { kind: "devicePlan", device }), icon("server"), undefined, end);
       return {
         ...row, power,
         setTls({ state, text }: ReturnType<typeof tlsView>): void {
@@ -1165,6 +1257,142 @@ export function mountProxy(host: Host) {
       if (built) host.refreshIcons();
     }
 
+
+    /**
+     * Keeps each hub's group and its options in place. A hub chooses what it shares, so an option is only a choice:
+     * it shows dimmed, with its reason, while the hub has it off or no free connection waits for this Mac.
+     */
+    function renderHubGroups(current: ProxyApp, selected: string, off: boolean): void {
+      const list = locked === undefined ? hubShares : [];
+      const first = hubGroups.size === 0;
+      let built = false;
+      for (const hub of list) {
+        const sharesAny = hub.shares.passThrough || hub.shares.providers.length > 0;
+        // A hub that shares nothing shows no group, unless the saved route still names it.
+        const keep = sharesAny || (current.route.kind === "hubPassThrough" || current.route.kind === "hubProvider") && current.route.hub === hub.hub;
+        let entry = hubGroups.get(hub.hub);
+        if (!keep) {
+          if (entry) {
+            leave(entry.group.root);
+            hubGroups.delete(hub.hub);
+          }
+          continue;
+        }
+        if (!entry) {
+          const group = routeGroup("share-2", "hub");
+          const none = h("p", { class: "setting-note route-empty" });
+          const noneWrap = h("div", { class: "collapse", inert: true }, h("div", {}, none));
+          group.options.append(noneWrap);
+          entry = { group, rows: new Map(), none, noneWrap };
+          if (!first) enter(entry.group.root);
+          hubGroups.set(hub.hub, entry);
+          built = true;
+        }
+        entry.group.set({ title: t("routeHubGroup").replace("{hub}", () => hub.name), online: undefined });
+        const offHub = (key: Message) => t(key).replace("{device}", () => hub.name);
+        // The plan through the Pass-through that the hub shares comes first.
+        if (hub.shares.passThrough && !entry.plan) {
+          entry.plan = passThroughRow(hub.hub, true);
+          entry.group.options.prepend(entry.plan.root);
+          if (!first) enter(entry.plan.root);
+          built = true;
+        } else if (!hub.shares.passThrough && entry.plan) {
+          leave(entry.plan.root);
+          entry.plan = undefined;
+        }
+        if (entry.plan) {
+          const key = `hub:${hub.hub}`;
+          const checked = selected === routeKey({ kind: "hubPassThrough", hub: hub.hub });
+          const ready = hub.ready.passthrough === true;
+          const on = hub.shares.passThroughOn;
+          const usable = on && ready;
+          // The check runs while the Pass-through there is on and a connection waits, and again after it was not.
+          if (!usable) dropTls(key);
+          else if (!off && !tlsChecks.has(key)) void checkTls(key, false);
+          const tls = tlsView(key);
+          const inspected = tls.state === "inspected";
+          entry.plan.setTls(tls);
+          entry.plan.update({
+            title: t("routePassThroughTitle").replace("{plan}", lowerFirst(t(ownPlan))),
+            hint: !on ? t("routeOff") : ready ? t("routeThroughPassThrough") : t("routeHubNotReady"),
+            checked,
+            disabled: off || !usable,
+            tip: off ? undefined : !on ? offHub("passThroughOffOn") : !ready ? t("routeHubNotReadyTip") : undefined,
+            warning: checked && (!usable || inspected),
+            note: checked && inspected ? tls.text : undefined,
+          });
+        }
+        const servers = hub.shares.providers;
+        for (const server of servers) {
+          const rowSignature = JSON.stringify([server.name, server.icon]);
+          const known = entry.rows.get(server.id);
+          if (known?.signature === rowSignature) continue;
+          const route: ClientRoute = { kind: "hubProvider", hub: hub.hub, server: server.id };
+          // Its models and its key stay on the hub. The names it sent are set as text.
+          const row = modelRow(routeKey(route), anyIcon(server.icon), () => {
+            const latest = sharedOf(route);
+            return latest?.models ? { models: latest.models, template: latest.template } : undefined;
+          });
+          if (known) known.row.root.replaceWith(row.root);
+          else if (entry.rows.size > 0 || entry.plan || !first) enter(row.root);
+          entry.group.options.insertBefore(row.root, entry.noneWrap);
+          entry.rows.set(server.id, { signature: rowSignature, row });
+          built = true;
+        }
+        for (const [id, known] of entry.rows) {
+          if (servers.some(server => server.id === id)) continue;
+          leave(known.row.root);
+          entry.rows.delete(id);
+        }
+        let previous: Element | undefined = entry.plan?.root;
+        for (const server of servers) {
+          const root = entry.rows.get(server.id)!.row.root;
+          if (previous ? previous.nextElementSibling !== root : entry.group.options.firstElementChild !== root) {
+            if (previous) previous.after(root);
+            else entry.group.options.prepend(root);
+          }
+          previous = root;
+        }
+        for (const server of servers) {
+          const route: ClientRoute = { kind: "hubProvider", hub: hub.hub, server: server.id };
+          const reason = sharedOff(current, server);
+          const checked = selected === routeKey(route);
+          const ready = hub.ready[`provider:${server.id}`] === true;
+          const usable = reason === undefined && server.on && ready;
+          entry.rows.get(server.id)!.row.update({
+            title: server.name,
+            hint: reason ? t(providerOffHints[reason] ?? reason) : !server.on ? t("routeOff") : !ready ? t("routeHubNotReady") : t("routeKeyThere"),
+            checked,
+            disabled: off || !usable,
+            tip: off ? undefined : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason)
+              : !server.on ? offHub("providerOffOn") : !ready ? t("routeHubNotReadyTip") : undefined,
+            warning: checked && !usable,
+            models: server.on,
+          });
+        }
+        // A gray line says why a hub offers nothing now. It keeps its last text while it closes.
+        const nothing = !entry.plan && servers.length === 0;
+        if (nothing) entry.none.textContent = t("routeHubNone");
+        setOpen(entry.noneWrap, nothing);
+      }
+      for (const [id, entry] of hubGroups) {
+        if (list.some(hub => hub.hub === id)) continue;
+        leave(entry.group.root);
+        hubGroups.delete(id);
+      }
+      let previous: Element | undefined;
+      for (const hub of list) {
+        const root = hubGroups.get(hub.hub)?.group.root;
+        if (!root) continue;
+        if (previous ? previous.nextElementSibling !== root : hubBox.firstElementChild !== root) {
+          if (previous) previous.after(root);
+          else hubBox.prepend(root);
+        }
+        previous = root;
+      }
+      if (built) host.refreshIcons();
+    }
+
     /** Keeps each provider option's element, so a new one opens and a removed one closes in place. */
     function renderProviderRows(): void {
       const list = providers.servers();
@@ -1255,14 +1483,15 @@ export function mountProxy(host: Host) {
         const server = providerOf(current);
         const route = current.route;
         const shared = sharedOf(route);
-        const routeDevice = route.kind === "deviceProvider" ? deviceName(route.device) : "";
+        const routeDevice = route.kind === "deviceProvider" ? deviceName(route.device) : route.kind === "hubProvider" ? hubName(route.hub) : "";
         const summary = [
           custom ? host.translate("proxyCommand") : variantLabels[current.variant],
           route.kind === "provider" ? server?.name ?? host.translate("providerChoose")
-            : route.kind === "deviceProvider"
+            : route.kind === "deviceProvider" || route.kind === "hubProvider"
               ? shared ? host.translate("routeOnDevice").replace("{provider}", () => shared.name).replace("{device}", () => routeDevice) : routeDevice
               : host.translate(custom ? "whoToolShort" : "whoPlanShort"),
           route.kind === "devicePlan" && host.translate("routeVia").replace("{place}", () => deviceName(route.device)),
+          route.kind === "hubPassThrough" && host.translate("routeVia").replace("{place}", () => hubName(route.hub)),
         ].filter(Boolean).join(" · ");
         const formKey = JSON.stringify([custom ? "custom" : current.variant, summary]);
         if (form.dataset.form !== formKey) {
@@ -1281,6 +1510,7 @@ export function mountProxy(host: Host) {
         planRow.update({ title: t(ownPlan), hint: t("routeFromHere"), checked: selected === "plan", disabled: off });
         renderProviderRows();
         renderDeviceGroups(current, selected, off);
+        renderHubGroups(current, selected, off);
         const servers = providers.servers();
         setOpen(noProviders, servers.length === 0);
         for (const entry of servers) {
@@ -1311,7 +1541,8 @@ export function mountProxy(host: Host) {
         // A route that no option shows says what is missing.
         // A saved route to a server or a Pass-through that is off says so: off means off for everyone.
         const planShared = route.kind === "devicePlan" ? sharedCache.get(route.device) : undefined;
-        const unseen: Message | undefined = route.kind === "devicePlan"
+        const unseen: Message | undefined = route.kind === "hubPassThrough" || route.kind === "hubProvider" ? hubRouteUnseen(route)
+          : route.kind === "devicePlan"
           ? deviceRouteUnseen(route) ?? (planShared && planShared !== "failed" && !planShared.passThrough ? "passThroughOffOn" : undefined)
           : route.kind === "deviceProvider" ? deviceRouteUnseen(route) ?? (shared && !shared.on ? "providerOffOn" : undefined)
               : route.kind === "provider" && !server ? "providerChoose"
@@ -1350,7 +1581,7 @@ export function mountProxy(host: Host) {
         const opensWith = custom ? undefined : route.kind === "provider" ? server : shared;
         const providerOpens = opensWith !== undefined;
         // Through the Pass-through of a device, the command runs with a proxy of its launch, whose key only it gets.
-        const throughDevice = route.kind === "devicePlan";
+        const throughDevice = route.kind === "devicePlan" || route.kind === "hubPassThrough";
         // A desktop app cannot send a key, so its proxy takes none and lives only while the app runs.
         const desktopForm = isBuiltIn(current) && current.variant === "app";
         commandNote.hidden = !providerOpens && !throughDevice;
@@ -1358,7 +1589,8 @@ export function mountProxy(host: Host) {
           commandNote.textContent = t("clientProviderLaunch").replace("{tool}", title(current)).replace("{provider}", () => opensWith.name);
         } else if (throughDevice) {
           commandNote.textContent = t(desktopForm ? "clientPassThroughAppLaunch" : "clientPassThroughLaunch")
-            .replace("{device}", () => deviceName(route.device)).replace("{tool}", () => title(current));
+            .replace("{device}", () => route.kind === "hubPassThrough" ? hubName(route.hub) : deviceName((route as { device: string }).device))
+            .replace("{tool}", () => title(current));
         }
         // A provider of another device gets a gateway of its own on this Mac, at a port chosen at launch.
         code.textContent = server && providerOpens && route.kind === "provider" ? providerLaunch(current, server.on ? String(server.port) : "<port>")
@@ -1573,7 +1805,7 @@ export function mountProxy(host: Host) {
         const variant = control.value as ProxyApp["variant"];
         updateApp(app.id, current => ({
           ...current, variant, command: null,
-          route: variant === "app" && current.route.kind !== "devicePlan" ? { kind: "plan" } : current.route,
+          route: variant === "app" && current.route.kind !== "devicePlan" && current.route.kind !== "hubPassThrough" ? { kind: "plan" } : current.route,
         }));
       }
       // Another provider starts from its own models.
