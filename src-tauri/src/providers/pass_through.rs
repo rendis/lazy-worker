@@ -11,6 +11,12 @@
 //! (`ssh <device> -- stream passthrough`), which checks Control and serves it as its Pass-through:
 //! the public internet only, on ports 443 and 80. Each tunnel or request takes one stream, over the
 //! master connection of that device. Everything of the launch ends when its client exits.
+//!
+//! A desktop app (the App form of Claude or Codex) has a Chromium network stack, which cannot send
+//! the credentials of a proxy address. Its listener (`Admission::Open`) takes connections without a
+//! key, so its limits are elsewhere: it listens on `127.0.0.1` on a port the system gives out, it
+//! lives only while the app that it was opened for runs, and it logs each connection (time, host and
+//! port, outcome, never content). The device filters and checks Control the same way for both.
 
 use super::{
     gateway::{read_head, HEAD_TIMEOUT},
@@ -19,7 +25,7 @@ use super::{
 };
 use base64::Engine;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     sync::{
@@ -27,7 +33,7 @@ use std::{
         mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// The user name of the proxy address. Only the key after it is secret.
@@ -38,6 +44,18 @@ const MAX_ANSWER: u64 = 256;
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(100);
 /// Connections of one launch at once. A client keeps a few tunnels open.
 const MAX_OPEN: usize = 32;
+/// Connections that one keyless listener keeps in its log, newest first.
+const LOG_LIMIT: usize = 200;
+const LOG_TEXT_LIMIT: usize = 120;
+
+/// Who may use the listener of a launch.
+pub enum Admission {
+    /// Only a client that sends this proxy key, for a client that reads `HTTPS_PROXY`.
+    Key(String),
+    /// Any process on this Mac, for a desktop app that cannot send a key. Each connection goes to
+    /// the log under the name of `client`.
+    Open { client: String },
+}
 
 /// The proxy address that the child of a launch gets.
 pub fn proxy_url(port: u16, key: &str) -> String {
@@ -57,7 +75,12 @@ struct Open {
 
 struct Shared {
     device: String,
-    expected: String,
+    /// The `Proxy-Authorization` value of a keyed listener. A keyless one has none.
+    expected: Option<String>,
+    /// The name that a keyless listener logs its connections under.
+    client: Option<String>,
+    log: Mutex<VecDeque<crate::proxy::LogEntry>>,
+    next_entry: AtomicU64,
     streams: Arc<dyn DeviceStreams>,
     stop: AtomicBool,
     open: Mutex<HashMap<u64, Open>>,
@@ -65,6 +88,24 @@ struct Shared {
 }
 
 impl Shared {
+    /// Logs a connection of a keyless listener: when, where to, and how it went. Never its content.
+    fn record(&self, target: &str, outcome: &'static str) {
+        let Some(client) = &self.client else { return };
+        let entry = crate::proxy::LogEntry {
+            id: self.next_entry.fetch_add(1, Ordering::Relaxed),
+            time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs()),
+            peer: client.chars().take(LOG_TEXT_LIMIT).collect(),
+            target: target.chars().take(LOG_TEXT_LIMIT).collect(),
+            outcome,
+        };
+        if let Ok(mut log) = self.log.lock() {
+            if log.len() == LOG_LIMIT {
+                log.pop_back();
+            }
+            log.push_front(entry);
+        }
+    }
+
     fn unlist(&self, id: u64) {
         let open = self.open.lock().ok().and_then(|mut open| open.remove(&id));
         if let Some(Open { end: Some(end), .. }) = open {
@@ -82,13 +123,20 @@ pub struct Relay {
 
 impl Relay {
     /// Binds first, so the address goes to the child only once it is ours.
-    pub fn start(device: &str, key: &str, streams: Arc<dyn DeviceStreams>) -> Result<Self, &'static str> {
+    pub fn start(device: &str, admission: Admission, streams: Arc<dyn DeviceStreams>) -> Result<Self, &'static str> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "passThroughLaunchFailed")?;
         listener.set_nonblocking(true).map_err(|_| "passThroughLaunchFailed")?;
         let port = listener.local_addr().map_err(|_| "passThroughLaunchFailed")?.port();
+        let (expected, client) = match admission {
+            Admission::Key(key) => (Some(credentials(&key)), None),
+            Admission::Open { client } => (None, Some(client)),
+        };
         let shared = Arc::new(Shared {
             device: device.to_owned(),
-            expected: credentials(key),
+            expected,
+            client,
+            log: Mutex::default(),
+            next_entry: AtomicU64::new(0),
             streams,
             stop: AtomicBool::new(false),
             open: Mutex::default(),
@@ -101,6 +149,11 @@ impl Relay {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The connections a keyless listener logged, newest first. A keyed one logs none.
+    pub fn log(&self) -> Vec<crate::proxy::LogEntry> {
+        self.shared.log.lock().map(|log| log.iter().cloned().collect()).unwrap_or_default()
     }
 }
 
@@ -188,6 +241,35 @@ fn proxy_request(head: &str) -> bool {
         && (method.eq_ignore_ascii_case("CONNECT") || target.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://")))
 }
 
+/// The host and port that a proxy request names, as the log shows it.
+fn target_of(head: &str) -> String {
+    let target = head.split("\r\n").next().unwrap_or_default().split(' ').nth(1).unwrap_or_default();
+    let Some(rest) = target.get(7..).filter(|_| target[..7].eq_ignore_ascii_case("http://")) else {
+        return target.to_owned();
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    let has_port = authority.rsplit_once(':').is_some_and(|(_, port)| !port.contains(']'));
+    if has_port {
+        authority.to_owned()
+    } else {
+        format!("{authority}:80")
+    }
+}
+
+/// How the first answer line of a tunnel reads in the log: open, refused by the device, or not reached.
+fn tunnel_outcome(line: &[u8]) -> &'static str {
+    let mut parts = line.split(|byte| *byte == b' ');
+    let (Some(version), Some(code)) = (parts.next(), parts.next()) else {
+        return "unreachable";
+    };
+    match (version.starts_with(b"HTTP/1."), code) {
+        (true, b"200") => "ok",
+        (true, b"403") => "blocked",
+        _ => "unreachable",
+    }
+}
+
 /// What the status line of the device means for the client: go on, or an answer of our own words.
 fn device_answer(line: &[u8]) -> Result<(), (&'static str, &'static str)> {
     let value: Option<serde_json::Value> = serde_json::from_slice(line.trim_ascii_end()).ok();
@@ -211,6 +293,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         let mut open = shared.open.lock().map_err(|_| io::Error::other("poisoned"))?;
         if open.len() >= MAX_OPEN {
             drop(open);
+            shared.record("", "blocked");
             return answer_status(&mut client, "503 Service Unavailable", "Too many connections at once.");
         }
         open.insert(id, Open { client: client.try_clone()?, end: None });
@@ -221,23 +304,32 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     }
     client.set_read_timeout(Some(HEAD_TIMEOUT))?;
     let Some((head, rest)) = read_head(&mut client)? else {
+        shared.record("", "invalid");
         return answer_status(&mut client, "400 Bad Request", "Lazy Worker could not read the request.");
     };
-    // Only the key of this launch opens a stream. Nothing else is read before it matches.
-    let given = header(&head, "proxy-authorization").unwrap_or_default();
-    if !same(given.as_bytes(), shared.expected.as_bytes()) {
-        client.write_all(
-            b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Lazy Worker\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        )?;
-        return client.flush();
+    // Only the key of this launch opens a stream of a keyed listener. Nothing else is read before it matches.
+    if let Some(expected) = &shared.expected {
+        let given = header(&head, "proxy-authorization").unwrap_or_default();
+        if !same(given.as_bytes(), expected.as_bytes()) {
+            client.write_all(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Lazy Worker\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )?;
+            return client.flush();
+        }
     }
     if !proxy_request(&head) {
+        shared.record("", "invalid");
         return answer_status(&mut client, "400 Bad Request", "Lazy Worker forwards proxy requests only.");
     }
+    let target = target_of(&head);
+    let tunnel = head.get(..8).is_some_and(|method| method.eq_ignore_ascii_case("CONNECT "));
 
     let DeviceStream { reader, mut writer, end } = match shared.streams.open(&shared.device, StreamTarget::PassThrough) {
         Ok(opened) => opened,
-        Err(_) => return answer_status(&mut client, "502 Bad Gateway", "Lazy Worker could not reach the other computer."),
+        Err(_) => {
+            shared.record(&target, "unreachable");
+            return answer_status(&mut client, "502 Bad Gateway", "Lazy Worker could not reach the other computer.");
+        }
     };
     if let Ok(mut open) = shared.open.lock() {
         if let Some(entry) = open.get_mut(&id) {
@@ -249,6 +341,7 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
         .and_then(|()| writer.write_all(&rest))
         .and_then(|()| writer.flush());
     if sent.is_err() {
+        shared.record(&target, "unreachable");
         return answer_status(&mut client, "502 Bad Gateway", "Lazy Worker could not reach the other computer.");
     }
 
@@ -263,11 +356,31 @@ fn serve(mut client: TcpStream, shared: &Shared) -> io::Result<()> {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     let _ = (&mut reader).take(MAX_ANSWER).read_until(b'\n', &mut line);
-    let _ = answered.send(());
     if let Err((status, message)) = device_answer(&line) {
+        let _ = answered.send(());
         end.close();
+        shared.record(&target, if status.starts_with("502") { "unreachable" } else { "blocked" });
         return answer_status(&mut client, status, message);
     }
+    // A keyless listener logs whether the tunnel opened. The device answers its first line before the
+    // client sends anything, so reading it holds nothing back.
+    if shared.client.is_some() {
+        let outcome = if tunnel {
+            let mut first = Vec::new();
+            let _ = (&mut reader).take(MAX_ANSWER).read_until(b'\n', &mut first);
+            let outcome = tunnel_outcome(&first);
+            if client.write_all(&first).is_err() {
+                let _ = answered.send(());
+                end.close();
+                return Ok(());
+            }
+            outcome
+        } else {
+            "ok"
+        };
+        shared.record(&target, outcome);
+    }
+    let _ = answered.send(());
 
     client.set_read_timeout(None)?;
     let mut upload = client.try_clone()?;
@@ -354,7 +467,14 @@ pub(crate) mod tests {
         let received = Arc::new(Mutex::new(Vec::new()));
         let opened = Arc::new(AtomicUsize::new(0));
         let device = Arc::new(Device { answer, received: received.clone(), opened: opened.clone() });
-        (Relay::start(DEVICE, KEY, device).unwrap(), received, opened)
+        (Relay::start(DEVICE, Admission::Key(KEY.into()), device).unwrap(), received, opened)
+    }
+
+    fn open_relay(answer: &'static [u8]) -> (Relay, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let opened = Arc::new(AtomicUsize::new(0));
+        let device = Arc::new(Device { answer, received: received.clone(), opened: opened.clone() });
+        (Relay::start(DEVICE, Admission::Open { client: "Claude".into() }, device).unwrap(), received, opened)
     }
 
     fn connect(relay: &Relay) -> TcpStream {
@@ -430,6 +550,61 @@ pub(crate) mod tests {
         let _ = client.read_to_string(&mut reply);
         assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
         assert_eq!(opened.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_keyless_listener_takes_a_tunnel_without_a_key_and_logs_where_it_went() {
+        let (relay, received, _) = open_relay(b"{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\n");
+        let mut client = connect(&relay);
+        write!(client, "CONNECT claude.ai:443 HTTP/1.1\r\nHost: claude.ai:443\r\n\r\n").unwrap();
+        let mut established = [0; 39];
+        client.read_exact(&mut established).unwrap();
+        assert_eq!(&established, b"HTTP/1.1 200 Connection Established\r\n\r\n");
+        client.write_all(b"secret body").unwrap();
+        let mut echoed = [0; 11];
+        client.read_exact(&mut echoed).unwrap();
+        assert_eq!(&echoed, b"SECRET BODY");
+        assert_eq!(received.lock().unwrap()[0], "CONNECT claude.ai:443 HTTP/1.1\r\nHost: claude.ai:443\r\n\r\n");
+        let log = relay.log();
+        assert_eq!(log.len(), 1);
+        assert_eq!((log[0].peer.as_str(), log[0].target.as_str(), log[0].outcome), ("Claude", "claude.ai:443", "ok"));
+        assert!(log[0].time > 0);
+        assert!(!format!("{log:?}").contains("SECRET") && !format!("{log:?}").contains("secret"));
+    }
+
+    #[test]
+    fn a_keyless_listener_logs_refusals_and_a_keyed_one_logs_nothing() {
+        for (answer, request, target, outcome) in [
+            (&b"{\"ok\":\"stream\"}\nHTTP/1.1 403 Forbidden\r\n\r\n"[..], "CONNECT 10.0.0.2:22 HTTP/1.1\r\n\r\n", "10.0.0.2:22", "blocked"),
+            (b"{\"ok\":\"stream\"}\nHTTP/1.1 502 Bad Gateway\r\n\r\n", "CONNECT gone.example:443 HTTP/1.1\r\n\r\n", "gone.example:443", "unreachable"),
+            (b"{\"error\":\"notPermitted\"}\n", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "blocked"),
+            (b"{\"error\":\"appNotRunning\"}\n", "CONNECT claude.ai:443 HTTP/1.1\r\n\r\n", "claude.ai:443", "unreachable"),
+            (b"{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\n\r\n", "GET http://example.com/a?b HTTP/1.1\r\nHost: example.com\r\n\r\n", "example.com:80", "ok"),
+            (b"{\"ok\":\"stream\"}\n", "GET /local HTTP/1.1\r\n\r\n", "", "invalid"),
+        ] {
+            let (relay, _, _) = open_relay(answer);
+            let mut client = connect(&relay);
+            client.write_all(request.as_bytes()).unwrap();
+            let mut reply = Vec::new();
+            let _ = client.read_to_end(&mut reply);
+            let log = relay.log();
+            assert_eq!(log.len(), 1, "{request}");
+            assert_eq!((log[0].target.as_str(), log[0].outcome), (target, outcome), "{request}");
+        }
+        let (relay, _, _) = relay(b"{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\n");
+        let mut client = connect(&relay);
+        write!(client, "CONNECT claude.ai:443 HTTP/1.1\r\nProxy-Authorization: {}\r\n\r\n", credentials(KEY)).unwrap();
+        let mut established = [0; 39];
+        client.read_exact(&mut established).unwrap();
+        assert!(relay.log().is_empty());
+    }
+
+    #[test]
+    fn the_log_names_the_host_and_port_of_a_request() {
+        assert_eq!(target_of("CONNECT api.openai.com:443 HTTP/1.1\r\n"), "api.openai.com:443");
+        assert_eq!(target_of("GET http://example.com:8080/x HTTP/1.1\r\n"), "example.com:8080");
+        assert_eq!(target_of("GET HTTP://user:pw@example.com/x HTTP/1.1\r\n"), "example.com:80");
+        assert_eq!(target_of("GET http://[2001:db8::1]/x HTTP/1.1\r\n"), "[2001:db8::1]:80");
     }
 
     /// What a client sends with the key of its launch.

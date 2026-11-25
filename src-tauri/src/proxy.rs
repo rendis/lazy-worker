@@ -1,7 +1,7 @@
 mod apps;
 mod server;
 
-pub use apps::{detect, launch, network, open_in_terminal};
+pub use apps::{desktop_bundle, desktop_launch, detect, launch, network, open_in_terminal, DesktopLaunch, SystemDesktop};
 pub use server::{LogEntry, Peer, Streams};
 
 use serde::{Deserialize, Serialize};
@@ -267,9 +267,9 @@ impl ProxySettings {
                 .map(|command| command.trim().to_owned())
                 .filter(|command| !command.is_empty() && command.len() <= MAX_COMMAND);
             app.route = std::mem::take(&mut app.route).sanitized();
-            // A desktop app may not read a provider's address or the proxy key of a launch, so a built-in
-            // tool needs its Code form for either.
-            if app.route != Route::Plan && app.variant == Variant::App && app.command.is_none() {
+            // A desktop app may not read a provider's address, so a built-in tool needs its Code form for one.
+            // The Pass-through of a device is the exception: a keyless listener of the launch serves it.
+            if !matches!(app.route, Route::Plan | Route::DevicePlan { .. }) && app.variant == Variant::App && app.command.is_none() {
                 app.route = Route::Plan;
             }
             let models = &mut app.models;
@@ -595,18 +595,18 @@ mod tests {
     }
 
     #[test]
-    fn a_desktop_app_cannot_keep_a_provider_or_a_device_route() {
+    fn a_desktop_app_cannot_keep_a_provider_route_but_keeps_a_device_pass_through() {
         let mut settings = ProxySettings::default();
         settings.apps[0].route = Route::Provider { server: "p-kimi".into() };
         settings.apps[1].variant = Variant::Code;
         settings.apps[1].route = Route::Provider { server: "p-kimi".into() };
         settings.sanitize();
         assert_eq!(routes(&settings), [Route::Plan, Route::Provider { server: "p-kimi".into() }]);
-        // A desktop app cannot pass the proxy key of a launch either.
+        // The Pass-through of a device serves a desktop app through a keyless listener of its launch.
         settings.apps[0].route = Route::DevicePlan { device: DEVICE.into() };
         settings.apps[1].route = Route::DevicePlan { device: DEVICE.into() };
         settings.sanitize();
-        assert_eq!(routes(&settings), [Route::Plan, Route::DevicePlan { device: DEVICE.into() }]);
+        assert_eq!(routes(&settings), [Route::DevicePlan { device: DEVICE.into() }, Route::DevicePlan { device: DEVICE.into() }]);
     }
 
     #[test]

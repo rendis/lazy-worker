@@ -13,6 +13,51 @@ pub fn built_in(id: &str, variant: Variant) -> Option<String> {
     }
 }
 
+/// How a desktop app opens through the Pass-through of another device: by its bundle id, with the
+/// address of the keyless listener of its launch for its Chromium interface (`args`) and for the
+/// processes it starts (`env`). `open` passes them only to an app that is not running yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopLaunch {
+    pub bundle: &'static str,
+    /// `NAME=value` items for `open --env`.
+    pub env: Vec<String>,
+    pub args: Vec<String>,
+}
+
+/// The bundle id of the desktop app of a built-in tool, as `detect` finds it.
+pub fn desktop_bundle(id: &str) -> Option<&'static str> {
+    match id {
+        "claude" => Some("com.anthropic.claudefordesktop"),
+        "codex" => Some("com.openai.codex"),
+        _ => None,
+    }
+}
+
+pub fn desktop_launch(id: &str, port: u16) -> Option<DesktopLaunch> {
+    let bundle = desktop_bundle(id)?;
+    let proxy = format!("http://127.0.0.1:{port}");
+    Some(DesktopLaunch {
+        bundle,
+        env: vec![format!("HTTPS_PROXY={proxy}"), format!("HTTP_PROXY={proxy}"), "NO_PROXY=localhost,127.0.0.1,::1".into()],
+        args: vec![format!("--proxy-server={proxy}"), "--proxy-bypass-list=localhost;127.0.0.1;::1".into()],
+    })
+}
+
+/// Opens desktop apps through the system and finds their processes.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub struct SystemDesktop;
+
+#[cfg(unix)]
+impl crate::providers::Desktop for SystemDesktop {
+    fn pid(&self, bundle: &str) -> Option<i32> {
+        platform::running_pid(bundle)
+    }
+
+    fn open(&self, launch: &DesktopLaunch) -> Result<(), &'static str> {
+        platform::open_desktop(launch)
+    }
+}
+
 /// The command of a client whose route leaves from this Mac.
 fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     let app = settings
@@ -210,6 +255,31 @@ mod platform {
         }
     }
 
+    /// The process of an app with this bundle id that runs now.
+    pub fn running_pid(bundle: &str) -> Option<i32> {
+        use objc2_app_kit::NSRunningApplication;
+        use objc2_foundation::NSString;
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle))
+            .iter()
+            .filter(|app| !app.isTerminated())
+            .map(|app| app.processIdentifier())
+            .find(|pid| *pid > 0)
+    }
+
+    /// Opens the app by its bundle id with its environment and arguments, with no shell.
+    pub fn open_desktop(launch: &super::DesktopLaunch) -> Result<(), &'static str> {
+        let mut command = Command::new("/usr/bin/open");
+        command.arg("-b").arg(launch.bundle);
+        for item in &launch.env {
+            command.arg("--env").arg(item);
+        }
+        command.arg("--args").args(&launch.args);
+        match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+            Ok(status) if status.success() => Ok(()),
+            _ => Err("proxyLaunchFailed"),
+        }
+    }
+
     pub fn launch(id: &str, command: &str) -> Result<(), &'static str> {
         // `open` starts an app by itself. Any other command needs a terminal to show its interface.
         if command.starts_with("open ") {
@@ -264,6 +334,16 @@ mod platform {
     pub fn launch(_id: &str, _command: &str) -> Result<(), &'static str> {
         Err("proxyLaunchUnsupported")
     }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn running_pid(_bundle: &str) -> Option<i32> {
+        None
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn open_desktop(_launch: &super::DesktopLaunch) -> Result<(), &'static str> {
+        Err("proxyLaunchUnsupported")
+    }
 }
 
 #[cfg(test)]
@@ -285,6 +365,21 @@ mod tests {
         settings.apps[1].command = Some("ALL_PROXY=http://{server} codex".into());
         assert_eq!(command(&settings, "codex"), Err("proxyNamesServer"));
         assert_eq!(command(&settings, "missing"), Err("proxyLaunchFailed"));
+    }
+
+    #[test]
+    fn a_desktop_app_through_a_device_opens_by_bundle_id_with_the_loopback_proxy_of_its_launch() {
+        let claude = desktop_launch("claude", 49152).unwrap();
+        assert_eq!(claude.bundle, "com.anthropic.claudefordesktop");
+        assert_eq!(claude.args, ["--proxy-server=http://127.0.0.1:49152", "--proxy-bypass-list=localhost;127.0.0.1;::1"]);
+        assert_eq!(
+            claude.env,
+            ["HTTPS_PROXY=http://127.0.0.1:49152", "HTTP_PROXY=http://127.0.0.1:49152", "NO_PROXY=localhost,127.0.0.1,::1"]
+        );
+        assert_eq!(desktop_launch("codex", 1).unwrap().bundle, "com.openai.codex");
+        assert_eq!(desktop_launch("custom-a", 1), None);
+        // The bundle ids are the ones `detect` checks.
+        assert_eq!(built_in("codex", Variant::App).unwrap(), format!("open -b {}", desktop_bundle("codex").unwrap()));
     }
 
     #[test]

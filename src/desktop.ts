@@ -1933,7 +1933,7 @@ export const desktop = {
     if (native) return call("launchProxyApp", { id });
     const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
     if (app?.route.kind === "devicePlan") {
-      if (app.command === null && app.variant === "app") throw "passThroughNeedsCode";
+      if (app.command !== null && app.variant === "app" && (app.id === "claude" || app.id === "codex")) throw "passThroughAppEdited";
       const shared = await desktop.remoteSharedProviders(app.route.device);
       if (!shared.control) throw "passThroughNeedsControl";
       if (!shared.passThrough) throw "passThroughOffOn";

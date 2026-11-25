@@ -87,8 +87,9 @@ On the computer that uses the connection:
 
 - The Pass-through listens on its own computer only. Another computer reaches it only over SSH, and only with **Control** there. When the person there turns **Control** off, or turns the Pass-through off, the open connections end at once.
 - The Pass-through reaches the public internet only, on ports 443 (HTTPS) and 80 (HTTP). It never connects to its own computer or to its local network.
-- A choice that cannot be used now is dimmed, and its words say why: **Only with Code**, **Needs Control on** a computer, **Off on** a computer, or **Not available** when that computer is offline. Its power button turns that Pass-through on or off from here, with **Control** there.
-- A desktop app cannot pass the key of a launch, so the Pass-through of another computer needs the **Code** form, or a command of your own. Each launch gets its own proxy key, which only that tool has. It ends when the tool exits.
+- A choice that cannot be used now is dimmed, and its words say why: **Needs Control on** a computer, **Off on** a computer, or **Not available** when that computer is offline. Its power button turns that Pass-through on or off from here, with **Control** there.
+- The **Code** form, or a command of your own, gets its own proxy key for each launch, which only that tool has. It ends when the tool exits.
+- A desktop app cannot send a key. Its proxy takes connections from this Mac without one, lists each one under **Requests** (time, target, and result, never the content), and closes when the app quits. Quit the app before you open it from Lazy Worker: an app that is already open cannot take the proxy.
 - A computer never lists its own Pass-through. It shows in the group of that computer on your other computers.
 - **Connected** in the Pass-through window counts the computers that use it now. **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its button to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
 - Claude and Codex have one row each. Choose **App** for the desktop app or **Code** for the command-line tool. A tool that is not installed shows **Not detected** and stays off.

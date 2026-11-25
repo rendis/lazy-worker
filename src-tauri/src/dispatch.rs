@@ -1872,7 +1872,18 @@ async fn run(
                 .map_err(|_| "workerUnavailable")?,
         ),
         Request::GetProxyPeers => json(locked("workerUnavailable")?.proxy.peers()),
-        Request::GetProxyLog => json(locked("workerUnavailable")?.proxy.log()),
+        Request::GetProxyLog => {
+            let tools = locked("workerUnavailable")?;
+            #[allow(unused_mut)]
+            let mut log = tools.proxy.log();
+            // The connections of desktop apps that leave through another device's Pass-through, while they run.
+            #[cfg(unix)]
+            {
+                log.extend(tools.providers.connections());
+                log.sort_by(|a, b| b.time.cmp(&a.time));
+            }
+            json(log)
+        }
         Request::GetDevices => {
             #[cfg(unix)]
             let stores = {
@@ -2439,14 +2450,23 @@ async fn launch_through_device(
     use crate::providers::launch::Client;
     use crate::remote::service::Service;
     let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
-    let client = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
-        ("claude" | "codex", proxy::Variant::App, _) => return Err("passThroughNeedsCode"),
-        ("claude", proxy::Variant::Code, _) => Client::ClaudeCode,
-        ("codex", proxy::Variant::Code, _) => Client::Codex,
+    /// The Code form or a command of the user's own takes the proxy key. A desktop app cannot.
+    enum Form {
+        Keyed(Client),
+        Desktop,
+    }
+    let form = match (client_app.id.as_str(), client_app.variant, &client_app.command) {
+        // `open` gives the proxy to the app itself, so a command of the user's own cannot carry it.
+        ("claude" | "codex", proxy::Variant::App, Some(_)) => return Err("passThroughAppEdited"),
+        ("claude" | "codex", proxy::Variant::App, None) => Form::Desktop,
+        ("claude", proxy::Variant::Code, _) => Form::Keyed(Client::ClaudeCode),
+        ("codex", proxy::Variant::Code, _) => Form::Keyed(Client::Codex),
         (_, _, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
-        (_, _, Some(command)) => Client::Other(command.clone()),
+        (_, _, Some(command)) => Form::Keyed(Client::Other(command.clone())),
         (_, _, None) => return Err("proxyLaunchFailed"),
     };
+    let name = client_app.name.clone();
+    let id = id.to_owned();
     let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -2460,10 +2480,14 @@ async fn launch_through_device(
             return Err("passThroughOffOn");
         }
         let streams = service.device_streams()?;
-        let shell = crate::actions::login_shell();
-        providers
-            .launch_pass_through(&device, &client, &shell.to_string_lossy(), &proxy::open_in_terminal, streams)
-            .map(|()| Value::Null)
+        match form {
+            Form::Keyed(client) => {
+                let shell = crate::actions::login_shell();
+                providers.launch_pass_through(&device, &client, &shell.to_string_lossy(), &proxy::open_in_terminal, streams)
+            }
+            Form::Desktop => providers.launch_pass_through_app(&device, &id, &name, std::sync::Arc::new(proxy::SystemDesktop), streams),
+        }
+        .map(|()| Value::Null)
     })
     .await
     .map_err(|_| "proxyLaunchFailed")?
