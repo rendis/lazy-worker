@@ -203,6 +203,8 @@ pub enum Request {
     SaveCaffeinateSettings { settings: CaffeinateSettings },
     SetProxyRole { role: Role },
     SetProxyPort { port: u16 },
+    /// Whether a device with Control may turn this Mac's Pass-through and provider servers on or off.
+    SetRemotePower { allowed: bool },
     SetToolActive { tool: ToolId, active: bool },
     SetLoginLaunch { enabled: bool },
     SetLidMode { mode: LidMode },
@@ -396,6 +398,8 @@ pub enum Request {
     /// Asks the Anthropic API for its models with `token` when the person just pasted one, else with
     /// the saved sign-in.
     TestClaudePlan { token: Option<String> },
+    /// Runs `claude setup-token` and keeps the token it prints in the Keychain. The token is never shown.
+    SignInClaudePlan,
     /// The notifications of the bell, newest first.
     ListNotifications,
     /// Removes the named notifications from the bell.
@@ -605,6 +609,7 @@ impl Request {
             | Self::SaveProxyApps { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
+            | Self::SetRemotePower { .. }
             | Self::GetProxyPeers
             | Self::GetProxyLog
             | Self::GetViewer
@@ -661,6 +666,7 @@ impl Request {
             | Self::SetClaudePlan { .. }
             | Self::DeleteClaudePlan
             | Self::TestClaudePlan { .. }
+            | Self::SignInClaudePlan
             // The bell belongs to the person at this device.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -766,6 +772,7 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
+            | Self::SetRemotePower { .. }
             | Self::SetToolActive { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
@@ -835,6 +842,7 @@ impl Request {
             | Self::SetClaudePlan { .. }
             | Self::DeleteClaudePlan
             | Self::TestClaudePlan { .. }
+            | Self::SignInClaudePlan
             | Self::DismissNotifications { .. }
             | Self::DismissNotificationRoute { .. }
             | Self::ClearNotifications
@@ -922,6 +930,7 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
+            | Self::SetRemotePower { .. }
             | Self::SetToolActive { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
@@ -1007,6 +1016,7 @@ impl Request {
             | Self::SetClaudePlan { .. }
             | Self::DeleteClaudePlan
             | Self::TestClaudePlan { .. }
+            | Self::SignInClaudePlan
             // The bell is hidden in a window that controls a device, and a device never reads another's bell.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -1102,6 +1112,12 @@ impl Request {
                 | Self::MailboxOpen { .. }
                 | Self::MailboxSetFolder { .. }
         )
+    }
+
+    /// True for a request that turns the Pass-through or a provider server of this Mac on or off.
+    /// `SetRemotePower` decides whether a device may send one.
+    fn turns_a_server(&self) -> bool {
+        matches!(self, Self::SetProviderActive { .. } | Self::SetToolActive { tool: ToolId::Proxy, .. })
     }
 
     /// True for a call to another device that may wait for the person there: a provider server
@@ -1275,7 +1291,12 @@ pub fn authorize(
     request: &Request,
     preferences: &Preferences,
 ) -> Result<(), &'static str> {
-    origin.permits(request.access(preferences))
+    origin.permits(request.access(preferences))?;
+    // A device with Control turns the servers of this Mac on or off only while the person here allows it.
+    if matches!(origin, Origin::Remote(_)) && request.turns_a_server() && !preferences.proxy.remote_power {
+        return Err("remotePowerOff");
+    }
+    Ok(())
 }
 
 /// Runs one request for an origin. The webview and every remote device share this path.
@@ -2061,6 +2082,7 @@ async fn run(
             json(log)
         }
         Request::GetDevices => {
+            let provider_ids = locked("workerUnavailable")?.activity.preferences().providers.into_iter().map(|server| server.id).collect();
             #[cfg(unix)]
             let stores = {
                 let service = app.state::<crate::remote::service::Service>();
@@ -2071,6 +2093,7 @@ async fn run(
                     devices: service.remote_devices(),
                     warnings: service.warnings(),
                     home: service.home(),
+                    providers: provider_ids,
                 }
             };
             #[cfg(not(unix))]
@@ -2081,6 +2104,7 @@ async fn run(
                 devices: Vec::new(),
                 warnings: Vec::new(),
                 home: None,
+                providers: provider_ids,
             };
             json(
                 tauri::async_runtime::spawn_blocking(move || {
@@ -2342,6 +2366,7 @@ async fn run(
             }
             update(app, controller, |p| p.proxy.port = port)
         }
+        Request::SetRemotePower { allowed } => update(app, controller, |p| p.proxy.remote_power = allowed),
         Request::SetToolActive { tool, active } => {
             let mut tools = locked("workerUnavailable")?;
             tools.set_active(tool, active);
@@ -2412,7 +2437,8 @@ async fn run(
         | Request::GetClaudePlan
         | Request::SetClaudePlan { .. }
         | Request::DeleteClaudePlan
-        | Request::TestClaudePlan { .. }) => {
+        | Request::TestClaudePlan { .. }
+        | Request::SignInClaudePlan) => {
             #[cfg(unix)]
             return providers_request(request, origin, app, controller).await;
             #[cfg(not(unix))]
@@ -2579,6 +2605,12 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
             outcome
         }
         Request::TestClaudePlan { token } => blocking(Box::new(move || json(providers.test_claude_plan(token.as_deref())?))).await,
+        Request::SignInClaudePlan => {
+            // The person signs in in the browser, so this waits up to the sign-in's own limit.
+            let outcome = blocking(Box::new(move || providers.sign_in_claude_plan().map(|()| Value::Null))).await;
+            app.state::<Service>().hub_changed();
+            outcome
+        }
         Request::GetSharedProviders => {
             // Control covers the provider servers here. The origin comes from the peers store on each request.
             let control = match origin {
@@ -2588,7 +2620,8 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
             let servers = preferences.providers;
             let pass_through = controller.lock().map_err(|_| "workerUnavailable")?.proxy.status().mode != "off";
             blocking(Box::new(move || {
-                json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control })
+                let remote_power = preferences.proxy.remote_power;
+            json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control, remote_power })
             }))
             .await
         }
@@ -2954,6 +2987,15 @@ struct SharedProviders {
     /// A device that answers without this field says nothing about it.
     #[serde(default)]
     control: bool,
+    /// Whether the person there lets a device with Control turn its servers on or off. A device that
+    /// answers without this field allows it, as it did before the switch.
+    #[serde(default = "allowed")]
+    remote_power: bool,
+}
+
+#[cfg(unix)]
+fn allowed() -> bool {
+    true
 }
 
 /// The security event of a device that turned a gateway of this Mac on or off, with the server id.
@@ -3163,6 +3205,32 @@ mod tests {
         preferences: &Preferences,
     ) -> Result<(), &'static str> {
         origin.permits(request.access(preferences))
+    }
+
+    #[test]
+    fn remote_power_lets_control_turn_servers_until_the_person_here_turns_it_off() {
+        let mut preferences = Preferences::default();
+        let provider = request(json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}}));
+        let pass_through = request(json!({"command": "setToolActive", "args": {"tool": "proxy", "active": false}}));
+        let caffeinate = request(json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}));
+        // On by default.
+        for turn in [&provider, &pass_through, &caffeinate] {
+            assert_eq!(authorize(CONTROL, turn, &preferences), Ok(()));
+        }
+        preferences.proxy.remote_power = false;
+        assert_eq!(authorize(CONTROL, &provider, &preferences), Err("remotePowerOff"));
+        assert_eq!(authorize(CONTROL, &pass_through, &preferences), Err("remotePowerOff"));
+        // It covers the servers only, and never the person here.
+        assert_eq!(authorize(CONTROL, &caffeinate, &preferences), Ok(()));
+        assert_eq!(authorize(Origin::Local, &provider, &preferences), Ok(()));
+        // Without Control the old refusal comes first.
+        assert_eq!(authorize(NONE, &provider, &preferences), Err("notPermitted"));
+        // Only the person here changes it, and the sign-in runs only here.
+        for value in [json!({"command": "setRemotePower", "args": {"allowed": true}}), json!({"command": "signInClaudePlan"})] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+            assert!(!parsed.is_read() && !parsed.runs_on_viewer(), "{value}");
+        }
     }
 
     #[test]
