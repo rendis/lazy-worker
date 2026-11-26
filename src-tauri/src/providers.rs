@@ -28,6 +28,7 @@ mod pass_through;
 mod relay;
 mod sessions;
 mod settings;
+mod sign_in;
 mod templates;
 pub mod tls_check;
 mod upstream;
@@ -902,6 +903,18 @@ impl Providers {
 
     /// Keeps the Claude sign-in of this Mac in the Keychain. No request answers it.
     pub fn set_claude_plan(&self, token: &str) -> Result<(), &'static str> {
+        claude_plan::check_token(token)?;
+        self.0.keys.set(claude_plan::ID, token)
+    }
+
+    /// Signs in with `claude setup-token`, whose browser approval the person gives, and keeps the token
+    /// it prints in the Keychain. The token is never shown, logged, or answered.
+    pub fn sign_in_claude_plan(&self) -> Result<(), &'static str> {
+        let _busy = sign_in::Busy::take()?;
+        let program = crate::proxy::find_command("claude").ok_or("claudeNotFound")?;
+        let path = crate::proxy::command_path().ok_or("claudeNotFound")?;
+        let token = sign_in::capture(&program, &["setup-token"], &path, sign_in::TIMEOUT)?;
+        let token = token.as_str().ok_or("claudeSignInFailed")?;
         claude_plan::check_token(token)?;
         self.0.keys.set(claude_plan::ID, token)
     }
