@@ -48,6 +48,8 @@ pub const TAKE_WAIT: Duration = Duration::from_secs(5);
 pub const ANSWER_WAIT: Duration = Duration::from_secs(5);
 /// The longest status line of the hub.
 const MAX_ANSWER: usize = 256;
+/// Tells the main window that a hub sent what it shares: when its link comes up, and on each change.
+pub const CHANGED_EVENT: &str = "hub-shares-changed";
 
 /// What the hub shares with this device, as it sent it: whether its Pass-through is shared and on,
 /// the provider servers it shares, with their model names, and whether it shares its Claude sign-in.

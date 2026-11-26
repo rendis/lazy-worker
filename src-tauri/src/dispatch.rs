@@ -1955,6 +1955,10 @@ async fn run(
                 let outcome = service.set_hub_shares(&hub, shares);
                 let entry = crate::remote::log::Entry::new(Some(&hub), None, "hubSharesSet", outcome.as_ref().err().copied().unwrap_or("ok"));
                 service.record(entry);
+                if outcome.is_ok() {
+                    // The route lists show the group of the hub at once, with no refresh.
+                    let _ = tauri::Emitter::emit_to(app, "main", crate::remote::hub_channels::CHANGED_EVENT, ());
+                }
                 return outcome.map(|_| Value::Null);
             }
             #[cfg(not(unix))]
