@@ -1,6 +1,6 @@
 use super::{ProxySettings, Route};
 use serde::Serialize;
-use std::net::UdpSocket;
+use std::{ffi::OsString, net::UdpSocket, path::PathBuf};
 
 /// A built-in tool: Claude or Codex, as its desktop app or as its command-line program. Each one is a
 /// client of its own, with its own id, route, Quick start, and models.
@@ -192,6 +192,16 @@ pub fn detect() -> Installs {
     platform::detect()
 }
 
+/// A program of the person's login shell `PATH`, or of the places an installer puts one.
+pub fn find_command(name: &str) -> Option<PathBuf> {
+    platform::find_command(name)
+}
+
+/// Those places as a `PATH` value, for a program that the app starts from an empty environment.
+pub fn command_path() -> Option<OsString> {
+    platform::command_path()
+}
+
 #[derive(Serialize)]
 pub struct Network {
     pub hostname: Option<String>,
@@ -306,9 +316,22 @@ mod platform {
     }
 
     fn has_command(name: &str) -> bool {
+        find_command(name).is_some()
+    }
+
+    pub fn find_command(name: &str) -> Option<PathBuf> {
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
         search_path()
             .iter()
-            .any(|directory| directory.join(name).is_file())
+            .map(|directory| directory.join(name))
+            .find(|path| path.is_absolute() && path.is_file())
+    }
+
+    pub fn command_path() -> Option<std::ffi::OsString> {
+        let system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from);
+        env::join_paths(search_path().iter().chain(system.iter())).ok()
     }
 
     /// Finds an app by its bundle identifier, because its file name can differ between releases.
@@ -413,6 +436,14 @@ mod platform {
 
     pub fn detect() -> Installs {
         Installs::default()
+    }
+
+    pub fn find_command(_name: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    pub fn command_path() -> Option<std::ffi::OsString> {
+        None
     }
 
     pub fn launch(_id: &str, _command: &str) -> Result<(), &'static str> {
