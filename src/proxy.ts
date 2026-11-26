@@ -493,6 +493,9 @@ export function mountProxy(host: Host) {
     }, devicePoll) : undefined;
   }
 
+  // A hub tells this Mac what it shares when its link comes up and on each change, so its group shows with no refresh.
+  void desktop.onHubSharesChanged(() => void readHubs());
+
   function onlineOf(id: string): boolean | undefined {
     return deviceOnline.get(id);
   }

@@ -1469,6 +1469,10 @@ export const desktop = {
     if (native) await listen("notifications-changed", refresh);
     else notificationListeners.add(refresh);
   },
+  /** Calls `refresh` when a hub that controls this Mac tells it what it shares: when its link comes up, and on each change. */
+  async onHubSharesChanged(refresh: () => void): Promise<void> {
+    if (native) await listen("hub-shares-changed", refresh);
+  },
   /** One conversation of the mailbox, newest last. */
   async mailboxList(party: MailboxParty): Promise<MailboxConversation> {
     if (native) return call("mailboxList", { party });
