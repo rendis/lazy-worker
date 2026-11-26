@@ -3669,9 +3669,10 @@ mod tests {
             }
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()), "{value}");
         }
-        // A share of the sign-in is data of the hub, and an unknown field is still refused.
-        let share = request(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"passThrough": false, "claudePlan": true}}}));
-        assert!(matches!(share, Request::SetHubShare { share, .. } if share.claude_plan));
+        // Keeping the sign-in back is data of the hub. The old form of a share is refused from the webview.
+        let share = request(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"noClaudePlan": true}}}));
+        assert!(matches!(share, Request::SetHubShare { share, .. } if share.no_claude_plan && !share.no_pass_through));
+        assert!(serde_json::from_value::<Request>(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"claudePlan": true}}})).is_err());
         let told = request(json!({"command": "setHubShares", "args": {"shares": {"claudePlan": true}}}));
         assert!(matches!(told, Request::SetHubShares { shares } if shares.claude_plan && !shares.pass_through));
         assert!(serde_json::from_value::<Request>(json!({"command": "setHubShares", "args": {"shares": {"claudePlan": true, "token": "x"}}})).is_err());
@@ -3693,7 +3694,7 @@ mod tests {
         let preferences = Preferences::default();
         // What this Mac shares, and the reads and checks of what reaches this device, are the person's here.
         for value in [
-            json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"passThrough": true, "allProviders": false, "providers": ["p-kimi"]}}}),
+            json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"noPassThrough": true, "noProviders": ["p-kimi"]}}}),
             json!({"command": "getHubShares"}),
             json!({"command": "checkHubPassThrough", "args": {"hub": DEVICE}}),
         ] {

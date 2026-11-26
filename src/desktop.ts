@@ -373,16 +373,18 @@ export type RemoteDevice = {
   tools: RemoteTool[];
   /** The bundle identifiers of the apps the user chose to see first. The view reads the list itself. */
   apps: { pinned: string[] };
-  /** What this Mac shares with the device as its hub. */
+  /** What this Mac keeps back from the device as its hub. It shares the rest of what is on. */
   share: HubShare;
   /** Idle standby connections that wait on the device now. More than zero means the device can use what is shared. */
   shareChannels: number;
+  /** The services shared with the device now: what is on here, less what is kept back. Zero when nothing is on. */
+  shareServices: number;
 };
 /**
- * What the hub shares with a controlled device. `allProviders` means every provider server of the hub, those added
- * later too, and then `providers` is empty. Otherwise `providers` holds the chosen server ids.
+ * What the hub keeps back from a controlled device. Everything that is on at the hub goes to every device it controls,
+ * except these. An empty object keeps nothing back. A provider server added later is shared.
  */
-export type HubShare = { passThrough: boolean; allProviders: boolean; providers: string[]; claudePlan?: boolean };
+export type HubShare = { noPassThrough?: boolean; noProviders?: string[]; noClaudePlan?: boolean };
 /** How this device lets others in over SSH. `macosMajor` is the major version of macOS. */
 export type RemoteAccess = {
   remoteLogin: "off" | "on";
@@ -865,11 +867,13 @@ const previewClaudePlan = { saved: previewQuery.has("claude-plan") };
 const previewHubSharedAt = new Map<string, number>();
 /** A device whose share is on shows its connections as ready some seconds after the change. */
 const previewHubReadyAfter = 1500;
-function previewHubShareOf(id: string, online: boolean | null): Pick<RemoteDevice, "share" | "shareChannels"> {
-  const share = previewHubShares.get(id) ?? { passThrough: false, allProviders: false, providers: [] };
-  const shared = share.passThrough || share.allProviders || share.providers.length > 0 || share.claudePlan === true;
-  const ready = shared && online === true && Date.now() - (previewHubSharedAt.get(id) ?? 0) > previewHubReadyAfter;
-  return { share: { ...share, providers: [...share.providers] }, shareChannels: ready ? 2 : 0 };
+function previewHubShareOf(id: string, online: boolean | null): Pick<RemoteDevice, "share" | "shareChannels" | "shareServices"> {
+  const share = previewHubShares.get(id) ?? {};
+  // The preview hub has its Pass-through on, its saved provider servers, and a Claude sign-in with `?claude-plan`.
+  const servers = loadPreviewPreferences().providers.filter(server => !share.noProviders?.includes(server.id)).length;
+  const services = (share.noPassThrough ? 0 : 1) + servers + (previewClaudePlan.saved && !share.noClaudePlan ? 1 : 0);
+  const ready = services > 0 && online === true && Date.now() - (previewHubSharedAt.get(id) ?? 0) > previewHubReadyAfter;
+  return { share: { ...share, noProviders: [...share.noProviders ?? []] }, shareChannels: ready ? 2 : 0, shareServices: services };
 }
 /** The provider servers of sample devices whose gateway runs, by device and server id. A change lasts until the page reloads. */
 const previewRemoteProvidersOn = new Set(["studio p-studio-kimi", "lab p-lab-openrouter"]);
@@ -1906,14 +1910,14 @@ export const desktop = {
     };
   },
   /**
-   * Saves what this Mac shares with the controlled device `id`: its Pass-through and its provider servers. Turning
-   * something off ends its connections at once. `allProviders` means every server, and then `providers` is empty.
+   * Saves what this Mac keeps back from the controlled device `id`. It shares the rest of what is on. Keeping
+   * something back ends its connections at once.
    */
   async setHubShare(id: string, share: HubShare): Promise<void> {
     if (native) return call("setHubShare", { id, share });
     if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
-    if (share.allProviders && share.providers.length > 0) throw "badRequest";
-    previewHubShares.set(id, { ...share, providers: [...share.providers] });
+    if (new Set(share.noProviders).size !== (share.noProviders?.length ?? 0)) throw "badRequest";
+    previewHubShares.set(id, { ...share, noProviders: [...share.noProviders ?? []] });
     previewHubSharedAt.set(id, Date.now());
   },
   /**
@@ -1991,7 +1995,7 @@ export const desktop = {
     const device: RemoteDevice = {
       id: Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(""),
       name: host, kind: "desktop", user, host, port: port ?? 22, added: Math.floor(Date.now() / 1000), online: true,
-      tools: [], apps: { pinned: [] }, share: { passThrough: false, allProviders: false, providers: [] }, shareChannels: 0,
+      tools: [], apps: { pinned: [] }, share: {}, shareChannels: 0, shareServices: 0,
     };
     previewDeviceAdditions.push(device);
     return device;

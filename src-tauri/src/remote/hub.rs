@@ -4,7 +4,8 @@
 //! sense, so the hub needs no Remote Login. A service flows from the hub to a device only through
 //! SSH channels that the hub opens to that device.
 //!
-//! For each device with something shared (`controlled::Share`), the hub keeps a few standby
+//! For each device it controls, the hub shares everything that is on here, less what the person
+//! here kept back from that device (`controlled::Share`). For each device with something shared, it keeps a few standby
 //! channels open to the helper of the device, `ssh <device> -- stream serve:<service>`, on the pool
 //! of stream masters of that device (`super::stream`). The device holds them idle
 //! (`super::hub_channels`). When an app there connects to the listener of its launch, the device
@@ -151,6 +152,8 @@ struct Device {
     pushing: bool,
     /// A device that could not be told, such as one with an older version, is told again after this.
     push_retry_at: Option<Instant>,
+    /// The services shared with the device at the last look.
+    services: usize,
 }
 
 impl Device {
@@ -179,6 +182,8 @@ pub struct Counts {
     pub opening: usize,
     pub idle: usize,
     pub busy: usize,
+    /// The services shared with the device now. None when nothing is on for it here.
+    pub services: usize,
 }
 
 impl Hub {
@@ -222,7 +227,7 @@ impl Hub {
 
     pub fn counts(&self, device: &str) -> Counts {
         let devices = self.0.lock();
-        let mut counts = Counts::default();
+        let mut counts = Counts { services: devices.get(device).map_or(0, |device| device.services), ..Counts::default() };
         for channel in devices.get(device).iter().flat_map(|device| device.channels.values()) {
             match channel.state {
                 State::Opening => counts.opening += 1,
@@ -292,6 +297,7 @@ fn pass(inner: &Arc<Inner>) {
         let gone: Vec<String> = devices.keys().filter(|id| !wanted.contains_key(*id)).cloned().collect();
         for id in gone {
             let Some(device) = devices.get_mut(&id) else { continue };
+            device.services = 0;
             for (_, channel) in device.channels.drain() {
                 to_close.extend(channel.end);
             }
@@ -305,6 +311,7 @@ fn pass(inner: &Arc<Inner>) {
         }
         for (id, want) in &wanted {
             let device = devices.entry(id.clone()).or_default();
+            device.services = want.services.len();
             device.channels.retain(|_, channel| {
                 let keep = want.services.contains(&channel.service)
                     && match channel.state {

@@ -61,48 +61,100 @@ pub struct Controlled {
     /// The bundle identifiers of the applications that the Devices view shows first.
     #[serde(default)]
     pub pinned: Vec<String>,
-    /// What this Mac shares with the device, as the hub. Only the person here sets it.
-    #[serde(default, skip_serializing_if = "Share::is_empty")]
+    /// What this Mac keeps back from the device, as the hub. Only the person here sets it.
+    #[serde(default, skip_serializing_if = "Share::is_default", deserialize_with = "stored_share")]
     pub share: Share,
 }
 
-/// What this Mac shares with a device it controls: its Pass-through, provider servers, all of them or
-/// the ones chosen, and its Claude sign-in. The device reaches them only through channels that this
-/// Mac opens to it (`super::hub`).
+/// What this Mac, as the hub, keeps back from a device it controls. By default it keeps back
+/// nothing: everything that is on here (its Pass-through, each provider server, its Claude sign-in)
+/// is shared with every device it controls. Only what is kept back is stored. The device reaches the
+/// rest only through channels that this Mac opens to it (`super::hub`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Share {
-    #[serde(default)]
-    pub pass_through: bool,
-    /// Every provider server of this Mac, those added later too.
-    #[serde(default)]
-    pub all_providers: bool,
-    /// The chosen provider servers, by id, when not all of them.
-    #[serde(default)]
-    pub providers: Vec<String>,
-    /// The Claude sign-in of this Mac. The device never gets it: requests carry it from here.
+    /// The Pass-through of this Mac is not shared with the device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub claude_plan: bool,
+    pub no_pass_through: bool,
+    /// The provider servers not shared with the device, by id. A server added later is shared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_providers: Vec<String>,
+    /// The Claude sign-in of this Mac is not shared. The device never gets it: requests carry it from here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_claude_plan: bool,
 }
 
 impl Share {
-    pub fn is_empty(&self) -> bool {
-        !self.pass_through && !self.all_providers && self.providers.is_empty() && !self.claude_plan
+    /// Shares everything that is on here.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 
-    /// Valid ids only, each once, at most `providers::MAX_SERVERS`. `all_providers` makes a list pointless.
+    /// Valid ids only, each once, at most `providers::MAX_SERVERS`.
     pub fn validate(&self) -> Result<(), &'static str> {
         let mut seen = HashSet::new();
-        let valid = self.providers.len() <= crate::providers::MAX_SERVERS
-            && self.providers.iter().all(|id| crate::providers::is_slug(id) && seen.insert(id.as_str()))
-            && (!self.all_providers || self.providers.is_empty());
+        let valid = self.no_providers.len() <= crate::providers::MAX_SERVERS
+            && self.no_providers.iter().all(|id| crate::providers::is_slug(id) && seen.insert(id.as_str()));
         if valid { Ok(()) } else { Err("badRequest") }
     }
 
-    /// Whether the provider server `id` is shared.
+    /// Whether the provider server `id` is shared, when it is on here.
     pub fn covers_provider(&self, id: &str) -> bool {
-        self.all_providers || self.providers.iter().any(|shared| shared == id)
+        !self.no_providers.iter().any(|kept| kept == id)
     }
+
+    /// Whether `service` is shared, when it is on here.
+    pub fn covers(&self, service: &super::stream::Service) -> bool {
+        match service {
+            super::stream::Service::PassThrough => !self.no_pass_through,
+            super::stream::Service::Provider(id) => self.covers_provider(id),
+            super::stream::Service::ClaudePlan => !self.no_claude_plan,
+        }
+    }
+
+    /// The services that go to the device now: what is on here, less what is kept back.
+    pub fn services(&self, pass_through_on: bool, providers_on: &[String], claude_plan: bool) -> Vec<super::stream::Service> {
+        use super::stream::Service;
+        let mut services = Vec::new();
+        if pass_through_on && !self.no_pass_through {
+            services.push(Service::PassThrough);
+        }
+        services.extend(providers_on.iter().filter(|id| self.covers_provider(id)).map(|id| Service::Provider(id.clone())));
+        if claude_plan && !self.no_claude_plan {
+            services.push(Service::ClaudePlan);
+        }
+        services
+    }
+}
+
+/// Reads the saved share of a device. A share saved before sharing was on by default listed what
+/// was shared, not what was kept back. It cannot tell a service that was turned off from one that
+/// was never turned on, so it becomes the default: everything that is on here.
+fn stored_share<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Share, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Before {
+        #[serde(default)]
+        pass_through: bool,
+        #[serde(default)]
+        all_providers: bool,
+        #[serde(default)]
+        providers: Vec<String>,
+        #[serde(default)]
+        claude_plan: bool,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    #[allow(dead_code)]
+    enum Stored {
+        Now(Share),
+        Before(Before),
+    }
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::Now(share) => share,
+        Stored::Before(_) => Share::default(),
+    })
 }
 
 /// At most `MAX_PINNED` different, valid bundle identifiers.
@@ -371,7 +423,7 @@ impl Store {
         device.validate()?;
         self.change(|data| {
             if let Some(known) = data.devices.iter_mut().find(|known| known.id == device.id) {
-                // Pairing again keeps what the user pinned and shared.
+                // Pairing again keeps what the user pinned and kept back.
                 let pinned = std::mem::take(&mut known.pinned);
                 let share = std::mem::take(&mut known.share);
                 *known = device;
@@ -400,7 +452,7 @@ impl Store {
         })
     }
 
-    /// Saves what this Mac shares with a device.
+    /// Saves what this Mac keeps back from a device.
     pub fn set_share(&self, id: &str, share: &Share) -> Result<(), &'static str> {
         share.validate()?;
         self.change(|data| {
@@ -766,6 +818,66 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(Store::open(path, offline()).err(), Some("remoteFileUnsafe"));
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_share_saved_before_the_default_becomes_everything_that_is_on() {
+        let valid = |share: &str| {
+            format!(
+                "{{\"version\":1,\"devices\":[{{\"id\":\"{ID_A}\",\"name\":\"Studio\",\"kind\":\"desktop\",\"user\":\"me\",\"host\":\"studio.local\",\"port\":22,\"added\":1,\"share\":{share}}}]}}"
+            )
+        };
+        // The old list said what was shared. It cannot tell what was turned off, so nothing is kept back.
+        for (label, old) in [
+            ("none", "{}"),
+            ("pass", "{\"passThrough\":true}"),
+            ("all", "{\"allProviders\":true,\"claudePlan\":true}"),
+            ("chosen", "{\"passThrough\":false,\"providers\":[\"p-kimi\"]}"),
+        ] {
+            let (base, path) = file(&format!("ctl-old-share-{label}"));
+            fs::write(&path, valid(old)).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            let store = Store::open(path.clone(), offline()).unwrap();
+            assert!(store.get(ID_A).unwrap().share.is_default(), "{label}");
+            // The next write stores the new form, which has nothing to say for the default.
+            store.set_pinned(ID_A, &[]).unwrap();
+            assert!(!fs::read_to_string(&path).unwrap().contains("\"share\""), "{label}");
+            fs::remove_dir_all(base).unwrap();
+        }
+        // What is kept back now is kept, and comes back after a restart.
+        let (base, path) = file("ctl-new-share");
+        fs::write(&path, valid("{\"noPassThrough\":true,\"noProviders\":[\"p-kimi\"]}")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
+        assert_eq!(share, Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], no_claude_plan: false });
+        fs::remove_dir_all(base).unwrap();
+        // A share that is neither form is refused, and so is a bad id.
+        for (label, bad) in [("mixed", "{\"noPassThrough\":true,\"passThrough\":true}"), ("id", "{\"noProviders\":[\"../key\"]}")] {
+            let (base, path) = file(&format!("ctl-bad-share-{label}"));
+            fs::write(&path, valid(bad)).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(Store::open(path, offline()).is_err(), "{label}");
+            fs::remove_dir_all(base).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_device_gets_what_is_on_here_less_what_is_kept_back() {
+        use crate::remote::stream::Service;
+        let on = vec!["p-kimi".to_owned(), "p-glm".to_owned()];
+        // By default everything that is on goes.
+        let all = Share::default();
+        assert_eq!(all.services(true, &on, true), vec![
+            Service::PassThrough, Service::Provider("p-kimi".into()), Service::Provider("p-glm".into()), Service::ClaudePlan,
+        ]);
+        // What is off here goes to nobody.
+        assert!(all.services(false, &[], false).is_empty());
+        // Each choice kept back stays here, and a server added later still goes.
+        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], no_claude_plan: true };
+        assert_eq!(kept.services(true, &on, true), vec![Service::Provider("p-glm".into())]);
+        assert!(!kept.covers(&Service::PassThrough) && !kept.covers(&Service::ClaudePlan));
+        assert!(!kept.covers(&Service::Provider("p-kimi".into())) && kept.covers(&Service::Provider("p-new".into())));
+        assert!(Share { no_providers: vec!["p-kimi".into(), "p-kimi".into()], ..Default::default() }.validate().is_err());
     }
 
     #[test]
