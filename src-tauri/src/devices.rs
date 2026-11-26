@@ -311,6 +311,32 @@ impl Socket {
 pub struct Overview {
     pub this_device: ThisDevice,
     pub devices: Vec<Remote>,
+    /// How many of `devices` get each service of this Mac while it is on, as the Proxy cards say it.
+    pub shared: ShareCounts,
+}
+
+/// How many of the devices this Mac controls get each of its services while it is on here: every
+/// device that does not keep it back in its share. Sharing is on by default, so a new device counts.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareCounts {
+    pub pass_through: usize,
+    pub claude_plan: usize,
+    /// By the id of each provider server of this Mac.
+    pub providers: std::collections::BTreeMap<String, usize>,
+}
+
+impl ShareCounts {
+    pub fn new(shares: &[&crate::remote::controlled::Share], providers: &[String]) -> Self {
+        Self {
+            pass_through: shares.iter().filter(|share| !share.no_pass_through).count(),
+            claude_plan: shares.iter().filter(|share| !share.no_claude_plan).count(),
+            providers: providers
+                .iter()
+                .map(|id| (id.clone(), shares.iter().filter(|share| share.covers_provider(id)).count()))
+                .collect(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -369,6 +395,8 @@ pub struct Stores {
     pub devices: Vec<Remote>,
     pub warnings: Vec<KeysWarning>,
     pub home: Option<String>,
+    /// The ids of the provider servers of this Mac, which the share counts name.
+    pub providers: Vec<String>,
 }
 
 /// This device by its name and kind. It runs commands, so call it off the main thread.
@@ -393,6 +421,7 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
             socket: stores.socket,
             warnings: stores.warnings,
         },
+        shared: ShareCounts::new(&stores.devices.iter().map(|device| &device.share).collect::<Vec<_>>(), &stores.providers),
         devices: stores.devices,
     }
 }
@@ -417,6 +446,25 @@ fn name_from_output(output: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_service_counts_the_devices_that_do_not_keep_it_back() {
+        use crate::remote::controlled::Share;
+        let providers = ["p-kimi".to_owned(), "p-glm".to_owned()];
+        // No device: nothing is shared with anyone.
+        let none = ShareCounts::new(&[], &providers);
+        assert_eq!((none.pass_through, none.claude_plan), (0, 0));
+        assert_eq!(none.providers.values().copied().collect::<Vec<_>>(), [0, 0]);
+        // Sharing is on by default, so two new devices get everything.
+        let all = Share::default();
+        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], no_claude_plan: true };
+        let counts = ShareCounts::new(&[&all, &all], &providers);
+        assert_eq!((counts.pass_through, counts.claude_plan, counts.providers["p-kimi"]), (2, 2, 2));
+        // A device that keeps something back is not counted for it, and still is for the rest.
+        let counts = ShareCounts::new(&[&all, &kept, &all], &providers);
+        assert_eq!((counts.pass_through, counts.claude_plan), (2, 2));
+        assert_eq!((counts.providers["p-kimi"], counts.providers["p-glm"]), (2, 3));
+    }
 
     #[test]
     fn a_power_report_with_an_internal_battery_is_a_laptop() {
@@ -472,8 +520,10 @@ mod tests {
                 warnings: Vec::new(),
             },
             devices: Vec::new(),
+            shared: ShareCounts::new(&[], &["p-kimi".into()]),
         })
         .unwrap();
+        assert_eq!(value["shared"], serde_json::json!({"passThrough": 0, "claudePlan": 0, "providers": {"p-kimi": 0}}));
         assert_eq!(value["thisDevice"]["name"], "Studio");
         assert_eq!(value["thisDevice"]["kind"], "laptop");
         assert_eq!(

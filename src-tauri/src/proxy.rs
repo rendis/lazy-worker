@@ -206,6 +206,9 @@ pub struct ProxySettings {
     /// The loopback port of this Mac's Pass-through.
     pub port: u16,
     pub apps: Vec<ProxyApp>,
+    /// Whether a device with Control over this Mac may turn its Pass-through and provider servers on
+    /// or off. On by default. Only the person here changes it (`SetRemotePower`).
+    pub remote_power: bool,
     /// True once, when loading moved a client off the typed Pass-through address that step 4 removed.
     /// The app then says so in the bell and saves the preferences. Never saved.
     #[serde(skip)]
@@ -217,6 +220,7 @@ impl Default for ProxySettings {
         Self {
             role: Role::default(),
             port: DEFAULT_PORT,
+            remote_power: true,
             moved: false,
             apps: BuiltIn::ALL.into_iter().map(ProxyApp::built_in).collect(),
         }
@@ -234,10 +238,11 @@ impl<'de> Deserialize<'de> for ProxySettings {
             port: u16,
             server: String,
             apps: Option<Vec<SavedApp>>,
+            remote_power: bool,
         }
         impl Default for Saved {
             fn default() -> Self {
-                Self { role: Role::default(), port: DEFAULT_PORT, server: String::new(), apps: None }
+                Self { role: Role::default(), port: DEFAULT_PORT, server: String::new(), apps: None, remote_power: true }
             }
         }
         let saved = Saved::deserialize(deserializer)?;
@@ -254,7 +259,7 @@ impl<'de> Deserialize<'de> for ProxySettings {
                 .collect(),
             None => Self::default().apps,
         };
-        let mut settings = Self { role: saved.role, port: saved.port, apps, moved };
+        let mut settings = Self { role: saved.role, port: saved.port, apps, remote_power: saved.remote_power, moved };
         // Each form of a built-in tool is a client of its own, so the form that was not saved starts from its defaults.
         settings.arrange_built_ins();
         Ok(settings)
@@ -779,6 +784,43 @@ mod tests {
             "open -b com.anthropic.claudefordesktop --env HTTPS_PROXY=http://127.0.0.1:<port> --env HTTP_PROXY=http://127.0.0.1:<port> \
              --env NO_PROXY=localhost,127.0.0.1,::1 --args --proxy-server=http://127.0.0.1:<port> '--proxy-bypass-list=localhost;127.0.0.1;::1'"
         );
+    }
+
+    #[test]
+    fn a_route_is_kept_while_its_target_is_off_offline_or_gone() {
+        // Nothing here knows whether a device is online or a server of another device is on. The saved
+        // choice stays, so the card can say what is wrong and work again when the target comes back.
+        let kept = [
+            Route::DevicePlan { device: DEVICE.into() },
+            Route::DeviceProvider { device: DEVICE.into(), server: "p-kimi".into() },
+            Route::HubProvider { hub: DEVICE.into(), server: "p-gone".into() },
+            Route::HubClaudePlan { hub: DEVICE.into() },
+        ];
+        for route in kept {
+            let mut settings = ProxySettings::default();
+            settings.apps[1].route = route.clone();
+            settings.sanitize();
+            // A provider of this Mac that goes leaves a route to another device alone.
+            settings.keep_providers(|_| false);
+            let saved: ProxySettings = serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+            assert_eq!(saved.apps[1].route, route, "{route:?}");
+        }
+        // A server of this Mac that is off stays chosen. Only a deleted one is forgotten.
+        let mut settings = ProxySettings::default();
+        settings.apps[1].route = Route::Provider { server: "p-off".into() };
+        settings.keep_providers(|id| id == "p-off");
+        assert_eq!(settings.apps[1].route, Route::Provider { server: "p-off".into() });
+    }
+
+    #[test]
+    fn remote_power_is_on_by_default_and_kept_when_turned_off() {
+        assert!(ProxySettings::default().remote_power);
+        let old: ProxySettings = serde_json::from_str(r#"{"port": 9000}"#).unwrap();
+        assert!(old.remote_power, "preferences saved before the switch allow it");
+        let mut settings = ProxySettings::default();
+        settings.remote_power = false;
+        let saved: ProxySettings = serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+        assert!(!saved.remote_power);
     }
 
     #[test]
