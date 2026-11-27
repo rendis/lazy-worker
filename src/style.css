@@ -1461,6 +1461,8 @@ h1:focus { outline: none; }
 .open-button:hover:enabled { background: var(--choice-hover); }
 .open-button .lucide { width: 14px; height: 14px; }
 .open-button:disabled { background: var(--track); color: var(--secondary); box-shadow: none; }
+/* An app that is open already: a calm outlined state, apart from a button that cannot open. */
+.open-button[data-running]:disabled { background: transparent; color: var(--online); box-shadow: inset 0 0 0 1px var(--line); }
 .proxy-app-links { display: flex; align-items: center; gap: 2px; }
 .proxy-delete-confirm .setting-note { margin-inline-end: 6px; color: var(--pending-color); white-space: nowrap; }
 .proxy-add-form .setting-row { grid-template-columns: 30px minmax(0, 1fr); }
