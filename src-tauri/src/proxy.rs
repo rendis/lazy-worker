@@ -52,6 +52,11 @@ pub enum Route {
 }
 
 impl Route {
+    /// True when its ids are well formed, as `sanitized` keeps it.
+    pub fn well_formed(&self) -> bool {
+        self.clone().sanitized() == *self
+    }
+
     /// Keeps a route whose ids are well formed. Any other falls back to the plan from this Mac.
     fn sanitized(self) -> Self {
         let valid = match &self {

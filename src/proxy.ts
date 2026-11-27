@@ -1,5 +1,5 @@
 import {
-  builtInClient, desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
+  builtInClient, desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type LostLaunch, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
   type PassThroughCheck, type ProviderModelList, type RemoteDevice, type HubShare, type ShareCounts, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
@@ -94,6 +94,11 @@ function reasonWords(reason: string): Message {
   if (reason === "appNotRunning") return "logReasonApp";
   return "logReasonLink";
 }
+/** The short words of a card whose launch from before a restart could not come back. Its tip has the reason in full. */
+const lostReasons: Record<string, Message> = {
+  restartPortTaken: "statusPortTaken", restartRouteChanged: "statusRouteChanged", restartRouteGone: "statusDeviceGone",
+  restartKeyEnded: "statusKeyEnded",
+};
 /** The key of the Pass-through of a device among its power changes, which a provider id never is. */
 const passThroughKey = "pass-through";
 
@@ -290,6 +295,11 @@ export function mountProxy(host: Host) {
   const commandLines = new Map<string, { signature: string; line?: CommandLine; error?: Message }>();
   /** The copied lines whose key lives now, of every client. */
   let copies: ProxyCopy[] = [];
+  /** The clients whose launch from before a restart of the app lost its way out. */
+  let lost: LostLaunch[] = [];
+  /** The client whose Reopen asks for confirmation now, and the one that reopens now. */
+  let reopening: string | undefined;
+  let reopenBusy: string | undefined;
 
   /** What a client's line depends on. Another value asks the app for the line again. */
   function lineSignature(app: ProxyApp): string {
@@ -786,26 +796,44 @@ export function mountProxy(host: Host) {
     return { input, root: h("label", { class: "switch", "data-quick-start-hint": host.quickStartHint() }, input, h("span", { "aria-hidden": "true" })) };
   }
 
-  /** The wrapper carries the tooltip, because a disabled button receives no pointer events. */
-  function openButton(app: ProxyApp, compact: boolean) {
+  /**
+   * The wrapper carries the tooltip, because a disabled button receives no pointer events. A desktop app whose port was
+   * taken after a restart gets Reopen, which asks first in the same place: `question` puts the question beside it.
+   */
+  function openButton(app: ProxyApp, compact: boolean, question = false) {
     const button = h("button", {
       type: "button", class: compact ? "round-action" : "open-button", "data-action": "open", "data-app": app.id,
     }, icon("play"), !compact && h("span", {}, host.translate("open")));
     const label = button.querySelector("span");
-    const root = h("span", { class: "tip" }, button);
+    const tip = h("span", { class: "tip" }, button);
+    const asking = h("span", { class: "setting-note" });
+    const confirm = h("span", { class: "proxy-app-links proxy-delete-confirm proxy-reopen-confirm", hidden: true },
+      question && asking,
+      tipButton("confirm-reopen", app, "rotate-ccw", "reopenConfirm", "danger"), tipButton("cancel-reopen", app, "x", "cancel"));
+    const root = h("span", { class: "proxy-open-slot" }, tip, confirm);
     return {
       root,
       button,
       update(current: ProxyApp): void {
         const blockedBy = blocked(current);
+        // A desktop app that kept running through a restart but lost its port moves only by Reopen.
+        const reopen = lostOf(current)?.reopen === true;
+        const confirming = reopen && reopening === current.id;
+        tip.hidden = confirming;
+        confirm.hidden = !confirming;
+        if (confirming) {
+          const text = host.translate("reopenQuestion").replace("{tool}", () => title(current));
+          if (asking.textContent !== text) asking.textContent = text;
+        }
+        button.dataset.action = reopen ? "reopen" : "open";
         // An app that is open already says so on the button, so it never looks like one that is missing.
-        const running = blockedBy === undefined && runningApp(current);
+        const running = blockedBy === undefined && !reopen && runningApp(current);
         const reason = blockedBy ?? (running ? "clientAppRunning" : undefined);
-        button.disabled = reason !== undefined;
+        button.disabled = reason !== undefined || reopenBusy === current.id;
         button.toggleAttribute("data-running", running);
-        const word = host.translate(running ? "openRunning" : "open");
+        const word = host.translate(reopen ? "reopen" : running ? "openRunning" : "open");
         if (label && label.textContent !== word) label.textContent = word;
-        button.setAttribute("aria-label", `${host.translate("open")} ${title(current)}`);
+        button.setAttribute("aria-label", `${host.translate(reopen ? "reopen" : "open")} ${title(current)}`);
         // Through a device whose network inspects encrypted traffic, Open still works, and its tip warns first.
         const tlsKey = tlsKeyOf(current.route);
         const inspected = !reason && tlsKey ? tlsView(tlsKey) : undefined;
@@ -819,7 +847,8 @@ export function mountProxy(host: Host) {
           delete root.dataset.tip;
           button.removeAttribute("aria-description");
         }
-        if (setIcon(button, running ? "circle-check" : launchedApp === current.id ? "check" : "play")) host.refreshIcons();
+        const shape = reopen ? "rotate-ccw" : running ? "circle-check" : launchedApp === current.id ? "check" : "play";
+        if (setIcon(button, shape)) host.refreshIcons();
       },
     };
   }
@@ -901,6 +930,11 @@ export function mountProxy(host: Host) {
       .replace("{count}", String(failed.length))
       .replace("{reason}", () => host.translate(reasonWords(failed[0].reason!)).toLowerCase())
       .replace("{device}", () => deviceName((app.route as { device: string }).device));
+  }
+
+  /** The launch of a client from before a restart that could not come back, while its process runs. */
+  function lostOf(app: ProxyApp): LostLaunch | undefined {
+    return lost.find(entry => entry.client === app.id);
   }
 
   /** The requests of the Pass-through and of the provider servers, newest first. */
@@ -1051,7 +1085,7 @@ export function mountProxy(host: Host) {
     const cardQuick = { input: quickInput(app) };
     const quick = quickSwitch(app);
     const cardOpen = openButton(app, false);
-    const open = openButton(app, false);
+    const open = openButton(app, false, true);
     // The card and the modal each copy the line the route runs. The wrapper holds the tip of a disabled button.
     const copyButton = () => {
       const button = h("button", {
@@ -1572,6 +1606,15 @@ export function mountProxy(host: Host) {
       if (installs && !installed(current)) {
         return { text: t("proxyMissing"), warning: false, tip: t("proxyMissingTip").replace("{tool}", () => title(current)) };
       }
+      // Reopen asks here, beside its buttons.
+      if (reopening === current.id) {
+        return { text: t("reopenAsk"), warning: true, tip: t("reopenQuestion").replace("{tool}", () => title(current)) };
+      }
+      const gone = lostOf(current);
+      if (gone) {
+        const full = fill(current, t((gone.reason in lostReasons ? gone.reason : "restartRouteChanged") as Message)).replace("{tool}", () => title(current));
+        return { text: t(lostReasons[gone.reason] ?? "statusRouteChanged"), warning: true, tip: full };
+      }
       const reason = blocked(current);
       if (reason) {
         const short = shortReasons[reason];
@@ -1854,6 +1897,7 @@ export function mountProxy(host: Host) {
     if (next?.kind !== "provider") providers.discard();
     editingApp = undefined;
     deletingApp = undefined;
+    reopening = undefined;
     addIcons.hidden = true;
     addIconButton.setAttribute("aria-expanded", "false");
     if (modalOpen) modalDialog.open();
@@ -1939,6 +1983,14 @@ export function mountProxy(host: Host) {
       installs = current;
       renderLists();
     });
+    // The apps that run here are the person's own, so a window that controls another device reads none.
+    if (locked !== undefined) return;
+    void desktop.getLostLaunches().catch(() => undefined).then(current => {
+      if (!current || JSON.stringify(current) === JSON.stringify(lost)) return;
+      lost = current;
+      if (reopening && !lost.some(entry => entry.client === reopening && entry.reopen)) reopening = undefined;
+      renderLists();
+    });
   }
 
   function refreshEnvironment(): void {
@@ -1960,7 +2012,7 @@ export function mountProxy(host: Host) {
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
     if (event.type === "click" && ["quick", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "route", "edit", "delete", "confirm-delete", "save", "copy", "revoke-copy"];
+    const saving = ["quick", "route", "edit", "delete", "confirm-delete", "save", "copy", "revoke-copy", "reopen", "confirm-reopen"];
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
@@ -1978,6 +2030,27 @@ export function mountProxy(host: Host) {
       return;
     }
     if (action === "open") void launch(app);
+    // Reopen quits an app, which cannot be undone, so it asks first in the same place.
+    if (action === "reopen") reopening = app.id;
+    if (action === "cancel-reopen") reopening = undefined;
+    if (action === "confirm-reopen") {
+      reopening = undefined;
+      reopenBusy = app.id;
+      void desktop.reopenProxyApp(app.id)
+        .then(() => {
+          launchedApp = app.id;
+          window.setTimeout(() => {
+            if (launchedApp === app.id) launchedApp = undefined;
+            renderLists();
+          }, 1400);
+        })
+        .catch(error => host.fail(errorKey(error, "proxyLaunchFailed")))
+        .finally(() => {
+          reopenBusy = undefined;
+          refreshInstalls();
+          renderLists();
+        });
+    }
     if (action === "copy") {
       // The app copies the line itself: a key goes to the pasteboard only, marked concealed, and never to this page.
       void host.saved().then(() => desktop.copyProxyCommand(app.id)).then(copied => {
@@ -2017,6 +2090,10 @@ export function mountProxy(host: Host) {
     }
     renderLists();
     if (action === "edit") appPanels.querySelector<HTMLInputElement>(`[data-command="${app.id}"]`)?.focus();
+    // The focus follows the question of Reopen and comes back to its button.
+    const slot = (event.target as Element).closest(".proxy-open-slot");
+    if (action === "reopen") slot?.querySelector<HTMLElement>('[data-action="confirm-reopen"]')?.focus();
+    if (action === "cancel-reopen") slot?.querySelector<HTMLElement>('[data-action="reopen"]')?.focus();
   }
 
   /**

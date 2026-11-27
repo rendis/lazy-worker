@@ -2001,6 +2001,8 @@ h1:focus { outline: none; }
 .proxy-card-line { grid-area: status; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
 /* The port comes first: the status after it keeps room for its longest word, so the line never shifts. */
 .proxy-card-port { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.proxy-open-slot { display: flex; align-items: center; }
+.proxy-open-slot > [hidden] { display: none; }
 /* The state of a client sits over the card's link, so its tip opens. The rest of the line still opens the card. */
 .proxy-app-card .proxy-card-line { position: relative; z-index: 3; pointer-events: none; }
 /* A card whose state shows its tip rises over the cards after it. */

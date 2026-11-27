@@ -197,6 +197,10 @@ impl Tools {
 
 type Controller = Arc<Mutex<Tools>>;
 
+/// How long a listener that comes back after a restart waits for its port.
+#[cfg(unix)]
+const RESTORE_WAIT: Duration = Duration::from_secs(10);
+
 /// True when this launch found no saved preferences, so it is a new installation.
 struct FirstRun(bool);
 
@@ -253,13 +257,16 @@ fn main() {
                 let _ = preferences::save(&path, &preferences);
             }
             let start_tools_on_launch = preferences.start_tools_on_launch;
+            // The launches whose clients ran when the last Lazy Worker ended. They come back below.
+            #[cfg(unix)]
+            let remembered = providers::launches::load(&directory);
             let mut tools = Tools {
                 activity: Activity::new(preferences, path),
                 caffeinate: Caffeinate::new(),
                 proxy: Proxy::new(),
                 lid: lid::Lid::new(directory.clone()),
                 #[cfg(unix)]
-                providers: providers::Providers::system(),
+                providers: providers::Providers::system(providers::launches::Store::at(&directory, remembered.clone())),
             };
             // After an update, the tools that were on return. Their clients are still open.
             #[cfg_attr(not(unix), allow(unused_variables))]
@@ -280,6 +287,11 @@ fn main() {
                     }
                 });
             }
+            // A desktop app that still runs keeps its listener, so Quick start leaves it as it is.
+            #[cfg(unix)]
+            through_devices.retain(|(id, _)| !remembered.iter().any(|entry| entry.client == *id && providers::launches::alive(entry)));
+            #[cfg(unix)]
+            let restoring = tools.providers.clone();
             let controller = Arc::new(Mutex::new(tools));
             let clock = Arc::downgrade(&controller);
             app.manage(controller);
@@ -305,6 +317,14 @@ fn main() {
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));
+                // The listeners of desktop apps that still run come back on their ports. The ending Lazy
+                // Worker may hold a port for a moment, so this waits off the startup path.
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    let apps = handle.state::<Controller>().lock().map(|tools| tools.activity.preferences().proxy.apps).unwrap_or_default();
+                    let service = handle.state::<remote::service::Service>();
+                    restoring.restore(remembered, &apps, |route| dispatch::restore_place(&service, route), &proxy::SystemDesktop, RESTORE_WAIT);
+                });
                 // A client through the Pass-through of a device needs the service, so it opens after it.
                 if !through_devices.is_empty() {
                     tauri::async_runtime::spawn(dispatch::quick_start_through_devices(app.handle().clone(), through_devices));

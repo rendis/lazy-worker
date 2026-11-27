@@ -212,6 +212,11 @@ pub enum Request {
     SetLoginLaunch { enabled: bool },
     SetLidMode { mode: LidMode },
     LaunchProxyApp { id: String },
+    /// The clients whose launch from before a restart of the app lost its way out.
+    GetLostLaunches,
+    /// Quits a desktop app whose listener could not come back after a restart, and opens it again.
+    /// The person clicked Reopen and confirmed it.
+    ReopenProxyApp { id: String },
     SaveProxyApps { apps: Vec<ProxyApp> },
     RequestActivityAccessibility,
     SetPeerPermissions {
@@ -571,6 +576,8 @@ impl Request {
             {
                 Access::LocalOnly
             }
+            // The apps a person runs here are theirs to see, and quitting one is theirs to decide.
+            Self::GetLostLaunches | Self::ReopenProxyApp { .. } => Access::LocalOnly,
             Self::LaunchProxyApp { id } => {
                 let own_command = preferences
                     .proxy
@@ -743,6 +750,7 @@ impl Request {
             | Self::CheckHubPassThrough { .. }
             | Self::PreviewProxyCommand { .. }
             | Self::GetProxyCopies
+            | Self::GetLostLaunches
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
             Self::SetHubShare { .. } | Self::SetHubShares { .. } => false,
@@ -766,6 +774,7 @@ impl Request {
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
             | Self::LaunchProxyApp { .. }
+            | Self::ReopenProxyApp { .. }
             | Self::SaveProxyApps { .. }
             | Self::RequestActivityAccessibility
             | Self::SetPeerPermissions { .. }
@@ -921,6 +930,8 @@ impl Request {
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
             | Self::LaunchProxyApp { .. }
+            | Self::GetLostLaunches
+            | Self::ReopenProxyApp { .. }
             | Self::SaveProxyApps { .. }
             | Self::RequestActivityAccessibility
             | Self::SetPeerPermissions { .. }
@@ -2394,6 +2405,37 @@ async fn run(
                     .map_err(|_| "proxyLaunchFailed")??,
             )
         }
+        Request::GetLostLaunches => {
+            #[cfg(unix)]
+            return json(locked("workerUnavailable")?.providers.lost());
+            #[cfg(not(unix))]
+            json(Vec::<()>::new())
+        }
+        Request::ReopenProxyApp { id } => {
+            #[cfg(unix)]
+            {
+                let (settings, providers) = {
+                    let tools = locked("proxyLaunchFailed")?;
+                    (tools.activity.preferences().proxy, tools.providers.clone())
+                };
+                // Only a desktop app whose saved route leaves through another device, and only the launch that lost its port.
+                let through = match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
+                    Some(proxy::Route::DevicePlan { device }) => Through::Device(device),
+                    Some(proxy::Route::HubPassThrough { hub }) => Through::Hub(hub),
+                    _ => return Err("reopenNothing"),
+                };
+                let client = id.clone();
+                tauri::async_runtime::spawn_blocking(move || providers.quit_lost(&client, &proxy::SystemDesktop))
+                    .await
+                    .map_err(|_| "proxyLaunchFailed")??;
+                return pass_through_route(app, controller, &settings, &id, through, Mode::Open).await.map(|_| Value::Null);
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = id;
+                Err("unsupported")
+            }
+        }
         Request::SaveProxyApps { apps } => update(app, controller, |p| p.proxy.apps = apps),
         Request::RequestActivityAccessibility => json(
             tauri::async_runtime::spawn_blocking(activity::request_accessibility)
@@ -2617,11 +2659,12 @@ enum Mode {
 
 #[cfg(unix)]
 impl Mode {
-    /// The delivery of a launch. A copy holds a token of its own, for `app`, while `scope` lasts.
-    fn delivery(self, app: &str, scope: crate::providers::Scope) -> crate::providers::Delivery<'static> {
-        use crate::providers::{Copied, Delivery};
+    /// The delivery of a launch. A copy holds a token of its own, for `app`, while `scope` lasts. An
+    /// opened one is written down with the saved `route` of `app`, so a restart can say it lost its way out.
+    fn delivery(self, app: &str, scope: crate::providers::Scope, route: &proxy::Route) -> crate::providers::Delivery<'static> {
+        use crate::providers::{Copied, Delivery, Owner};
         match self {
-            Self::Open => Delivery::Open(&proxy::open_in_terminal),
+            Self::Open => Delivery::Open(&proxy::open_in_terminal, Some(Owner { client: app.to_owned(), route: route.clone() })),
             Self::Copy => Delivery::Copy(Copied::new(app, scope)),
             Self::Preview => Delivery::Preview,
         }
@@ -2699,6 +2742,7 @@ async fn provider_route(
         (None, None) => return Err("proxyLaunchFailed"),
     };
     let chosen = client_app.models.clone();
+    let saved_route = client_app.route.clone();
     let find = |server: &str| preferences.providers.iter().find(|saved| saved.id == server).cloned().ok_or("providerInvalid");
     match client_app.route.clone() {
         proxy::Route::Provider { server } => {
@@ -2706,7 +2750,7 @@ async fn provider_route(
             let model = with_client_models(&mut server, &chosen, &client, model)?;
             blocking(Box::new(move || {
                 let shell = crate::actions::login_shell();
-                providers.launch(&server, &client, model.as_deref(), None, &shell.to_string_lossy(), mode.delivery(&id, Scope::Here))
+                providers.launch(&server, &client, model.as_deref(), None, &shell.to_string_lossy(), mode.delivery(&id, Scope::Here, &saved_route))
             }))
             .await
         }
@@ -2729,7 +2773,7 @@ async fn provider_route(
                 let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
                 let streams = service.device_streams()?;
                 let shell = crate::actions::login_shell();
-                let delivery = mode.delivery(&id, Scope::Device(device.clone()));
+                let delivery = mode.delivery(&id, Scope::Device(device.clone()), &saved_route);
                 providers.launch_device(&device, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, streams)
             }))
             .await
@@ -2749,7 +2793,7 @@ async fn provider_route(
                 let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
                 let shell = crate::actions::login_shell();
                 let scope = Scope::Hub { hub: hub.clone(), service: crate::remote::stream::Service::Provider(server.clone()).argument() };
-                let delivery = mode.delivery(&id, scope);
+                let delivery = mode.delivery(&id, scope, &saved_route);
                 providers.launch_device(&hub, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, service.hub_streams()?)
             }))
             .await
@@ -2811,6 +2855,7 @@ async fn pass_through_route(
     use crate::providers::Scope;
     use crate::remote::service::Service;
     let (form, name) = pass_through_form(settings, id)?;
+    let saved_route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()).ok_or("proxyLaunchFailed")?;
     let id = id.to_owned();
     let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
     let app = app.clone();
@@ -2848,11 +2893,17 @@ async fn pass_through_route(
         match (form, mode) {
             (PassThroughForm::Keyed(client), _) => {
                 let shell = crate::actions::login_shell();
-                let line = providers.launch_pass_through(&place, &client, &shell.to_string_lossy(), mode.delivery(&id, scope), streams)?;
+                let line = providers.launch_pass_through(&place, &client, &shell.to_string_lossy(), mode.delivery(&id, scope, &saved_route), streams)?;
                 Ok(line.map(RouteLine::from))
             }
             (PassThroughForm::Desktop, Mode::Open) => providers
-                .launch_pass_through_app(&place, &id, &name, std::sync::Arc::new(proxy::SystemDesktop), streams)
+                .launch_pass_through_app(
+                    &place,
+                    crate::providers::Owner { client: id.clone(), route: saved_route },
+                    &name,
+                    std::sync::Arc::new(proxy::SystemDesktop),
+                    streams,
+                )
                 .map(|()| None),
             (PassThroughForm::Desktop, Mode::Preview) => {
                 let shown = proxy::desktop_line(&id).ok_or("proxyLaunchFailed")?;
@@ -2864,6 +2915,29 @@ async fn pass_through_route(
     })
     .await
     .map_err(|_| "proxyLaunchFailed")?
+}
+
+/// Where a launch from before a restart leaves through, as a new launch reaches it: a device that
+/// this Mac still controls, or a hub that still has Control here. The device or the hub checks
+/// Control and its share again on each connection.
+#[cfg(unix)]
+pub(crate) fn restore_place(
+    service: &crate::remote::service::Service,
+    route: &proxy::Route,
+) -> Result<(String, std::sync::Arc<dyn crate::providers::DeviceStreams>), &'static str> {
+    match route {
+        proxy::Route::DevicePlan { device } => {
+            service.device(device).ok_or("restartRouteGone")?;
+            Ok((device.clone(), service.device_streams()?))
+        }
+        proxy::Route::HubPassThrough { hub } => {
+            if !service.hub_controls(hub) {
+                return Err("restartRouteGone");
+            }
+            Ok((hub.clone(), service.hub_streams()?))
+        }
+        _ => Err("restartRouteChanged"),
+    }
 }
 
 /// How long startup Quick start waits for the hub to say what it shares.
