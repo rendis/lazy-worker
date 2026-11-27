@@ -4,6 +4,8 @@
  * the center. A change of view places the new one at once.
  */
 const SETTLE_MS = 160;
+/** A change of the centering margin larger than this in one step is a jump, not a drag. */
+const JUMP = 60;
 
 export function mountGlide(): void {
   const main = document.querySelector<HTMLElement>("main")!;
@@ -28,9 +30,10 @@ export function mountGlide(): void {
   }
 
   new ResizeObserver(() => {
-    // While the size changes, the view stays where it is unless it would run past the right edge.
+    // A jump in one step, such as a zoom, places the view at once with the new size. While the size changes
+    // step by step, the view stays where it is unless it would run past the right edge.
     const target = centered();
-    if (target < shift) place(target, false);
+    if (target < shift || Math.abs(target - shift) > JUMP) place(target, false);
     else main.toggleAttribute("data-gliding", false);
     window.clearTimeout(settle);
     settle = window.setTimeout(() => place(centered(), true), SETTLE_MS);
