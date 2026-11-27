@@ -115,6 +115,17 @@ pub enum ManualDuration {
     UntilStopped,
 }
 
+/// When Activity keeps the Mac from sleeping, like Caffeinate's `-s` and `-i`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityAwake {
+    /// Only on the charger: macOS ignores the assertion on battery.
+    #[default]
+    Charger,
+    /// On battery too.
+    Always,
+}
+
 impl ManualDuration {
     pub fn seconds(self) -> Option<u64> {
         match self {
@@ -183,6 +194,8 @@ pub struct Preferences {
     pub theme: Theme,
     pub duration: ManualDuration,
     pub schedule: Schedule,
+    /// When a running Activity keeps the Mac from sleeping.
+    pub activity_awake: ActivityAwake,
     pub quick_start: QuickStart,
     pub start_tools_on_launch: bool,
     pub caffeinate: CaffeinateSettings,
@@ -208,6 +221,7 @@ impl Default for Preferences {
             theme: Theme::default(),
             duration: ManualDuration::default(),
             schedule: Schedule::default(),
+            activity_awake: ActivityAwake::default(),
             quick_start: QuickStart::default(),
             start_tools_on_launch: false,
             caffeinate: CaffeinateSettings::default(),
@@ -271,6 +285,17 @@ mod tests {
 
     fn time(hour: u32, minute: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(hour, minute, 0).unwrap()
+    }
+
+    #[test]
+    fn activity_awake_defaults_to_the_charger_and_reads_old_preferences_as_charger() {
+        assert_eq!(Preferences::default().activity_awake, ActivityAwake::Charger);
+        let old: Preferences = serde_json::from_str(r#"{"duration":"hour"}"#).unwrap();
+        assert_eq!(old.activity_awake, ActivityAwake::Charger);
+        let saved = serde_json::to_value(Preferences::default()).unwrap();
+        assert_eq!(saved["activityAwake"], "charger");
+        let always: Preferences = serde_json::from_str(r#"{"activityAwake":"always"}"#).unwrap();
+        assert_eq!(always.activity_awake, ActivityAwake::Always);
     }
 
     #[test]
