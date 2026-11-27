@@ -36,8 +36,8 @@ impl Size {
     }
 }
 
-fn size_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|directory| directory.join("window.json"))
+pub fn size_path(app: &AppHandle, file: &str) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|directory| directory.join(file))
 }
 
 /// Gives the panel the size it had when the person last resized it.
@@ -78,13 +78,20 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     let panel = app
         .get_webview_window(PANEL_LABEL)
         .ok_or(Error::WindowNotFound)?;
+    adopt(&panel, size_path(app.handle(), "window.json"), true)
+}
+
+/// Gives a window the behavior of the panel: it can be resized and zoomed, it asks for a full screen, the
+/// yellow button hides it, and its size is kept in `size_file` of the app's folder and restored now. The panel
+/// hides when it is closed (`hide_on_close`); a window of a device closes as any other.
+pub fn adopt(window: &WebviewWindow, size_file: Option<PathBuf>, hide_on_close: bool) -> tauri::Result<()> {
     // The app lives in the menu bar, and macOS gives such a window no full screen of its own: the green
-    // button would only zoom. The panel asks for one.
-    // SAFETY: The window is kept alive by the WebviewWindow and setup runs on the main thread.
-    let native = unsafe { &*panel.ns_window()?.cast::<NSWindow>() };
+    // button would only zoom. The window asks for one.
+    // SAFETY: The window is kept alive by the WebviewWindow and this runs on the main thread.
+    let native = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
     native.setCollectionBehavior(native.collectionBehavior() | NSWindowCollectionBehavior::FullScreenPrimary);
-    // The yellow button hides the panel as the red one does. The app lives in the menu bar, and a minimized
-    // panel would leave a tile in the Dock. `orderOut:` is the window's own action, so it needs no object of ours.
+    // The yellow button hides the window as the red one does. The app lives in the menu bar, and a minimized
+    // window would leave a tile in the Dock. `orderOut:` is the window's own action, so it needs no object of ours.
     // SAFETY: both messages go to live AppKit objects on the main thread, with the types AppKit declares.
     unsafe {
         const MINIATURIZE_BUTTON: usize = 1;
@@ -94,16 +101,16 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
             let _: () = objc2::msg_send![button, setAction: objc2::sel!(orderOut:)];
         }
     }
-    let path = size_path(app.handle());
+    let path = size_file;
     if let Some(path) = &path {
-        restore(&panel, path);
+        restore(window, path);
     }
 
-    let panel_to_hide = panel.clone();
+    let panel_to_hide = window.clone();
     // Each resize gets a number. Only the last one of a drag saves, after `SAVE_DELAY`.
     let resizes = Arc::new(AtomicU64::new(0));
-    panel.on_window_event(move |event| match event {
-        WindowEvent::CloseRequested { api, .. } => {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } if hide_on_close => {
             api.prevent_close();
             // A panel closed in full screen leaves it first, so no empty space stays behind.
             if panel_to_hide.is_fullscreen().unwrap_or(false) {
