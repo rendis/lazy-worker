@@ -50,6 +50,11 @@ if (remote) {
 }
 document.documentElement.style.setProperty("--session-width", `${SESSION_WIDTH}ch`);
 document.documentElement.style.setProperty("--bell-age-width", `${BELL_AGE_WIDTH}ch`);
+/** The title bar follows the window buttons where macOS drew them. It listens before the page says it is ready. */
+const windowButtons = desktop.onWindowButtons(({ center, end }) => {
+  document.documentElement.style.setProperty("--window-buttons-center", `${center}px`);
+  document.documentElement.style.setProperty("--window-buttons-end", `${end}px`);
+}).catch(() => {});
 const translateSidebar = mountSidebar();
 mountGlide();
 mountSegments();
@@ -1474,7 +1479,7 @@ function showWorkspace(): void {
   new Promise<void>(resolve => {
     requestAnimationFrame(() => resolve());
     window.setTimeout(resolve, 100);
-  }).then(() => desktop.windowReady()).catch(() => {});
+  }).then(() => windowButtons).then(() => desktop.windowReady()).catch(() => {});
 }
 
 /** Opens the window of a device: the first read waits for the link, which can take a few seconds or fail. */

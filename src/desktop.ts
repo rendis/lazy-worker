@@ -1980,6 +1980,14 @@ export const desktop = {
     await desktop.copyText(`'/bin/zsh' -l -c '${command.replace(/'/g, "'\\''")}'`);
   },
   /**
+   * Calls `place` with where macOS drew the window buttons of this window, in points from its top left: when the page
+   * says it is ready, and again when a resize, a zoom, or leaving full screen moves them. The browser preview has none,
+   * so the title bar keeps its fallbacks there.
+   */
+  async onWindowButtons(place: (buttons: { center: number; end: number }) => void): Promise<void> {
+    if (macApp) await listen<{ center: number; end: number }>("window-buttons", event => place(event.payload));
+  },
+  /**
    * Says that this window has painted its first view, so the app shows it. It runs on this Mac and says nothing about
    * the link, so it skips `call`. The browser preview has no window to show.
    */
