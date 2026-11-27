@@ -71,8 +71,33 @@
             </div>
           </div>
           <section class="quick-start" aria-labelledby="quick-start-heading">
-            <h2 id="quick-start-heading" data-text="quickStart">Quick start</h2>
-            <p class="section-description" data-text="quickStartDescription">Start or stop your selected tools. Tools start with their saved settings.</p>
+            <div class="quick-start-line">
+              <div class="quick-start-title">
+                <h2 id="quick-start-heading" data-text="quickStart">Quick start</h2>
+                <p class="section-description" data-text="quickStartDescription">Start or stop your selected tools. Tools start with their saved settings.</p>
+              </div>
+              <!-- How the cards are grouped, and whether off tools show. Pinned tools always show. -->
+              <div class="catalog-view">
+                <label class="group-by">
+                  <span data-text="groupBy">Group by</span>
+                  <span class="group-by-control">
+                    <select id="tool-group-by">
+                      <option value="category" data-text="groupByCategory">Category</option>
+                      <option value="state" data-text="groupByState">State</option>
+                      <option value="lastUsed" data-text="groupByLastUsed">Last used</option>
+                      <option value="none" data-text="groupByNone">None</option>
+                    </select>
+                    <i data-lucide="chevron-down"></i>
+                  </span>
+                </label>
+                <label class="only-on">
+                  <span class="switch">
+                    <input type="checkbox" role="switch" id="tool-only-on" /><span aria-hidden="true"></span>
+                  </span>
+                  <span data-text="onlyOn">Only on</span>
+                </label>
+              </div>
+            </div>
             <div id="tool-catalog" class="tool-catalog">
               <div class="catalog-heading" aria-hidden="true" hidden></div>
             </div>
@@ -1079,7 +1104,7 @@
     <template id="tool-card-template">
       <div class="tool-row">
         <button class="tool-row-link" type="button"></button>
-        <span class="tool-name"><i class="tool-icon"></i><strong></strong></span>
+        <span class="tool-name"><i class="tool-icon"></i><strong></strong><span class="tool-category"></span></span>
         <span class="status" data-tool-status data-mode="off" role="status">Off</span>
         <label class="switch catalog-switch" data-quick-start-hint>
           <input type="checkbox" role="switch" data-tool-include disabled /><span aria-hidden="true"></span>

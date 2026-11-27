@@ -210,6 +210,10 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
   row.querySelector<HTMLElement>(".tool-icon")!.dataset.lucide = tool.icon;
   mountStatus(row.querySelector<HTMLElement>("[data-tool-status]")!, tool.id);
   label(rowTitle, tool.row?.title ?? tool.title);
+  // The category of a tool is the sidebar section it sits under.
+  const category = row.querySelector<HTMLElement>(".tool-category")!;
+  if (tool.section) label(category, tool.section.title);
+  else category.remove();
   (tool.row?.group ? document.getElementById(tool.row.group)! : catalog).append(row);
   const pin = row.querySelector<HTMLButtonElement>(".tool-pin")!;
   pin.dataset.toolPin = tool.id;
@@ -292,15 +296,60 @@ function closeWindows(): void {
   }
 }
 
-export function mountTools(onPin: (pinned: ToolId[]) => void): (translate: (message: Message) => string, pinned: readonly ToolId[]) => void {
+export type GroupBy = "category" | "state" | "lastUsed" | "none";
+/** What Tools groups and filters by: whether each tool is on, and when it was last turned on. */
+export type ToolState = { on: Record<ToolId, boolean>; lastUsed: Record<ToolId, number | null> };
+/** `state` is undefined until the statuses are known. Tools then shows every tool and filters nothing. */
+type ToolOrder = (translate: (message: Message) => string, pinned: readonly ToolId[], state: ToolState | undefined) => void;
+
+const groupChoices: readonly GroupBy[] = ["category", "state", "lastUsed", "none"];
+
+/** The Group by choice and the Only on switch, kept in this browser only, as a convenience. */
+function catalogView(): { groupBy: GroupBy; onlyOn: boolean } {
+  try {
+    const groupBy = localStorage.getItem("tools-group-by") as GroupBy | null;
+    return {
+      groupBy: groupBy && groupChoices.includes(groupBy) ? groupBy : "category",
+      onlyOn: localStorage.getItem("tools-only-on") === "true",
+    };
+  } catch {
+    return { groupBy: "category", onlyOn: false };
+  }
+}
+
+function rememberCatalogView(groupBy: GroupBy, onlyOn: boolean): void {
+  try {
+    localStorage.setItem("tools-group-by", groupBy);
+    localStorage.setItem("tools-only-on", String(onlyOn));
+  } catch {
+    // Tools then opens grouped by category, with every tool.
+  }
+}
+
+const motion = { duration: 320, easing: "cubic-bezier(.22, .7, .36, 1)" };
+
+export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
   const navigation = document.getElementById("tool-navigation")!;
   const catalog = document.getElementById("tool-catalog")!;
   const rows = tools.map(tool => ({ tool, id: tool.id, row: mountTool(tool, navigation, catalog) }))
     .filter(({ tool }) => !tool.row?.group);
   mountSectionTabs();
-  let currentOrder = rows;
+  const groupSelect = document.getElementById("tool-group-by") as HTMLSelectElement;
+  const onlyOnSwitch = document.getElementById("tool-only-on") as HTMLInputElement;
+  let { groupBy, onlyOn } = catalogView();
+  groupSelect.value = groupBy;
+  onlyOnSwitch.checked = onlyOn;
   let pins: ToolId[] = [];
+  let state: ToolState | undefined;
   let translate: ((message: Message) => string) | undefined;
+  let rendered = "";
+  /** The group headings on screen, by key, so a heading that stays glides instead of being made again. */
+  const headings = new Map<string, HTMLElement>();
+  const empty = document.createElement("p");
+  empty.className = "catalog-empty";
+  empty.dataset.text = "noToolOn";
+  empty.hidden = true;
+  catalog.append(empty);
 
   function renderPins(): void {
     for (const { id, row } of rows) {
@@ -325,49 +374,179 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): (translate: (mess
       onPin(pins);
     });
   }
+  groupSelect.addEventListener("change", () => {
+    groupBy = groupSelect.value as GroupBy;
+    rememberCatalogView(groupBy, onlyOn);
+    reorder();
+  });
+  onlyOnSwitch.addEventListener("change", () => {
+    onlyOn = onlyOnSwitch.checked;
+    rememberCatalogView(groupBy, onlyOn);
+    reorder();
+  });
 
-  /** Pinned tools come first, in the order they were pinned. The others keep their own order. */
-  function reorder(): void {
-    const order = [...rows].sort((a, b) => {
-      const pa = pins.indexOf(a.id), pb = pins.indexOf(b.id);
-      return (pa < 0 ? Infinity : pa) - (pb < 0 ? Infinity : pb) || rows.indexOf(a) - rows.indexOf(b);
-    });
-    if (order.every((entry, index) => entry === currentOrder[index])) return;
-    currentOrder = order;
+  type Entry = (typeof rows)[number];
+  type Group = { key: string; title?: Message; entries: Entry[] };
 
-    const animate = !reducedMotion.matches && !catalog.closest("[hidden]");
-    // Use the current on-screen positions when reversing a move in progress.
-    const starting = animate ? order.map(({ row }) => row.getBoundingClientRect()) : [];
-    const focused = document.activeElement;
-    let previous = catalog.firstElementChild!;
-    for (const { row } of order) {
-      rowAnimations.get(row)?.cancel();
-      if (previous.nextElementSibling !== row) previous.after(row);
-      previous = row;
+  /**
+   * The groups to show, in order. Pinned tools come first inside each group, in the order they were pinned. With
+   * Only on, an off pinned tool still shows, in a group of its own.
+   */
+  function layout(): Group[] {
+    const on = (id: ToolId) => state?.on[id] ?? false;
+    const pinRank = (id: ToolId) => { const at = pins.indexOf(id); return at < 0 ? Infinity : at; };
+    const byPin = (a: Entry, b: Entry) => pinRank(a.id) - pinRank(b.id) || rows.indexOf(a) - rows.indexOf(b);
+    const filter = onlyOn && state !== undefined;
+    const shown = rows.filter(entry => !filter || on(entry.id));
+    const kept = filter ? rows.filter(entry => !on(entry.id) && pins.includes(entry.id)).sort(byPin) : [];
+    let groups: Group[];
+    if (groupBy === "category") {
+      const byKey = new Map<string, Group>();
+      for (const entry of shown) {
+        const section = entry.tool.section;
+        const key = section ? `category:${section.id}` : "other";
+        const group = byKey.get(key) ?? { key, title: section?.title, entries: [] };
+        group.entries.push(entry);
+        byKey.set(key, group);
+      }
+      const other = byKey.get("other");
+      byKey.delete("other");
+      groups = [...byKey.values()];
+      // A tool without a category goes last, under its own heading when there are categories above it.
+      if (other) groups.push({ ...other, title: groups.length ? "groupOther" : undefined });
+    } else if (groupBy === "state") {
+      groups = [
+        { key: "state:on", title: "groupOn", entries: shown.filter(entry => on(entry.id)) },
+        { key: "state:off", title: "groupOff", entries: shown.filter(entry => !on(entry.id)) },
+      ];
+    } else {
+      groups = [{ key: "all", entries: [...shown] }];
     }
-    if (focused instanceof HTMLElement && catalog.contains(focused) && document.activeElement !== focused) {
+    for (const group of groups) {
+      group.entries.sort(groupBy === "lastUsed"
+        // Most recent first. A tool never turned on goes last, in its usual order.
+        ? (a, b) => pinRank(a.id) - pinRank(b.id) || (state?.lastUsed[b.id] ?? -1) - (state?.lastUsed[a.id] ?? -1)
+          || rows.indexOf(a) - rows.indexOf(b)
+        : byPin);
+    }
+    if (kept.length) groups.push({ key: "pinned", title: "groupPinned", entries: kept });
+    return groups.filter(group => group.entries.length);
+  }
+
+  function heading(key: string, title: Message): HTMLElement {
+    let node = headings.get(key);
+    if (!node) {
+      node = document.createElement("h3");
+      node.className = "catalog-group";
+      headings.set(key, node);
+    }
+    node.dataset.text = title;
+    const text = translate ? translate(title) : messages.en[title];
+    if (node.textContent !== text) node.textContent = text;
+    return node;
+  }
+
+  /** A copy of a leaving element fades where it was, out of the flow, so nothing under it jumps. */
+  function fadeOut(node: HTMLElement, from: DOMRect, origin: DOMRect): void {
+    const ghost = node.cloneNode(true) as HTMLElement;
+    for (const named of [ghost, ...ghost.querySelectorAll<HTMLElement>("[id]")]) named.removeAttribute("id");
+    ghost.removeAttribute("hidden");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.inert = true;
+    ghost.classList.add("catalog-leaving");
+    Object.assign(ghost.style, {
+      left: `${from.left - origin.left}px`, top: `${from.top - origin.top}px`, width: `${from.width}px`, height: `${from.height}px`,
+    });
+    catalog.append(ghost);
+    const fade = ghost.animate([
+      { opacity: 1, transform: "scale(1)" },
+      { opacity: 0, transform: "scale(.96)" },
+    ], { duration: 200, easing: "ease-in" });
+    fade.onfinish = fade.oncancel = () => ghost.remove();
+  }
+
+  function reorder(still = false): void {
+    const groups = layout();
+    const signature = [groupBy, ...groups.map(group => `${group.key}:${group.entries.map(entry => entry.id).join(",")}`)]
+      .join("|") + (translate?.("groupOn") ?? "");
+    if (signature === rendered) return;
+    const first = !rendered;
+    rendered = signature;
+
+    const animate = !first && !still && !reducedMotion.matches && !catalog.closest("[hidden]") && !!catalog.animate;
+    const titled = (group: Group) => groupBy !== "none" && groupBy !== "lastUsed" || group.key === "pinned";
+    const items: HTMLElement[] = [];
+    for (const group of groups) {
+      if (group.title && titled(group)) items.push(heading(group.key, group.title));
+      items.push(...group.entries.map(entry => entry.row));
+    }
+    const wanted = new Set(items);
+    const tracked = [...rows.map(entry => entry.row), ...headings.values()];
+    // Use the current on-screen positions when reversing a move in progress.
+    const origin = catalog.getBoundingClientRect();
+    const starting = new Map(animate
+      ? tracked.filter(node => node.isConnected && !node.hidden).map(node => [node, node.getBoundingClientRect()] as const)
+      : []);
+    const focused = document.activeElement;
+
+    for (const [key, node] of headings) {
+      if (wanted.has(node)) continue;
+      const from = starting.get(node);
+      if (from) fadeOut(node, from, origin);
+      node.remove();
+      headings.delete(key);
+    }
+    for (const { row } of rows) {
+      const shown = wanted.has(row);
+      if (!shown && !row.hidden) {
+        const from = starting.get(row);
+        if (from) fadeOut(row, from, origin);
+      }
+      row.hidden = !shown;
+    }
+    let previous = catalog.firstElementChild!;
+    for (const node of items) {
+      rowAnimations.get(node)?.cancel();
+      if (previous.nextElementSibling !== node) previous.after(node);
+      previous = node;
+    }
+    empty.hidden = items.length > 0;
+    if (translate) empty.textContent = translate("noToolOn");
+    if (focused instanceof HTMLElement && catalog.contains(focused) && document.activeElement !== focused && !focused.closest("[hidden]")) {
       focused.focus({ preventScroll: true });
     }
 
     if (!animate) return;
-    // Each card glides from its old place to its new one, across rows and columns.
-    for (const [index, { row }] of order.entries()) {
-      const now = row.getBoundingClientRect();
-      const x = starting[index].left - now.left;
-      const y = starting[index].top - now.top;
-      if ((!x && !y) || !row.animate) continue;
-      rowAnimations.set(row, row.animate([
+    // Each card and heading glides from its old place to its new one, across rows, columns, and groups.
+    for (const node of items) {
+      const from = starting.get(node);
+      if (!from) {
+        // A card or heading that was not there grows in where it lands.
+        rowAnimations.set(node, node.animate([
+          { opacity: 0, transform: "scale(.96)" },
+          { opacity: 1, transform: "scale(1)" },
+        ], { ...motion, duration: 240, delay: 80, fill: "backwards" }));
+        continue;
+      }
+      const now = node.getBoundingClientRect();
+      const x = from.left - now.left;
+      const y = from.top - now.top;
+      if (!x && !y) continue;
+      rowAnimations.set(node, node.animate([
         { transform: `translate(${x}px, ${y}px)` },
         { transform: "translate(0, 0)" },
-      ], { duration: 320, easing: "cubic-bezier(.22, .7, .36, 1)" }));
+      ], motion));
     }
   }
 
-  function updateToolOrder(next: (message: Message) => string, pinned: readonly ToolId[]): void {
+  function updateToolOrder(next: (message: Message) => string, pinned: readonly ToolId[], current: ToolState | undefined): void {
+    // The first known statuses place the cards at once, so the panel never opens on moving cards.
+    const still = state === undefined && current !== undefined;
     translate = next;
+    state = current;
     pins = pinned.filter(id => rows.some(row => row.id === id));
     renderPins();
-    reorder();
+    reorder(still);
   }
 
   const views = document.querySelectorAll<HTMLElement>("[data-module-view]");

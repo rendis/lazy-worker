@@ -251,6 +251,8 @@ export type Preferences = {
   activityAwake: ActivityAwake;
   /** The tools pinned to the front of Tools, in the order they were pinned. */
   pinned: ToolId[];
+  /** When each tool was last turned on, in milliseconds since the Unix epoch. The app records it when a tool starts. */
+  lastUsed: Record<ToolId, number | null>;
   /** The version whose changes the user has seen. `null` until the setup or What’s new closes. */
   seenVersion: string | null;
   /** The provider servers of this Mac. A remote device gets only their id, name, template, icon, and port. */
@@ -451,6 +453,7 @@ export const defaults: Preferences = {
   lidAwake: "sleep",
   activityAwake: "charger",
   pinned: [],
+  lastUsed: { activity: null, caffeinate: null, proxy: null },
   seenVersion: null,
   providers: [],
   notifications: { mode: "system", sound: true, soundName: "pop" },
@@ -519,6 +522,7 @@ function loadPreviewPreferences(): Preferences {
     ...defaults,
     ...saved,
     quickStart: { ...defaults.quickStart, ...saved.quickStart },
+    lastUsed: { ...defaults.lastUsed, ...saved.lastUsed },
     notifications: { ...defaults.notifications, ...saved.notifications },
     proxy: {
       ...defaults.proxy,
@@ -753,6 +757,8 @@ function setPreviewActive(id: ToolId, active: boolean, preferences: Preferences)
     ? (settings.mode === "timer" ? settings.seconds : null)
     : activityDurations[preferences.duration];
   previewSessions.set(id, { started: performance.now(), duration, caffeinate: settings });
+  // The app records when a tool starts, as the native side does.
+  savePreview(current => ({ ...current, lastUsed: { ...current.lastUsed, [id]: Date.now() } }));
 }
 
 function updatePreviewCaffeinateSession(settings: CaffeinateSettings): void {
