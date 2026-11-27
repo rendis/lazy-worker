@@ -17,7 +17,6 @@ import {
   type NotificationMode, type NotificationPermission, type ProxySettings, type SoundName, type Statuses, type Theme,
 } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
-import { mountGlide } from "./glide";
 import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId, type ToolState } from "./modules";
 import { mountOperationProgress } from "./operation-progress";
@@ -46,7 +45,6 @@ if (remote) {
 document.documentElement.style.setProperty("--session-width", `${SESSION_WIDTH}ch`);
 document.documentElement.style.setProperty("--bell-age-width", `${BELL_AGE_WIDTH}ch`);
 const translateSidebar = mountSidebar();
-mountGlide();
 const updateToolOrder = mountTools(pinned => updatePreference("tools", {
   key: "pinned",
   apply: current => ({ ...current, pinned }),
