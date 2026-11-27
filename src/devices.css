@@ -144,7 +144,7 @@
 .chip-suffix:empty { display: none; }
 .permission-chip:disabled { opacity: .55; cursor: default; }
 .permission-chip:hover:enabled:not([data-on]) { border-color: var(--secondary); color: var(--text); }
-.permission-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.permission-chip:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .device-confirm { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
 .device-confirm .setting-note { margin-inline-end: 6px; color: var(--pending-color); white-space: nowrap; }
 .device-cut-confirm .setting-label { color: var(--pending-color); }
@@ -255,7 +255,7 @@
 .log-count { margin-inline-start: .4em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .found-row { width: 100%; border-inline: 0; border-top: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .found-row:hover { background: var(--glass); }
-.found-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.found-row:focus-visible { outline: 1.5px solid var(--focus); outline-offset: -2px; }
 .pair-field { width: 250px; }
 .found-pairing { display: inline-flex; align-items: center; gap: 6px; color: var(--online); font-weight: 600; }
 .found-pairing .lucide { width: 13px; height: 13px; }
@@ -306,7 +306,7 @@
 .apps-search .field { flex: 1; }
 /* The room under the last row is for its tip, which opens below the button. */
 .apps-list { display: block; min-height: 0; margin: 0; padding: 0 4px 44px 0; overflow: hidden auto; border-block: 1px solid var(--hairline); list-style: none; }
-.apps-list:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.apps-list:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .apps-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 2px; border-bottom: 1px solid var(--hairline); content-visibility: auto; contain-intrinsic-size: auto 49px; }
 .apps-row[hidden] { display: none; }
 .apps-row .device-state { min-inline-size: 6rem; }
@@ -489,7 +489,7 @@ select.field { padding-inline: 4px 2px; }
 .tab-segments button[aria-selected="true"] .tab-summary[data-dot]::before { box-shadow: 0 0 0 1.5px var(--choice-ink); }
 .tab-segments button[aria-selected="false"]:hover:enabled { color: var(--text); }
 .tab-segments button[aria-selected="true"] { color: var(--choice-ink); }
-.tab-segments button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tab-segments button:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 .tab-panels { position: relative; height: var(--tab-panel-height); }
 .tab-panel[hidden] { display: none; }
 .tab-column { display: flex; flex-direction: column; height: 100%; }
@@ -503,7 +503,7 @@ select.field { padding-inline: 4px 2px; }
 .tab-body { position: relative; flex: 1; min-height: 0; }
 /* The scroll bar keeps its place, so the rows do not shift when it appears. */
 .tab-scroll { position: absolute; inset: 0; overflow: hidden auto; scrollbar-gutter: stable; transition: opacity var(--selection-duration) ease; }
-.tab-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.tab-scroll:focus-visible { outline: 1.5px solid var(--focus); outline-offset: -2px; }
 .tab-body[data-empty] > .tab-scroll { opacity: 0; }
 .tab-empty {
   position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 16px;
@@ -532,7 +532,7 @@ select.field { padding-inline: 4px 2px; }
 .files-add .lucide { width: 18px; height: 18px; color: var(--secondary); }
 .files-add:hover:enabled { background: var(--track); }
 .files-add:disabled { opacity: .55; cursor: default; }
-.files-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.files-add:focus-visible { outline: 1.5px solid var(--focus); outline-offset: -2px; }
 .files-note { margin: 0; padding: 8px 2px; }
 /* A warning that reaches the whole home folder or disk is stronger than a note: a danger tint, a border, an alert icon and a bold first sentence. */
 .files-disk-warning {
@@ -573,7 +573,7 @@ select.field { padding-inline: 4px 2px; }
 .files-crumbs .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); }
 .files-crumb { min-width: 0; max-width: 18ch; padding: 3px 6px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--secondary); font: inherit; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 button.files-crumb:hover { color: var(--text); }
-button.files-crumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+button.files-crumb:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-tools { flex: none; }
 .files-confirm { margin-inline-start: auto; min-width: 0; }
@@ -587,7 +587,7 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-root { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: start; cursor: pointer; transition: background-color var(--selection-duration) ease, color var(--selection-duration) ease; }
 .files-root:hover { background: var(--track); }
 .files-root[aria-pressed="true"] { background: var(--choice); color: var(--choice-ink); }
-.files-root:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.files-root:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 .files-root .lucide { flex: none; width: 17px; height: 17px; }
 .files-root-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-list { position: relative; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); min-height: 0; }
@@ -605,13 +605,13 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-columns { min-height: 32px; border-bottom: 1px solid var(--hairline); color: var(--secondary); font-size: 13px; font-weight: 650; }
 .files-sort { display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .files-sort:hover { color: var(--text); }
-.files-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.files-sort:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .files-sort .lucide { width: 14px; height: 14px; transition: transform var(--selection-duration) var(--selection-easing); }
 .files-sort[data-direction="descending"] .lucide { transform: rotate(180deg); }
 .files-new { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--hairline); }
 .files-new .lucide { width: 18px; height: 18px; color: var(--secondary); }
 .files-rows { min-height: 0; margin: 0; padding: 0; overflow: hidden auto; scrollbar-gutter: stable; list-style: none; }
-.files-rows:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.files-rows:focus-visible { outline: 1.5px solid var(--focus); outline-offset: -2px; }
 .files-row { min-height: 38px; border-bottom: 1px solid var(--hairline); cursor: default; user-select: none; transition: background-color var(--selection-duration) ease, color var(--selection-duration) ease; }
 .files-row:hover { background: var(--track); }
 .files-row[data-selected] { background: var(--choice); color: var(--choice-ink); }
