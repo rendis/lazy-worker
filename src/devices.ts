@@ -74,7 +74,7 @@ const permissions: { id: ControllerPermission; icon: string; label: Message; hin
 const logOutcomes: Record<string, Message> = {
   ok: "remoteOutcomeOk", notPermitted: "remoteOutcomeNotPermitted", localOnly: "remoteOutcomeLocalOnly",
   notPaired: "remoteOutcomeNotPaired", badRequest: "remoteOutcomeBadRequest", failed: "remoteOutcomeFailed",
-  stopped: "remoteOutcomeStopped", timedOut: "remoteOutcomeTimedOut", skipped: "remoteOutcomeSkipped",
+  stopped: "remoteOutcomeStopped", idle: "remoteOutcomeIdle", timedOut: "remoteOutcomeTimedOut", skipped: "remoteOutcomeSkipped",
 };
 /** The codes that a failed pairing can end with, in plain words. Any other code shows the generic text. */
 const pairErrors: Record<string, Message> = {

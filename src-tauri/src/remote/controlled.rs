@@ -104,6 +104,8 @@ impl Share {
         match service {
             super::stream::Service::PassThrough => !self.no_pass_through,
             super::stream::Service::Provider(id) => self.covers_provider(id),
+            // A hub shares no screen.
+            super::stream::Service::Screen => false,
         }
     }
 

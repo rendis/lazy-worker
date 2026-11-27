@@ -1,6 +1,8 @@
 //! Links: one SSH session from a paired Lazy Worker to one service of this one, which carries every
 //! connection to that service as a stream of its own (`super::mux`), for a device with Control here.
-//! The services are a provider server (`provider:<id>`) and the Pass-through (`passthrough`).
+//! The services are a provider server (`provider:<id>`), the Pass-through (`passthrough`), and the
+//! screen (`screen`), which relays each stream to macOS Screen Sharing on the loopback of the device
+//! (`super::screen`), so the screen of another Mac goes over SSH too and never over the network alone.
 //!
 //! # The path of one link
 //!
@@ -51,6 +53,7 @@ use std::{
 pub const WORD: &str = "stream";
 const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
+const SCREEN: &str = "screen";
 /// A multiplexed link to a service of the device that runs the command.
 const LINK: &str = "mux:";
 /// A multiplexed link of the hub that controls this device, which serves its own service to apps here.
@@ -63,18 +66,23 @@ const LINK_ANSWER: Duration = Duration::from_secs(20);
 /// The longest status line of a new link.
 const MAX_LINE: usize = 256;
 
-/// A service that one device offers another: a provider server, by its id, or the Pass-through.
+/// A service that one device offers another: a provider server, by its id, the Pass-through, or
+/// the screen. A hub shares no screen, so `mux:hub:screen` is no name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Service {
     PassThrough,
     Provider(String),
+    Screen,
 }
 
 impl Service {
-    /// Reads `passthrough` or `provider:<slug id>`, and nothing else.
+    /// Reads `passthrough`, `screen`, or `provider:<slug id>`, and nothing else.
     pub fn parse(text: &str) -> Option<Self> {
         if text == PASS_THROUGH {
             return Some(Self::PassThrough);
+        }
+        if text == SCREEN {
+            return Some(Self::Screen);
         }
         let server = text.strip_prefix(PROVIDER)?;
         crate::providers::is_slug(server).then(|| Self::Provider(server.to_owned()))
@@ -84,6 +92,7 @@ impl Service {
         match self {
             Self::Provider(server) => format!("{PROVIDER}{server}"),
             Self::PassThrough => PASS_THROUGH.to_owned(),
+            Self::Screen => SCREEN.to_owned(),
         }
     }
 
@@ -114,11 +123,11 @@ impl StreamName {
         Self::parse(original.strip_prefix(WORD)?.strip_prefix(' ')?)
     }
 
-    /// Reads a name alone: `mux:` or `mux:hub:` before `provider:<id>` or `passthrough`.
+    /// Reads a name alone: `mux:` or `mux:hub:` before `provider:<id>` or `passthrough`, or `mux:screen`.
     pub fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix(LINK)?;
         match rest.strip_prefix(HUB) {
-            Some(service) => Service::parse(service).map(Self::HubLink),
+            Some(service) => Service::parse(service).filter(|service| *service != Service::Screen).map(Self::HubLink),
             None => Service::parse(rest).map(Self::Link),
         }
     }
@@ -271,20 +280,19 @@ impl SshStreams {
         }
     }
 
-    /// Links up to a device now.
-    #[cfg(test)]
-    pub fn links(&self, device: &str) -> usize {
-        self.links.lock().map(|links| links.iter().filter(|((owner, _), open)| owner == device && open.link.is_up()).count()).unwrap_or(0)
+    /// Closes the link to one service of a device, and every stream in it.
+    pub fn close(&self, device: &str, service: &Service) {
+        let gone = self.links.lock().ok().and_then(|mut links| links.remove(&(device.to_owned(), service.clone())));
+        if let Some(opened) = gone {
+            opened.close();
+        }
     }
-}
 
-impl DeviceStreams for SshStreams {
-    /// One stream on the link to that service of the device. A link that ended meanwhile is opened
+    /// One stream on the link to a service of the device. A link that ended meanwhile is opened
     /// again once.
-    fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
-        let service = Service::of(target)?;
+    pub fn open_service(&self, device: &str, service: &Service) -> Result<DeviceStream, &'static str> {
         for _ in 0..2 {
-            let link = match self.link(device, &service)? {
+            let link = match self.link(device, service)? {
                 Ok(link) => link,
                 Err(answer) => {
                     return Ok(DeviceStream {
@@ -304,6 +312,19 @@ impl DeviceStreams for SshStreams {
             }
         }
         Err("streamFailed")
+    }
+
+    /// Links up to a device now.
+    #[cfg(test)]
+    pub fn links(&self, device: &str) -> usize {
+        self.links.lock().map(|links| links.iter().filter(|((owner, _), open)| owner == device && open.link.is_up()).count()).unwrap_or(0)
+    }
+}
+
+impl DeviceStreams for SshStreams {
+    /// One stream on the link to that service of the device.
+    fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
+        self.open_service(device, &Service::of(target)?)
     }
 }
 
@@ -453,6 +474,21 @@ mod tests {
         ] {
             assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_screen_is_one_exact_name_and_never_a_hub_link() {
+        assert_eq!(StreamName::from_command("stream mux:screen"), Some(StreamName::Link(Service::Screen)));
+        assert_eq!(StreamName::Link(Service::Screen).argument(), "mux:screen");
+        assert_eq!(StreamName::parse("mux:screen"), Some(StreamName::Link(Service::Screen)));
+        for bad in [
+            "stream mux:screen ", "stream  mux:screen", "stream mux:Screen", "stream mux:screen:5900", "stream mux:screen\n",
+            "stream mux:screens", "stream mux:screen mux:passthrough", "mux:screen", "stream screen", "stream mux:hub:screen",
+            "stream mux:provider:screen:x", "stream mux:screen;id", "stream mux:vnc",
+        ] {
+            assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
+        }
+        assert_eq!(StreamName::parse("mux:hub:screen"), None);
     }
 
     #[test]

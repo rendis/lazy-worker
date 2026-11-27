@@ -91,6 +91,11 @@ impl Handler for Dispatcher {
         pass_through_serve(&self.0, peer)
     }
 
+    /// Screen Sharing of this Mac on loopback, while macOS listens. The server checked Control and Screen.
+    fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+        screen::serve_stream()
+    }
+
     /// The link of the device that controls this one. It stays here while apps here open streams in
     /// it (`hub_channels`).
     fn hub_link(&self, peer: &str, service: &super::stream::Service) -> Result<StreamServe, &'static str> {
@@ -173,6 +178,7 @@ impl super::hub::HubServices for HubApp {
                     controller.lock().is_ok_and(|tools| tools.activity.preferences().providers.iter().any(|saved| saved.id == *server))
                 }),
                 super::stream::Service::PassThrough => true,
+                super::stream::Service::Screen => false,
             }
     }
 
@@ -180,6 +186,7 @@ impl super::hub::HubServices for HubApp {
         match service {
             super::stream::Service::PassThrough => pass_through_serve(&self.0, device),
             super::stream::Service::Provider(server) => provider_serve(&self.0, device, server),
+            super::stream::Service::Screen => Err("hubUnavailable"),
         }
     }
 
@@ -256,6 +263,8 @@ struct Running {
     hub: std::sync::OnceLock<super::hub::Hub>,
     /// The links of this Mac to the services of the devices it controls, and the ssh of its hub links.
     device_streams: Option<Arc<super::stream::SshStreams>>,
+    /// The screen listener of each device this Mac controls, while a screen of it is open.
+    screens: Mutex<std::collections::HashMap<String, Arc<screen::Relay>>>,
 }
 
 /// What forgetting a device leaves undone: our key stays in its `authorized_keys`, and only that
@@ -424,6 +433,7 @@ impl Service {
             hub_channels,
             hub: std::sync::OnceLock::new(),
             device_streams,
+            screens: Mutex::default(),
         })
     }
 
@@ -584,7 +594,13 @@ impl Service {
         let running = self.running()?;
         let before = running.peers.get(id).ok_or("notPaired")?;
         running.peers.set_permissions(id, control, applications, actions, screen)?;
-        // Control covers the provider servers here, so its open streams end with it.
+        // Screen covers the screen links here, so they end with it.
+        if before.permissions.screen && !screen {
+            if let Ok(server) = &running.server {
+                server.close_screens(id);
+            }
+        }
+        // Control covers the provider servers and the screen here, so its open streams end with it.
         if before.permissions.control && !control {
             if let Ok(server) = &running.server {
                 server.close_streams(id);
@@ -1131,11 +1147,51 @@ impl Service {
         }
     }
 
-    /// Opens the screen of a device that this one controls, in Screen Sharing. macOS asks for the password of the
-    /// account. It starts a program, so call it off the main thread.
+    /// Opens the screen of a device that this one controls, in Screen Sharing, through a listener
+    /// here whose connections go over the device's `mux:screen` link (`screen::Relay`). macOS asks
+    /// for the password of the account. It opens a link and starts a program, so call it off the
+    /// main thread.
     pub fn open_screen(&self, id: &str) -> Result<(), &'static str> {
-        let destination = self.device(id).ok_or("notPermitted")?.destination()?;
-        screen::open(&destination)
+        let device = self.device(id).ok_or("notPermitted")?;
+        let destination = device.destination()?;
+        let running = self.running()?;
+        let streams = running.device_streams.clone().ok_or("screenOpenFailed")?;
+        let relay = {
+            let mut screens = running.screens.lock().map_err(|_| "screenOpenFailed")?;
+            match screens.get(id).filter(|relay| relay.is_up()) {
+                Some(relay) => relay.clone(),
+                None => {
+                    let (device_id, opening) = (id.to_owned(), streams.clone());
+                    let opener: screen::Opener = Arc::new(move || opening.open_service(&device_id, &super::stream::Service::Screen));
+                    let (log, name, device_id) = (running.log.clone(), device.name.clone(), id.to_owned());
+                    let on_end: screen::OnEnd = Box::new(move |reason| {
+                        streams.close(&device_id, &super::stream::Service::Screen);
+                        let _ = log.append(&Entry::new(Some(&device_id), Some(&name), "screenRelayEnd", reason));
+                    });
+                    let relay = Arc::new(screen::Relay::start(opener, screen::IDLE, on_end)?);
+                    let _ = running.log.append(&Entry::new(Some(id), Some(&device.name), "screenRelayStart", "ok"));
+                    screens.insert(id.to_owned(), relay.clone());
+                    relay
+                }
+            }
+        };
+        relay.probe()?;
+        screen::open(&destination, relay.port())
+    }
+
+    /// Ends the screen listener of a device, or of every device.
+    fn end_screens(running: &Running, id: Option<&str>) {
+        let gone: Vec<Arc<screen::Relay>> = running
+            .screens
+            .lock()
+            .map(|mut screens| match id {
+                Some(id) => screens.remove(id).into_iter().collect(),
+                None => screens.drain().map(|(_, relay)| relay).collect(),
+            })
+            .unwrap_or_default();
+        for relay in gone {
+            relay.stop();
+        }
     }
 
     /// The single-line ssh command that opens the same shell, for the person to paste in a terminal.
@@ -1254,6 +1310,7 @@ impl Service {
         if let Some(hub) = running.hub.get() {
             hub.cut(id);
         }
+        Self::end_screens(running, Some(id));
         if let Some(streams) = &running.device_streams {
             streams.cut(id);
         }
@@ -1317,6 +1374,7 @@ impl Service {
             if let Some(hub) = running.hub.get() {
                 hub.stop();
             }
+            Self::end_screens(running, None);
             if let Some(streams) = &running.device_streams {
                 streams.stop();
             }

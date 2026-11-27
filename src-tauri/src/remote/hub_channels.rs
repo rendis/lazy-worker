@@ -85,6 +85,8 @@ impl HubShares {
         match service {
             Service::PassThrough => self.pass_through,
             Service::Provider(id) => self.providers.iter().any(|server| server.id == *id),
+            // A hub shares no screen.
+            Service::Screen => false,
         }
     }
 }
