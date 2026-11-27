@@ -2,6 +2,7 @@
 //!
 //! Every message is one JSON object on one line. A reader never holds more than its limit.
 
+use super::stream::StreamName;
 use std::io::{self, BufRead};
 
 /// The longest line of a hello or of a pairing message.
@@ -51,6 +52,53 @@ pub fn error_line(code: &str) -> String {
     format!("{}\n", serde_json::json!({ "error": code }))
 }
 
+/// The remote command of every ssh call of ours, the same for each, so the process list of either
+/// Mac never shows what a session is for. What it is for comes as its first line (`Opening`).
+pub const REMOTE_WORD: &str = "lw";
+/// The longest first line of a session. A stream name is far shorter.
+pub const MAX_OPENING_LINE: usize = 256;
+
+/// What an ssh session of ours asks the helper for, as the first line on its input, inside the
+/// encrypted session. Only the exact lines of `line` are read; anything else is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opening {
+    Dispatch,
+    Pair,
+    /// One link to a named service (`super::stream`).
+    Stream(StreamName),
+    /// A full shell. Today a shell comes with a terminal, which says it on its own, so this line
+    /// is read but finds no terminal (`helper::shell_session`).
+    Shell,
+}
+
+const STREAM_START: &str = "{\"op\":\"stream\",\"name\":\"";
+const STREAM_END: &str = "\"}";
+
+impl Opening {
+    /// The line with its end mark. A stream name holds only `[a-z0-9:-]`, so it needs no escape.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Dispatch => "{\"op\":\"dispatch\"}\n".to_owned(),
+            Self::Pair => "{\"op\":\"pair\"}\n".to_owned(),
+            Self::Shell => "{\"op\":\"shell\"}\n".to_owned(),
+            Self::Stream(name) => format!("{STREAM_START}{}{STREAM_END}\n", name.argument()),
+        }
+    }
+
+    /// Reads a line without its end mark: exactly the bytes that `line` writes, and nothing else.
+    pub fn parse(line: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(line).ok()?;
+        let opening = match text {
+            "{\"op\":\"dispatch\"}" => Self::Dispatch,
+            "{\"op\":\"pair\"}" => Self::Pair,
+            "{\"op\":\"shell\"}" => Self::Shell,
+            _ => Self::Stream(StreamName::parse(text.strip_prefix(STREAM_START)?.strip_suffix(STREAM_END)?)?),
+        };
+        // The same bytes back, so no second spelling of a line passes.
+        (opening.line().strip_suffix('\n') == Some(text)).then_some(opening)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +132,41 @@ mod tests {
             read_line(&mut Cursor::new(vec![b'a'; 100]), 8),
             Err(LineError::TooLong)
         ));
+    }
+
+    #[test]
+    fn an_opening_is_one_exact_line_and_nothing_else() {
+        let screen = Opening::Stream(StreamName::parse("mux:screen").unwrap());
+        let hub = Opening::Stream(StreamName::parse("mux:hub:provider:p-kimi").unwrap());
+        for (opening, line) in [
+            (Opening::Dispatch, "{\"op\":\"dispatch\"}\n"),
+            (Opening::Pair, "{\"op\":\"pair\"}\n"),
+            (Opening::Shell, "{\"op\":\"shell\"}\n"),
+            (screen, "{\"op\":\"stream\",\"name\":\"mux:screen\"}\n"),
+            (hub, "{\"op\":\"stream\",\"name\":\"mux:hub:provider:p-kimi\"}\n"),
+        ] {
+            assert_eq!(opening.line(), line);
+            // The helper reads it with the bounded reader, and the rest of the input stays.
+            let mut input = Cursor::new(format!("{line}next").into_bytes());
+            let read = read_line(&mut input, MAX_OPENING_LINE).unwrap().unwrap();
+            assert_eq!(Opening::parse(&read), Some(opening));
+            assert_eq!(read_line(&mut input, 16).unwrap().unwrap(), b"next");
+        }
+        for bad in [
+            "", "lw", "dispatch", "stream mux:screen", "{\"op\":\"dispatch\"} ", " {\"op\":\"dispatch\"}",
+            "{\"op\": \"dispatch\"}", "{\"op\":\"Dispatch\"}", "{\"op\":\"dispatch\",\"x\":1}", "{\"op\":\"dispatch\",\"op\":\"pair\"}",
+            "{\"name\":\"mux:screen\",\"op\":\"stream\"}", "{\"op\":\"stream\"}", "{\"op\":\"stream\",\"name\":\"\"}",
+            "{\"op\":\"stream\",\"name\":\"mux:screen \"}", "{\"op\":\"stream\",\"name\":\"mux:hub:screen\"}",
+            "{\"op\":\"stream\",\"name\":\"mux:provider:../key\"}", "{\"op\":\"stream\",\"name\":\"mux:screen\",\"x\":\"\"}",
+            "{\"op\":\"stream\",\"name\":\"mux:screen\\\"}", "{\"op\":\"stream\",\"name\":\"mux:\\u0073creen\"}",
+            "{\"op\":\"exec\"}", "{\"op\":\"shell\"}\r", "{\"op\":\"pair\"}\0",
+        ] {
+            assert_eq!(Opening::parse(bad.as_bytes()), None, "{bad:?}");
+        }
+        assert_eq!(Opening::parse(&[0xff, b'{']), None);
+        // A first line past the limit is never read whole.
+        let long = format!("{STREAM_START}mux:provider:{}{STREAM_END}\n", "a".repeat(MAX_OPENING_LINE));
+        assert!(matches!(read_line(&mut Cursor::new(long.into_bytes()), MAX_OPENING_LINE), Err(LineError::TooLong)));
     }
 
     #[test]

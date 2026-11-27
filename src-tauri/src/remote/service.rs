@@ -1318,6 +1318,7 @@ impl Service {
         // The device is gone either way. A step that fails is reported after the others ran.
         let unpinned = known_hosts::unpin(&running.layout, &device_id);
         let stopped = device.destination().and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id));
+        ssh::forget_host(&running.layout, &device_id);
         let outcome = unpinned.and(stopped);
         let _ = running.log.append(&Entry::new(
             Some(id),
