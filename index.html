@@ -81,7 +81,6 @@
 
         <div data-module-view="activity" hidden>
           <section class="module-body" aria-labelledby="activity-heading">
-            <p class="setting-note activity-awake-note"><i data-lucide="moon"></i><span data-text="activityKeepsAwake">While Activity runs, it also keeps the Mac awake.</span></p>
             <div class="setting-row">
               <i data-lucide="clock"></i>
               <span class="setting-label" id="activity-mode-label" data-text="activityMode">Run mode</span>
@@ -93,6 +92,24 @@
                 <label>
                   <input type="radio" name="activity-mode" value="schedule" aria-controls="schedule-form" />
                   <span><i data-lucide="calendar-clock"></i><span data-text="schedule">Daily schedule</span></span>
+                </label>
+                <span class="segment-indicator" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <i data-lucide="plug-zap"></i>
+              <span class="option-name">
+                <span class="setting-label" id="activity-awake-label" data-text="caffeinatePower">Keep the Mac awake</span>
+                <span class="tip option-info" tabindex="0" role="img" data-tip-text="activityAwakeHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+              </span>
+              <div class="segments radio-segments segment-icons activity-awake-modes" id="activity-awake" role="radiogroup" aria-labelledby="activity-awake-label" data-selection="charger">
+                <label>
+                  <input type="radio" name="activity-awake" value="charger" checked />
+                  <span><i data-lucide="plug-zap"></i><span data-text="caffeinatePowerCharger">On charger</span></span>
+                </label>
+                <label>
+                  <input type="radio" name="activity-awake" value="always" />
+                  <span><i data-lucide="infinity"></i><span data-text="caffeinatePowerAlways">Always</span></span>
                 </label>
                 <span class="segment-indicator" aria-hidden="true"></span>
               </div>
