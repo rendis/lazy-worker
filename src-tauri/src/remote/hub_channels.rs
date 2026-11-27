@@ -146,7 +146,6 @@ impl HubChannels {
     }
 
     /// Streams open now on the link of a hub for a service.
-    #[cfg(test)]
     pub fn streams(&self, hub: &str, service: &Service) -> usize {
         self.lock().links.get(&(hub.to_owned(), service.clone())).map_or(0, |link| link.streams())
     }

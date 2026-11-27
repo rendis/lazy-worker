@@ -923,6 +923,29 @@ impl Service {
         self.running().is_ok_and(|running| running.hub_channels.ready(hub, service))
     }
 
+    /// The connections that the Pass-through link carries now, never what they carry: on this hub, the
+    /// link of each device it controls; on this device, the link of each hub that controls it.
+    pub fn link_streams(&self) -> LinkStreams {
+        use super::stream::Service as Shared;
+        let mut counts = LinkStreams { limit: super::mux::MAX_STREAMS, ..LinkStreams::default() };
+        let Ok(running) = self.running() else { return counts };
+        if let Some(hub) = running.hub.get() {
+            for device in self.hub_devices() {
+                let streams = hub.streams(&device.id, &Shared::PassThrough);
+                if streams > 0 {
+                    counts.devices.insert(device.id, streams);
+                }
+            }
+        }
+        for (hub, _) in running.hub_channels.all_shares() {
+            let streams = running.hub_channels.streams(&hub, &Shared::PassThrough);
+            if streams > 0 {
+                counts.hubs.insert(hub, streams);
+            }
+        }
+        counts
+    }
+
     /// What each device that controls this one shares with it, with its name as this device knows it.
     pub fn hub_shares(&self) -> Vec<(String, String, super::hub_channels::HubShares)> {
         let Ok(running) = self.running() else { return Vec::new() };
@@ -1304,6 +1327,17 @@ impl Service {
             }
         }
     }
+}
+
+/// The connections on the Pass-through links now, by device id, and how many one link carries.
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkStreams {
+    pub limit: usize,
+    /// On this hub: the link of each device it controls.
+    pub devices: std::collections::BTreeMap<String, usize>,
+    /// On this device: the link of each hub that controls it.
+    pub hubs: std::collections::BTreeMap<String, usize>,
 }
 
 #[cfg(test)]

@@ -237,6 +237,13 @@ impl Hub {
         counts
     }
 
+    /// Streams open now on the link of a device for one service. A link carries `mux::MAX_STREAMS` at most.
+    pub fn streams(&self, device: &str, service: &Service) -> usize {
+        let devices = self.0.lock();
+        let link = devices.get(device).and_then(|device| device.links.get(service)).and_then(|state| state.link.as_ref());
+        link.filter(|link| link.is_up()).map_or(0, |link| link.streams())
+    }
+
     /// Ends every link, when the app quits.
     pub fn stop(&self) {
         self.0.stopped.store(true, Ordering::SeqCst);
@@ -813,6 +820,10 @@ pub(crate) mod tests {
         let streams = HubStreams(rig.channels.clone());
         let mut open: Vec<DeviceStream> = (0..mux::MAX_STREAMS).map(|_| streams.open(DEVICE, StreamTarget::PassThrough).unwrap()).collect();
         assert_eq!(streams.open(DEVICE, StreamTarget::PassThrough).err(), Some("hubStreamsFull"));
+        // Both sides count the streams in use, as the Pass-through card shows them.
+        assert_eq!(rig.channels.streams(DEVICE, &Service::PassThrough), mux::MAX_STREAMS);
+        until("counted on the hub", || rig.hub.streams(DEVICE, &Service::PassThrough) == mux::MAX_STREAMS);
+        assert_eq!(rig.hub.streams(DEVICE, &Service::Provider("p-none".into())), 0);
         if let Some(stream) = open.pop() {
             stream.end.close();
         }

@@ -214,6 +214,8 @@ pub enum Request {
     LaunchProxyApp { id: String },
     /// The clients whose launch from before a restart of the app lost its way out.
     GetLostLaunches,
+    /// How many connections the Pass-through links carry now, and how many one carries.
+    GetLinkStreams,
     /// Quits a desktop app whose listener could not come back after a restart, and opens it again.
     /// The person clicked Reopen and confirmed it.
     ReopenProxyApp { id: String },
@@ -577,7 +579,7 @@ impl Request {
                 Access::LocalOnly
             }
             // The apps a person runs here are theirs to see, and quitting one is theirs to decide.
-            Self::GetLostLaunches | Self::ReopenProxyApp { .. } => Access::LocalOnly,
+            Self::GetLostLaunches | Self::ReopenProxyApp { .. } | Self::GetLinkStreams => Access::LocalOnly,
             Self::LaunchProxyApp { id } => {
                 let own_command = preferences
                     .proxy
@@ -751,6 +753,7 @@ impl Request {
             | Self::PreviewProxyCommand { .. }
             | Self::GetProxyCopies
             | Self::GetLostLaunches
+            | Self::GetLinkStreams
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
             Self::SetHubShare { .. } | Self::SetHubShares { .. } => false,
@@ -931,6 +934,7 @@ impl Request {
             | Self::SetLidMode { .. }
             | Self::LaunchProxyApp { .. }
             | Self::GetLostLaunches
+            | Self::GetLinkStreams
             | Self::ReopenProxyApp { .. }
             | Self::SaveProxyApps { .. }
             | Self::RequestActivityAccessibility
@@ -2410,6 +2414,12 @@ async fn run(
             return json(locked("workerUnavailable")?.providers.lost());
             #[cfg(not(unix))]
             json(Vec::<()>::new())
+        }
+        Request::GetLinkStreams => {
+            #[cfg(unix)]
+            return json(app.state::<crate::remote::service::Service>().link_streams());
+            #[cfg(not(unix))]
+            Err("unsupported")
         }
         Request::ReopenProxyApp { id } => {
             #[cfg(unix)]

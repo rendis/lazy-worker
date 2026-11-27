@@ -2001,6 +2001,14 @@ h1:focus { outline: none; }
 .proxy-card-line { grid-area: status; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
 /* The port comes first: the status after it keeps room for its longest word, so the line never shifts. */
 .proxy-card-port { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.proxy-card-port[data-warning] { color: var(--pending-color); }
+/* Its two texts (devices, connections) take the same room, so the status beside it stays put. */
+#proxy-passthrough-use:not(:empty) { display: inline-block; min-width: 13ch; }
+#proxy-passthrough-use.tip { position: relative; z-index: 3; pointer-events: auto; }
+#proxy-passthrough-use.tip::after { right: auto; left: 0; }
+/* A count of connections keeps its width as it changes, so nothing beside it moves. */
+.proxy-streams-value { min-width: 9ch; color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.proxy-streams-value[data-warning], .proxy-streams-note[data-warning] { color: var(--pending-color); }
 .proxy-open-slot { display: flex; align-items: center; }
 .proxy-open-slot > [hidden] { display: none; }
 /* The state of a client sits over the card's link, so its tip opens. The rest of the line still opens the card. */

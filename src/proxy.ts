@@ -1,5 +1,5 @@
 import {
-  builtInClient, desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type LostLaunch, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
+  builtInClient, desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type LostLaunch, type LinkStreams, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
   type PassThroughCheck, type ProviderModelList, type RemoteDevice, type HubShare, type ShareCounts, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
@@ -88,7 +88,7 @@ const troubleWindow = 60;
 
 /** The plain words of a reason code that a failed connection carries. */
 function reasonWords(reason: string): Message {
-  if (reason === "streamsFull" || reason === "tooManyConnections" || reason === "busy") return "logReasonFull";
+  if (reason === "streamsFull" || reason === "hubStreamsFull" || reason === "tooManyConnections" || reason === "busy") return "logReasonFull";
   if (reason === "notPermitted" || reason === "notPaired") return "logReasonControl";
   if (reason === "passThroughOff") return "logReasonOff";
   if (reason === "appNotRunning") return "logReasonApp";
@@ -99,6 +99,8 @@ const lostReasons: Record<string, Message> = {
   restartPortTaken: "statusPortTaken", restartRouteChanged: "statusRouteChanged", restartRouteGone: "statusDeviceGone",
   restartKeyEnded: "statusKeyEnded",
 };
+/** A link at this share of its connections says so in amber. */
+const nearShare = 0.8;
 /** The key of the Pass-through of a device among its power changes, which a provider id never is. */
 const passThroughKey = "pass-through";
 
@@ -210,6 +212,10 @@ export function mountProxy(host: Host) {
   const addCommand = element<HTMLInputElement>("proxy-add-command");
   const passthroughOpen = element<HTMLButtonElement>("proxy-passthrough-open");
   const passthroughUse = element("proxy-passthrough-use");
+  const streamsWrap = element("proxy-streams");
+  const streamsInfo = element("proxy-streams-info");
+  const streamsNote = element("proxy-streams-note");
+  const streamsTotal = element("proxy-streams-total");
   const modal = element("proxy-modal");
   const modalIcon = element("proxy-modal-icon");
   const modalTitle = element("proxy-modal-title");
@@ -300,6 +306,8 @@ export function mountProxy(host: Host) {
   /** The client whose Reopen asks for confirmation now, and the one that reopens now. */
   let reopening: string | undefined;
   let reopenBusy: string | undefined;
+  /** The connections on the Pass-through links now: never what they carry. */
+  let linkStreams: LinkStreams = { limit: 512, devices: {}, hubs: {} };
 
   /** What a client's line depends on. Another value asks the app for the line again. */
   function lineSignature(app: ProxyApp): string {
@@ -885,11 +893,53 @@ export function mountProxy(host: Host) {
     }, icon(name));
   }
 
-  /** How many paired devices use the Pass-through of this Mac now. */
+  /** The name of a device whose link this Mac holds, as the paired list or the Pass-through knows it. */
+  function linkName(id: string): string {
+    if (pairedDevices.some(device => device.id === id)) return deviceName(id);
+    return peers.find(peer => peer.address === id)?.name ?? deviceName(id);
+  }
+
+  /**
+   * How many paired devices use the Pass-through of this Mac now, and how many connections their links carry. The card
+   * has room for one of them: the connections while there are any, the devices otherwise, and both in its tip. A link
+   * near its limit turns the line amber and says which device. The modal lists the busiest links.
+   */
   function renderConnected(): void {
     const count = running ? peers.filter(peer => peer.device && peer.connections > 0).length : 0;
-    const short = running && count > 0 ? host.translate("proxyConnectedShort").replace("{count}", String(count)) : "";
+    const links = running ? Object.entries(linkStreams.devices).sort((a, b) => b[1] - a[1]) : [];
+    const total = links.reduce((sum, [, streams]) => sum + streams, 0);
+    const connected = count > 0 ? host.translate("proxyConnectedShort").replace("{count}", String(count)) : "";
+    const inUse = total > 0 ? countText("proxyInUse", total) : "";
+    const short = inUse || connected;
     if (passthroughUse.textContent !== short) passthroughUse.textContent = short;
+    const [busiest] = links;
+    const near = busiest !== undefined && busiest[1] >= linkStreams.limit * nearShare;
+    passthroughUse.toggleAttribute("data-warning", near);
+    const tip = [[connected, inUse].filter(Boolean).join(" · "), near ? countText(busiest[1] >= linkStreams.limit ? "proxyFullTip" : "proxyInUseTip", busiest[1], linkName(busiest[0])) : ""]
+      .filter(Boolean).join(". ");
+    passthroughUse.classList.toggle("tip", tip !== "");
+    if (tip) {
+      passthroughUse.dataset.tip = tip;
+      passthroughUse.tabIndex = 0;
+    } else {
+      delete passthroughUse.dataset.tip;
+      passthroughUse.removeAttribute("tabindex");
+    }
+    setCollapse(streamsWrap, running);
+    const shown = links.slice(0, 3).map(([id, streams]) => `${linkName(id)}: ${streams}`);
+    const rest = links.slice(3);
+    const note = links.length === 0 ? host.translate("linkStreamsNone")
+      : [...shown, ...(rest.length ? [countText("linkStreamsMore", rest.length)] : [])].join(" · ");
+    if (streamsNote.textContent !== note) streamsNote.textContent = note;
+    streamsNote.toggleAttribute("data-warning", near);
+    // The rest of the list is in the tip of the note, one device each.
+    streamsNote.classList.toggle("tip", rest.length > 0);
+    if (rest.length) streamsNote.dataset.tip = links.map(([id, streams]) => `${linkName(id)}: ${streams}`).join(", ");
+    else delete streamsNote.dataset.tip;
+    const value = String(total);
+    if (streamsTotal.textContent !== value) streamsTotal.textContent = value;
+    streamsInfo.dataset.tip = countText("linkStreamsTip", total);
+    streamsInfo.setAttribute("aria-label", streamsInfo.dataset.tip);
   }
 
   function logItem(row: LogRow): HTMLElement {
@@ -921,7 +971,7 @@ export function mountProxy(host: Host) {
 
   /** A note when connections of an app through another device keep failing, or nothing. */
   function troubleText(app: ProxyApp): string | undefined {
-    if (app.route.kind !== "devicePlan") return;
+    if (app.route.kind !== "devicePlan" && app.route.kind !== "hubPassThrough") return;
     const since = Date.now() / 1000 - troubleWindow;
     const failed = log.filter(entry => entry.reason && entry.peer === app.name && entry.time >= since);
     if (failed.length < troubleCount) return;
@@ -929,12 +979,37 @@ export function mountProxy(host: Host) {
       .replace("{tool}", () => title(app))
       .replace("{count}", String(failed.length))
       .replace("{reason}", () => host.translate(reasonWords(failed[0].reason!)).toLowerCase())
-      .replace("{device}", () => deviceName((app.route as { device: string }).device));
+      .replace("{device}", () => fill(app, "{device}"));
   }
 
   /** The launch of a client from before a restart that could not come back, while its process runs. */
   function lostOf(app: ProxyApp): LostLaunch | undefined {
     return lost.find(entry => entry.client === app.id);
+  }
+
+  /** The connections in use now on the link that a client's hub route takes, or nothing for any other route. */
+  function hubStreams(app: ProxyApp): number | undefined {
+    return app.route.kind === "hubPassThrough" ? linkStreams.hubs[app.route.hub] ?? 0 : undefined;
+  }
+
+  /** Words with a count and the limit of a link in them. */
+  function countText(key: Message, count: number, device = ""): string {
+    return host.translate(key).split("{count}").join(String(count)).split("{limit}").join(String(linkStreams.limit))
+      .replace("{device}", () => device);
+  }
+
+  /** A status line about the link of a hub route near or at its limit, or nothing. */
+  function streamsStatus(app: ProxyApp): { text: string; warning: boolean; tip?: string } | undefined {
+    const count = hubStreams(app);
+    if (count === undefined) return;
+    const since = Date.now() / 1000 - troubleWindow;
+    const refused = log.some(entry => entry.reason === "hubStreamsFull" && entry.peer === app.name && entry.time >= since);
+    if (count >= linkStreams.limit || refused) {
+      return { text: countText("streamsFull", linkStreams.limit), warning: true, tip: host.translate("hubStreamsFull") };
+    }
+    if (count >= linkStreams.limit * nearShare) {
+      return { text: countText("streamsNear", count), warning: true, tip: countText("streamsNearTip", count, fill(app, "{device}")) };
+    }
   }
 
   /** The requests of the Pass-through and of the provider servers, newest first. */
@@ -1086,6 +1161,12 @@ export function mountProxy(host: Host) {
     const quick = quickSwitch(app);
     const cardOpen = openButton(app, false);
     const open = openButton(app, false, true);
+    // On a hub route, how many connections its link carries now, of how many it can.
+    const streamsValue = h("span", { class: "proxy-streams-value" });
+    const streamsRow = h("div", { class: "collapse", inert: true }, h("div", {},
+      h("div", { class: "setting-row" }, icon("activity"),
+        h("span", { class: "route-head-title" }, h("span", { class: "setting-label" }, t("linkStreams")), infoTip("")),
+        streamsValue)));
     // The card and the modal each copy the line the route runs. The wrapper holds the tip of a disabled button.
     const copyButton = () => {
       const button = h("button", {
@@ -1620,6 +1701,9 @@ export function mountProxy(host: Host) {
         const short = shortReasons[reason];
         return { text: short ? fill(current, t(short)) : reasonText(current, reason), warning: true, tip: reasonText(current, reason) };
       }
+      // A link near or at its limit says so before new connections fail.
+      const full = streamsStatus(current);
+      if (full) return full;
       // Connections that keep failing on their way to the device say so, so a failure is never silent.
       const trouble = troubleText(current);
       if (trouble) return { text: trouble, warning: true, tip: trouble };
@@ -1655,6 +1739,7 @@ export function mountProxy(host: Host) {
       h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks));
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
       modelsWrap,
+      streamsRow,
       h("div", { class: "setting-row" },
         icon("zap"), h("span", { class: "setting-label" }, t("quickStart")), quick.root),
       commandRow,
@@ -1743,6 +1828,18 @@ export function mountProxy(host: Host) {
         }
         open.update(current);
         cardOpen.update(current);
+        const inUse = hubStreams(current);
+        setCollapse(streamsRow, inUse !== undefined);
+        if (inUse !== undefined) {
+          const value = countText("linkStreamsOf", inUse);
+          if (streamsValue.textContent !== value) streamsValue.textContent = value;
+          streamsValue.toggleAttribute("data-warning", inUse >= linkStreams.limit * nearShare);
+          const info = streamsRow.querySelector<HTMLElement>(".option-info");
+          if (info) {
+            info.dataset.tip = countText("linkStreamsTip", inUse);
+            info.setAttribute("aria-label", info.dataset.tip);
+          }
+        }
         // The modal keeps the panel it shows while it closes.
         panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
         renderModels(current, isOpen);
@@ -1967,6 +2064,13 @@ export function mountProxy(host: Host) {
       log = current;
       renderLists();
     });
+    if (locked === undefined) {
+      void desktop.getLinkStreams().catch(() => undefined).then(current => {
+        if (!current || JSON.stringify(current) === JSON.stringify(linkStreams)) return;
+        linkStreams = current;
+        renderLists();
+      });
+    }
     if (settings?.role !== "server") return;
     void providers.refreshLog().then(renderLists);
     if (!running) return;
