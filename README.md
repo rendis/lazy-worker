@@ -128,6 +128,7 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 - Joins Quick start, which starts your selected tools together, by hand or when Lazy Worker opens.
 - Shows a timer for its session and a short help clip.
 - Has a card in Tools with its status, Quick start and power button. Pin a card to keep it at the front.
+- Shows its category on its card in Tools. Tools groups the cards by category, by state, or by last use, and can show only the tools that are on. Pinned cards always show.
 
 <br>
 

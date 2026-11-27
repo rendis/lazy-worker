@@ -100,7 +100,44 @@ impl Tools {
         self.lid.reconcile(mode, active)
     }
 
+    /// Records when each tool that was off is now on, for the Last used order of Tools.
+    fn record_used(&mut self, before: &Statuses) {
+        let after = self.statuses();
+        let turned_on = |was: &str, is: &str| was == "off" && is != "off";
+        let changes = [
+            (turned_on(before.activity.mode, after.activity.mode), ToolId::Activity),
+            (turned_on(before.caffeinate.mode, after.caffeinate.mode), ToolId::Caffeinate),
+            (turned_on(before.proxy.mode, after.proxy.mode), ToolId::Proxy),
+        ];
+        if !changes.iter().any(|(on, _)| *on) {
+            return;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64);
+        let mut preferences = self.activity.preferences();
+        for (on, tool) in changes {
+            if !on {
+                continue;
+            }
+            let slot = match tool {
+                ToolId::Activity => &mut preferences.last_used.activity,
+                ToolId::Caffeinate => &mut preferences.last_used.caffeinate,
+                ToolId::Proxy => &mut preferences.last_used.proxy,
+            };
+            *slot = Some(now);
+        }
+        // The order of Tools is a convenience, so a failed save changes nothing else.
+        let _ = self.activity.save_preferences(preferences);
+    }
+
     fn set_active(&mut self, tool: ToolId, active: bool) {
+        let before = self.statuses();
+        self.switch(tool, active);
+        self.record_used(&before);
+    }
+
+    fn switch(&mut self, tool: ToolId, active: bool) {
         match tool {
             ToolId::Activity => {
                 self.activity.set_active(active);
@@ -131,6 +168,12 @@ impl Tools {
     fn start_selected(&mut self) -> Statuses {
         let preferences = self.activity.preferences();
         let current = self.statuses();
+        self.start_quick(&preferences, &current);
+        self.record_used(&current);
+        self.statuses()
+    }
+
+    fn start_quick(&mut self, preferences: &preferences::Preferences, current: &Statuses) {
         if preferences.quick_start.activity
             && current.activity.supported
             && current.activity.mode == "off"
@@ -148,7 +191,6 @@ impl Tools {
         }
         #[cfg(unix)]
         self.providers.start_quick(&preferences.providers);
-        self.statuses()
     }
 }
 

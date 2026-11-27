@@ -187,6 +187,15 @@ pub struct QuickStart {
     pub proxy: bool,
 }
 
+/// When each tool was last turned on, in milliseconds since the Unix epoch. A tool never turned on has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LastUsed {
+    pub activity: Option<u64>,
+    pub caffeinate: Option<u64>,
+    pub proxy: Option<u64>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -205,6 +214,8 @@ pub struct Preferences {
     pub lid_awake: crate::lid::LidMode,
     /// The tools pinned to the front of Tools, in the order they were pinned.
     pub pinned: Vec<String>,
+    /// When each tool was last turned on, for the Last used order of Tools.
+    pub last_used: LastUsed,
     /// The version whose changes the user has seen.
     pub seen_version: Option<String>,
     /// The provider servers of this Mac. Their keys are in the Keychain, never here.
@@ -229,6 +240,7 @@ impl Default for Preferences {
             proxy: ProxySettings::default(),
             lid_awake: crate::lid::LidMode::default(),
             pinned: Vec::new(),
+            last_used: LastUsed::default(),
             seen_version: None,
             #[cfg(unix)]
             providers: Vec::new(),
@@ -296,6 +308,14 @@ mod tests {
         assert_eq!(saved["activityAwake"], "charger");
         let always: Preferences = serde_json::from_str(r#"{"activityAwake":"always"}"#).unwrap();
         assert_eq!(always.activity_awake, ActivityAwake::Always);
+    }
+
+    #[test]
+    fn old_preferences_read_every_tool_as_never_used() {
+        let old: Preferences = serde_json::from_str(r#"{"pinned":["proxy"]}"#).unwrap();
+        assert_eq!(old.last_used, LastUsed::default());
+        let saved = serde_json::to_value(Preferences { last_used: LastUsed { proxy: Some(5), ..LastUsed::default() }, ..Preferences::default() }).unwrap();
+        assert_eq!(saved["lastUsed"], serde_json::json!({"activity": null, "caffeinate": null, "proxy": 5}));
     }
 
     #[test]

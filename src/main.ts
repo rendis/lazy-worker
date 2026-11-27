@@ -17,7 +17,7 @@ import {
   type NotificationMode, type NotificationPermission, type ProxySettings, type SoundName, type Statuses, type Theme,
 } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
-import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
+import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId, type ToolState } from "./modules";
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
 import { mountOnboarding } from "./onboarding";
@@ -182,6 +182,9 @@ let workerAction: { target: FeedbackTarget; running: boolean; keepQuickStartLayo
 let ready = false;
 let loaded = false;
 let statusRevision = 0;
+let statusesKnown = false;
+/** When this window saw each tool turn on. */
+const seenOn: Partial<Record<ToolId, number>> = {};
 let toolFailures: FeedbackLine[] = [];
 let toolFailureTitle: Message = "selectedStartFailed";
 const feedback: Partial<Record<FeedbackTarget, Message>> = {};
@@ -680,7 +683,7 @@ function renderControls(): void {
   for (const hint of quickStartHints) setAttribute(hint, "data-quick-start-hint", quickStartHint());
   proxy.render(preferences.proxy, preferences.quickStart.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
-  updateToolOrder(translate, preferences.pinned);
+  updateToolOrder(translate, preferences.pinned, toolState());
   if (!workerAction?.keepQuickStartLayout) {
     const canStartSelected = !unavailable &&
       (tools.some(({ id }) => preferences.quickStart[id] && canChangeTool(id, true)) || proxy.hasQuickStart());
@@ -800,7 +803,27 @@ function setStatuses(current: Statuses, activityAttempted = false): void {
   if (activityAttempted || current.activity.error !== "permissionRequired") {
     activityPermissionErrorRetired = false;
   }
+  // The app records when a tool turns on. The preferences here are read once, so this window notes it too.
+  if (statusesKnown) {
+    for (const { id } of tools) {
+      if (statuses[id].mode === "off" && current[id].mode !== "off") seenOn[id] = Date.now();
+    }
+  }
+  statusesKnown = true;
   statuses = current;
+}
+
+/** What Tools groups and filters by, once the statuses are known. */
+function toolState(): ToolState | undefined {
+  if (!ready) return undefined;
+  const on = { activity: false, caffeinate: false, proxy: false };
+  const lastUsed = { ...defaults.lastUsed };
+  for (const { id } of tools) {
+    on[id] = statuses[id].mode !== "off";
+    lastUsed[id] = Math.max(preferences.lastUsed?.[id] ?? -1, seenOn[id] ?? -1);
+    if (lastUsed[id] === -1) lastUsed[id] = null;
+  }
+  return { on, lastUsed };
 }
 
 function refreshAccessibility(): Promise<void> {
