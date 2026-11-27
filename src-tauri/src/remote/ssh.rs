@@ -139,8 +139,9 @@ pub fn pins() -> Result<Pins, &'static str> {
 pub enum RemoteCommand {
     Dispatch,
     Pair,
-    /// An interactive shell. The target honours it only while the user there has granted it. Its
-    /// terminal says what it is, so it sends no first line.
+    /// A full shell, on a connection of its own (`shell_command`). The target honours it only while
+    /// the user there has granted it, in a terminal that its helper opens: no call of ours asks sshd
+    /// for one.
     Shell,
     /// One link to a named service of the target, such as a provider server, which carries many
     /// streams (`super::mux`). Its name is in the first line, from `stream_command` only. The target
@@ -170,32 +171,6 @@ enum Mode {
     Try,
     /// Print the settings that would apply, and connect to nothing.
     PrintConfig(Profile),
-    /// Open the master of one shell session: it logs in once, through our askpass, and waits in
-    /// the background for the terminal that attaches. The app closes it when that terminal ends.
-    ShellMaster,
-    /// Ask the master of a shell session to exit.
-    ShellExit,
-}
-
-/// How long the master of a shell waits for its terminal, and stays after the shell ends if the
-/// app could not close it.
-pub const SHELL_MASTER_PERSIST: u64 = 30;
-
-/// The socket name of the master of one shell session: `s` and 31 random hexadecimal characters.
-/// It has the length of a device id, which `socket_fits` counts, and is never one, because `s` is
-/// not hex. Each session has its own, so closing one never cuts another.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShellName(String);
-
-impl ShellName {
-    pub fn random() -> Result<Self, &'static str> {
-        let id = super::identity::random_id()?;
-        Ok(Self(format!("s{}", &id.as_str()[1..])))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl Mode {
@@ -206,8 +181,6 @@ impl Mode {
             Self::Remote(RemoteCommand::Dispatch | RemoteCommand::Shell | RemoteCommand::Stream)
             | Self::ControlExit
             | Self::ControlCheck
-            | Self::ShellMaster
-            | Self::ShellExit
             | Self::Try => Profile::Device,
         }
     }
@@ -461,7 +434,7 @@ impl HostFile {
     fn device(layout: &Layout, destination: &Destination, peer: &DeviceId, mode: Mode) -> Result<Self, &'static str> {
         let alias = known_hosts::alias(peer);
         let path = layout.hosts_dir().join(&alias);
-        if matches!(mode, Mode::ControlCheck | Mode::ControlExit | Mode::ShellExit) && path.is_file() {
+        if matches!(mode, Mode::ControlCheck | Mode::ControlExit) && path.is_file() {
             return Ok(Self { alias, path, temporary: false });
         }
         Self::write(layout, mode.profile(), alias, destination, peer, false)
@@ -540,6 +513,20 @@ pub fn forget_host(layout: &Layout, peer: &DeviceId) {
     let _ = fs::remove_file(layout.hosts_dir().join(known_hosts::alias(peer)));
 }
 
+/// Removes every host file that is not the file of one of `devices`: the file of a try or a
+/// pairing that a crash left behind, and the file of a device that is gone. Run it at launch,
+/// before any call, so no try or pairing is open.
+pub fn sweep_hosts(layout: &Layout, devices: &[DeviceId]) {
+    let Ok(entries) = fs::read_dir(layout.hosts_dir()) else { return };
+    let kept: Vec<String> = devices.iter().map(known_hosts::alias).collect();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !kept.iter().any(|alias| name.to_str() == Some(alias.as_str())) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// One ssh call of ours and the first line that it sends. Keep it until that ssh ends: the host
 /// file of a pairing goes with it.
 pub struct Call {
@@ -566,25 +553,13 @@ impl Call {
 }
 
 fn build(layout: &Layout, host: &HostFile, peer: &DeviceId, mode: Mode) -> Result<Command, &'static str> {
-    build_in(layout, host, peer, mode, None)
-}
-
-/// `build`, with the socket of another master: that of one shell session for the shell modes,
-/// which need one.
-fn build_in(
-    layout: &Layout,
-    host: &HostFile,
-    peer: &DeviceId,
-    mode: Mode,
-    socket: Option<&str>,
-) -> Result<Command, &'static str> {
     let profile = mode.profile();
     let mut command = tool(SSH);
     // The calls that may log in with the device key. Every other call reuses a master or connects
     // to nothing, so it stays in batch mode and gets no askpass.
     let logs_in = matches!(
         mode,
-        Mode::Remote(RemoteCommand::Dispatch | RemoteCommand::Stream) | Mode::Try | Mode::ShellMaster
+        Mode::Remote(RemoteCommand::Dispatch | RemoteCommand::Stream | RemoteCommand::Shell) | Mode::Try
     );
     if logs_in {
         super::askpass::configure(&mut command, &layout.socket_file());
@@ -594,46 +569,21 @@ fn build_in(
     // One socket per peer, so a live master never carries a request meant for another device
     // that took over the address. The name is the validated id, with no `%` token in it. A
     // pairing shares no connection.
-    // A shell never shares the master of the other requests. The line of the key is checked when a
-    // connection is made, so a shared one could carry a terminal that a grant no longer allows. It
-    // has a master of its own, opened by the app right before the terminal starts (`open_shell_master`),
-    // because the terminal is not the app and gets no passphrase.
-    // A try has a connection of its own too, so a live master never answers for another address.
+    // A try has a connection of its own, so a live master never answers for another address.
     // A link (`stream`) has a connection of its own as well: it is one session that lives long and
     // carries all the connections of one service (`super::mux`), so it never shares a master.
-    let own_connection = matches!(mode, Mode::Try | Mode::Remote(RemoteCommand::Stream));
-    let shell_mode = matches!(
-        mode,
-        Mode::Remote(RemoteCommand::Shell) | Mode::ShellMaster | Mode::ShellExit
-    );
-    let name = match (shell_mode, socket) {
-        (true, Some(shell)) => shell.to_owned(),
-        (true, None) => return Err("shellUnavailable"),
-        (false, socket) => socket.unwrap_or(peer.as_str()).to_owned(),
-    };
+    // A shell has one too: the line of the key and the grant are checked when a connection is made,
+    // so a shared one could carry a shell that a grant no longer allows.
+    let own_connection = matches!(mode, Mode::Try | Mode::Remote(RemoteCommand::Stream | RemoteCommand::Shell));
     if let (Profile::Device, Some(directory), false) = (profile, layout.control_dir(), own_connection) {
-        command.arg("-o").arg(format!("ControlPath={}", quote(directory, &format!("/{name}"))?));
+        command.arg("-o").arg(format!("ControlPath={}", quote(directory, &format!("/{}", peer.as_str()))?));
     }
     if logs_in {
         command.args(["-o", "BatchMode=no"]);
     }
     match mode {
-        Mode::Remote(RemoteCommand::Shell) => {
-            // The terminal rides on the master of the shell and never reads the key: without a
-            // master, batch mode makes it fail at once instead of asking for a passphrase.
-            command.args(["-o", "ControlMaster=no", "-t", "-o", "RequestTTY=force"]);
-        }
-        Mode::ShellMaster => {
-            command
-                .args(["-o", "ControlMaster=yes", "-o"])
-                .arg(format!("ControlPersist={SHELL_MASTER_PERSIST}"))
-                .arg("-N");
-        }
-        Mode::ShellExit => {
-            command.args(["-O", "exit"]);
-        }
-        Mode::Remote(RemoteCommand::Stream) => {
-            // It connects alone and never becomes a master. The link carries any bytes, and no
+        Mode::Remote(RemoteCommand::Stream | RemoteCommand::Shell) => {
+            // It connects alone and never becomes a master. The session carries any bytes, and no
             // tilde in them is an escape of ssh.
             command.args(["-o", "ControlMaster=no", "-o", "EscapeChar=none"]);
         }
@@ -656,19 +606,15 @@ fn build_in(
         Mode::Remote(_) | Mode::Try => {
             command.arg(REMOTE_WORD);
         }
-        Mode::ControlExit
-        | Mode::ControlCheck
-        | Mode::PrintConfig(_)
-        | Mode::ShellMaster
-        | Mode::ShellExit => {}
+        Mode::ControlExit | Mode::ControlCheck | Mode::PrintConfig(_) => {}
     }
     Ok(command)
 }
 
 /// The host file of a device and the command of `mode` on it.
-fn device_command(layout: &Layout, destination: &Destination, peer: &DeviceId, mode: Mode, socket: Option<&str>) -> Result<(HostFile, Command), &'static str> {
+fn device_command(layout: &Layout, destination: &Destination, peer: &DeviceId, mode: Mode) -> Result<(HostFile, Command), &'static str> {
     let host = HostFile::device(layout, destination, peer, mode)?;
-    let command = build_in(layout, &host, peer, mode, socket)?;
+    let command = build(layout, &host, peer, mode)?;
     Ok((host, command))
 }
 
@@ -677,54 +623,9 @@ pub fn master_alive(layout: &Layout, destination: &Destination, peer: &DeviceId)
     if layout.control_dir().is_none() {
         return false;
     }
-    device_command(layout, destination, peer, Mode::ControlCheck, None)
+    device_command(layout, destination, peer, Mode::ControlCheck)
         .and_then(|(_host, command)| execute(command, &[], Duration::from_secs(5)))
         .is_ok_and(|done| done.success)
-}
-
-/// Opens the master of one shell session, which a terminal then attaches to. The app starts it,
-/// so it is the only ssh that gets the passphrase. It logs in after the grant, so its line allows a
-/// terminal. The socket is checked to be ours before anyone uses it.
-pub fn open_shell_master(
-    layout: &Layout,
-    destination: &Destination,
-    peer: &DeviceId,
-    shell: &ShellName,
-) -> Result<(), &'static str> {
-    let directory = layout.control_dir().ok_or("shellUnavailable")?;
-    check_private_dir(directory)?;
-    let (_host, command) = device_command(layout, destination, peer, Mode::ShellMaster, Some(shell.as_str()))?;
-    let done = execute(command, &[], Duration::from_secs(20))?;
-    if done.timed_out {
-        return Err("sshTimeout");
-    }
-    if !done.success {
-        return Err(classify_stderr(&done.stderr));
-    }
-    check_own_socket(&directory.join(shell.as_str()))
-}
-
-/// Closes the master of one shell session. Succeeds when it is gone already.
-pub fn close_shell_master(layout: &Layout, destination: &Destination, peer: &DeviceId, shell: &ShellName) {
-    if let Ok((_host, command)) = device_command(layout, destination, peer, Mode::ShellExit, Some(shell.as_str())) {
-        let _ = execute(command, &[], Duration::from_secs(5));
-    }
-}
-
-/// The directory of the masters: ours, a directory, and closed to group and others.
-fn check_private_dir(directory: &Path) -> Result<(), &'static str> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::symlink_metadata(directory).map_err(|_| "shellUnavailable")?;
-    let ours = meta.is_dir() && meta.uid() == super::our_uid() && meta.mode() & 0o077 == 0;
-    ours.then_some(()).ok_or("shellUnavailable")
-}
-
-/// A socket that we own and that is not a link.
-fn check_own_socket(path: &Path) -> Result<(), &'static str> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    let meta = std::fs::symlink_metadata(path).map_err(|_| "shellUnavailable")?;
-    let ours = meta.file_type().is_socket() && meta.uid() == super::our_uid();
-    ours.then_some(()).ok_or("shellUnavailable")
 }
 
 /// Tries one address of a peer: a dispatch session that sends only its first line, on a connection
@@ -779,21 +680,21 @@ pub fn stream_command(
     name: &super::stream::StreamName,
 ) -> Result<Call, &'static str> {
     let mode = Mode::Remote(RemoteCommand::Stream);
-    let (host, command) = device_command(layout, destination, peer, mode, None)?;
+    let (host, command) = device_command(layout, destination, peer, mode)?;
     Ok(Call { command, opening: Opening::Stream(name.clone()), _host: host })
 }
 
-/// The command that opens an interactive shell on the destination, with a terminal, over the
-/// master of its own session. It never reads the key: batch mode makes it fail at once without
-/// that master. Its terminal tells the helper that it is a shell, so it sends no first line, and
-/// the host file of the device stays for it.
+/// The call that opens one full shell on the destination, on a connection of its own, so the
+/// target checks the key line and the grant when it connects and no shared master carries it. The
+/// app starts it and logs in through its askpass. The session asks for no terminal: the helper there
+/// opens its own, and the rest of the session is the frames of `super::terminal`.
 pub fn shell_command(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
-    shell: &ShellName,
-) -> Result<Command, &'static str> {
-    device_command(layout, destination, peer, Mode::Remote(RemoteCommand::Shell), Some(shell.as_str())).map(|(_, command)| command)
+) -> Result<Call, &'static str> {
+    let (host, command) = device_command(layout, destination, peer, Mode::Remote(RemoteCommand::Shell))?;
+    Ok(Call { command, opening: Opening::Shell, _host: host })
 }
 
 /// Closes the multiplexing master of a destination, for example when its device is removed.
@@ -803,7 +704,7 @@ pub fn stop_master(
     destination: &Destination,
     peer: &DeviceId,
 ) -> Result<(), &'static str> {
-    let (_host, command) = device_command(layout, destination, peer, Mode::ControlExit, None)?;
+    let (_host, command) = device_command(layout, destination, peer, Mode::ControlExit)?;
     let done = execute(command, &[], Duration::from_secs(5))?;
     if done.timed_out {
         return Err("sshTimeout");
@@ -984,9 +885,6 @@ mod tests {
         DeviceId::parse(&"ab".repeat(16)).unwrap()
     }
 
-    fn shell_name() -> ShellName {
-        ShellName(format!("s{}", "c".repeat(31)))
-    }
 
     fn layout_at(remote: &str, control: Option<&str>) -> Layout {
         Layout::for_paths(PathBuf::from(remote), control.map(PathBuf::from))
@@ -1185,9 +1083,11 @@ mod tests {
             check(call.args(), &format!("{remote:?}"));
             assert_eq!(call.args().last().map(String::as_str), Some("lw"));
         }
-        check(shell_command(&layout, &destination, &peer(), &shell_name()).unwrap().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect(), "shell");
-        for mode in [Mode::ControlCheck, Mode::ControlExit, Mode::ShellMaster] {
-            let (_host, command) = device_command(&layout, &destination, &peer(), mode, Some(shell_name().as_str())).unwrap();
+        let shell = shell_command(&layout, &destination, &peer()).unwrap();
+        check(shell.args(), "shell");
+        assert_eq!(shell.opening, Opening::Shell);
+        for mode in [Mode::ControlCheck, Mode::ControlExit] {
+            let (_host, command) = device_command(&layout, &destination, &peer(), mode).unwrap();
             check(command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect(), "master");
         }
         // The destination is in the private host file of the device, and nowhere else.
@@ -1198,6 +1098,38 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::metadata(layout.hosts_dir()).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    /// At launch, the host file of a try or a pairing that a crash left behind goes, and so does the
+    /// file of a device that is gone. The file of each device that is kept stays as it is.
+    #[test]
+    fn the_sweep_at_launch_keeps_only_the_host_files_of_current_devices() {
+        let base = scratch("sweep");
+        let remote = base.join("remote");
+        ensure_private_dir(&remote).unwrap();
+        let layout = Layout::for_paths(remote, None);
+        fs::write(layout.config_file(), "Host *\n    BatchMode yes\n").unwrap();
+        fs::write(layout.pairing_config_file(), "Host *\n    IdentityFile pair\n").unwrap();
+        let destination = Destination::parse("me@studio.local").unwrap();
+        let gone = DeviceId::parse(&"cd".repeat(16)).unwrap();
+        let kept = HostFile::device(&layout, &destination, &peer(), Mode::Remote(RemoteCommand::Dispatch)).unwrap();
+        let saved = fs::read(&kept.path).unwrap();
+        drop(HostFile::device(&layout, &destination, &gone, Mode::Remote(RemoteCommand::Dispatch)).unwrap());
+        // A try and a pairing that a crash ended: their files were never dropped.
+        std::mem::forget(HostFile::temporary(&layout, &destination, &peer(), Mode::Try).unwrap());
+        std::mem::forget(HostFile::temporary(&layout, &destination, &peer(), Mode::Remote(RemoteCommand::Pair)).unwrap());
+        fs::write(layout.hosts_dir().join("stray"), "x").unwrap();
+        assert_eq!(fs::read_dir(layout.hosts_dir()).unwrap().count(), 5);
+        sweep_hosts(&layout, &[peer()]);
+        let left: Vec<_> = fs::read_dir(layout.hosts_dir()).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(left, [kept.path.clone()]);
+        assert_eq!(fs::read(&kept.path).unwrap(), saved);
+        // No devices: nothing stays. No folder: nothing to do.
+        sweep_hosts(&layout, &[]);
+        assert_eq!(fs::read_dir(layout.hosts_dir()).unwrap().count(), 0);
+        fs::remove_dir_all(layout.hosts_dir()).unwrap();
+        sweep_hosts(&layout, &[peer()]);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -1237,9 +1169,9 @@ mod tests {
         drop(pairing);
         assert!(!path.exists());
         // A check of the master keeps the file as it is; a call that connects writes its address.
-        let (_h, _c) = device_command(&layout, &trial, &peer(), Mode::ControlCheck, None).unwrap();
+        let (_h, _c) = device_command(&layout, &trial, &peer(), Mode::ControlCheck).unwrap();
         assert_eq!(fs::read_to_string(&device.path).unwrap(), saved);
-        let (_h, _c) = device_command(&layout, &trial, &peer(), Mode::Remote(RemoteCommand::Stream), None).unwrap();
+        let (_h, _c) = device_command(&layout, &trial, &peer(), Mode::Remote(RemoteCommand::Stream)).unwrap();
         assert!(fs::read_to_string(&device.path).unwrap().contains("HostName 10.0.0.9\n"));
         drop(device);
         // The device file stays until the device is removed.
@@ -1365,18 +1297,10 @@ mod tests {
             args_of(&layout, &host("lw-01"), Mode::Remote(RemoteCommand::Pair)),
             ["-F", "/r s/hosts/lw-01", "--", "lw-01", "lw"]
         );
-        // A shell asks for a terminal and rides only on the master of the shell, whose name is
-        // never a device id. Batch mode stops it from asking for a passphrase.
-        let shell: Vec<String> = build_in(&layout, &device, &peer(), Mode::Remote(RemoteCommand::Shell), Some(shell_name().as_str()))
-            .unwrap()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        let socket = format!("ControlPath=\"/tmp/lw-501/{}\"", shell_name().as_str());
-        let path = format!("/r s/hosts/{alias}");
-        assert_eq!(shell, ["-F", &path, "-o", &socket, "-o", "ControlMaster=no", "-t", "-o", "RequestTTY=force", "--", &alias, "lw"]);
-        // A shell names the master of its session, or it is not built at all.
-        assert!(build(&layout, &device, &peer(), Mode::Remote(RemoteCommand::Shell)).is_err());
+        // A shell connects alone as a link does, and may log in. It asks for no terminal: the helper
+        // there opens its own, and sshd never makes one.
+        assert_eq!(args_of(&layout, &device, Mode::Remote(RemoteCommand::Shell)), expected);
+        assert!(!expected.iter().any(|arg| arg == "-t" || arg.contains("RequestTTY")));
         let command = build(&layout, &device, &peer(), Mode::Remote(RemoteCommand::Dispatch)).unwrap();
         assert_eq!(command.get_program(), OsStr::new("/usr/bin/ssh"));
         let mut names: Vec<_> = command
@@ -1396,7 +1320,7 @@ mod tests {
             .find(|(name, _)| *name == "PATH")
             .and_then(|(_, value)| value);
         assert_eq!(path, Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")));
-        // Only a dispatch and a pairing are plain calls: a link needs its name, and a shell its master.
+        // Only a dispatch and a pairing are plain calls: a link needs its name, and a shell has its own call.
         let base = scratch("argv exact");
         let layout = Layout::for_paths(base.clone(), None);
         fs::write(layout.config_file(), "Host *\n").unwrap();
@@ -1804,8 +1728,6 @@ mod tests {
         layout: Layout,
         tokens: Arc<crate::remote::attach::Tokens>,
         destination: Arc<Mutex<Option<Destination>>>,
-        /// The shell masters that the app closed, when their terminal ended.
-        closed: Arc<Mutex<Vec<ShellName>>>,
         /// The provider server that this device serves to a stream, with its providers.
         provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
         /// The Pass-through of this device, while it is on.
@@ -1842,20 +1764,11 @@ mod tests {
         }
 
         /// What `Service::attach` does.
-        fn attach(&self, peer_id: &str, token: &str) -> Result<(ShellName, Vec<String>), &'static str> {
+        fn attach(&self, peer_id: &str, token: &str) -> Result<crate::remote::server::StreamServe, &'static str> {
             self.tokens.take(peer_id, token)?;
             let destination = self.destination.lock().unwrap().clone().ok_or("notPermitted")?;
-            let name = ShellName::random()?;
-            open_shell_master(&self.layout, &destination, &peer(), &name)?;
-            let command = shell_command(&self.layout, &destination, &peer(), &name)?;
-            Ok((name, command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()))
-        }
-
-        fn detach(&self, _peer: &str, name: &ShellName) {
-            if let Some(destination) = self.destination.lock().unwrap().clone() {
-                close_shell_master(&self.layout, &destination, &peer(), name);
-            }
-            self.closed.lock().unwrap().push(name.clone());
+            let opened = crate::remote::attach::open(&self.layout, &destination, &peer())?;
+            Ok(Box::new(move |socket| opened.serve(socket)))
         }
 
         /// What `Dispatcher::provider_stream` does, with the server of the test.
@@ -1902,7 +1815,6 @@ mod tests {
         home: PathBuf,
         tokens: Arc<crate::remote::attach::Tokens>,
         destination: Arc<Mutex<Option<Destination>>>,
-        closed: Arc<Mutex<Vec<ShellName>>>,
         /// The devices that this one knows as peers, as the app socket reads them.
         peers: Arc<crate::remote::peers::Peers>,
         provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
@@ -1994,7 +1906,6 @@ mod tests {
         let answered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let tokens = Arc::new(crate::remote::attach::Tokens::default());
         let destination = Arc::new(Mutex::new(None));
-        let closed = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(Mutex::new(None));
         let pass_through = Arc::new(Mutex::new(None));
         let hub_channels = Arc::new(crate::remote::hub_channels::HubChannels::new(Some(log.clone())));
@@ -2005,7 +1916,6 @@ mod tests {
             layout: layout.clone(),
             tokens: tokens.clone(),
             destination: destination.clone(),
-            closed: closed.clone(),
             provider: provider.clone(),
             pass_through: pass_through.clone(),
             log: log.clone(),
@@ -2017,7 +1927,7 @@ mod tests {
         }
         let app = Server::start(layout.socket_file(), peers.clone(), log.clone(), pairing, answering).ok()?;
         write_config(&layout).ok()?;
-        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed, peers, provider, pass_through, hub_channels })
+        Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, peers, provider, pass_through, hub_channels })
     }
 
     /// The first line of a link to `name`.
@@ -2060,8 +1970,8 @@ mod tests {
             assert_eq!(code, Some(crate::remote::helper::EXIT_APP_NOT_RUNNING), "{line}");
             assert!(text.contains("appNotRunning"), "{text}");
         }
-        // A shell line without a terminal goes the way of a shell, which needs one.
-        assert_eq!(helper_answer(&built, "lw", &Opening::Shell.line()), (Some(crate::remote::helper::EXIT_REFUSED), "A shell needs a terminal.\r\n".to_owned()));
+        // A shell line asks the app as well, which says whether the shell is granted.
+        assert_eq!(helper_answer(&built, "lw", &Opening::Shell.line()), (Some(crate::remote::helper::EXIT_REFUSED), "{\"error\":\"appNotRunning\"}\n".to_owned()));
     }
 
     /// The built app program, when it has the links of this protocol: it takes `lw` and a first line
@@ -3082,101 +2992,153 @@ mod tests {
         stop_master(&rig.layout, &destination, &peer()).unwrap();
     }
 
-    /// The terminal is not the app, so its ssh never gets the passphrase. It attaches to the master
-    /// that the app opened for its session, and without that master it fails at once, asking
-    /// nothing. Each session has its own master, so closing one leaves the other.
-    #[test]
-    fn a_terminal_shell_rides_on_the_master_of_its_own_session() {
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
-            return;
+    /// The built app program, when its helper opens a shell without a terminal from sshd: with no
+    /// app to ask, it answers `appNotRunning` as a line. A program built before it says that a shell
+    /// needs a terminal, so the test skips.
+    fn shell_program() -> Option<PathBuf> {
+        let built = stream_program()?;
+        let (_, text) = helper_answer(&built, "lw", &Opening::Shell.line());
+        if !text.contains("appNotRunning") {
+            eprintln!("skipped: the app program was built before the shell passed through the app. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
+            return None;
         }
-        let Some(user) = crate::remote::access::current_user() else { return };
-        let Some(rig) = rig("sh") else { return };
-        let host = keygen(&rig.base.join("host_key"));
-        let Some(sshd) = server(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key) else { return };
-        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
-        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
-        // The terminal's command: batch mode and no askpass of ours.
-        let terminal = |name: &ShellName| {
-            let command = shell_command(&rig.layout, &destination, &peer(), name).unwrap();
-            assert!(command.get_envs().all(|(name, _)| name != "SSH_ASKPASS"));
-            assert!(!command.get_args().any(|arg| arg == "BatchMode=no"));
-            execute(command, b"", Duration::from_secs(20)).unwrap()
-        };
-        let first = ShellName::random().unwrap();
-        let second = ShellName::random().unwrap();
-        assert_ne!(first, second);
-        let started = Instant::now();
-        let without = terminal(&first);
-        eprintln!("without a master: {:?}", started.elapsed());
-        assert!(!without.success && !without.timed_out, "no master, so no shell");
-        assert_eq!(rig.answered.load(Ordering::SeqCst), 0);
-        let started = Instant::now();
-        open_shell_master(&rig.layout, &destination, &peer(), &first).unwrap();
-        eprintln!("shell master: {:?}", started.elapsed());
-        open_shell_master(&rig.layout, &destination, &peer(), &second).unwrap();
-        assert_eq!(rig.answered.load(Ordering::SeqCst), 2);
-        let with = terminal(&first);
-        assert!(with.success, "{}", with.stderr);
-        assert_eq!(rig.answered.load(Ordering::SeqCst), 2);
-        // The shell masters are not the master of the other requests.
-        assert!(!master_alive(&rig.layout, &destination, &peer()));
-        let control = rig.layout.control_dir().unwrap();
-        close_shell_master(&rig.layout, &destination, &peer(), &first);
-        thread::sleep(Duration::from_millis(200));
-        assert!(!control.join(first.as_str()).exists(), "the closed master is gone");
-        assert!(check_own_socket(&control.join(second.as_str())).is_ok(), "the other session stays");
-        assert!(terminal(&second).success);
-        close_shell_master(&rig.layout, &destination, &peer(), &second);
+        Some(built)
     }
 
-    /// The whole terminal path with the built program: a token that the app issued opens the
-    /// session, the program attaches, and the app closes the master when it ends. A token works
-    /// once, and a caller that is not our program is refused.
-    #[test]
-    fn our_program_attaches_with_a_token_once_and_the_master_closes_after() {
-        use std::io::Write;
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
-            return;
-        }
-        let Some(user) = crate::remote::access::current_user() else { return };
-        let Some(rig) = rig("at") else { return };
-        let host = keygen(&rig.base.join("host_key"));
-        let Some(sshd) = server(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key) else { return };
-        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
-        *rig.destination.lock().unwrap() = Some(Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap());
-        let program = crate::remote::askpass::program().unwrap();
-        let run = |token: &str| {
-            let mut command = crate::spawn::command(&program);
+    /// The terminal program as Terminal runs it, with a pipe for its input, and what it prints.
+    struct Terminal {
+        child: std::process::Child,
+        input: std::process::ChildStdin,
+        screen: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Terminal {
+        fn start(program: &Path, home: &Path, token: &str) -> Self {
+            let mut command = crate::spawn::command(program);
             command
                 .args([crate::remote::attach::WORD, peer().as_str(), token])
                 .env_clear()
-                .env("HOME", &rig.home)
+                .env("HOME", home)
                 .env("PATH", "/usr/bin:/bin")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let done = execute(command, b"", Duration::from_secs(30)).unwrap();
-            assert!(!done.timed_out, "the program did not end");
-            done
-        };
-        let token = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
-        let done = run(&token);
-        assert!(done.success, "{}", done.stderr);
-        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
-        // The app closed that master when the program ended.
-        let until = Instant::now() + Duration::from_secs(5);
-        while rig.closed.lock().unwrap().is_empty() && Instant::now() < until {
-            thread::sleep(Duration::from_millis(20));
+            let mut child = command.spawn().unwrap();
+            let input = child.stdin.take().unwrap();
+            let screen = Arc::new(Mutex::new(Vec::new()));
+            for mut stream in [Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>, Box::new(child.stderr.take().unwrap())] {
+                let screen = screen.clone();
+                thread::spawn(move || {
+                    let mut chunk = [0u8; 4096];
+                    while let Ok(count) = stream.read(&mut chunk) {
+                        if count == 0 {
+                            break;
+                        }
+                        screen.lock().unwrap().extend_from_slice(&chunk[..count]);
+                    }
+                });
+            }
+            Self { child, input, screen }
         }
-        let closed = rig.closed.lock().unwrap().clone();
-        assert_eq!(closed.len(), 1);
-        thread::sleep(Duration::from_millis(200));
-        assert!(!rig.layout.control_dir().unwrap().join(closed[0].as_str()).exists());
+
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.screen.lock().unwrap()).into_owned()
+        }
+
+        fn type_line(&mut self, line: &str) {
+            self.input.write_all(line.as_bytes()).unwrap();
+            self.input.flush().unwrap();
+        }
+
+        fn wait_for(&self, text: &str) {
+            let until = Instant::now() + Duration::from_secs(30);
+            while !self.text().contains(text) {
+                assert!(Instant::now() < until, "{text:?} never came: {:?}", self.text());
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        /// The exit code, within a bound.
+        fn exit_code(&mut self) -> Option<i32> {
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(status) = self.child.try_wait().unwrap() {
+                    return status.code();
+                }
+                if Instant::now() >= until {
+                    let _ = self.child.kill();
+                    panic!("the terminal program did not end: {:?}", self.text());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    use std::io::{Read, Write};
+
+    /// The children of a process, as the kernel lists them.
+    fn children_of(pid: i32) -> Vec<i32> {
+        crate::remote::procs::table().into_iter().filter(|process| process.ppid == pid).map(|process| process.pid).collect()
+    }
+
+    /// The whole shell path with the built program as the terminal program: a token that the app
+    /// issued opens it, the app logs in on an ssh connection of its own, the helper there runs the
+    /// login shell in a terminal of its own, and the program exits with the shell's code. No ssh
+    /// runs under the terminal program, and nothing in the arguments says what the session is.
+    #[test]
+    fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
+        use crate::{devices::ShellUntil, remote::peers::testing::{peer as known, ID_A}};
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(program) = shell_program() else { return };
+        let Some(rig) = rig("sh") else { return };
+        // The target knows this device as ID_A, with a shell granted.
+        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
+        // The login shell reads no startup file of the person who runs the tests, and asks nothing.
+        fs::write(rig.home.join(".zshrc"), "").unwrap();
+        let host = keygen(&rig.base.join("host_key"));
+        let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
+        let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        *rig.destination.lock().unwrap() = Some(Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap());
+
+        let token = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
+        let mut terminal = Terminal::start(&program, &rig.home, &token);
+        terminal.type_line("echo out-$((6*7)) && tty\n");
+        terminal.wait_for("out-42");
+        // The shell has a terminal, which the helper opened. sshd made none.
+        terminal.wait_for("/dev/ttys");
+        assert_eq!(rig.answered.load(Ordering::SeqCst), 1, "the app logged in once, through its askpass");
+        // Nothing under the terminal program: the ssh is a child of the app, and its arguments say only `lw`.
+        let program_pid = i32::try_from(terminal.child.id()).unwrap();
+        assert!(children_of(program_pid).is_empty(), "the terminal program started {:?}", children_of(program_pid));
+        // SAFETY: `getpid` takes no arguments.
+        let app = unsafe { libc::getpid() };
+        let ssh: Vec<i32> = children_of(app).into_iter().filter(|&pid| crate::remote::procs::program(pid).is_some_and(|path| path == Path::new(SSH))).collect();
+        assert!(!ssh.is_empty(), "the app runs the ssh of the shell");
+        for pid in ssh {
+            let args = crate::remote::procs::arguments(pid).unwrap();
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+            assert_eq!(args.last().map(String::as_str), Some("lw"), "{args:?}");
+            // The one path is the host file, under the app's folder, which may hold the account's name.
+            let words = args.iter().filter(|arg| !arg.starts_with('/'));
+            assert!(!words.into_iter().any(|arg| arg.contains(&user) || arg.contains("shell") || arg == "-t"), "{args:?}");
+        }
+        terminal.type_line("exit 3\n");
+        assert_eq!(terminal.exit_code(), Some(3), "{}", terminal.text());
+        let log = fs::read_to_string(&sshd.log).unwrap();
+        assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
+        assert!(!log.contains("Allocated pty") && !log.contains("PTY allocation"), "sshd made no terminal: {log}");
+
         // The same token again, and a made-up one, open nothing.
-        assert!(!run(&token).success);
-        assert!(!run(&"0".repeat(32)).success);
-        assert_eq!(rig.answered.load(Ordering::SeqCst), 1);
+        for spent in [token.clone(), "0".repeat(32)] {
+            let mut again = Terminal::start(&program, &rig.home, &spent);
+            assert_eq!(again.exit_code(), Some(1));
+            assert!(again.text().contains("works once"), "{}", again.text());
+        }
         // This test is not our program: a fresh token is refused to it.
         let fresh = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
         let mut stream = std::os::unix::net::UnixStream::connect(rig.layout.socket_file()).unwrap();
@@ -3188,7 +3150,171 @@ mod tests {
         assert!(answer.contains("shellCaller"), "{answer}");
         let refusals: Vec<String> = rig.log.read().into_iter().filter(|entry| entry.request == "shellAttachRefused").map(|entry| entry.outcome).collect();
         assert!(refusals.contains(&"shellTokenInvalid".to_owned()) && refusals.contains(&"shellCaller".to_owned()), "{refusals:?}");
-        let log = fs::read_to_string(&sshd.log).unwrap();
-        assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
+    }
+
+    /// Job control and Ctrl-C in the terminal of the helper, over the real ssh and the pacer, and the
+    /// end of the grant, which ends the shell at once. The terminal program then exits.
+    #[test]
+    fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
+        use crate::{devices::ShellUntil, remote::peers::testing::{peer as known, ID_A}};
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(program) = shell_program() else { return };
+        let Some(rig) = rig("sj") else { return };
+        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
+        // The login shell reads no startup file of the person who runs the tests, and asks nothing.
+        fs::write(rig.home.join(".zshrc"), "").unwrap();
+        let host = keygen(&rig.base.join("host_key"));
+        let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
+        let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        *rig.destination.lock().unwrap() = Some(Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap());
+
+        let token = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
+        let mut terminal = Terminal::start(&program, &rig.home, &token);
+        // A job in the background, brought to the foreground, and stopped with Ctrl-C.
+        terminal.type_line("sleep 60 & echo job=$!\n");
+        terminal.wait_for("job=");
+        let until = Instant::now() + Duration::from_secs(30);
+        let job: i32 = loop {
+            let text = terminal.text();
+            let found = text.match_indices("job=").find_map(|(at, _)| {
+                text[at + 4..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+            });
+            if let Some(job) = found {
+                break job;
+            }
+            assert!(Instant::now() < until, "{text:?}");
+            thread::sleep(Duration::from_millis(10));
+        };
+        let foreground = |pid: i32| {
+            let out = crate::spawn::command("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).contains('+')
+        };
+        assert!(!foreground(job));
+        terminal.type_line("fg\n");
+        let until = Instant::now() + Duration::from_secs(30);
+        while !foreground(job) {
+            assert!(Instant::now() < until, "fg did not bring the job forward: {:?}", terminal.text());
+            thread::sleep(Duration::from_millis(10));
+        }
+        terminal.type_line("\x03");
+        let until = Instant::now() + Duration::from_secs(30);
+        // SAFETY: signal 0 only checks that the process exists.
+        while unsafe { libc::kill(job, 0) } == 0 {
+            assert!(Instant::now() < until, "Ctrl-C did not reach the foreground job");
+            thread::sleep(Duration::from_millis(10));
+        }
+        terminal.type_line("echo after-$?\n");
+        terminal.wait_for("after-130");
+        // The end of the grant at the target ends the shell, and the program exits with its code.
+        terminal.type_line("sleep 60 & echo second=$!\n");
+        terminal.wait_for("second=");
+        rig.peers.set_shell(ID_A, None).unwrap();
+        rig.app.close_shell(ID_A);
+        // The shell hangs up: sh reports 129 for the signal, zsh catches it and exits with 1.
+        let code = terminal.exit_code();
+        assert!(code.is_some_and(|code| code != 0 && code != 255), "{code:?} {}", terminal.text());
+        let until = Instant::now() + Duration::from_secs(10);
+        while !rig.log.read().into_iter().any(|entry| entry.request == "shellEnd") {
+            assert!(Instant::now() < until, "the end of the shell is not in the log");
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(sshd);
+    }
+
+    /// The terminal program puts its terminal in raw mode while the shell runs, sends the new size
+    /// of the window on SIGWINCH, and puts the terminal back when a signal ends it, so the person's
+    /// terminal is never left raw.
+    #[test]
+    fn the_terminal_program_sends_resizes_and_restores_its_terminal_when_a_signal_ends_it() {
+        use crate::{devices::ShellUntil, remote::peers::testing::{peer as known, ID_A}};
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let Some(program) = shell_program() else { return };
+        let Some(rig) = rig("sr") else { return };
+        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
+        fs::write(rig.home.join(".zshrc"), "").unwrap();
+        let host = keygen(&rig.base.join("host_key"));
+        let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
+        let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
+        known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        *rig.destination.lock().unwrap() = Some(Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap());
+
+        // A terminal for the program, as Terminal gives one.
+        let (mut controller, mut side) = (-1, -1);
+        // SAFETY: `openpty` writes two new descriptors.
+        assert_eq!(unsafe { libc::openpty(&mut controller, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0);
+        // SAFETY: both are new descriptors that nothing else owns.
+        let (controller, side) = unsafe { (OwnedFd::from_raw_fd(controller), OwnedFd::from_raw_fd(side)) };
+        let canonical = |fd: &OwnedFd| {
+            // SAFETY: the struct is plain data, and `tcgetattr` fills it.
+            let mut settings: libc::termios = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::tcgetattr(fd.as_raw_fd(), &mut settings) }, 0);
+            settings.c_lflag & libc::ICANON != 0 && settings.c_lflag & libc::ECHO != 0
+        };
+        assert!(canonical(&side));
+        let token = rig.tokens.issue(&peer(), Duration::from_secs(60)).unwrap();
+        let mut command = crate::spawn::command(&program);
+        command
+            .args([crate::remote::attach::WORD, peer().as_str(), &token])
+            .env_clear()
+            .env("HOME", &rig.home)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::from(side.try_clone().unwrap()))
+            .stdout(Stdio::from(side.try_clone().unwrap()))
+            .stderr(Stdio::from(side.try_clone().unwrap()));
+        let mut child = command.spawn().unwrap();
+        // What the program prints comes out of the controlling side.
+        let screen = Arc::new(Mutex::new(Vec::new()));
+        {
+            let (screen, mut reader) = (screen.clone(), fs::File::from(controller.try_clone().unwrap()));
+            thread::spawn(move || {
+                let mut chunk = [0u8; 4096];
+                while let Ok(count) = std::io::Read::read(&mut reader, &mut chunk) {
+                    if count == 0 {
+                        break;
+                    }
+                    screen.lock().unwrap().extend_from_slice(&chunk[..count]);
+                }
+            });
+        }
+        let mut keyboard = fs::File::from(controller.try_clone().unwrap());
+        std::io::Write::write_all(&mut keyboard, b"echo up-$((40+2))\r").unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !String::from_utf8_lossy(&screen.lock().unwrap()).contains("up-42") {
+            assert!(Instant::now() < until, "{:?}", String::from_utf8_lossy(&screen.lock().unwrap()));
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!canonical(&side), "raw while the shell runs");
+        // A new size of the window reaches the terminal of the shell on the other device. This
+        // terminal is not the program's controlling one, so the test sends the signal itself.
+        // SAFETY: the struct is plain data; `TIOCSWINSZ` reads it, and `kill` signals our child.
+        unsafe {
+            let mut size: libc::winsize = std::mem::zeroed();
+            (size.ws_row, size.ws_col) = (33, 77);
+            libc::ioctl(controller.as_raw_fd(), libc::TIOCSWINSZ, &size);
+            libc::kill(i32::try_from(child.id()).unwrap(), libc::SIGWINCH);
+        }
+        std::io::Write::write_all(&mut keyboard, b"echo size-$(stty size | tr ' ' x)\r").unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !String::from_utf8_lossy(&screen.lock().unwrap()).contains("size-33x77") {
+            assert!(Instant::now() < until, "{:?}", String::from_utf8_lossy(&screen.lock().unwrap()));
+            thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: the test started this process.
+        unsafe { libc::kill(i32::try_from(child.id()).unwrap(), libc::SIGTERM) };
+        let status = child.wait().unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(libc::SIGTERM), "the signal ends it as a signal does");
+        assert!(canonical(&side), "the terminal is back as it was");
+        drop(sshd);
     }
 }

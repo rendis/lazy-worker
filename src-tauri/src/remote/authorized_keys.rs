@@ -2,9 +2,10 @@
 //!
 //! A managed line ends with the comment `lazy-worker:<id>`. Only those lines are ever changed.
 //! Every other line keeps its exact bytes and its place. A managed line grants one thing: to run
-//! this app's helper for one peer, from the networks listed. The line has no terminal (`pty`)
-//! until the user grants a full shell to that peer at this device, and it loses `pty` again when
-//! the grant ends.
+//! this app's helper for one peer, from the networks listed. No line ever lets sshd make a terminal
+//! (`pty`): a full shell gets the terminal that the helper opens, so a line has the same bytes in
+//! every state of the grant. A line of an older build that still has `pty` is written again
+//! without it at the next refresh, which runs at launch.
 
 use super::{
     identity::{parse_public_key, DeviceId},
@@ -127,22 +128,20 @@ fn check_helper(path: &Path) -> Result<&str, &'static str> {
 }
 
 /// The line for one peer. The networks are the defaults, `TAILNET` when `tailnet`, and the user's
-/// extra ones. `shell` adds `pty`, which lets the peer ask for a terminal. The line still runs
-/// only our helper.
+/// extra ones. It runs only our helper, and `restrict` keeps every other right of sshd off, a
+/// terminal included.
 pub fn render(
     id: &str,
     public_key: &str,
     networks: &[String],
     tailnet: bool,
     helper: &Path,
-    shell: bool,
 ) -> Result<String, &'static str> {
     let id = DeviceId::parse(id)?;
     let key = parse_public_key(public_key)?;
     let helper = check_helper(helper)?;
     Ok(format!(
-        "restrict,{}from=\"{}\",command=\"\\\"{}\\\" remote --peer {}\" {} {}{}",
-        if shell { "pty," } else { "" },
+        "restrict,from=\"{}\",command=\"\\\"{}\\\" remote --peer {}\" {} {}{}",
         allowed_networks(networks, tailnet)?.join(","),
         helper,
         id.as_str(),
@@ -242,8 +241,7 @@ impl AuthorizedKeys {
     }
 
     pub fn install(&self, peer: &Peer, networks: &[String]) -> Result<(), &'static str> {
-        let shell = peer.permissions.shell;
-        let line = render(&peer.id, &peer.public_key, networks, (self.tailnet)(), &self.trusted_helper()?, shell)?;
+        let line = render(&peer.id, &peer.public_key, networks, (self.tailnet)(), &self.trusted_helper()?)?;
         self.rewrite(
             BTreeMap::from([(peer.id.clone(), Some(line))]),
             Others::Keep,
@@ -274,14 +272,14 @@ impl AuthorizedKeys {
     }
 
     /// Renders every managed line again, for instance after the app moved, a shell grant ended, or
-    /// this Mac joined or left a tailnet (it runs at launch). A managed line of an id that is not in `peers` is dropped, a line of a peer is written as this
+    /// this Mac joined or left a tailnet (it runs at launch). A line of an older build with `pty`
+    /// gets the line of today. A managed line of an id that is not in `peers` is dropped, a line of a peer is written as this
     /// app writes it, and a peer without a line gets one. Only a pairing line of our exact text stays.
     pub fn refresh_all(&self, peers: &[Peer], networks: &[String]) -> Result<(), &'static str> {
         let mut wanted = BTreeMap::new();
         let tailnet = (self.tailnet)();
         for peer in peers {
-            let shell = peer.permissions.shell;
-            let line = render(&peer.id, &peer.public_key, networks, tailnet, &self.trusted_helper()?, shell)?;
+            let line = render(&peer.id, &peer.public_key, networks, tailnet, &self.trusted_helper()?)?;
             wanted.insert(peer.id.clone(), Some(line));
         }
         self.rewrite_with(wanted, Others::Drop { pairing: true }, networks)
@@ -303,13 +301,13 @@ impl AuthorizedKeys {
         [false, true].into_iter().any(|tailnet| render_pairing(networks, tailnet, &helper, expiry).is_ok_and(|ours| ours == text))
     }
 
-    /// Whether a line is the line of a paired peer, exactly as this app writes it, with `pty` or
-    /// without it, on a tailnet or off one (the file may lag the grant or the network by one rewrite).
+    /// Whether a line is the line of a paired peer, exactly as this app writes it, on a tailnet or
+    /// off one (the file may lag the network by one rewrite). A line with `pty` is not ours.
     fn is_peer_line(&self, line: &[u8], id: &str, peers: &[Peer], networks: &[String]) -> bool {
         let Some(peer) = peers.iter().find(|peer| peer.id == id) else { return false };
         let helper = self.line_helper();
-        [(false, false), (true, false), (false, true), (true, true)].into_iter().any(|(shell, tailnet)| {
-            render(&peer.id, &peer.public_key, networks, tailnet, &helper, shell).is_ok_and(|ours| ours.as_bytes() == line)
+        [false, true].into_iter().any(|tailnet| {
+            render(&peer.id, &peer.public_key, networks, tailnet, &helper).is_ok_and(|ours| ours.as_bytes() == line)
         })
     }
 
@@ -460,7 +458,7 @@ mod tests {
 
     #[test]
     fn the_line_has_the_exact_text_with_a_path_with_spaces() {
-        let line = render(ID_A, KEY, &["203.0.113.0/24".into()], false, Path::new(HELPER), false).unwrap();
+        let line = render(ID_A, KEY, &["203.0.113.0/24".into()], false, Path::new(HELPER)).unwrap();
         let expected = format!(
             "restrict,from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10,203.0.113.0/24\",\
 command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}"
@@ -470,12 +468,12 @@ command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}"
         assert!(!line.contains("127.0.0.1"));
         assert!(!line.contains(TAILNET), "carrier-grade NAT is not a default");
         // On a tailnet its range stands after the private IPv4 networks, as lines had it before.
-        let tailnet = render(ID_A, KEY, &["203.0.113.0/24".into()], true, Path::new(HELPER), false).unwrap();
+        let tailnet = render(ID_A, KEY, &["203.0.113.0/24".into()], true, Path::new(HELPER)).unwrap();
         assert_eq!(tailnet, expected.replace("169.254.0.0/16,", "169.254.0.0/16,100.64.0.0/10,"));
         // An extra network that is already a default is not listed twice.
-        let again = render(ID_A, KEY, &["10.0.0.0/8".into()], false, Path::new(HELPER), false).unwrap();
+        let again = render(ID_A, KEY, &["10.0.0.0/8".into()], false, Path::new(HELPER)).unwrap();
         assert_eq!(again.matches("10.0.0.0/8").count(), 1);
-        let again = render(ID_A, KEY, &[TAILNET.into()], true, Path::new(HELPER), false).unwrap();
+        let again = render(ID_A, KEY, &[TAILNET.into()], true, Path::new(HELPER)).unwrap();
         assert_eq!(again.matches(TAILNET).count(), 1);
     }
 
@@ -609,7 +607,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
             "/a/\u{7f}",
         ] {
             assert_eq!(
-                render(ID_A, KEY, &[], false, Path::new(path), false),
+                render(ID_A, KEY, &[], false, Path::new(path)),
                 Err("helperPathInvalid"),
                 "{path:?}"
             );
@@ -620,9 +618,9 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     #[test]
     fn a_bad_id_key_or_network_is_refused() {
         let helper = Path::new(HELPER);
-        assert!(render("short", KEY, &[], false, helper, false).is_err());
-        assert!(render(ID_A, "ssh-rsa AAAA", &[], false, helper, false).is_err());
-        assert!(render(ID_A, KEY, &["10.0.0.0/8\",command=\"x".into()], false, helper, false).is_err());
+        assert!(render("short", KEY, &[], false, helper).is_err());
+        assert!(render(ID_A, "ssh-rsa AAAA", &[], false, helper).is_err());
+        assert!(render(ID_A, KEY, &["10.0.0.0/8\",command=\"x".into()], false, helper).is_err());
     }
 
     #[test]
@@ -674,8 +672,8 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     #[test]
     fn install_replaces_in_place_and_duplicates_collapse() {
         let (home, keys) = keys("ak-dup");
-        let a = render(ID_A, KEY, &[], false, Path::new(HELPER), false).unwrap();
-        let b = render(ID_B, KEY, &[], false, Path::new(HELPER), false).unwrap();
+        let a = render(ID_A, KEY, &[], false, Path::new(HELPER)).unwrap();
+        let b = render(ID_B, KEY, &[], false, Path::new(HELPER)).unwrap();
         fs::create_dir(home.join(".ssh")).unwrap();
         fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
         let old = a.replace("10.0.0.0/8,", "");
@@ -838,37 +836,31 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     }
 
     #[test]
-    fn a_shell_grant_adds_pty_to_the_line_and_the_end_of_it_takes_it_away() {
+    fn a_line_never_carries_pty_in_any_state_of_the_grant_and_an_old_one_loses_it() {
         let from = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10\"";
         let command = format!("command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}");
-        let without = format!("restrict,{from},{command}");
-        let with = format!("restrict,pty,{from},{command}");
-        assert_eq!(render(ID_A, KEY, &[], false, Path::new(HELPER), false).unwrap(), without);
-        assert_eq!(render(ID_A, KEY, &[], false, Path::new(HELPER), true).unwrap(), with);
+        let line = format!("restrict,{from},{command}");
+        assert_eq!(render(ID_A, KEY, &[], false, Path::new(HELPER)).unwrap(), line);
 
         let (home, keys) = keys("ak-shell");
-        let mut shell_peer = peer(ID_A, "A");
-        keys.install(&shell_peer, &[]).unwrap();
-        keys.install(&peer(ID_B, "B"), &[]).unwrap();
         let text = |home: &Path| String::from_utf8(contents(home)).unwrap();
-        assert_eq!(text(&home).lines().next().unwrap(), without);
-        // The grant rewrites that peer's line in place and leaves the other line alone.
-        shell_peer.permissions.shell = true;
-        keys.install(&shell_peer, &[]).unwrap();
-        let granted = text(&home);
-        assert_eq!(granted.lines().next().unwrap(), with);
-        assert_eq!(granted.lines().count(), 2);
-        assert!(!granted.lines().nth(1).unwrap().contains("pty"));
-        // The end of the grant restores the exact first text.
-        shell_peer.permissions.shell = false;
-        keys.install(&shell_peer, &[]).unwrap();
-        assert_eq!(text(&home).lines().next().unwrap(), without);
-        // A refresh renders `pty` for a peer that has the grant, and only for it.
-        let mut granted_peer = peer(ID_B, "B");
-        granted_peer.permissions.shell = true;
-        keys.refresh_all(&[peer(ID_A, "A"), granted_peer], &[]).unwrap();
-        let lines: Vec<String> = text(&home).lines().map(str::to_owned).collect();
-        assert!(!lines[0].contains("pty") && lines[1].contains("restrict,pty,"));
+        let mut shell_peer = peer(ID_A, "A");
+        keys.install(&peer(ID_B, "B"), &[]).unwrap();
+        // The same bytes before a grant, during it, and after it.
+        for granted in [false, true, false] {
+            shell_peer.permissions.shell = granted;
+            keys.install(&shell_peer, &[]).unwrap();
+            keys.refresh_all(&[shell_peer.clone(), peer(ID_B, "B")], &[]).unwrap();
+            assert!(!text(&home).contains("pty"), "{granted}");
+            assert!(text(&home).lines().any(|written| written == line), "{granted}");
+        }
+        // A line of an older build, with `pty`, is not ours, and a refresh writes the line of today.
+        fs::write(home.join(".ssh/authorized_keys"), format!("restrict,pty,{from},{command}\n")).unwrap();
+        let paired = [peer(ID_A, "A")];
+        let with_old = keys.foreign_digest(&paired, &[]).unwrap();
+        keys.refresh_all(&paired, &[]).unwrap();
+        assert_eq!(text(&home), format!("{line}\n"));
+        assert_ne!(keys.foreign_digest(&paired, &[]).unwrap(), with_old);
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -884,7 +876,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
         fs::write(&file, "ssh-ed25519 AAAAuser user@host\n# note\n").unwrap();
         let base = keys.foreign_digest(&paired, &[]).unwrap();
         assert_ne!(base, empty);
-        // Our lines, with and without `pty`, an install, a removal, and a pairing line do not move it.
+        // Our lines in every state of the grant, an install, a removal, and a pairing line do not move it.
         let mut shell_peer = peer(ID_A, "A");
         keys.install(&shell_peer, &[]).unwrap();
         keys.install_pairing(&[], "202611231215").unwrap();

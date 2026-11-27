@@ -1,9 +1,11 @@
 //! The full shell, on both sides.
 //!
 //! On the target, a `Watch` follows the shell sessions and compares `~/.ssh/authorized_keys` before
-//! and after, because a shell can leave a key behind. On the controller, a script runs our program
-//! in Terminal with a token that works once, and the app opens the connection (see `attach`). The script is the only place where a command line is written
-//! as text, so every value in it is checked and single-quoted.
+//! and after, because a shell can leave a key behind; the helper there runs the shell in a terminal
+//! of its own (`helper::shell_session`). On the controller, a script runs our program in Terminal
+//! with a token that works once. The program runs no ssh: the app opens the shell on a connection of
+//! its own and relays it (see `attach`). The script is the only place where a command line is
+//! written as text, so every value in it is checked and single-quoted.
 
 use super::ensure_private_dir;
 use crate::devices::KeysWarning;
@@ -155,8 +157,8 @@ fn command_line(program: &OsStr, args: &[&OsStr]) -> Result<String, &'static str
     Ok(line)
 }
 
-/// The text of the script: it removes itself, then replaces itself with ssh. The file is gone
-/// before ssh starts, so nothing stays on disk whether ssh runs or not.
+/// The text of the script: it removes itself, then replaces itself with our program. The file is
+/// gone before the program starts, so nothing stays on disk whether it runs or not.
 pub fn script_text(
     script: &Path,
     program: &OsStr,

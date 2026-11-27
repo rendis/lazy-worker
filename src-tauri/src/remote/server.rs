@@ -48,6 +48,8 @@ const MAX_SHELLS_PER_PEER: usize = 2;
 /// shares (`stream::StreamName`). They count apart too. Each link carries at most `mux::MAX_STREAMS`
 /// requests or tunnels at once.
 pub const MAX_STREAMS_PER_PEER: usize = 64;
+/// Terminal shells that this device may have open at once on one device that it controls.
+const MAX_TERMINALS_PER_DEVICE: usize = 8;
 /// Open screen links that one paired device may have: its one link, and a new one that replaces it.
 const MAX_SCREENS_PER_PEER: usize = 2;
 /// For every write to a stream. An answer that streams waits on the client of the other device.
@@ -90,14 +92,11 @@ pub trait Handler: Send + Sync + 'static {
     fn shell_started(&self, _peer: &str) {}
     fn shell_ended(&self, _peer: &str) {}
 
-    /// Opens the master of a terminal shell for a valid token, and answers its name and the ssh
-    /// arguments that attach to it. See `attach`. The default refuses.
-    fn attach(&self, _peer: &str, _token: &str) -> Result<(super::ssh::ShellName, Vec<String>), &'static str> {
+    /// Opens a terminal shell on the device `peer`, which this one controls, for a valid token, and
+    /// answers what relays it to the program of the terminal. See `attach`. The default refuses.
+    fn attach(&self, _peer: &str, _token: &str) -> Result<StreamServe, &'static str> {
         Err("shellUnavailable")
     }
-
-    /// The terminal of that shell ended. The default does nothing.
-    fn detach(&self, _peer: &str, _name: &super::ssh::ShellName) {}
 
     /// The passphrase of the device key for an `ssh` of this app, or why it is refused. See
     /// `askpass::answer`. The default refuses.
@@ -246,6 +245,8 @@ enum Use {
     Stream,
     /// A screen link, which losing Screen ends on its own.
     Screen,
+    /// A terminal shell of this app on a device that it controls, named by that device.
+    Terminal,
 }
 
 /// One listed connection. A shell session and a stream are listed too, so that revoking, cutting,
@@ -386,6 +387,11 @@ impl Server {
     pub fn close_streams(&self, id: &str) {
         self.close_kind(id, Use::Stream);
         self.close_kind(id, Use::Screen);
+    }
+
+    /// Ends the terminal shells that this app opened on a device it controls, when it is removed.
+    pub fn close_terminals(&self, id: &str) {
+        self.close_kind(id, Use::Terminal);
     }
 
     /// Ends the screen links of one peer, when it loses Screen.
@@ -695,26 +701,35 @@ fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
     }
 }
 
-/// Opens a terminal shell for this app's own program with a valid token, then waits for the
-/// terminal to end and closes its master. A refusal is a security event.
-fn serve_attach(mut reader: BufReader<Dripped>, mut writer: UnixStream, shared: &Shared, attach: &AttachBody) {
-    let outcome = if shared.handler.confirms(&writer, askpass::Claim::Attach) { shared.handler.attach(&attach.peer, &attach.token) } else { Err("shellCaller") };
-    let (name, args) = match outcome {
-        Ok(opened) => opened,
-        Err(code) => {
-            let _ = shared.log.append(&Entry::new(None, None, "shellAttachRefused", code));
-            let _ = writer.write_all(error_line(code).as_bytes());
-            return;
-        }
+/// Opens a terminal shell for this app's own program with a valid token, and relays it until the
+/// program or the shell ends. It is listed under its device, so removing the device or stopping
+/// the app ends it. A refusal is a security event.
+fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: UnixStream, slot: &mut Slot, shared: &Shared, attach: &AttachBody) {
+    let refuse = |writer: &mut UnixStream, code: &str| {
+        let _ = shared.log.append(&Entry::new(None, None, "shellAttachRefused", code));
+        let _ = writer.write_all(error_line(code).as_bytes());
     };
-    if writer.write_all(format!("{}\n", serde_json::json!({ "ok": args })).as_bytes()).is_ok() {
-        // The program sends nothing more. The read ends when it exits and the socket closes.
-        let stream = &mut reader.get_mut().stream;
-        let _ = stream.set_read_timeout(None);
-        let mut sink = [0u8; 256];
-        while matches!(stream.read(&mut sink), Ok(count) if count > 0) {}
+    // The program sends nothing before it hears `ok`.
+    if !reader.buffer().is_empty() {
+        return refuse(&mut writer, "badHello");
     }
-    shared.handler.detach(&attach.peer, &name);
+    if !shared.handler.confirms(&writer, askpass::Claim::Attach) {
+        return refuse(&mut writer, "shellCaller");
+    }
+    let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "shellUnavailable") };
+    if DeviceId::parse(&attach.peer).is_err() {
+        return refuse(&mut writer, "shellTokenInvalid");
+    }
+    if register(shared, slot, &attach.peer, MAX_TERMINALS_PER_DEVICE, listed, Use::Terminal).is_err() {
+        return refuse(&mut writer, "busy");
+    }
+    let serve = match shared.handler.attach(&attach.peer, &attach.token) {
+        Ok(serve) => serve,
+        Err(code) => return refuse(&mut writer, code),
+    };
+    if writer.write_all(format!("{}\n", super::attach::OPENED).as_bytes()).is_ok() {
+        serve(reader.into_inner().stream);
+    }
 }
 
 /// Refuses a caller that is not the helper of the line it names, as a security event of no device:
@@ -763,7 +778,7 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         if peer.is_some() || pair.is_some() || shell.is_some() || askpass.is_some() || stream.is_some() {
             return reply(&mut writer, "badHello");
         }
-        return serve_attach(reader, writer, &shared, &attach);
+        return serve_attach(reader, writer, registered, &mut slot, &shared, &attach);
     }
     if let Some(prompt) = askpass {
         if peer.is_some() || pair.is_some() || shell.is_some() || stream.is_some() || prompt.len() > askpass::MAX_PROMPT {
@@ -2142,39 +2157,177 @@ mod tests {
     }
 
     // The shell sessions: a real helper function, the real server, and `sh` in place of the login shell.
+    // The helper opens its own terminal for it.
 
     fn grant_shell(setup: &Setup, id: &str, until: crate::devices::ShellUntil) {
         setup.pair(id, true, false);
         setup.peers.set_shell(id, Some(until)).unwrap();
     }
 
-    /// Runs the helper's shell session on a thread. The stand-in shell writes the id of its `sleep` to the file.
-    fn start_shell(setup: &Setup, id: &str, pids: &PathBuf) -> (Sink, std::sync::mpsc::Receiver<i32>) {
-        let (socket, peer, pids) = (setup.socket.clone(), DeviceId::parse(id).unwrap(), pids.clone());
+    /// A shell session of the helper on a thread: what it printed, its exit code when it ends, and
+    /// the input of the other device, which stays open while the test holds it.
+    struct ShellRun {
+        sink: Sink,
+        result: std::sync::mpsc::Receiver<i32>,
+        input: UnixStream,
+    }
+
+    fn run_shell(setup: &Setup, id: &str, build: impl FnOnce(&std::path::Path) -> std::process::Command + Send + 'static) -> ShellRun {
+        let (socket, peer) = (setup.socket.clone(), DeviceId::parse(id).unwrap());
         let sink = Sink::default();
         let (done, result) = std::sync::mpsc::channel();
+        let (input, theirs) = UnixStream::pair().unwrap();
         let output = sink.clone();
         thread::spawn(move || {
-            use std::os::unix::process::CommandExt;
             let code = helper::shell_session_with(
                 &socket,
                 &peer,
-                true,
+                theirs,
                 Some(PathBuf::from("/bin/sh")),
                 &helper::Output::new(output),
                 Duration::from_millis(500),
-                move |_| {
-                    let mut command = crate::spawn::command("/bin/sh");
-                    command
-                        .args(["-c", &format!("sleep 60 & echo $! > '{}'; wait", pids.display())])
-                        .stdin(std::process::Stdio::null())
-                        .process_group(0);
-                    command
-                },
+                build,
             );
             let _ = done.send(code);
         });
-        (sink, result)
+        ShellRun { sink, result, input }
+    }
+
+    /// The stand-in shell writes the id of its `sleep` to the file.
+    fn start_shell(setup: &Setup, id: &str, pids: &PathBuf) -> ShellRun {
+        let pids = pids.clone();
+        run_shell(setup, id, move |_| {
+            let mut command = crate::spawn::command("/bin/sh");
+            command.args(["-c", &format!("sleep 60 & echo $! > '{}'; wait", pids.display())]);
+            command
+        })
+    }
+
+    /// The frames that the helper sent after its first line, and that line.
+    fn frames_of(sink: &Sink) -> (String, Vec<crate::remote::terminal::Frame>) {
+        let bytes = sink.0.lock().unwrap().clone();
+        let Some(end) = bytes.iter().position(|&byte| byte == b'\n') else { return (String::new(), Vec::new()) };
+        let mut rest = std::io::Cursor::new(bytes[end + 1..].to_vec());
+        let mut frames = Vec::new();
+        while let Ok(Some(frame)) = crate::remote::terminal::Frame::read(&mut rest) {
+            frames.push(frame);
+        }
+        (String::from_utf8_lossy(&bytes[..=end]).into_owned(), frames)
+    }
+
+    /// What the shell printed so far.
+    fn screen(sink: &Sink) -> String {
+        let bytes: Vec<u8> = frames_of(sink).1.into_iter().flat_map(|frame| match frame {
+            crate::remote::terminal::Frame::Data(bytes) => bytes,
+            _ => Vec::new(),
+        }).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn wait_for_screen(sink: &Sink, text: &str) {
+        let until = Instant::now() + Duration::from_secs(15);
+        while !screen(sink).contains(text) {
+            assert!(Instant::now() < until, "{text:?} never came: {:?}", screen(sink));
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn type_keys(input: &mut UnixStream, text: &[u8]) {
+        for chunk in text.chunks(crate::remote::terminal::MAX_KEYS) {
+            input.write_all(&crate::remote::terminal::Frame::Keys(chunk.to_vec()).encode()).unwrap();
+        }
+    }
+
+    /// The process id after `marker=` on the screen. The echo of the typed line shows `$!` there.
+    fn number_after(sink: &Sink, marker: &str) -> i32 {
+        wait_for_screen(sink, marker);
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let text = screen(sink);
+            let found = text.match_indices(marker).find_map(|(at, _)| {
+                let digits: String = text[at + marker.len()..].chars().take_while(char::is_ascii_digit).collect();
+                digits.parse().ok()
+            });
+            if let Some(pid) = found {
+                return pid;
+            }
+            assert!(Instant::now() < until, "no number after {marker}: {text:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `ps` says `+` for a process in the foreground group of its terminal.
+    fn in_foreground(pid: i32) -> bool {
+        let out = crate::spawn::command("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains('+')
+    }
+
+    /// A shell with job control and no startup files of the user.
+    fn bash(_: &std::path::Path) -> std::process::Command {
+        let mut command = crate::spawn::command("/bin/bash");
+        command.args(["--noprofile", "--norc", "-i"]).env("PS1", "$ ").env_remove("PROMPT_COMMAND");
+        command
+    }
+
+    #[test]
+    fn the_helper_runs_the_shell_in_a_terminal_of_its_own_with_job_control_signals_and_size() {
+        use crate::{devices::ShellUntil, remote::terminal::Frame};
+        let setup = setup("shell-pty");
+        grant_shell(&setup, ID_A, ShellUntil::OFF);
+        let mut shell = run_shell(&setup, ID_A, bash);
+        wait_for_screen(&shell.sink, "$ ");
+        assert_eq!(frames_of(&shell.sink).0, "{\"ok\":\"shell\"}\n");
+        // It is a terminal, with the type that the helper sets and the size that a resize sends.
+        shell.input.write_all(&Frame::Resize { rows: 41, cols: 132 }.encode()).unwrap();
+        type_keys(&mut shell.input, b"tty -s && echo is-$TERM-$(stty size | tr ' ' x)\n");
+        wait_for_screen(&shell.sink, "is-xterm-256color-41x132");
+        // A fake key changes nothing and gets one small answer.
+        shell.input.write_all(&Frame::Keys(Vec::new()).encode()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !frames_of(&shell.sink).1.contains(&Frame::Chaff) {
+            assert!(Instant::now() < until, "no answer to a fake key");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Job control: a job in the background comes to the foreground, and Ctrl-C reaches it.
+        type_keys(&mut shell.input, b"sleep 60 & echo job=$!\n");
+        let job = number_after(&shell.sink, "job=");
+        assert!(!in_foreground(job), "a background job is not in the foreground");
+        type_keys(&mut shell.input, b"fg\n");
+        let until = Instant::now() + Duration::from_secs(15);
+        while !in_foreground(job) {
+            assert!(Instant::now() < until, "fg did not bring the job forward");
+            thread::sleep(Duration::from_millis(10));
+        }
+        type_keys(&mut shell.input, b"\x03");
+        assert!(process_gone(job), "Ctrl-C did not reach the foreground job");
+        type_keys(&mut shell.input, b"echo after-$?\n");
+        wait_for_screen(&shell.sink, "after-130");
+        // Its exit code comes back as the last frame.
+        type_keys(&mut shell.input, b"exit 7\n");
+        assert_eq!(shell.result.recv_timeout(Duration::from_secs(10)).unwrap(), 7);
+        assert_eq!(frames_of(&shell.sink).1.last(), Some(&Frame::Exit(7)));
+    }
+
+    #[test]
+    fn a_frame_that_breaks_a_rule_or_the_end_of_the_input_ends_the_shell() {
+        use crate::{devices::ShellUntil, remote::terminal::Frame};
+        for ending in ["data", "exit", "garbage", "close"] {
+            let setup = setup("shell-bad");
+            grant_shell(&setup, ID_A, ShellUntil::OFF);
+            let pids = setup.dir.join("pids");
+            let mut shell = start_shell(&setup, ID_A, &pids);
+            let sleeping = sleeper(&pids);
+            match ending {
+                // Only paced input comes from the other device.
+                "data" => shell.input.write_all(&Frame::Data(b"id\n".to_vec()).encode()).unwrap(),
+                "exit" => shell.input.write_all(&Frame::Exit(0).encode()).unwrap(),
+                "garbage" => shell.input.write_all(&[9, 0, 1, 0]).unwrap(),
+                _ => shell.input.shutdown(std::net::Shutdown::Both).unwrap(),
+            }
+            let code = shell.result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
+            assert_eq!(code, 128 + libc::SIGHUP, "{ending}");
+            assert!(process_gone(sleeping), "{ending}: the shell group is still running");
+        }
     }
 
     fn sleeper(pids: &PathBuf) -> i32 {
@@ -2213,14 +2366,14 @@ mod tests {
             let code = helper::shell_session_with(
                 &setup.socket,
                 &DeviceId::parse(ID_A).unwrap(),
-                true,
+                std::io::empty(),
                 Some(PathBuf::from("/bin/sh")),
                 &helper::Output::new(sink.clone()),
                 Duration::from_secs(1),
                 |_| panic!("no shell may start"),
             );
             assert_eq!(code, helper::EXIT_REFUSED);
-            assert_eq!(sink.text(), "Full shell is off on this device.\r\n");
+            assert_eq!(sink.text(), "{\"error\":\"notPermitted\"}\n");
         }
         assert!(!shell_open(&setup));
         let log = setup.log.read();
@@ -2230,7 +2383,7 @@ mod tests {
         let stranger = DeviceId::parse(ID_B).unwrap();
         let sink = Sink::default();
         let code = helper::shell_session_with(
-            &setup.socket, &stranger, true, Some(PathBuf::from("/bin/sh")), &helper::Output::new(sink.clone()),
+            &setup.socket, &stranger, std::io::empty(), Some(PathBuf::from("/bin/sh")), &helper::Output::new(sink.clone()),
             Duration::from_secs(1), |_| panic!("no shell may start"),
         );
         assert_eq!(code, helper::EXIT_REFUSED);
@@ -2261,7 +2414,7 @@ mod tests {
             let setup = setup("shell-ends");
             grant_shell(&setup, ID_A, ShellUntil::OFF);
             let pids = setup.dir.join("pids");
-            let (_sink, result) = start_shell(&setup, ID_A, &pids);
+            let shell = start_shell(&setup, ID_A, &pids);
             let sleeping = sleeper(&pids);
             assert!(shell_open(&setup), "{ending}");
             // A shell is not a connection that makes the device show as connected.
@@ -2281,8 +2434,10 @@ mod tests {
                 }
                 _ => setup.server.stop(),
             }
-            result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
+            shell.result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
             assert!(process_gone(sleeping), "{ending}: the shell group is still running");
+            // The shell's code goes to the other device as the last frame.
+            assert_eq!(frames_of(&shell.sink).1.last(), Some(&crate::remote::terminal::Frame::Exit(128 + libc::SIGHUP)), "{ending}");
             for _ in 0..100 {
                 if setup.log.read().iter().any(|entry| entry.request == "shellEnd") {
                     break;
@@ -2306,10 +2461,10 @@ mod tests {
         let (mut stream, mut reader) = setup.connect(ID_A);
         assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"ok": "done"}));
         let pids = setup.dir.join("pids");
-        let (_sink, result) = start_shell(&setup, ID_A, &pids);
+        let shell = start_shell(&setup, ID_A, &pids);
         let sleeping = sleeper(&pids);
         setup.server.close_shell(ID_A);
-        result.recv_timeout(Duration::from_secs(10)).unwrap();
+        shell.result.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(process_gone(sleeping));
         assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"ok": "done"}));
     }

@@ -90,6 +90,7 @@ Devices lets one device control another over the system SSH server. [Devices](us
 | `src-tauri/src/remote/pairing.rs`, `pair_client.rs`, `pake.rs`, `pairing_key.rs` | Pairing on both sides, and the SPAKE2 messages. |
 | `src-tauri/src/remote/service.rs` | What the app uses: it keeps the peers, the log, the lines, and the server in step. |
 | `src-tauri/src/remote/shell.rs`, `log.rs`, `icons.rs`, `window.rs`, `discovery.rs`, `identity.rs` | The full shell, the log, the application icons, the remote window, Bonjour discovery, and the device identity. |
+| `src-tauri/src/remote/attach.rs`, `terminal.rs` | The full shell through the app: the program that Terminal runs, the app's own ssh of the shell, and the frames and keystroke tick that both legs share. |
 | `src-tauri/src/actions.rs`, `actions/`, `apps.rs`, `apps/` | Saved actions with their schedules, and the application list of a device. |
 | `src/devices.ts`, `device-actions.ts`, `remote.ts`, `remote-banner.ts` | The Devices view, the action forms, the rules that say why a control is off, and the banner of a remote window. |
 

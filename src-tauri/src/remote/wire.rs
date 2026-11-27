@@ -66,8 +66,8 @@ pub enum Opening {
     Pair,
     /// One link to a named service (`super::stream`).
     Stream(StreamName),
-    /// A full shell. Today a shell comes with a terminal, which says it on its own, so this line
-    /// is read but finds no terminal (`helper::shell_session`).
+    /// A full shell, in a terminal that the helper opens (`helper::shell_session`). The rest of the
+    /// session is the frames of `super::terminal`.
     Shell,
 }
 
