@@ -596,7 +596,7 @@ mod tests {
         drop((client, second));
         assert_eq!(reason.recv_timeout(Duration::from_secs(5)), Ok("idle"));
         assert!(!relay.is_up());
-        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, relay.port())).is_err(), "the port is closed");
+        crate::providers::gateway::tests::assert_unserved(relay.port());
     }
 
     #[test]
