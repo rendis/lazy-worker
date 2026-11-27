@@ -10,6 +10,38 @@ export type Release = { version: string; date: string; changes: readonly Change[
 
 export const releases: readonly Release[] = [
   {
+    version: "0.8.3",
+    date: "2026-11-25",
+    changes: [
+      { en: "Settings now uses the whole window, from side to side and down to the bottom.",
+        es: "Ajustes ahora usa toda la ventana, de lado a lado y hasta abajo." },
+      { en: "About is easier to read: the version on top, then one line for updates and one for what is new.",
+        es: "Acerca de se lee mejor: la versión arriba, luego una línea para las actualizaciones y otra para las novedades." },
+    ],
+  },
+  {
+    version: "0.8.2",
+    date: "2026-11-25",
+    changes: [
+      { en: "Settings is now split into tabs: General, Notifications, Privacy, and About.",
+        es: "Ajustes ahora está dividido en pestañas: General, Notificaciones, Privacidad y Acerca de." },
+      { en: "A dot on Privacy says a permission is missing, and a dot on About says an update is waiting.",
+        es: "Un punto en Privacidad indica que falta un permiso, y un punto en Acerca de indica que hay una actualización esperando." },
+    ],
+  },
+  {
+    version: "0.8.1",
+    date: "2026-11-25",
+    changes: [
+      { en: "Add device lists first the devices that are ready to pair. Other Macs on the network wait behind a count, for information only.",
+        es: "Agregar dispositivo muestra primero los dispositivos listos para emparejar. Las demás Macs de la red quedan detrás de un contador, solo como información." },
+      { en: "A device ready to pair shows it on the same line, so every row keeps its height.",
+        es: "Un dispositivo listo para emparejar lo indica en la misma línea, así todas las filas tienen la misma altura." },
+      { en: "The update notice waits until you finish the setup guide.",
+        es: "El aviso de actualización espera a que termines la guía de configuración." },
+    ],
+  },
+  {
     version: "0.8.0",
     date: "2026-11-25",
     changes: [
