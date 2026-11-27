@@ -2164,7 +2164,7 @@ mod tests {
                 &helper::Output::new(output),
                 Duration::from_millis(500),
                 move |_| {
-                    let mut command = std::process::Command::new("/bin/sh");
+                    let mut command = crate::spawn::command("/bin/sh");
                     command
                         .args(["-c", &format!("sleep 60 & echo $! > '{}'; wait", pids.display())])
                         .stdin(std::process::Stdio::null())

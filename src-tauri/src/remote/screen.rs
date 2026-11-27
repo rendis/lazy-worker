@@ -29,7 +29,7 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     os::unix::net::UnixStream,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -129,7 +129,7 @@ fn verdict(state: ScreenSharing) -> Result<(), &'static str> {
 
 /// Opens Sharing in System Settings at Screen Sharing.
 pub fn open_settings() -> Result<(), &'static str> {
-    let opened = Command::new("/usr/bin/open")
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg(SHARING_URL)
         .stdin(Stdio::null())
         .status()
@@ -147,7 +147,7 @@ fn vnc_url(destination: &Destination, port: u16) -> String {
 /// Opens Screen Sharing on the listener of the device's screen. It starts a program, so call it off
 /// the main thread.
 pub fn open(destination: &Destination, port: u16) -> Result<(), &'static str> {
-    let opened = Command::new("/usr/bin/open")
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg(vnc_url(destination, port))
         .stdin(Stdio::null())
         .status()
@@ -457,7 +457,7 @@ mod tests {
         assert!(enable_script("a; reboot").is_none());
         assert!(enable_script("a\"b").is_none());
         assert!(enable_script("").is_none());
-        let check = Command::new("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
+        let check = crate::spawn::command("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
         assert!(check.success());
     }
 
