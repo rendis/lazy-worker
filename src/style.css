@@ -2566,8 +2566,6 @@ h1:focus { outline: none; }
     "include . power";
   gap: 8px;
 }
-.proxy-app-card[data-picking] { z-index: 6; }
-.proxy-app-card[data-picking] .route-chip-wrap { z-index: 5; }
 .route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
 .route-chip-tip { display: block; }
 .route-chip {
@@ -2593,34 +2591,16 @@ h1:focus { outline: none; }
 .route-chip-text { flex: 1; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .route-chip > .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
 .route-chip[aria-expanded="true"] > .lucide { transform: rotate(180deg); }
-/* The list opens over the cards under it. Closed, it has no height, so it never adds to the scroll area. */
-.route-popover {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 6px);
-  left: -8px;
-  width: max(calc(100% + 16px), 310px);
-  max-height: 360px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 4px 6px 6px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 14px 34px var(--shadow);
-  animation: route-popover-in .16s ease-out;
-}
-.route-popover[hidden] { display: none; }
-/* The cards of the last column open their list toward the view, so it never runs past its edge. */
-.proxy-app-card:nth-child(3n) .route-popover { left: auto; right: -8px; }
-@keyframes route-popover-in { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) { .route-popover { animation: none; } }
-.route-popover .route-list { padding: 0; border: 0; }
-.route-popover .route-options { padding-inline-start: 0; }
-.route-popover .route-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hairline); }
-.route-popover .route-heading { padding-inline-start: 10px; color: var(--secondary); font-size: 12px; }
-.route-popover .route-option { gap: 8px; min-height: 30px; padding: 3px 8px; }
-.route-popover .route-hint { max-width: 16ch; font-size: 12px; }
+/* The route list of one card, in its own window. The list scrolls inside, so a long one never makes the panel scroll. */
+.route-window { grid-template-rows: auto auto minmax(0, 1fr); width: min(460px, 100%); }
+.route-window > .setting-note { margin-top: -6px; }
+.route-window-body { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -6px; padding-inline: 6px; }
+.route-window-body .route-list { padding: 0; border: 0; }
+.route-window-body .route-options { padding-inline-start: 0; }
+.route-window-body .route-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); }
+.route-window-body .route-heading { padding-inline-start: 10px; color: var(--secondary); font-size: 12px; }
+.route-window-body .route-option { gap: 8px; min-height: 32px; padding: 4px 8px; }
+.route-window-body .route-hint { max-width: 22ch; font-size: 12px; }
 .route-power-tip[hidden] { display: none; }
 .route-line:has(> .route-power-tip[hidden]) { grid-template-columns: minmax(0, 1fr); }
 /* One line, always there. A long one ends with an ellipsis, and its tip says it in full. */
@@ -2661,9 +2641,9 @@ h1:focus { outline: none; }
 
 #proxy-passthrough-card .provider-card-note, .provider-card .provider-card-note { min-height: 1.3em; }
 /* In the list, a check mark and Test again take room only when they have something to say. */
-.route-popover .route-tls[data-state="none"] { display: none; }
-.route-popover .route-end:not([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { display: none; }
-.route-popover .route-heading .route-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-window-body .route-tls[data-state="none"] { display: none; }
+.route-window-body .route-end:not([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { display: none; }
+.route-window-body .route-heading .route-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A long device name never widens the list: every level takes the list's width and no more. */
-.route-popover :is(.route-list, .route-group, .route-options, .route-item) { grid-template-columns: minmax(0, 1fr); }
-.route-popover .route-devices { display: grid; grid-template-columns: minmax(0, 1fr); }
+.route-window-body :is(.route-list, .route-group, .route-options, .route-item) { grid-template-columns: minmax(0, 1fr); }
+.route-window-body .route-devices { display: grid; grid-template-columns: minmax(0, 1fr); }

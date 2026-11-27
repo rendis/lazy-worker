@@ -133,6 +133,12 @@ export function mountProxy(host: Host) {
   const logTip = element("proxy-log-tip");
   const logWindowCount = element("proxy-log-window-count");
   const logClose = element<HTMLButtonElement>("proxy-log-close");
+  // One window shows the route list of the card that opened it. Each card keeps its list and moves it in.
+  const routePanel = element("proxy-route-window");
+  const routeTitle = element("proxy-route-title");
+  const routeNote = element("proxy-route-note");
+  const routeBody = element("proxy-route-body");
+  const routeClose = element<HTMLButtonElement>("proxy-route-close");
   const windowTitle = element("proxy-log-title");
   const windowNote = element("proxy-window-note");
   const logList = element("proxy-log");
@@ -1005,12 +1011,11 @@ export function mountProxy(host: Host) {
     const hint = h("p", { class: "setting-note proxy-command-hint", hidden: true }, t("proxyCommandHint"));
 
     // Where it goes: a chip on the card opens the list of every server, grouped by the computer it leaves from.
-    const listId = `proxy-route-${app.id}-list`;
     const chipDot = h("span", { class: "route-chip-dot", "aria-hidden": "true" });
     const chipText = h("span", { class: "route-chip-text" });
     const chip = h("button", {
-      type: "button", class: "route-chip", "data-action": "pick", "data-app": app.id, "aria-haspopup": "true",
-      "aria-expanded": "false", "aria-controls": listId,
+      type: "button", class: "route-chip", "data-action": "pick", "data-app": app.id, "aria-haspopup": "dialog",
+      "aria-expanded": "false", "aria-controls": "proxy-route-window",
     }, chipDot, chipText, icon("chevron-down"));
     const chipTip = h("span", { class: "tip route-chip-tip" }, chip);
     const planRow = routeOption(app, "plan", appIcon(app));
@@ -1033,9 +1038,7 @@ export function mountProxy(host: Host) {
     const hubGroups = new Map<string, HubGroup>();
     const routeList = h("div", { class: "route-list", role: "radiogroup", "aria-labelledby": `proxy-app-${app.id}-name` },
       planRow.root, hereWrap, deviceBox, hubBox);
-    // A closed list has no height, so it never adds to the scroll area of the view.
-    const popover = h("div", { class: "route-popover", id: listId, hidden: true }, routeList);
-    const chipWrap = h("div", { class: "route-chip-wrap" }, chipTip, popover);
+    const chipWrap = h("div", { class: "route-chip-wrap" }, chipTip);
 
     // The models of the chosen provider server, in the modal: they come from that server unless the user picks others.
     const pickers = clientModels[toolKind].map(([field, label, fallback]) => ({
@@ -1572,11 +1575,10 @@ export function mountProxy(host: Host) {
         chip.disabled = off;
         if (off) chipTip.dataset.tip = locked!;
         else delete chipTip.dataset.tip;
-        if (picking && popover.hidden) {
-          // The list ends above the bottom of the window and scrolls inside, so its last group can always be reached.
-          popover.style.maxHeight = `${Math.max(180, Math.min(360, window.innerHeight - chip.getBoundingClientRect().bottom - 24))}px`;
+        if (picking && routeList.parentElement !== routeBody) {
+          routeBody.replaceChildren(routeList);
+          routeTitle.textContent = title(current);
         }
-        popover.hidden = !picking;
         if (picking) {
           here.set({ title: t("providerThisMacGroup"), online: true, sayOnline: false });
           planRow.update({ title: t("routeNormal"), hint: "", checked: selected === "plan", disabled: off });
@@ -1964,8 +1966,12 @@ export function mountProxy(host: Host) {
       void refreshDevices(true);
     }
     watchDevices((id !== undefined || (modalOpen && subject?.kind === "app")) && locked === undefined);
+    routeNote.textContent = host.translate("routeWindowNote");
     renderLists();
-    if (focusChip && previous) apps.querySelector<HTMLElement>(`[data-action="pick"][data-app="${previous}"]`)?.focus();
+    routePanel.toggleAttribute("data-open", id !== undefined);
+    routePanel.inert = id === undefined;
+    if (id) (routeBody.querySelector<HTMLElement>("input:checked:enabled") ?? routeClose).focus();
+    else if (focusChip && previous) apps.querySelector<HTMLElement>(`[data-action="pick"][data-app="${previous}"]`)?.focus();
   }
 
   /** The add form starts empty each time its modal opens, so input left in it earlier does not come back. */
@@ -1999,7 +2005,7 @@ export function mountProxy(host: Host) {
     if (Number.isInteger(value) && value >= 1024 && value <= 65535) host.update(current => ({ ...current, port: value }));
     else port.value = String(settings?.port ?? "");
   });
-  for (const container of [apps, appPanels]) {
+  for (const container of [apps, appPanels, routeBody]) {
     container.addEventListener("click", act);
     container.addEventListener("change", act);
   }
@@ -2020,8 +2026,9 @@ export function mountProxy(host: Host) {
     setPicker(undefined, false);
     setModal(undefined);
   }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
-  document.addEventListener("pointerdown", event => {
-    if (pickerApp && !(event.target instanceof Element && event.target.closest(".route-chip-wrap"))) setPicker(undefined, false);
+  routeClose.addEventListener("click", () => setPicker(undefined, true));
+  routePanel.addEventListener("pointerdown", event => {
+    if (event.target === routePanel) setPicker(undefined, true);
   });
   document.addEventListener("pointerdown", event => {
     if (addIcons.hidden || (event.target instanceof Node && addIconButton.parentElement!.contains(event.target))) return;

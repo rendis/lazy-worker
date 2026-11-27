@@ -4,7 +4,7 @@ import {
   CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, File as FileIcon, FileArchive, FileImage, FileText, Folder,
   FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, Hourglass, House, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Laptop, LaptopMinimal,
   Layers, LayoutGrid, Link, List, ListPlus, LoaderCircle, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
-  Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
+  Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
   SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Volume2, X, Zap,
   createIcons,
 } from "lucide";
@@ -53,7 +53,7 @@ function renderIcons(): void {
       CircleMinus, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, File: FileIcon, FileArchive, FileImage, FileText,
       Folder, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, Hourglass, House, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Laptop,
       LaptopMinimal, Layers, LayoutGrid, Link, List, ListPlus, LoaderCircle, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Monitor, MonitorSmartphone, MonitorUp, Moon,
-      MousePointer2, Network, Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, ScrollText, Search, Send, Server, Settings, Share2,
+      MousePointer2, Network, Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
       Shield, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus,
       UserRound, Volume2, X, Zap,
     },
