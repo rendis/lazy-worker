@@ -50,7 +50,7 @@ const localOnly = new Set([
 ]);
 /** The requests that need the Control permission. Only the ones that a control of this window sends. */
 const needsControl = new Set([
-  "setToolActive", "setQuickStart", "setDuration", "setSchedule", "saveCaffeinateSettings", "setLidMode",
+  "setToolActive", "setQuickStart", "setDuration", "setActivityAwake", "setSchedule", "saveCaffeinateSettings", "setLidMode",
   "setStartToolsOnLaunch", "setHideWhileSharing", "setLoginLaunch", "setPinnedTools", "setProviderActive",
 ]);
 
