@@ -194,10 +194,10 @@ mod keychain {
 mod tests {
     use super::*;
     use crate::remote::{check_private_file, testing::scratch};
-    use std::process::Command;
+    
 
     fn plain_key(path: &Path) -> String {
-        let made = Command::new("/usr/bin/ssh-keygen")
+        let made = crate::spawn::command("/usr/bin/ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"])
             .arg(path)
             .status()

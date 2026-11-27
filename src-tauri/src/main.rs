@@ -19,6 +19,7 @@ mod remote;
 mod resume;
 mod reveal;
 mod run_for;
+mod spawn;
 
 #[cfg(target_os = "macos")]
 mod login_launch;

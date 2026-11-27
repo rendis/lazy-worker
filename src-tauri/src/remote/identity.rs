@@ -7,7 +7,7 @@ use std::{
     fs::{self, File},
     io::Read,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 /// 16 random bytes in lowercase hex. It names a device for good.
@@ -150,7 +150,7 @@ fn path_str(path: &Path) -> Result<&str, &'static str> {
 
 /// Runs `ssh-keygen` with a fixed path, no shell, and no input.
 fn keygen(args: &[&str]) -> Result<String, &'static str> {
-    let output = Command::new("/usr/bin/ssh-keygen")
+    let output = crate::spawn::command("/usr/bin/ssh-keygen")
         .args(args)
         .env_clear()
         .stdin(Stdio::null())
@@ -318,7 +318,7 @@ mod tests {
         fs::write(layout.device_id_file(), format!("{id}\n")).unwrap();
         fs::set_permissions(layout.device_id_file(), fs::Permissions::from_mode(0o600)).unwrap();
         // What an earlier version made: a plain key with no passphrase.
-        let made = Command::new("/usr/bin/ssh-keygen")
+        let made = crate::spawn::command("/usr/bin/ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-C", &format!("lazy-worker:{id}"), "-f"])
             .arg(layout.private_key())
             .status()
@@ -331,7 +331,7 @@ mod tests {
         assert!(crate::remote::device_key::is_sealed(&layout.private_key()).unwrap());
         assert_eq!(fs::metadata(layout.private_key()).unwrap().mode() & 0o777, 0o600);
         // ssh-keygen cannot open it without the passphrase.
-        let opened = Command::new("/usr/bin/ssh-keygen")
+        let opened = crate::spawn::command("/usr/bin/ssh-keygen")
             .args(["-y", "-P", "", "-f"])
             .arg(layout.private_key())
             .stdin(Stdio::null())

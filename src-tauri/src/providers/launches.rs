@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_process_is_alive_only_with_the_same_start() {
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut child = crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap();
         let pid = child.id() as i32;
         let start = started(pid).unwrap();
         assert!(alive(&Remembered { pid, started: start, ..entry("f1") }));
