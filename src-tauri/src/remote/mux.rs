@@ -485,7 +485,17 @@ pub(crate) mod tests {
     #[test]
     fn the_opener_refuses_past_its_bound_and_takes_one_after_a_stream_ends() {
         let (opener, _server) = pair(echo());
-        let mut open: Vec<UnixStream> = (0..MAX_STREAMS).map(|_| opener.open().unwrap()).collect();
+        // Each stream speaks once, as a real one does when the hub answers its status line. yamux holds
+        // back new streams while 256 wait for the first word of the other side.
+        let mut open: Vec<UnixStream> = (0..MAX_STREAMS)
+            .map(|_| {
+                let mut stream = opener.open().unwrap();
+                stream.write_all(b"a").unwrap();
+                let mut back = [0u8; 1];
+                stream.read_exact(&mut back).unwrap();
+                stream
+            })
+            .collect();
         assert_eq!(opener.open().err(), Some("streamsFull"));
         drop(open.pop());
         until("a place freed", || opener.streams() < MAX_STREAMS);
