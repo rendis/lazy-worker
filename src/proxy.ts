@@ -616,7 +616,6 @@ export function mountProxy(host: Host) {
       if (hubsLoaded) {
         if (!hub?.shares.passThrough) return "hubNotShared";
         if (!hub.shares.passThroughOn) return "passThroughOffOn";
-        if (!hub.ready.passthrough) return "hubChannelUnavailable";
       }
       return;
     }
@@ -630,7 +629,6 @@ export function mountProxy(host: Host) {
         const off = sharedOff(app, server);
         if (off) return off;
         if (!server.on) return "providerOffOn";
-        if (!hub.ready[`provider:${server.id}`]) return "hubChannelUnavailable";
       }
       return;
     }
@@ -1369,10 +1367,11 @@ export function mountProxy(host: Host) {
         if (entry.plan) {
           const key = `hub:${hub.hub}`;
           const checked = selected === routeKey({ kind: "hubPassThrough", hub: hub.hub });
-          const ready = hub.ready.passthrough === true;
+          // Whether a channel waits at this moment never blocks it: a desktop app uses them all at once, the hub opens
+          // a new one for each one used, and a connection waits a moment for the next.
           const on = hub.shares.passThroughOn;
-          const usable = on && ready;
-          // The check runs while the Pass-through there is on and a connection waits, and again after it was not.
+          const usable = on;
+          // The check runs while the Pass-through there is on, and again after it was not.
           if (!usable) dropTls(key);
           else if (!off && !tlsChecks.has(key)) void checkTls(key, false);
           const tls = tlsView(key);
@@ -1380,10 +1379,10 @@ export function mountProxy(host: Host) {
           entry.plan.setTls(tls);
           entry.plan.update({
             title: t("routeChipPassThrough"),
-            hint: !on ? offHub("routeOffThere") : ready ? "" : t("routeHubNotReady"),
+            hint: !on ? offHub("routeOffThere") : "",
             checked,
             disabled: off || !usable,
-            tip: off ? undefined : !on ? offHub("passThroughOffOn") : !ready ? t("routeHubNotReadyTip") : undefined,
+            tip: off ? undefined : !on ? offHub("passThroughOffOn") : undefined,
             warning: checked && (!usable || inspected),
             note: checked && inspected ? tls.text : undefined,
           });
@@ -1420,15 +1419,14 @@ export function mountProxy(host: Host) {
           const route: ClientRoute = { kind: "hubProvider", hub: hub.hub, server: server.id };
           const reason = sharedOff(current, server);
           const checked = selected === routeKey(route);
-          const ready = hub.ready[`provider:${server.id}`] === true;
-          const usable = reason === undefined && server.on && ready;
+          const usable = reason === undefined && server.on;
           entry.rows.get(server.id)!.row.update({
             title: server.name,
-            hint: reason ? t(providerOffHints[reason] ?? reason) : !server.on ? offHub("routeOffThere") : !ready ? t("routeHubNotReady") : "",
+            hint: reason ? t(providerOffHints[reason] ?? reason) : !server.on ? offHub("routeOffThere") : "",
             checked,
             disabled: off || !usable,
             tip: off ? undefined : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason)
-              : !server.on ? offHub("providerOffOn") : !ready ? t("routeHubNotReadyTip") : undefined,
+              : !server.on ? offHub("providerOffOn") : undefined,
             warning: checked && !usable,
           });
         }
