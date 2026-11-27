@@ -353,6 +353,15 @@ pub fn end(socket: &UnixStream) {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn the_app_may_hold_thousands_of_files_open_after_the_raise() {
+        raise_open_files();
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: a pointer to a live `rlimit`.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        assert!(limit.rlim_cur >= OPEN_FILES.min(limit.rlim_max), "{}", limit.rlim_cur);
+    }
+
     /// Two links on the two ends of one socket pair: one that opens, one that echoes each stream.
     pub fn pair(accept: Accept) -> (Arc<Link>, Arc<Link>) {
         let (a, b) = UnixStream::pair().unwrap();
