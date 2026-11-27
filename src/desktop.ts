@@ -897,6 +897,8 @@ const previewHubShares = new Map<string, HubShare>();
 /** The copied lines of the browser preview, and whether its hub keeps a Claude sign-in. */
 const previewCopies: ProxyCopy[] = [];
 const previewClaudePlan = { saved: previewQuery.has("claude-plan") };
+/** Set by a Cancel during a preview sign-in. */
+let previewSignInCancelled = false;
 const previewHubSharedAt = new Map<string, number>();
 /** A device whose share is on shows its connections as ready some seconds after the change. */
 const previewHubReadyAfter = 1500;
@@ -2371,10 +2373,17 @@ export const desktop = {
    */
   async signInClaudePlan(): Promise<void> {
     if (native) return call("signInClaudePlan");
+    previewSignInCancelled = false;
     await new Promise(resolve => setTimeout(resolve, 2500));
+    if (previewSignInCancelled) throw "claudeSignInCancelled";
     const failure = previewQuery.get("sign-in");
     if (failure) throw failure;
     previewClaudePlan.saved = true;
+  },
+  /** Ends a sign-in that waits for the browser. The waiting `signInClaudePlan` answers `claudeSignInCancelled`. */
+  async cancelClaudeSignIn(): Promise<void> {
+    if (native) return call("cancelClaudeSignIn");
+    previewSignInCancelled = true;
   },
   async deleteClaudePlan(): Promise<void> {
     if (native) return call("deleteClaudePlan");

@@ -919,6 +919,11 @@ impl Providers {
         self.0.keys.set(claude_plan::ID, token)
     }
 
+    /// Ends a sign-in that waits for the browser. It answers `claudeSignInCancelled`.
+    pub fn cancel_claude_sign_in(&self) {
+        sign_in::cancel();
+    }
+
     pub fn delete_claude_plan(&self) -> Result<(), &'static str> {
         self.0.keys.delete(claude_plan::ID)
     }
