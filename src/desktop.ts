@@ -2406,14 +2406,15 @@ export const desktop = {
     await new Promise(resolve => window.setTimeout(resolve, 900));
     previewLost = previewLost.filter(entry => entry.client !== id);
   },
-  /** A preview fills a link to near its limit with `?streams=near`, and to its limit with `?streams=full`. */
+  /** A preview fills a link to near its limit with `?streams=near`, to its limit with `?streams=full`, and lists five devices with `?streams=many`. */
   async getLinkStreams(): Promise<LinkStreams> {
     if (native) return call("getLinkStreams");
     const limit = 512;
     const level = previewQuery.get("streams");
     const busy = level === "full" ? limit : level === "near" ? 431 : 37;
-    const devices: Record<string, number> = previewSessions.has("proxy")
-      ? { "0123456789abcdef0123456789abcdef": busy, fedcba9876543210fedcba9876543210: 3 } : {};
+    const devices: Record<string, number> = !previewSessions.has("proxy") ? {}
+      : level === "many" ? { studio: 41, old: 12, lab: 8, "0123456789abcdef0123456789abcdef": 3, fedcba9876543210fedcba9876543210: 1 }
+      : { "0123456789abcdef0123456789abcdef": busy, fedcba9876543210fedcba9876543210: 3 };
     const hub = previewQuery.has("hub-samples") ? previewControllerList()[0]?.id : undefined;
     return { limit, devices, hubs: hub ? { [hub]: busy } : {} };
   },
