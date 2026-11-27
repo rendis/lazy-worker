@@ -48,6 +48,8 @@ const MAX_SHELLS_PER_PEER: usize = 2;
 /// shares (`stream::StreamName`). They count apart too. Each link carries at most `mux::MAX_STREAMS`
 /// requests or tunnels at once.
 pub const MAX_STREAMS_PER_PEER: usize = 64;
+/// Open screen links that one paired device may have: its one link, and a new one that replaces it.
+const MAX_SCREENS_PER_PEER: usize = 2;
 /// For every write to a stream. An answer that streams waits on the client of the other device.
 const STREAM_WRITE: Duration = Duration::from_secs(60);
 /// Pairing connections at once. The pairing session takes one slot too.
@@ -119,6 +121,12 @@ pub trait Handler: Send + Sync + 'static {
     /// what holds it while apps here open streams in it (`super::hub_channels`). The default refuses.
     fn hub_link(&self, _peer: &str, _service: &super::stream::Service) -> Result<StreamServe, &'static str> {
         Err("hubUnavailable")
+    }
+
+    /// Readies a stream of a peer to Screen Sharing here, which serves it while macOS listens. The
+    /// default refuses.
+    fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+        Err("screenOff")
     }
 
     /// Whether the process at the other end of the socket runs this app's own program, as the
@@ -237,6 +245,8 @@ enum Use {
     Requests,
     Shell,
     Stream,
+    /// A screen link, which losing Screen ends on its own.
+    Screen,
 }
 
 /// One listed connection. A shell session and a stream are listed too, so that revoking, cutting,
@@ -373,9 +383,15 @@ impl Server {
         self.close_kind(id, Use::Shell);
     }
 
-    /// Ends the provider streams of one peer and leaves its other connections open.
+    /// Ends the links of one peer, its screen too, and leaves its other connections open.
     pub fn close_streams(&self, id: &str) {
         self.close_kind(id, Use::Stream);
+        self.close_kind(id, Use::Screen);
+    }
+
+    /// Ends the screen links of one peer, when it loses Screen.
+    pub fn close_screens(&self, id: &str) {
+        self.close_kind(id, Use::Screen);
     }
 
     fn close_kind(&self, id: &str, kind: Use) {
@@ -554,6 +570,7 @@ fn serve_stream(
     let name = StreamName::parse(name);
     let (used, refused) = match name {
         Some(StreamName::Link(Service::PassThrough)) => ("passThroughStream", "passThroughStreamRefused"),
+        Some(StreamName::Link(Service::Screen)) => ("screenStream", "screenStreamRefused"),
         Some(StreamName::HubLink(_)) => ("", "hubChannelRefused"),
         _ => ("providerStream", "providerStreamRefused"),
     };
@@ -573,19 +590,24 @@ fn serve_stream(
     if !shared.handler.own_program(&registered) {
         return refuse(&mut writer, "streamCaller");
     }
-    // Control covers the provider servers and the Pass-through of this device. The link of a hub
-    // comes only from the device that controls this one, which Control here names.
-    if !granted(shared, id) {
-        return refuse(&mut writer, "notPermitted");
+    // Control covers the provider servers, the Pass-through, and the screen of this device, and the
+    // screen needs Screen too. The link of a hub comes only from the device that controls this one,
+    // which Control here names.
+    let linked = match &name {
+        StreamName::Link(service) | StreamName::HubLink(service) => service.clone(),
+    };
+    if let Err(code) = granted_for(shared, id, &linked) {
+        return refuse(&mut writer, code);
     }
     let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "remoteUnavailable") };
-    if register(shared, slot, id, MAX_STREAMS_PER_PEER, listed, Use::Stream).is_err() {
+    let (max, kind) = if linked == Service::Screen { (MAX_SCREENS_PER_PEER, Use::Screen) } else { (MAX_STREAMS_PER_PEER, Use::Stream) };
+    if register(shared, slot, id, max, listed, kind).is_err() {
         return refuse(&mut writer, "busy");
     }
-    // Control that went between the check and the listing would have missed the call that closes
+    // Access that went between the check and the listing would have missed the call that closes
     // the streams. It is read again now that the link is listed.
-    if !granted(shared, id) {
-        return refuse(&mut writer, "notPermitted");
+    if let Err(code) = granted_for(shared, id, &linked) {
+        return refuse(&mut writer, code);
     }
     let service = match name {
         StreamName::Link(service) => service,
@@ -611,8 +633,13 @@ fn serve_stream(
     }
 }
 
-fn granted(shared: &Shared, id: &str) -> bool {
-    shared.peers.get(id).is_some_and(|peer| peer.permissions.control)
+/// Control, and for the screen Screen as well, which only the person here sets.
+fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service) -> Result<(), &'static str> {
+    let peer = shared.peers.get(id).filter(|peer| peer.permissions.control).ok_or("notPermitted")?;
+    if *service == super::stream::Service::Screen && !peer.permissions.screen {
+        return Err("screenNotAllowed");
+    }
+    Ok(())
 }
 
 /// Refuses a link or a stream: its error line, and a security event with the server id only.
@@ -629,14 +656,15 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
     use super::stream::Service;
     let server = match service {
         Service::Provider(server) => server.as_str(),
-        Service::PassThrough => "",
+        Service::PassThrough | Service::Screen => "",
     };
-    if !granted(shared, id) {
-        return refuse_stream(shared, &mut stream, id, refused, server, "notPermitted");
+    if let Err(code) = granted_for(shared, id, service) {
+        return refuse_stream(shared, &mut stream, id, refused, server, code);
     }
     let serve = match service {
         Service::Provider(server) => shared.handler.provider_stream(id, server),
         Service::PassThrough => shared.handler.pass_through_stream(id),
+        Service::Screen => shared.handler.screen_stream(id),
     };
     let serve = match serve {
         Ok(serve) => serve,
@@ -868,6 +896,8 @@ mod tests {
 
     /// True while the Pass-through of the fake device is off. Only one test turns it on and off.
     static PASS_THROUGH_OFF: AtomicBool = AtomicBool::new(false);
+    /// True while Screen Sharing of the fake device is off. Only one test turns it on and off.
+    static SCREEN_OFF: AtomicBool = AtomicBool::new(false);
 
     impl Handler for Fake {
         fn handle(&self, origin: Origin, request: Request) -> Result<Value, &'static str> {
@@ -905,6 +935,23 @@ mod tests {
                     }
                 } else {
                     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                }
+            }))
+        }
+
+        /// A Screen Sharing stand-in: it greets as a VNC server does, then sends a frame every 50 ms
+        /// until it is cut.
+        fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+            if SCREEN_OFF.load(Ordering::SeqCst) {
+                return Err("screenOff");
+            }
+            Ok(Box::new(|mut stream: UnixStream| {
+                let _ = stream.write_all(b"RFB 003.008\n");
+                for _ in 0..200 {
+                    if stream.write_all(b"frame ").is_err() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
                 }
             }))
         }
@@ -1225,6 +1272,53 @@ mod tests {
         assert!(refused.contains(&"notPermitted") && refused.contains(&"passThroughOff"), "{refused:?}");
         assert_eq!(log.iter().filter(|entry| entry.request == "passThroughStream").count(), 1);
         assert!(log.iter().all(|entry| entry.detail.is_none()), "a Pass-through stream logs no target");
+    }
+
+    #[test]
+    fn a_screen_link_needs_control_and_screen_on_every_stream_and_losing_screen_cuts_it() {
+        use crate::remote::stream::{Service, StreamName};
+        let setup = setup("stream-screen");
+        setup.pair(ID_A, false, true);
+        let permit = |control: bool, screen: bool| setup.peers.set_permissions(ID_A, control, false, false, screen).unwrap();
+        let screen = || link_to(&setup, ID_A, StreamName::Link(Service::Screen));
+        // Pairing is not Control, and Control is not Screen.
+        let refused = screen();
+        assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        permit(false, true);
+        assert_eq!(screen().line, "{\"error\":\"notPermitted\"}\n");
+        permit(true, false);
+        assert_eq!(screen().line, "{\"error\":\"screenNotAllowed\"}\n");
+        permit(true, true);
+        let linked = screen();
+        let link = linked.link.expect("the link opens with Control and Screen");
+        // Screen Sharing off there is refused on the stream.
+        SCREEN_OFF.store(true, Ordering::SeqCst);
+        assert_eq!(answer(&link, b""), "{\"error\":\"screenOff\"}\n");
+        SCREEN_OFF.store(false, Ordering::SeqCst);
+        let (sink, _stream) = on_link(&link, b"");
+        wait_for(&sink, "frame");
+        assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nRFB 003.008\nframe"), "{}", sink.text());
+        // Screen and Control are checked again on every stream.
+        permit(true, false);
+        assert_eq!(answer(&link, b""), "{\"error\":\"screenNotAllowed\"}\n");
+        permit(false, true);
+        assert_eq!(answer(&link, b""), "{\"error\":\"notPermitted\"}\n");
+        permit(true, true);
+        // Losing Screen ends the screen link and its open stream. A provider link of the device stays.
+        let provider = provider_link(&setup, ID_A, "p-kimi").link.unwrap();
+        permit(true, false);
+        setup.server.close_screens(ID_A);
+        assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+        // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
+        link.close();
+        assert!(answer(&provider, b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n").ends_with("ok"));
+        let log = setup.log.read();
+        let refused: Vec<_> = log.iter().filter(|entry| entry.request == "screenStreamRefused").map(|entry| entry.outcome.as_str()).collect();
+        for code in ["notPermitted", "screenNotAllowed", "screenOff"] {
+            assert!(refused.contains(&code), "{code} {refused:?}");
+        }
+        assert_eq!(log.iter().filter(|entry| entry.request == "screenStream").map(|entry| entry.count).sum::<u32>(), 1);
+        assert!(log.iter().filter(|entry| entry.request.starts_with("screen")).all(|entry| entry.detail.is_none()), "a screen logs nothing of what it carries");
     }
 
     fn refused_for(setup: &Setup, id: &str) -> String {
