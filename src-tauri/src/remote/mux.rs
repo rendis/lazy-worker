@@ -31,7 +31,7 @@ use std::{
 };
 
 /// Streams that one link carries at once, at most.
-pub const MAX_STREAMS: usize = 256;
+pub const MAX_STREAMS: usize = 512;
 /// The bound of yamux, past which it ends the link. A stream that ended on one side may still count
 /// on the other for a moment, so it has room above `MAX_STREAMS`.
 const HARD_STREAMS: usize = 2 * MAX_STREAMS;
