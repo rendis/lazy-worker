@@ -492,12 +492,11 @@ impl Store {
             .clone()
     }
 
-    /// The address that a new link of the device goes to. A live master carries the link
-    /// whatever the address, so it is used as it is. Otherwise see `route`.
+    /// The address that a new link of the device goes to (see `route`). A link runs on an SSH
+    /// connection of its own, never on the master, so a live master says nothing about which
+    /// address a new connection reaches: a master opened at the last address stays up while the
+    /// Bonjour name stops resolving.
     pub fn address(&self, device: &Controlled) -> Result<Destination, &'static str> {
-        if self.probe.master_alive(device) {
-            return device.destination();
-        }
         let lock = self.route_lock(&device.id);
         let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
         self.route(device)
@@ -948,14 +947,19 @@ mod tests {
     }
 
     #[test]
-    fn a_live_master_answers_without_a_try() {
+    fn a_live_master_answers_without_a_try_but_a_link_still_finds_its_address() {
         let (base, _, fake, store) = with_fake("ctl-master");
-        let here = device(ID_A, "Here");
+        let mut here = device(ID_A, "Here");
+        here.last_address = Some("192.168.1.20".into());
         store.insert(here.clone()).unwrap();
         fake.master.store(true, Ordering::Release);
         assert!(store.check_now(&here));
-        assert_eq!(store.address(&here).unwrap().host(), "studio.local");
         assert!(fake.take_tried().is_empty());
+        // The master was opened at the last address, and the Bonjour name no longer resolves: a
+        // link, on a connection of its own, goes to the address that answers.
+        fake.answers("studio.local", Err("sshUnreachable"));
+        fake.answers("192.168.1.20", Ok(()));
+        assert_eq!(store.address(&here).unwrap().host(), "192.168.1.20");
         fs::remove_dir_all(base).unwrap();
     }
 
