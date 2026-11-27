@@ -90,6 +90,7 @@ const stopSelected = element<HTMLButtonElement>("stop-selected");
 const sessionTimers = document.querySelectorAll<HTMLElement>("[data-tool-timer]");
 const statusLabels = document.querySelectorAll<HTMLElement>("[data-tool-status]");
 const toolNavButtons = document.querySelectorAll<HTMLButtonElement>(".tool-nav-button");
+const sectionTabs = document.querySelectorAll<HTMLElement>("[data-section-tab]");
 const powerButtons = document.querySelectorAll<HTMLButtonElement>("[data-tool-power]");
 const includeSwitches = document.querySelectorAll<HTMLInputElement>("[data-tool-include]");
 const quickStartHints = document.querySelectorAll<HTMLElement>("[data-quick-start-hint]");
@@ -586,8 +587,13 @@ function dismissNotice(): void {
 }
 
 function renderStatus(): void {
+  for (const tab of sectionTabs) {
+    tab.toggleAttribute("data-running", ready && statuses[tab.dataset.sectionTab as ToolId].mode !== "off");
+  }
   for (const button of toolNavButtons) {
-    const running = ready && statuses[button.dataset.view as ToolId].mode !== "off";
+    // A section entry shows its dot while any of its modules runs.
+    const members = (button.dataset.sectionTools ?? button.dataset.view!).split(" ") as ToolId[];
+    const running = ready && members.some(id => statuses[id].mode !== "off");
     button.toggleAttribute("data-running", running);
     if (running) setAttribute(button, "aria-describedby", "tool-running-description");
     else button.removeAttribute("aria-describedby");

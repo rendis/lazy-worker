@@ -81,6 +81,7 @@
 
         <div data-module-view="activity" hidden>
           <section class="module-body" aria-labelledby="activity-heading">
+            <p class="setting-note activity-awake-note"><i data-lucide="moon"></i><span data-text="activityKeepsAwake">While Activity runs, it also keeps the Mac awake.</span></p>
             <div class="setting-row">
               <i data-lucide="clock"></i>
               <span class="setting-label" id="activity-mode-label" data-text="activityMode">Run mode</span>
@@ -296,9 +297,6 @@
         </div>
 
         <div data-module-view="proxy" data-role="server" hidden>
-          <div class="section-tabs" role="group" data-label="ai" aria-label="AI">
-            <span class="section-tab" aria-current="true" data-text="proxy">Proxy</span>
-          </div>
           <section class="module-body" aria-labelledby="proxy-heading">
             <div class="proxy-role">
               <div class="segments radio-segments icon-segments" id="proxy-roles" role="radiogroup" data-label="proxyRole" aria-label="Role" data-selection="server">

@@ -16,8 +16,11 @@ type Tool = {
   description: Message;
   icon: string;
   help: { text: Message; clip?: { video: string; poster: string; label: Message } };
-  /** Sidebar entry, when the module sits under a broader section. */
-  section?: { title: Message; icon: string };
+  /**
+   * Sidebar entry, when the module sits under a broader section. The modules of one section share one sidebar
+   * entry, and a tab bar above each of them leads to the others.
+   */
+  section?: { id: string; title: Message; icon: string };
   /** Tools row, when the module belongs to a group there. */
   row?: { title: Message; group?: string };
 };
@@ -26,15 +29,17 @@ export const tools: readonly Tool[] = [
   {
     id: "activity", title: "activity", description: "activityDescription", icon: "activity",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
+    section: { id: "awake", title: "awake", icon: "coffee" },
   },
   {
     id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", icon: "coffee",
     help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
+    section: { id: "awake", title: "awake", icon: "coffee" },
   },
   {
     id: "proxy", title: "proxy", description: "proxyDescription", icon: "server",
     help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
-    section: { title: "ai", icon: "sparkles" },
+    section: { id: "ai", title: "ai", icon: "sparkles" },
     row: { title: "aiProxy" },
   },
 ];
@@ -113,12 +118,77 @@ export function updateToolStatus(status: HTMLElement, mode: Status["mode"], text
   };
 }
 
+/** The tab a section entry opened last, kept in this browser only. */
+function lastTab(section: string): string | undefined {
+  try {
+    return localStorage.getItem(`section-tab:${section}`) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberTab(section: string, view: string): void {
+  try {
+    localStorage.setItem(`section-tab:${section}`, view);
+  } catch {
+    // The entry then opens its first tab.
+  }
+}
+
+/**
+ * The tab bar above each module of a section, one tab for each of its modules. A tab opens its module through the
+ * shared `data-view` buttons, and its dot shows while that module runs.
+ */
+function mountSectionTabs(): void {
+  const sections = new Map<string, { title: Message; tools: Tool[] }>();
+  for (const tool of tools) {
+    if (!tool.section) continue;
+    const entry = sections.get(tool.section.id) ?? { title: tool.section.title, tools: [] };
+    entry.tools.push(tool);
+    sections.set(tool.section.id, entry);
+  }
+  for (const { title, tools: members } of sections.values()) {
+    for (const owner of members) {
+      const bar = document.createElement("div");
+      bar.className = "section-tabs";
+      bar.setAttribute("role", "group");
+      bar.dataset.label = title;
+      bar.setAttribute("aria-label", messages.en[title]);
+      for (const member of members) {
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.className = "section-tab";
+        tab.dataset.view = member.id;
+        tab.dataset.sectionTab = member.id;
+        if (member === owner) tab.setAttribute("aria-current", "true");
+        const word = document.createElement("span");
+        label(word, member.title);
+        const dot = document.createElement("span");
+        dot.className = "section-tab-dot";
+        dot.setAttribute("aria-hidden", "true");
+        tab.append(word, dot);
+        bar.append(tab);
+      }
+      document.querySelector(`[data-module-view="${owner.id}"]`)!.prepend(bar);
+    }
+  }
+}
+
 function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): HTMLElement {
-  const link = instantiate("tool-nav-template");
-  link.dataset.view = tool.id;
-  link.querySelector("i")!.dataset.lucide = tool.section?.icon ?? tool.icon;
-  label(link.querySelector("span")!, tool.section?.title ?? tool.title);
-  navigation.append(link);
+  // The modules of one section share one sidebar entry. It opens the tab that was open last.
+  const shared = tool.section && navigation.querySelector<HTMLElement>(`[data-section="${tool.section.id}"]`);
+  if (shared) {
+    shared.dataset.sectionTools = `${shared.dataset.sectionTools} ${tool.id}`;
+    if (lastTab(tool.section!.id) === tool.id) shared.dataset.view = tool.id;
+  } else {
+    const link = instantiate("tool-nav-template");
+    link.dataset.view = tool.id;
+    link.dataset.sectionTools = tool.id;
+    if (tool.section) link.dataset.section = tool.section.id;
+    link.querySelector("i")!.dataset.lucide = tool.section?.icon ?? tool.icon;
+    label(link.querySelector("span")!, tool.section?.title ?? tool.title);
+    navigation.append(link);
+  }
 
   const row = instantiate("tool-card-template");
   const rowLink = row.querySelector<HTMLButtonElement>(".tool-row-link")!;
@@ -224,6 +294,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): (translate: (mess
   const catalog = document.getElementById("tool-catalog")!;
   const rows = tools.map(tool => ({ tool, id: tool.id, row: mountTool(tool, navigation, catalog) }))
     .filter(({ tool }) => !tool.row?.group);
+  mountSectionTabs();
   let currentOrder = rows;
   let pins: ToolId[] = [];
   let translate: ((message: Message) => string) | undefined;
@@ -355,8 +426,15 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): (translate: (mess
       if (focus && !section.hidden) section.querySelector("h1")?.focus();
     }
     for (const link of links) {
-      if (link.dataset.view === view) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
+      const members = link.dataset.sectionTools?.split(" ") ?? [link.dataset.view];
+      if (members.includes(view)) {
+        // A section entry opens this tab next time.
+        if (link.dataset.section && link.dataset.view !== view) {
+          link.dataset.view = view;
+          rememberTab(link.dataset.section, view);
+        }
+        link.setAttribute("aria-current", "page");
+      } else link.removeAttribute("aria-current");
     }
   }
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
