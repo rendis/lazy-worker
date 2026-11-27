@@ -29,12 +29,12 @@ export const tools: readonly Tool[] = [
   {
     id: "activity", title: "activity", description: "activityDescription", icon: "activity",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
-    section: { id: "awake", title: "awake", icon: "coffee" },
+    section: { id: "awake", title: "awake", icon: "sun" },
   },
   {
     id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", icon: "coffee",
     help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
-    section: { id: "awake", title: "awake", icon: "coffee" },
+    section: { id: "awake", title: "awake", icon: "sun" },
   },
   {
     id: "proxy", title: "proxy", description: "proxyDescription", icon: "server",
