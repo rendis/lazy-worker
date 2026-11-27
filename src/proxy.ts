@@ -218,6 +218,9 @@ export function mountProxy(host: Host) {
   const streamsWrap = element("proxy-streams");
   const streamsInfo = element("proxy-streams-info");
   const streamsNote = element("proxy-streams-note");
+  const streamsMore = element<HTMLButtonElement>("proxy-streams-more");
+  const linksList = element("proxy-links");
+  const linksNote = element("proxy-links-note");
   const streamsTotal = element("proxy-streams-total");
   const modal = element("proxy-modal");
   const modalIcon = element("proxy-modal-icon");
@@ -228,6 +231,7 @@ export function mountProxy(host: Host) {
   const appPanels = element("proxy-app-panels");
   // Each window is part of this view's state, so closing one goes through the function that changes that state.
   const logDialog = mountWindow(logPanel, logClose, { dismiss: () => setLogOpen(false) });
+  const linksDialog = mountWindow(element("proxy-links-window"), element("proxy-links-close"));
   const routeDialog = mountWindow(routePanel, routeClose, { dismiss: () => setPicker(undefined, true) });
   const modalDialog = mountWindow(modal, modalClose, {
     dismiss: () => setModal(undefined),
@@ -929,16 +933,23 @@ export function mountProxy(host: Host) {
       passthroughUse.removeAttribute("tabindex");
     }
     setCollapse(streamsWrap, running);
+    // Three devices fit in the row. The rest are behind a count that opens every device in its own window.
     const shown = links.slice(0, 3).map(([id, streams]) => `${linkName(id)}: ${streams}`);
-    const rest = links.slice(3);
-    const note = links.length === 0 ? host.translate("linkStreamsNone")
-      : [...shown, ...(rest.length ? [countText("linkStreamsMore", rest.length)] : [])].join(" · ");
+    const rest = links.length - shown.length;
+    const note = links.length === 0 ? host.translate("linkStreamsNone") : shown.join(" · ");
     if (streamsNote.textContent !== note) streamsNote.textContent = note;
     streamsNote.toggleAttribute("data-warning", near);
-    // The rest of the list is in the tip of the note, one device each.
-    streamsNote.classList.toggle("tip", rest.length > 0);
-    if (rest.length) streamsNote.dataset.tip = links.map(([id, streams]) => `${linkName(id)}: ${streams}`).join(", ");
-    else delete streamsNote.dataset.tip;
+    streamsMore.hidden = rest <= 0;
+    if (rest > 0) streamsMore.textContent = countText("linkStreamsMore", rest);
+    const everyLink = links.map(([id, streams]) => [linkName(id), streams] as const);
+    const key = JSON.stringify(everyLink);
+    if (linksList.dataset.key !== key) {
+      linksList.dataset.key = key;
+      linksList.replaceChildren(...everyLink.map(([name, streams]) =>
+        h("li", { class: "proxy-log-entry" }, h("span", { class: "proxy-log-target" }, name), h("span", {}, String(streams)))));
+    }
+    linksNote.textContent = countText("linkStreamsTip", total);
+    if (rest <= 0) linksDialog.close(false);
     const value = String(total);
     if (streamsTotal.textContent !== value) streamsTotal.textContent = value;
     streamsInfo.dataset.tip = countText("linkStreamsTip", total);
@@ -2359,6 +2370,7 @@ export function mountProxy(host: Host) {
     else if (!view.hidden && previous?.isConnected) previous.focus();
   }
   logToggle.addEventListener("click", () => setLogOpen(true));
+  streamsMore.addEventListener("click", () => linksDialog.open(streamsMore, element("proxy-links-close")));
   logCopy.addEventListener("click", () => {
     // The app writes it to the pasteboard itself: the web clipboard drops a click that waited.
     void desktop.copyText(logText()).then(() => {
