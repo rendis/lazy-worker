@@ -892,12 +892,14 @@ mod tests {
     };
 
     /// A handler that runs the dispatcher's own permission check, then answers without an app.
-    struct Fake;
-
-    /// True while the Pass-through of the fake device is off. Only one test turns it on and off.
-    static PASS_THROUGH_OFF: AtomicBool = AtomicBool::new(false);
-    /// True while Screen Sharing of the fake device is off. Only one test turns it on and off.
-    static SCREEN_OFF: AtomicBool = AtomicBool::new(false);
+    /// Each server has its own switches, so no test sees what another one turns off.
+    #[derive(Clone, Default)]
+    struct Fake {
+        /// True while the Pass-through of the fake device is off.
+        pass_through_off: Arc<AtomicBool>,
+        /// True while Screen Sharing of the fake device is off.
+        screen_off: Arc<AtomicBool>,
+    }
 
     impl Handler for Fake {
         fn handle(&self, origin: Origin, request: Request) -> Result<Value, &'static str> {
@@ -942,7 +944,7 @@ mod tests {
         /// A Screen Sharing stand-in: it greets as a VNC server does, then sends a frame every 50 ms
         /// until it is cut.
         fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
-            if SCREEN_OFF.load(Ordering::SeqCst) {
+            if self.screen_off.load(Ordering::SeqCst) {
                 return Err("screenOff");
             }
             Ok(Box::new(|mut stream: UnixStream| {
@@ -958,7 +960,7 @@ mod tests {
 
         /// A Pass-through stand-in: a tunnel that sends a tick every 50 ms until it is cut.
         fn pass_through_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
-            if PASS_THROUGH_OFF.load(Ordering::SeqCst) {
+            if self.pass_through_off.load(Ordering::SeqCst) {
                 return Err("passThroughOff");
             }
             Ok(Box::new(|mut stream: UnixStream| {
@@ -984,6 +986,7 @@ mod tests {
         peers: Arc<Peers>,
         log: Arc<Log>,
         pairing: Arc<Pairing>,
+        fake: Fake,
         server: Server,
     }
 
@@ -1012,6 +1015,7 @@ mod tests {
         let peers = Arc::new(Peers::open(dir.join("peers.json")).unwrap());
         let log = Arc::new(Log::open(dir.join("log.jsonl")).unwrap());
         let socket = dir.join("app.sock");
+        let fake = Fake::default();
         let host_key_file = dir.join("host.pub");
         fs::write(&host_key_file, format!("{HOST_KEY}\n")).unwrap();
         let pairing = Arc::new(Pairing::for_test(
@@ -1034,7 +1038,7 @@ mod tests {
             peers.clone(),
             log.clone(),
             pairing.clone(),
-            Fake,
+            fake.clone(),
             limits,
         )
         .unwrap();
@@ -1044,6 +1048,7 @@ mod tests {
             peers,
             log,
             pairing,
+            fake,
             server,
         }
     }
@@ -1253,9 +1258,9 @@ mod tests {
         let linked = pass_through();
         let link = linked.link.unwrap();
         // Off means off for everyone.
-        PASS_THROUGH_OFF.store(true, Ordering::SeqCst);
+        setup.fake.pass_through_off.store(true, Ordering::SeqCst);
         assert_eq!(answer(&link, request), "{\"error\":\"passThroughOff\"}\n");
-        PASS_THROUGH_OFF.store(false, Ordering::SeqCst);
+        setup.fake.pass_through_off.store(false, Ordering::SeqCst);
         let (mut requests, mut answers) = setup.connect(ID_A);
         let (sink, _stream) = on_link(&link, request);
         wait_for(&sink, "tick");
@@ -1292,9 +1297,9 @@ mod tests {
         let linked = screen();
         let link = linked.link.expect("the link opens with Control and Screen");
         // Screen Sharing off there is refused on the stream.
-        SCREEN_OFF.store(true, Ordering::SeqCst);
+        setup.fake.screen_off.store(true, Ordering::SeqCst);
         assert_eq!(answer(&link, b""), "{\"error\":\"screenOff\"}\n");
-        SCREEN_OFF.store(false, Ordering::SeqCst);
+        setup.fake.screen_off.store(false, Ordering::SeqCst);
         let (sink, _stream) = on_link(&link, b"");
         wait_for(&sink, "frame");
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nRFB 003.008\nframe"), "{}", sink.text());
@@ -1663,7 +1668,7 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
         );
         assert!(again.is_ok(), "the old socket file is replaced");
         again.unwrap().stop();
@@ -1675,7 +1680,7 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
         );
         assert_eq!(busy.err(), Some("socketPathBusy"));
         assert_eq!(fs::read_to_string(other).unwrap(), "x");
@@ -1690,7 +1695,7 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
         );
         assert_eq!(result.err(), Some("socketPathTooLong"));
     }
@@ -1706,7 +1711,7 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
         );
         assert_eq!(result.err(), Some("remoteDirInvalid"));
     }
@@ -2064,7 +2069,7 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
         )
         .unwrap();
         thread::sleep(Duration::from_millis(200));
