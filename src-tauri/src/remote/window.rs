@@ -37,7 +37,7 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     if let Some(window) = app.get_webview_window(&label) {
         return crate::reveal::show(&window).map_err(|_| "remoteWindowFailed");
     }
-    // The size and the title bar are those of `main` in `tauri.conf.json`.
+    // The smallest size of `main` in `tauri.conf.json`, and its title bar. This window keeps that size.
     let size = LogicalSize::new(1040.0, 640.0);
     let background = crate::reveal::background(app, app.get_webview_window("main").and_then(|main| main.theme().ok()));
     // The window is made hidden and shows once its page has painted.

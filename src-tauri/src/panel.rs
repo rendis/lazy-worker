@@ -1,7 +1,78 @@
 use objc2_app_kit::NSWindow;
-use tauri::{App, AppHandle, Error, Manager, WebviewWindow, WindowEvent};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{App, AppHandle, Error, LogicalSize, Manager, WebviewWindow, WindowEvent};
 
 const PANEL_LABEL: &str = "main";
+/// The smallest panel, as `minWidth` and `minHeight` of `main` in `tauri.conf.json`.
+const MIN_SIZE: (f64, f64) = (1040.0, 640.0);
+/// How long the size must stay the same before it is saved, so a drag writes the file once.
+const SAVE_DELAY: Duration = Duration::from_millis(400);
+
+/// The size of the panel in points, kept in `window.json` of the app's folder.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+
+impl Size {
+    /// The saved size, at least the smallest panel and at most the screen (`area`), when it is known.
+    fn fit(self, area: Option<Size>) -> Self {
+        let (max_width, max_height) = area.map_or((10_000.0, 10_000.0), |area| (area.width, area.height));
+        Self {
+            width: self.width.min(max_width).max(MIN_SIZE.0),
+            height: self.height.min(max_height).max(MIN_SIZE.1),
+        }
+    }
+}
+
+fn size_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|directory| directory.join("window.json"))
+}
+
+/// Gives the panel the size it had when the person last resized it.
+fn restore(panel: &WebviewWindow, path: &Path) {
+    let Some(saved) = fs::read(path).ok().and_then(|data| serde_json::from_slice::<Size>(&data).ok()) else {
+        return;
+    };
+    let area = panel.current_monitor().ok().flatten().map(|monitor| {
+        let area = monitor.size().to_logical::<f64>(monitor.scale_factor());
+        Size { width: area.width, height: area.height }
+    });
+    let size = saved.fit(area);
+    if let Err(error) = panel.set_size(LogicalSize::new(size.width, size.height)) {
+        eprintln!("Could not restore the size of the Lazy Worker panel: {error}");
+    }
+}
+
+/// Writes the size through a private temporary file, as the preferences are written.
+fn save(path: &Path, size: Size) {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let Ok(data) = serde_json::to_vec(&size) else {
+        return;
+    };
+    let temporary = path.with_extension("tmp");
+    let _ = fs::remove_file(&temporary);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(&data));
+    if written.is_ok() {
+        let _ = fs::rename(&temporary, path);
+    }
+}
 
 pub fn install(app: &mut App) -> tauri::Result<()> {
     let panel = app
@@ -9,15 +80,37 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
         .ok_or(Error::WindowNotFound)?;
     // A minimized window would have its own tile in the Dock.
     panel.set_minimizable(false)?;
+    let path = size_path(app.handle());
+    if let Some(path) = &path {
+        restore(&panel, path);
+    }
 
     let panel_to_hide = panel.clone();
-    panel.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    // Each resize gets a number. Only the last one of a drag saves, after `SAVE_DELAY`.
+    let resizes = Arc::new(AtomicU64::new(0));
+    panel.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             if let Err(error) = panel_to_hide.hide() {
                 eprintln!("Could not hide the Lazy Worker panel: {error}");
             }
         }
+        WindowEvent::Resized(physical) => {
+            let (Some(path), Ok(scale)) = (path.clone(), panel_to_hide.scale_factor()) else {
+                return;
+            };
+            let logical = physical.to_logical::<f64>(scale);
+            let size = Size { width: logical.width, height: logical.height };
+            let number = resizes.fetch_add(1, Ordering::SeqCst) + 1;
+            let resizes = resizes.clone();
+            thread::spawn(move || {
+                thread::sleep(SAVE_DELAY);
+                if resizes.load(Ordering::SeqCst) == number {
+                    save(&path, size);
+                }
+            });
+        }
+        _ => {}
     });
 
     Ok(())
@@ -51,4 +144,33 @@ pub fn restore_after_presentation(app: &AppHandle) -> tauri::Result<()> {
 fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     app.get_webview_window(PANEL_LABEL)
         .ok_or(Error::WindowNotFound)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_size_stays_between_the_smallest_panel_and_the_screen() {
+        let screen = Some(Size { width: 1512.0, height: 945.0 });
+        let fit = |width, height| Size { width, height }.fit(screen);
+        assert_eq!(fit(1200.0, 800.0), Size { width: 1200.0, height: 800.0 });
+        assert_eq!(fit(400.0, 300.0), Size { width: 1040.0, height: 640.0 });
+        assert_eq!(fit(3000.0, 2000.0), Size { width: 1512.0, height: 945.0 });
+        // A screen smaller than the panel still gets the smallest panel.
+        let small = Size { width: 3000.0, height: 2000.0 }.fit(Some(Size { width: 900.0, height: 600.0 }));
+        assert_eq!(small, Size { width: 1040.0, height: 640.0 });
+    }
+
+    #[test]
+    fn the_size_file_is_private_and_reads_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = crate::remote::testing::scratch("panel-size");
+        let path = directory.join("window.json");
+        save(&path, Size { width: 1300.0, height: 820.0 });
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let read: Size = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read, Size { width: 1300.0, height: 820.0 });
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

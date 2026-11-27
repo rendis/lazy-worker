@@ -92,14 +92,24 @@ p, h1, h2 { margin: 0; }
 }
 .window-titlebar > * { pointer-events: none; }
 
+/* One width for the sidebar, which the person can widen or fold into a rail (`src/sidebar.ts`). */
 .workspace {
+  --sidebar-width: var(--sidebar-user-width, 180px);
+  --rail-width: 68px;
+  --sidebar-motion: .26s var(--selection-easing);
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   position: relative;
   flex: 1;
   min-height: 0;
 }
+.workspace[data-sidebar="collapsed"] { --sidebar-width: var(--rail-width); }
+/* A drag follows the pointer at once. */
+.workspace[data-resizing] { transition: none; cursor: col-resize; -webkit-user-select: none; user-select: none; }
+.workspace[data-resizing] .log-overlay { transition: none; }
 .sidebar {
+  position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   padding: 27px 12px 20px;
@@ -125,6 +135,85 @@ p, h1, h2 { margin: 0; }
   transition: background-color .16s ease, border-color .16s ease, color .16s ease;
 }
 .nav-button:hover { background: var(--glass); }
+.nav-button { position: relative; }
+.nav-button > span:not([class]), .nav-button > [data-text] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity .16s ease;
+}
+.sidebar-footer { display: grid; gap: 4px; margin-top: auto; }
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 13px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  opacity: .72;
+  transition: background-color .16s ease, opacity .16s ease;
+}
+.sidebar-toggle:hover { background: var(--glass); opacity: 1; }
+.sidebar-toggle .lucide { width: 18px; height: 18px; }
+.workspace:not([data-sidebar="collapsed"]) .sidebar-toggle .lucide:last-child,
+.workspace[data-sidebar="collapsed"] .sidebar-toggle .lucide:first-child { display: none; }
+/* The rail keeps every icon where it was and fades the names, so nothing jumps while it folds. */
+.workspace[data-sidebar="collapsed"] .nav-button > span:not([class]),
+.workspace[data-sidebar="collapsed"] .nav-button > [data-text] { opacity: 0; }
+.workspace[data-sidebar="collapsed"] .tool-nav-button::after,
+.workspace[data-sidebar="collapsed"] .settings-permission-dot {
+  position: absolute;
+  top: 7px;
+  left: 30px;
+  margin: 0;
+}
+.sidebar-resizer {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  right: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--focus);
+  opacity: 0;
+  transition: opacity .16s ease;
+}
+.sidebar-resizer:hover::after, .workspace[data-resizing] .sidebar-resizer::after { opacity: .5; transition-delay: .15s; }
+.sidebar-resizer:focus-visible { outline: none; }
+.sidebar-resizer:focus-visible::after { opacity: 1; }
+.rail-tip {
+  position: absolute;
+  z-index: 7;
+  width: max-content;
+  max-width: 220px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 1.3;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-4px, -50%);
+  transition: opacity .14s ease, transform .14s ease, visibility 0s linear .14s;
+}
+.rail-tip[data-visible] { opacity: 1; visibility: visible; transform: translate(0, -50%); transition-delay: .3s, .3s, 0s; }
 .nav-button[aria-current="page"] {
   color: var(--selected-ink);
   background: var(--selected);
@@ -132,7 +221,6 @@ p, h1, h2 { margin: 0; }
   font-weight: 680;
   box-shadow: inset 0 1px 0 var(--light-edge);
 }
-.settings-button { margin-top: auto; }
 .settings-permission-dot,
 .tool-nav-button::after {
   flex: none;
@@ -160,6 +248,8 @@ p, h1, h2 { margin: 0; }
 }
 
 main { min-width: 0; padding: 33px var(--content-inset) 26px; }
+/* A larger window gives the views room up to a width that still reads in one glance. */
+main > [data-module-view] { max-width: 1120px; }
 [data-module-view]:not([hidden]) { animation: view-enter .18s ease-out; }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
@@ -1239,7 +1329,8 @@ h1:focus { outline: none; }
 /* Tools stand as compact cards, three to a row, so the list grows sideways before it grows down. */
 .tool-catalog {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Three to a row in the smallest panel, more as the window grows, each card keeping its size. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 12px;
   margin-top: 16px;
 }
@@ -1374,7 +1465,7 @@ h1:focus { outline: none; }
 .log-overlay {
   position: absolute;
   z-index: 4;
-  inset: 0 0 0 180px;
+  inset: 0 0 0 var(--sidebar-width);
   display: grid;
   /* One row of the overlay's own height. A row sized by its content would grow past the panel with a long list. */
   grid-template-rows: minmax(0, 1fr);
@@ -1384,7 +1475,7 @@ h1:focus { outline: none; }
   background: rgba(10, 18, 26, .32);
   opacity: 0;
   visibility: hidden;
-  transition: opacity .18s ease, visibility 0s linear .18s;
+  transition: opacity .18s ease, visibility 0s linear .18s, left var(--sidebar-motion);
 }
 .log-overlay[data-open] { opacity: 1; visibility: visible; transition-delay: 0s; }
 .log-window {
@@ -1514,8 +1605,7 @@ h1:focus { outline: none; }
 }
 @media (max-width: 770px) {
   :root { --content-inset: 15px; }
-  .workspace { grid-template-columns: 149px minmax(0, 1fr); }
-  .log-overlay { inset-inline-start: 149px; }
+  .workspace { --sidebar-width: 149px; }
   .sidebar { padding: 21px 8px 14px; }
   .nav-button { gap: 8px; padding-inline: 8px; }
   main { padding: 26px var(--content-inset) 19px; }
@@ -1523,6 +1613,8 @@ h1:focus { outline: none; }
 }
 @media (max-width: 580px) {
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .sidebar-toggle, .sidebar-resizer { display: none; }
+  .sidebar-footer { display: contents; }
   .log-overlay { inset: 0; }
   .sidebar { flex-direction: row; align-items: center; gap: 5px; padding: 6px; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); }
   /* Keep the row breaks stable across languages. */
@@ -1705,7 +1797,7 @@ h1:focus { outline: none; }
 .caffeinate-lid .setting-label { white-space: nowrap; }
 
 /* The panel fades in once the app knows its language and whether the setup guide opens. */
-.workspace { transition: opacity .22s ease; }
+.workspace { transition: opacity .22s ease, grid-template-columns var(--sidebar-motion); }
 .workspace[data-booting] { opacity: 0; pointer-events: none; transition: none; }
 
 /* A small moving picture of the macOS Accessibility list: the pointer turns Lazy Worker on. */

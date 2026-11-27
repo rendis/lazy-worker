@@ -49,11 +49,19 @@
           <i data-lucide="monitor-smartphone"></i><span data-text="devices">Devices</span>
         </button>
 
-        <button id="settings-button" class="nav-button settings-button" type="button" data-view="settings">
-          <i data-lucide="settings"></i><span data-text="settings">Settings</span>
-          <span class="settings-permission-dot" id="settings-permission-dot" aria-hidden="true" hidden></span>
-        </button>
+        <div class="sidebar-footer">
+          <button id="settings-button" class="nav-button settings-button" type="button" data-view="settings">
+            <i data-lucide="settings"></i><span data-text="settings">Settings</span>
+            <span class="settings-permission-dot" id="settings-permission-dot" aria-hidden="true" hidden></span>
+          </button>
+          <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="tool-navigation">
+            <i data-lucide="panel-left-close"></i><i data-lucide="panel-left-open"></i>
+          </button>
+        </div>
+        <!-- Drag the edge of the sidebar to make it wider, or use the arrow keys on it. -->
+        <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
       </aside>
+      <span class="rail-tip" id="rail-tip" aria-hidden="true" hidden></span>
 
       <main>
         <div data-module-view="tools">

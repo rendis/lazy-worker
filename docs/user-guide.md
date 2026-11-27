@@ -19,6 +19,8 @@ The first time you open Lazy Worker, a setup guide asks for your language and yo
 
 After the guide, Lazy Worker opens in **Tools**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
 
+Drag an edge or a corner of the panel to make it larger. It cannot get smaller than its first size, and it opens at your size next time. Drag the right edge of the sidebar to make it wider. Select the panel button at the bottom of the sidebar to fold it into a rail of icons, and select it again to open it. In the rail, point to an icon to see its name. A dot on an icon still shows a tool that runs. You can also focus the sidebar edge with Tab and use the Left and Right arrow keys, Home, End, or Return. Lazy Worker remembers the width and whether the sidebar is folded.
+
 In **Settings**, choose Light or Dark and English or Spanish, or leave either setting on System. For language, System uses your first supported preferred language and falls back to English.
 
 ## Menu bar

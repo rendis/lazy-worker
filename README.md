@@ -170,7 +170,7 @@ Every tool gets the same support from the toolbox.
   </tr>
   <tr>
     <td valign="top"><strong>Notifications</strong><br>A bell shows what is new, with a soft sound and a macOS notification if you want them.</td>
-    <td valign="top"></td>
+    <td valign="top"><strong>A panel your size</strong><br>Make the panel larger, widen the sidebar, or fold it into icons. Lazy Worker remembers it.</td>
     <td valign="top"></td>
   </tr>
 </table>
