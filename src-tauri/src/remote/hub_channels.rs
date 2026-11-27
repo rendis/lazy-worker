@@ -223,6 +223,7 @@ impl HubChannels {
     }
 
     /// Idle channels of a hub for a service now.
+    #[cfg(test)]
     pub fn idle(&self, hub: &str, service: &Service) -> usize {
         self.lock().idle.get(&(hub.to_owned(), service.clone())).map_or(0, VecDeque::len)
     }
