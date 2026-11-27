@@ -2,6 +2,7 @@ import { desktop, type MailboxCheck, type MailboxConversation, type MailboxItem,
 import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
 import { age, formatCountdown, type AgeUnit } from "./time";
+import { mountWindow } from "./windows";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -372,27 +373,28 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     (open ? clearCancel : clear).focus();
   }
 
+  const dialog = mountWindow(overlay, close, { onClose: () => {
+    window.clearTimeout(timer);
+    window.clearInterval(liveTimer);
+    party = undefined;
+    conversation = undefined;
+    for (const row of rows.values()) row.root.remove();
+    rows.clear();
+    input.value = "";
+    setSecretMode(false);
+    onChange();
+  } });
+
   function setOpen(open: boolean): void {
-    if (overlay.hasAttribute("data-open") === open) return;
-    overlay.toggleAttribute("data-open", open);
-    overlay.inert = !open;
-    if (open) {
-      idle.hidden = false;
-      confirm.hidden = true;
-      error.hidden = true;
-      input.focus();
-    } else {
-      window.clearTimeout(timer);
-      window.clearInterval(liveTimer);
-      party = undefined;
-      conversation = undefined;
-      for (const row of rows.values()) row.root.remove();
-      rows.clear();
-      input.value = "";
-      setSecretMode(false);
-      trigger?.focus();
-      onChange();
+    if (!open) {
+      dialog.close();
+      return;
     }
+    if (dialog.isOpen()) return;
+    idle.hidden = false;
+    confirm.hidden = true;
+    error.hidden = true;
+    dialog.open(trigger, input);
   }
 
   /** Shows whether the device answers. */
@@ -468,15 +470,12 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     input.style.height = `${Math.min(input.scrollHeight, 96)}px`;
   }
 
-  close.addEventListener("click", () => setOpen(false));
   checkNow.addEventListener("click", () => {
     const asked = party;
     if (!asked || !("device" in asked)) return;
     checkNow.disabled = true;
     void desktop.mailboxCheck(asked).catch(() => {}).then(() => refresh()).finally(() => { checkNow.disabled = false; });
   });
-  overlay.addEventListener("click", event => { if (event.target === overlay) setOpen(false); });
-  overlay.addEventListener("keydown", event => { if (event.key === "Escape") setOpen(false); });
   input.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();

@@ -17,6 +17,7 @@ import { anyIcon } from "./cards";
 import { h, icon, type Child } from "./proxy";
 import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
 import { mountTabs } from "./tabs";
+import { mountWindow } from "./windows";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
 import { age, formatClock, formatCountdown, formatMoment, formatSession, type AgeUnit } from "./time";
 
@@ -216,7 +217,6 @@ export function mountDevices(host: Host) {
   let enablingScreen = false;
   /** Which service the guide window explains. */
   let guideKind: "login" | "screen" = "login";
-  let guideTrigger: HTMLElement | undefined;
   let requested = 0;
   /** What waits for a second click: a device id, or `cut` for all access. Only one thing waits at a time. */
   let confirming: string | undefined;
@@ -249,7 +249,6 @@ export function mountDevices(host: Host) {
   const readingApps = new Set<string>();
   let appTicker: number | undefined;
   let appsDevice: string | undefined;
-  let appsTrigger: HTMLElement | undefined;
   let appsSignature = "";
   let appsRows = new Map<string, WindowRow>();
   const appsNote = h("li", { class: "setting-note", hidden: true });
@@ -1391,14 +1390,10 @@ export function mountDevices(host: Host) {
     if (starting || now) void readLog();
   }
 
+  // An open window takes Escape first (src/windows.ts). Then Escape drops what waits for a second click.
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    if (explorer.closeTop() || fileGrants.closeTop() || shells.closeTop() || windows.closeTop()) return;
-    if (addOverlay.isOpen()) addOverlay.close();
-    else if (pairOverlay.isOpen()) pairOverlay.close();
-    else if (appsWindow.hasAttribute("data-open")) closeApps();
-    else if (guideWindow.hasAttribute("data-open")) closeGuide();
-    else if (confirming) {
+    if (confirming) {
       confirming = undefined;
       render();
     }
@@ -1414,9 +1409,9 @@ export function mountDevices(host: Host) {
 
   /** Keeps an open guide true to the state, and closes it when the service is ready. */
   function syncGuide(): void {
-    if (!guideWindow.hasAttribute("data-open")) return;
+    if (!guide.isOpen()) return;
     if (guideNeeded()) renderGuide();
-    else closeGuide(false);
+    else guide.close(false);
   }
 
   /** The steps for the user to do in Sharing, when Lazy Worker could not turn a service on by itself. */
@@ -1448,29 +1443,15 @@ export function mountDevices(host: Host) {
       picture && h("img", {
         class: "guide-image", src: guideImage13, alt: t("remoteGuideImageAlt"), width: "470", height: "406",
       })));
-    if (guideBody.firstElementChild && guideWindow.hasAttribute("data-open")) enterNode(guideBody.firstElementChild as HTMLElement);
+    if (guideBody.firstElementChild && guide.isOpen()) enterNode(guideBody.firstElementChild as HTMLElement);
   }
 
+  const guide = mountWindow(guideWindow, guideClose);
   function openGuide(trigger: HTMLElement | undefined, kind: "login" | "screen" = "login"): void {
-    guideTrigger = trigger;
     guideKind = kind;
     renderGuide();
-    guideWindow.setAttribute("data-open", "");
-    guideWindow.inert = false;
-    guideOpen.focus();
+    guide.open(trigger, guideOpen);
   }
-
-  function closeGuide(restoreFocus = true): void {
-    if (!guideWindow.hasAttribute("data-open")) return;
-    guideWindow.removeAttribute("data-open");
-    guideWindow.inert = true;
-    if (restoreFocus && guideTrigger?.isConnected) guideTrigger.focus();
-  }
-
-  guideClose.addEventListener("click", () => closeGuide());
-  guideWindow.addEventListener("pointerdown", event => {
-    if (event.target === guideWindow) closeGuide();
-  });
   guideOpen.addEventListener("click", () => { void (guideKind === "screen" ? openScreenSettings() : openSharing()); });
 
   async function openSharing(): Promise<void> {
@@ -1562,32 +1543,6 @@ export function mountDevices(host: Host) {
       }
       changed();
     });
-  }
-
-  /** The window that opens over the view. It restores the focus to what opened it. */
-  function overlay(shell: HTMLElement, closeButton: HTMLElement, onClose: () => void) {
-    let trigger: HTMLElement | undefined;
-    const api = {
-      isOpen: () => shell.hasAttribute("data-open"),
-      open(from: HTMLElement | undefined, focus: HTMLElement): void {
-        trigger = from;
-        shell.setAttribute("data-open", "");
-        shell.inert = false;
-        focus.focus();
-      },
-      close(restoreFocus = true): void {
-        if (!api.isOpen()) return;
-        shell.removeAttribute("data-open");
-        shell.inert = true;
-        onClose();
-        if (restoreFocus && trigger?.isConnected) trigger.focus();
-      },
-    };
-    closeButton.addEventListener("click", () => api.close());
-    shell.addEventListener("pointerdown", event => {
-      if (event.target === shell) api.close();
-    });
-    return api;
   }
 
   // ---- Add device: choose a device on this network or type its address, then pair with its code ----
@@ -1885,7 +1840,7 @@ export function mountDevices(host: Host) {
     void scan(true);
   }
 
-  const addOverlay = overlay(addWindow, addClose, () => {
+  const addOverlay = mountWindow(addWindow, addClose, { onClose: () => {
     scanSequence += 1;
     window.clearTimeout(rescanTimer);
     scanning = false;
@@ -1898,7 +1853,7 @@ export function mountDevices(host: Host) {
     pairErrorKey = undefined;
     showStep("choose");
     renderAddress();
-  });
+  } });
 
   function openAdd(trigger: HTMLElement): void {
     found = [];
@@ -2019,14 +1974,14 @@ export function mountDevices(host: Host) {
   const doneStage = h("div", { class: "pair-step pair-result" }, resultIcon, resultText, h("div", { class: "guide-actions" }, doneButton));
   pairBody.append(setupStage, openStage, doneStage);
 
-  const pairOverlay = overlay(pairWindow, pairClose, () => {
+  const pairOverlay = mountWindow(pairWindow, pairClose, { onClose: () => {
     stage = "setup";
     outcomeName = undefined;
     openFailed = false;
     Object.assign(grant, { control: true, applications: false, actions: false, screen: false });
     switches.forEach(({ input }, index) => { input.checked = index === 0; });
     renderPairWindow();
-  });
+  } });
 
   function ids(): Set<string> {
     return new Set((overview?.thisDevice.controllers ?? []).map(({ id }) => id));
@@ -2147,8 +2102,8 @@ export function mountDevices(host: Host) {
   function reset(): void {
     const cleared = [...searches].map(clear => clear()).includes(true);
     const wasConfirming = confirming !== undefined;
-    closeApps(false);
-    closeGuide(false);
+    appsDialog.close(false);
+    guide.close(false);
     addOverlay.close(false);
     pairOverlay.close(false);
     windows.closeAll();
@@ -2768,10 +2723,10 @@ export function mountDevices(host: Host) {
 
   /** The window of every application of a device. Its rows are kept and updated in place, and rebuilt only when the list or the language changes. */
   function renderAppsWindow(): void {
-    if (!appsWindow.hasAttribute("data-open") || !appsDevice || !overview) return;
+    if (!appsDialog.isOpen() || !appsDevice || !overview) return;
     const device = overview.devices.find(item => item.id === appsDevice);
     if (!device) {
-      closeApps(false);
+      appsDialog.close(false);
       return;
     }
     const state = appsOf(device.id);
@@ -2790,31 +2745,19 @@ export function mountDevices(host: Host) {
     filterApps(device.name);
   }
 
+  const appsDialog = mountWindow(appsWindow, appsClose, { onClose: () => {
+    appsDevice = undefined;
+    watchApps();
+  } });
   function openApps(device: RemoteDevice, trigger: HTMLElement): void {
     appsDevice = device.id;
-    appsTrigger = trigger;
     appsSearch.value = "";
     appsSignature = "";
-    appsWindow.setAttribute("data-open", "");
-    appsWindow.inert = false;
+    appsDialog.open(trigger);
     renderAppsWindow();
     watchApps(true);
     appsSearch.focus();
   }
-
-  function closeApps(restoreFocus = true): void {
-    if (!appsWindow.hasAttribute("data-open")) return;
-    appsWindow.removeAttribute("data-open");
-    appsWindow.inert = true;
-    appsDevice = undefined;
-    watchApps();
-    if (restoreFocus && appsTrigger?.isConnected) appsTrigger.focus();
-  }
-
-  appsClose.addEventListener("click", () => closeApps());
-  appsWindow.addEventListener("pointerdown", event => {
-    if (event.target === appsWindow) closeApps();
-  });
   appsSearch.addEventListener("input", () => {
     const device = overview?.devices.find(item => item.id === appsDevice);
     if (device) filterApps(device.name);

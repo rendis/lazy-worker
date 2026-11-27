@@ -7,6 +7,7 @@ import { fadeText, only, reducedMotion } from "./motion";
 import { h, icon } from "./proxy";
 import { isLinkError } from "./remote";
 import { formatModified } from "./time";
+import { mountWindow } from "./windows";
 
 // The window that opens the files that a device shares with this one: its folders, a list, and the transfers.
 // Every name here comes from another device, so it is only ever set as text. The file data never reaches this window:
@@ -118,7 +119,6 @@ export function mountFilesExplorer(host: Host) {
   const close = document.getElementById("files-explorer-close") as HTMLButtonElement;
 
   let device: DeviceRef | undefined;
-  let trigger: HTMLElement | undefined;
   let share: FileShare | undefined;
   let rootId: string | undefined;
   let path = "";
@@ -843,7 +843,7 @@ export function mountFilesExplorer(host: Host) {
 
   // ---- Files dragged from the Finder ----
   void desktop.onFileDrag(event => {
-    if (!device || !overlay.hasAttribute("data-open")) return;
+    if (!device || !dialog.isOpen()) return;
     if (event.kind === "over") dragging = true;
     else if (event.kind === "leave") dragging = false;
     else {
@@ -854,9 +854,29 @@ export function mountFilesExplorer(host: Host) {
   });
 
   // ---- Opening and closing ----
+  const dialog = mountWindow(overlay, close, {
+    onClose: () => {
+      window.clearInterval(sharePoller);
+      window.clearTimeout(transferPoller);
+      sharePoller = undefined;
+      transferPoller = undefined;
+      device = undefined;
+      dragging = false;
+    },
+    // The first press of Escape leaves what is open inside the window, such as a question or a new folder.
+    escape: () => {
+      if (!confirmingDelete && !creating && replacing === undefined && renaming === undefined) return false;
+      confirmingDelete = false;
+      creating = false;
+      replacing = undefined;
+      renaming = undefined;
+      render();
+      return true;
+    },
+  });
+
   function open(next: DeviceRef, from: HTMLElement): void {
     device = next;
-    trigger = from;
     share = undefined;
     rootId = undefined;
     path = "";
@@ -884,8 +904,7 @@ export function mountFilesExplorer(host: Host) {
       void readTransfers();
     }, () => void readTransfers());
     render();
-    overlay.setAttribute("data-open", "");
-    overlay.inert = false;
+    dialog.open(from);
     window.clearInterval(sharePoller);
     sharePoller = window.setInterval(() => void readShare(), sharePoll);
     void readShare();
@@ -893,43 +912,10 @@ export function mountFilesExplorer(host: Host) {
     rowsList.focus();
   }
 
-  function closeWindow(restoreFocus = true): void {
-    if (!overlay.hasAttribute("data-open")) return;
-    overlay.removeAttribute("data-open");
-    overlay.inert = true;
-    window.clearInterval(sharePoller);
-    window.clearTimeout(transferPoller);
-    sharePoller = undefined;
-    transferPoller = undefined;
-    device = undefined;
-    dragging = false;
-    if (restoreFocus && trigger?.isConnected) trigger.focus();
-  }
-
-  close.addEventListener("click", () => closeWindow());
-  overlay.addEventListener("pointerdown", event => {
-    if (event.target === overlay) closeWindow();
-  });
-
   return {
     open,
-    /** Closes the window when it is open. It returns true when it was. */
-    closeTop(): boolean {
-      if (!overlay.hasAttribute("data-open")) return false;
-      // The first press of Escape leaves what is open inside the window, such as a question or a new folder.
-      if (confirmingDelete || creating || replacing || renaming !== undefined) {
-        confirmingDelete = false;
-        creating = false;
-        replacing = undefined;
-        renaming = undefined;
-        render();
-        return true;
-      }
-      closeWindow();
-      return true;
-    },
     closeAll(): void {
-      closeWindow(false);
+      dialog.close(false);
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {

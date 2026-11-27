@@ -2,6 +2,7 @@ import { desktop } from "./desktop";
 import type { Language, Message } from "./messages";
 import { h, icon } from "./proxy";
 import { formatClock, isToday } from "./time";
+import { mountWindow } from "./windows";
 
 // The window that asks before this device lets another one run any command on it.
 // Only the person at this device sees it. The name comes from the other device, so it is only ever set as text.
@@ -59,7 +60,6 @@ export function mountShellWindow(host: Host) {
   const close = document.getElementById("shell-grant-close") as HTMLButtonElement;
 
   let device: { id: string; name: string } | undefined;
-  let trigger: HTMLElement | undefined;
   let choice: Choice = "hour";
   let saving = false;
   let ticker: number | undefined;
@@ -143,30 +143,24 @@ export function mountShellWindow(host: Host) {
     setText(disk, t("shellGrantDisk"));
   }
 
-  function open(next: { id: string; name: string }, from: HTMLElement): void {
-    device = next;
-    trigger = from;
-    saving = false;
-    choice = "hour";
-    fields(presets.hour);
-    render();
-    shell.setAttribute("data-open", "");
-    shell.inert = false;
-    window.clearInterval(ticker);
-    ticker = window.setInterval(render, clockTick);
-    host.refreshIcons();
-    allow.focus();
-  }
-
-  function closeWindow(restoreFocus = true): void {
-    if (!shell.hasAttribute("data-open")) return;
-    shell.removeAttribute("data-open");
-    shell.inert = true;
+  const dialog = mountWindow(shell, close, { onClose: () => {
     window.clearInterval(ticker);
     ticker = undefined;
     device = undefined;
     saving = false;
-    if (restoreFocus && trigger?.isConnected) trigger.focus();
+  } });
+
+  function open(next: { id: string; name: string }, from: HTMLElement): void {
+    device = next;
+    saving = false;
+    choice = "hour";
+    fields(presets.hour);
+    render();
+    dialog.open(from);
+    window.clearInterval(ticker);
+    ticker = window.setInterval(render, clockTick);
+    host.refreshIcons();
+    allow.focus();
   }
 
   for (const [field, length] of [[hoursField, 2], [minutesField, 2]] as const) {
@@ -178,11 +172,7 @@ export function mountShellWindow(host: Host) {
       render();
     });
   }
-  close.addEventListener("click", () => closeWindow());
-  cancel.addEventListener("click", () => closeWindow());
-  shell.addEventListener("pointerdown", event => {
-    if (event.target === shell) closeWindow();
-  });
+  cancel.addEventListener("click", () => dialog.close());
   body.addEventListener("submit", event => {
     event.preventDefault();
     const minutes = chosen();
@@ -190,7 +180,7 @@ export function mountShellWindow(host: Host) {
     saving = true;
     render();
     void desktop.grantShell(device.id, minutes).then(() => {
-      closeWindow(false);
+      dialog.close(false);
       host.changed();
     }, (error: unknown) => {
       saving = false;
@@ -201,14 +191,8 @@ export function mountShellWindow(host: Host) {
 
   return {
     open,
-    /** Closes the window when it is open. It returns true when it was. */
-    closeTop(): boolean {
-      if (!shell.hasAttribute("data-open")) return false;
-      closeWindow();
-      return true;
-    },
     closeAll(): void {
-      closeWindow(false);
+      dialog.close(false);
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {

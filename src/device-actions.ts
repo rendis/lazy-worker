@@ -3,6 +3,7 @@ import type { Language, Message } from "./messages";
 import { h, icon } from "./proxy";
 import { fadeText, only, setHidden } from "./motion";
 import { isLinkError } from "./remote";
+import { mountWindow } from "./windows";
 import { formatDuration, formatLimit, DURATION_WIDTH } from "./time";
 
 // The windows of the actions of a device: the form of an action, its schedule, and the result of a run.
@@ -62,32 +63,6 @@ export function mountActionWindows(host: Host) {
     apply();
     labelled.push(apply);
     return node;
-  }
-
-  /** A window that opens over the view and gives the focus back to what opened it. */
-  function overlay(shell: HTMLElement, closeButton: HTMLElement, onClose: () => void) {
-    let trigger: HTMLElement | undefined;
-    const api = {
-      isOpen: () => shell.hasAttribute("data-open"),
-      open(from: HTMLElement | undefined, focus: HTMLElement): void {
-        trigger = from;
-        shell.setAttribute("data-open", "");
-        shell.inert = false;
-        focus.focus();
-      },
-      close(restoreFocus = true): void {
-        if (!api.isOpen()) return;
-        shell.removeAttribute("data-open");
-        shell.inert = true;
-        onClose();
-        if (restoreFocus && trigger?.isConnected) trigger.focus();
-      },
-    };
-    closeButton.addEventListener("click", () => api.close());
-    shell.addEventListener("pointerdown", event => {
-      if (event.target === shell) api.close();
-    });
-    return api;
   }
 
   /** A note that opens and closes over a short time. */
@@ -182,14 +157,14 @@ export function mountActionWindows(host: Host) {
     limitField.value = String(current);
   }
 
-  const formOverlay = overlay(formWindow, formClose, () => {
+  const formOverlay = mountWindow(formWindow, formClose, { onClose: () => {
     editing = undefined;
     saving = false;
     nameField.value = "";
     descriptionField.value = "";
     commandField.value = "";
     formError.set("");
-  });
+  } });
 
   function openForm(action: SavedAction | undefined, trigger: HTMLElement): void {
     editing = action;
@@ -352,12 +327,12 @@ export function mountActionWindows(host: Host) {
     renderSchedule();
   });
 
-  const scheduleOverlay = overlay(scheduleWindow, scheduleClose, () => {
+  const scheduleOverlay = mountWindow(scheduleWindow, scheduleClose, { onClose: () => {
     scheduling = undefined;
     removing = false;
     scheduleSaving = false;
     scheduleError.set("");
-  });
+  } });
 
   function openSchedule(target: Target, action: SavedAction, trigger: HTMLElement): void {
     scheduling = { target, action };
@@ -483,12 +458,12 @@ export function mountActionWindows(host: Host) {
     if (run) run.timer = undefined;
   }
 
-  const runOverlay = overlay(runWindow, runClose, () => {
+  const runOverlay = mountWindow(runWindow, runClose, { onClose: () => {
     stopPolling();
     run = undefined;
     window.clearTimeout(copiedTimer);
     output.textContent = "";
-  });
+  } });
 
   function renderRun(): void {
     if (!run) return;
@@ -584,15 +559,6 @@ export function mountActionWindows(host: Host) {
     openForm,
     openSchedule,
     openRun,
-    /** Closes the topmost window. It returns true when one was open. */
-    closeTop(): boolean {
-      for (const shown of [formOverlay, scheduleOverlay, runOverlay]) {
-        if (!shown.isOpen()) continue;
-        shown.close();
-        return true;
-      }
-      return false;
-    },
     closeAll(): void {
       formOverlay.close(false);
       scheduleOverlay.close(false);
