@@ -1,9 +1,6 @@
 import "./tabs.css";
+import { setAttribute } from "./dom";
 import { durations, fadeText, inTiming, outTiming, reducedMotion } from "./motion";
-
-function setAttribute(node: HTMLElement, name: string, value: string): void {
-  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
-}
 
 export type Tabs = {
   selected(): string;

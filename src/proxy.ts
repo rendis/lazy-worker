@@ -11,9 +11,9 @@ import { flowText } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
 import { mountWindow } from "./windows";
-import { anyIcon, brandMarks, enter, glide, h, icon, leave, places } from "./cards";
+import { anyIcon, brandMarks, enter, glide, leave, places } from "./cards";
+import { collapse, h, icon, setCollapse } from "./dom";
 
-export { h, icon, type Child } from "./cards";
 
 /** Brands the icon picker offers, with the name each one shows. */
 const brandNames: Record<string, string> = {
@@ -880,12 +880,6 @@ export function mountProxy(host: Host) {
     });
   }
 
-  /** Opens or closes a `.collapse`, and keeps its content out of reach while it is closed. */
-  function setOpen(node: HTMLElement, open: boolean): void {
-    node.toggleAttribute("data-open", open);
-    node.inert = !open;
-  }
-
   function withClass(node: HTMLElement, name: string): HTMLElement {
     node.classList.add(name);
     return node;
@@ -933,7 +927,7 @@ export function mountProxy(host: Host) {
     const hint = h("span", { class: "setting-note route-hint" });
     const label = h("label", { class: "route-option" }, input, withClass(mark, "route-mark"), title, hint);
     const rowNote = h("p", { class: "setting-note route-row-note", role: "status" });
-    const rowNoteWrap = h("div", { class: "collapse", inert: true }, h("div", {}, rowNote));
+    const rowNoteWrap = collapse(rowNote).root;
     const root = h("div", { class: "route-item" }, h("div", { class: "route-line" }, label, power), rowNoteWrap);
     return {
       root,
@@ -950,7 +944,7 @@ export function mountProxy(host: Host) {
         else delete label.dataset.tip;
         // The line keeps its last text while it closes.
         if (rowText) rowNote.textContent = rowText;
-        setOpen(rowNoteWrap, rowText !== undefined);
+        setCollapse(rowNoteWrap, rowText !== undefined);
       },
     };
   }
@@ -1040,7 +1034,7 @@ export function mountProxy(host: Host) {
     const chipTip = h("span", { class: "tip route-chip-tip" }, chip);
     const planRow = routeOption(app, "plan", appIcon(app));
     const here = routeGroup("laptop", "here");
-    const hereWrap = h("div", { class: "collapse", inert: true }, h("div", {}, here.root));
+    const hereWrap = collapse(here.root).root;
     const providerRows = new Map<string, { signature: string; row: PowerRow }>();
     // Each device this Mac controls heads its own group: its Pass-through, then its provider servers.
     const deviceBox = h("div", { class: "route-devices" });
@@ -1106,7 +1100,7 @@ export function mountProxy(host: Host) {
       const { route } = current;
       if (isOpen && route.kind === "deviceProvider" && !blocked(current) && locked === undefined) void readRemoteModels(route.device, route.server);
       const latest = modelSource(route);
-      setOpen(modelsWrap, latest !== undefined);
+      setCollapse(modelsWrap, latest !== undefined);
       if (!latest) return;
       // Claude Code takes the provider's Anthropic ids, Codex its Responses ids, and a command of its own both.
       const { listed, models: own } = latest;
@@ -1208,7 +1202,7 @@ export function mountProxy(host: Host) {
         if (entry?.signature !== signature) {
           const group = routeGroup(deviceIcons[device.kind] ?? "monitor", "device");
           const none = h("p", { class: "setting-note route-empty" });
-          const noneWrap = h("div", { class: "collapse", inert: true }, h("div", {}, none));
+          const noneWrap = collapse(none).root;
           const plan = passThroughRow(device.id);
           group.options.append(plan.root, noneWrap);
           if (entry) entry.group.root.replaceWith(group.root);
@@ -1317,7 +1311,7 @@ export function mountProxy(host: Host) {
         const empty: Message | undefined = cached === "failed" ? "routeSharedFailed"
           : !cached && online === false ? "routeNotAvailable" : undefined;
         if (empty) entry.none.textContent = t(empty);
-        setOpen(entry.noneWrap, empty !== undefined);
+        setCollapse(entry.noneWrap, empty !== undefined);
       }
       for (const [id, entry] of deviceGroups) {
         if (list.some(device => device.id === id)) continue;
@@ -1360,7 +1354,7 @@ export function mountProxy(host: Host) {
         if (!entry) {
           const group = routeGroup("share-2", "hub");
           const none = h("p", { class: "setting-note route-empty" });
-          const noneWrap = h("div", { class: "collapse", inert: true }, h("div", {}, none));
+          const noneWrap = collapse(none).root;
           group.options.append(noneWrap);
           entry = { group, rows: new Map(), none, noneWrap };
           if (!first) enter(entry.group.root);
@@ -1448,7 +1442,7 @@ export function mountProxy(host: Host) {
         // A gray line says why a hub offers nothing now. It keeps its last text while it closes.
         const nothing = !entry.plan && servers.length === 0;
         if (nothing) entry.none.textContent = t("routeHubNone");
-        setOpen(entry.noneWrap, nothing);
+        setCollapse(entry.noneWrap, nothing);
       }
       for (const [id, entry] of hubGroups) {
         if (list.some(hub => hub.hub === id)) continue;
@@ -1606,7 +1600,7 @@ export function mountProxy(host: Host) {
           renderDeviceGroups(current, selected, off);
           renderHubGroups(current, selected, off);
           const servers = providers.servers();
-          setOpen(hereWrap, servers.length > 0);
+          setCollapse(hereWrap, servers.length > 0);
           for (const entry of servers) {
             const why = providerOff(current, entry);
             const checked = selected === routeKey({ kind: "provider", server: entry.id });
@@ -1699,7 +1693,7 @@ export function mountProxy(host: Host) {
           }));
           host.refreshIcons();
         }
-        setOpen(copyBlock, own.length > 0);
+        setCollapse(copyBlock, own.length > 0);
         editLinks.hidden = !editing;
         confirmLinks.hidden = !deleting;
         hint.hidden = !editing;
@@ -1855,7 +1849,7 @@ export function mountProxy(host: Host) {
     const empty = locked === undefined && devicesLoaded && hubsLoaded && providers.loaded() && providers.servers().length === 0
       && pairedDevices.length === 0
       && !hubShares.some(hub => hub.shares.passThrough || hub.shares.providers.length > 0);
-    setOpen(emptyBanner, empty);
+    setCollapse(emptyBanner, empty);
   }
 
   function renderLists(): void {

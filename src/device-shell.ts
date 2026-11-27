@@ -1,6 +1,6 @@
 import { desktop } from "./desktop";
 import type { Language, Message } from "./messages";
-import { h, icon } from "./proxy";
+import { fill, h, icon, labels, setText } from "./dom";
 import { formatClock, isToday } from "./time";
 import { mountWindow } from "./windows";
 
@@ -32,27 +32,9 @@ const choices: { id: Choice; label: Message }[] = [
   { id: "off", label: "shellUntilOff" },
 ];
 
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
-}
-
 export function mountShellWindow(host: Host) {
   const t = host.translate;
-  const labelled: (() => void)[] = [];
-
-  function bind<T extends HTMLElement>(node: T, key: Message, attribute?: string): T {
-    const apply = (): void => {
-      if (attribute) node.setAttribute(attribute, t(key));
-      else setText(node, t(key));
-    };
-    apply();
-    labelled.push(apply);
-    return node;
-  }
+  const { bind, retranslate } = labels(t);
 
   const shell = document.getElementById("shell-grant-window")!;
   const title = document.getElementById("shell-grant-title")!;
@@ -81,8 +63,7 @@ export function mountShellWindow(host: Host) {
   });
   const group = h("div", { class: "segments shell-duration", role: "group", style: "--segment-count: 4" },
     ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-  group.setAttribute("aria-label", t("shellDuration"));
-  labelled.push(() => group.setAttribute("aria-label", t("shellDuration")));
+  bind(group, "shellDuration", "aria-label");
   const durationRow = h("div", { class: "shell-duration-row" },
     h("span", { class: "setting-label" }, icon("timer"), bind(h("span"), "shellDuration")), group);
 
@@ -196,7 +177,7 @@ export function mountShellWindow(host: Host) {
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {
-      for (const apply of labelled) apply();
+      retranslate();
       render();
     },
   };

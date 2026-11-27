@@ -17,6 +17,7 @@ import {
   type NotificationMode, type NotificationPermission, type ProxySettings, type SoundName, type Statuses, type Theme,
 } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
+import { setAttribute, setCollapse, setText } from "./dom";
 import { mountGlide } from "./glide";
 import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId, type ToolState } from "./modules";
@@ -244,13 +245,7 @@ function errorMessage(error: unknown, fallback: Message): Message {
     ? error as Message : fallback;
 }
 
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
 
-function setAttribute(node: HTMLElement, name: string, value: string): void {
-  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
-}
 
 function setDisabled(control: HTMLButtonElement | HTMLInputElement, disabled: boolean): void {
   if (control.disabled !== disabled) control.disabled = disabled;
@@ -272,15 +267,8 @@ function needsAccessibility(): boolean {
   return desktop.macApp && (accessibility === "required" || accessibility === "unavailable");
 }
 
-/** Opens or closes a `.collapse`. A closed one takes no focus. */
-function setCollapseOpen(region: HTMLElement, open: boolean): void {
-  region.toggleAttribute("data-open", open);
-  region.inert = !open;
-}
-
 function setNoticeOpen(region: HTMLElement, open: boolean): void {
-  region.toggleAttribute("data-open", open);
-  region.toggleAttribute("inert", !open);
+  setCollapse(region, open);
   setAttribute(region, "aria-hidden", String(!open));
 }
 
@@ -786,7 +774,7 @@ function renderPreferences(previous?: Preferences): void {
       setAttribute(button, "aria-pressed", String(button.dataset.soundName === soundName));
     }
     notificationSound.checked = sound;
-    setCollapseOpen(notificationSoundSection, mode !== "off");
+    setCollapse(notificationSoundSection, mode !== "off");
     renderNotificationPermission();
   }
   if (previous?.language !== preferences.language) {
@@ -1298,7 +1286,7 @@ function renderNotificationPermission(): void {
     setText(notificationPermissionAction, translate(state === "denied" ? "notificationsOpenSettings" : "notificationsAllow"));
   }
   notificationPermissionAction.toggleAttribute("data-attention", shown && state === "denied");
-  setCollapseOpen(notificationPermission, shown);
+  setCollapse(notificationPermission, shown);
 }
 async function refreshNotificationPermission(): Promise<void> {
   if (remote) return;

@@ -1,28 +1,11 @@
-/** The pieces that the cards of AI share: elements, icons, brand marks, and the motion of a card grid. */
+/** The pieces that cards share: brand marks and the motion of a card grid. */
+import { h, icon } from "./dom";
 import { moveTiming, reducedMotion } from "./motion";
 
 // Brand marks from Simple Icons 16.38.1 (CC0). The marks belong to their owners.
 const brandFiles = import.meta.glob<string>("./assets/brands/*.svg", { eager: true, import: "default", query: "?url" });
 export const brandMarks: Record<string, string> = Object.fromEntries(Object.entries(brandFiles)
   .map(([path, url]) => [path.slice(path.lastIndexOf("/") + 1, -".svg".length), url]));
-
-export type Child = Node | string | false | undefined;
-
-export function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K, attributes: Record<string, string | boolean | undefined> = {}, ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    if (value === true) node.setAttribute(name, "");
-    else if (value !== false && value !== undefined) node.setAttribute(name, value);
-  }
-  node.append(...children.filter((child): child is Node | string => Boolean(child)));
-  return node;
-}
-
-export function icon(name: string): HTMLElement {
-  return h("i", { "data-lucide": name });
-}
 
 /** A brand mark when the name is one, and a line icon otherwise. */
 export function anyIcon(name: string): HTMLElement {
