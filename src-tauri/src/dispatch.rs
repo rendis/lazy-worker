@@ -319,9 +319,6 @@ pub enum Request {
     /// The page of the window that sends it has painted, so that window may show. It names no
     /// window: the one that sent it is the only one it shows.
     WindowReady,
-    /// A double click on the title bar of the window that sends it: it zooms that window at once, or does
-    /// what the person chose for that click in the system settings.
-    TitleBarDoubleClick,
     /// Checks now whether a device that this one controls answers, and answers whether it does.
     CheckDevice { id: String },
     /// Whether the network of a device that this one controls inspects encrypted traffic: a TLS
@@ -623,7 +620,6 @@ impl Request {
             | Self::CopyText { .. }
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
-            | Self::TitleBarDoubleClick
             | Self::CheckDevice { .. }
             // It uses this Mac's Control on that device and the trust store of this Mac.
             | Self::CheckPassThrough { .. }
@@ -858,8 +854,7 @@ impl Request {
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
             | Self::MailboxSetFolder { .. }
-            | Self::WindowReady
-            | Self::TitleBarDoubleClick => false,
+            | Self::WindowReady => false,
             Self::MailboxPoll
             | Self::MailboxPollSecrets
             | Self::MailboxRead { .. }
@@ -881,7 +876,7 @@ impl Request {
     /// arm: a new request must say where it runs.
     pub fn runs_on_viewer(&self) -> bool {
         match self {
-            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::WindowReady | Self::TitleBarDoubleClick => true,
+            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::WindowReady => true,
             Self::SetHubShare { .. } | Self::SetHubShares { .. } | Self::GetHubShares | Self::CheckHubPassThrough { .. } => false,
             Self::GetPreferences
             | Self::GetFirstRun
@@ -1199,10 +1194,6 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
             if window.label() == "main" {
                 warm_provider_keys(app);
             }
-            Ok(Value::Null)
-        }
-        Plan::Here if matches!(parsed, Request::TitleBarDoubleClick) => {
-            crate::panel::title_bar_double_click(&window).map_err(|_| "workerUnavailable")?;
             Ok(Value::Null)
         }
         Plan::Here => handle(app, Origin::Local, parsed).await,
@@ -1754,7 +1745,7 @@ async fn run(
         }
         Request::CopyText { text } => crate::clipboard::write(&text).map(|()| Value::Null),
         // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
-        Request::WindowReady | Request::TitleBarDoubleClick => Err("notPermitted"),
+        Request::WindowReady => Err("notPermitted"),
         Request::ListNotifications => json(app.state::<inbox::Inbox>().list()),
         Request::DismissNotifications { ids } => {
             inbox::validate_ids(&ids)?;
