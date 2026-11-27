@@ -53,7 +53,7 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     .min_inner_size(size.width, size.height)
     .title_bar_style(TitleBarStyle::Overlay)
     .hidden_title(true)
-    .traffic_light_position(LogicalPosition::new(14.0, 26.0))
+    .traffic_light_position(LogicalPosition::new(14.0, 23.0))
     .visible(false)
     .background_color(background)
     .build()
