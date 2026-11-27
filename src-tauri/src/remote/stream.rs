@@ -139,10 +139,12 @@ impl StreamName {
 }
 
 /// Streams that one master carries at most. sshd takes 10 sessions on one connection by default, and
-/// a session that just ended may still count there for a moment.
-pub const SESSIONS_PER_MASTER: usize = 8;
-/// Masters of streams that one device has at most, so it has 64 streams at once.
-pub const MAX_MASTERS: usize = 8;
+/// a session that just ended still counts there for a moment. A desktop app opens and ends tunnels in
+/// bursts, so half of the 10 stay free: with 8, the server refused new sessions on a master this count
+/// called free, and every new channel failed.
+pub const SESSIONS_PER_MASTER: usize = 5;
+/// Masters of streams that one device has at most, so it has 60 streams at once.
+pub const MAX_MASTERS: usize = 12;
 /// How long an idle master of streams stays, in seconds, so a burst of requests reuses it. It counts
 /// from its open too, before its first stream rides on it.
 pub const MASTER_PERSIST: u64 = 60;
