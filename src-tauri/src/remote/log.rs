@@ -78,6 +78,7 @@ const COUNTED_SECURITY: &[&str] = &[
     "hubShareServed",
     "hubShareRefused",
     "hubChannelRefused",
+    "hubChannelFailed",
     "hubChannelUnavailable",
     "hubSharesSet",
 ];
