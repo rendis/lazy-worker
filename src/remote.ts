@@ -26,15 +26,8 @@ const linkErrors = new Set([
   "sshOutputTooLarge", "sshInputTooLarge", "appNotRunning", "remoteUnavailable", "notPaired", "busy",
   "responseTooLong", "remoteFailed", "lineTooLong", "sshAlgorithmsUnsupported",
 ]);
-/** The link errors that do not end by themselves: the user must act on one of the devices. */
-const refusedErrors = new Set(["sshDenied", "sshHostKeyChanged", "sshHostKeyUnknown", "notPaired", "sshAlgorithmsUnsupported"]);
-
 export function isLinkError(error: unknown): error is string {
   return typeof error === "string" && linkErrors.has(error);
-}
-
-export function isRefusedLink(error: unknown): boolean {
-  return typeof error === "string" && refusedErrors.has(error);
 }
 
 /** The requests that only the person at the device may send. Keep it equal to `Access::LocalOnly` in `dispatch.rs`. */
