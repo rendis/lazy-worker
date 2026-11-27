@@ -1,4 +1,4 @@
-use objc2_app_kit::NSWindow;
+use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -78,6 +78,11 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     let panel = app
         .get_webview_window(PANEL_LABEL)
         .ok_or(Error::WindowNotFound)?;
+    // The app lives in the menu bar, and macOS gives such a window no full screen of its own: the green
+    // button would only zoom. The panel asks for one.
+    // SAFETY: The window is kept alive by the WebviewWindow and setup runs on the main thread.
+    let native = unsafe { &*panel.ns_window()?.cast::<NSWindow>() };
+    native.setCollectionBehavior(native.collectionBehavior() | NSWindowCollectionBehavior::FullScreenPrimary);
     let path = size_path(app.handle());
     if let Some(path) = &path {
         restore(&panel, path);
@@ -89,6 +94,10 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     panel.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
+            // A panel closed in full screen leaves it first, so no empty space stays behind.
+            if panel_to_hide.is_fullscreen().unwrap_or(false) {
+                let _ = panel_to_hide.set_fullscreen(false);
+            }
             if let Err(error) = panel_to_hide.hide() {
                 eprintln!("Could not hide the Lazy Worker panel: {error}");
             }

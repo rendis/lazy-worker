@@ -247,11 +247,13 @@ p, h1, h2 { margin: 0; }
   transform: scale(1);
 }
 
-main { min-width: 0; padding: 33px var(--content-inset) 26px; }
+main { --card-width: 260px; min-width: 0; padding: 33px var(--content-inset) 26px; }
 /* A larger window gives the views room up to a width that still reads in one glance, centered so the space left over
    is shared on both sides. A row of settings keeps its label near its control. Views of cards take a wider column and
    more cards to a row. */
-main > [data-module-view] { max-width: 1120px; margin-inline: auto; }
+main > [data-module-view] { max-width: 1120px; margin-left: var(--center-shift, 0px); }
+/* `src/glide.ts` sets the shift. It glides only after a resize ends, so content never moves while the panel changes size. */
+main[data-gliding] > [data-module-view] { transition: margin-left .32s var(--selection-easing); }
 main > :is([data-module-view="tools"], [data-module-view="proxy"]) { max-width: 1400px; }
 [data-module-view]:not([hidden]) { animation: view-enter .18s ease-out; }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
@@ -1332,8 +1334,9 @@ h1:focus { outline: none; }
 /* Tools stand as compact cards, three to a row, so the list grows sideways before it grows down. */
 .tool-catalog {
   display: grid;
-  /* Three to a row in the smallest panel, more as the window grows, each card keeping its size. */
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  /* Every card keeps one width, so a resize only changes how many fit in a row and no card stretches or snaps. */
+  grid-template-columns: repeat(auto-fill, minmax(0, var(--card-width)));
+  justify-content: start;
   gap: 12px;
   margin-top: 16px;
 }
