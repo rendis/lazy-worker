@@ -1289,7 +1289,15 @@ h1:focus { outline: none; }
   font-size: 15px;
   font-weight: 680;
 }
-.section-tab[aria-current="true"] { color: var(--text); }
+.section-tab { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; font-family: inherit; cursor: pointer; transition: color .16s ease; }
+.section-tab:hover { color: var(--text); }
+.section-tab[aria-current="true"] { color: var(--text); cursor: default; }
+/* A module that runs, seen from another tab of its section. */
+.section-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--control-accent); opacity: 0; transform: scale(.6); transition: opacity .18s ease, transform .18s var(--selection-easing); }
+.section-tab[data-running] .section-tab-dot { opacity: 1; transform: none; }
+.section-tab:not([data-running]) .section-tab-dot { width: 0; margin-inline-start: -6px; }
+.activity-awake-note { display: flex; align-items: center; gap: 8px; margin: -6px 0 10px; }
+.activity-awake-note .lucide { width: 16px; height: 16px; flex: none; }
 .section-tab[aria-current="true"]::after {
   content: "";
   position: absolute;
