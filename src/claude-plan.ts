@@ -46,6 +46,8 @@ export function mountClaudePlan(host: ClaudePlanHost) {
   const loginNote = h("span", { class: "proxy-login-note" });
   const pasteLink = word("button", "claudePasteToken", { type: "button", class: "text-link" });
   const signIn = h("button", { type: "button", class: "access-action" }, icon("log-in"), word("span", "claudeSignIn"));
+  // Closing the browser tab does not end the sign-in, so it can be stopped here.
+  const cancelSignIn = word("button", "cancel", { type: "button", class: "text-link" });
   const shareInput = h("input", { type: "checkbox", role: "switch", "aria-labelledby": "claude-login-label" });
   const shareTip = h("span", { class: "tip" }, h("label", { class: "switch" }, shareInput, h("span", { "aria-hidden": "true" })));
   const signOut = h("button", { type: "button", class: "icon-button" }, icon("log-out"));
@@ -58,7 +60,7 @@ export function mountClaudePlan(host: ClaudePlanHost) {
     loginMark("claude"),
     h("div", {}, word("span", "claudeLogin", { class: "setting-label", id: "claude-login-label" }),
       h("p", { class: "setting-note proxy-login-line" }, loginNote, pasteLink)),
-    h("span", { class: "proxy-login-end" }, signIn, confirmLine, signOutTip, shareTip),
+    h("span", { class: "proxy-login-end" }, cancelSignIn, signIn, confirmLine, signOutTip, shareTip),
   ];
   signIn.addEventListener("click", () => {
     if (signingIn) return;
@@ -67,12 +69,17 @@ export function mountClaudePlan(host: ClaudePlanHost) {
     render();
     // The person approves in the browser. The app keeps the token, and this page never sees it.
     void desktop.signInClaudePlan().catch(error => {
-      signInError = errorKey(error, "claudeSignInFailed");
+      const key = errorKey(error, "claudeSignInFailed");
+      signInError = key === "claudeSignInCancelled" ? undefined : key;
     }).then(async () => {
       signingIn = false;
       await refresh();
       host.changed();
     });
+  });
+  cancelSignIn.addEventListener("click", () => {
+    signIn.focus();
+    void desktop.cancelClaudeSignIn();
   });
   // The switch keeps the choice while each device saves it, so a render in between does not undo it.
   let sharePending: boolean | undefined;
@@ -225,6 +232,7 @@ export function mountClaudePlan(host: ClaudePlanHost) {
     signIn.hidden = has;
     signIn.disabled = signingIn || Boolean(locked);
     signIn.setAttribute("aria-busy", String(signingIn));
+    cancelSignIn.hidden = !signingIn;
     shareTip.hidden = !has || signingOut;
     signOutTip.hidden = !has || signingOut;
     confirmLine.hidden = !has || !signingOut;

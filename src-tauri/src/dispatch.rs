@@ -400,6 +400,8 @@ pub enum Request {
     TestClaudePlan { token: Option<String> },
     /// Runs `claude setup-token` and keeps the token it prints in the Keychain. The token is never shown.
     SignInClaudePlan,
+    /// Ends a sign-in that waits for the browser, such as one whose tab the person closed.
+    CancelClaudeSignIn,
     /// The notifications of the bell, newest first.
     ListNotifications,
     /// Removes the named notifications from the bell.
@@ -667,6 +669,7 @@ impl Request {
             | Self::DeleteClaudePlan
             | Self::TestClaudePlan { .. }
             | Self::SignInClaudePlan
+            | Self::CancelClaudeSignIn
             // The bell belongs to the person at this device.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -843,6 +846,7 @@ impl Request {
             | Self::DeleteClaudePlan
             | Self::TestClaudePlan { .. }
             | Self::SignInClaudePlan
+            | Self::CancelClaudeSignIn
             | Self::DismissNotifications { .. }
             | Self::DismissNotificationRoute { .. }
             | Self::ClearNotifications
@@ -1017,6 +1021,7 @@ impl Request {
             | Self::DeleteClaudePlan
             | Self::TestClaudePlan { .. }
             | Self::SignInClaudePlan
+            | Self::CancelClaudeSignIn
             // The bell is hidden in a window that controls a device, and a device never reads another's bell.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -2438,7 +2443,8 @@ async fn run(
         | Request::SetClaudePlan { .. }
         | Request::DeleteClaudePlan
         | Request::TestClaudePlan { .. }
-        | Request::SignInClaudePlan) => {
+        | Request::SignInClaudePlan
+        | Request::CancelClaudeSignIn) => {
             #[cfg(unix)]
             return providers_request(request, origin, app, controller).await;
             #[cfg(not(unix))]
@@ -2605,6 +2611,10 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
             outcome
         }
         Request::TestClaudePlan { token } => blocking(Box::new(move || json(providers.test_claude_plan(token.as_deref())?))).await,
+        Request::CancelClaudeSignIn => {
+            providers.cancel_claude_sign_in();
+            Ok(Value::Null)
+        }
         Request::SignInClaudePlan => {
             // The person signs in in the browser, so this waits up to the sign-in's own limit.
             let outcome = blocking(Box::new(move || providers.sign_in_claude_plan().map(|()| Value::Null))).await;
@@ -3226,7 +3236,7 @@ mod tests {
         // Without Control the old refusal comes first.
         assert_eq!(authorize(NONE, &provider, &preferences), Err("notPermitted"));
         // Only the person here changes it, and the sign-in runs only here.
-        for value in [json!({"command": "setRemotePower", "args": {"allowed": true}}), json!({"command": "signInClaudePlan"})] {
+        for value in [json!({"command": "setRemotePower", "args": {"allowed": true}}), json!({"command": "signInClaudePlan"}), json!({"command": "cancelClaudeSignIn"})] {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
             assert!(!parsed.is_read() && !parsed.runs_on_viewer(), "{value}");

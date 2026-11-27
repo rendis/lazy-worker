@@ -33,7 +33,10 @@ impl Busy {
     pub fn take() -> Result<Self, &'static str> {
         use std::sync::atomic::Ordering;
         BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map(|_| Self(()))
+            .map(|_| {
+                CANCEL.store(false, Ordering::Release);
+                Self(())
+            })
             .map_err(|_| "claudeSignInBusy")
     }
 }
@@ -45,6 +48,20 @@ impl Drop for Busy {
 }
 
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set by `cancel`, read by the sign-in that runs. A new sign-in clears it.
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ends the sign-in that runs, if any: it stops waiting, ends the program, and answers
+/// `claudeSignInCancelled`. Closing the browser tab does not end `claude setup-token`.
+pub fn cancel() {
+    if BUSY.load(std::sync::atomic::Ordering::Acquire) {
+        CANCEL.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+fn cancelled() -> bool {
+    CANCEL.load(std::sync::atomic::Ordering::Acquire)
+}
 
 /// Drops the escape sequences of a terminal: CSI (`ESC [ … final`), OSC (`ESC ] … BEL` or `ESC \`),
 /// and the others (`ESC`, intermediate bytes, a final byte).
@@ -114,7 +131,7 @@ fn find_token(text: &[u8], ended: bool) -> Option<&[u8]> {
 
 #[cfg(unix)]
 mod unix {
-    use super::{find_token, strip_ansi, Secret, KEPT, MAX_OUTPUT};
+    use super::{cancelled, find_token, strip_ansi, Secret, KEPT, MAX_OUTPUT};
     use std::{
         env,
         ffi::OsStr,
@@ -193,6 +210,9 @@ mod unix {
             if now >= deadline {
                 return Err("claudeSignInTimedOut");
             }
+            if cancelled() {
+                return Err("claudeSignInCancelled");
+            }
             if exited_at.is_none() && matches!(child.try_wait(), Ok(Some(_))) {
                 exited_at = Some(now);
             }
@@ -264,6 +284,13 @@ mod tests {
     use super::*;
     use std::{ffi::OsStr, fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Instant};
 
+    /// The sign-in state is global, so the tests that run a sign-in or take `Busy` run one at a time.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     const TOKEN: &str = "sk-ant-oat01-Abc_DEF-123ghiJKL456mnoPQR789stu_VWX-yz0";
 
     fn script(name: &str, body: &str) -> (PathBuf, PathBuf) {
@@ -276,6 +303,7 @@ mod tests {
     }
 
     fn run(name: &str, body: &str, timeout: Duration) -> Result<Secret, &'static str> {
+        let _serial = serial();
         let (directory, path) = script(name, body);
         let result = capture(&path, &["setup-token"], OsStr::new("/usr/bin:/bin"), timeout);
         fs::remove_dir_all(directory).unwrap();
@@ -313,6 +341,7 @@ mod tests {
 
     #[test]
     fn a_program_that_never_prints_a_token_times_out_and_is_killed() {
+        let _serial = serial();
         let (directory, path) = script("slow", "trap '' HUP TERM\necho $$ > \"$(dirname \"$0\")/pid\"\nwhile :; do sleep 1; done");
         let started = Instant::now();
         let result = capture(&path, &[], OsStr::new("/usr/bin:/bin"), Duration::from_secs(2));
@@ -325,7 +354,32 @@ mod tests {
     }
 
     #[test]
+    fn a_cancel_ends_a_waiting_sign_in_and_its_program() {
+        let _serial = serial();
+        let (directory, path) = script("cancel", "echo $$ > \"$(dirname \"$0\")/pid\"\nwhile :; do sleep 1; done");
+        let busy = Busy::take().expect("free");
+        let canceller = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            cancel();
+        });
+        let started = Instant::now();
+        let result = capture(&path, &[], OsStr::new("/usr/bin:/bin"), Duration::from_secs(30));
+        canceller.join().unwrap();
+        assert_eq!(result.err(), Some("claudeSignInCancelled"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let pid: i32 = fs::read_to_string(directory.join("pid")).unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 only checks that the process exists.
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the program is gone");
+        drop(busy);
+        // The next sign-in starts clean.
+        drop(Busy::take().expect("free"));
+        assert!(!cancelled());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn a_second_sign_in_waits_for_the_first() {
+        let _serial = serial();
         let first = Busy::take().expect("free");
         assert_eq!(Busy::take().err(), Some("claudeSignInBusy"));
         drop(first);
