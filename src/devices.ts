@@ -3328,6 +3328,7 @@ export function mountDevices(host: Host) {
           socket: { listening: true, error: null }, warnings: [],
         },
         devices: [],
+        shared: { passThrough: 0, claudePlan: 0, providers: {} },
       };
     }
     render();

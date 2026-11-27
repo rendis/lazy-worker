@@ -39,7 +39,7 @@ export function isRefusedLink(error: unknown): boolean {
 
 /** The requests that only the person at the device may send. Keep it equal to `Access::LocalOnly` in `dispatch.rs`. */
 const localOnly = new Set([
-  "setProxyRole", "setProxyPort", "saveProxyApps", "getProxyPeers", "getProxyLog",
+  "setProxyRole", "setProxyPort", "setRemotePower", "saveProxyApps", "signInClaudePlan", "getProxyPeers", "getProxyLog",
   "requestActivityAccessibility", "createAction", "updateAction", "deleteAction",
   "grantShell", "revokeShell", "dismissKeysWarning", "openShell", "shellCommand",
   "enableScreenSharing", "openScreenSharingSettings", "openFullDiskAccess", "openScreen",
