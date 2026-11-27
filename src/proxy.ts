@@ -720,13 +720,20 @@ export function mountProxy(host: Host) {
     const button = h("button", {
       type: "button", class: compact ? "round-action" : "open-button", "data-action": "open", "data-app": app.id,
     }, icon("play"), !compact && h("span", {}, host.translate("open")));
+    const label = button.querySelector("span");
     const root = h("span", { class: "tip" }, button);
     return {
       root,
       button,
       update(current: ProxyApp): void {
-        const reason = blocked(current) ?? (runningApp(current) ? "clientAppRunning" : undefined);
+        const blockedBy = blocked(current);
+        // An app that is open already says so on the button, so it never looks like one that is missing.
+        const running = blockedBy === undefined && runningApp(current);
+        const reason = blockedBy ?? (running ? "clientAppRunning" : undefined);
         button.disabled = reason !== undefined;
+        button.toggleAttribute("data-running", running);
+        const word = host.translate(running ? "openRunning" : "open");
+        if (label && label.textContent !== word) label.textContent = word;
         button.setAttribute("aria-label", `${host.translate("open")} ${title(current)}`);
         // Through a device whose network inspects encrypted traffic, Open still works, and its tip warns first.
         const tlsKey = tlsKeyOf(current.route);
@@ -741,7 +748,7 @@ export function mountProxy(host: Host) {
           delete root.dataset.tip;
           button.removeAttribute("aria-description");
         }
-        if (setIcon(button, launchedApp === current.id ? "check" : "play")) host.refreshIcons();
+        if (setIcon(button, running ? "circle-check" : launchedApp === current.id ? "check" : "play")) host.refreshIcons();
       },
     };
   }
