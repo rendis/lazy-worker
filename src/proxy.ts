@@ -10,6 +10,7 @@ import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
 import { flowText } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
+import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
 import { anyIcon, brandMarks, enter, glide, leave, places } from "./cards";
 import { collapse, h, icon, setCollapse } from "./dom";
@@ -123,12 +124,23 @@ function appIcon(app: ProxyApp): HTMLElement {
 export function mountProxy(host: Host) {
   const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const view = document.querySelector<HTMLElement>('[data-module-view="proxy"]')!;
-  const roles = element("proxy-roles");
-  const roleInputs = roles.querySelectorAll<HTMLInputElement>("input");
   const roleCaption = element("proxy-role-caption");
   const serverPanel = element("proxy-server");
   const serverSettings = element("proxy-server-settings");
   const clientPanel = element("proxy-client");
+  // The role is a saved setting: a tab asks for it, and `render` shows the panel of the saved one.
+  const roles = tabset({
+    id: "proxy-role", label: host.translate("proxyRole"), translate: host.translate, natural: true, className: "icon-segments",
+    tabs: [
+      { id: "server", title: "roleServer", icon: "server", panel: serverPanel },
+      { id: "client", title: "roleClient", icon: "laptop", panel: clientPanel },
+    ],
+    onSelect: role => {
+      if (role !== settings?.role) host.update(current => ({ ...current, role: role as ProxySettings["role"] }));
+    },
+  });
+  roleCaption.before(roles.bar);
+  roleCaption.parentElement!.after(roles.panels);
   const port = element<HTMLInputElement>("proxy-port");
   const logCount = element("proxy-log-count");
   const logToggle = element<HTMLButtonElement>("proxy-log-toggle");
@@ -2016,11 +2028,6 @@ export function mountProxy(host: Host) {
       type: "button", class: brandNames[name] ? "tip" : undefined, "data-icon": name, "data-tip": brandNames[name],
       "aria-label": brandNames[name] ?? name, "aria-pressed": "false",
     }, anyIcon(name))));
-  for (const input of roleInputs) {
-    input.addEventListener("change", () => {
-      if (input.checked) host.update(current => ({ ...current, role: input.value as ProxySettings["role"] }));
-    });
-  }
   port.addEventListener("change", () => {
     const value = port.valueAsNumber;
     if (Number.isInteger(value) && value >= 1024 && value <= 65535) host.update(current => ({ ...current, port: value }));
@@ -2130,20 +2137,17 @@ export function mountProxy(host: Host) {
       enabled = isEnabled;
       locked = host.lockTip?.();
       view.dataset.role = current.role;
-      roles.dataset.selection = current.role;
-      for (const input of roleInputs) {
-        input.checked = input.value === current.role;
-        input.disabled = !enabled || locked !== undefined;
-      }
-      lock(roles);
+      roles.select(current.role);
+      roles.disable(!enabled || locked !== undefined);
+      roles.retranslate();
+      roles.bar.setAttribute("aria-label", host.translate("proxyRole"));
+      lock(roles.bar);
       lock(port.closest<HTMLElement>(".setting-row")!);
       lock(addButton);
       serverSettings.toggleAttribute("data-locked", locked !== undefined);
       roleCaption.textContent = host.translate(current.role === "server" ? "roleServerCaption" : "roleClientCaption");
       addName.placeholder = host.translate("proxyName");
       addCommand.placeholder = host.translate("proxyCommand");
-      serverPanel.hidden = current.role !== "server";
-      clientPanel.hidden = current.role !== "client";
       for (const field of [port, addButton]) field.disabled = !enabled || locked !== undefined;
       if (document.activeElement !== port) port.value = String(current.port);
       refreshPeers();

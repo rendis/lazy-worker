@@ -1411,8 +1411,9 @@ h1:focus { outline: none; }
 /* A choice with an icon and a word keeps the two on one line. */
 .segment-icons label > span { display: inline-flex; align-items: center; gap: 6px; }
 .segment-icons .lucide { width: 15px; height: 15px; }
-.icon-segments label { min-height: 36px; padding-inline: 18px; }
-.icon-segments label > span { display: inline-flex; align-items: center; gap: 8px; }
+/* The Server and Client tabs of AI: a choice with a larger icon beside each word, as wide as its words. */
+.proxy-role .tab-segments { display: inline-grid; width: auto; margin-block-end: 0; }
+.proxy-role .icon-segments button { min-height: 36px; gap: 8px; padding-inline: 18px; }
 .icon-segments .lucide { width: 17px; height: 17px; }
 .mini-segments { --segment-inset: 2px; border-radius: 9px; }
 .mini-segments label { display: flex; min-height: 26px; padding: 2px 11px; border-radius: 6px; font-size: 12px; cursor: pointer; }
@@ -1541,7 +1542,6 @@ h1:focus { outline: none; }
 .proxy-log-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--online); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome { color: var(--pending-color); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--control-accent); }
-#proxy-server:not([hidden]), #proxy-client:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
 .brand-icon {
   display: block;
   flex: none;

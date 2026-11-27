@@ -349,17 +349,7 @@
         <div data-module-view="proxy" data-role="server" hidden>
           <section class="module-body" aria-labelledby="proxy-heading">
             <div class="proxy-role">
-              <div class="segments radio-segments icon-segments" id="proxy-roles" role="radiogroup" data-label="proxyRole" aria-label="Role" data-selection="server">
-                <label>
-                  <input type="radio" name="proxy-role" value="server" checked disabled />
-                  <span><i data-lucide="server"></i><span data-text="roleServer">Server</span></span>
-                </label>
-                <label>
-                  <input type="radio" name="proxy-role" value="client" disabled />
-                  <span><i data-lucide="laptop"></i><span data-text="roleClient">Client</span></span>
-                </label>
-                <span class="segment-indicator" aria-hidden="true"></span>
-              </div>
+              <!-- The Server and Client tabs, built by `tabset` in src/tabs.ts. The panels below move under them. -->
               <p class="setting-note" id="proxy-role-caption"></p>
             </div>
 
@@ -406,7 +396,7 @@
               </div>
             </div>
 
-            <div id="proxy-client" hidden>
+            <div id="proxy-client">
               <div class="collapse" id="proxy-empty" inert>
                 <div>
                   <div class="proxy-empty-banner">
