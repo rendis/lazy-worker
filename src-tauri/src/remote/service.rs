@@ -1728,7 +1728,7 @@ mod tests {
         reader.read_line(&mut line).unwrap_or(0) == 0
     }
 
-    const FROM: &str = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10\"";
+    const FROM: &str = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10\"";
 
     #[test]
     fn a_grant_and_its_end_rewrite_the_line_with_and_without_pty_and_are_logged() {
