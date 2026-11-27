@@ -53,10 +53,13 @@ button:enabled:not([aria-disabled="true"]):active,
 :root .sidebar button:enabled:not([aria-disabled="true"]):active {
   box-shadow: var(--pressed-shadow);
 }
-/* One subtle focus ring for every control: thin and close to its edge. A bordered field shows focus on its own border. */
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: 1.5px solid var(--focus);
-  outline-offset: 1px;
+/* The one focus ring of every control and every focusable list or panel: thin and close to its edge. An element whose
+   ring a scroll area would clip sets `--focus-offset` while focused, to draw it inside. A bordered field shows focus on its own border
+   instead. A control that draws its look on another element puts `--focus-ring` there. */
+:root { --focus-ring: 1.5px solid var(--focus); }
+:where(button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset, 1px);
 }
 .group-by-control select:focus-visible, .select-control select:focus-visible { outline: none; border-color: var(--choice); }
 p, h1, h2 { margin: 0; }
@@ -268,10 +271,6 @@ main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-g
 /* A view and the content of a tab come in the same way: a short fade in place, with no slide. */
 @keyframes view-in { from { opacity: 0; } }
 
-@keyframes view-enter {
-  from { opacity: .88; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 h1 { font-size: clamp(32px, 4.4vw, 44px); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
 h1:focus { outline: none; }
 /* The header of every view, built by `mountViewHeader` in src/modules.ts. */
@@ -355,40 +354,47 @@ h1:focus { outline: none; }
 }
 .module-help .help-button:hover, .module-help .help-button[aria-expanded="true"] { background: var(--selected); }
 .module-help .lucide { width: 18px; height: 18px; }
-.help-panel {
+/* A popover opens under its control, or above it with `data-above`, while it has `data-open`. A closed popover has no
+   height: a hidden one with its full height would still make its view scroll. `--popover-height` caps an open one. */
+.popover {
   position: absolute;
   z-index: 3;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+  box-shadow: 0 7px 20px var(--shadow);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  max-height: 0;
+  overflow: hidden;
+  transition: opacity .16s ease, transform .16s var(--selection-easing), visibility 0s linear .16s, max-height 0s linear .16s,
+    padding 0s linear .16s, border-width 0s linear .16s;
+}
+/* The class twice outranks the padding of each kind of popover, so a closed one keeps no height at all. */
+.popover.popover:not([data-open]) { padding-block: 0; border-block-width: 0; }
+.popover[data-above] { transform: translateY(4px); }
+.popover[data-open] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  max-height: var(--popover-height, none);
+  transition-delay: 0s;
+}
+.help-panel {
   top: calc(100% + 6px);
   left: 0;
   width: min(360px, 100%);
   padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  box-shadow: 0 7px 20px var(--shadow);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   color: var(--secondary);
   font-size: 13px;
   line-height: 1.45;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-4px);
-  /* A closed panel has no height. A hidden panel with its full height would still make the view scroll. */
-  max-height: 0;
-  overflow: hidden;
-  transition: opacity .16s ease, transform .16s ease, visibility 0s linear .16s, max-height 0s linear .16s;
 }
-.help-panel[data-open] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-  max-height: 640px;
-  overflow: visible;
-  transition-delay: 0s;
-}
+.help-panel[data-open] { overflow: visible; }
 .module-help .help-panel {
   left: -6px;
   display: grid;
@@ -558,7 +564,7 @@ h1:focus { outline: none; }
 .switch > span::after { content: ""; display: block; width: 19px; height: 19px; margin: 2px; border-radius: 50%; box-shadow: 0 1px 4px var(--shadow); transition: transform var(--selection-duration) var(--selection-easing); }
 .switch input:checked + span { border-color: transparent; background: var(--choice); }
 .switch input:checked + span::after { transform: translateX(19px); }
-.switch input:focus-visible + span { outline: 1.5px solid var(--focus); outline-offset: 2px; }
+.switch input:focus-visible + span { outline: var(--focus-ring); outline-offset: 2px; }
 .switch input:disabled + span { opacity: .55; }
 /* The bolt marks Quick start wherever its switch appears. */
 .switch input:is([data-tool-include], [data-quick-start]) + span {
@@ -716,7 +722,7 @@ h1:focus { outline: none; }
   position: absolute;
   inset: 0;
   border-radius: 8px;
-  outline: 1.5px solid var(--focus);
+  outline: var(--focus-ring);
   outline-offset: 1px;
   pointer-events: none;
 }
@@ -791,34 +797,14 @@ h1:focus { outline: none; }
 }
 .caffeinate-process-control input:placeholder-shown + span { display: block; }
 .caffeinate-process-popup {
-  position: absolute;
   z-index: 2;
   display: flex;
   flex-direction: column;
   inset: calc(100% + 6px) auto auto 0;
   width: 330px;
   padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--panel);
-  box-shadow: 0 7px 20px var(--shadow);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: opacity .15s ease, transform .18s var(--selection-easing), visibility 0s linear .15s;
 }
-.caffeinate-process-popup[data-above] {
-  inset: auto auto calc(100% + 6px) 0;
-  transform: translateY(4px);
-}
-.caffeinate-process-popup[data-open] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-  transition-delay: 0s;
-}
+.caffeinate-process-popup[data-above] { inset: auto auto calc(100% + 6px) 0; }
 .caffeinate-process-toolbar {
   display: flex;
   flex: 0 0 auto;
@@ -884,7 +870,6 @@ h1:focus { outline: none; }
 }
 .command-preview summary::-webkit-details-marker { display: none; }
 .command-preview summary:hover { color: var(--text); }
-.command-preview summary:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .command-preview summary .lucide { width: 14px; height: 14px; transition: transform .16s ease; }
 .command-preview[open] summary .lucide { transform: rotate(90deg); }
 .command-preview code {
@@ -1342,7 +1327,7 @@ h1:focus { outline: none; }
   margin-top: 16px;
 }
 .tool-row-link { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
-.tool-row-link:focus-visible { outline-offset: -3px; }
+.tool-row-link:focus-visible { --focus-offset: -3px; }
 .tool-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; }
 .tool-name .tool-icon { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name strong { min-width: 0; overflow-wrap: anywhere; }
@@ -1505,7 +1490,6 @@ h1:focus { outline: none; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
 }
-.proxy-log:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .field[aria-invalid="true"] { border-bottom-color: var(--pending-color); box-shadow: 0 1px 0 var(--pending-color); }
 .proxy-log .setting-note { padding: 10px 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .proxy-log-entry {
@@ -1664,7 +1648,7 @@ h1:focus { outline: none; }
   display: grid;
   place-items: center;
   padding: 24px;
-  animation: view-enter .24s ease-out;
+  animation: view-in var(--motion-fade-in) var(--selection-easing);
 }
 .onboarding[hidden] { display: none; }
 /* A column with the footer pinned to the bottom, so the buttons stay in place on every step. */
@@ -2153,7 +2137,7 @@ h1:focus { outline: none; }
 .model-combo-control > .lucide { transition: transform .18s var(--selection-easing); }
 .model-combo-input[aria-expanded="true"] + .lucide { transform: rotate(180deg); }
 .model-popup {
-  position: absolute;
+  --popover-height: var(--model-popup-height, 300px);
   z-index: 4;
   top: calc(100% + 6px);
   right: 0;
@@ -2161,28 +2145,8 @@ h1:focus { outline: none; }
   flex-direction: column;
   width: max(100%, 380px);
   padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--panel);
-  box-shadow: 0 7px 20px var(--shadow);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-4px);
-  /* A closed list has no height, so it never adds to the scroll area of the modal. */
-  max-height: 0;
-  overflow: hidden;
-  transition: opacity .15s ease, transform .18s var(--selection-easing), visibility 0s linear .15s, max-height 0s linear .15s;
 }
-.model-popup[data-above] { top: auto; bottom: calc(100% + 6px); transform: translateY(4px); }
-.model-popup[data-open] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: none;
-  max-height: var(--model-popup-height, 300px);
-  transition-delay: 0s;
-}
+.model-popup[data-above] { top: auto; bottom: calc(100% + 6px); }
 .model-count { flex: none; margin: 0 0 3px; padding: 2px 7px 5px; border-bottom: 1px solid var(--line); color: var(--secondary); font-size: 12px; }
 .model-count[hidden] { display: none; }
 .model-list { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
@@ -2409,7 +2373,6 @@ h1:focus { outline: none; }
   transition: border-color var(--selection-duration) var(--selection-easing), box-shadow var(--selection-duration) var(--selection-easing), background-color var(--selection-duration) var(--selection-easing);
 }
 .route-option input:checked { border-color: var(--choice); background: var(--choice); box-shadow: inset 0 0 0 3px var(--panel); }
-.route-option input:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .route-option > .route-mark { width: 18px; height: 18px; color: var(--secondary); }
 .route-title { overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .route-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

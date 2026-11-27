@@ -24,7 +24,6 @@
 .tab-segments button[aria-selected="true"] .tab-summary[data-dot]::before { box-shadow: 0 0 0 1.5px var(--choice-ink); }
 .tab-segments button[aria-selected="false"]:hover:enabled { color: var(--text); }
 .tab-segments button[aria-selected="true"] { color: var(--choice-ink); }
-.tab-segments button:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 .tab-panels { position: relative; height: var(--tab-panel-height); }
 /* Panels that keep their own height fade in turn, so the box takes the height of the one that shows. */
 .tab-panels[data-natural] { height: auto; }
