@@ -78,8 +78,6 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     let panel = app
         .get_webview_window(PANEL_LABEL)
         .ok_or(Error::WindowNotFound)?;
-    // A minimized window would have its own tile in the Dock.
-    panel.set_minimizable(false)?;
     let path = size_path(app.handle());
     if let Some(path) = &path {
         restore(&panel, path);
