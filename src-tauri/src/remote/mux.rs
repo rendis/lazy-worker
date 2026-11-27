@@ -41,6 +41,28 @@ const RECEIVE_WINDOW: usize = 256 * 1024 * 1024;
 /// How long opening one stream may take.
 const OPEN_WAIT: Duration = Duration::from_secs(10);
 
+/// Open files that the app asks for. Each stream holds several: its two ends, their copies, and the
+/// socket of its target.
+const OPEN_FILES: libc::rlim_t = 8192;
+
+/// Raises how many files this process may hold open, once, before any stream. macOS starts an app with
+/// 256, which a desktop app that opens dozens of connections at once uses up: past it no socket opens,
+/// and every new connection fails at once. The hard limit of the system stays as it is.
+pub fn raise_open_files() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls take a pointer to a live `rlimit`.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            return;
+        }
+        let wanted = OPEN_FILES.min(limit.rlim_max);
+        if limit.rlim_cur < wanted {
+            limit.rlim_cur = wanted;
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
+}
+
 /// Serves one stream that the other side opened. It runs on a thread of its own.
 pub type Accept = Arc<dyn Fn(UnixStream) + Send + Sync>;
 

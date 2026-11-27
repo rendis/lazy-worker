@@ -308,6 +308,8 @@ pub struct Service(Result<Running, &'static str>);
 impl Service {
     /// Opens the stores and starts the socket. Call it once, after the instance lock.
     pub fn start(app: &AppHandle, config_dir: &std::path::Path) -> Self {
+        // Before the first link or listener: every stream needs several open files.
+        super::mux::raise_open_files();
         let home = app.path().home_dir().ok();
         let helper = std::env::current_exe().and_then(std::fs::canonicalize).ok();
         let layout = Layout::open(config_dir, &std::env::temp_dir());
