@@ -1,5 +1,4 @@
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-use objc2_foundation::{ns_string, NSRect, NSUserDefaults};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -147,56 +146,6 @@ pub fn restore_after_presentation(app: &AppHandle) -> tauri::Result<()> {
     let native = unsafe { &*panel.ns_window()?.cast::<NSWindow>() };
     native.orderFront(None);
     Ok(())
-}
-
-/// The frame a window had before a title bar double click zoomed it, by window label.
-static ZOOMED_FROM: std::sync::Mutex<Vec<(String, NSRect)>> = std::sync::Mutex::new(Vec::new());
-
-/// A double click on the title bar. It does what the person chose for it in the system settings: minimize,
-/// nothing, or zoom. A zoom fills the visible screen at once, and the next one puts the window back. It does
-/// not animate: during the system animation the page would trail behind the window and then jump.
-pub fn title_bar_double_click(window: &WebviewWindow) -> tauri::Result<()> {
-    let target = window.clone();
-    window.run_on_main_thread(move || {
-        let action = NSUserDefaults::standardUserDefaults()
-            .stringForKey(ns_string!("AppleActionOnDoubleClick"))
-            .map(|action| action.to_string());
-        match action.as_deref() {
-            Some("Minimize") => {
-                let _ = target.minimize();
-                return;
-            }
-            Some("None") => return,
-            _ => {}
-        }
-        // A window of a fixed size, such as one that controls another device, does not zoom.
-        if !target.is_resizable().unwrap_or(false) {
-            return;
-        }
-        let Ok(pointer) = target.ns_window() else { return };
-        // SAFETY: AppKit runs on the main thread here, and the WebviewWindow keeps the window alive.
-        let native = unsafe { &*pointer.cast::<NSWindow>() };
-        let Some(screen) = native.screen() else { return };
-        let visible = screen.visibleFrame();
-        let current = native.frame();
-        let label = target.label().to_owned();
-        let mut saved = ZOOMED_FROM.lock().unwrap_or_else(|error| error.into_inner());
-        let near = |a: f64, b: f64| (a - b).abs() < 2.0;
-        let zoomed = near(current.origin.x, visible.origin.x)
-            && near(current.origin.y, visible.origin.y)
-            && near(current.size.width, visible.size.width)
-            && near(current.size.height, visible.size.height);
-        let back = saved.iter().position(|(owner, _)| *owner == label);
-        let frame = match (zoomed, back) {
-            (true, Some(index)) => saved.remove(index).1,
-            _ => {
-                saved.retain(|(owner, _)| *owner != label);
-                saved.push((label, current));
-                visible
-            }
-        };
-        native.setFrame_display_animate(frame, true, false);
-    })
 }
 
 fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
