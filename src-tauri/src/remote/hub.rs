@@ -97,7 +97,7 @@ pub struct Limits {
 }
 
 pub const LIMITS: Limits = Limits {
-    idle_pass_through: 4,
+    idle_pass_through: 8,
     idle_provider: 2,
     per_device: super::stream::MAX_MASTERS * super::stream::SESSIONS_PER_MASTER,
     silence: Duration::from_secs(45),

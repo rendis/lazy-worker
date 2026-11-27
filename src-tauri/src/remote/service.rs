@@ -917,8 +917,8 @@ impl Service {
     }
 
     /// Idle standby channels of a hub for a service now.
-    pub fn hub_idle(&self, hub: &str, service: &super::stream::Service) -> usize {
-        self.running().map_or(0, |running| running.hub_channels.idle(hub, service))
+    pub fn hub_ready(&self, hub: &str, service: &super::stream::Service) -> bool {
+        self.running().is_ok_and(|running| running.hub_channels.ready(hub, service))
     }
 
     /// What each device that controls this one shares with it, with its name as this device knows it.
