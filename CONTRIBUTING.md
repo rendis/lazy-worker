@@ -34,7 +34,7 @@ The [Check workflow](.github/workflows/check.yml) runs the same checks on every 
 
 A new tool touches the same places every time. Use this list, and see [AGENTS.md](AGENTS.md) for the detail behind each step.
 
-1. **Register it.** Add the module to `src/modules.ts`, which mounts its header and its card in Tools. Build its view from the shared components in [Building views](AGENTS.md#building-views): tabs, choices, cards, windows, collapses, and popovers, with the motion and size tokens.
+1. **Register it.** Add the module to `src/modules.ts`, which mounts its header and its card in Tools. Build its view from the shared components in [Building views](AGENTS.md#building-views): tabs, choices, cards, windows, collapses, disclosures, and popovers, with the motion and size tokens.
 2. **Name it in both languages.** Add its English and Spanish strings to `src/messages.ts`, and its menu entries to `src-tauri/src/tray.rs`.
 3. **Keep the system behind an adapter.** Reach system APIs only from a platform adapter, with an unsupported-platform fallback. Shared scheduling and preferences must work without the adapter.
 4. **Show times through `src/time.ts`.** A tool can stay on for weeks.

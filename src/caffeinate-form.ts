@@ -1,4 +1,5 @@
 import { desktop, type CaffeinateFlag, type CaffeinateSettings } from "./desktop";
+import { mountDisclosure } from "./dom";
 
 const flags: CaffeinateFlag[] = ["i", "d", "m", "s", "u"];
 
@@ -25,7 +26,10 @@ export function mountCaffeinateForm() {
     flag("i").checked = input.value === "always";
     powerModes.dataset.selection = input.value;
   });
-  const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button");
+  // Advanced opens and closes while a session runs, so its switches can be read.
+  const advanced = mountDisclosure(form.querySelector<HTMLButtonElement>("#caffeinate-advanced-toggle")!, form.querySelector<HTMLElement>("#caffeinate-advanced")!);
+  const controls = [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")]
+    .filter(control => control !== advanced.trigger);
   const picker = form.querySelector<HTMLElement>(".caffeinate-process-picker")!;
   const search = picker.querySelector<HTMLInputElement>("#caffeinate-process")!;
   const popup = picker.querySelector<HTMLElement>(".caffeinate-process-popup")!;

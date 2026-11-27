@@ -643,6 +643,27 @@ h1:focus { outline: none; }
 .collapse > * { min-width: 0; }
 .collapse[data-open] > * { overflow: visible; opacity: 1; }
 
+/* A disclosure: a trigger with its chevron, and the `.collapse` it opens (`disclosure` in `src/dom.ts`). */
+.disclosure-chevron.lucide { flex: none; width: 14px; height: 14px; transition: transform var(--selection-duration) var(--selection-easing); }
+.disclosure[aria-expanded="true"] > .disclosure-chevron { transform: rotate(90deg); }
+.disclosure-row {
+  display: grid;
+  grid-template-columns: 20px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.disclosure-row > .disclosure-chevron { justify-self: center; color: var(--secondary); }
+.disclosure-row .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disclosure-link { display: inline-flex; align-items: center; gap: 2px; text-decoration: none; }
+
 .setting-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
@@ -876,30 +897,6 @@ h1:focus { outline: none; }
 .option-info .lucide { width: 15px; height: 15px; }
 /* The tip opens to the right, because the icon sits near the left edge of the view. */
 .option-info[data-tip]::after { right: auto; left: -4px; }
-.command-preview { margin: 14px 2px 0; }
-.command-preview summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 4px;
-  color: var(--secondary);
-  font-size: 13px;
-  font-weight: 650;
-  list-style: none;
-  cursor: pointer;
-}
-.command-preview summary::-webkit-details-marker { display: none; }
-.command-preview summary:hover { color: var(--text); }
-.command-preview summary .lucide { width: 14px; height: 14px; transition: transform .16s ease; }
-.command-preview[open] summary .lucide { transform: rotate(90deg); }
-.command-preview code {
-  display: block;
-  margin-top: 6px;
-  font-size: 13px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
 /* Settings is one card with a tab bar on its first line. On the desktop the card fills the view down to the bottom.
    Its panels never get shorter than the fullest one: Notifications while it shows its permission note, 240px in English and Spanish. */
 .settings-preferences {
@@ -1888,9 +1885,6 @@ h1:focus { outline: none; }
   .onboarding-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 
-.command-preview .setting-row code { color: var(--secondary); font-size: 12px; text-align: end; overflow-wrap: anywhere; }
-.command-preview[open] summary { margin-bottom: 4px; }
-
 .command-copy { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .command-copy code { color: var(--secondary); font-size: 12px; overflow-wrap: anywhere; text-align: end; }
 #caffeinate-copy { position: relative; }
@@ -2256,9 +2250,7 @@ h1:focus { outline: none; }
 .provider-line, .client-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); align-items: center; gap: 12px; min-height: 38px; padding-inline-start: 32px; }
 .provider-block .provider-line { padding-inline-start: 18px; }
 .provider-model-label { color: var(--secondary); font-size: 14px; }
-.provider-more { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto; text-decoration: none; }
-.provider-more .lucide, .provider-advanced > .lucide { width: 14px; height: 14px; transition: transform var(--selection-duration) var(--selection-easing); }
-:is(.provider-more, .provider-advanced)[aria-expanded="true"] > .lucide { transform: rotate(90deg); }
+.provider-more { margin-inline-start: auto; }
 .provider-key-row { align-items: start; }
 .provider-key-row > .lucide { margin-top: 7px; }
 .provider-key-entry { display: grid; gap: 5px; }
@@ -2312,21 +2304,6 @@ h1:focus { outline: none; }
 .provider-who-mark { display: inline-flex; }
 .provider-who-link { margin-inline-start: 4px; font-size: 13px; }
 .provider-who-link:disabled { opacity: .5; cursor: default; }
-.provider-advanced {
-  display: grid;
-  grid-template-columns: 20px auto minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 46px;
-  padding: 8px 2px;
-  border: 0;
-  border-bottom: 1px solid var(--hairline);
-  background: transparent;
-  text-align: start;
-}
-.provider-advanced > .lucide { justify-self: center; color: var(--secondary); }
-.provider-advanced .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .provider-pairs-row { align-items: start; }
 .provider-pairs-row > .lucide { margin-top: 7px; }
 .provider-pairs-entry { display: grid; justify-items: end; gap: 4px; }
