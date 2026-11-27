@@ -4,7 +4,7 @@ import {
   CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, File as FileIcon, FileArchive, FileImage, FileText, Folder,
   FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, Hourglass, House, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Laptop, LaptopMinimal,
   Layers, LayoutGrid, Link, List, ListPlus, LoaderCircle, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
-  Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
+  PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
   SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Volume2, X, Zap,
   createIcons,
 } from "lucide";
@@ -17,6 +17,7 @@ import {
   type NotificationMode, type NotificationPermission, type ProxySettings, type SoundName, type Statuses, type Theme,
 } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
+import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId, type ToolState } from "./modules";
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
@@ -42,6 +43,7 @@ if (remote) {
 }
 document.documentElement.style.setProperty("--session-width", `${SESSION_WIDTH}ch`);
 document.documentElement.style.setProperty("--bell-age-width", `${BELL_AGE_WIDTH}ch`);
+const translateSidebar = mountSidebar();
 const updateToolOrder = mountTools(pinned => updatePreference("tools", {
   key: "pinned",
   apply: current => ({ ...current, pinned }),
@@ -53,7 +55,7 @@ function renderIcons(): void {
       CircleMinus, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, File: FileIcon, FileArchive, FileImage, FileText,
       Folder, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, Hourglass, House, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Laptop,
       LaptopMinimal, Layers, LayoutGrid, Link, List, ListPlus, LoaderCircle, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Monitor, MonitorSmartphone, MonitorUp, Moon,
-      MousePointer2, Network, Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
+      MousePointer2, Network, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
       Shield, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus,
       UserRound, Volume2, X, Zap,
     },
@@ -775,6 +777,7 @@ function renderPreferences(previous?: Preferences): void {
       else node.querySelector("input")?.setAttribute("aria-description", tip);
     });
     setAttribute(element("tool-navigation"), "aria-label", translate("tools"));
+    translateSidebar(translate);
     activityPower.removeAttribute("aria-labelledby");
     setAttribute(activityPower, "aria-label", translate("activitySession"));
     progress.renderLabel();
