@@ -1455,6 +1455,9 @@ h1:focus { outline: none; }
 .log-window header > .lucide { width: 17px; height: 17px; color: var(--secondary); }
 .log-window h2 { font-size: var(--text-l); font-weight: 700; }
 .log-window header .icon-button { margin-inline-start: auto; }
+/* A second action of a window's header stands before its close button. */
+.log-window header .log-copy-tip { margin-inline-start: auto; }
+.log-window header .log-copy-tip .icon-button, .log-window header .log-copy-tip + .icon-button { margin-inline-start: 0; }
 .proxy-log {
   display: block;
   min-height: 0;
