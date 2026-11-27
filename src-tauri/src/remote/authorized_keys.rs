@@ -22,17 +22,32 @@ use std::{
     sync::Mutex,
 };
 
-/// Private and link-local networks, and the shared carrier-grade range that Tailscale uses.
-/// Loopback is not here: a local process is not a second device.
-pub const DEFAULT_NETWORKS: [&str; 7] = [
+/// Private and link-local networks. Loopback is not here: a local process is not a second device.
+pub const DEFAULT_NETWORKS: [&str; 6] = [
     "10.0.0.0/8",
     "172.16.0.0/12",
     "192.168.0.0/16",
     "169.254.0.0/16",
-    "100.64.0.0/10",
     "fc00::/7",
     "fe80::/10",
 ];
+/// The shared range that Tailscale gives its devices. It is also the carrier-grade NAT of internet
+/// providers, where other customers share it, so a line lists it only while this Mac is on a
+/// tailnet (`on_tailnet`). It stands after the private IPv4 networks.
+pub const TAILNET: &str = "100.64.0.0/10";
+
+/// Whether this Mac has an address of `TAILNET` on a tunnel (`utun`), as Tailscale and other overlay
+/// networks make one. The same range on another interface is the network of a provider.
+pub fn on_tailnet(interfaces: &[(String, std::net::IpAddr)]) -> bool {
+    interfaces.iter().any(|(name, address)| {
+        name.starts_with("utun") && matches!(address, std::net::IpAddr::V4(v4) if u32::from(*v4) & 0xffc0_0000 == 0x6440_0000)
+    })
+}
+
+/// Whether this Mac is on a tailnet now. A test is never, unless it says so (`with_tailnet`).
+fn tailnet_now() -> bool {
+    !cfg!(test) && on_tailnet(&crate::proxy::own_interfaces())
+}
 
 const COMMENT_PREFIX: &str = "lazy-worker:";
 /// The name that stands in the managed comment of the pairing line, where a peer has its id.
@@ -48,6 +63,8 @@ pub struct AuthorizedKeys {
     home: PathBuf,
     helper: PathBuf,
     trust: Trust,
+    /// Whether a line lists `TAILNET`, read each time lines are written.
+    tailnet: fn() -> bool,
 }
 
 /// Checks the helper path and gives the path that a line names.
@@ -109,12 +126,14 @@ fn check_helper(path: &Path) -> Result<&str, &'static str> {
     Ok(text)
 }
 
-/// The line for one peer. The networks are the defaults and the user's extra ones. `shell` adds
-/// `pty`, which lets the peer ask for a terminal. The line still runs only our helper.
+/// The line for one peer. The networks are the defaults, `TAILNET` when `tailnet`, and the user's
+/// extra ones. `shell` adds `pty`, which lets the peer ask for a terminal. The line still runs
+/// only our helper.
 pub fn render(
     id: &str,
     public_key: &str,
     networks: &[String],
+    tailnet: bool,
     helper: &Path,
     shell: bool,
 ) -> Result<String, &'static str> {
@@ -124,7 +143,7 @@ pub fn render(
     Ok(format!(
         "restrict,{}from=\"{}\",command=\"\\\"{}\\\" remote --peer {}\" {} {}{}",
         if shell { "pty," } else { "" },
-        allowed_networks(networks)?.join(","),
+        allowed_networks(networks, tailnet)?.join(","),
         helper,
         id.as_str(),
         key,
@@ -147,6 +166,7 @@ where
 /// peer line, until `expiry` (see `expiry_time`).
 pub fn render_pairing(
     networks: &[String],
+    tailnet: bool,
     helper: &Path,
     expiry: &str,
 ) -> Result<String, &'static str> {
@@ -157,13 +177,16 @@ pub fn render_pairing(
     }
     Ok(format!(
         "restrict,from=\"{}\",expiry-time=\"{expiry}\",command=\"\\\"{helper}\\\" remote --pair\" {} {COMMENT_PREFIX}{PAIRING}",
-        allowed_networks(networks)?.join(","),
+        allowed_networks(networks, tailnet)?.join(","),
         pairing_key::PUBLIC,
     ))
 }
 
-fn allowed_networks(networks: &[String]) -> Result<Vec<&str>, &'static str> {
+fn allowed_networks(networks: &[String], tailnet: bool) -> Result<Vec<&str>, &'static str> {
     let mut allowed: Vec<&str> = DEFAULT_NETWORKS.to_vec();
+    if tailnet {
+        allowed.insert(4, TAILNET);
+    }
     for network in networks {
         validate_network(network)?;
         if !allowed.contains(&network.as_str()) {
@@ -196,7 +219,13 @@ impl AuthorizedKeys {
 
     fn with_trust(home: PathBuf, helper: PathBuf, trust: Trust) -> Result<Self, &'static str> {
         check_helper(&helper)?;
-        Ok(Self { home, helper, trust })
+        Ok(Self { home, helper, trust, tailnet: tailnet_now })
+    }
+
+    /// The same file, as on a Mac that is on a tailnet.
+    #[cfg(test)]
+    fn with_tailnet(self) -> Self {
+        Self { tailnet: || true, ..self }
     }
 
     /// The program path for a line, or `helperPathUnsafe`. Run before any line is written.
@@ -214,7 +243,7 @@ impl AuthorizedKeys {
 
     pub fn install(&self, peer: &Peer, networks: &[String]) -> Result<(), &'static str> {
         let shell = peer.permissions.shell;
-        let line = render(&peer.id, &peer.public_key, networks, &self.trusted_helper()?, shell)?;
+        let line = render(&peer.id, &peer.public_key, networks, (self.tailnet)(), &self.trusted_helper()?, shell)?;
         self.rewrite(
             BTreeMap::from([(peer.id.clone(), Some(line))]),
             Others::Keep,
@@ -228,7 +257,7 @@ impl AuthorizedKeys {
 
     /// Adds the pairing line, or replaces the one that is there.
     pub fn install_pairing(&self, networks: &[String], expiry: &str) -> Result<(), &'static str> {
-        let line = render_pairing(networks, &self.trusted_helper()?, expiry)?;
+        let line = render_pairing(networks, (self.tailnet)(), &self.trusted_helper()?, expiry)?;
         self.rewrite(
             BTreeMap::from([(PAIRING.to_owned(), Some(line))]),
             Others::Keep,
@@ -244,14 +273,15 @@ impl AuthorizedKeys {
         self.rewrite(BTreeMap::new(), Others::Drop { pairing: false })
     }
 
-    /// Renders every managed line again, for instance after the app moved or a shell grant ended.
-    /// A managed line of an id that is not in `peers` is dropped, a line of a peer is written as this
+    /// Renders every managed line again, for instance after the app moved, a shell grant ended, or
+    /// this Mac joined or left a tailnet (it runs at launch). A managed line of an id that is not in `peers` is dropped, a line of a peer is written as this
     /// app writes it, and a peer without a line gets one. Only a pairing line of our exact text stays.
     pub fn refresh_all(&self, peers: &[Peer], networks: &[String]) -> Result<(), &'static str> {
         let mut wanted = BTreeMap::new();
+        let tailnet = (self.tailnet)();
         for peer in peers {
             let shell = peer.permissions.shell;
-            let line = render(&peer.id, &peer.public_key, networks, &self.trusted_helper()?, shell)?;
+            let line = render(&peer.id, &peer.public_key, networks, tailnet, &self.trusted_helper()?, shell)?;
             wanted.insert(peer.id.clone(), Some(line));
         }
         self.rewrite_with(wanted, Others::Drop { pairing: true }, networks)
@@ -263,21 +293,23 @@ impl AuthorizedKeys {
         self.trusted_helper().unwrap_or_else(|_| self.helper.clone())
     }
 
-    /// Whether a line is the pairing line that this app writes, with any expiry.
+    /// Whether a line is the pairing line that this app writes, with any expiry, on a tailnet or off
+    /// one (the file may lag a change of the network by one rewrite).
     fn is_pairing_line(&self, line: &[u8], networks: &[String]) -> bool {
         let Ok(text) = std::str::from_utf8(line) else { return false };
         let Some((_, rest)) = text.split_once("expiry-time=\"") else { return false };
         let Some(expiry) = rest.get(..12) else { return false };
-        render_pairing(networks, &self.line_helper(), expiry).is_ok_and(|ours| ours == text)
+        let helper = self.line_helper();
+        [false, true].into_iter().any(|tailnet| render_pairing(networks, tailnet, &helper, expiry).is_ok_and(|ours| ours == text))
     }
 
     /// Whether a line is the line of a paired peer, exactly as this app writes it, with `pty` or
-    /// without it (the file may lag the grant by one rewrite).
+    /// without it, on a tailnet or off one (the file may lag the grant or the network by one rewrite).
     fn is_peer_line(&self, line: &[u8], id: &str, peers: &[Peer], networks: &[String]) -> bool {
         let Some(peer) = peers.iter().find(|peer| peer.id == id) else { return false };
         let helper = self.line_helper();
-        [false, true].into_iter().any(|shell| {
-            render(&peer.id, &peer.public_key, networks, &helper, shell).is_ok_and(|ours| ours.as_bytes() == line)
+        [(false, false), (true, false), (false, true), (true, true)].into_iter().any(|(shell, tailnet)| {
+            render(&peer.id, &peer.public_key, networks, tailnet, &helper, shell).is_ok_and(|ours| ours.as_bytes() == line)
         })
     }
 
@@ -428,43 +460,92 @@ mod tests {
 
     #[test]
     fn the_line_has_the_exact_text_with_a_path_with_spaces() {
-        let line = render(ID_A, KEY, &["203.0.113.0/24".into()], Path::new(HELPER), false).unwrap();
+        let line = render(ID_A, KEY, &["203.0.113.0/24".into()], false, Path::new(HELPER), false).unwrap();
         let expected = format!(
-            "restrict,from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10,203.0.113.0/24\",\
+            "restrict,from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10,203.0.113.0/24\",\
 command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}"
         );
         assert_eq!(line, expected);
         assert!(!line.contains("pty"));
         assert!(!line.contains("127.0.0.1"));
+        assert!(!line.contains(TAILNET), "carrier-grade NAT is not a default");
+        // On a tailnet its range stands after the private IPv4 networks, as lines had it before.
+        let tailnet = render(ID_A, KEY, &["203.0.113.0/24".into()], true, Path::new(HELPER), false).unwrap();
+        assert_eq!(tailnet, expected.replace("169.254.0.0/16,", "169.254.0.0/16,100.64.0.0/10,"));
         // An extra network that is already a default is not listed twice.
-        let again = render(ID_A, KEY, &["10.0.0.0/8".into()], Path::new(HELPER), false).unwrap();
+        let again = render(ID_A, KEY, &["10.0.0.0/8".into()], false, Path::new(HELPER), false).unwrap();
         assert_eq!(again.matches("10.0.0.0/8").count(), 1);
+        let again = render(ID_A, KEY, &[TAILNET.into()], true, Path::new(HELPER), false).unwrap();
+        assert_eq!(again.matches(TAILNET).count(), 1);
+    }
+
+    #[test]
+    fn only_a_tunnel_with_a_shared_range_address_is_a_tailnet() {
+        let on = |list: &[(&str, &str)]| {
+            on_tailnet(&list.iter().map(|(name, ip)| (name.to_string(), ip.parse().unwrap())).collect::<Vec<_>>())
+        };
+        assert!(on(&[("en0", "192.168.1.4"), ("utun4", "100.101.102.103")]));
+        assert!(on(&[("utun0", "100.64.0.1")]) && on(&[("utun9", "100.127.255.254")]));
+        // The same range from an internet provider, a tunnel of another range, and the edges.
+        assert!(!on(&[("en0", "100.72.10.20")]));
+        assert!(!on(&[("utun4", "10.8.0.2"), ("utun5", "fd7a:115c:a1e0::1")]));
+        assert!(!on(&[("utun4", "100.63.255.255")]) && !on(&[("utun4", "100.128.0.1")]));
+        assert!(!on(&[]));
+    }
+
+    #[test]
+    fn the_lines_follow_the_tailnet_at_a_refresh_and_stay_ours_either_way() {
+        let home = scratch("ak-tailnet");
+        let off = AuthorizedKeys::new(home.clone(), PathBuf::from(HELPER)).unwrap();
+        let on = off.clone().with_tailnet();
+        let peers = [peer(ID_A, "A")];
+        off.install(&peers[0], &[]).unwrap();
+        off.install_pairing(&[], "202611231215").unwrap();
+        let text = || String::from_utf8(contents(&home)).unwrap();
+        assert!(!text().contains(TAILNET));
+        let foreign = off.foreign_digest(&peers, &[]).unwrap();
+        // Joining a tailnet rewrites the lines at the refresh of the next launch.
+        on.refresh_all(&peers, &[]).unwrap();
+        // The pairing line of an open window stays as it is, since it is ours either way.
+        assert_eq!(text().lines().count(), 2);
+        assert!(text().lines().next().unwrap().contains(&format!("169.254.0.0/16,{TAILNET},")), "{}", text());
+        assert!(text().lines().nth(1).unwrap().ends_with("lazy-worker:pairing"));
+        // A line of either state is ours, so the change is no foreign line.
+        assert_eq!(off.foreign_digest(&peers, &[]).unwrap(), foreign);
+        assert_eq!(on.foreign_digest(&peers, &[]).unwrap(), foreign);
+        // Leaving it takes the range away again.
+        off.refresh_all(&peers, &[]).unwrap();
+        assert!(!text().contains(TAILNET) && text().lines().count() == 2);
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn the_pairing_line_has_the_exact_text() {
         let line = render_pairing(
             &["203.0.113.0/24".into()],
+            false,
             Path::new(HELPER),
             "202611231215",
         )
         .unwrap();
         let expected = format!(
-            "restrict,from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10,203.0.113.0/24\",\
+            "restrict,from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10,203.0.113.0/24\",\
 expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-worker:pairing",
             pairing_key::PUBLIC
         );
         assert_eq!(line, expected);
+        let tailnet = render_pairing(&["203.0.113.0/24".into()], true, Path::new(HELPER), "202611231215").unwrap();
+        assert_eq!(tailnet, expected.replace("169.254.0.0/16,", "169.254.0.0/16,100.64.0.0/10,"));
         assert!(!line.contains("pty") && !line.contains("remote --peer"));
         for bad in ["", "2026", "20261123121", "2026112312155", "2026-11-23 12", "20261123121x"] {
             assert_eq!(
-                render_pairing(&[], Path::new(HELPER), bad),
+                render_pairing(&[], false, Path::new(HELPER), bad),
                 Err("expiryInvalid"),
                 "{bad:?}"
             );
         }
         assert_eq!(
-            render_pairing(&[], Path::new("/a/b\"c"), "202611231215"),
+            render_pairing(&[], false, Path::new("/a/b\"c"), "202611231215"),
             Err("helperPathInvalid")
         );
     }
@@ -528,7 +609,7 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
             "/a/\u{7f}",
         ] {
             assert_eq!(
-                render(ID_A, KEY, &[], Path::new(path), false),
+                render(ID_A, KEY, &[], false, Path::new(path), false),
                 Err("helperPathInvalid"),
                 "{path:?}"
             );
@@ -539,9 +620,9 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     #[test]
     fn a_bad_id_key_or_network_is_refused() {
         let helper = Path::new(HELPER);
-        assert!(render("short", KEY, &[], helper, false).is_err());
-        assert!(render(ID_A, "ssh-rsa AAAA", &[], helper, false).is_err());
-        assert!(render(ID_A, KEY, &["10.0.0.0/8\",command=\"x".into()], helper, false).is_err());
+        assert!(render("short", KEY, &[], false, helper, false).is_err());
+        assert!(render(ID_A, "ssh-rsa AAAA", &[], false, helper, false).is_err());
+        assert!(render(ID_A, KEY, &["10.0.0.0/8\",command=\"x".into()], false, helper, false).is_err());
     }
 
     #[test]
@@ -593,8 +674,8 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
     #[test]
     fn install_replaces_in_place_and_duplicates_collapse() {
         let (home, keys) = keys("ak-dup");
-        let a = render(ID_A, KEY, &[], Path::new(HELPER), false).unwrap();
-        let b = render(ID_B, KEY, &[], Path::new(HELPER), false).unwrap();
+        let a = render(ID_A, KEY, &[], false, Path::new(HELPER), false).unwrap();
+        let b = render(ID_B, KEY, &[], false, Path::new(HELPER), false).unwrap();
         fs::create_dir(home.join(".ssh")).unwrap();
         fs::set_permissions(home.join(".ssh"), fs::Permissions::from_mode(0o700)).unwrap();
         let old = a.replace("10.0.0.0/8,", "");
@@ -758,12 +839,12 @@ expiry-time=\"202611231215\",command=\"\\\"{HELPER}\\\" remote --pair\" {} lazy-
 
     #[test]
     fn a_shell_grant_adds_pty_to_the_line_and_the_end_of_it_takes_it_away() {
-        let from = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10\"";
+        let from = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10\"";
         let command = format!("command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}");
         let without = format!("restrict,{from},{command}");
         let with = format!("restrict,pty,{from},{command}");
-        assert_eq!(render(ID_A, KEY, &[], Path::new(HELPER), false).unwrap(), without);
-        assert_eq!(render(ID_A, KEY, &[], Path::new(HELPER), true).unwrap(), with);
+        assert_eq!(render(ID_A, KEY, &[], false, Path::new(HELPER), false).unwrap(), without);
+        assert_eq!(render(ID_A, KEY, &[], false, Path::new(HELPER), true).unwrap(), with);
 
         let (home, keys) = keys("ak-shell");
         let mut shell_peer = peer(ID_A, "A");
