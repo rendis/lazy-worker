@@ -166,7 +166,10 @@ function mountSectionTabs(): void {
         const dot = document.createElement("span");
         dot.className = "section-tab-dot";
         dot.setAttribute("aria-hidden", "true");
-        tab.append(word, dot);
+        const line = document.createElement("span");
+        line.className = "section-tab-line";
+        line.setAttribute("aria-hidden", "true");
+        tab.append(word, dot, line);
         bar.append(tab);
       }
       document.querySelector(`[data-module-view="${owner.id}"]`)!.prepend(bar);
@@ -418,12 +421,36 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): (translate: (mess
   document.addEventListener("pointerdown", dismissHelpOutside);
   document.addEventListener("focusin", dismissHelpOutside);
 
+  let shown = "tools";
+  /** Whether two views are tabs of one section, so a change between them keeps the tab bar still. */
+  function sameSection(a: string, b: string): boolean {
+    const section = (id: string) => tools.find(tool => tool.id === id)?.section?.id;
+    return a !== b && section(a) !== undefined && section(a) === section(b);
+  }
+
   function open(view: string, focus: boolean): void {
     if (openHelp) showHelp(openHelp, false);
     closeWindows();
+    const tabSwitch = sameSection(shown, view) && !reducedMotion.matches;
+    const from = tabSwitch
+      ? document.querySelector(`[data-module-view="${shown}"] .section-tab[aria-current="true"]`)?.getBoundingClientRect()
+      : undefined;
+    shown = view;
     for (const section of views) {
       section.toggleAttribute("hidden", section.dataset.moduleView !== view);
-      if (focus && !section.hidden) section.querySelector("h1")?.focus();
+      // Between tabs of one section only the content fades. The tab bar stays where it is.
+      section.toggleAttribute("data-tab-switch", tabSwitch && section.dataset.moduleView === view);
+      if (focus && !section.hidden) section.querySelector("h1")?.focus({ preventScroll: true });
+    }
+    // The underline slides from the tab that was open to the new one.
+    const tab = document.querySelector<HTMLElement>(`[data-module-view="${view}"] .section-tab[aria-current="true"]`);
+    const line = tab?.querySelector<HTMLElement>(".section-tab-line");
+    if (from && tab && line?.animate) {
+      const to = tab.getBoundingClientRect();
+      line.animate([
+        { transform: `translateX(${from.left - to.left}px) scaleX(${from.width / Math.max(to.width, 1)})` },
+        { transform: "none" },
+      ], { duration: 260, easing: "cubic-bezier(.22, .7, .36, 1)" });
     }
     for (const link of links) {
       const members = link.dataset.sectionTools?.split(" ") ?? [link.dataset.view];

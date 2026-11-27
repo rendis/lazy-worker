@@ -161,6 +161,11 @@ p, h1, h2 { margin: 0; }
 
 main { min-width: 0; padding: 33px var(--content-inset) 26px; }
 [data-module-view]:not([hidden]) { animation: view-enter .18s ease-out; }
+/* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
+[data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
+[data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: tab-content-in .2s ease-out both; }
+@keyframes tab-content-in { from { opacity: 0; } }
+
 @keyframes view-enter {
   from { opacity: .88; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
@@ -1297,14 +1302,9 @@ h1:focus { outline: none; }
 .section-tab[data-running] .section-tab-dot { opacity: 1; transform: none; }
 .section-tab:not([data-running]) .section-tab-dot { width: 0; margin-inline-start: -6px; }
 
-.section-tab[aria-current="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--choice);
-}
+/* The underline of the open tab. It is an element, so a tab change can slide it. */
+.section-tab-line { position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: var(--choice); transform-origin: left; }
+.section-tab:not([aria-current="true"]) .section-tab-line { display: none; }
 /* The power, status, and timer belong to the server role. */
 [data-module-view="proxy"][data-role="client"] .module-actions,
 [data-module-view="proxy"][data-role="client"] .module-actions * { visibility: hidden; }
