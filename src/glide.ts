@@ -1,3 +1,5 @@
+import { reducedMotion } from "./motion";
+
 /**
  * Centers the open view in a wide panel without moving it while the panel changes size. During a resize the view
  * keeps its place, and only moves at once when the panel gets too narrow for it. When the resize ends, it glides to
@@ -9,7 +11,6 @@ const JUMP = 60;
 
 export function mountGlide(): void {
   const main = document.querySelector<HTMLElement>("main")!;
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let shift = 0;
   let settle: number | undefined;
 

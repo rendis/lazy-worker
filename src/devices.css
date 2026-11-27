@@ -226,7 +226,7 @@
 .access-action[hidden], .device-end > [hidden] { display: none; }
 .access-action[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .access-action[data-attention] { animation: none; box-shadow: 0 0 0 3px var(--attention); }
+  .access-action[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 .device-access { align-items: start; }
 .device-access > .lucide { margin-block-start: 2px; }
@@ -281,9 +281,7 @@
 .pair-account-name { overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
 .pair-field[hidden], .option-info[hidden] { display: none; }
 .pair-code-field { width: 9.5ch; height: 40px; font-size: 22px; font-weight: 650; letter-spacing: .12em; text-align: center; }
-.icon-button[aria-busy="true"] .lucide { animation: rescan-spin 1s linear infinite; }
-@keyframes rescan-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .icon-button[aria-busy="true"] .lucide { animation: none; } }
+.icon-button[aria-busy="true"] .lucide { animation: spin 1s linear infinite; }
 
 .pair-code-box { display: grid; justify-items: center; gap: 6px; padding: 16px 0 14px; border-bottom: 1px solid var(--hairline); text-align: center; }
 .pair-code {
@@ -310,8 +308,7 @@
 /* The applications of a device: the play button shows progress while an application opens. */
 .round-button .play-busy, .round-button[aria-busy="true"] .play-idle { display: none; }
 .round-button[aria-busy="true"] .play-busy { display: grid; }
-.round-button[aria-busy="true"] .lucide { animation: rescan-spin 1s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .round-button[aria-busy="true"] .lucide { animation: none; } }
+.round-button[aria-busy="true"] .lucide { animation: spin 1s linear infinite; }
 .app-icon[data-loading] .lucide { opacity: .45; }
 .apps-window { grid-template-rows: auto auto minmax(0, 1fr); }
 .apps-search { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
@@ -396,11 +393,10 @@ select.field { padding-inline: 4px 2px; }
 .run-status[hidden], .run-icon[hidden] { display: none; }
 .run-icon { display: inline-flex; flex: none; }
 .run-icon .lucide { width: 20px; height: 20px; }
-.run-icon[data-kind="running"] .lucide { color: var(--secondary); animation: rescan-spin 1s linear infinite; }
+.run-icon[data-kind="running"] .lucide { color: var(--secondary); animation: spin 1s linear infinite; }
 .run-icon[data-kind="ok"] .lucide { color: var(--online); }
 .run-icon[data-kind="bad"] .lucide { color: var(--pending-color); }
 .run-icon[data-kind="stopped"] .lucide { color: var(--secondary); }
-@media (prefers-reduced-motion: reduce) { .run-icon[data-kind="running"] .lucide { animation: none; } }
 .run-duration { color: var(--secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .run-duration:not(:empty)::before { content: "·"; margin-inline-end: 9px; }
 .run-output-box { display: grid; min-height: 0; }
@@ -499,7 +495,7 @@ select.field { padding-inline: 4px 2px; }
 .tab-empty[data-warning] { color: var(--pending-color); }
 .tab-body[data-empty] > .tab-empty { opacity: 1; }
 .device-log-list { overflow: visible; padding: 0; border: 0; }
-@media (prefers-reduced-motion: reduce) { .icon-button[aria-busy="true"] { opacity: .6; } .tab-scroll, .tab-empty { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .icon-button[aria-busy="true"] { opacity: .6; } }
 
 /* The files that a device shares with this one: the window that grants them, and the window that opens them. */
 .log-detail { margin-inline-start: .7em; color: var(--muted); }
@@ -537,7 +533,7 @@ select.field { padding-inline: 4px 2px; }
 .files-step[hidden] { display: none; }
 .files-step:not([hidden]) { animation: view-enter .18s ease-out; }
 .files-progress { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 2px; color: var(--text); font-size: 14px; line-height: 1.45; }
-.files-progress .lucide { flex: none; width: 18px; height: 18px; color: var(--secondary); animation: rescan-spin 1s linear infinite; }
+.files-progress .lucide { flex: none; width: 18px; height: 18px; color: var(--secondary); animation: spin 1s linear infinite; }
 .files-privacy-list { display: grid; margin: 0; padding: 0; border-top: 1px solid var(--hairline); list-style: none; }
 .files-privacy-list:empty { border-top: 0; }
 .files-privacy-row { display: grid; grid-template-columns: 18px minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 38px; padding: 4px 2px; border-bottom: 1px solid var(--hairline); font-size: 14px; }
@@ -618,7 +614,6 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-bar-queue { flex: none; }
 .files-bar-track { height: 6px; margin-block-start: 6px; overflow: hidden; border-radius: 3px; background: var(--track); }
 .files-bar-fill { display: block; width: 100%; height: 100%; background: var(--choice); transform: scaleX(0); transform-origin: left; transition: transform .35s linear; }
-@media (prefers-reduced-motion: reduce) { .files-bar-fill, .files-sort .lucide, .files-row, .files-root, .files-drop { transition: none; } }
 
 /* The mailbox button of a row, with the count of what is new. */
 .mailbox-button { position: relative; }

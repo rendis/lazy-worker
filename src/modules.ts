@@ -7,6 +7,7 @@ import proxyClip from "./assets/clips/proxy-loop.mp4";
 import proxyPoster from "./assets/clips/proxy-poster.jpg";
 import type { Preferences, Status } from "./desktop";
 import { messages, type Message } from "./messages";
+import { durations, easing, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
 
 export type ToolId = "activity" | "caffeinate" | "proxy";
 
@@ -44,7 +45,6 @@ export const tools: readonly Tool[] = [
   },
 ];
 
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const statusModes = ["off", "manual", "scheduled"] as const satisfies readonly Status["mode"][];
 const rowAnimations = new WeakMap<HTMLElement, Animation>();
 const statusAnimations = new WeakMap<HTMLElement, Animation[]>();
@@ -100,7 +100,7 @@ export function updateToolStatus(status: HTMLElement, mode: Status["mode"], text
   if (reducedMotion.matches || !current.animate || status.closest("[hidden]")) return;
 
   previous.textContent = oldText;
-  const timing = { duration: 200, easing: "ease-out" };
+  const timing = inTiming;
   const entering = current.animate([
     { opacity: 0, transform: "translateY(3px) scale(.96)" },
     { opacity: 1, transform: "translateY(0) scale(1)" },
@@ -326,8 +326,6 @@ function rememberCatalogView(groupBy: GroupBy, onlyOn: boolean): void {
   }
 }
 
-const motion = { duration: 320, easing: "cubic-bezier(.22, .7, .36, 1)" };
-
 export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
   const navigation = document.getElementById("tool-navigation")!;
   const catalog = document.getElementById("tool-catalog")!;
@@ -461,7 +459,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     const fade = ghost.animate([
       { opacity: 1, transform: "scale(1)" },
       { opacity: 0, transform: "scale(.96)" },
-    ], { duration: 200, easing: "ease-in" });
+    ], { ...outTiming, duration: durations.fadeIn });
     fade.onfinish = fade.oncancel = () => ghost.remove();
   }
 
@@ -525,7 +523,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
         rowAnimations.set(node, node.animate([
           { opacity: 0, transform: "scale(.96)" },
           { opacity: 1, transform: "scale(1)" },
-        ], { ...motion, duration: 240, delay: 80, fill: "backwards" }));
+        ], { ...moveTiming, delay: 80, fill: "backwards" }));
         continue;
       }
       const now = node.getBoundingClientRect();
@@ -535,7 +533,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
       rowAnimations.set(node, node.animate([
         { transform: `translate(${x}px, ${y}px)` },
         { transform: "translate(0, 0)" },
-      ], motion));
+      ], { duration: durations.glide, easing }));
     }
   }
 
@@ -622,7 +620,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     const old = tabSwitch ? document.querySelector<HTMLElement>(`[data-module-view="${shown}"]`) : null;
     const parts = old ? [...old.children].filter(child => !child.classList.contains("section-tabs")) : [];
     if (parts.length > 0 && parts.every(part => typeof part.animate === "function")) {
-      leaving = parts.map(part => part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: "ease-in", fill: "forwards" }));
+      leaving = parts.map(part => part.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" }));
       const finish = (): void => {
         if (mine !== opening) return;
         opening++;
@@ -632,7 +630,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
       };
       void Promise.all(leaving.map(animation => animation.finished)).then(finish, () => {});
       // A timer also ends it, because a hidden window can pause animations.
-      window.setTimeout(finish, 160);
+      window.setTimeout(finish, durations.fadeOut + 50);
       return;
     }
     show(view, focus, tabSwitch);
@@ -657,7 +655,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
       line.animate([
         { transform: `translateX(${from.left - to.left}px) scaleX(${from.width / Math.max(to.width, 1)})` },
         { transform: "none" },
-      ], { duration: 260, easing: "cubic-bezier(.22, .7, .36, 1)" });
+      ], moveTiming);
     }
     for (const link of links) {
       const members = link.dataset.sectionTools?.split(" ") ?? [link.dataset.view];

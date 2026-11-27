@@ -1,13 +1,19 @@
-// Small changes of state in the remote-control views: a text that changes, and content that swaps with other content.
-// They fade over a short time and apply at once when the user prefers reduced motion or the node is not on screen.
+// The motion of the whole interface: one easing, one set of durations, and one reduced-motion query. The same values
+// are the `--motion-*` properties in style.css. Every animation in TypeScript takes its timing from here.
+// The helpers below fade a text that changes and content that swaps with other content. They apply at once when the
+// user prefers reduced motion or the node is not on screen.
 
-const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-const outTiming = { duration: 90, easing: "ease-in" };
-const inTiming = { duration: 170, easing: "cubic-bezier(.22, .7, .36, 1)" };
+export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+export const easing = "cubic-bezier(.22, .7, .36, 1)";
+/** Milliseconds. `fadeOut` and `fadeIn` swap content, `move` slides or opens it, `glide` recenters a view. */
+export const durations = { fadeOut: 110, fadeIn: 180, move: 240, glide: 320 } as const;
+export const outTiming = { duration: durations.fadeOut, easing: "ease-in" };
+export const inTiming = { duration: durations.fadeIn, easing };
+export const moveTiming = { duration: durations.move, easing };
 
 /** A node that is not shown cannot animate: it is out of the document, or inside something that is hidden. */
-function still(node: HTMLElement): boolean {
-  return reduced.matches || !node.animate || !node.isConnected || node.closest("[hidden]") !== null;
+export function still(node: HTMLElement): boolean {
+  return reducedMotion.matches || !node.animate || !node.isConnected || node.closest("[hidden]") !== null;
 }
 
 /** Fades `node` out and then calls `done`. A timer also ends it, because a hidden window can pause animations. */
@@ -86,7 +92,7 @@ export function flowText(node: HTMLElement, text: string, apply?: () => void): v
     if (Math.abs(after - before) > 0.5) {
       node.animate(
         [{ height: `${before}px`, overflow: "hidden" }, { height: `${after}px`, overflow: "hidden" }],
-        { duration: 200, easing: inTiming.easing },
+        moveTiming,
       );
     }
   });

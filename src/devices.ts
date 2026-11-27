@@ -15,7 +15,7 @@ import { messages, type Language, type Message } from "./messages";
 import { tools } from "./modules";
 import { anyIcon } from "./cards";
 import { h, icon, type Child } from "./proxy";
-import { enterNode, fadeText, only, setHidden } from "./motion";
+import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
 import { mountTabs } from "./tabs";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
 import { age, formatClock, formatCountdown, formatMoment, formatSession, type AgeUnit } from "./time";
@@ -85,7 +85,6 @@ const pairErrors: Record<string, Message> = {
 /** After these the window does not let the user press Pair again until the user goes back or changes a field. */
 const stopErrors = new Set(["pairingHostMismatch", "sshHostKeyChanged"]);
 const kindIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 type Host = {
   translate(key: Message): string;

@@ -1,3 +1,5 @@
+import { reducedMotion } from "./motion";
+
 type ProgressStep = {
   label: () => string;
   run: () => Promise<void>;
@@ -15,7 +17,6 @@ export function mountOperationProgress(region: HTMLElement) {
   const fill = region.querySelector<HTMLElement>("[data-progress-fill]")!;
   const label = region.querySelector<HTMLElement>("[data-progress-label]")!;
   const counter = region.querySelector<HTMLElement>("[data-progress-counter]")!;
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let currentLabel: (() => string) | undefined;
 
   function renderLabel(): void {
