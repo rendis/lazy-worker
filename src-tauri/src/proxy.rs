@@ -45,7 +45,7 @@ pub enum Route {
     /// A provider server of a paired device, over SSH.
     DeviceProvider { device: String, server: String },
     /// The tool's own plan, through the Pass-through that the hub, the device that controls this
-    /// one, shares with it, over the standby channels the hub opens here.
+    /// one, shares with it, over the link the hub opens here.
     HubPassThrough { hub: String },
     /// A provider server that the hub shares with this device, the same way. Its key stays there.
     HubProvider { hub: String, server: String },

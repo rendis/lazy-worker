@@ -672,7 +672,7 @@ impl Providers {
     }
 
     /// The same check through the Pass-through that the hub `hub`, which controls this device, shares
-    /// with it, over one of its standby channels. Kept apart from the checks of devices this Mac controls.
+    /// with it, over one stream on its link. Kept apart from the checks of devices this Mac controls.
     pub fn check_hub_pass_through(
         &self,
         hub: &str,

@@ -1,8 +1,9 @@
 //! The Pass-through: an HTTP proxy (CONNECT and plain HTTP) that listens on `127.0.0.1` only.
 //!
-//! Another computer reaches it only over SSH: a paired device with Control opens a stream
-//! (`remote::stream`, `stream passthrough`), and the app serves that stream here (`Streams::serve`)
-//! with the same logic as a local connection. No port is open to the network.
+//! Another computer reaches it only over SSH: a paired device with Control opens one stream for
+//! each connection on its link (`remote::stream`, `stream mux:passthrough`), and the app serves
+//! that stream here (`Streams::serve`) with the same logic as a local connection. No port is open
+//! to the network.
 //!
 //! Every request goes to the public internet only, on ports 443 and 80. The host is resolved once,
 //! each address is checked (`public_target`), the connection goes to a checked address, and the

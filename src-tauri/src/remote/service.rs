@@ -135,7 +135,7 @@ fn pass_through_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'stat
 }
 
 /// Opens the links of this hub, each on an SSH connection of its own.
-struct SshOpener(super::stream::SshStreams);
+struct SshOpener(Arc<super::stream::SshStreams>);
 
 impl super::hub::LinkOpener for SshOpener {
     fn open(&self, device: &str, service: &super::stream::Service) -> Result<crate::providers::DeviceStream, &'static str> {
@@ -254,6 +254,8 @@ struct Running {
     hub_channels: Arc<super::hub_channels::HubChannels>,
     /// The links this Mac keeps open to the devices it shares something with.
     hub: std::sync::OnceLock<super::hub::Hub>,
+    /// The links of this Mac to the services of the devices it controls, and the ssh of its hub links.
+    device_streams: Option<Arc<super::stream::SshStreams>>,
 }
 
 /// What forgetting a device leaves undone: our key stays in its `authorized_keys`, and only that
@@ -312,14 +314,8 @@ impl Service {
         let service =
             Self(layout.and_then(|layout| Self::open(&layout, home, helper, Dispatcher(app.clone()))));
         if let Ok(running) = &service.0 {
-            if let Ok(store) = &running.controlled {
-                let store = store.clone();
-                let addresses = Box::new(move |id: &str| {
-                    let device = store.get(id).ok_or("notPaired")?;
-                    store.address(&device)
-                });
-                let opener = SshOpener(super::stream::SshStreams::new(running.layout.clone(), addresses));
-                let _ = running.hub.set(super::hub::Hub::start(opener, HubApp(app.clone()), super::hub::LIMITS));
+            if let Some(streams) = &running.device_streams {
+                let _ = running.hub.set(super::hub::Hub::start(SshOpener(streams.clone()), HubApp(app.clone()), super::hub::LIMITS));
             }
         }
         // The wall clock ends the grants. A sleep of the Mac only delays the next tick.
@@ -391,6 +387,13 @@ impl Service {
         );
         // New links ask the store which address of a device answers.
         let routes = controlled.as_ref().ok().cloned();
+        let device_streams = routes.clone().map(|store| {
+            let addresses = Box::new(move |id: &str| {
+                let device = store.get(id).ok_or("notPaired")?;
+                store.address(&device)
+            });
+            Arc::new(super::stream::SshStreams::new(layout.clone(), addresses))
+        });
         let server = Server::start(
             layout.socket_file(),
             peers.clone(),
@@ -418,6 +421,7 @@ impl Service {
             shell_tokens: super::attach::Tokens::default(),
             hub_channels,
             hub: std::sync::OnceLock::new(),
+            device_streams,
         })
     }
 
@@ -847,12 +851,8 @@ impl Service {
     /// Opens streams to the provider servers and the Pass-through of the devices that this one controls.
     pub fn device_streams(&self) -> Result<std::sync::Arc<dyn crate::providers::DeviceStreams>, &'static str> {
         let running = self.running()?;
-        let store = running.controlled.as_ref().map_err(|code| *code)?.clone();
-        let addresses = Box::new(move |id: &str| {
-            let device = store.get(id).ok_or("notPaired")?;
-            store.address(&device)
-        });
-        Ok(Arc::new(super::stream::SshStreams::new(running.layout.clone(), addresses)))
+        let streams = running.device_streams.clone().ok_or_else(|| running.controlled.as_ref().err().copied().unwrap_or("remoteUnavailable"))?;
+        Ok(streams)
     }
 
     /// The devices this Mac controls, which are the only ones that its hub shares with.
@@ -1224,15 +1224,13 @@ impl Service {
         if let Some(hub) = running.hub.get() {
             hub.cut(id);
         }
+        if let Some(streams) = &running.device_streams {
+            streams.cut(id);
+        }
         running.clients.close(id);
         // The device is gone either way. A step that fails is reported after the others ran.
         let unpinned = known_hosts::unpin(&running.layout, &device_id);
-        let stopped = device
-            .destination()
-            .and_then(|destination| {
-                ssh::stop_stream_masters(&running.layout, &destination, &device_id, super::stream::MAX_MASTERS);
-                ssh::stop_master(&running.layout, &destination, &device_id)
-            });
+        let stopped = device.destination().and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id));
         let outcome = unpinned.and(stopped);
         let _ = running.log.append(&Entry::new(
             Some(id),
@@ -1288,6 +1286,9 @@ impl Service {
             let _ = running.pairing.close();
             if let Some(hub) = running.hub.get() {
                 hub.stop();
+            }
+            if let Some(streams) = &running.device_streams {
+                streams.stop();
             }
             running.hub_channels.forget_all();
             running.clients.close_all();
