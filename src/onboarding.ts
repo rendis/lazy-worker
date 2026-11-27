@@ -1,5 +1,6 @@
 import type { ActivityAccessibility } from "./desktop";
 import type { Message } from "./messages";
+import { setCollapse } from "./dom";
 import { tools } from "./modules";
 
 // The first-run setup. Each control drives the control of the same setting in Settings,
@@ -41,8 +42,7 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
   }
 
   function setGuide(open: boolean): void {
-    guide.toggleAttribute("data-open", open);
-    guide.inert = !open;
+    setCollapse(guide, open);
   }
 
   /** Follows what the app learns while the setup is open, such as a granted permission. */

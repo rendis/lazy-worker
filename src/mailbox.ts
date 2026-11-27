@@ -3,6 +3,7 @@ import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
 import { age, formatCountdown, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
+import { fill } from "./dom";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -14,10 +15,6 @@ const idlePoll = 5000;
 const devicePoll = 10000;
 /** How long the confirmation of a copied text shows, in milliseconds. */
 const copiedFor = 1400;
-
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match));
-}
 
 function isMessage(key: string): key is Message {
   return Object.prototype.hasOwnProperty.call(messages.en, key);

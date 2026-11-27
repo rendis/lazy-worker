@@ -3,7 +3,8 @@ import {
   type ProviderTest,
 } from "./desktop";
 import { messages, type Message } from "./messages";
-import { anyIcon, enter, glide, h, icon, leave, places } from "./cards";
+import { anyIcon, enter, glide, leave, places } from "./cards";
+import { h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, reducedMotion } from "./motion";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
@@ -693,11 +694,6 @@ export function mountProviders(host: ProvidersHost) {
       valueField.setAttribute("aria-label", t("providerPairValue"));
       remove.setAttribute("aria-label", t("remove"));
     });
-  }
-
-  function setCollapse(node: HTMLElement, open: boolean): void {
-    node.toggleAttribute("data-open", open);
-    node.inert = !open;
   }
 
   function renderForm(): void {

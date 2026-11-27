@@ -2,6 +2,7 @@ import { desktop, type AppNotification } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
 import { age, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
+import { fill } from "./dom";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -11,10 +12,6 @@ const kindIcons: Record<AppNotification["kind"], string> = {
 };
 /** Characters to reserve for the age of a row. Its longest text is `hace 99 min`. */
 export const BELL_AGE_WIDTH = 11;
-
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match));
-}
 
 function isMessage(key: string): key is Message {
   return Object.prototype.hasOwnProperty.call(messages.en, key);

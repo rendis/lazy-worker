@@ -1,7 +1,7 @@
 import { desktop } from "./desktop";
 import type { FilesMode, FilesScope, PrivacyCheck, PrivacyTouch } from "./files";
 import type { Language, Message } from "./messages";
-import { h, icon } from "./proxy";
+import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { fadeText } from "./motion";
 import { formatClock, isToday } from "./time";
 import { mountWindow } from "./windows";
@@ -65,27 +65,9 @@ const modes: { id: FilesMode; label: Message; icon: string }[] = [
   { id: "readWrite", label: "filesModeWrite", icon: "pencil" },
 ];
 
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
-}
-
 export function mountFilesGrantWindow(host: Host) {
   const t = host.translate;
-  const labelled: (() => void)[] = [];
-
-  function bind<T extends HTMLElement>(node: T, key: Message, attribute?: string): T {
-    const apply = (): void => {
-      if (attribute) node.setAttribute(attribute, t(key));
-      else setText(node, t(key));
-    };
-    apply();
-    labelled.push(apply);
-    return node;
-  }
+  const { bind, track, retranslate } = labels(t);
 
   /** The info icon of an option: a few plain words, shown on hover or keyboard focus. */
   function info(key: Message): HTMLElement {
@@ -94,8 +76,7 @@ export function mountFilesGrantWindow(host: Host) {
       node.setAttribute("data-tip", t(key));
       node.setAttribute("aria-label", t(key));
     };
-    apply();
-    labelled.push(apply);
+    track(apply);
     return node;
   }
 
@@ -113,18 +94,6 @@ export function mountFilesGrantWindow(host: Host) {
       group,
       select(selected: T): void {
         for (const { id, button } of buttons) button.setAttribute("aria-pressed", String(id === selected));
-      },
-    };
-  }
-
-  /** Content that opens and closes over a short time, and cannot be reached while closed. */
-  function collapse(...children: HTMLElement[]) {
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, ...children));
-    return {
-      root,
-      set(open: boolean): void {
-        root.toggleAttribute("data-open", open);
-        root.toggleAttribute("inert", !open);
       },
     };
   }
@@ -443,7 +412,7 @@ export function mountFilesGrantWindow(host: Host) {
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {
-      for (const apply of labelled) apply();
+      retranslate();
       render();
     },
   };

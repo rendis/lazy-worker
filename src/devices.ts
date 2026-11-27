@@ -14,7 +14,7 @@ import guideImage13 from "./assets/guide/remote-login-13.png";
 import { messages, type Language, type Message } from "./messages";
 import { tools } from "./modules";
 import { anyIcon } from "./cards";
-import { h, icon, type Child } from "./proxy";
+import { collapse, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
 import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
 import { mountTabs } from "./tabs";
 import { mountWindow } from "./windows";
@@ -128,18 +128,6 @@ type LiveDevice = {
 type Item = { id: string; self: boolean; name: string; kind: DeviceKind; data: DevicesOverview["thisDevice"] | RemoteDevice };
 
 /** Replaces `{name}` markers. A function does the replacing, so a `$` in a name stays as it is. */
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
-}
-
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function setAttribute(node: HTMLElement, name: string, value: string): void {
-  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
-}
-
 type Stored = { open: Record<string, boolean>; tabs: Record<string, string>; recent: Record<string, Record<string, number>> };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -336,22 +324,14 @@ export function mountDevices(host: Host) {
   }
 
   /** Texts of the windows. They are set again when the language changes. */
-  const labelled: (() => void)[] = [];
-  function bind<T extends HTMLElement>(node: T, key: Message, attribute?: string): T {
-    const apply = (): void => {
-      if (attribute) setAttribute(node, attribute, t(key));
-      else setText(node, t(key));
-    };
-    apply();
-    labelled.push(apply);
-    return node;
-  }
+  const words = labels(t);
+  const { bind, track } = words;
 
   function bindTip(control: { root: HTMLElement; button: HTMLButtonElement }, key: Message): void {
-    labelled.push(() => {
+    track(() => {
       setTip(control.root, t(key));
       setAttribute(control.button, "aria-label", t(key));
-    });
+    }, false);
   }
 
   const windows = mountActionWindows({
@@ -428,23 +408,6 @@ export function mountDevices(host: Host) {
   function playButton(label: string, tip: string) {
     const button = h("button", { type: "button", class: "round-button", "aria-label": label }, icon("play"));
     return { root: h("span", { class: "tip", "data-tip": tip }, button), button };
-  }
-
-  /** A closed note that opens over a short time. The last text stays while it closes. */
-  function note(text: string, warning = false) {
-    const paragraph = h("p", { class: "setting-note" }, text);
-    if (warning) paragraph.setAttribute("data-warning", "");
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, paragraph));
-    return {
-      root,
-      set(value: string): void {
-        fadeText(paragraph, value);
-      },
-      show(open: boolean): void {
-        root.toggleAttribute("data-open", open);
-        root.toggleAttribute("inert", !open);
-      },
-    };
   }
 
   /** The row that opens and closes `body`. A button over the whole row keeps the row's own buttons clickable. */
@@ -545,10 +508,10 @@ export function mountDevices(host: Host) {
     });
     bind(input, label, "placeholder");
     bind(input, label, "aria-label");
-    labelled.push(() => {
+    track(() => {
       setTip(clear.root, t("clearSearch"));
       setAttribute(clear.button, "aria-label", t("clearSearch"));
-    });
+    }, false);
     searches.add(() => {
       if (input.value === "") return false;
       input.value = "";
@@ -1108,7 +1071,7 @@ export function mountDevices(host: Host) {
       h("div", { class: "device-end" }, pairingTip));
     pairingButton.addEventListener("click", () => openPairWindow(pairingButton));
 
-    const socketNote = note("");
+    const socketNote = note();
     const controllerRows = h("div", { class: "device-rows" });
     const controllerList = list<Controller>(
       controllerRows, controller => JSON.stringify([host.language(), controller.name, controller.kind]), controllerRow);
@@ -1252,10 +1215,9 @@ export function mountDevices(host: Host) {
         controllerList.sync(data.controllers);
         controllersBody.say(data.controllers.length === 0 ? t("noControllers") : "");
         const reason = data.socket.error;
-        socketNote.set(fill(t("socketUnavailable"), {
+        socketNote.set(data.socket.listening ? "" : fill(t("socketUnavailable"), {
           reason: reason && Object.prototype.hasOwnProperty.call(messages.en, reason) ? t(reason as Message) : reason ?? "",
         }));
-        socketNote.show(!data.socket.listening);
         const matching = filterActions(localActions, actionSearch.query());
         actionList.sync(localActionsError ? [] : matching);
         fadeText(actionsSummary, localActionsError ? "" : actionCount(localActions));
@@ -1569,7 +1531,7 @@ export function mountDevices(host: Host) {
 
   const rescan = iconButton(t("addSearchAgain"), "refresh-cw", "outlined");
   bindTip(rescan, "addSearchAgain");
-  const foundNote = note("");
+  const foundNote = note();
   const foundRows = h("div", { class: "device-rows" });
   const foundSignature = (device: Found): string => JSON.stringify([host.language(), device.name, device.host, device.port]);
   const foundList = list<Found>(foundRows, foundSignature, foundRow);
@@ -1582,7 +1544,7 @@ export function mountDevices(host: Host) {
   const othersToggle = h("button", {
     type: "button", class: "device-row found-row found-others disclosure", "aria-expanded": "false", "aria-controls": "found-others",
   }, icon("eye-off"), othersLabel, icon("chevron-right"));
-  const othersToggleRow = h("div", { class: "collapse", inert: true }, h("div", {}, othersToggle));
+  const othersToggleRow = collapse(othersToggle).root;
   const others = h("div", { class: "collapse", id: "found-others", inert: true }, h("div", {}, otherRows));
   othersToggle.addEventListener("click", () => {
     showOthers = !showOthers;
@@ -1596,7 +1558,7 @@ export function mountDevices(host: Host) {
   const addressNext = iconButton(t("continue"), "arrow-right", "confirm");
   bindTip(addressNext, "continue");
   addressNext.button.type = "submit";
-  const addressError = note("", true);
+  const addressError = note(true);
   const addressForm = h("form", { class: "pair-form", novalidate: true },
     h("div", { class: "setting-row" }, icon("network"), addressField, h("div", { class: "device-end" }, addressNext.root)),
     addressError.root,
@@ -1623,7 +1585,7 @@ export function mountDevices(host: Host) {
   bind(accountField, "addAccount", "aria-label");
   const account = overlayRow("user-round", "addAccount", "label", accountField, accountFixed);
   account.text.append(" ", accountInfo);
-  const accountError = note("", true);
+  const accountError = note(true);
   const codeField = h("input", {
     class: "field pair-code-field", type: "text", inputmode: "numeric", autocomplete: "one-time-code", spellcheck: "false",
     placeholder: "000 000", "aria-describedby": "pair-code-hint",
@@ -1631,7 +1593,7 @@ export function mountDevices(host: Host) {
   const code = overlayRow("key-round", "addCode", "label", codeField);
   const pairLabel = h("span");
   const pairButton = h("button", { type: "submit", class: "access-action" }, icon("link"), pairLabel);
-  const pairError = note("", true);
+  const pairError = note(true);
   pairError.root.setAttribute("aria-live", "polite");
   const pairStep = h("form", { class: "pair-step pair-form", novalidate: true },
     h("div", { class: "device-row" }, icon("monitor"), h("div", { class: "device-row-text" }, summaryName, summaryWhere)),
@@ -1711,8 +1673,7 @@ export function mountDevices(host: Host) {
     if (othersLabel.textContent !== othersText) fadeText(othersLabel, othersText);
     const text = scanning && !found.length ? t("addSearching")
       : scanError ? t(scanError) : !found.length ? t("addNoneFound") : pairing.length ? "" : t("addNonePairing");
-    if (text) foundNote.set(text);
-    foundNote.show(text !== "");
+    foundNote.set(text);
     settleIcons();
   }
 
@@ -1776,8 +1737,7 @@ export function mountDevices(host: Host) {
     const parsed = parseAddress(addressField.value);
     const bad = parsed === "invalid";
     addressField.toggleAttribute("aria-invalid", bad);
-    if (bad) addressError.set(t("addressInvalid"));
-    addressError.show(bad);
+    addressError.set(bad ? t("addressInvalid") : "");
     addressNext.disable(parsed === undefined || bad ? t(bad ? "addressInvalid" : "continue") : undefined, t("continue"));
   }
 
@@ -1785,10 +1745,8 @@ export function mountDevices(host: Host) {
     const user = accountField.value;
     const bad = user !== "" && !addAccountValid(user);
     accountField.toggleAttribute("aria-invalid", bad);
-    if (bad) accountError.set(t("addAccountInvalid"));
-    accountError.show(bad);
-    if (pairErrorKey) pairError.set(t(pairErrorKey));
-    pairError.show(pairErrorKey !== undefined);
+    accountError.set(bad ? t("addAccountInvalid") : "");
+    pairError.set(pairErrorKey ? t(pairErrorKey) : "");
     fadeText(pairLabel, t(pairBusy ? "addPairing" : "addPair"));
     const ready = addAccountValid(user) && digitsOf(codeField.value).length === 6 && !pairBusy && !pairLocked;
     if (pairButton.disabled !== !ready) pairButton.disabled = !ready;
@@ -1942,7 +1900,7 @@ export function mountDevices(host: Host) {
   ];
   const openLabel = h("span");
   const openButton = h("button", { type: "button", class: "access-action" }, icon("lock-keyhole-open"), openLabel);
-  const openError = note("", true);
+  const openError = note(true);
   const setupStage = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
     ...switches.map(({ root }) => root),
@@ -2002,8 +1960,7 @@ export function mountDevices(host: Host) {
     fadeText(openLabel, t(opening ? "pairOpening" : "pairOpenFor"));
     if (openButton.disabled !== opening) openButton.disabled = opening;
     openButton.setAttribute("aria-busy", String(opening));
-    if (openFailed) openError.set(t("pairOpenFailed"));
-    openError.show(openFailed);
+    openError.set(openFailed ? t("pairOpenFailed") : "");
     setText(closeLabel, t("pairClosePairing"));
     if (state && stage === "open") {
       const current = shown && shown.expires === state.expires ? shown : undefined;
@@ -2087,7 +2044,7 @@ export function mountDevices(host: Host) {
 
   /** Puts the words of the windows in the language of the interface. */
   function retranslate(): void {
-    for (const apply of labelled) apply();
+    words.retranslate();
     renderFound();
     renderAddress();
     renderPairForm();
@@ -2648,13 +2605,12 @@ export function mountDevices(host: Host) {
     const label = h("span", {});
     const button = h("button", { type: "button", class: "device-more", "aria-haspopup": "dialog" }, label, icon("chevron-right"));
     button.addEventListener("click", () => onClick(button));
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, button));
+    const root = collapse(button).root;
     return {
       root,
       update(count: number): void {
         setText(label, fill(t("moreApps"), { count }));
-        root.toggleAttribute("data-open", count > 0);
-        root.toggleAttribute("inert", count === 0);
+        setCollapse(root, count > 0);
       },
     };
   }
@@ -2892,7 +2848,7 @@ export function mountDevices(host: Host) {
       };
     });
     const noServers = bind(h("p", { class: "setting-note share-none" }), "hubShareNoServers");
-    const choices = h("div", { class: "collapse", inert: true }, h("div", {}, passRow, serverHost, noServers));
+    const choices = collapse(passRow, serverHost, noServers).root;
     customize.addEventListener("click", () => {
       customizing = !customizing;
       render();

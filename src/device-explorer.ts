@@ -4,7 +4,7 @@ import {
 } from "./files";
 import { messages, type Language, type Message } from "./messages";
 import { fadeText, only, reducedMotion } from "./motion";
-import { h, icon } from "./proxy";
+import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { isLinkError } from "./remote";
 import { formatModified } from "./time";
 import { mountWindow } from "./windows";
@@ -47,14 +47,6 @@ function visibleName(name: string): string {
   return name.replace(formatCharacters, "\uFFFD");
 }
 
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
-}
-
 /** The icon of an entry: a folder, or a file by its kind. */
 function entryIcon(entry: FileEntry): string {
   if (entry.kind === "folder") return "folder";
@@ -64,17 +56,7 @@ function entryIcon(entry: FileEntry): string {
 
 export function mountFilesExplorer(host: Host) {
   const t = host.translate;
-  const labelled: (() => void)[] = [];
-
-  function bind<T extends HTMLElement>(node: T, key: Message, attribute?: string): T {
-    const apply = (): void => {
-      if (attribute) node.setAttribute(attribute, t(key));
-      else setText(node, t(key));
-    };
-    apply();
-    labelled.push(apply);
-    return node;
-  }
+  const { bind, track, retranslate } = labels(t);
 
   /** An icon-only button with its name as a tip. The wrapper carries the tip, so a disabled button can still give a reason. */
   function iconButton(key: Message, name: string, extra = "", tipKey: Message = key) {
@@ -86,8 +68,7 @@ export function mountFilesExplorer(host: Host) {
       root.setAttribute("data-tip", reason ?? t(tipKey));
       button.setAttribute("aria-label", label);
     };
-    apply();
-    labelled.push(apply);
+    track(apply);
     return {
       root,
       button,
@@ -97,18 +78,6 @@ export function mountFilesExplorer(host: Host) {
         const off = why !== undefined;
         if (button.disabled !== off) button.disabled = off;
         apply();
-      },
-    };
-  }
-
-  /** Content that opens and closes over a short time, and cannot be reached while closed. */
-  function collapse(...children: HTMLElement[]) {
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, ...children));
-    return {
-      root,
-      set(open: boolean): void {
-        root.toggleAttribute("data-open", open);
-        root.toggleAttribute("inert", !open);
       },
     };
   }
@@ -243,8 +212,7 @@ export function mountFilesExplorer(host: Host) {
     const nameInput = h("input", {
       class: "field files-rename-field", type: "text", maxlength: "255", autocomplete: "off", spellcheck: "false", hidden: true,
     });
-    nameInput.setAttribute("aria-label", t("filesRenameName"));
-    labelled.push(() => nameInput.setAttribute("aria-label", t("filesRenameName")));
+    bind(nameInput, "filesRenameName", "aria-label");
     const root = h("li", { class: "files-row", role: "option", "aria-selected": "false", "data-kind": entry.kind },
       h("span", { class: "files-name" }, icon(entryIcon(entry)), label, nameInput),
       size, modified);
@@ -919,7 +887,7 @@ export function mountFilesExplorer(host: Host) {
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {
-      for (const apply of labelled) apply();
+      retranslate();
       delete crumbs.dataset.signature;
       delete rootList.dataset.signature;
       render();
