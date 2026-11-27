@@ -72,8 +72,66 @@ pub fn program(pid: i32) -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..length])))
 }
 
+/// The parent and the user of any process, of this user or another one. The kernel gives this
+/// short record for every process, where the full one (`info`) is only for our own.
+#[cfg(target_os = "macos")]
+pub fn owner(pid: i32) -> Option<(i32, u32)> {
+    use std::mem::{size_of, zeroed};
+    let size = size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+    // SAFETY: the struct is plain data, so all zeros is a valid value.
+    let mut info: libc::proc_bsdshortinfo = unsafe { zeroed() };
+    // SAFETY: the buffer is one `proc_bsdshortinfo` and outlives the call.
+    let got = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, (&mut info as *mut libc::proc_bsdshortinfo).cast(), size)
+    };
+    (got == size).then_some((i32::try_from(info.pbsi_ppid).ok()?, info.pbsi_uid))
+}
+
+/// The arguments that a process of this user was started with, after its program name. The kernel
+/// keeps them from the start; a process could only change them by writing over its own memory.
+#[cfg(target_os = "macos")]
+pub fn arguments(pid: i32) -> Option<Vec<std::ffi::OsString>> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut max: libc::c_int = 0;
+    let mut length = std::mem::size_of::<libc::c_int>();
+    let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
+    // SAFETY: `max` and `length` are valid for writes, and no new value is set.
+    let got = unsafe { libc::sysctl(name.as_mut_ptr(), 2, (&mut max as *mut libc::c_int).cast(), &mut length, std::ptr::null_mut(), 0) };
+    let size = usize::try_from(max).ok().filter(|_| got == 0)?;
+    let mut buffer = vec![0u8; size];
+    let mut length = size;
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    // SAFETY: the buffer holds `length` bytes and outlives the call, and no new value is set.
+    let got = unsafe { libc::sysctl(name.as_mut_ptr(), 3, buffer.as_mut_ptr().cast(), &mut length, std::ptr::null_mut(), 0) };
+    if got != 0 {
+        return None;
+    }
+    // The count of the arguments, the program path, its padding, then each argument.
+    let data = buffer.get(..length)?;
+    let count = usize::try_from(i32::from_ne_bytes(data.get(..4)?.try_into().ok()?)).ok()?;
+    let mut words = data[4..].split(|&byte| byte == 0).skip(1).skip_while(|word| word.is_empty());
+    let mut found = Vec::with_capacity(count.saturating_sub(1));
+    for index in 0..count {
+        let word = words.next()?;
+        if index > 0 {
+            found.push(std::ffi::OsStr::from_bytes(word).to_os_string());
+        }
+    }
+    Some(found)
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn info(_pid: i32) -> Option<Process> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn owner(_pid: i32) -> Option<(i32, u32)> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn arguments(_pid: i32) -> Option<Vec<std::ffi::OsString>> {
     None
 }
 

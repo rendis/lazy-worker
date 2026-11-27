@@ -1625,6 +1625,11 @@ mod tests {
             Err("notPermitted")
         }
 
+        /// The app's check, with the sshd of the test, which runs as this user.
+        fn confirms(&self, stream: &std::os::unix::net::UnixStream, claim: crate::remote::askpass::Claim) -> bool {
+            crate::remote::askpass::check_under(stream, claim, crate::remote::our_uid())
+        }
+
         fn askpass(
             &self,
             caller: Option<&crate::remote::askpass::Caller>,

@@ -121,12 +121,11 @@ pub trait Handler: Send + Sync + 'static {
         Err("hubUnavailable")
     }
 
-    /// Whether the process at the other end of the socket runs this app's own program, as the
-    /// helper does. A test that runs the helper in its own process says so.
-    fn own_program(&self, stream: &UnixStream) -> bool {
-        askpass::caller_program(stream)
-            .zip(askpass::program())
-            .is_some_and(|(caller, own)| caller == own)
+    /// Whether the kernel confirms what the process at the other end of the socket claims to be
+    /// (`askpass::verify`). A test that runs the helper in its own process, or under an sshd of
+    /// its own, says so.
+    fn confirms(&self, stream: &UnixStream, claim: askpass::Claim) -> bool {
+        askpass::check(stream, claim)
     }
 }
 
@@ -570,7 +569,7 @@ fn serve_stream(
     if !reader.buffer().is_empty() {
         return refuse(&mut writer, "badHello");
     }
-    if !shared.handler.own_program(&registered) {
+    if !shared.handler.confirms(&registered, askpass::Claim::Peer(id)) {
         return refuse(&mut writer, "streamCaller");
     }
     // Control covers the provider servers and the Pass-through of this device. The link of a hub
@@ -671,10 +670,7 @@ fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
 /// Opens a terminal shell for this app's own program with a valid token, then waits for the
 /// terminal to end and closes its master. A refusal is a security event.
 fn serve_attach(mut reader: BufReader<Dripped>, mut writer: UnixStream, shared: &Shared, attach: &AttachBody) {
-    let ours = askpass::caller_program(&writer)
-        .zip(askpass::program())
-        .is_some_and(|(caller, own)| caller == own);
-    let outcome = if ours { shared.handler.attach(&attach.peer, &attach.token) } else { Err("shellCaller") };
+    let outcome = if shared.handler.confirms(&writer, askpass::Claim::Attach) { shared.handler.attach(&attach.peer, &attach.token) } else { Err("shellCaller") };
     let (name, args) = match outcome {
         Ok(opened) => opened,
         Err(code) => {
@@ -691,6 +687,13 @@ fn serve_attach(mut reader: BufReader<Dripped>, mut writer: UnixStream, shared: 
         while matches!(stream.read(&mut sink), Ok(count) if count > 0) {}
     }
     shared.handler.detach(&attach.peer, &name);
+}
+
+/// Refuses a caller that is not the helper of the line it names, as a security event of no device:
+/// the claim is what the check did not confirm.
+fn refuse_caller(shared: &Shared, writer: &mut UnixStream, claim: askpass::Claim) {
+    let _ = shared.log.append(&Entry::new(None, None, "appSocketRefused", claim.refusal()));
+    let _ = writer.write_all(error_line(claim.refusal()).as_bytes());
 }
 
 fn connection(stream: UnixStream, mut slot: Slot) {
@@ -752,6 +755,9 @@ fn connection(stream: UnixStream, mut slot: Slot) {
             }
         },
         (None, Some(true), None) if stream.is_none() => {
+            if !shared.handler.confirms(&registered, askpass::Claim::Pair) {
+                return refuse_caller(&shared, &mut writer, askpass::Claim::Pair);
+            }
             if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, Use::Requests).is_err() {
                 return reply(&mut writer, "pairingBusy");
             }
@@ -764,6 +770,10 @@ fn connection(stream: UnixStream, mut slot: Slot) {
             return reply(&mut writer, "badHello");
         }
         return serve_stream(reader, writer, registered, &mut slot, &shared, &id, &name);
+    }
+    // A stream answers its own refusal above, as a refused stream.
+    if !shared.handler.confirms(&registered, askpass::Claim::Peer(&id)) {
+        return refuse_caller(&shared, &mut writer, askpass::Claim::Peer(&id));
     }
     if shell == Some(true) {
         return serve_shell(reader, writer, registered, &mut slot, &shared, &id);
@@ -876,7 +886,7 @@ mod tests {
         }
 
         /// The helper runs in this test process, not as the app's program.
-        fn own_program(&self, _: &UnixStream) -> bool {
+        fn confirms(&self, _: &UnixStream, _: askpass::Claim) -> bool {
             true
         }
 
@@ -953,6 +963,19 @@ mod tests {
     }
 
     fn setup_with(limits: Limits) -> Setup {
+        setup_handler(limits, Fake)
+    }
+
+    /// A handler with the app's own check of the caller.
+    struct Checked;
+
+    impl Handler for Checked {
+        fn handle(&self, _: Origin, _: Request) -> Result<Value, &'static str> {
+            Ok(serde_json::json!("done"))
+        }
+    }
+
+    fn setup_handler(limits: Limits, handler: impl Handler) -> Setup {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let dir = PathBuf::from(format!(
             "/tmp/lw-t-{}-{}",
@@ -987,7 +1010,7 @@ mod tests {
             peers.clone(),
             log.clone(),
             pairing.clone(),
-            Fake,
+            handler,
             limits,
         )
         .unwrap();
@@ -1118,6 +1141,35 @@ mod tests {
             .filter(|entry| entry.request == "providerStreamRefused")
             .map(|entry| (entry.outcome, entry.detail))
             .collect()
+    }
+
+    /// This test process is no helper of any line: every hello that names a paired peer, or the
+    /// pairing, is refused before it reaches the dispatcher, and each refusal is a security event.
+    #[test]
+    fn a_forged_hello_from_a_local_process_is_refused() {
+        let setup = setup_handler(LIMITS, Checked);
+        setup.pair(ID_A, true, true);
+        let said = |hello: Value| {
+            let mut stream = UnixStream::connect(&setup.socket).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            writeln!(stream, "{hello}").unwrap();
+            // A request right after the hello gets no answer of its own. The helper of a stream
+            // sends nothing before it hears `ok`.
+            if hello["hello"].get("stream").is_none() {
+                writeln!(stream, "{}", serde_json::json!({"request": status()})).unwrap();
+            }
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            line
+        };
+        let peer = "{\"error\":\"peerCaller\"}\n";
+        assert_eq!(said(serde_json::json!({"hello": {"peer": ID_A}})), peer);
+        assert_eq!(said(serde_json::json!({"hello": {"peer": ID_A, "shell": true}})), peer);
+        assert_eq!(said(serde_json::json!({"hello": {"pair": true}})), peer);
+        assert!(said(serde_json::json!({"hello": {"peer": ID_A, "stream": "mux:passthrough"}})).contains("streamCaller"));
+        let logged: Vec<String> = setup.log.read().into_iter().filter(|entry| entry.request == "appSocketRefused").map(|entry| entry.outcome).collect();
+        assert!(!logged.is_empty() && logged.iter().all(|outcome| outcome == "peerCaller"), "{logged:?}");
+        assert!(setup.log.read().iter().all(|entry| entry.request != "appSocketRefused" || entry.peer.is_none()));
     }
 
     #[test]

@@ -52,6 +52,7 @@ const SECURITY: &[&str] = &[
     "filesExpired",
     "askpassRefused",
     "shellAttachRefused",
+    "appSocketRefused",
     "providerStreamRefused",
     "providerGatewayOn",
     "providerGatewayOff",
@@ -69,6 +70,7 @@ const SECURITY: &[&str] = &[
 /// Security events that a device can cause as often as it likes. Each repeat within a minute is
 /// counted on one line, so a flood of them never pushes the other security events out.
 const COUNTED_SECURITY: &[&str] = &[
+    "appSocketRefused",
     "providerStreamRefused",
     "providerGatewayOn",
     "providerGatewayOff",
