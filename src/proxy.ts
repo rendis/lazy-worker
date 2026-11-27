@@ -4,7 +4,7 @@ import {
   type PassThroughCheck, type ProviderModelList, type RemoteDevice, type HubShare, type ShareCounts, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
 import { formatBytes } from "./files";
-import type { Message } from "./messages";
+import { messages, type Message } from "./messages";
 import { mountStatus } from "./modules";
 import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
 import { flowText } from "./motion";
@@ -12,7 +12,7 @@ import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
 import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
-import { anyIcon, brandMarks, enter, glide, leave, places } from "./cards";
+import { anyIcon, brandMarks, card, enter, glide, leave, places } from "./cards";
 import { collapse, h, icon, setCollapse } from "./dom";
 
 
@@ -119,6 +119,40 @@ type Host = {
 function appIcon(app: ProxyApp): HTMLElement {
   const tool = builtInClient(app.id)?.tool;
   return anyIcon(tool ? builtInBrands[tool] : app.icon);
+}
+
+/**
+ * The card of the Pass-through among the servers of AI. Its switch, power, and status are the proxy tool's own, so it
+ * is built before the app binds the controls of every tool, and its words are translated with the rest of the markup.
+ */
+export function mountPassThroughCard(): void {
+  const passThrough = card({
+    id: "proxy-passthrough",
+    className: "proxy-card",
+    link: { id: "proxy-passthrough-open", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
+    icon: icon("server"),
+    name: messages.en.proxyPassThrough,
+    middle: [
+      h("span", { class: "tip option-info proxy-built-in", tabindex: "0", role: "img", "data-tip-text": "proxyPassThroughBuiltIn" },
+        h("i", { "data-lucide": "lock-keyhole", "aria-hidden": "true" })),
+      h("span", { class: "proxy-card-line" },
+        h("span", { class: "proxy-card-port", id: "proxy-passthrough-use" }),
+        h("span", { class: "status", "data-tool-status": "proxy", "data-mode": "off", role: "status" }, "Off"),
+        h("span", { class: "provider-card-note", id: "proxy-passthrough-shared" })),
+    ],
+    quick: {
+      input: h("input", { type: "checkbox", role: "switch", "data-tool-include": "proxy", disabled: true }),
+      hint: "",
+      label: messages.en.quickStart,
+    },
+    end: [h("button", {
+      class: "power catalog-power", type: "button", role: "switch", "aria-checked": "false", "data-tool-power": "proxy",
+      "aria-labelledby": "proxy-passthrough-name", disabled: true,
+    }, icon("power"))],
+  });
+  passThrough.root.id = "proxy-passthrough-card";
+  passThrough.name.dataset.text = "proxyPassThrough";
+  document.getElementById("proxy-server-cards")!.append(passThrough.root);
 }
 
 export function mountProxy(host: Host) {
@@ -735,16 +769,16 @@ export function mountProxy(host: Host) {
   type RouteRow = { root: HTMLElement; update(state: RouteState): void };
   let routeGroups = 0;
 
-  function quickSwitch(app: ProxyApp, card: boolean): { root: HTMLElement; input: HTMLInputElement } {
-    const input = h("input", {
+  function quickInput(app: ProxyApp): HTMLInputElement {
+    return h("input", {
       type: "checkbox", role: "switch", "data-quick-start": true, "data-action": "quick", "data-app": app.id,
       "aria-label": `${host.translate("quickStart")} ${title(app)}`,
     });
-    return {
-      input,
-      root: h("label", { class: card ? "switch catalog-switch" : "switch", "data-quick-start-hint": host.quickStartHint() },
-        input, h("span", { "aria-hidden": "true" })),
-    };
+  }
+
+  function quickSwitch(app: ProxyApp): { root: HTMLElement; input: HTMLInputElement } {
+    const input = quickInput(app);
+    return { input, root: h("label", { class: "switch", "data-quick-start-hint": host.quickStartHint() }, input, h("span", { "aria-hidden": "true" })) };
   }
 
   /** The wrapper carries the tooltip, because a disabled button receives no pointer events. */
@@ -1009,8 +1043,8 @@ export function mountProxy(host: Host) {
     const custom = defaultCommand(app) === undefined;
     const t = host.translate;
     const toolKind = kind(app);
-    const cardQuick = quickSwitch(app, true);
-    const quick = quickSwitch(app, false);
+    const cardQuick = { input: quickInput(app) };
+    const quick = quickSwitch(app);
     const cardOpen = openButton(app, false);
     const open = openButton(app, false);
     // The card and the modal each copy the line the route runs. The wrapper holds the tip of a disabled button.
@@ -1550,26 +1584,20 @@ export function mountProxy(host: Host) {
       return { text: fill(current, t("statusLeavesFrom")), warning: false };
     }
 
-    const nameId = `proxy-app-${app.id}-name`;
-    const quickId = `proxy-app-${app.id}-quick`;
-    cardQuick.input.removeAttribute("aria-label");
-    cardQuick.input.setAttribute("aria-labelledby", `${quickId} ${nameId}`);
-    const link = h("button", {
-      type: "button", class: "tool-row-link", "data-action": "toggle", "data-app": app.id, "aria-labelledby": nameId,
-      "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal",
-    });
     // One line, always there, so a card keeps its height whatever it says. A long one ends with an ellipsis and its tip.
     const status = h("span", { class: "proxy-card-status" });
     const statusTip = h("span", { class: "tip proxy-card-status-tip" }, icon("triangle-alert"), status);
     cardOpen.root.classList.add("proxy-card-open");
-    const root = h("div", { class: "tool-row proxy-card proxy-app-card" },
-      link,
-      h("span", { class: "tool-name" }, appIcon(app), h("strong", { id: nameId }, app.name)),
-      chipWrap,
-      statusTip,
-      cardQuick.root,
-      h("span", { class: "visually-hidden", id: quickId }, t("quickStart")),
-      h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, cardOpen.root));
+    const { root, link } = card({
+      id: `proxy-app-${app.id}`,
+      className: "proxy-card proxy-app-card",
+      link: { "data-action": "toggle", "data-app": app.id, "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
+      icon: appIcon(app),
+      name: app.name,
+      middle: [chipWrap, statusTip],
+      quick: { input: cardQuick.input, hint: host.quickStartHint(), label: t("quickStart") },
+      end: [h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, cardOpen.root)],
+    });
     // The line the route runs, to copy for any terminal. Its copies with a key list under it while they live.
     const commandRow = h("div", { class: "setting-row proxy-command-row" },
       icon("terminal"),

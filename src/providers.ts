@@ -3,7 +3,7 @@ import {
   type ProviderTest,
 } from "./desktop";
 import { messages, type Message } from "./messages";
-import { anyIcon, enter, glide, leave, places } from "./cards";
+import { anyIcon, card, enter, glide, leave, places } from "./cards";
 import { h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, reducedMotion } from "./motion";
 
@@ -837,35 +837,29 @@ export function mountProviders(host: ProvidersHost) {
     if (!server.on && needsKey && !server.hasKey) return "providerNeedsKey";
   }
 
-  function card(server: ProviderServerState): Card {
-    const nameId = `provider-${server.id}-name`;
-    const quickId = `provider-${server.id}-quick`;
-    const link = h("button", {
-      type: "button", class: "tool-row-link", "data-provider": server.id, "aria-labelledby": nameId,
-      "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal",
-    });
+  function serverCard(server: ProviderServerState): Card {
     const tag = h("span", { class: "provider-tag" }, templateName(server.template));
     const portText = h("span", { class: "proxy-card-port" });
     const status = h("span", { class: "status", role: "status" });
     const note = h("span", { class: "provider-card-note" });
     const quickInput = h("input", {
-      type: "checkbox", role: "switch", "data-quick-start": true, "data-provider-quick": server.id, "aria-labelledby": `${quickId} ${nameId}`,
+      type: "checkbox", role: "switch", "data-quick-start": true, "data-provider-quick": server.id,
     });
-    const quickLabel = h("label", { class: "switch catalog-switch", "data-quick-start-hint": host.quickStartHint() },
-      quickInput, h("span", { "aria-hidden": "true" }));
     const power = h("button", {
-      type: "button", class: "power catalog-power", role: "switch", "aria-checked": "false", "aria-labelledby": nameId,
+      type: "button", class: "power catalog-power", role: "switch", "aria-checked": "false", "aria-labelledby": `provider-${server.id}-name`,
       "data-provider-power": server.id,
     }, icon("power"));
     const powerTip = h("span", { class: "tip provider-power" }, power);
-    const root = h("div", { class: "tool-row proxy-card provider-card" },
-      link,
-      h("span", { class: "tool-name" }, anyIcon(server.icon), h("strong", { id: nameId }, server.name)),
-      tag,
-      h("span", { class: "proxy-card-line" }, portText, status, note),
-      quickLabel,
-      h("span", { class: "visually-hidden", id: quickId }, t("quickStart")),
-      powerTip);
+    const { root, link, quick: quickLabel } = card({
+      id: `provider-${server.id}`,
+      className: "proxy-card provider-card",
+      link: { "data-provider": server.id, "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
+      icon: anyIcon(server.icon),
+      name: server.name,
+      middle: [tag, h("span", { class: "proxy-card-line" }, portText, status, note)],
+      quick: { input: quickInput, hint: host.quickStartHint(), label: t("quickStart") },
+      end: [powerTip],
+    });
     return {
       root,
       update(current) {
@@ -907,7 +901,7 @@ export function mountProviders(host: ProvidersHost) {
       const signature = JSON.stringify([server.name, server.icon, server.template, labels]);
       let entry = rows.get(server.id);
       if (entry?.signature !== signature) {
-        const next = card(server);
+        const next = serverCard(server);
         if (entry) entry.card.root.replaceWith(next.root);
         else if (!first) added.push(next.root);
         entry = { signature, card: next };

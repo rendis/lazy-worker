@@ -1,11 +1,50 @@
-/** The pieces that cards share: brand marks and the motion of a card grid. */
-import { h, icon } from "./dom";
+/** The pieces that cards share: the card itself, brand marks, and the motion of a card grid. */
+import { h, icon, type Child } from "./dom";
 import { moveTiming, reducedMotion } from "./motion";
 
 // Brand marks from Simple Icons 16.38.1 (CC0). The marks belong to their owners.
 const brandFiles = import.meta.glob<string>("./assets/brands/*.svg", { eager: true, import: "default", query: "?url" });
 export const brandMarks: Record<string, string> = Object.fromEntries(Object.entries(brandFiles)
   .map(([path, url]) => [path.slice(path.lastIndexOf("/") + 1, -".svg".length), url]));
+
+/**
+ * A card of a `.tool-catalog` grid, with the fixed width of `--card-width`: a link over the whole card, the icon and
+ * name, the parts of its middle line, its Quick start switch, and what ends it, such as power. Every card of Tools, of
+ * the servers of AI, and of its clients is one. `id` names its name `<id>-name` and the label of its switch
+ * `<id>-quick`. The parts go in this order, and each one finds its place in the card through its own grid area.
+ */
+export function card(parts: {
+  id: string;
+  /** More classes, such as `proxy-card`. */
+  className?: string;
+  /** The attributes of the link that opens the card. Its name labels it. */
+  link: Record<string, string | boolean | undefined>;
+  icon: HTMLElement;
+  name: string;
+  /** What follows the name, such as its category. */
+  afterName?: Child;
+  middle: Child[];
+  /** The Quick start switch. `hint` says when the tool starts. `label` is the text "Quick start" in the current language. */
+  quick: { input: HTMLInputElement; hint: string; label: string };
+  end: Child[];
+}): { root: HTMLElement; link: HTMLButtonElement; name: HTMLElement; quick: HTMLLabelElement } {
+  const nameId = `${parts.id}-name`;
+  const quickId = `${parts.id}-quick`;
+  const link = h("button", { type: "button", class: "tool-row-link", ...parts.link, "aria-labelledby": nameId });
+  const name = h("strong", { id: nameId }, parts.name);
+  parts.quick.input.removeAttribute("aria-label");
+  parts.quick.input.setAttribute("aria-labelledby", `${quickId} ${nameId}`);
+  const quick = h("label", { class: "switch catalog-switch", "data-quick-start-hint": parts.quick.hint },
+    parts.quick.input, h("span", { "aria-hidden": "true" }));
+  const root = h("div", { class: `tool-row ${parts.className ?? ""}`.trim() },
+    link,
+    h("span", { class: "tool-name" }, parts.icon, name, parts.afterName),
+    ...parts.middle,
+    quick,
+    h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, parts.quick.label),
+    ...parts.end);
+  return { root, link, name, quick };
+}
 
 /** A brand mark when the name is one, and a line icon otherwise. */
 export function anyIcon(name: string): HTMLElement {
@@ -15,7 +54,6 @@ export function anyIcon(name: string): HTMLElement {
   node.style.setProperty("--brand", `url("${mark}")`);
   return node;
 }
-
 
 /** Opens a new card from nothing. */
 export function enter(root: HTMLElement): void {
