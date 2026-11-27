@@ -271,8 +271,6 @@ export function mountDevices(host: Host) {
   /** The devices whose change of what is shared is on its way, with how many. */
   const savingShares = new Map<string, number>();
   let shareTicker: number | undefined;
-  /** Whether this Mac keeps a Claude sign-in that it can share. Never the sign-in. */
-  let claudePlanSaved = false;
 
   function isOpen(key: string, fallback = false): boolean {
     return opened[key] ?? fallback;
@@ -1394,7 +1392,6 @@ export function mountDevices(host: Host) {
     // A shared service names what it was: the Pass-through, or a provider server of this Mac.
     if (entry.request === "hubShareServed" || entry.request === "hubShareRefused") {
       if (entry.detail === "passthrough") return t("hubSharePassThrough");
-      if (entry.detail === "claudeplan") return t("hubShareClaudePlan");
       if (entry.detail.startsWith("provider:")) {
         const id = entry.detail.slice("provider:".length);
         return providerNames.get(id) ?? id;
@@ -2870,14 +2867,13 @@ export function mountDevices(host: Host) {
     const clean: HubShare = {};
     if (share.noPassThrough) clean.noPassThrough = true;
     if (share.noProviders?.length) clean.noProviders = [...share.noProviders];
-    if (share.noClaudePlan) clean.noClaudePlan = true;
     return clean;
   }
 
   /** How many choices are kept back from a device. A server that is gone counts no more. */
   function keptBack(share: HubShare): number {
     const servers = (share.noProviders ?? []).filter(id => providerServers.some(server => server.id === id)).length;
-    return (share.noPassThrough ? 1 : 0) + servers + (share.noClaudePlan ? 1 : 0);
+    return (share.noPassThrough ? 1 : 0) + servers;
   }
 
   /**
@@ -2914,11 +2910,6 @@ export function mountDevices(host: Host) {
   /** Reads what is kept back from each device again, and how many connections wait there. A device that saves now keeps its choice. */
   async function readShares(): Promise<void> {
     if (!overview) return;
-    try {
-      claudePlanSaved = (await desktop.getClaudePlan()).hasToken;
-    } catch {
-      claudePlanSaved = false;
-    }
     try {
       const next = await desktop.getDevices();
       for (const device of overview.devices) {
@@ -2978,21 +2969,6 @@ export function mountDevices(host: Host) {
       h("div", { class: "device-row-text" }, bind(h("strong"), "hubSharePassThrough"), bind(h("span", { class: "setting-note" }), "hubSharePassThroughNote")),
       h("div", { class: "device-end" }, ownSwitch(passInput)));
 
-    // The Claude sign-in of this Mac. A device gets only its requests through this Mac, never the sign-in.
-    const planInput = h("input", { type: "checkbox", switch: true, role: "switch" });
-    bind(planInput, "hubShareClaudePlan", "aria-label");
-    planInput.addEventListener("change", () => void saveShare(latest.id, { ...latest.share, noClaudePlan: !planInput.checked }));
-    const planNote = h("span", { class: "setting-note" });
-    void desktop.getClaudePlan().then(plan => {
-      if (plan.hasToken === claudePlanSaved) return;
-      claudePlanSaved = plan.hasToken;
-      render();
-    }).catch(() => {});
-    const planRow = h("label", { class: "device-row" },
-      h("span", { class: "action-icon" }, anyIcon("claude")),
-      h("div", { class: "device-row-text" }, bind(h("strong"), "hubShareClaudePlan"), planNote),
-      h("div", { class: "device-end" }, ownSwitch(planInput)));
-
     type ServerItem = { id: string; name: string; icon: string };
     const serverHost = h("div", {});
     const serverList = list<ServerItem>(serverHost, server => JSON.stringify([server.name, server.icon]), server => {
@@ -3013,7 +2989,7 @@ export function mountDevices(host: Host) {
       };
     });
     const noServers = bind(h("p", { class: "setting-note share-none" }), "hubShareNoServers");
-    const choices = h("div", { class: "collapse", inert: true }, h("div", {}, passRow, planRow, serverHost, noServers));
+    const choices = h("div", { class: "collapse", inert: true }, h("div", {}, passRow, serverHost, noServers));
     customize.addEventListener("click", () => {
       customizing = !customizing;
       render();
@@ -3031,8 +3007,6 @@ export function mountDevices(host: Host) {
         const kept = keptBack(current.share);
         setText(summary, kept === 0 ? t("hubShareEverything") : kept === 1 ? t("hubShareExceptOne") : fill(t("hubShareExcept"), { count: kept }));
         passInput.checked = !current.share.noPassThrough;
-        planInput.checked = !current.share.noClaudePlan;
-        setText(planNote, t(claudePlanSaved ? "hubShareClaudePlanNote" : "hubShareClaudePlanMissing"));
         serverList.sync(providerServers);
         noServers.hidden = providerServers.length > 0;
         setAttribute(customize, "aria-expanded", String(customizing));
@@ -3336,7 +3310,7 @@ export function mountDevices(host: Host) {
           socket: { listening: true, error: null }, warnings: [],
         },
         devices: [],
-        shared: { passThrough: 0, claudePlan: 0, providers: {} },
+        shared: { passThrough: 0, providers: {} },
       };
     }
     render();

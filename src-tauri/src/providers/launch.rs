@@ -202,20 +202,6 @@ pub fn pass_through_plan(client: &Client, proxy: &str, shell: &str) -> Plan {
     }
 }
 
-/// What Claude Code runs with the Claude sign-in that a hub shares: the gateway of this launch as its
-/// base, and the token of this launch where Claude Code takes a sign-in token. Claude Code then sends it
-/// as `Authorization: Bearer` with its `oauth` beta, and the hub puts its own sign-in in. No model is
-/// set, so the plan's own models answer.
-pub fn claude_plan_plan(port: u16, token: &str) -> Plan {
-    let env = vec![
-        ("ANTHROPIC_BASE_URL".to_owned(), anthropic_base(port)),
-        ("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), token.to_owned()),
-        ("ANTHROPIC_API_KEY".to_owned(), String::new()),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_owned(), "1".to_owned()),
-    ];
-    Plan { program: "claude".into(), args: Vec::new(), env }
-}
-
 /// Quotes a word for a POSIX shell only when it needs it, so a copied line stays readable.
 fn word(text: &str) -> String {
     let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@,+%=".contains(&byte));
@@ -439,12 +425,6 @@ mod tests {
             env: vec![("OPENAI_API_KEY".into(), "lw_ab".into()), ("EMPTY".into(), String::new()), ("A".into(), "x y".into())],
         };
         assert_eq!(shell_line(&plan), r#"OPENAI_API_KEY=lw_ab EMPTY= A='x y' /bin/zsh -c 'aider --model '\''x'\'''"#);
-        let plan = claude_plan_plan(4242, "lw_t");
-        assert_eq!(env(&plan, "CLAUDE_CODE_OAUTH_TOKEN"), Some("lw_t"));
-        assert_eq!(env(&plan, "ANTHROPIC_BASE_URL"), Some("http://127.0.0.1:4242/anthropic"));
-        assert_eq!(env(&plan, "ANTHROPIC_API_KEY"), Some(""));
-        // The plan's own models answer, and no other credential is set.
-        assert!(plan.env.iter().all(|(name, _)| !name.contains("MODEL") && name != "ANTHROPIC_AUTH_TOKEN"));
     }
 
     #[test]

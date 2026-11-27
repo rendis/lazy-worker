@@ -102,8 +102,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Client: opens Claude or Codex straight from this Mac, as the desktop app or as the command-line tool.
 - Client: shows the command behind each tool. You can copy it, edit it, or restore it.
 - Client: runs commands of your own for other tools, each with a name and an icon. Through a Pass-through, a command gets the proxy in `HTTPS_PROXY`.
-- Hub: shares what it has on, its Pass-through, provider servers, and Claude sign-in, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
-- Hub: signs in to Claude with one button, and keeps the token in the Keychain without showing it.
+- Hub: shares what it has on, its Pass-through and provider servers, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
 
 **Devices**
 

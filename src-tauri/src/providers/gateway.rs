@@ -145,8 +145,6 @@ pub struct Config {
     pub key_header: KeyHeader,
     pub headers: Vec<(String, String)>,
     pub key: Option<Secret>,
-    /// Caller headers that reach the upstream of this config besides `FORWARDED`.
-    pub extra_forwarded: &'static [&'static str],
 }
 
 /// A connection that the gateway serves: a TCP connection of a client on this Mac, or the app
@@ -671,7 +669,7 @@ fn serve<C: Conn>(stream: &mut C, config: &Config, caller: Caller<'_>, upstreams
     let method = if head.method == "GET" { reqwest::Method::GET } else { reqwest::Method::POST };
     let mut request = client.request(method, url);
     for (name, value) in &head.headers {
-        if FORWARDED.contains(&name.as_str()) || config.extra_forwarded.contains(&name.as_str()) {
+        if FORWARDED.contains(&name.as_str()) {
             request = request.header(name.as_str(), value.as_str());
         }
     }
@@ -828,7 +826,6 @@ pub(crate) mod tests {
             key_header: style,
             headers: vec![("x-workspace".into(), "ws-1".into())],
             key: Some(Secret::new(b"sk-real-provider-key".to_vec())),
-            extra_forwarded: &[],
         };
         let gateway = Gateway::start(0, config, sessions.clone(), log.clone()).unwrap();
         Running { gateway, sessions, log, token }

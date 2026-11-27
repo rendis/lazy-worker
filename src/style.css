@@ -2659,34 +2659,7 @@ h1:focus { outline: none; }
 .access-action.outline:hover:enabled { background: var(--glass); }
 @media (max-width: 760px) { .proxy-empty-banner { flex-wrap: wrap; } .proxy-empty-art { display: none; } }
 
-/* A sign-in: the brand mark with a small person badge. The Pass-through card shows one for each sign-in it shares. */
-.login-mark { position: relative; display: inline-grid; flex: none; width: 20px; height: 20px; place-items: center; color: var(--text); }
-.login-mark .brand-icon { width: 18px; height: 18px; }
-.login-badge {
-  position: absolute;
-  right: -4px;
-  bottom: -3px;
-  display: grid;
-  place-items: center;
-  width: 11px;
-  height: 11px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  background: var(--panel);
-}
-.login-badge .lucide { width: 8px; height: 8px; }
-.proxy-card-logins { display: flex; gap: 8px; margin-inline-start: auto; }
-.proxy-card-logins:empty { display: none; }
-.proxy-login-mark { position: relative; z-index: 3; display: grid; }
-.proxy-login-mark[data-tip]::after { right: -4px; left: auto; }
-#proxy-passthrough-card .proxy-card-line { position: relative; z-index: 3; pointer-events: none; }
-#proxy-passthrough-card .proxy-login-mark { pointer-events: auto; }
 #proxy-passthrough-card .provider-card-note, .provider-card .provider-card-note { min-height: 1.3em; }
-.proxy-login-row > .login-mark { margin-inline-start: -1px; }
-.proxy-login-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-.proxy-login-note[data-warning] { color: var(--pending-color); }
-.proxy-login-end { display: flex; align-items: center; gap: 8px; }
-.proxy-login-end [hidden] { display: none; }
 /* In the list, a check mark and Test again take room only when they have something to say. */
 .route-popover .route-tls[data-state="none"] { display: none; }
 .route-popover .route-end:not([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { display: none; }

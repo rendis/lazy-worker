@@ -67,8 +67,7 @@ pub struct Controlled {
 }
 
 /// What this Mac, as the hub, keeps back from a device it controls. By default it keeps back
-/// nothing: everything that is on here (its Pass-through, each provider server, its Claude sign-in)
-/// is shared with every device it controls. Only what is kept back is stored. The device reaches the
+/// nothing: everything that is on here (its Pass-through and each provider server) is shared with every device it controls. Only what is kept back is stored. The device reaches the
 /// rest only through channels that this Mac opens to it (`super::hub`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -79,9 +78,6 @@ pub struct Share {
     /// The provider servers not shared with the device, by id. A server added later is shared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_providers: Vec<String>,
-    /// The Claude sign-in of this Mac is not shared. The device never gets it: requests carry it from here.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub no_claude_plan: bool,
 }
 
 impl Share {
@@ -108,21 +104,17 @@ impl Share {
         match service {
             super::stream::Service::PassThrough => !self.no_pass_through,
             super::stream::Service::Provider(id) => self.covers_provider(id),
-            super::stream::Service::ClaudePlan => !self.no_claude_plan,
         }
     }
 
     /// The services that go to the device now: what is on here, less what is kept back.
-    pub fn services(&self, pass_through_on: bool, providers_on: &[String], claude_plan: bool) -> Vec<super::stream::Service> {
+    pub fn services(&self, pass_through_on: bool, providers_on: &[String]) -> Vec<super::stream::Service> {
         use super::stream::Service;
         let mut services = Vec::new();
         if pass_through_on && !self.no_pass_through {
             services.push(Service::PassThrough);
         }
         services.extend(providers_on.iter().filter(|id| self.covers_provider(id)).map(|id| Service::Provider(id.clone())));
-        if claude_plan && !self.no_claude_plan {
-            services.push(Service::ClaudePlan);
-        }
         services
     }
 }
@@ -144,15 +136,30 @@ fn stored_share<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Sha
         #[serde(default)]
         claude_plan: bool,
     }
+    /// A share saved by a test build whose hub also shared a Claude sign-in. That choice is gone, and
+    /// the rest is kept.
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct WithSignIn {
+        #[serde(default)]
+        no_pass_through: bool,
+        #[serde(default)]
+        no_providers: Vec<String>,
+        #[serde(default)]
+        no_claude_plan: bool,
+    }
     #[derive(Deserialize)]
     #[serde(untagged)]
     #[allow(dead_code)]
     enum Stored {
         Now(Share),
+        WithSignIn(WithSignIn),
         Before(Before),
     }
     Ok(match Stored::deserialize(deserializer)? {
         Stored::Now(share) => share,
+        Stored::WithSignIn(old) => Share { no_pass_through: old.no_pass_through, no_providers: old.no_providers },
         Stored::Before(_) => Share::default(),
     })
 }
@@ -849,7 +856,14 @@ mod tests {
         fs::write(&path, valid("{\"noPassThrough\":true,\"noProviders\":[\"p-kimi\"]}")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
-        assert_eq!(share, Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], no_claude_plan: false });
+        assert_eq!(share, Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] });
+        fs::remove_dir_all(base).unwrap();
+        // A share that also kept back the Claude sign-in of a test build keeps the rest.
+        let (base, path) = file("ctl-sign-in-share");
+        fs::write(&path, valid("{\"noPassThrough\":true,\"noClaudePlan\":true}")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
+        assert_eq!(share, Share { no_pass_through: true, no_providers: Vec::new() });
         fs::remove_dir_all(base).unwrap();
         // A share that is neither form is refused, and so is a bad id.
         for (label, bad) in [("mixed", "{\"noPassThrough\":true,\"passThrough\":true}"), ("id", "{\"noProviders\":[\"../key\"]}")] {
@@ -867,15 +881,15 @@ mod tests {
         let on = vec!["p-kimi".to_owned(), "p-glm".to_owned()];
         // By default everything that is on goes.
         let all = Share::default();
-        assert_eq!(all.services(true, &on, true), vec![
-            Service::PassThrough, Service::Provider("p-kimi".into()), Service::Provider("p-glm".into()), Service::ClaudePlan,
+        assert_eq!(all.services(true, &on), vec![
+            Service::PassThrough, Service::Provider("p-kimi".into()), Service::Provider("p-glm".into()),
         ]);
         // What is off here goes to nobody.
-        assert!(all.services(false, &[], false).is_empty());
+        assert!(all.services(false, &[]).is_empty());
         // Each choice kept back stays here, and a server added later still goes.
-        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], no_claude_plan: true };
-        assert_eq!(kept.services(true, &on, true), vec![Service::Provider("p-glm".into())]);
-        assert!(!kept.covers(&Service::PassThrough) && !kept.covers(&Service::ClaudePlan));
+        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] };
+        assert_eq!(kept.services(true, &on), vec![Service::Provider("p-glm".into())]);
+        assert!(!kept.covers(&Service::PassThrough));
         assert!(!kept.covers(&Service::Provider("p-kimi".into())) && kept.covers(&Service::Provider("p-new".into())));
         assert!(Share { no_providers: vec!["p-kimi".into(), "p-kimi".into()], ..Default::default() }.validate().is_err());
     }

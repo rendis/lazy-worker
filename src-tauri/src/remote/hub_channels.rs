@@ -52,8 +52,7 @@ const MAX_ANSWER: usize = 256;
 pub const CHANGED_EVENT: &str = "hub-shares-changed";
 
 /// What the hub shares with this device, as it sent it: whether its Pass-through is shared and on,
-/// the provider servers it shares, with their model names, and whether it shares its Claude sign-in.
-/// Never an address, a header, a key, or the sign-in.
+/// and the provider servers it shares, with their model names. Never an address, a header, or a key.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubShares {
@@ -63,9 +62,6 @@ pub struct HubShares {
     pub pass_through_on: bool,
     #[serde(default)]
     pub providers: Vec<SharedServer>,
-    /// A hub sends it only while true, so a device of an older version still reads the rest.
-    #[serde(default)]
-    pub claude_plan: bool,
 }
 
 impl HubShares {
@@ -90,7 +86,7 @@ impl HubShares {
     }
 
     pub fn is_empty(&self) -> bool {
-        !self.pass_through && self.providers.is_empty() && !self.claude_plan
+        !self.pass_through && self.providers.is_empty()
     }
 
     /// Whether the hub shares this service.
@@ -98,7 +94,6 @@ impl HubShares {
         match service {
             Service::PassThrough => self.pass_through,
             Service::Provider(id) => self.providers.iter().any(|server| server.id == *id),
-            Service::ClaudePlan => self.claude_plan,
         }
     }
 }
@@ -388,7 +383,6 @@ impl DeviceStreams for HubStreams {
         let service = match target {
             StreamTarget::PassThrough => Service::PassThrough,
             StreamTarget::Provider(server) => Service::parse(&format!("provider:{server}")).ok_or("streamInvalid")?,
-            StreamTarget::ClaudePlan => Service::ClaudePlan,
         };
         // Only what the hub shares now, as it last said.
         if !self.0.shares(hub).is_some_and(|shares| shares.covers(&service)) {
@@ -412,7 +406,7 @@ mod tests {
     }
 
     fn shares() -> HubShares {
-        HubShares { pass_through: true, pass_through_on: true, providers: Vec::new(), claude_plan: false }
+        HubShares { pass_through: true, pass_through_on: true, providers: Vec::new() }
     }
 
     /// Opens one standby channel as the hub would, and answers each hand-off with `answer`. Returns
@@ -551,7 +545,6 @@ mod tests {
             pass_through: false,
             pass_through_on: true,
             providers: vec![server("p-kimi", true), server("p-kimi", true), server("../x", true), server("p-b", false)],
-            claude_plan: false,
         }
         .sanitized();
         assert!(!shares.pass_through_on);

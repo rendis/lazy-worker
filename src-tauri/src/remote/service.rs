@@ -117,18 +117,6 @@ fn provider_serve(app: &AppHandle, peer: &str, server: &str) -> Result<StreamSer
     Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
 }
 
-/// Serves the Claude sign-in of this Mac to the device `peer`, while this Mac has one. The sign-in
-/// never leaves this Mac.
-fn claude_plan_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'static str> {
-    let controller = app.try_state::<crate::Controller>().ok_or("claudePlanMissing")?;
-    let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
-    if !providers.has_claude_plan()? {
-        return Err("claudePlanMissing");
-    }
-    let peer = peer.to_owned();
-    Ok(Box::new(move |stream| providers.serve_claude_plan(&peer, stream)))
-}
-
 /// Serves the Pass-through of this Mac to the device `peer`, while it is on, to the public internet
 /// only. A target it refuses is a security event, with its code only.
 fn pass_through_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'static str> {
@@ -174,7 +162,7 @@ impl super::hub::HubServices for HubApp {
         };
         // Model names go with the share, so the device can launch with them. Never a key or an address.
         let servers = providers.shared(&servers, true);
-        hub_wanted(&devices, pass_through_on, &servers, providers.has_claude_plan().unwrap_or(false))
+        hub_wanted(&devices, pass_through_on, &servers)
     }
 
     fn shares_now(&self, device: &str, service: &super::stream::Service) -> bool {
@@ -184,7 +172,7 @@ impl super::hub::HubServices for HubApp {
                 super::stream::Service::Provider(server) => self.0.try_state::<crate::Controller>().is_some_and(|controller| {
                     controller.lock().is_ok_and(|tools| tools.activity.preferences().providers.iter().any(|saved| saved.id == *server))
                 }),
-                super::stream::Service::PassThrough | super::stream::Service::ClaudePlan => true,
+                super::stream::Service::PassThrough => true,
             }
     }
 
@@ -192,7 +180,6 @@ impl super::hub::HubServices for HubApp {
         match service {
             super::stream::Service::PassThrough => pass_through_serve(&self.0, device),
             super::stream::Service::Provider(server) => provider_serve(&self.0, device, server),
-            super::stream::Service::ClaudePlan => claude_plan_serve(&self.0, device),
         }
     }
 
@@ -217,26 +204,21 @@ fn hub_wanted(
     devices: &[Controlled],
     pass_through_on: bool,
     servers: &[crate::providers::SharedServer],
-    claude_plan: bool,
 ) -> std::collections::HashMap<String, super::hub::Wanted> {
     let on: Vec<String> = servers.iter().filter(|server| server.on).map(|server| server.id.clone()).collect();
     let mut wanted = std::collections::HashMap::new();
     for device in devices {
-        let services = device.share.services(pass_through_on, &on, claude_plan);
+        let services = device.share.services(pass_through_on, &on);
         if services.is_empty() {
             continue;
         }
         let pass_through = !device.share.no_pass_through;
         let listed: Vec<_> = servers.iter().filter(|server| device.share.covers_provider(&server.id)).cloned().collect();
-        let mut shares = serde_json::json!({
+        let shares = serde_json::json!({
             "passThrough": pass_through,
             "passThroughOn": pass_through && pass_through_on,
             "providers": listed,
         });
-        // Only while true, so a device of an older version, which knows no such field, reads the rest.
-        if services.contains(&super::stream::Service::ClaudePlan) {
-            shares["claudePlan"] = Value::Bool(true);
-        }
         wanted.insert(device.id.clone(), super::hub::Wanted { services, shares });
     }
     wanted
@@ -1557,31 +1539,30 @@ mod tests {
         let devices = service.hub_devices();
         assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), vec![ID_A]);
         // By default everything that is on goes, with nothing set for the device.
-        let wanted = hub_wanted(&devices, true, &servers, true);
+        let wanted = hub_wanted(&devices, true, &servers);
         assert_eq!(wanted.keys().collect::<Vec<_>>(), vec![ID_A]);
         let want = &wanted[ID_A];
-        assert_eq!(want.services, vec![Shared::PassThrough, Shared::Provider("p-kimi".into()), Shared::ClaudePlan]);
+        assert_eq!(want.services, vec![Shared::PassThrough, Shared::Provider("p-kimi".into())]);
         assert_eq!(want.shares["passThroughOn"], true);
-        assert_eq!(want.shares["claudePlan"], true);
         assert_eq!(want.shares["providers"].as_array().map(Vec::len), Some(2), "a server that is off shows as off");
-        for shared in [Shared::PassThrough, Shared::Provider("p-kimi".into()), Shared::ClaudePlan] {
+        for shared in [Shared::PassThrough, Shared::Provider("p-kimi".into())] {
             assert!(service.hub_covers(ID_A, &shared));
             assert!(!service.hub_covers(ID_B, &shared), "a device this Mac does not control");
         }
         // Nothing on here, nothing goes, so the channels close.
-        assert!(hub_wanted(&devices, false, &[server("p-kimi", false)], false).is_empty());
+        assert!(hub_wanted(&devices, false, &[server("p-kimi", false)]).is_empty());
         // What the person here keeps back stays here. The rest still goes.
-        service.set_hub_share(ID_A, &Share { no_pass_through: true, no_claude_plan: true, ..Default::default() }).unwrap();
+        service.set_hub_share(ID_A, &Share { no_pass_through: true, ..Default::default() }).unwrap();
         let devices = service.hub_devices();
-        let want = &hub_wanted(&devices, true, &servers, true)[ID_A];
+        let want = &hub_wanted(&devices, true, &servers)[ID_A];
         assert_eq!(want.services, vec![Shared::Provider("p-kimi".into())]);
-        assert_eq!((want.shares["passThrough"].clone(), want.shares.get("claudePlan")), (Value::Bool(false), None));
-        assert!(!service.hub_covers(ID_A, &Shared::PassThrough) && !service.hub_covers(ID_A, &Shared::ClaudePlan));
-        service.set_hub_share(ID_A, &Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], no_claude_plan: true }).unwrap();
-        assert!(hub_wanted(&service.hub_devices(), true, &servers, true).is_empty());
+        assert_eq!(want.shares["passThrough"], Value::Bool(false));
+        assert!(!service.hub_covers(ID_A, &Shared::PassThrough));
+        service.set_hub_share(ID_A, &Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] }).unwrap();
+        assert!(hub_wanted(&service.hub_devices(), true, &servers).is_empty());
         // Back to the default, it all goes again without any other step.
         service.set_hub_share(ID_A, &Share::default()).unwrap();
-        assert_eq!(hub_wanted(&service.hub_devices(), true, &servers, true)[ID_A].services.len(), 3);
+        assert_eq!(hub_wanted(&service.hub_devices(), true, &servers)[ID_A].services.len(), 2);
         fs::remove_dir_all(short).unwrap();
     }
 
