@@ -43,9 +43,9 @@ pub const USER: &str = "lw";
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ANSWER: u64 = 256;
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(100);
-/// Connections of one launch at once. A desktop app opens dozens of tunnels at once, and one device
-/// carries 64 streams (`remote::stream`).
-const MAX_OPEN: usize = 64;
+/// Connections of one launch at once. A desktop app opens dozens of tunnels at once, and one link
+/// carries `mux::MAX_STREAMS` streams.
+const MAX_OPEN: usize = crate::remote::mux::MAX_STREAMS;
 /// Connections that one keyless listener keeps in its log, newest first.
 const LOG_LIMIT: usize = 200;
 const LOG_TEXT_LIMIT: usize = 120;
