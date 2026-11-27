@@ -6,14 +6,17 @@
 //!
 //! # The path of one link
 //!
-//! 1. The controller runs `ssh <peer> -- stream mux:<service>` (`ssh::stream_command`) on an SSH
-//!    connection of its own, the first time one of its apps reaches that service (`SshStreams`). It
-//!    keeps that one link for the device and service, and closes it when it carried nothing for
-//!    `LINK_IDLE`. sshd sees one session, so its limits (`MaxSessions`, `MaxStartups`) never matter.
+//! 1. The controller runs `ssh -- lw-<peer id> lw` (`ssh::stream_command`) on an SSH connection of
+//!    its own, the first time one of its apps reaches that service (`SshStreams`), and sends
+//!    `{"op":"stream","name":"mux:<service>"}` as its first line (`wire::Opening`), so the process
+//!    list shows no device, account, or service. It keeps that one link for the device and service,
+//!    and closes it when it carried nothing for `LINK_IDLE`. sshd sees one session, so its limits
+//!    (`MaxSessions`, `MaxStartups`) never matter.
 //! 2. sshd runs the forced command of the peer's `authorized_keys` line, `<app> remote --peer <id>`,
-//!    which stays as it is: `restrict` keeps every kind of forwarding off. The helper reads
-//!    `SSH_ORIGINAL_COMMAND` and accepts exactly `stream mux:<service>`, with a slug id for a provider
-//!    (`StreamName::from_command`). Anything else is refused before the app hears of it.
+//!    which stays as it is: `restrict` keeps every kind of forwarding off. The helper accepts only
+//!    `lw` in `SSH_ORIGINAL_COMMAND`, reads the first line with a bound, and accepts exactly that
+//!    line, with a slug id for a provider (`Opening::parse`, `StreamName::parse`). Anything else is
+//!    refused before the app hears of it.
 //! 3. The helper opens the app socket after the usual checks that it is ours, and says
 //!    `{"hello":{"peer":"<id>","stream":"mux:provider:<server>"}}`. The app checks that the caller is
 //!    this app's own program and that the peer is paired and has Control. It lists the connection, so
@@ -49,8 +52,6 @@ use std::{
     time::Duration,
 };
 
-/// The word of a stream in the remote command.
-pub const WORD: &str = "stream";
 const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
 const SCREEN: &str = "screen";
@@ -105,7 +106,8 @@ impl Service {
     }
 }
 
-/// The link that a remote command opens. Every name is checked here, on both sides.
+/// The link that the first line of a session opens (`wire::Opening`). Every name is checked here,
+/// on both sides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StreamName {
     /// A link to a service of the device that runs the command (`mux:<service>`). The other device
@@ -118,11 +120,6 @@ pub enum StreamName {
 }
 
 impl StreamName {
-    /// Reads a remote command: exactly `stream <name>`, with one space and nothing after it.
-    pub fn from_command(original: &str) -> Option<Self> {
-        Self::parse(original.strip_prefix(WORD)?.strip_prefix(' ')?)
-    }
-
     /// Reads a name alone: `mux:` or `mux:hub:` before `provider:<id>` or `passthrough`, or `mux:screen`.
     pub fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix(LINK)?;
@@ -132,7 +129,7 @@ impl StreamName {
         }
     }
 
-    /// The name as the remote command and the hello carry it.
+    /// The name as the first line and the hello carry it.
     pub fn argument(&self) -> String {
         match self {
             Self::Link(service) => format!("{LINK}{}", service.argument()),
@@ -180,8 +177,8 @@ impl SshStreams {
         Self { layout, addresses, configured: AtomicBool::new(false), idle, links: Arc::default(), opening: Mutex::default() }
     }
 
-    /// Starts `ssh <device> -- stream <name>` on an SSH connection of its own: one session for the
-    /// whole link, so it never shares a master with anything else.
+    /// Starts `ssh -- lw-<device id> lw` with the name in its first line, on an SSH connection of its
+    /// own: one session for the whole link, so it never shares a master with anything else.
     fn ssh(&self, device: &str, name: &StreamName) -> Result<client::Pipes, &'static str> {
         let peer = DeviceId::parse(device)?;
         if !self.configured.load(Ordering::Acquire) {
@@ -409,10 +406,24 @@ fn refusal(line: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::wire::Opening;
+
+    /// What the helper reads from a first line that carries the text after `stream ` as its name.
+    /// Text without that start is read as a first line of its own.
+    fn from_command(text: &str) -> Option<StreamName> {
+        let line = match text.strip_prefix("stream ") {
+            Some(name) => format!("{{\"op\":\"stream\",\"name\":\"{name}\"}}"),
+            None => text.to_owned(),
+        };
+        match Opening::parse(line.as_bytes())? {
+            Opening::Stream(name) => Some(name),
+            _ => None,
+        }
+    }
 
     #[test]
     fn only_a_link_to_a_provider_with_a_slug_id_is_a_name() {
-        let name = StreamName::from_command("stream mux:provider:p-0a1b2c3d4e5f").unwrap();
+        let name = from_command("stream mux:provider:p-0a1b2c3d4e5f").unwrap();
         assert_eq!(name, StreamName::Link(Service::Provider("p-0a1b2c3d4e5f".into())));
         assert_eq!(name.argument(), "mux:provider:p-0a1b2c3d4e5f");
         assert_eq!(StreamName::parse(&name.argument()), Some(name));
@@ -439,17 +450,17 @@ mod tests {
             "stream provider:p-a",
             "dispatch",
         ] {
-            assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
+            assert_eq!(from_command(bad), None, "{bad:?}");
         }
-        assert_eq!(StreamName::from_command(&format!("stream mux:provider:{}", "a".repeat(65))), None);
-        assert!(StreamName::from_command(&format!("stream mux:provider:{}", "a".repeat(64))).is_some());
+        assert_eq!(from_command(&format!("stream mux:provider:{}", "a".repeat(65))), None);
+        assert!(from_command(&format!("stream mux:provider:{}", "a".repeat(64))).is_some());
         assert_eq!(Service::of(StreamTarget::Provider("p/x")).err(), Some("streamInvalid"));
     }
 
     #[test]
     fn a_hub_link_names_one_service_exactly() {
-        assert_eq!(StreamName::from_command("stream mux:hub:passthrough"), Some(StreamName::HubLink(Service::PassThrough)));
-        let provider = StreamName::from_command("stream mux:hub:provider:p-kimi").unwrap();
+        assert_eq!(from_command("stream mux:hub:passthrough"), Some(StreamName::HubLink(Service::PassThrough)));
+        let provider = from_command("stream mux:hub:provider:p-kimi").unwrap();
         assert_eq!(provider, StreamName::HubLink(Service::Provider("p-kimi".into())));
         assert_eq!(provider.argument(), "mux:hub:provider:p-kimi");
         assert_eq!(StreamName::parse(&provider.argument()), Some(provider));
@@ -459,26 +470,26 @@ mod tests {
             "stream mux:hub:provider:p-a;id", "stream mux:hub passthrough", "stream serve:passthrough", "stream mux:Hub:passthrough",
             "stream mux:hub:hub:passthrough",
         ] {
-            assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
+            assert_eq!(from_command(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn the_pass_through_is_one_exact_name() {
-        assert_eq!(StreamName::from_command("stream mux:passthrough"), Some(StreamName::Link(Service::PassThrough)));
+        assert_eq!(from_command("stream mux:passthrough"), Some(StreamName::Link(Service::PassThrough)));
         assert_eq!(StreamName::Link(Service::PassThrough).argument(), "mux:passthrough");
         for bad in [
             "stream mux:passthrough ", "stream  mux:passthrough", "stream mux:Passthrough", "stream mux:passthrough:443",
             "stream mux:passthrough\n", "stream mux:pass-through", "stream mux:passthrough mux:provider:p-a", "mux:passthrough",
             "stream passthrough",
         ] {
-            assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
+            assert_eq!(from_command(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn the_screen_is_one_exact_name_and_never_a_hub_link() {
-        assert_eq!(StreamName::from_command("stream mux:screen"), Some(StreamName::Link(Service::Screen)));
+        assert_eq!(from_command("stream mux:screen"), Some(StreamName::Link(Service::Screen)));
         assert_eq!(StreamName::Link(Service::Screen).argument(), "mux:screen");
         assert_eq!(StreamName::parse("mux:screen"), Some(StreamName::Link(Service::Screen)));
         for bad in [
@@ -486,7 +497,7 @@ mod tests {
             "stream mux:screens", "stream mux:screen mux:passthrough", "mux:screen", "stream screen", "stream mux:hub:screen",
             "stream mux:provider:screen:x", "stream mux:screen;id", "stream mux:vnc",
         ] {
-            assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
+            assert_eq!(from_command(bad), None, "{bad:?}");
         }
         assert_eq!(StreamName::parse("mux:hub:screen"), None);
     }

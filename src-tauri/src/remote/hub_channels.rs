@@ -2,7 +2,7 @@
 //!
 //! The hub is the device that controls this one. This device never connects to it, in any sense,
 //! and the hub needs no Remote Login. For each service it shares, the hub opens one link here
-//! instead, over its own SSH to this device: `ssh <this device> -- stream mux:hub:<service>`
+//! instead, over its own SSH to this device: a link `mux:hub:<service>`, named in the first line of the session
 //! (`super::hub`). The helper brings it to the app socket like any stream, and the socket checks
 //! that the caller is this app's own program and that the peer is paired and has Control here
 //! (`server.rs`). Then the link stays here, in `HubChannels`, until it ends. A new link of the same

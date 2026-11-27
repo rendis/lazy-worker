@@ -8,7 +8,7 @@
 //! The listener takes a connection only with that key in `Proxy-Authorization: Basic`, checked in a
 //! time that does not depend on how close it came. It answers any other with 407 and opens nothing.
 //! It removes the key from the request and relays the connection over one stream to the device
-//! (`ssh <device> -- stream mux:passthrough`), which checks Control and serves it as its
+//! (the link `mux:passthrough`, named in the first line of its session), which checks Control and serves it as its
 //! Pass-through: the public internet only, on ports 443 and 80. Each tunnel or request takes one
 //! stream on the one link to that device (`remote::stream`). Everything of the launch ends when
 //! its client exits. A connection that cannot get through is logged with the code of why.

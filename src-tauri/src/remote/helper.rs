@@ -1,24 +1,28 @@
 //! What runs when sshd starts `<app> remote --peer <id>` or `<app> remote --pair`.
 //!
+//! The remote command is always `lw`, so the process list shows nothing of what a session is for.
+//! The first line of the session says it (`wire::Opening`), read with a bound and refused unless it
+//! is one of the exact lines there.
+//!
 //! The helper relays bounded lines between its input and the app socket, and nothing else. It
 //! starts before any window code, it passes nothing to a shell, and it prints no detail to stderr.
-//! The one exception is the word `shell`: while the user at this device has granted a full shell,
-//! the helper starts that user's own login shell in the terminal that sshd made, and ends it when
-//! the grant ends. It never hands the shell any text from the request. The other exception is
-//! `stream mux:<service>` (and `stream mux:hub:<service>`): while the peer has Control here, the
-//! helper copies bytes between ssh and the app, which carries a link of many streams on them (see
-//! `super::stream`).
+//! The one exception is a session with a terminal, which is a shell: while the user at this device
+//! has granted a full shell, the helper starts that user's own login shell in the terminal that sshd
+//! made, and ends it when the grant ends. It never hands the shell any text from the request. The
+//! other exception is a link (`{"op":"stream","name":"mux:<service>"}`, and `mux:hub:<service>`):
+//! while the peer has Control here, the helper copies bytes between ssh and the app, which carries a
+//! link of many streams on them (see `super::stream`).
 
 use super::{
     identity::DeviceId,
     our_uid, peer_uid, procs,
     stream::StreamName,
-    wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
+    wire::{error_line, read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_OPENING_LINE, MAX_RESPONSE_LINE, REMOTE_WORD},
 };
 use std::{
     ffi::OsString,
     fs,
-    io::{BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{FileTypeExt, MetadataExt},
         net::UnixStream,
@@ -86,52 +90,37 @@ pub fn run_if_requested() -> Option<i32> {
     }
     let output = Output::new(std::io::stdout());
     let command = std::env::var("SSH_ORIGINAL_COMMAND").ok();
-    let is_shell = command.as_deref() == Some("shell");
-    let stream = command.as_deref().and_then(StreamName::from_command);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    Some(
-        match parse_args(&args[2..]).and_then(|role| {
-            check_command(&role, command.as_deref())?;
-            Ok(role)
-        }) {
-            Ok(Role::Peer(peer)) if stream.is_some() => match (home, stream) {
-                (Some(home), Some(name)) if home.is_absolute() => {
-                    stream_session(&socket_path(&home), &peer, &name, std::io::stdin(), &output)
-                }
-                _ => {
-                    output.line(&error_line("remoteUnavailable"));
-                    EXIT_REFUSED
-                }
-            },
-            Ok(Role::Peer(peer)) if is_shell => match home {
-                Some(home) if home.is_absolute() => shell_session(
-                    &socket_path(&home),
-                    &peer,
-                    // SAFETY: `isatty` only reads the state of descriptor 0.
-                    unsafe { libc::isatty(0) } == 1,
-                    login_shell(),
-                    &output,
-                ),
-                _ => {
-                    output.line(&shell_message("remoteUnavailable"));
-                    EXIT_REFUSED
-                }
-            },
-            Ok(role) => match home {
-                Some(home) if home.is_absolute() => {
-                    session(&socket_path(&home), &role, std::io::stdin(), output)
-                }
-                _ => {
-                    output.line(&error_line("remoteUnavailable"));
-                    EXIT_REFUSED
-                }
-            },
-            Err(code) => {
-                output.line(&error_line(code));
-                EXIT_REFUSED
-            }
-        },
-    )
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+    // SAFETY: `isatty` only reads the state of descriptor 0.
+    let tty = unsafe { libc::isatty(0) } == 1;
+    // The first line is read through this buffer, which then carries the rest of the input on.
+    let mut input = BufReader::new(std::io::stdin());
+    let opened = parse_args(&args[2..]).and_then(|role| {
+        check_command(command.as_deref())?;
+        let opening = read_opening(&role, tty, &mut input)?;
+        Ok((role, opening))
+    });
+    Some(match (opened, home) {
+        (Err(code), _) => {
+            output.line(&error_line(code));
+            EXIT_REFUSED
+        }
+        (Ok((Role::Peer(peer), Opening::Stream(name))), Some(home)) => {
+            stream_session(&socket_path(&home), &peer, &name, input, &output)
+        }
+        (Ok((Role::Peer(peer), Opening::Shell)), Some(home)) => {
+            shell_session(&socket_path(&home), &peer, tty, login_shell(), &output)
+        }
+        (Ok((Role::Peer(_), Opening::Shell)), None) => {
+            output.line(&shell_message("remoteUnavailable"));
+            EXIT_REFUSED
+        }
+        (Ok((role, _)), Some(home)) => session(&socket_path(&home), &role, input, output),
+        (Ok(_), None) => {
+            output.line(&error_line("remoteUnavailable"));
+            EXIT_REFUSED
+        }
+    })
 }
 
 /// Who the helper speaks for: a paired device, or a device that is pairing.
@@ -152,12 +141,31 @@ pub fn parse_args(args: &[OsString]) -> Result<Role, &'static str> {
     }
 }
 
-/// The commands that each role may run. `shell` and `stream <name>` are for a peer only, and the
-/// app decides whether each is granted.
-pub fn check_command(role: &Role, original: Option<&str>) -> Result<(), &'static str> {
-    match (role, original) {
-        (Role::Peer(_), Some("dispatch" | "shell")) | (Role::Pair, Some("pair")) => Ok(()),
-        (Role::Peer(_), Some(command)) if StreamName::from_command(command).is_some() => Ok(()),
+/// The remote command: exactly `lw` for every role, so the process titles of sshd here never say
+/// what a session is for. That comes in its first line (`read_opening`).
+pub fn check_command(original: Option<&str>) -> Result<(), &'static str> {
+    (original == Some(REMOTE_WORD)).then_some(()).ok_or("commandNotAllowed")
+}
+
+/// What the session is for, and whether its role may ask for it. A session with a terminal is a
+/// shell: sshd makes a terminal only on the line of a peer whose grant is on, and the app checks the
+/// grant again. Any other session names what it is for in its first line, read with a bound: a
+/// dispatch, a link (`stream`), or a shell for a peer, a pairing for the pairing key. Anything else
+/// is refused before the app hears of it.
+pub fn read_opening(role: &Role, tty: bool, input: &mut impl BufRead) -> Result<Opening, &'static str> {
+    if tty {
+        return match role {
+            Role::Peer(_) => Ok(Opening::Shell),
+            Role::Pair => Err("commandNotAllowed"),
+        };
+    }
+    let opening = match read_line(input, MAX_OPENING_LINE) {
+        Ok(Some(line)) => Opening::parse(&line),
+        Ok(None) | Err(_) => None,
+    };
+    match (role, opening) {
+        (Role::Peer(_), Some(opening @ (Opening::Dispatch | Opening::Stream(_) | Opening::Shell))) => Ok(opening),
+        (Role::Pair, Some(Opening::Pair)) => Ok(Opening::Pair),
         _ => Err("commandNotAllowed"),
     }
 }
@@ -662,49 +670,64 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_runs_only_dispatch_and_a_pairing_runs_only_pair() {
-        let peer = Role::Peer(DeviceId::parse("0123456789abcdef0123456789abcdef").unwrap());
-        assert_eq!(check_command(&peer, Some("dispatch")), Ok(()));
-        assert_eq!(check_command(&peer, Some("shell")), Ok(()));
-        assert_eq!(check_command(&Role::Pair, Some("pair")), Ok(()));
-        assert_eq!(check_command(&peer, Some("stream mux:provider:p-0a1b2c3d4e5f")), Ok(()));
-        assert_eq!(check_command(&peer, Some("stream mux:hub:passthrough")), Ok(()));
-        // The pairing key never reaches a link either.
-        assert_eq!(check_command(&Role::Pair, Some("stream mux:provider:p-0a1b2c3d4e5f")), Err("commandNotAllowed"));
-        for bad in ["stream", "stream mux:provider:", "stream mux:provider:../x", "stream mux:provider:p-a; id", "stream shell", "stream provider:p-a"] {
-            assert_eq!(check_command(&peer, Some(bad)), Err("commandNotAllowed"), "{bad}");
+    fn the_remote_command_is_lw_alone_and_every_old_word_is_refused() {
+        assert_eq!(check_command(Some("lw")), Ok(()));
+        for other in [
+            None,
+            Some(""),
+            Some("lw "),
+            Some(" lw"),
+            Some("LW"),
+            Some("lw\n"),
+            Some("lw; id"),
+            Some("lw lw"),
+            // The words of older builds name the service, so they are gone.
+            Some("dispatch"),
+            Some("pair"),
+            Some("shell"),
+            Some("stream mux:passthrough"),
+            Some("stream mux:hub:passthrough"),
+            Some("{\"op\":\"dispatch\"}"),
+            Some("bash"),
+        ] {
+            assert_eq!(check_command(other), Err("commandNotAllowed"), "{other:?}");
         }
-        // The pairing key never gets a shell, whatever the grants of the user are.
-        assert_eq!(check_command(&Role::Pair, Some("shell")), Err("commandNotAllowed"));
-        // Each role refuses the other's word.
-        assert_eq!(check_command(&peer, Some("pair")), Err("commandNotAllowed"));
-        assert_eq!(
-            check_command(&Role::Pair, Some("dispatch")),
-            Err("commandNotAllowed")
-        );
+    }
+
+    #[test]
+    fn a_peer_opens_dispatch_a_link_or_a_shell_and_a_pairing_only_pair() {
+        use std::io::Cursor;
+        let peer = Role::Peer(DeviceId::parse("0123456789abcdef0123456789abcdef").unwrap());
+        let open = |role: &Role, tty: bool, input: &str| read_opening(role, tty, &mut Cursor::new(input.as_bytes().to_vec()));
+        let link = |name: &str| Opening::Stream(StreamName::parse(name).unwrap());
+        assert_eq!(open(&peer, false, "{\"op\":\"dispatch\"}\n"), Ok(Opening::Dispatch));
+        assert_eq!(open(&peer, false, "{\"op\":\"stream\",\"name\":\"mux:provider:p-0a1b2c3d4e5f\"}\n"), Ok(link("mux:provider:p-0a1b2c3d4e5f")));
+        assert_eq!(open(&peer, false, "{\"op\":\"stream\",\"name\":\"mux:hub:passthrough\"}\n"), Ok(link("mux:hub:passthrough")));
+        assert_eq!(open(&Role::Pair, false, "{\"op\":\"pair\"}\n"), Ok(Opening::Pair));
+        // A shell line without a terminal reaches the shell path, which refuses it for want of one.
+        assert_eq!(open(&peer, false, "{\"op\":\"shell\"}\n"), Ok(Opening::Shell));
+        // A terminal is a shell for a peer, whatever comes on it, and never for the pairing key.
+        assert_eq!(open(&peer, true, ""), Ok(Opening::Shell));
+        assert_eq!(open(&Role::Pair, true, "{\"op\":\"pair\"}\n"), Err("commandNotAllowed"));
+        // Each role refuses what the other opens. The pairing key never reaches a link or a shell.
+        for line in ["{\"op\":\"dispatch\"}\n", "{\"op\":\"shell\"}\n", "{\"op\":\"stream\",\"name\":\"mux:passthrough\"}\n"] {
+            assert_eq!(open(&Role::Pair, false, line), Err("commandNotAllowed"), "{line}");
+        }
+        assert_eq!(open(&peer, false, "{\"op\":\"pair\"}\n"), Err("commandNotAllowed"));
+        let long = format!("{{\"op\":\"stream\",\"name\":\"mux:provider:{}\"}}\n", "a".repeat(400));
         for role in [&peer, &Role::Pair] {
-            for other in [
-                None,
-                Some(""),
-                Some("shell "),
-                Some("Shell"),
-                Some("shell; id"),
-                Some("shell\n"),
-                Some("dispatch "),
-                Some("pair "),
-                Some("dispatch; id"),
-                Some("pair; id"),
-                Some("Dispatch"),
-                Some("Pair"),
-                Some("bash"),
+            for bad in [
+                "", "\n", "dispatch\n", "pair\n", "shell\n", "stream mux:passthrough\n", "{\"op\":\"Dispatch\"}\n",
+                "{\"op\":\"dispatch\",\"x\":1}\n", "{\"op\":\"stream\",\"name\":\"mux:provider:../x\"}\n",
+                "{\"op\":\"stream\",\"name\":\"mux:hub:screen\"}\n", "{\"op\":\"exec\",\"command\":\"id\"}\n", long.as_str(),
             ] {
-                assert_eq!(
-                    check_command(role, other),
-                    Err("commandNotAllowed"),
-                    "{role:?} {other:?}"
-                );
+                assert_eq!(open(role, false, bad), Err("commandNotAllowed"), "{role:?} {bad:?}");
             }
         }
+        // The rest of the input stays for the session.
+        let mut input = Cursor::new(b"{\"op\":\"dispatch\"}\n{\"request\":1}\n".to_vec());
+        assert_eq!(read_opening(&peer, false, &mut input), Ok(Opening::Dispatch));
+        assert_eq!(read_line(&mut input, 64).unwrap().unwrap(), b"{\"request\":1}");
     }
 
     #[test]

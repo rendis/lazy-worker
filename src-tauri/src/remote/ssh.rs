@@ -1,15 +1,24 @@
 //! The system SSH client, run with a configuration of our own.
 //!
-//! Every call passes `-F` with our file, so nothing in `~/.ssh/config` or `/etc/ssh` is read.
-//! Only a validated `Destination` and a word from a closed list reach the arguments, and `--`
-//! stands before the host.
+//! Every call passes `-F` with a file of ours, so nothing in `~/.ssh/config` or `/etc/ssh` is read.
+//! Every user of the Mac can read the arguments in the process list, so none names a device, an
+//! account, or a service. The host is an alias (`lw-<device id>`), and its block in a host file of
+//! ours (`HostFile`) says where it goes, from a validated `Destination` only. The remote command is
+//! always `lw` (`wire::REMOTE_WORD`), and what the session is for travels as its first line
+//! (`wire::Opening`), inside the encrypted session. `--` stands before the alias.
 
-use super::{destination::Destination, identity::DeviceId, known_hosts, write_temp, Layout};
+use super::{
+    destination::Destination,
+    identity::DeviceId,
+    known_hosts,
+    wire::{Opening, REMOTE_WORD},
+    write_temp, Layout,
+};
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
-    path::Path,
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -124,28 +133,19 @@ pub fn pins() -> Result<Pins, &'static str> {
     pins_of(SSH)
 }
 
-/// What the remote side runs. The words are fixed here and never come from the caller's text.
+/// What the remote side runs. What it is for goes in the first line of the session, never in an
+/// argument, and never comes from the caller's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteCommand {
     Dispatch,
     Pair,
-    /// An interactive shell. The target honours it only while the user there has granted it.
+    /// An interactive shell. The target honours it only while the user there has granted it. Its
+    /// terminal says what it is, so it sends no first line.
     Shell,
     /// One link to a named service of the target, such as a provider server, which carries many
-    /// streams (`super::mux`). Its name is the next argument, from `stream_command` only. The target
+    /// streams (`super::mux`). Its name is in the first line, from `stream_command` only. The target
     /// honours it only while the peer has Control there.
     Stream,
-}
-
-impl RemoteCommand {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Dispatch => "dispatch",
-            Self::Pair => "pair",
-            Self::Shell => "shell",
-            Self::Stream => super::stream::WORD,
-        }
-    }
 }
 
 /// Which key and which connection sharing a config file sets.
@@ -407,16 +407,10 @@ fn write_profile(layout: &Layout, profile: Profile) -> Result<Vec<String>, &'sta
 /// fails for a reason other than an unknown option.
 fn probe(layout: &Layout, profile: Profile, candidate: &Path) -> Result<String, &'static str> {
     let peer = DeviceId::parse(&"0".repeat(32))?;
-    let destination = Destination::new("probe", "example.invalid", None)?;
-    // The same arguments as a real call, with the candidate in place of our config file.
-    let mut args: Vec<_> = build(layout, &destination, &peer, Mode::PrintConfig(profile))?
-        .get_args()
-        .map(ToOwned::to_owned)
-        .collect();
-    args[1] = candidate.as_os_str().to_owned();
-    let mut command = tool(SSH);
-    command.args(args);
-    let done = execute(command, &[], Duration::from_secs(5))?;
+    // The same arguments as a real call, with the candidate as the file. It has no host block,
+    // which only adds options that every OpenSSH knows.
+    let host = HostFile { alias: "lw-probe".to_owned(), path: candidate.to_owned(), temporary: false };
+    let done = execute(build(layout, &host, &peer, Mode::PrintConfig(profile))?, &[], Duration::from_secs(5))?;
     if done.timed_out {
         return Err("sshTimeout");
     }
@@ -448,20 +442,138 @@ pub(super) fn is_local_name(host: &str) -> bool {
     host.ends_with(".local") || host.ends_with(".local.")
 }
 
-fn build(
-    layout: &Layout,
-    destination: &Destination,
-    peer: &DeviceId,
-    mode: Mode,
-) -> Result<Command, &'static str> {
-    build_in(layout, destination, peer, mode, None)
+/// The config file of one host alias: its block, then our config. The block says where the alias
+/// goes (`HostName`, `User`, `Port`), names the pinned key (`HostKeyAlias`), and keeps a Bonjour
+/// name on IPv4, so none of it is an argument. A device has one file, `lw-<device id>`, written
+/// again when the address of a call that connects changes, and removed with the device
+/// (`forget_host`). A try and a pairing each get a file of their own under a random alias
+/// (`lw-<random id>`), removed when it is dropped, so an address on trial never changes where the
+/// calls of the device go, and two tries never share one.
+pub struct HostFile {
+    alias: String,
+    path: PathBuf,
+    temporary: bool,
+}
+
+impl HostFile {
+    /// The file of a device. A call that connects writes its destination there. One that only
+    /// talks to a master (`-O`) keeps the file as it is, so it never moves a link that is opening.
+    fn device(layout: &Layout, destination: &Destination, peer: &DeviceId, mode: Mode) -> Result<Self, &'static str> {
+        let alias = known_hosts::alias(peer);
+        let path = layout.hosts_dir().join(&alias);
+        if matches!(mode, Mode::ControlCheck | Mode::ControlExit | Mode::ShellExit) && path.is_file() {
+            return Ok(Self { alias, path, temporary: false });
+        }
+        Self::write(layout, mode.profile(), alias, destination, peer, false)
+    }
+
+    /// A file of its own for one try or one pairing, removed when it is dropped. Its alias is a
+    /// random id in the form of a device's, so the process list cannot tell either from a device.
+    fn temporary(layout: &Layout, destination: &Destination, peer: &DeviceId, mode: Mode) -> Result<Self, &'static str> {
+        let alias = known_hosts::alias(&super::identity::random_id()?);
+        Self::write(layout, mode.profile(), alias, destination, peer, true)
+    }
+
+    /// Writes the block and the config of `profile` in one step, when it changed. The config of the
+    /// profile is written first when it is missing.
+    fn write(layout: &Layout, profile: Profile, alias: String, destination: &Destination, peer: &DeviceId, temporary: bool) -> Result<Self, &'static str> {
+        let directory = layout.hosts_dir();
+        super::ensure_private_dir(&directory)?;
+        let base = match profile {
+            Profile::Device => layout.config_file(),
+            Profile::Pairing => layout.pairing_config_file(),
+        };
+        let config = match fs::read_to_string(&base) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                write_profile(layout, profile)?;
+                fs::read_to_string(&base).map_err(|_| "remoteIo")?
+            }
+            Err(_) => return Err("remoteIo"),
+        };
+        let block = host_block(&alias, destination.host(), destination.user(), destination.port(), &known_hosts::alias(peer))?;
+        let text = block + &config;
+        let path = directory.join(&alias);
+        if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+            super::write_atomic(&path, text.as_bytes())?;
+        }
+        Ok(Self { alias, path, temporary })
+    }
+}
+
+impl Drop for HostFile {
+    fn drop(&mut self) {
+        if self.temporary {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// The block of one alias. Each value must be one plain word of `[A-Za-z0-9._:%-]` that does not
+/// start with `-`, so none can end the line, open a quote, start a comment, or be a pattern. A
+/// validated `Destination` always is; the check stays so that no other value can add a line. `%`
+/// is doubled in `HostName`, where ssh expands `%` tokens, and refused elsewhere.
+fn host_block(alias: &str, host: &str, user: &str, port: u16, key_alias: &str) -> Result<String, &'static str> {
+    let plain = |value: &str, percent: bool| {
+        (1..=255).contains(&value.len())
+            && !value.starts_with('-')
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-') || (percent && byte == b'%'))
+    };
+    if port == 0 || !plain(alias, false) || !plain(host, true) || !plain(user, false) || !plain(key_alias, false) {
+        return Err("destinationInvalid");
+    }
+    let mut text = format!(
+        "Host {alias}\n    HostName {}\n    User {user}\n    Port {port}\n    HostKeyAlias {key_alias}\n",
+        host.replace('%', "%%")
+    );
+    // A `.local` name often resolves to an IPv6 link-local address first. The `from=` of the key on
+    // the other device never matches that address, so these names connect over IPv4 only. The config
+    // of every profile says it too.
+    if is_local_name(host) {
+        text.push_str("    AddressFamily inet\n");
+    }
+    Ok(text)
+}
+
+/// Removes the host file of a device, when the device is removed.
+pub fn forget_host(layout: &Layout, peer: &DeviceId) {
+    let _ = fs::remove_file(layout.hosts_dir().join(known_hosts::alias(peer)));
+}
+
+/// One ssh call of ours and the first line that it sends. Keep it until that ssh ends: the host
+/// file of a pairing goes with it.
+pub struct Call {
+    command: Command,
+    opening: Opening,
+    _host: HostFile,
+}
+
+impl Call {
+    /// Starts ssh and puts the first line on its input. A failed write leaves the reason to ssh,
+    /// whose stderr says it.
+    pub fn spawn(&mut self) -> Result<std::process::Child, &'static str> {
+        let mut child = self.command.spawn().map_err(|_| "sshFailed")?;
+        if let Some(stdin) = child.stdin.as_mut() {
+            let _ = stdin.write_all(self.opening.line().as_bytes());
+        }
+        Ok(child)
+    }
+
+    #[cfg(test)]
+    pub fn args(&self) -> Vec<String> {
+        self.command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
+    }
+}
+
+fn build(layout: &Layout, host: &HostFile, peer: &DeviceId, mode: Mode) -> Result<Command, &'static str> {
+    build_in(layout, host, peer, mode, None)
 }
 
 /// `build`, with the socket of another master: that of one shell session for the shell modes,
 /// which need one.
 fn build_in(
     layout: &Layout,
-    destination: &Destination,
+    host: &HostFile,
     peer: &DeviceId,
     mode: Mode,
     socket: Option<&str>,
@@ -477,19 +589,8 @@ fn build_in(
     if logs_in {
         super::askpass::configure(&mut command, &layout.socket_file());
     }
-    command
-        .arg("-F")
-        .arg(match profile {
-            Profile::Device => layout.config_file(),
-            Profile::Pairing => layout.pairing_config_file(),
-        })
-        .arg("-o")
-        .arg(format!("HostKeyAlias={}", known_hosts::alias(peer)));
-    // A `.local` name often resolves to an IPv6 link-local address first. The `from=` of the key on the
-    // other device never matches that address, so these names connect over IPv4 only.
-    if is_local_name(destination.host()) {
-        command.arg("-o").arg("AddressFamily=inet");
-    }
+    // The host file holds the host key alias, the address, the account, and the port.
+    command.arg("-F").arg(&host.path);
     // One socket per peer, so a live master never carries a request meant for another device
     // that took over the address. The name is the validated id, with no `%` token in it. A
     // pairing shares no connection.
@@ -550,19 +651,10 @@ fn build_in(
             command.arg("-G");
         }
     }
-    command
-        .arg("-l")
-        .arg(destination.user())
-        .arg("-p")
-        .arg(destination.port().to_string())
-        .arg("--")
-        .arg(destination.host());
+    command.arg("--").arg(&host.alias);
     match mode {
-        Mode::Remote(remote) => {
-            command.arg(remote.word());
-        }
-        Mode::Try => {
-            command.arg(RemoteCommand::Dispatch.word());
+        Mode::Remote(_) | Mode::Try => {
+            command.arg(REMOTE_WORD);
         }
         Mode::ControlExit
         | Mode::ControlCheck
@@ -573,13 +665,20 @@ fn build_in(
     Ok(command)
 }
 
+/// The host file of a device and the command of `mode` on it.
+fn device_command(layout: &Layout, destination: &Destination, peer: &DeviceId, mode: Mode, socket: Option<&str>) -> Result<(HostFile, Command), &'static str> {
+    let host = HostFile::device(layout, destination, peer, mode)?;
+    let command = build_in(layout, &host, peer, mode, socket)?;
+    Ok((host, command))
+}
+
 /// True while a multiplexing master for this peer is alive. It sends nothing over the network.
 pub fn master_alive(layout: &Layout, destination: &Destination, peer: &DeviceId) -> bool {
     if layout.control_dir().is_none() {
         return false;
     }
-    build(layout, destination, peer, Mode::ControlCheck)
-        .and_then(|command| execute(command, &[], Duration::from_secs(5)))
+    device_command(layout, destination, peer, Mode::ControlCheck, None)
+        .and_then(|(_host, command)| execute(command, &[], Duration::from_secs(5)))
         .is_ok_and(|done| done.success)
 }
 
@@ -594,7 +693,8 @@ pub fn open_shell_master(
 ) -> Result<(), &'static str> {
     let directory = layout.control_dir().ok_or("shellUnavailable")?;
     check_private_dir(directory)?;
-    let done = execute(build_in(layout, destination, peer, Mode::ShellMaster, Some(shell.as_str()))?, &[], Duration::from_secs(20))?;
+    let (_host, command) = device_command(layout, destination, peer, Mode::ShellMaster, Some(shell.as_str()))?;
+    let done = execute(command, &[], Duration::from_secs(20))?;
     if done.timed_out {
         return Err("sshTimeout");
     }
@@ -606,7 +706,7 @@ pub fn open_shell_master(
 
 /// Closes the master of one shell session. Succeeds when it is gone already.
 pub fn close_shell_master(layout: &Layout, destination: &Destination, peer: &DeviceId, shell: &ShellName) {
-    if let Ok(command) = build_in(layout, destination, peer, Mode::ShellExit, Some(shell.as_str())) {
+    if let Ok((_host, command)) = device_command(layout, destination, peer, Mode::ShellExit, Some(shell.as_str())) {
         let _ = execute(command, &[], Duration::from_secs(5));
     }
 }
@@ -627,16 +727,19 @@ fn check_own_socket(path: &Path) -> Result<(), &'static str> {
     ours.then_some(()).ok_or("shellUnavailable")
 }
 
-/// Tries one address of a peer: a dispatch session that sends nothing, on a connection of its own.
-/// A host whose key is not the pinned one fails in the key exchange, before our key is offered.
-/// `Ok` means that the pinned host key matched and our key got in. The helper there may still
-/// say that its app is not running, which is a working link all the same.
+/// Tries one address of a peer: a dispatch session that sends only its first line, on a connection
+/// of its own, through a host file of its own that goes after the try. A host whose key is not the
+/// pinned one fails in the key exchange, before our key is offered. `Ok` means that the pinned host
+/// key matched and our key got in. The helper there may still say that its app is not running,
+/// which is a working link all the same.
 pub fn try_address(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
 ) -> Result<(), &'static str> {
-    let done = execute(build(layout, destination, peer, Mode::Try)?, &[], TRY_TIMEOUT)?;
+    let host = HostFile::temporary(layout, destination, peer, Mode::Try)?;
+    let done = execute(build(layout, &host, peer, Mode::Try)?, Opening::Dispatch.line().as_bytes(), TRY_TIMEOUT)?;
+    drop(host);
     if done.timed_out {
         return Err("sshTimeout");
     }
@@ -648,43 +751,49 @@ pub fn try_address(
     }
 }
 
-/// The command that runs one remote word on the destination. Data travels on stdin. A link
-/// needs its name, so it has `stream_command`.
+/// The call that runs a dispatch session or a pairing on the destination. Data travels on stdin,
+/// after the first line. A pairing has a host file of its own, for the pin of this pairing, which
+/// goes with the call. A link needs its name, so it has `stream_command`.
 pub fn command(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
     remote: RemoteCommand,
-) -> Result<Command, &'static str> {
-    if remote == RemoteCommand::Stream {
-        return Err("commandNotAllowed");
-    }
-    build(layout, destination, peer, Mode::Remote(remote))
+) -> Result<Call, &'static str> {
+    let mode = Mode::Remote(remote);
+    let (host, opening) = match remote {
+        RemoteCommand::Dispatch => (HostFile::device(layout, destination, peer, mode)?, Opening::Dispatch),
+        RemoteCommand::Pair => (HostFile::temporary(layout, destination, peer, mode)?, Opening::Pair),
+        RemoteCommand::Stream | RemoteCommand::Shell => return Err("commandNotAllowed"),
+    };
+    let command = build(layout, &host, peer, mode)?;
+    Ok(Call { command, opening, _host: host })
 }
 
-/// The command that opens one link to a named service of the destination, on a connection of its
-/// own: `stream <name>`, where the name comes from a validated `StreamName` only.
+/// The call that opens one link to a named service of the destination, on a connection of its
+/// own. The name comes from a validated `StreamName` only, in the first line.
 pub fn stream_command(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
     name: &super::stream::StreamName,
-) -> Result<Command, &'static str> {
-    let mut command = build(layout, destination, peer, Mode::Remote(RemoteCommand::Stream))?;
-    command.arg(name.argument());
-    Ok(command)
+) -> Result<Call, &'static str> {
+    let mode = Mode::Remote(RemoteCommand::Stream);
+    let (host, command) = device_command(layout, destination, peer, mode, None)?;
+    Ok(Call { command, opening: Opening::Stream(name.clone()), _host: host })
 }
 
 /// The command that opens an interactive shell on the destination, with a terminal, over the
 /// master of its own session. It never reads the key: batch mode makes it fail at once without
-/// that master.
+/// that master. Its terminal tells the helper that it is a shell, so it sends no first line, and
+/// the host file of the device stays for it.
 pub fn shell_command(
     layout: &Layout,
     destination: &Destination,
     peer: &DeviceId,
     shell: &ShellName,
 ) -> Result<Command, &'static str> {
-    build_in(layout, destination, peer, Mode::Remote(RemoteCommand::Shell), Some(shell.as_str()))
+    device_command(layout, destination, peer, Mode::Remote(RemoteCommand::Shell), Some(shell.as_str())).map(|(_, command)| command)
 }
 
 /// Closes the multiplexing master of a destination, for example when its device is removed.
@@ -694,11 +803,8 @@ pub fn stop_master(
     destination: &Destination,
     peer: &DeviceId,
 ) -> Result<(), &'static str> {
-    let done = execute(
-        build(layout, destination, peer, Mode::ControlExit)?,
-        &[],
-        Duration::from_secs(5),
-    )?;
+    let (_host, command) = device_command(layout, destination, peer, Mode::ControlExit, None)?;
+    let done = execute(command, &[], Duration::from_secs(5))?;
     if done.timed_out {
         return Err("sshTimeout");
     }
@@ -982,27 +1088,165 @@ mod tests {
         assert_eq!(pins_of("/nonexistent/ssh"), Err("sshFailed"));
     }
 
+    /// A host file that names `alias`, as the argument tests see it. Nothing is written.
+    fn host(alias: &str) -> HostFile {
+        HostFile { alias: alias.to_owned(), path: PathBuf::from(format!("/r s/hosts/{alias}")), temporary: false }
+    }
+
+    fn device_host() -> HostFile {
+        host(&format!("lw-{}", "ab".repeat(16)))
+    }
+
+    fn args_of(layout: &Layout, host: &HostFile, mode: Mode) -> Vec<String> {
+        build(layout, host, &peer(), mode).unwrap().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
+    }
+
     #[test]
     fn a_try_and_a_master_check_have_their_own_arguments() {
         let layout = layout_at("/r s", Some("/tmp/lw-501"));
-        let destination = Destination::parse("me@studio.local").unwrap();
-        let args = |mode| -> Vec<String> {
-            build(&layout, &destination, &peer(), mode)
-                .unwrap()
-                .get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect()
-        };
-        let tried = args(Mode::Try);
-        // Its own connection: no socket path, no master, and the dispatch word.
+        let tried = args_of(&layout, &host("lw-0123"), Mode::Try);
+        // Its own connection and its own host block: no socket path, no master, and the one word.
         assert!(!tried.iter().any(|arg| arg.starts_with("ControlPath")), "{tried:?}");
         assert!(tried.windows(2).any(|pair| pair == ["-o", "ControlMaster=no"]));
-        assert_eq!(tried.last().map(String::as_str), Some("dispatch"));
-        assert!(tried.windows(2).any(|pair| pair == ["--", "studio.local"]));
-        let checked = args(Mode::ControlCheck);
+        assert!(tried.windows(2).any(|pair| pair == ["-F", "/r s/hosts/lw-0123"]));
+        assert!(tried.ends_with(&["--".into(), "lw-0123".into(), "lw".into()]), "{tried:?}");
+        let checked = args_of(&layout, &device_host(), Mode::ControlCheck);
         assert!(checked.iter().any(|arg| arg.starts_with("ControlPath=")));
         assert!(checked.windows(2).any(|pair| pair == ["-O", "check"]));
-        assert_eq!(checked.last().map(String::as_str), Some("studio.local"));
+        assert_eq!(checked.last(), Some(&format!("lw-{}", "ab".repeat(16))));
+    }
+
+    #[test]
+    fn a_host_block_holds_the_destination_and_no_value_can_add_a_line() {
+        let key = format!("lw-{}", "ab".repeat(16));
+        assert_eq!(
+            host_block(&key, "studio.local", "me", 22, &key).unwrap(),
+            format!("Host {key}\n    HostName studio.local\n    User me\n    Port 22\n    HostKeyAlias {key}\n    AddressFamily inet\n")
+        );
+        // A token sign is doubled where ssh expands it, and other addresses stay on the config of the profile.
+        assert_eq!(
+            host_block("lw-1", "fe80::1%en0", "me", 2222, &key).unwrap(),
+            format!("Host lw-1\n    HostName fe80::1%%en0\n    User me\n    Port 2222\n    HostKeyAlias {key}\n")
+        );
+        for (alias, host, user) in [
+            ("lw-a\n    ProxyCommand sh", "studio.local", "me"),
+            ("lw-a", "studio.local\n    ProxyCommand sh -c id", "me"),
+            ("lw-a", "studio.local", "me\nHost *\n    ProxyCommand sh"),
+            ("lw-a", "studio.local\rProxyCommand x", "me"),
+            ("lw-a", "studio.local ProxyCommand=x", "me"),
+            ("lw-a", "studio.local\tx", "me"),
+            ("lw-a", "\"studio.local\"", "me"),
+            ("lw-a", "studio.local#x", "me"),
+            ("lw-a", "-oProxyCommand=x", "me"),
+            ("lw-a", "", "me"),
+            ("lw-a", "studio.local", ""),
+            ("lw-a", "studio.local", "m%e"),
+            ("lw-*", "studio.local", "me"),
+            ("!lw-a", "studio.local", "me"),
+            ("lw-a", "studio.local", "me=x"),
+            ("lw-a", "studio.local\0", "me"),
+            ("lw-a", &"a".repeat(256), "me"),
+        ] {
+            assert_eq!(host_block(alias, host, user, 22, &key), Err("destinationInvalid"), "{alias:?} {host:?} {user:?}");
+        }
+        assert_eq!(host_block("lw-a", "studio.local", "me", 0, &key), Err("destinationInvalid"));
+        assert_eq!(host_block("lw-a", "studio.local", "me", 22, "lw-a\nProxyCommand x"), Err("destinationInvalid"));
+    }
+
+    /// The process list of either Mac shows no device name, account, address, port, or service in
+    /// any call: only the alias and the one word.
+    #[test]
+    fn no_argument_names_the_device_the_account_or_the_service() {
+        let base = scratch("argv");
+        let remote = base.join("remote");
+        ensure_private_dir(&remote).unwrap();
+        let layout = Layout::for_paths(remote.clone(), Some(base.join("c")));
+        // The config of each profile is there, so writing a host file asks nothing of ssh.
+        fs::write(layout.config_file(), "Host *\n    BatchMode yes\n").unwrap();
+        fs::write(layout.pairing_config_file(), "Host *\n    BatchMode yes\n").unwrap();
+        let destination = Destination::parse("cristobal@macbook-cristobal-nakama.local:2222").unwrap();
+        let secret = ["cristobal", "macbook", "nakama", "2222", "dispatch", "pair", "stream", "mux", "screen", "passthrough", "provider", "hub", "shell", "-l", "-p"];
+        let check = |args: Vec<String>, what: &str| {
+            for arg in &args {
+                for word in secret {
+                    assert!(!arg.contains(word), "{what}: {word} in {arg:?} of {args:?}");
+                }
+            }
+        };
+        let names = ["mux:screen", "mux:passthrough", "mux:provider:p-kimi", "mux:hub:passthrough", "mux:hub:provider:p-kimi"];
+        for name in names {
+            let call = stream_command(&layout, &destination, &peer(), &crate::remote::stream::StreamName::parse(name).unwrap()).unwrap();
+            assert!(call.args().ends_with(&["--".into(), format!("lw-{}", "ab".repeat(16)), "lw".into()]));
+            check(call.args(), name);
+            assert_eq!(call.opening, Opening::Stream(crate::remote::stream::StreamName::parse(name).unwrap()));
+        }
+        for remote in [RemoteCommand::Dispatch, RemoteCommand::Pair] {
+            let call = command(&layout, &destination, &peer(), remote).unwrap();
+            check(call.args(), &format!("{remote:?}"));
+            assert_eq!(call.args().last().map(String::as_str), Some("lw"));
+        }
+        check(shell_command(&layout, &destination, &peer(), &shell_name()).unwrap().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect(), "shell");
+        for mode in [Mode::ControlCheck, Mode::ControlExit, Mode::ShellMaster] {
+            let (_host, command) = device_command(&layout, &destination, &peer(), mode, Some(shell_name().as_str())).unwrap();
+            check(command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect(), "master");
+        }
+        // The destination is in the private host file of the device, and nowhere else.
+        let file = layout.hosts_dir().join(format!("lw-{}", "ab".repeat(16)));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(&format!("Host lw-{}\n    HostName macbook-cristobal-nakama.local\n    User cristobal\n    Port 2222\n", "ab".repeat(16))), "{text}");
+        assert!(text.ends_with("Host *\n    BatchMode yes\n"), "{text}");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(layout.hosts_dir()).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A trial address and a pairing never touch the host file of the device, so its calls keep
+    /// going where they went, and each has a file of its own that goes when it ends.
+    #[test]
+    fn a_try_and_a_pairing_have_host_files_of_their_own_that_go_after() {
+        let base = scratch("hosts");
+        let remote = base.join("remote");
+        ensure_private_dir(&remote).unwrap();
+        let layout = Layout::for_paths(remote, None);
+        fs::write(layout.config_file(), "Host *\n    BatchMode yes\n").unwrap();
+        fs::write(layout.pairing_config_file(), "Host *\n    IdentityFile pair\n").unwrap();
+        let home = Destination::parse("me@studio.local").unwrap();
+        let trial = Destination::parse("me@10.0.0.9").unwrap();
+        let device = HostFile::device(&layout, &home, &peer(), Mode::Remote(RemoteCommand::Dispatch)).unwrap();
+        let saved = fs::read_to_string(&device.path).unwrap();
+        let first = HostFile::temporary(&layout, &trial, &peer(), Mode::Try).unwrap();
+        let second = HostFile::temporary(&layout, &trial, &peer(), Mode::Try).unwrap();
+        assert_ne!(first.alias, second.alias);
+        assert!(first.alias.starts_with("lw-") && first.alias.len() == "lw-".len() + 32 && DeviceId::parse(&first.alias[3..]).is_ok());
+        let text = fs::read_to_string(&first.path).unwrap();
+        // Its own alias and address, the pinned key of the device, and the config of the device.
+        assert!(text.starts_with(&format!("Host {}\n    HostName 10.0.0.9\n", first.alias)), "{text}");
+        assert!(text.contains(&format!("    HostKeyAlias lw-{}\n", "ab".repeat(16))) && text.ends_with("BatchMode yes\n"), "{text}");
+        assert_eq!(fs::read_to_string(&device.path).unwrap(), saved);
+        let (one, two) = (first.path.clone(), second.path.clone());
+        drop(first);
+        assert!(!one.exists() && two.exists());
+        drop(second);
+        assert!(!two.exists());
+        // A pairing reads the config of the pairing key.
+        let pairing = HostFile::temporary(&layout, &trial, &peer(), Mode::Remote(RemoteCommand::Pair)).unwrap();
+        assert!(DeviceId::parse(&pairing.alias[3..]).is_ok());
+        assert!(fs::read_to_string(&pairing.path).unwrap().ends_with("IdentityFile pair\n"));
+        let path = pairing.path.clone();
+        drop(pairing);
+        assert!(!path.exists());
+        // A check of the master keeps the file as it is; a call that connects writes its address.
+        let (_h, _c) = device_command(&layout, &trial, &peer(), Mode::ControlCheck, None).unwrap();
+        assert_eq!(fs::read_to_string(&device.path).unwrap(), saved);
+        let (_h, _c) = device_command(&layout, &trial, &peer(), Mode::Remote(RemoteCommand::Stream), None).unwrap();
+        assert!(fs::read_to_string(&device.path).unwrap().contains("HostName 10.0.0.9\n"));
+        drop(device);
+        // The device file stays until the device is removed.
+        assert!(layout.hosts_dir().join(format!("lw-{}", "ab".repeat(16))).exists());
+        forget_host(&layout, &peer());
+        assert_eq!(fs::read_dir(layout.hosts_dir()).unwrap().count(), 0);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -1098,110 +1342,42 @@ mod tests {
     #[test]
     fn argv_is_exact() {
         let layout = layout_at("/r s", Some("/tmp/lw-501"));
-        let destination = Destination::parse("me@[fe80::1%en0]:2222").unwrap();
-        let args = |mode| -> Vec<String> {
-            build(&layout, &destination, &peer(), mode)
-                .unwrap()
-                .get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect()
-        };
+        let device = device_host();
+        let alias = format!("lw-{}", "ab".repeat(16));
         let expect = |middle: &[&str], word: Option<&str>| -> Vec<String> {
-            let mut all: Vec<String> = ["-F", "/r s/ssh_config", "-o"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-            all.push(format!("HostKeyAlias=lw-{}", "ab".repeat(16)));
-            all.extend([
-                "-o".to_owned(),
-                format!("ControlPath=\"/tmp/lw-501/{}\"", "ab".repeat(16)),
-            ]);
+            let mut all: Vec<String> = vec!["-F".into(), format!("/r s/hosts/{alias}"), "-o".into()];
+            all.push(format!("ControlPath=\"/tmp/lw-501/{}\"", "ab".repeat(16)));
             all.extend(middle.iter().map(|s| s.to_string()));
-            all.extend(
-                ["-l", "me", "-p", "2222", "--", "fe80::1%en0"]
-                    .iter()
-                    .map(|s| s.to_string()),
-            );
+            all.extend(["--".to_owned(), alias.clone()]);
             all.extend(word.map(str::to_owned));
             all
         };
         // A request may open the master, so it alone may ask our askpass for the passphrase.
+        assert_eq!(args_of(&layout, &device, Mode::Remote(RemoteCommand::Dispatch)), expect(&["-o", "BatchMode=no"], Some("lw")));
+        // A link connects alone, never becomes a master, and may log in. Its name is in its first line.
+        let mut expected = expect(&["-o", "BatchMode=no", "-o", "ControlMaster=no", "-o", "EscapeChar=none"], Some("lw"));
+        expected.drain(2..4);
+        assert_eq!(args_of(&layout, &device, Mode::Remote(RemoteCommand::Stream)), expected);
+        assert_eq!(args_of(&layout, &device, Mode::ControlExit), expect(&["-O", "exit"], None));
+        assert_eq!(args_of(&layout, &device, Mode::PrintConfig(Profile::Device)), expect(&["-G"], None));
+        // A pairing has its own host file, over the config of the pairing key, and no socket path.
         assert_eq!(
-            args(Mode::Remote(RemoteCommand::Dispatch)),
-            expect(&["-o", "BatchMode=no"], Some("dispatch"))
+            args_of(&layout, &host("lw-01"), Mode::Remote(RemoteCommand::Pair)),
+            ["-F", "/r s/hosts/lw-01", "--", "lw-01", "lw"]
         );
-        // A link connects alone, never becomes a master, may log in, and names its service in one
-        // last argument.
-        let name = crate::remote::stream::StreamName::parse("mux:provider:p-0a1b2c3d4e5f").unwrap();
-        let stream: Vec<String> = stream_command(&layout, &destination, &peer(), &name)
-            .unwrap()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        let mut expected = expect(&["-o", "BatchMode=no", "-o", "ControlMaster=no", "-o", "EscapeChar=none"], Some("stream"));
-        expected.push("mux:provider:p-0a1b2c3d4e5f".into());
-        let at = expected.iter().position(|arg| arg.starts_with("ControlPath=")).unwrap();
-        expected.drain(at - 1..=at);
-        assert_eq!(stream, expected);
-        assert_eq!(command(&layout, &destination, &peer(), RemoteCommand::Stream).err(), Some("commandNotAllowed"));
-        assert_eq!(args(Mode::ControlExit), expect(&["-O", "exit"], None));
-        assert_eq!(
-            args(Mode::PrintConfig(Profile::Device)),
-            expect(&["-G"], None)
-        );
-        // A pairing has its own config file and no socket path.
-        let pairing: Vec<String> = [
-            "-F",
-            "/r s/ssh_config_pair",
-            "-o",
-            &format!("HostKeyAlias=lw-{}", "ab".repeat(16)),
-            "-l",
-            "me",
-            "-p",
-            "2222",
-            "--",
-            "fe80::1%en0",
-            "pair",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        assert_eq!(args(Mode::Remote(RemoteCommand::Pair)), pairing);
         // A shell asks for a terminal and rides only on the master of the shell, whose name is
         // never a device id. Batch mode stops it from asking for a passphrase.
-        let shell: Vec<String> = [
-            "-F",
-            "/r s/ssh_config",
-            "-o",
-            &format!("HostKeyAlias=lw-{}", "ab".repeat(16)),
-            "-o",
-            &format!("ControlPath=\"/tmp/lw-501/{}\"", shell_name().as_str()),
-            "-o",
-            "ControlMaster=no",
-            "-t",
-            "-o",
-            "RequestTTY=force",
-            "-l",
-            "me",
-            "-p",
-            "2222",
-            "--",
-            "fe80::1%en0",
-            "shell",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        let shell_args: Vec<String> = shell_command(&layout, &destination, &peer(), &shell_name())
+        let shell: Vec<String> = build_in(&layout, &device, &peer(), Mode::Remote(RemoteCommand::Shell), Some(shell_name().as_str()))
             .unwrap()
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(shell_args, shell);
+        let socket = format!("ControlPath=\"/tmp/lw-501/{}\"", shell_name().as_str());
+        let path = format!("/r s/hosts/{alias}");
+        assert_eq!(shell, ["-F", &path, "-o", &socket, "-o", "ControlMaster=no", "-t", "-o", "RequestTTY=force", "--", &alias, "lw"]);
         // A shell names the master of its session, or it is not built at all.
-        assert!(build(&layout, &destination, &peer(), Mode::Remote(RemoteCommand::Shell)).is_err());
-        assert!(!shell.iter().any(|arg| arg == "AddressFamily=inet"));
-        let command = command(&layout, &destination, &peer(), RemoteCommand::Dispatch).unwrap();
+        assert!(build(&layout, &device, &peer(), Mode::Remote(RemoteCommand::Shell)).is_err());
+        let command = build(&layout, &device, &peer(), Mode::Remote(RemoteCommand::Dispatch)).unwrap();
         assert_eq!(command.get_program(), OsStr::new("/usr/bin/ssh"));
         let mut names: Vec<_> = command
             .get_envs()
@@ -1220,58 +1396,48 @@ mod tests {
             .find(|(name, _)| *name == "PATH")
             .and_then(|(_, value)| value);
         assert_eq!(path, Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")));
+        // Only a dispatch and a pairing are plain calls: a link needs its name, and a shell its master.
+        let base = scratch("argv exact");
+        let layout = Layout::for_paths(base.clone(), None);
+        fs::write(layout.config_file(), "Host *\n").unwrap();
+        let destination = Destination::parse("me@studio.local").unwrap();
+        for remote in [RemoteCommand::Stream, RemoteCommand::Shell] {
+            assert_eq!(super::command(&layout, &destination, &peer(), remote).err(), Some("commandNotAllowed"));
+        }
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
     fn a_local_name_connects_over_ipv4_in_every_profile() {
         let layout = layout_at("/r s", Some("/tmp/lw-501"));
-        let modes = [
-            Mode::Remote(RemoteCommand::Dispatch),
-            Mode::Remote(RemoteCommand::Pair),
-            Mode::ControlExit,
-            Mode::PrintConfig(Profile::Device),
-            Mode::PrintConfig(Profile::Pairing),
-        ];
-        let family = |input: &str, mode| -> Vec<String> {
-            let destination = Destination::parse(input).unwrap();
-            let args: Vec<String> = build(&layout, &destination, &peer(), mode)
-                .unwrap()
-                .get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect();
-            args.windows(2)
-                .filter(|pair| pair[0] == "-o" && pair[1].starts_with("AddressFamily"))
-                .map(|pair| pair[1].clone())
-                .collect()
-        };
-        for mode in modes {
-            for host in ["me@studio.local", "me@Studio.LOCAL.", "me@studio.local:2222"] {
-                assert_eq!(family(host, mode), ["AddressFamily=inet"], "{host}");
-            }
-            for host in ["me@100.64.1.2", "me@[fe80::1%en0]", "me@studio.example.com", "me@mylocal", "me@local.example.com"] {
-                assert!(family(host, mode).is_empty(), "{host}");
-            }
+        // Every profile says it for every host, and a Bonjour name says it again in its block.
+        for profile in [Profile::Device, Profile::Pairing] {
+            let text = render_config(&layout, profile, &modern(), &[]).unwrap();
+            assert!(text.contains("    AddressFamily inet\n"), "{profile:?}");
+            let option = options(&layout, profile, &modern()).unwrap().into_iter().find(|option| option.name == "AddressFamily").unwrap();
+            assert!(option.required);
         }
-        // The option comes right after the host key alias, before the socket path.
-        let args: Vec<String> = build(&layout, &Destination::parse("me@studio.local").unwrap(), &peer(), Mode::Remote(RemoteCommand::Dispatch))
-            .unwrap()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(&args[4..7], ["-o", "AddressFamily=inet", "-o"]);
+        let key = format!("lw-{}", "ab".repeat(16));
+        for host in ["studio.local", "studio.local."] {
+            assert!(host_block(&key, host, "me", 22, &key).unwrap().ends_with("    AddressFamily inet\n"), "{host}");
+        }
+        for host in ["100.64.1.2", "fe80::1%en0", "studio.example.com", "mylocal", "local.example.com"] {
+            assert!(!host_block(&key, host, "me", 22, &key).unwrap().contains("AddressFamily"), "{host}");
+        }
+        // No argument names the family: it is in the files.
+        for mode in [Mode::Remote(RemoteCommand::Dispatch), Mode::Remote(RemoteCommand::Pair), Mode::ControlExit, Mode::Try] {
+            assert!(!args_of(&layout, &device_host(), mode).iter().any(|arg| arg.contains("AddressFamily")));
+        }
     }
 
     #[test]
     fn peers_at_one_destination_get_different_sockets_and_percent_is_escaped() {
-        let destination = Destination::parse("me@imac.local").unwrap();
         let other = DeviceId::parse(&"cd".repeat(16)).unwrap();
         let socket = |layout: &Layout, peer: &DeviceId| -> String {
-            let command = command(layout, &destination, peer, RemoteCommand::Dispatch).unwrap();
-            let args: Vec<_> = command
+            build(layout, &host(&known_hosts::alias(peer)), peer, Mode::Remote(RemoteCommand::Dispatch))
+                .unwrap()
                 .get_args()
                 .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            args.into_iter()
                 .find(|a| a.starts_with("ControlPath="))
                 .unwrap()
         };
@@ -1283,13 +1449,7 @@ mod tests {
                 && b.ends_with(&format!("/{}\"", "cd".repeat(16)))
         );
         assert!(a.starts_with("ControlPath=\"/tmp/lw 100%%/"), "{a}");
-        let none = command(
-            &layout_at("/r", None),
-            &destination,
-            &peer(),
-            RemoteCommand::Dispatch,
-        )
-        .unwrap();
+        let none = build(&layout_at("/r", None), &device_host(), &peer(), Mode::Remote(RemoteCommand::Dispatch)).unwrap();
         assert!(none
             .get_args()
             .all(|a| !a.to_string_lossy().starts_with("ControlPath")));
@@ -1391,14 +1551,15 @@ mod tests {
         let layout = Layout::for_paths(remote, Some(PathBuf::from("/tmp/lw-test-control")));
         let dropped = write_config(&layout).unwrap();
         eprintln!("dropped by the local ssh: {dropped:?}");
-        let destination = Destination::new("user", "example.invalid", Some(22)).unwrap();
-        let output = run(
-            build(&layout, &destination, &peer(), Mode::PrintConfig(Profile::Device)).unwrap(),
-            b"",
-            Duration::from_secs(5),
-        )
-        .unwrap();
+        let destination = Destination::new("someone", "studio.local", Some(2222)).unwrap();
+        let mode = Mode::PrintConfig(Profile::Device);
+        let host = HostFile::device(&layout, &destination, &peer(), mode).unwrap();
+        let output = run(build(&layout, &host, &peer(), mode).unwrap(), b"", Duration::from_secs(5)).unwrap();
         let text = String::from_utf8(output).unwrap();
+        // The alias resolves through its block.
+        for expected in ["hostname studio.local", "user someone", "port 2222", "addressfamily inet"] {
+            assert!(text.lines().any(|line| line == expected), "missing {expected}\n{text}");
+        }
         for expected in [
             "batchmode yes",
             "stricthostkeychecking true",
@@ -1449,14 +1610,14 @@ mod tests {
         ensure_private_dir(&remote).unwrap();
         let layout = Layout::for_paths(remote, Some(PathBuf::from("/tmp/lw-test-control")));
         write_pairing_config(&layout).unwrap();
-        let destination = Destination::new("user", "example.invalid", Some(22)).unwrap();
-        let output = run(
-            build(&layout, &destination, &peer(), Mode::PrintConfig(Profile::Pairing)).unwrap(),
-            b"",
-            Duration::from_secs(5),
-        )
-        .unwrap();
+        let destination = Destination::new("user", "10.0.0.9", Some(22)).unwrap();
+        let mode = Mode::PrintConfig(Profile::Pairing);
+        let host = HostFile::temporary(&layout, &destination, &peer(), mode).unwrap();
+        let output = run(build(&layout, &host, &peer(), mode).unwrap(), b"", Duration::from_secs(5)).unwrap();
         let text = String::from_utf8(output).unwrap();
+        for expected in ["hostname 10.0.0.9", "user user", "port 22", &format!("hostkeyalias lw-{}", "ab".repeat(16))] {
+            assert!(text.lines().any(|line| line == expected), "missing {expected}\n{text}");
+        }
         let identities: Vec<&str> = text
             .lines()
             .filter(|line| line.starts_with("identityfile "))
@@ -1599,6 +1760,40 @@ mod tests {
         assert!(tail.contains("Connection from 127.0.0.1"), "{tail}");
         assert!(!tail.contains("publickey") && !tail.contains("Accepted key"), "{tail}");
         drop(server);
+    }
+
+    /// A pairing reaches the other side through its own host block: sshd hears `lw` alone, the
+    /// pairing comes as the first line, and the block goes when the call does.
+    #[test]
+    fn a_pairing_sends_lw_and_its_first_line_and_its_host_file_goes_after() {
+        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+            return;
+        }
+        let Some(user) = crate::remote::access::current_user() else { return };
+        let base = scratch("pair-line");
+        let remote = base.join("remote");
+        ensure_private_dir(&remote).unwrap();
+        let layout = Layout::for_paths(remote, None);
+        write_pairing_config(&layout).unwrap();
+        super::super::write_atomic(&layout.pairing_key_file(), crate::remote::pairing_key::PRIVATE.as_bytes()).unwrap();
+        let host = keygen(&base.join("host_key"));
+        let forced = r#"printf '%s|' \"$SSH_ORIGINAL_COMMAND\"; head -n 1"#;
+        let Some(sshd) = server_with(&base, &base.join("host_key"), crate::remote::pairing_key::PUBLIC, forced) else { return };
+        let temporary = crate::remote::identity::random_id().unwrap();
+        known_hosts::pin(&layout, &temporary, &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
+        let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
+        let mut call = command(&layout, &destination, &temporary, RemoteCommand::Pair).unwrap();
+        let path = call._host.path.clone();
+        assert!(path.exists());
+        assert!(call.args().iter().all(|arg| !arg.contains(&user) && !arg.contains("127.0.0.1") && !arg.contains(&sshd.port.to_string())));
+        let mut child = call.spawn().unwrap();
+        drop(child.stdin.take());
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "lw|{\"op\":\"pair\"}\n", "{}", String::from_utf8_lossy(&output.stderr));
+        drop(call);
+        assert!(!path.exists());
+        drop(sshd);
+        fs::remove_dir_all(base).unwrap();
     }
 
     /// Answers askpass the way the app does, and nothing else.
@@ -1825,8 +2020,53 @@ mod tests {
         Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, closed, peers, provider, pass_through, hub_channels })
     }
 
-    /// The built app program, when it also has the links: it accepts `stream mux:provider:<id>` and,
-    /// with no app to ask, says so at once. A program built before it refuses the command.
+    /// The first line of a link to `name`.
+    fn opening(name: &str) -> String {
+        Opening::Stream(crate::remote::stream::StreamName::parse(name).unwrap()).line()
+    }
+
+    /// The helper of the built program with the remote command `original` and `input`: its exit
+    /// code and what it printed.
+    fn helper_answer(built: &Path, original: &str, input: &str) -> (Option<i32>, String) {
+        let mut probe = crate::spawn::command(built);
+        probe
+            .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
+            .env_clear()
+            .env("HOME", "/nonexistent")
+            .env("SSH_ORIGINAL_COMMAND", original)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let done = execute(probe, input.as_bytes(), Duration::from_secs(10)).unwrap();
+        assert!(!done.timed_out);
+        (done.code, String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    /// The helper takes only `lw`, then only an exact first line, and refuses the rest before it
+    /// asks the app. The words of older builds are refused too.
+    #[test]
+    fn the_built_helper_takes_lw_and_one_exact_first_line_only() {
+        let Some(built) = stream_program() else { return };
+        let refused = (Some(crate::remote::helper::EXIT_REFUSED), "{\"error\":\"commandNotAllowed\"}\n".to_owned());
+        for old in ["stream mux:passthrough", "stream mux:hub:passthrough", "dispatch", "shell", "pair", "lw "] {
+            assert_eq!(helper_answer(&built, old, &opening("mux:passthrough")), refused, "{old}");
+        }
+        for line in ["", "\n", "dispatch\n", "{\"op\":\"pair\"}\n", "{\"op\":\"stream\",\"name\":\"mux:hub:screen\"}\n", "{\"op\":\"exec\"}\n"] {
+            assert_eq!(helper_answer(&built, "lw", line), refused, "{line:?}");
+        }
+        // A good line reaches the point where the app is asked: here there is none.
+        for line in [Opening::Dispatch.line(), opening("mux:screen")] {
+            let (code, text) = helper_answer(&built, "lw", &line);
+            assert_eq!(code, Some(crate::remote::helper::EXIT_APP_NOT_RUNNING), "{line}");
+            assert!(text.contains("appNotRunning"), "{text}");
+        }
+        // A shell line without a terminal goes the way of a shell, which needs one.
+        assert_eq!(helper_answer(&built, "lw", &Opening::Shell.line()), (Some(crate::remote::helper::EXIT_REFUSED), "A shell needs a terminal.\r\n".to_owned()));
+    }
+
+    /// The built app program, when it has the links of this protocol: it takes `lw` and a first line
+    /// that names `mux:provider:<id>` and, with no app to ask, says so at once. A program built before
+    /// it refuses the command.
     fn stream_program() -> Option<PathBuf> {
         static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let built = built_program()?;
@@ -1836,11 +2076,11 @@ mod tests {
                 .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
                 .env_clear()
                 .env("HOME", "/nonexistent")
-                .env("SSH_ORIGINAL_COMMAND", "stream mux:provider:p-probe")
+                .env("SSH_ORIGINAL_COMMAND", "lw")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let ready = execute(probe, b"", Duration::from_secs(10)).is_ok_and(|done| {
+            let ready = execute(probe, opening("mux:provider:p-probe").as_bytes(), Duration::from_secs(10)).is_ok_and(|done| {
                 !done.timed_out && done.code == Some(1) && String::from_utf8_lossy(&done.stdout).contains("appNotRunning")
             });
             if !ready {
@@ -1851,7 +2091,7 @@ mod tests {
         ready.then_some(built)
     }
 
-    /// The built app program, when it also accepts `stream mux:passthrough`: with no app to ask, it says
+    /// The built app program, when it also accepts a link to `mux:passthrough`: with no app to ask, it says
     /// so at once. A program built before it refuses the command, so the test skips.
     fn pass_through_program() -> Option<PathBuf> {
         static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1862,11 +2102,11 @@ mod tests {
                 .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
                 .env_clear()
                 .env("HOME", "/nonexistent")
-                .env("SSH_ORIGINAL_COMMAND", "stream mux:passthrough")
+                .env("SSH_ORIGINAL_COMMAND", "lw")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let ready = execute(probe, b"", Duration::from_secs(10)).is_ok_and(|done| {
+            let ready = execute(probe, opening("mux:passthrough").as_bytes(), Duration::from_secs(10)).is_ok_and(|done| {
                 !done.timed_out && done.code == Some(1) && String::from_utf8_lossy(&done.stdout).contains("appNotRunning")
             });
             if !ready {
@@ -1877,7 +2117,7 @@ mod tests {
         ready.then_some(built)
     }
 
-    /// The built app program, when it also accepts the link of a hub (`stream mux:hub:<service>`): with
+    /// The built app program, when it also accepts the link of a hub (`mux:hub:<service>`): with
     /// no app to ask, it says so at once. A program built before it refuses the command, so the test
     /// skips and says why.
     fn hub_program() -> Option<PathBuf> {
@@ -1889,11 +2129,11 @@ mod tests {
                 .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
                 .env_clear()
                 .env("HOME", "/nonexistent")
-                .env("SSH_ORIGINAL_COMMAND", "stream mux:hub:passthrough")
+                .env("SSH_ORIGINAL_COMMAND", "lw")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let ready = execute(probe, b"", Duration::from_secs(10)).is_ok_and(|done| {
+            let ready = execute(probe, opening("mux:hub:passthrough").as_bytes(), Duration::from_secs(10)).is_ok_and(|done| {
                 !done.timed_out && done.code == Some(1) && String::from_utf8_lossy(&done.stdout).contains("appNotRunning")
             });
             if !ready {
@@ -2786,7 +3026,8 @@ mod tests {
         known_hosts::pin(layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
         let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
         // The passphrase is in no argument and no variable of the command.
-        let command = build(layout, &destination, &peer(), Mode::Try).unwrap();
+        let host = HostFile::temporary(layout, &destination, &peer(), Mode::Try).unwrap();
+        let command = build(layout, &host, &peer(), Mode::Try).unwrap();
         let secret = passphrase.as_str();
         assert!(command.get_args().all(|arg| !arg.to_string_lossy().contains(secret)));
         assert!(command.get_envs().all(|(name, value)| {
@@ -2832,7 +3073,7 @@ mod tests {
         let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
         for _ in 0..2 {
             let call = command(&rig.layout, &destination, &peer(), RemoteCommand::Dispatch).unwrap();
-            run(call, b"", Duration::from_secs(20)).unwrap();
+            run(call.command, Opening::Dispatch.line().as_bytes(), Duration::from_secs(20)).unwrap();
         }
         assert!(master_alive(&rig.layout, &destination, &peer()));
         assert_eq!(rig.answered.load(Ordering::SeqCst), 1);

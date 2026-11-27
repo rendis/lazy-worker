@@ -176,8 +176,9 @@ fn over_ssh(
         &layout.pairing_key_file(),
         pairing_key::PRIVATE.as_bytes(),
     )?;
-    let mut command = ssh::command(layout, destination, temporary, RemoteCommand::Pair)?;
-    let mut child = command.spawn().map_err(|_| "sshFailed")?;
+    // Its host block is temporary and goes with `call` when this pairing ends.
+    let mut call = ssh::command(layout, destination, temporary, RemoteCommand::Pair)?;
+    let mut child = call.spawn()?;
     let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {

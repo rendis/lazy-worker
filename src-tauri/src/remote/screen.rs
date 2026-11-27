@@ -7,8 +7,8 @@
 //!
 //! The screen never goes over the network on its own. The controller listens on `127.0.0.1`, on a
 //! port the system gives out (`Relay`), and opens `vnc://<user>@127.0.0.1:<port>` in Screen Sharing.
-//! Each connection that Screen Sharing makes there is one stream on the link `ssh <device> -- stream
-//! mux:screen` (`super::stream::SshStreams`). The device checks Control and Screen at the link and on
+//! Each connection that Screen Sharing makes there is one stream on the link
+//! `mux:screen` (`super::stream::SshStreams`). The device checks Control and Screen at the link and on
 //! every stream, and relays each stream to its own Screen Sharing on `127.0.0.1:5900`
 //! (`serve_stream`). The listener ends when it held no connection for `IDLE`, when the device
 //! refuses the screen, when the device is removed, and when the app quits. Nothing logs what a

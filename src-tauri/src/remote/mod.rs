@@ -129,6 +129,11 @@ impl Layout {
         self.remote.join("ssh_config_pair")
     }
 
+    /// The config files of each host alias (`ssh::HostFile`), so no name reaches an argument of ssh.
+    pub fn hosts_dir(&self) -> PathBuf {
+        self.remote.join("hosts")
+    }
+
     /// Icons of the applications of other devices, under file names that are hashes.
     pub fn icons_dir(&self) -> PathBuf {
         self.remote.join("icons")

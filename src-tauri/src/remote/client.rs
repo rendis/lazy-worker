@@ -476,9 +476,10 @@ impl Transport for SshTransport {
     }
 }
 
-/// Starts an ssh command of `ssh` and gives its pipes. Its stderr is kept, capped, for the reason of its end.
-pub(super) fn spawn(mut command: std::process::Command) -> Result<Pipes, &'static str> {
-    let mut child = command.spawn().map_err(|_| "sshFailed")?;
+/// Starts a call of `ssh` to a device, which sends its first line, and gives its pipes. Its stderr
+/// is kept, capped, for the reason of its end. The host file of a device stays after the call.
+pub(super) fn spawn(mut call: ssh::Call) -> Result<Pipes, &'static str> {
+    let mut child = call.spawn()?;
     let (Some(stdin), Some(stdout), Some(mut stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {

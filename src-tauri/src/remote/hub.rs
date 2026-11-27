@@ -6,7 +6,7 @@
 //!
 //! For each device it controls, the hub shares everything that is on here, less what the person
 //! here kept back from that device (`controlled::Share`). For each device and each service shared
-//! with it, the hub keeps exactly one link open: `ssh <device> -- stream mux:hub:<service>`, on an
+//! with it, the hub keeps exactly one link open, `mux:hub:<service>` (`ssh -- lw-<device id> lw`, named in its first line), on an
 //! SSH connection of its own (`stream::SshStreams::open_link`). The device holds it
 //! (`super::hub_channels`). Every connection of an app there to that service is one stream inside
 //! the link (`super::mux`): the device opens it, and the hub accepts it. The hub then checks again
