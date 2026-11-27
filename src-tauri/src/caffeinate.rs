@@ -1,5 +1,6 @@
+use crate::run_for::{self, RunFor, RunMode};
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -36,16 +37,6 @@ mod platform {
             Err("caffeinateUnsupported")
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum CaffeinateMode {
-    #[default]
-    #[serde(alias = "command")]
-    UntilStopped,
-    Timer,
-    Process,
 }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
@@ -85,24 +76,16 @@ impl CaffeinateFlags {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+/// The modes Caffeinate offers. A schedule belongs to Activity.
+pub const OFFERS: [RunMode; 3] = [RunMode::UntilStopped, RunMode::Timer, RunMode::Process];
+
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CaffeinateSettings {
-    pub mode: CaffeinateMode,
+    /// How long it runs, saved as `mode`, `seconds`, and `pid` beside the flags.
+    #[serde(flatten)]
+    pub run: RunFor,
     pub flags: CaffeinateFlags,
-    pub seconds: u32,
-    pub pid: Option<u32>,
-}
-
-impl Default for CaffeinateSettings {
-    fn default() -> Self {
-        Self {
-            mode: CaffeinateMode::UntilStopped,
-            flags: CaffeinateFlags::default(),
-            seconds: 1800,
-            pid: None,
-        }
-    }
 }
 
 impl CaffeinateSettings {
@@ -111,25 +94,7 @@ impl CaffeinateSettings {
             return Err("caffeinateNoFlags");
         }
 
-        match self.mode {
-            CaffeinateMode::Timer if self.seconds == 0 => Err("caffeinateInvalidDuration"),
-            CaffeinateMode::Process
-                if !self
-                    .pid
-                    .is_some_and(|pid| (1..=i32::MAX as u32).contains(&pid)) =>
-            {
-                Err("caffeinateInvalidPid")
-            }
-            _ => Ok(()),
-        }
-    }
-
-    fn timeout(&self) -> Option<Duration> {
-        (self.mode == CaffeinateMode::Timer).then(|| Duration::from_secs(self.seconds.into()))
-    }
-
-    fn same_target(&self, other: &Self) -> bool {
-        self.mode == other.mode && (self.mode != CaffeinateMode::Process || self.pid == other.pid)
+        self.run.validate(&OFFERS)
     }
 }
 
@@ -186,10 +151,11 @@ impl Caffeinate {
                     let elapsed = session.started_at.elapsed();
                     status.mode = "manual";
                     status.elapsed_seconds = Some(elapsed.as_secs());
-                    status.seconds_left = session.settings.timeout().map(|timeout| {
-                        let remaining = timeout.saturating_sub(elapsed);
-                        remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)
-                    });
+                    status.seconds_left = session
+                        .settings
+                        .run
+                        .timeout()
+                        .map(|timeout| run_for::seconds_left(session.started_at + timeout));
                 }
                 finished => {
                     self.error = finished.err();
@@ -224,12 +190,10 @@ impl Caffeinate {
         };
 
         self.error = None;
-        let target_changed = !session.settings.same_target(&settings);
-        let timer = settings.timeout();
-        if !target_changed
-            && session.settings.flags == settings.flags
-            && session.settings.timeout() == timer
-        {
+        let end_changed = session.settings.run.changes_end(&settings.run);
+        let target_changed = session.settings.run.mode != settings.run.mode
+            || session.settings.run.process() != settings.run.process();
+        if !end_changed && session.settings.flags == settings.flags {
             return;
         }
 
@@ -238,10 +202,10 @@ impl Caffeinate {
             .reconfigure(&settings, target_changed)
             .is_err()
         {
-            self.error = Some("caffeinateReconfigureFailed");
+            self.error = Some("runForSwitchFailed");
             return;
         }
-        if target_changed || timer.is_some() {
+        if end_changed || settings.run.timeout().is_some() {
             session.started_at = Instant::now();
         }
         session.settings = settings;
@@ -283,7 +247,7 @@ mod tests {
             r#"{"mode":"command","executable":"/usr/bin/true","arguments":["old"],"flags":{"d":true}}"#,
         )
         .unwrap();
-        assert!(matches!(settings.mode, CaffeinateMode::UntilStopped));
+        assert!(matches!(settings.run.mode, RunMode::UntilStopped));
         assert!(settings.flags.d);
         let saved = serde_json::to_value(settings).unwrap();
         assert_eq!(saved["mode"], "untilStopped");
@@ -292,21 +256,14 @@ mod tests {
     }
 
     #[test]
-    fn timer_and_process_fields_are_checked_only_in_their_own_modes() {
-        let mut settings = CaffeinateSettings {
-            seconds: 0,
-            pid: Some(u32::MAX),
-            ..CaffeinateSettings::default()
-        };
+    fn caffeinate_offers_no_schedule_and_needs_a_flag() {
+        let mut settings = CaffeinateSettings::default();
         assert_eq!(settings.validate(), Ok(()));
-        settings.mode = CaffeinateMode::Timer;
-        assert_eq!(settings.validate(), Err("caffeinateInvalidDuration"));
-        settings.mode = CaffeinateMode::Process;
-        assert_eq!(settings.validate(), Err("caffeinateInvalidPid"));
-        settings.pid = Some(0);
-        assert_eq!(settings.validate(), Err("caffeinateInvalidPid"));
-        settings.pid = Some(i32::MAX as u32);
-        assert_eq!(settings.validate(), Ok(()));
+        settings.run.mode = RunMode::Schedule;
+        assert_eq!(settings.validate(), Err("badRequest"));
+        settings.run.mode = RunMode::Timer;
+        settings.run.seconds = 0;
+        assert_eq!(settings.validate(), Err("runForInvalidDuration"));
         settings.flags.s = false;
         assert_eq!(settings.validate(), Err("caffeinateNoFlags"));
     }
@@ -315,18 +272,16 @@ mod tests {
     #[test]
     fn active_timer_keeps_its_elapsed_time_until_an_effective_change() {
         let mut caffeinate = Caffeinate::new();
-        let mut settings = CaffeinateSettings {
-            mode: CaffeinateMode::Timer,
-            ..CaffeinateSettings::default()
-        };
+        let mut settings = CaffeinateSettings::default();
+        settings.run.mode = RunMode::Timer;
         assert_eq!(caffeinate.set_active(true, &settings).mode, "manual");
-        let started_at = Instant::now() - Duration::from_secs(60);
+        let started_at = Instant::now() - std::time::Duration::from_secs(60);
         caffeinate.session.as_mut().unwrap().started_at = started_at;
 
         caffeinate.apply_settings(settings.clone());
         assert_eq!(caffeinate.session.as_ref().unwrap().started_at, started_at);
 
-        settings.seconds += 60;
+        settings.run.seconds += 60;
         caffeinate.apply_settings(settings);
         let status = caffeinate.status();
         assert_eq!(status.mode, "manual");

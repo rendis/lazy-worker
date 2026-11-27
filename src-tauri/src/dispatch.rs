@@ -10,9 +10,10 @@ use crate::{
     devices::{FilesMode, FilesScope},
     lid,
     lid::LidMode,
+    run_for::{RunFor, RunMode},
     inbox,
     preferences::{
-        ActivityAwake, Language, ManualDuration, NotificationMode, NotificationSettings, Preferences,
+        ActivityAwake, Language, NotificationMode, NotificationSettings, Preferences,
         Schedule, SoundName, Theme,
     },
     proxy,
@@ -193,7 +194,8 @@ pub enum Request {
     RestartToUpdate,
     SetLanguage { language: Language },
     SetTheme { theme: Theme },
-    SetDuration { duration: ManualDuration },
+    /// How long Activity runs. Process mode takes a PID: another device cannot list the programs here, as in Caffeinate.
+    SetActivityRun { run: RunFor },
     SetActivityAwake { awake: ActivityAwake },
     SetSchedule { schedule: Schedule },
     SetQuickStart { tool: ToolId, include: bool },
@@ -496,7 +498,7 @@ impl Request {
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
-            | Self::SetDuration { .. }
+            | Self::SetActivityRun { .. }
             | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetHideWhileSharing { .. }
@@ -748,7 +750,7 @@ impl Request {
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
-            | Self::SetDuration { .. }
+            | Self::SetActivityRun { .. }
             | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetQuickStart { .. }
@@ -903,7 +905,7 @@ impl Request {
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
-            | Self::SetDuration { .. }
+            | Self::SetActivityRun { .. }
             | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetQuickStart { .. }
@@ -2302,7 +2304,10 @@ async fn run(
         }
         Request::SetLanguage { language } => update(app, controller, |p| p.language = language),
         Request::SetTheme { theme } => update(app, controller, |p| p.theme = theme),
-        Request::SetDuration { duration } => update(app, controller, |p| p.duration = duration),
+        Request::SetActivityRun { run } => {
+            run.validate(&RunMode::ALL)?;
+            update(app, controller, |p| p.activity_run = run)
+        }
         Request::SetActivityAwake { awake } => update(app, controller, |p| p.activity_awake = awake),
         Request::SetSchedule { schedule } => update(app, controller, |p| p.schedule = schedule),
         Request::SetQuickStart { tool, include } => update(app, controller, |p| match tool {

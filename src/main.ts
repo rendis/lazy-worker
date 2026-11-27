@@ -10,10 +10,11 @@ import {
 } from "lucide";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
 import { mountCaffeinateForm } from "./caffeinate-form";
+import { incompleteRunFor, mountRunFor, type RunForControl } from "./run-for";
 import { mountDevices } from "./devices";
 import { mountMailbox } from "./mailbox";
 import {
-  defaults, desktop, offStatus, type ActivityAccessibility, type LidMode, type LidStatus, type CaffeinateSettings, type Duration, type Preferences,
+  defaults, desktop, offStatus, type ActivityAccessibility, type LidMode, type LidStatus, type CaffeinateSettings, type Preferences, type RunFor,
   type NotificationMode, type NotificationPermission, type ProxySettings, type SoundName, type Statuses, type Theme,
 } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
@@ -70,9 +71,18 @@ function renderIcons(): void {
     attrs: { "aria-hidden": "true", "stroke-width": 1.75 },
   });
 }
-renderIcons();
-
 const caffeinate = mountCaffeinateForm();
+const scheduleForm = element<HTMLFormElement>("schedule-form");
+const activityRun = mountRunFor({
+  host: element("activity-run-for"), id: "activity", offers: ["untilStopped", "timer", "process", "schedule"], schedule: scheduleForm,
+  onChange: () => queueActivityRun(activityRun),
+});
+// The setup guide asks only the simple choices. It saves through the same setting.
+const onboardingRun = mountRunFor({
+  host: element("onboarding-run-for"), id: "onboarding", offers: ["untilStopped", "timer"], label: "onboardingDuration",
+  onChange: () => queueActivityRun(onboardingRun),
+});
+renderIcons();
 const progress = mountOperationProgress(element("operation-progress"));
 const banner = mountRemoteBanner({ translate: key => translate(key), language: preferredLanguage });
 if (remote) {
@@ -84,16 +94,9 @@ if (remote) {
     wasLost = error !== undefined;
   });
 }
-const activityModes = element("activity-modes");
-const modeChoices = activityModes.querySelectorAll<HTMLInputElement>('input[name="activity-mode"]');
 const activityAwake = element("activity-awake");
 const activityAwakeChoices = activityAwake.querySelectorAll<HTMLInputElement>("input");
-const activityDuration = element("activity-duration");
 const activityPower = element<HTMLButtonElement>("power");
-const scheduleForm = element<HTMLFormElement>("schedule-form");
-const scheduleSave = element<HTMLButtonElement>("schedule-save");
-const scheduleSaveLabel = element("schedule-save-label");
-const scheduleDisable = element<HTMLButtonElement>("schedule-disable");
 const scheduleState = element("schedule-state");
 const start = element<HTMLInputElement>("start");
 const end = element<HTMLInputElement>("end");
@@ -106,7 +109,6 @@ const sectionTabs = document.querySelectorAll<HTMLElement>("[data-section-tab]")
 const powerButtons = document.querySelectorAll<HTMLButtonElement>("[data-tool-power]");
 const includeSwitches = document.querySelectorAll<HTMLInputElement>("[data-tool-include]");
 const quickStartHints = document.querySelectorAll<HTMLElement>("[data-quick-start-hint]");
-const durationButtons = document.querySelectorAll<HTMLButtonElement>("[data-duration]");
 const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
 const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
 const notificationModeButtons = document.querySelectorAll<HTMLButtonElement>("[data-notification-mode]");
@@ -181,12 +183,11 @@ const activityWarning = document.querySelector<HTMLButtonElement>('[data-permiss
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
 element("settings-presentation").hidden = !desktop.showPresentationPrivacy;
 element("login-launch-setting").hidden = !desktop.macApp;
-type ActivityMode = "duration" | "schedule";
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
-type PreferenceChoice = "duration" | "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
+type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
 type PreferenceChange = {
-  key: PreferenceChoice | ToolId | "proxySettings" | "pinned";
+  key: PreferenceChoice | ToolId | "proxySettings" | "pinned" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
 };
 /** The notices that report no failure: a saved change, and a request that another device keeps for itself. */
@@ -202,7 +203,6 @@ const accessibilityLabels: Record<ActivityAccessibility, Message> = {
 
 let savedPreferences = defaults;
 let preferences = savedPreferences;
-let activityMode: ActivityMode = "duration";
 const systemAppearance = window.matchMedia("(prefers-color-scheme: dark)");
 let systemLanguage: Language = "en";
 let renderedLanguage: Language | undefined;
@@ -664,39 +664,15 @@ function canChangeTool(id: ToolId, active: boolean): boolean {
   return current.supported && (current.mode === "off") === active;
 }
 
-function selectActivityMode(mode: ActivityMode): void {
-  activityMode = mode;
-  activityModes.dataset.selection = mode;
-  for (const option of modeChoices) option.checked = option.value === mode;
-  for (const [panel, active] of [[activityDuration, mode === "duration"], [scheduleForm, mode === "schedule"]] as const) {
-    panel.toggleAttribute("data-active", active);
-    panel.toggleAttribute("inert", !active);
-    setAttribute(panel, "aria-hidden", String(!active));
-  }
-  if (mode === "schedule") {
-    setAttribute(activityPower, "aria-describedby", "schedule-description");
-  } else {
-    activityPower.removeAttribute("aria-describedby");
-  }
-}
-
-function renderActivityControls(unavailable: boolean, pending: string): void {
+function renderActivityControls(unavailable: boolean): void {
   const disabled = unavailable || !statuses.activity.supported;
-  for (const option of modeChoices) setDisabled(option, disabled);
-  for (const button of durationButtons) setDisabled(button, disabled || activityMode !== "duration");
-
-  const scheduleUnavailable = disabled || activityMode !== "schedule";
-  const { enabled } = preferences.schedule;
-  for (const field of [start, end, scheduleSave]) setDisabled(field, scheduleUnavailable);
-  if (!enabled && !scheduleUnavailable && document.activeElement === scheduleDisable) scheduleSave.focus();
-  setDisabled(scheduleDisable, scheduleUnavailable || !enabled);
-  setAttribute(scheduleDisable, "aria-hidden", String(!enabled));
-  setAttribute(scheduleSave, "aria-disabled", pending);
-  setAttribute(scheduleDisable, "aria-disabled", pending);
-  setText(scheduleSaveLabel, translate(enabled ? "scheduleApply" : "scheduleEnable"));
-  scheduleState.toggleAttribute("data-enabled", enabled);
-  const state = !enabled ? "scheduleOff" : statuses.activity.mode === "off" ? "scheduleWaiting" : "scheduleOn";
-  setText(scheduleState, translate(state));
+  activityRun.setDisabled(disabled);
+  onboardingRun.setDisabled(disabled);
+  for (const field of [start, end]) setDisabled(field, disabled);
+  const schedule = preferences.activityRun.mode === "schedule";
+  if (schedule) setAttribute(activityPower, "aria-describedby", "schedule-description");
+  else activityPower.removeAttribute("aria-describedby");
+  setText(scheduleState, translate(statuses.activity.mode === "off" ? "scheduleWaiting" : "scheduleOn"));
 }
 
 function renderControls(): void {
@@ -730,7 +706,7 @@ function renderControls(): void {
   setAttribute(startSelected, "aria-disabled", pending);
   setAttribute(stopSelected, "aria-disabled", pending);
 
-  renderActivityControls(unavailable, pending);
+  renderActivityControls(unavailable);
   startToolsOnLaunch.checked = preferences.startToolsOnLaunch;
   setDisabled(startToolsOnLaunch, !loaded);
   for (const button of [...languageButtons, ...themeButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
@@ -772,11 +748,14 @@ function renderPreferences(previous?: Preferences): void {
     activityAwake.dataset.selection = preferences.activityAwake;
     for (const option of activityAwakeChoices) option.checked = option.value === preferences.activityAwake;
   }
-  if (previous?.duration !== preferences.duration) {
-    for (const button of durationButtons) {
-      setAttribute(button, "aria-pressed", String(button.dataset.duration === preferences.duration));
-    }
+  // A control shows the saved choice unless the person is editing it. A device on an older version sends none.
+  for (const control of preferences.activityRun ? [activityRun, onboardingRun] : []) {
+    const shown = control.read();
+    const editing = control.root.contains(document.activeElement);
+    if (!editing && JSON.stringify({ ...shown, ...preferences.activityRun }) !== JSON.stringify(shown)) control.set(preferences.activityRun);
   }
+  if (document.activeElement !== start) start.value = preferences.schedule.start;
+  if (document.activeElement !== end) end.value = preferences.schedule.end;
   if (JSON.stringify(previous?.notifications) !== JSON.stringify(preferences.notifications)) {
     const { mode, sound, soundName } = preferences.notifications;
     for (const button of notificationModeButtons) {
@@ -972,7 +951,7 @@ async function save(next: Preferences): Promise<void> {
   const before = savedPreferences;
   const differs = (pick: (preferences: Preferences) => unknown) =>
     JSON.stringify(pick(next)) !== JSON.stringify(pick(before));
-  const choice = <Key extends PreferenceChoice | "schedule" | "pinned">(
+  const choice = <Key extends PreferenceChoice | "activityRun" | "schedule" | "pinned">(
     key: Key, send: (value: Preferences[Key]) => Promise<void>,
   ): SaveStep => ({
     changed: differs(preferences => preferences[key]),
@@ -989,7 +968,7 @@ async function save(next: Preferences): Promise<void> {
   const steps: SaveStep[] = [
     choice("language", desktop.saveLanguage),
     choice("theme", desktop.saveTheme),
-    choice("duration", desktop.saveDuration),
+    choice("activityRun", desktop.saveActivityRun),
     choice("activityAwake", desktop.saveActivityAwake),
     choice("schedule", desktop.saveSchedule),
     ...tools.map(({ id }): SaveStep => ({
@@ -1073,31 +1052,39 @@ function updateWorker(
   });
 }
 
-function saveSchedule(enabled: boolean): void {
-  if (workerAction) return;
-  const next = enabled
-    ? { enabled, start: start.value, end: end.value }
-    : { ...preferences.schedule, enabled };
-  if (enabled && !scheduleForm.reportValidity()) return;
-  if (enabled && next.start === next.end) {
+/** Saves the start and end of the schedule as they change. Two equal times say so under Activity and wait. */
+function saveSchedule(): void {
+  if (!start.value || !end.value) return;
+  clearFeedback("activity");
+  if (start.value === end.value) {
     feedback.activity = "invalidSchedule";
     delete dismissedFeedback.activity;
-    end.focus();
     renderFeedback();
     return;
   }
-  updateWorker("activity", async () => {
-    await progress.run([{
-      label: () => translate("applyingChanges"),
-      run: async () => {
-        const previous = savedPreferences.schedule;
-        const rescheduled = enabled && (!previous.enabled || previous.start !== next.start || previous.end !== next.end);
-        await save({ ...savedPreferences, schedule: next });
-        setStatuses(await desktop.getStatuses(), rescheduled);
-      },
-    }]);
-    if (enabled && !toolError("activity")) feedback.activity = "saved";
-  });
+  const times = { start: start.value, end: end.value };
+  updatePreference("activity", { key: "schedule", apply: current => ({ ...current, schedule: { ...current.schedule, ...times } }) });
+}
+
+let activityRunDelay: number | undefined;
+
+/** Saves Run for of Activity shortly after an edit, so typing a duration sends one change. A field still empty waits. */
+function queueActivityRun(control: RunForControl): void {
+  window.clearTimeout(activityRunDelay);
+  activityRunDelay = window.setTimeout(() => {
+    let run: RunFor;
+    try {
+      run = control.forSave(savedPreferences.activityRun);
+    } catch (error) {
+      if (!incompleteRunFor(error)) {
+        feedback.activity = errorMessage(error, "saveFailed");
+        renderFeedback();
+      }
+      return;
+    }
+    if (JSON.stringify(run) === JSON.stringify(preferences.activityRun)) return;
+    updatePreference("activity", { key: "activityRun", apply: current => ({ ...current, activityRun: run }) });
+  }, control.read().mode === preferences.activityRun.mode ? 600 : 0);
 }
 
 function cancelCaffeinateAutosave(): void {
@@ -1108,7 +1095,7 @@ function cancelCaffeinateAutosave(): void {
 
 async function applyCaffeinateSettings(settings: CaffeinateSettings): Promise<void> {
   if (JSON.stringify(settings) === JSON.stringify(savedPreferences.caffeinate) &&
-    statuses.caffeinate.error !== "caffeinateReconfigureFailed") return;
+    statuses.caffeinate.error !== "runForSwitchFailed") return;
   caffeinateSaving = true;
   ++statusRevision;
   try {
@@ -1146,8 +1133,7 @@ function flushCaffeinateAutosave(): void {
         }]);
       }
     } catch (error) {
-      const incomplete = error === "caffeinateInvalidPid" || error === "caffeinateInvalidDuration";
-      if (edit === caffeinateEditRevision && !incomplete) {
+      if (edit === caffeinateEditRevision && !incompleteRunFor(error)) {
         feedback.caffeinate = errorMessage(error, "saveFailed");
       }
     } finally {
@@ -1242,7 +1228,7 @@ powerButtons.forEach(button => button.addEventListener("click", () => {
     return;
   }
   updateWorker(target, async requested => {
-    if (id === "activity" && active && requested.duration !== savedPreferences.duration) throw "saveFailed";
+    if (id === "activity" && active && JSON.stringify(requested.activityRun) !== JSON.stringify(savedPreferences.activityRun)) throw "saveFailed";
     if (target === "tools") {
       await runToolChanges([id], active, id);
       return;
@@ -1271,7 +1257,7 @@ function changeSelected(active: boolean): void {
     if (tools.some(({ id }) => requested.quickStart[id] !== savedPreferences.quickStart[id])) throw "saveFailed";
     setStatuses(await desktop.getStatuses());
     const ids = tools.filter(({ id }) => requested.quickStart[id] && canChangeTool(id, active)).map(({ id }) => id);
-    if (active && ids.includes("activity") && requested.duration !== savedPreferences.duration) throw "saveFailed";
+    if (active && ids.includes("activity") && JSON.stringify(requested.activityRun) !== JSON.stringify(savedPreferences.activityRun)) throw "saveFailed";
     await runToolChanges(ids, active, active ? "selectedStartFailed" : "selectedStopFailed");
     if (active) await proxy.launchQuickStart();
   }, { fallback: "workerUnavailable", keepQuickStartLayout: true });
@@ -1279,9 +1265,6 @@ function changeSelected(active: boolean): void {
 
 startSelected.addEventListener("click", () => changeSelected(true));
 stopSelected.addEventListener("click", () => changeSelected(false));
-durationButtons.forEach(button => button.addEventListener("click", () => {
-  updateChoice("activity", "duration", button.dataset.duration as Duration);
-}));
 languageButtons.forEach(button => button.addEventListener("click", () => {
   updateChoice("settings", "language", button.dataset.language as Preferences["language"]);
 }));
@@ -1353,16 +1336,8 @@ hideWhileSharing.addEventListener("change", () => {
   }
   updateChoice("settings", "hideWhileSharing", hideWhileSharing.checked);
 });
-modeChoices.forEach(option => option.addEventListener("change", () => {
-  if (!option.checked) return;
-  selectActivityMode(option.value as ActivityMode);
-  renderControls();
-}));
-scheduleDisable.addEventListener("click", () => saveSchedule(false));
-scheduleForm.addEventListener("submit", event => {
-  event.preventDefault();
-  saveSchedule(true);
-});
+for (const field of [start, end]) field.addEventListener("change", saveSchedule);
+scheduleForm.addEventListener("submit", event => event.preventDefault());
 caffeinate.onChange(queueCaffeinateAutosave);
 for (const button of permissionWarnings) {
   button.addEventListener("pointerenter", event => {
@@ -1553,9 +1528,10 @@ async function initialize(): Promise<void> {
       preferences = savedPreferences;
       loaded = true;
     }
-    selectActivityMode(preferences.schedule.enabled ? "schedule" : "duration");
-    start.value = preferences.schedule.start;
-    end.value = preferences.schedule.end;
+    if (preferences.activityRun) {
+      activityRun.set(preferences.activityRun);
+      onboardingRun.set(preferences.activityRun);
+    }
     caffeinate.set(preferences.caffeinate);
     desktop.startPreviewTools(preferences);
   } catch {

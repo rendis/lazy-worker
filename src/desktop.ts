@@ -16,13 +16,13 @@ import notesIcon from "./assets/apps/notes.svg";
 import safariIcon from "./assets/apps/safari.svg";
 
 export type Theme = "system" | "light" | "dark";
-export type Duration = "minutes15" | "minutes30" | "hour" | "untilStopped";
+/** How long a tool runs (`RunFor` in `src-tauri/src/run_for.rs`). `seconds` and `pid` stay while another mode is chosen. */
+export type RunMode = "untilStopped" | "timer" | "process" | "schedule";
+export type RunFor = { mode: RunMode; seconds: number; pid: number | null };
 export type CaffeinateFlag = "i" | "d" | "m" | "s" | "u";
-export type CaffeinateSettings = {
-  mode: "untilStopped" | "timer" | "process";
+export type CaffeinateSettings = RunFor & {
+  mode: Exclude<RunMode, "schedule">;
   flags: Record<CaffeinateFlag, boolean>;
-  seconds: number;
-  pid: number | null;
 };
 export type ProxyApp = {
   id: string;
@@ -238,7 +238,8 @@ export type AppNotification = {
 export type Preferences = {
   language: Language | "system";
   theme: Theme;
-  duration: Duration;
+  /** How long Activity runs. In Schedule mode `schedule.enabled` is on. */
+  activityRun: RunFor;
   schedule: { enabled: boolean; start: string; end: string };
   quickStart: Record<ToolId, boolean>;
   startToolsOnLaunch: boolean;
@@ -445,7 +446,7 @@ export type DevicesOverview = {
 export const defaults: Preferences = {
   language: "system",
   theme: "system",
-  duration: "minutes15",
+  activityRun: { mode: "timer", seconds: 900, pid: null },
   schedule: { enabled: false, start: "09:00", end: "17:00" },
   quickStart: { activity: false, caffeinate: false, proxy: false },
   startToolsOnLaunch: false,
@@ -495,17 +496,12 @@ const macApp = native && navigator.userAgent.includes("Macintosh");
 const previewKey = "lazy-worker-preview-preferences";
 const previewSessions = new Map<ToolId, PreviewSession>();
 const previewErrors = new Map<ToolId, string>();
-const activityDurations: Record<Duration, number | null> = {
-  minutes15: 900,
-  minutes30: 1800,
-  hour: 3600,
-  untilStopped: null,
-};
 
 function loadPreviewPreferences(): Preferences {
   const stored = localStorage.getItem(previewKey);
   if (!stored) return defaults;
   const saved = JSON.parse(stored) as Omit<Partial<Preferences>, "caffeinate"> & {
+    duration?: "minutes15" | "minutes30" | "hour" | "untilStopped";
     caffeinate?: Omit<Partial<CaffeinateSettings>, "mode"> & { mode?: CaffeinateSettings["mode"] | "command" };
   };
   const { mode, flags, seconds, pid } = saved.caffeinate ?? {};
@@ -518,9 +514,17 @@ function loadPreviewPreferences(): Preferences {
     : provider && !route ? { kind: "provider", server: provider } : { kind: "plan" };
   // The address list and the typed server address of before are gone.
   const { allowed: _allowed, server: _server, ...savedProxy } = (saved.proxy ?? {}) as Partial<ProxySettings> & { allowed?: unknown; server?: unknown };
+  // A preview saved before Run for moves its duration and schedule as the native migration does.
+  const { duration, ...current } = saved;
+  const oldSeconds = { minutes15: 900, minutes30: 1800, hour: 3600, untilStopped: 900 };
+  const activityRun: RunFor = saved.activityRun ?? (duration
+    ? { mode: duration === "untilStopped" ? "untilStopped" : "timer", seconds: oldSeconds[duration], pid: null }
+    : defaults.activityRun);
+  if (!saved.activityRun && saved.schedule?.enabled) activityRun.mode = "schedule";
   return {
     ...defaults,
-    ...saved,
+    ...current,
+    activityRun,
     quickStart: { ...defaults.quickStart, ...saved.quickStart },
     lastUsed: { ...defaults.lastUsed, ...saved.lastUsed },
     notifications: { ...defaults.notifications, ...saved.notifications },
@@ -727,16 +731,32 @@ function previewStatuses(): Statuses {
   return { activity: previewStatus("activity"), caffeinate: previewStatus("caffeinate"), proxy: previewStatus("proxy") };
 }
 
-function previewCaffeinateError(settings: CaffeinateSettings): string | null {
-  if (!Object.values(settings.flags).some(Boolean)) return "caffeinateNoFlags";
-  const { mode, seconds, pid } = settings;
+/** The check of `RunFor::validate`. */
+function previewRunError({ mode, seconds, pid }: RunFor): string | null {
   if (mode === "timer" && (!Number.isInteger(seconds) || seconds < 1 || seconds > 4_294_967_295)) {
-    return "caffeinateInvalidDuration";
+    return "runForInvalidDuration";
   }
   if (mode === "process" && (pid === null || !Number.isInteger(pid) || pid < 1 || pid > 2_147_483_647)) {
-    return "caffeinateInvalidPid";
+    return "runForInvalidPid";
   }
   return null;
+}
+
+function previewCaffeinateError(settings: CaffeinateSettings): string | null {
+  if (!Object.values(settings.flags).some(Boolean)) return "caffeinateNoFlags";
+  return previewRunError(settings);
+}
+
+/** The seconds a session of `run` lasts in a preview. A process runs until stopped there, and a schedule until its end. */
+function previewRunSeconds(run: RunFor, schedule: Preferences["schedule"]): number | null {
+  if (run.mode === "timer") return run.seconds;
+  if (run.mode !== "schedule") return null;
+  const [hours, minutes] = schedule.end.split(":").map(Number);
+  const now = new Date();
+  const end = new Date(now);
+  end.setHours(hours, minutes, 0, 0);
+  if (end <= now) end.setDate(end.getDate() + 1);
+  return Math.round((end.getTime() - now.getTime()) / 1000);
 }
 
 function setPreviewActive(id: ToolId, active: boolean, preferences: Preferences): void {
@@ -748,14 +768,14 @@ function setPreviewActive(id: ToolId, active: boolean, preferences: Preferences)
   if (previewStatus(id).mode !== "off") return;
 
   const settings = id === "caffeinate" ? preferences.caffeinate : undefined;
-  const error = settings && previewCaffeinateError(settings);
+  const error = settings ? previewCaffeinateError(settings) : id === "activity" ? previewRunError(preferences.activityRun) : null;
   if (error) {
     previewErrors.set(id, error);
     return;
   }
   const duration = settings
-    ? (settings.mode === "timer" ? settings.seconds : null)
-    : activityDurations[preferences.duration];
+    ? previewRunSeconds(settings, preferences.schedule)
+    : id === "activity" ? previewRunSeconds(preferences.activityRun, preferences.schedule) : null;
   previewSessions.set(id, { started: performance.now(), duration, caffeinate: settings });
   // The app records when a tool starts, as the native side does.
   savePreview(current => ({ ...current, lastUsed: { ...current.lastUsed, [id]: Date.now() } }));
@@ -1442,9 +1462,13 @@ export const desktop = {
     if (native) return call("setTheme", { theme });
     savePreview(current => ({ ...current, theme }));
   },
-  async saveDuration(duration: Duration): Promise<void> {
-    if (native) return call("setDuration", { duration });
-    savePreview(current => ({ ...current, duration }));
+  async saveActivityRun(run: RunFor): Promise<void> {
+    if (native) return call("setActivityRun", { run });
+    const error = previewRunError(run);
+    if (error) throw error;
+    savePreview(current => ({ ...current, activityRun: run, schedule: { ...current.schedule, enabled: run.mode === "schedule" } }));
+    const session = previewSessions.get("activity");
+    if (session) previewSessions.set("activity", { started: performance.now(), duration: previewRunSeconds(run, loadPreviewPreferences().schedule) });
   },
   async saveActivityAwake(awake: ActivityAwake): Promise<void> {
     if (native) return call("setActivityAwake", { awake });
@@ -1452,7 +1476,7 @@ export const desktop = {
   },
   async saveSchedule(schedule: Preferences["schedule"]): Promise<void> {
     if (native) return call("setSchedule", { schedule });
-    savePreview(current => ({ ...current, schedule }));
+    savePreview(current => ({ ...current, schedule: { ...schedule, enabled: current.activityRun.mode === "schedule" } }));
   },
   async saveQuickStart(tool: ToolId, include: boolean): Promise<void> {
     if (native) return call("setQuickStart", { tool, include });
