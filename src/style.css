@@ -238,10 +238,13 @@ p, h1, h2 { margin: 0; }
 }
 
 main { --card-width: 260px; --view-width: 1120px; min-width: 0; padding: 33px var(--content-inset) 26px; }
-/* Every view uses one frame: the same width and the same left edge. It stays anchored at the left, so a change of
-   the panel size never moves it: the web view learns a new size late during the system's window animation, and any
-   layout that follows the width would jump. A wider panel gives the views room on the right. */
-main > [data-module-view] { max-width: var(--view-width); }
+/* A larger window gives the views room up to a width that still reads in one glance, centered so the space left over
+   is shared on both sides. A row of settings keeps its label near its control. Views of cards take a wider column and
+   more cards to a row. */
+/* Every view uses one frame: the same width and the same left edge, so a change of view never moves the page sideways. */
+main > [data-module-view] { max-width: var(--view-width); margin-left: var(--center-shift, 0px); }
+/* `src/glide.ts` sets the shift. It glides only after a resize ends, so content never moves while the panel changes size. */
+main[data-gliding] > [data-module-view] { transition: margin-left .32s var(--selection-easing); }
 [data-module-view]:not([hidden]) { animation: view-in .2s ease-out; }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
