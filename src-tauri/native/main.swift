@@ -79,9 +79,19 @@ guard idleSeconds() != nil else {
     exit(EXIT_FAILURE)
 }
 
+// "always" keeps the Mac from idle sleep on battery too. Otherwise, as Caffeinate's -s does,
+// it prevents system sleep, which macOS honors only on the charger.
+let awakeArgument = CommandLine.arguments.firstIndex(of: "--awake").map { $0 + 1 }
+let awakeAlways = awakeArgument.map {
+    $0 < CommandLine.arguments.count && CommandLine.arguments[$0] == "always"
+} ?? false
+let assertionType = awakeAlways
+    ? kIOPMAssertionTypePreventUserIdleSystemSleep
+    : kIOPMAssertionTypePreventSystemSleep
+
 var assertion = IOPMAssertionID(0)
 let result = IOPMAssertionCreateWithName(
-    kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+    assertionType as CFString,
     IOPMAssertionLevel(kIOPMAssertionLevelOn),
     "Lazy Worker activity session" as CFString,
     &assertion

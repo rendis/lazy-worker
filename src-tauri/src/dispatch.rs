@@ -12,8 +12,8 @@ use crate::{
     lid::LidMode,
     inbox,
     preferences::{
-        Language, ManualDuration, NotificationMode, NotificationSettings, Preferences, Schedule,
-        SoundName, Theme,
+        ActivityAwake, Language, ManualDuration, NotificationMode, NotificationSettings, Preferences,
+        Schedule, SoundName, Theme,
     },
     proxy,
     proxy::{ProxyApp, Role},
@@ -194,6 +194,7 @@ pub enum Request {
     SetLanguage { language: Language },
     SetTheme { theme: Theme },
     SetDuration { duration: ManualDuration },
+    SetActivityAwake { awake: ActivityAwake },
     SetSchedule { schedule: Schedule },
     SetQuickStart { tool: ToolId, include: bool },
     SetStartToolsOnLaunch { enabled: bool },
@@ -496,6 +497,7 @@ impl Request {
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetDuration { .. }
+            | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetHideWhileSharing { .. }
             | Self::SetSeenVersion { .. }
@@ -747,6 +749,7 @@ impl Request {
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetDuration { .. }
+            | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetQuickStart { .. }
             | Self::SetStartToolsOnLaunch { .. }
@@ -901,6 +904,7 @@ impl Request {
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetDuration { .. }
+            | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetQuickStart { .. }
             | Self::SetStartToolsOnLaunch { .. }
@@ -2299,6 +2303,7 @@ async fn run(
         Request::SetLanguage { language } => update(app, controller, |p| p.language = language),
         Request::SetTheme { theme } => update(app, controller, |p| p.theme = theme),
         Request::SetDuration { duration } => update(app, controller, |p| p.duration = duration),
+        Request::SetActivityAwake { awake } => update(app, controller, |p| p.activity_awake = awake),
         Request::SetSchedule { schedule } => update(app, controller, |p| p.schedule = schedule),
         Request::SetQuickStart { tool, include } => update(app, controller, |p| match tool {
             ToolId::Activity => p.quick_start.activity = include,
