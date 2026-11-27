@@ -16,7 +16,7 @@ import { tools } from "./modules";
 import { anyIcon } from "./cards";
 import { collapse, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
 import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
-import { mountTabs } from "./tabs";
+import { tabset, type TabSpec } from "./tabs";
 import { mountWindow } from "./windows";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
 import { age, formatClock, formatCountdown, formatMoment, formatSession, type AgeUnit } from "./time";
@@ -521,30 +521,10 @@ export function mountDevices(host: Host) {
     return { root, query: (): string => input.value.trim().toLocaleLowerCase() };
   }
 
-  type TabSpec = { id: string; title: Message; panel: HTMLElement };
-
-  /**
-   * The tabs of a device: a bar that looks like the app's segmented choices, and one visible panel under it.
-   * The choice is kept for the device. `mountTabs` gives the bar its behavior.
-   */
-  function tabset(key: string, label: string, specs: readonly TabSpec[], summaries: boolean, onSelect: (id: string) => void) {
-    const base = `device-tabs-${++sequence}`;
-    const bar = h("div", { class: "segments tab-segments", role: "tablist", "aria-label": label });
-    bar.toggleAttribute("data-summaries", summaries);
-    const container = h("div", { class: "tab-panels" });
-    for (const spec of specs) {
-      spec.panel.classList.add("tab-panel");
-      spec.panel.setAttribute("role", "tabpanel");
-      spec.panel.id = `${base}-${spec.id}`;
-      spec.panel.setAttribute("aria-labelledby", `${base}-${spec.id}-tab`);
-      container.append(spec.panel);
-      bar.append(h("button", {
-        type: "button", role: "tab", id: `${base}-${spec.id}-tab`, "aria-controls": spec.panel.id, "data-tab": spec.id,
-        "aria-selected": "false", tabindex: "-1",
-      }, h("span", { class: "tab-title" }, t(spec.title)), h("span", { class: "tab-summary" })));
-    }
-    bar.append(h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-    const tabs = mountTabs(bar, specs.map(spec => spec.panel), {
+  /** The tabs of a device. The choice is kept for the device. */
+  function deviceTabs(key: string, label: string, specs: readonly TabSpec[], summaries: boolean, onSelect: (id: string) => void) {
+    const tabs = tabset({
+      id: `device-tabs-${++sequence}`, label, translate: t, tabs: specs, summaries,
       initial: tabOf(key, specs.map(spec => spec.id)),
       onSelect: id => {
         tabChoices = { ...tabChoices, [key]: id };
@@ -553,7 +533,7 @@ export function mountDevices(host: Host) {
       },
     });
     return {
-      root: h("div", { class: "device-tabs", "data-device": key === "this" ? "this" : "other" }, bar, container),
+      root: h("div", { class: "device-tabs", "data-device": key === "this" ? "this" : "other" }, tabs.bar, tabs.panels),
       selected: tabs.selected,
       select: tabs.select,
       summary: tabs.summary,
@@ -1114,7 +1094,7 @@ export function mountDevices(host: Host) {
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
     const accessBody = tabBody(access.root, screenRow, pairingRow, cut);
-    const tabs = tabset("this", t("tabListThis"), [
+    const tabs = deviceTabs("this", t("tabListThis"), [
       { id: "access", title: "tabAccess", panel: tabColumn(accessBody) },
       { id: "who", title: "tabWho", panel: tabColumn(controllersBody) },
       {
@@ -2936,7 +2916,7 @@ export function mountDevices(host: Host) {
     const connectBody = tabBody(h("div", { class: "device-rows" }, terminalRow, screenRow, filesRow));
 
     const share = shareTab(device);
-    const tabs = tabset(key, fill(t("tabListOther"), { name: device.name }), [
+    const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
       { id: "tools", title: "tools", panel: tabColumn(toolsBody) },
       { id: "apps", title: "sectionApplications", panel: tabColumn(appsBody) },
       { id: "actions", title: "sectionActions", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },

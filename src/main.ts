@@ -19,6 +19,7 @@ import {
 import { messages, type Language, type Message } from "./messages";
 import { setAttribute, setCollapse, setText } from "./dom";
 import { mountGlide } from "./glide";
+import { mountSegments } from "./segments";
 import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId, type ToolState } from "./modules";
 import { mountOperationProgress } from "./operation-progress";
@@ -26,7 +27,7 @@ import { mountChangelog, releasesSince } from "./changelog";
 import { mountOnboarding } from "./onboarding";
 import { mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
-import { mountTabs } from "./tabs";
+import { tabset } from "./tabs";
 import { isLinkError, refusal, type Reason, type Session } from "./remote";
 import { formatSession, SESSION_WIDTH } from "./time";
 import { mountUpdateNotice } from "./update-notice";
@@ -49,6 +50,7 @@ document.documentElement.style.setProperty("--session-width", `${SESSION_WIDTH}c
 document.documentElement.style.setProperty("--bell-age-width", `${BELL_AGE_WIDTH}ch`);
 const translateSidebar = mountSidebar();
 mountGlide();
+mountSegments();
 const updateToolOrder = mountTools(pinned => updatePreference("tools", {
   key: "pinned",
   apply: current => ({ ...current, pinned }),
@@ -117,6 +119,34 @@ const notificationPermissionAction = element<HTMLButtonElement>("notification-pe
 /** Whether macOS lets the app show banners, as last read. */
 let notificationPermissionState: NotificationPermission = "unknown";
 const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-play");
+const settingsTabKey = "lazy-worker-settings-tab";
+/** The tabs of Settings. The last tab chosen shows again, and a tab whose content waits for the person carries a dot. */
+const settingsTabs = tabset({
+  id: "settings",
+  label: messages.en.settings,
+  translate: key => messages.en[key],
+  tabs: ([
+    ["general", "settingsGeneral"], ["notifications", "notifications"], ["privacy", "settingsPrivacy"], ["about", "settingsAbout"],
+  ] as const).map(([id, title]) => ({ id, title, panel: element(`settings-panel-${id}`) })),
+  summaries: true,
+  initial: (() => {
+    try {
+      return localStorage.getItem(settingsTabKey) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  })(),
+  onSelect: id => {
+    try {
+      localStorage.setItem(settingsTabKey, id);
+    } catch {
+      // Without storage Settings opens on its first tab next time.
+    }
+  },
+});
+settingsTabs.bar.dataset.label = "settings";
+element("settings-preferences").prepend(settingsTabs.bar, settingsTabs.panels);
+
 const translated = document.querySelectorAll<HTMLElement>("[data-text]");
 const accessibleLabels = document.querySelectorAll<HTMLElement>("[data-label]");
 const translatedTips = document.querySelectorAll<HTMLElement>("[data-tip-text]");
@@ -150,25 +180,6 @@ const activityWarning = document.querySelector<HTMLButtonElement>('[data-permiss
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
 element("settings-presentation").hidden = !desktop.showPresentationPrivacy;
 element("login-launch-setting").hidden = !desktop.macApp;
-const settingsTabKey = "lazy-worker-settings-tab";
-/** The tabs of Settings. The last tab chosen shows again, and a tab whose content waits for the person carries a dot. */
-const settingsTabs = mountTabs(element("settings-tabs"), [...document.querySelectorAll<HTMLElement>(".settings-panel")], {
-  initial: (() => {
-    try {
-      return localStorage.getItem(settingsTabKey) ?? undefined;
-    } catch {
-      return undefined;
-    }
-  })(),
-  onSelect: id => {
-    try {
-      localStorage.setItem(settingsTabKey, id);
-    } catch {
-      // Without storage Settings opens on its first tab next time.
-    }
-  },
-});
-
 type ActivityMode = "duration" | "schedule";
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };

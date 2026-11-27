@@ -1,5 +1,6 @@
 import "./tabs.css";
-import { setAttribute } from "./dom";
+import { h, setAttribute } from "./dom";
+import type { Message } from "./messages";
 import { durations, fadeText, inTiming, outTiming, reducedMotion } from "./motion";
 
 export type Tabs = {
@@ -9,16 +10,57 @@ export type Tabs = {
   summary(id: string, text: string, dot?: boolean | "pending"): void;
 };
 
+export type TabSpec = { id: string; title: Message; panel: HTMLElement };
+
 /**
- * Gives a tab bar its behavior. The bar is a `.segments.tab-segments` element with `role="tablist"`. Each tab button has
- * `data-tab` and names its panel through `aria-controls`; a button that is `hidden` when this runs is left out. Every panel has the same height,
- * so a change of tab only fades the panels over each other. The panels keep their elements, so a row in a hidden panel keeps updating.
+ * Builds a tab bar and its panels: one `.segments.tab-segments` tablist, a tab for each panel with its title and its
+ * summary badge, and the `.tab-panels` box that holds the panels. A panel that is `hidden` when this runs, such as a
+ * local-only one in a window that controls another device, gets no tab. `id` names the tabs `<id>-tab-<tab>` and the
+ * panels `<id>-panel-<tab>`. The titles come from `translate` now, and their `data-text` lets a page that translates
+ * its markup set them again. `label` names the bar for assistive technology.
  */
-export function mountTabs(
+export function tabset(options: {
+  id: string;
+  label: string;
+  translate: (key: Message) => string;
+  tabs: readonly TabSpec[];
+  /** Whether the tabs show their summary badge. */
+  summaries?: boolean;
+  initial?: string;
+  onSelect?: (id: string) => void;
+}): Tabs & { bar: HTMLElement; panels: HTMLElement } {
+  const { id: base, translate } = options;
+  const shown = options.tabs.filter(spec => !spec.panel.hidden);
+  const bar = h("div", {
+    class: "segments tab-segments", role: "tablist", "aria-label": options.label,
+    "data-summaries": options.summaries ?? false,
+  });
+  const panels = h("div", { class: "tab-panels" });
+  for (const spec of shown) {
+    const tab = `${base}-tab-${spec.id}`;
+    spec.panel.classList.add("tab-panel");
+    spec.panel.setAttribute("role", "tabpanel");
+    spec.panel.id = `${base}-panel-${spec.id}`;
+    spec.panel.setAttribute("aria-labelledby", tab);
+    panels.append(spec.panel);
+    bar.append(h("button", {
+      type: "button", role: "tab", id: tab, "aria-controls": spec.panel.id, "data-tab": spec.id,
+      "aria-selected": "false", tabindex: "-1",
+    }, h("span", { class: "tab-title", "data-text": spec.title }, translate(spec.title)), h("span", { class: "tab-summary" })));
+  }
+  bar.append(h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+  const tabs = mountTabs(bar, shown.map(spec => spec.panel), options);
+  return { ...tabs, bar, panels };
+}
+
+/**
+ * Gives a tab bar its behavior. Every panel has the same height, so a change of tab only fades the panels over each
+ * other. The panels keep their elements, so a row in a hidden panel keeps updating.
+ */
+function mountTabs(
   bar: HTMLElement, panels: readonly HTMLElement[], options: { initial?: string; onSelect?: (id: string) => void } = {},
 ): Tabs {
   const entries = [...bar.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    .filter(button => !button.hidden)
     .map(button => ({
       id: button.dataset.tab!,
       button,
@@ -27,15 +69,13 @@ export function mountTabs(
     }));
   const ids = entries.map(entry => entry.id);
   let current = options.initial !== undefined && ids.includes(options.initial) ? options.initial : ids[0];
-  bar.style.setProperty("--segment-count", String(entries.length));
   let token = 0;
 
   const paint = (id: string): void => {
-    entries.forEach(({ id: entryId, button }, index) => {
+    entries.forEach(({ id: entryId, button }) => {
       const selected = entryId === id;
       setAttribute(button, "aria-selected", String(selected));
       setAttribute(button, "tabindex", selected ? "0" : "-1");
-      if (selected) bar.style.setProperty("--segment-position", String(index));
     });
     bar.dataset.selection = id;
   };

@@ -87,7 +87,7 @@ export function mountFilesGrantWindow(host: Host) {
       button.addEventListener("click", () => onPick(id));
       return { id, button };
     });
-    const group = h("div", { class: "segments segment-icons files-choice", role: "group", style: `--segment-count: ${items.length}` },
+    const group = h("div", { class: "segments segment-icons files-choice", role: "group" },
       ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
     bind(group, label, "aria-label");
     return {

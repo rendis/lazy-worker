@@ -1,6 +1,6 @@
 /* A tab bar is the app's segmented choice on one line, and its panels all have one height (`--tab-panel-height`),
    so a change of tab only fades. `mountTabs` in tabs.ts gives the bar its behavior. */
-.tab-segments { display: grid; width: 100%; margin-block-end: 4px; --segment-count: 2; }
+.tab-segments { display: grid; width: 100%; margin-block-end: 4px; }
 .tab-segments button { min-height: 34px; padding-inline: 8px; }
 .tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab-summary {
