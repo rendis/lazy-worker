@@ -104,8 +104,10 @@ pub const LIMITS: Limits = Limits {
     max_idle: Duration::from_secs(10 * 60),
     open_timeout: Duration::from_secs(30),
     tick: Duration::from_secs(2),
-    backoff: Duration::from_secs(5),
-    backoff_max: Duration::from_secs(120),
+    backoff: Duration::from_secs(3),
+    // A device that restarts, as after an update, is back within seconds, and an app opened there meanwhile
+    // waits for these channels. A device that is gone costs one connection attempt each time.
+    backoff_max: Duration::from_secs(15),
 };
 
 /// How long the device has to close a served connection after the answer ended.
