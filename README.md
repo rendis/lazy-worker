@@ -94,12 +94,16 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Server: runs the Pass-through, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this Mac only.
 - Server: serves only your paired computers with Control, over SSH. It reaches the public internet only, on ports 443 and 80, never this Mac or its network.
 - Server: shows how many computers use it now, and each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
-- Client: lists each paired computer with its Pass-through first, and turns that Pass-through on or off from here.
+- Server: says on each card how many of your computers get it.
+- Server: lets the person here decide whether a computer with Control may turn its Pass-through and provider servers on or off.
+- Client: gives each tool a card with a route chip that lists every server, on this Mac and on each paired computer, and turns one that is off on from here.
+- Client: keeps the chosen route, and says on the card where the tool leaves from, or why it cannot open now.
 - Client: opens Claude Code or Codex through the Pass-through of another computer, with a proxy key that only that launch has. It detects which tools are installed.
 - Client: opens Claude or Codex straight from this Mac, as the desktop app or as the command-line tool.
 - Client: shows the command behind each tool. You can copy it, edit it, or restore it.
 - Client: runs commands of your own for other tools, each with a name and an icon. Through a Pass-through, a command gets the proxy in `HTTPS_PROXY`.
 - Hub: shares what it has on, its Pass-through, provider servers, and Claude sign-in, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
+- Hub: signs in to Claude with one button, and keeps the token in the Keychain without showing it.
 
 **Devices**
 
