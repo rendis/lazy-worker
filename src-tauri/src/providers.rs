@@ -13,14 +13,10 @@
 //! A server that is off is used by nobody: no launch here, no stream of another device, and no model
 //! list. Its power button is the one switch.
 //!
-//! The Claude sign-in of this Mac (`claude_plan`) is a key of the same kind, which this Mac shares as a
-//! hub. A launch on a device uses the one its hub shares (`launch_claude_plan`).
-//!
 //! Every launch may also give its line to copy instead of opening it (`Delivery::Copy`): the person
 //! runs it in any terminal, and its token lives until revoked, idle for `sessions::COPY_IDLE`, its
 //! route ends, or the app quits. Only the pasteboard gets the full line, marked concealed.
 
-mod claude_plan;
 mod gateway;
 mod keys;
 pub mod launch;
@@ -28,7 +24,6 @@ mod pass_through;
 mod relay;
 mod sessions;
 mod settings;
-mod sign_in;
 mod templates;
 pub mod tls_check;
 mod upstream;
@@ -123,6 +118,8 @@ pub enum Delivery<'a> {
 pub const MASK: &str = "•••";
 /// The token of a preview, which `MASK` replaces.
 const PREVIEW_TOKEN: &str = "lw_preview";
+/// The Keychain account where an earlier test build kept a Claude sign-in (`warm_up` removes it).
+const OLD_CLAUDE_SIGN_IN: &str = "claude-plan";
 
 /// A line of a launch, for any terminal. `shown` never holds a token. `secret` is the full line of a
 /// copy, for the pasteboard only.
@@ -185,8 +182,6 @@ struct Inner {
     /// The program the `.command` script starts for the hand-off.
     program: PathBuf,
     scripts: PathBuf,
-    /// Where the Claude sign-in goes: `claude_plan::UPSTREAM`, or a stub of a test.
-    claude_upstream: std::sync::OnceLock<String>,
 }
 
 #[derive(Clone)]
@@ -215,7 +210,6 @@ fn config(server: &ProviderServer, key: Option<keys::Secret>) -> Config {
             .map(|header| (header.name.clone(), header.value.clone()))
             .collect(),
         key,
-        extra_forwarded: &[],
     }
 }
 
@@ -244,14 +238,7 @@ impl Providers {
             handoff,
             program,
             scripts,
-            claude_upstream: std::sync::OnceLock::new(),
         }))
-    }
-
-    /// Sends the Claude sign-in to a stub instead of the Anthropic API, for a test.
-    #[cfg(test)]
-    pub fn set_claude_upstream(&self, base: &str) {
-        let _ = self.0.claude_upstream.set(base.to_owned());
     }
 
     /// The store of this system: the Keychain on macOS, nothing elsewhere.
@@ -294,7 +281,10 @@ impl Providers {
         if self.0.warmed.swap(true, Ordering::AcqRel) {
             return;
         }
-        for id in servers.iter().map(|server| server.id.as_str()).chain([claude_plan::ID]) {
+        // An earlier test build kept a Claude sign-in under this account. It is no longer used, so it
+        // goes once here and no secret stays behind. Its value is never read.
+        let _ = self.0.keys.delete(OLD_CLAUDE_SIGN_IN);
+        for id in servers.iter().map(|server| server.id.as_str()) {
             match self.0.keys.get(id) {
                 // The key is wiped when it drops here.
                 Ok(key) => drop(key),
@@ -631,38 +621,11 @@ impl Providers {
             key_header: settings::KeyHeader::Bearer,
             headers: Vec::new(),
             key: None,
-            extra_forwarded: &[],
         };
         let gateway = Gateway::start_relay(config, self.0.sessions.clone(), self.0.log.clone(), relay)?;
         let port = gateway.port();
         self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
         self.start_session(launch, &key, Route::Own, None, delivery, |token| launch::plan(client, server, port, token, model, None, shell))
-    }
-
-    /// Opens Claude Code with the Claude sign-in that the hub `hub` shares with this device. A gateway
-    /// of this launch takes its requests with a token of its own, which Claude Code holds as its sign-in
-    /// token, and relays each over a standby channel of the hub, which puts its sign-in in. It ends with
-    /// the client.
-    pub fn launch_claude_plan(&self, hub: &str, delivery: Delivery, streams: Arc<dyn DeviceStreams>) -> Result<Option<Line>, &'static str> {
-        if let Delivery::Preview = delivery {
-            return Ok(Some(Line::preview(&launch::claude_plan_plan(0, PREVIEW_TOKEN))));
-        }
-        let launch = random_hex(8);
-        // A name that no server of this Mac has, so a token of this launch opens nothing else.
-        let key = format!("{hub}/{}", claude_plan::ID);
-        let config = Config {
-            server: key.clone(),
-            anthropic_url: None,
-            responses_url: None,
-            key_header: settings::KeyHeader::Bearer,
-            headers: Vec::new(),
-            key: None,
-            extra_forwarded: &claude_plan::FORWARDED,
-        };
-        let gateway = Gateway::start_relay(config, self.0.sessions.clone(), self.0.log.clone(), relay::Relay::claude_plan(hub, streams))?;
-        let port = gateway.port();
-        self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
-        self.start_session(launch, &key, Route::Own, None, delivery, |token| Ok(launch::claude_plan_plan(port, token)))
     }
 
     /// Opens a client whose plan leaves through the Pass-through of the paired device `device`. A
@@ -895,61 +858,6 @@ impl Providers {
     pub fn end_copies(&self, keep: impl Fn(&Copied) -> bool) {
         let ended = self.0.sessions.revoke(|session| session.copy.as_ref().is_some_and(|copy| !keep(copy)));
         self.cleanup(ended);
-    }
-
-    pub fn has_claude_plan(&self) -> Result<bool, &'static str> {
-        self.0.keys.has(claude_plan::ID)
-    }
-
-    /// Keeps the Claude sign-in of this Mac in the Keychain. No request answers it.
-    pub fn set_claude_plan(&self, token: &str) -> Result<(), &'static str> {
-        claude_plan::check_token(token)?;
-        self.0.keys.set(claude_plan::ID, token)
-    }
-
-    /// Signs in with `claude setup-token`, whose browser approval the person gives, and keeps the token
-    /// it prints in the Keychain. The token is never shown, logged, or answered.
-    pub fn sign_in_claude_plan(&self) -> Result<(), &'static str> {
-        let _busy = sign_in::Busy::take()?;
-        let program = crate::proxy::find_command("claude").ok_or("claudeNotFound")?;
-        let path = crate::proxy::command_path().ok_or("claudeNotFound")?;
-        let token = sign_in::capture(&program, &["setup-token"], &path, sign_in::TIMEOUT)?;
-        let token = token.as_str().ok_or("claudeSignInFailed")?;
-        claude_plan::check_token(token)?;
-        self.0.keys.set(claude_plan::ID, token)
-    }
-
-    /// Ends a sign-in that waits for the browser. It answers `claudeSignInCancelled`.
-    pub fn cancel_claude_sign_in(&self) {
-        sign_in::cancel();
-    }
-
-    pub fn delete_claude_plan(&self) -> Result<(), &'static str> {
-        self.0.keys.delete(claude_plan::ID)
-    }
-
-    /// Asks the Anthropic API for its models with a token just pasted, or with the saved one.
-    pub fn test_claude_plan(&self, token: Option<&str>) -> Result<TestResult, &'static str> {
-        let key = match token.map(str::trim).filter(|token| !token.is_empty()) {
-            Some(token) => {
-                claude_plan::check_token(token)?;
-                Some(keys::Secret::new(token.as_bytes().to_vec()))
-            }
-            None => self.key(claude_plan::ID),
-        };
-        let key = key.ok_or("claudePlanMissing")?;
-        let probe = claude_plan::probe();
-        thread::scope(|scope| scope.spawn(|| upstream::test(&probe, Some(&key), &[])).join()).map_err(|_| "providerTestFailed")
-    }
-
-    /// Serves one request of the device `peer` with the Claude sign-in of this Mac, by the rules of every
-    /// gateway. The hub checked that it shares the sign-in with that device.
-    pub fn serve_claude_plan(&self, peer: &str, stream: std::os::unix::net::UnixStream) {
-        let mut config = claude_plan::config(self.key(claude_plan::ID));
-        if let Some(base) = self.0.claude_upstream.get() {
-            config.anthropic_url = Some(base.clone());
-        }
-        gateway::serve_device(stream, &config, peer, &self.0.device_upstreams, &self.0.log);
     }
 
     fn saved_port(&self, id: &str) -> Option<u16> {
@@ -1197,7 +1105,7 @@ mod tests {
     }
 
     #[test]
-    fn the_warm_up_reads_each_saved_key_once_per_launch_and_answers_nothing() {
+    fn the_warm_up_reads_each_saved_key_once_per_launch_and_drops_the_old_claude_sign_in() {
         let dir = directory("warm");
         let store = Arc::new(Counted::default());
         let providers = test_providers(Box::new(store.clone()), &dir);
@@ -1206,15 +1114,17 @@ mod tests {
         second.id = "p-other".into();
         providers.set_key(&first.id, "sk-very-secret").unwrap();
         providers.set_key(&second.id, "sk-other-secret").unwrap();
+        store.set(OLD_CLAUDE_SIGN_IN, "sk-ant-oat01-old").unwrap();
         store.reads.lock().unwrap().clear();
         let servers = [first.clone(), second.clone()];
         providers.warm_up(&servers);
-        // The Claude sign-in is read too, so its prompt also shows while the person is here.
-        let expected = HashMap::from([(first.id.clone(), 1), (second.id.clone(), 1), (claude_plan::ID.to_owned(), 1)]);
+        let expected = HashMap::from([(first.id.clone(), 1), (second.id.clone(), 1)]);
         assert_eq!(*store.reads.lock().unwrap(), expected);
+        // The sign-in of an earlier build goes without being read.
+        assert_eq!(store.has(OLD_CLAUDE_SIGN_IN), Ok(false));
         // Once per launch: a second call reads nothing.
         providers.warm_up(&servers);
-        assert_eq!(store.reads.lock().unwrap().values().sum::<usize>(), 3);
+        assert_eq!(store.reads.lock().unwrap().values().sum::<usize>(), 2);
         // Nothing of the key is kept or shown.
         let shown = serde_json::to_string(&(providers.statuses(&servers), providers.public(&servers), providers.shared(&servers, true))).unwrap();
         assert!(!shown.contains("secret"), "{shown}");
@@ -1226,7 +1136,7 @@ mod tests {
         let other = test_providers(Box::new(refusing.clone()), &dir);
         other.warm_up(&servers);
         assert!(other.statuses(&servers).iter().all(|status| status.error == Some("providerKeyFailed")));
-        assert_eq!(refusing.reads.lock().unwrap().values().sum::<usize>(), 3);
+        assert_eq!(refusing.reads.lock().unwrap().values().sum::<usize>(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1374,36 +1284,11 @@ mod tests {
     }
 
     #[test]
-    fn the_claude_sign_in_is_write_only_and_a_test_without_one_asks_nobody() {
-        let dir = directory("plan");
-        let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
-        assert_eq!(providers.has_claude_plan(), Ok(false));
-        assert_eq!(providers.test_claude_plan(None).err(), Some("claudePlanMissing"));
-        assert_eq!(providers.set_claude_plan("sk-ant-api03-key"), Err("claudePlanIsApiKey"));
-        assert_eq!(providers.set_claude_plan("not a token"), Err("claudePlanTokenInvalid"));
-        providers.set_claude_plan(" sk-ant-oat01-very-secret ").unwrap();
-        assert_eq!(providers.has_claude_plan(), Ok(true));
-        // Only the gateway reads it. Nothing that a request answers holds it.
-        let server = sample();
-        let shown = serde_json::to_string(&(providers.statuses(&[server.clone()]), providers.public(&[server.clone()]), providers.shared(&[server], true), providers.copies())).unwrap();
-        assert!(!shown.contains("very-secret"), "{shown}");
-        assert_eq!(providers.key(claude_plan::ID).unwrap().as_str(), Some("sk-ant-oat01-very-secret"));
-        providers.delete_claude_plan().unwrap();
-        assert_eq!(providers.has_claude_plan(), Ok(false));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn a_preview_shows_the_line_of_each_route_with_no_key_and_starts_nothing() {
         let dir = directory("preview");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let streams = Arc::new(relay::tests::Fake { answer: Vec::new(), received: Arc::default(), opened: Arc::default() });
         let device = "0123456789abcdef0123456789abcdef";
-        let plan = providers.launch_claude_plan(device, Delivery::Preview, streams.clone()).unwrap().unwrap();
-        assert_eq!(
-            plan.shown,
-            "ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/anthropic CLAUDE_CODE_OAUTH_TOKEN=••• ANTHROPIC_API_KEY= CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude"
-        );
         let through = providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", Delivery::Preview, streams.clone()).unwrap().unwrap();
         assert_eq!(
             through.shown,
@@ -1415,7 +1300,7 @@ mod tests {
         let codex = providers.launch(&server, &Client::Codex, None, None, "/bin/zsh", Delivery::Preview).unwrap().unwrap();
         assert!(codex.shown.starts_with("LAZY_WORKER_TOKEN=••• codex -c 'model_provider=\"lazyworker\"'"), "{}", codex.shown);
         assert!(codex.shown.contains(&format!("http://127.0.0.1:{}/openai/v1", server.port)), "{}", codex.shown);
-        assert!(plan.secret.is_none() && plan.session.is_none());
+        assert!(through.secret.is_none() && through.session.is_none());
         assert!(providers.0.sessions.0.lock().unwrap().is_empty() && providers.0.own.lock().unwrap().is_empty());
         assert!(providers.0.relays.lock().unwrap().is_empty());
         assert_eq!(streams.opened.load(Ordering::SeqCst), 0);

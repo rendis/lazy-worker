@@ -1,7 +1,7 @@
 mod apps;
 mod server;
 
-pub use apps::{command_path, desktop_bundle, BuiltIn, desktop_launch, desktop_line, detect, find_command, launch, network, open_in_terminal, plan_command, DesktopLaunch, SystemDesktop};
+pub use apps::{desktop_bundle, BuiltIn, desktop_launch, desktop_line, detect, launch, network, open_in_terminal, plan_command, DesktopLaunch, SystemDesktop};
 pub use server::{LogEntry, Peer, Streams};
 
 use serde::{Deserialize, Serialize};
@@ -49,9 +49,6 @@ pub enum Route {
     HubPassThrough { hub: String },
     /// A provider server that the hub shares with this device, the same way. Its key stays there.
     HubProvider { hub: String, server: String },
-    /// The Claude sign-in that the hub shares with this device, the same way, for Claude Code only.
-    /// The sign-in stays there.
-    HubClaudePlan { hub: String },
 }
 
 impl Route {
@@ -64,7 +61,6 @@ impl Route {
             Self::DeviceProvider { device, server } => is_device(device) && is_slug(server),
             Self::HubPassThrough { hub } => is_device(hub),
             Self::HubProvider { hub, server } => is_device(hub) && is_slug(server),
-            Self::HubClaudePlan { hub } => is_device(hub),
         };
         if valid { self } else { Self::Plan }
     }
@@ -148,7 +144,8 @@ struct SavedApp {
     /// The form of a built-in Claude or Codex saved before each form had its own id.
     #[serde(default)]
     variant: Variant,
-    /// Read as it came, because a route saved before step 4 may be `passThrough`.
+    /// Read as it came, because a route saved before step 4 may be `passThrough`, and one of a test
+    /// build may be `hubClaudePlan`.
     #[serde(default)]
     route: Option<serde_json::Value>,
     #[serde(default)]
@@ -166,6 +163,11 @@ impl SavedApp {
     fn into_app(self, has_server: bool) -> (ProxyApp, bool) {
         let (route, moved) = match self.route {
             Some(value) if value.get("kind").and_then(|kind| kind.as_str()) == Some("passThrough") => (Route::Plan, true),
+            // The Claude sign-in that a hub shared is gone. Its client leaves through that hub's Pass-through.
+            Some(value) if value.get("kind").and_then(|kind| kind.as_str()) == Some("hubClaudePlan") => {
+                let hub = value.get("hub").and_then(|hub| hub.as_str()).unwrap_or_default().to_owned();
+                (Route::HubPassThrough { hub }.sanitized(), false)
+            }
             Some(value) => (serde_json::from_value(value).unwrap_or_default(), false),
             None => match (self.provider, self.connection) {
                 (Some(server), _) => (Route::Provider { server }, false),
@@ -318,10 +320,6 @@ impl ProxySettings {
             if !matches!(app.route, Route::Plan | Route::DevicePlan { .. } | Route::HubPassThrough { .. })
                 && built_in.is_some_and(BuiltIn::is_app)
             {
-                app.route = Route::Plan;
-            }
-            // The sign-in of a hub is for Claude Code as it ships.
-            if matches!(app.route, Route::HubClaudePlan { .. }) && built_in != Some(BuiltIn::ClaudeCode) {
                 app.route = Route::Plan;
             }
             let models = &mut app.models;
@@ -759,25 +757,32 @@ mod tests {
     }
 
     #[test]
-    fn the_sign_in_of_a_hub_is_kept_for_claude_code_only() {
-        let hub = Route::HubClaudePlan { hub: DEVICE.into() };
+    fn a_saved_hub_sign_in_route_reads_as_the_pass_through_of_that_hub() {
+        let settings: ProxySettings = serde_json::from_value(serde_json::json!({
+            "apps": [
+                {"id": "claude-code", "name": "Claude Code", "icon": "terminal", "command": null, "route": {"kind": "hubClaudePlan", "hub": DEVICE}},
+                {"id": "custom-a", "name": "A", "icon": "bot", "command": "aider", "route": {"kind": "hubClaudePlan", "hub": "studio; rm"}}
+            ]
+        }))
+        .unwrap();
+        let hub = Route::HubPassThrough { hub: DEVICE.into() };
+        assert_eq!(routes(&settings), [Route::Plan, hub.clone(), Route::Plan, Route::Plan, Route::Plan]);
+        assert!(!settings.moved);
+        // Saved again, it stays.
+        let again: ProxySettings = serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+        assert_eq!(routes(&again), routes(&settings));
+    }
+
+    #[test]
+    fn a_built_in_tool_runs_as_it_ships() {
         let mut settings = ProxySettings::default();
         settings.apps.push(ProxyApp { id: "custom-a".into(), name: "A".into(), icon: "bot".into(), command: Some("aider".into()), ..ProxyApp::built_in(BuiltIn::ClaudeCode) });
-        for app in &mut settings.apps {
-            app.route = hub.clone();
-        }
-        settings.sanitize();
-        assert_eq!(routes(&settings), [Route::Plan, hub.clone(), Route::Plan, Route::Plan, Route::Plan]);
         // A command saved for a built-in tool before it became copy only is dropped.
         settings.apps[3].command = Some("codex --fast".into());
         settings.sanitize();
         assert_eq!((settings.apps[3].command.as_deref(), settings.apps[4].command.as_deref()), (None, Some("aider")));
-        // A bad hub id falls back to the plan from this Mac.
-        settings.apps[1].route = Route::HubClaudePlan { hub: "studio; rm".into() };
-        settings.sanitize();
-        assert_eq!(settings.apps[1].route, Route::Plan);
         assert_eq!(apps::plan_command(&settings, "claude-code").unwrap(), "claude");
-        settings.apps[1].route = hub;
+        settings.apps[1].route = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into() };
         assert_eq!(apps::plan_command(&settings, "claude-code"), Err("localOnly"));
         assert_eq!(
             desktop_line("claude-app").unwrap(),
@@ -794,7 +799,6 @@ mod tests {
             Route::DevicePlan { device: DEVICE.into() },
             Route::DeviceProvider { device: DEVICE.into(), server: "p-kimi".into() },
             Route::HubProvider { hub: DEVICE.into(), server: "p-gone".into() },
-            Route::HubClaudePlan { hub: DEVICE.into() },
         ];
         for route in kept {
             let mut settings = ProxySettings::default();

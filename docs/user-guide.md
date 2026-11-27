@@ -97,7 +97,7 @@ On the computer that uses the connection:
 - A computer never lists its own Pass-through. It shows in the group of that computer on your other computers.
 - The Pass-through card counts the computers that use it now. **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its button to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
 - The built-in tools have one card each: **Claude App**, **Claude Code**, **Codex App**, and **Codex Code**. Each card has its own route, Quick start, and models. Select the card to see its models and its **Command** row. The models show while the route uses a provider server. A tool that is not on this Mac shows **Not installed**, muted, and its tip says so. Its **Open** stays off.
-- A desktop app opens directly, and once. While it is open, its **Open** is off, and its tip says to quit the app first. A desktop app takes your own plan, from this Mac or through a Pass-through. A provider or a shared sign-in needs a command-line tool.
+- A desktop app opens directly, and once. While it is open, its **Open** is off, and its tip says to quit the app first. A desktop app takes your own plan, from this Mac or through a Pass-through. A provider needs a command-line tool.
 - A command-line tool needs a terminal for its interface, so it opens in Terminal, in your home folder. Each **Open** starts a new Terminal session, so you can open it as many times as you like.
 - The **Command** row of a tool shows the exact line that its route runs. `•••` stands for a key, and `<port>` for a port that each launch gets. The built-in tools run as they ship, so their line cannot be edited. A command of your own can.
 - The copy button, on the card of a command-line tool and in its **Command** row, copies that line, to run in any terminal. When the route leaves from this Mac with your own plan, it copies the plain command. Any other route needs a key: the copy gets a listener and a key of its own, and only the clipboard gets the full line, marked so that clipboard managers skip it. The **Command** row then lists it under the line, with the time, the line with its key hidden, and **Revoke**. Treat it like an API key: anyone with the line can use this route from this Mac until you revoke it, nothing uses it for 30 minutes, the route stops being shared or the computer is removed, or Lazy Worker quits. A desktop app cannot use a copied line.
@@ -107,41 +107,23 @@ On the computer that uses the connection:
 
 #### Share with the computers you control
 
-The computer that controls others is the hub. What you turn on at the hub, its Pass-through, each provider server, and its Claude sign-in, goes to every computer it controls. There is nothing else to turn on. The other computer never connects back to the hub, and the hub needs no Remote Login for this. The hub opens the connections itself, over SSH, and keeps a few ready.
+The computer that controls others is the hub. What you turn on at the hub, its Pass-through and each provider server, goes to every computer it controls. There is nothing else to turn on. The other computer never connects back to the hub, and the hub needs no Remote Login for this. The hub opens the connections itself, over SSH, and keeps a few ready.
 
 1. On the hub, turn it on: the Pass-through in **AI**, under **Server**, or a provider server in its list.
 2. On the other computer, pick it: open **AI**, choose **Client**, and select the chip on the card of a tool. A group named after the hub says **shares with this Mac**. It shows by itself once the hub's connections are up. Choose the Pass-through or a provider server there, and select **Open**. **Not ready** means no free connection waits for this Mac yet. Try again in a moment.
 
-Each card under **Server** says how many computers get it, such as **Shared with your 3 Macs**. In the Pass-through window, **Internet access** turns the Pass-through on or off for every computer the hub controls, and the share switch of **Claude login** does the same for the Claude sign-in. The Pass-through card shows a Claude mark with a small person badge while it shares the sign-in.
+Each card under **Server** says how many computers get it, such as **Shared with your 3 Macs**. In the Pass-through window, **Internet access** turns the Pass-through on or off for every computer the hub controls.
 
 **Remote on and off**, in the Pass-through window, lets a computer with **Control** over this one turn its Pass-through and provider servers on or off. It is on by default. Turn it off to keep that to yourself: such a request is refused and logged, and the other computer shows no power button. A computer the hub controls never turns the hub's services on or off.
 
 To keep something from one computer, open **Devices** on the hub, open the computer, and select the **Share** tab. It says **Shares everything that is on**. Select **Customize** and turn off what this computer must not use. The tab shows **Ready** as a green dot when the connections wait. **Connecting…** means the hub is still opening them. **Nothing on here** means the hub has nothing on for this computer.
 
 - Each change saves at once. When you turn something off at the hub, or keep it from a computer, its connections end at once.
-- A provider server or a sign-in that you add later goes to every computer too, unless you keep it from one.
+- A provider server that you add later goes to every computer too, unless you keep it from one.
 - A provider key never leaves the hub. The other computer only sends its requests through the connection.
 - Only the hub changes what it shares. The other computer cannot turn these choices on or off.
 - The hub needs **Control** on the other computer. When the person there turns **Control** off, the connections end at once.
 - Each use shows in the security log of the hub. The other computer logs a connection that it could not hand over.
-
-#### Share your Claude plan
-
-The hub can also share its Claude sign-in, so Claude Code on a computer it controls uses the hub's Claude plan. The sign-in never leaves the hub.
-
-On the hub:
-
-1. Open **AI**, choose **Server**, and select the **Pass-through** card.
-2. Beside **Claude login**, select **Sign in**. Lazy Worker runs `claude setup-token` for you, which opens your browser. Approve there. The token goes straight to the Keychain, and Lazy Worker never shows it. Claude Code must be installed on the hub.
-3. If the sign-in cannot finish, select **Paste a token instead**: run `claude setup-token` in Terminal, paste the token it shows, and select **Save**. **Test** asks Anthropic for its models with it.
-4. Every computer the hub controls can now use it. The sign-out button removes it from this Mac. To keep it from one, turn off **Your Claude plan (sign-in)** under **Customize** in that computer's **Share** tab.
-
-On the other computer, select **Claude Code**, and choose **Claude plan (shared sign-in)** in the group of the hub. Lazy Worker opens Claude Code with a token of its own launch in place of the sign-in. The hub swaps it for its sign-in on each request, so the plan's own models answer.
-
-- Only Claude Code uses a shared sign-in. The desktop app and commands of your own cannot.
-- What the other computers do counts toward the limits of your plan.
-- An API key is not a sign-in token. Add an API key as a provider server instead.
-- **Codex login** says that sharing a ChatGPT sign-in comes soon. It cannot be turned on yet.
 
 ## Devices
 

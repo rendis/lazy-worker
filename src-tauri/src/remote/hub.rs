@@ -13,8 +13,7 @@
 //! that it shares that service with that device, answers one status line, and serves the bytes as
 //! its own service does: the Pass-through with its public-internet-only filter
 //! (`proxy::Streams::serve`), a provider server through its gateway session, which puts the key
-//! of this Mac in (`providers::Providers::serve_stream`), or the Claude sign-in of this Mac the same
-//! way (`providers::Providers::serve_claude_plan`). The key and the sign-in never leave this Mac.
+//! of this Mac in (`providers::Providers::serve_stream`). The key never leaves this Mac.
 //!
 //! The pool opens a new channel for each one used, so a few always wait. It keeps at most
 //! `Limits::per_device` channels for one device, and the masters carry at most
@@ -257,7 +256,7 @@ impl Inner {
     fn idle_target(&self, service: &Service) -> usize {
         match service {
             Service::PassThrough => self.limits.idle_pass_through,
-            Service::Provider(_) | Service::ClaudePlan => self.limits.idle_provider,
+            Service::Provider(_) => self.limits.idle_provider,
         }
     }
 }

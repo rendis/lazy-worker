@@ -2088,7 +2088,6 @@ mod tests {
                 "passThrough": services.contains(&Service::PassThrough),
                 "passThroughOn": services.contains(&Service::PassThrough),
                 "providers": providers.shared(&chosen, true),
-                "claudePlan": services.contains(&Service::ClaudePlan),
             });
             std::collections::HashMap::from([(self.device.clone(), crate::remote::hub::Wanted { services, shares })])
         }
@@ -2109,14 +2108,6 @@ mod tests {
                     providers.check_stream(id)?;
                     let device = device.to_owned();
                     Ok(Box::new(move |stream| providers.serve_stream(&server, &device, stream)))
-                }
-                crate::remote::stream::Service::ClaudePlan => {
-                    let providers = self.provider.0.clone();
-                    if !providers.has_claude_plan()? {
-                        return Err("claudePlanMissing");
-                    }
-                    let device = device.to_owned();
-                    Ok(Box::new(move |stream| providers.serve_claude_plan(&device, stream)))
                 }
             }
         }
@@ -2157,7 +2148,6 @@ mod tests {
         let Some(program) = hub_program() else { return };
         let Some(rig) = rig("hub") else { return };
         const KEY: &str = "sk-hub-only-key-0123456789";
-        const OAUTH: &str = "sk-ant-oat01-hub-only-sign-in-0123456789";
         const PROMPT: &str = "my-private-prompt-text";
 
         // The hub: a provider server with its key, and a Pass-through to the public internet only.
@@ -2181,8 +2171,6 @@ mod tests {
         let hub_providers = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("hub"));
         hub_providers.set_key(&server.id, KEY).unwrap();
         hub_providers.start(&server).unwrap();
-        hub_providers.set_claude_plan(OAUTH).unwrap();
-        hub_providers.set_claude_upstream(&format!("{base}/claude"));
         let pass_through = crate::proxy::TestPassThrough::start(false);
 
         // The device knows the hub as ID_A, with Control.
@@ -2194,7 +2182,7 @@ mod tests {
         known_hosts::pin(&rig.layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
         let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
 
-        let shared = Arc::new(Mutex::new(vec![Service::PassThrough, Service::Provider(server.id.clone()), Service::ClaudePlan]));
+        let shared = Arc::new(Mutex::new(vec![Service::PassThrough, Service::Provider(server.id.clone())]));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
         let found = destination.clone();
@@ -2208,7 +2196,7 @@ mod tests {
             events: events.clone(),
         };
         let limits = Limits { idle_pass_through: 2, idle_provider: 2, per_device: 8, tick: Duration::from_millis(50), ..LIMITS };
-        assert!(2 + 2 + 2 <= limits.per_device);
+        assert!(2 + 2 <= limits.per_device);
         let hub = Hub::start(opener, services, limits);
         let until = |what: &str, check: &dyn Fn() -> bool| {
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -2221,9 +2209,8 @@ mod tests {
         until("standby channels on the device", &|| {
             rig.hub_channels.idle(ID_A, &Service::PassThrough) == 2
                 && rig.hub_channels.idle(ID_A, &provider) == 2
-                && rig.hub_channels.idle(ID_A, &Service::ClaudePlan) == 2
         });
-        until("the device was told", &|| rig.hub_channels.shares(ID_A).is_some_and(|shares| shares.providers.len() == 1 && shares.claude_plan));
+        until("the device was told", &|| rig.hub_channels.shares(ID_A).is_some_and(|shares| shares.providers.len() == 1));
 
         // The device: Claude Code with the provider of the hub, through a gateway of its launch.
         let shares = rig.hub_channels.shares(ID_A).unwrap();
@@ -2263,36 +2250,6 @@ mod tests {
         // One channel carried that one request, and a new one took its place.
         until("replaced", &|| rig.hub_channels.idle(ID_A, &provider) == 2);
 
-        // Claude Code with the sign-in of the hub, from a copied line: its token is a sign-in token of
-        // this launch, which the hub swaps for its own. The oauth beta goes on unchanged.
-        let copy = crate::providers::Copied::new("claude", crate::providers::Scope::Hub { hub: ID_A.into(), service: "claudeplan".into() });
-        let line = device.launch_claude_plan(ID_A, crate::providers::Delivery::Copy(copy), streams.clone()).unwrap().unwrap();
-        let full = line.secret.as_ref().and_then(crate::providers::Secret::as_str).unwrap().to_owned();
-        let plan_token = full.split("CLAUDE_CODE_OAUTH_TOKEN=").nth(1).unwrap().split(' ').next().unwrap().to_owned();
-        assert!(plan_token.starts_with("lw_") && !line.shown.contains(&plan_token) && line.shown.contains("CLAUDE_CODE_OAUTH_TOKEN=•••"), "{}", line.shown);
-        let plan_port: u16 = full.split("ANTHROPIC_BASE_URL=http://127.0.0.1:").nth(1).unwrap().split('/').next().unwrap().parse().unwrap();
-        let beta = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14";
-        let mut client = std::net::TcpStream::connect(("127.0.0.1", plan_port)).unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
-        write!(
-            client,
-            "POST /anthropic/v1/messages?beta=true HTTP/1.1\r\nHost: 127.0.0.1:{plan_port}\r\nAuthorization: Bearer {plan_token}\r\nx-api-key: {plan_token}\r\nanthropic-version: 2023-06-01\r\nanthropic-beta: {beta}\r\nx-app: cli\r\nCookie: c=1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
-        let mut answer = String::new();
-        let _ = client.read_to_string(&mut answer);
-        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("event: last"), "{answer}");
-        let upstream = upstream_requests.lock().unwrap().last().unwrap().to_ascii_lowercase();
-        assert!(upstream.starts_with("post /claude/v1/messages?beta=true "), "{upstream}");
-        assert!(upstream.contains(&format!("authorization: bearer {}", OAUTH.to_ascii_lowercase())), "{upstream}");
-        assert!(upstream.contains(&format!("anthropic-beta: {beta}")) && upstream.contains("anthropic-version: 2023-06-01"), "{upstream}");
-        assert!(upstream.contains("x-app: cli") && !upstream.contains("cookie") && !upstream.contains("x-api-key"), "{upstream}");
-        assert!(!upstream.contains(&plan_token.to_ascii_lowercase()), "{upstream}");
-        assert_eq!(device.copies().len(), 1);
-        device.revoke_copy(&line.session.clone().unwrap()).unwrap();
-        assert!(std::net::TcpStream::connect(("127.0.0.1", plan_port)).is_err(), "a revoked line closes its listener");
-
         // The Pass-through of the hub refuses a target on its own machine.
         let mut tunnel = streams.open(ID_A, StreamTarget::PassThrough).unwrap();
         tunnel.writer.write_all(b"CONNECT 127.0.0.1:22 HTTP/1.1\r\nHost: 127.0.0.1:22\r\n\r\n").unwrap();
@@ -2314,10 +2271,9 @@ mod tests {
         let crossed = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
         assert!(crossed.contains(PROMPT) && crossed.contains("event: first"), "{crossed}");
         assert!(!crossed.contains(KEY) && !crossed.contains(&token), "{crossed}");
-        assert!(!crossed.contains(OAUTH) && !crossed.contains(&plan_token), "the sign-in and the line's token never cross: {crossed}");
         assert!(!crossed.to_ascii_lowercase().contains("authorization"), "{crossed}");
         let served = events.lock().unwrap().iter().filter(|(event, outcome)| event == "hubShareServed" && outcome == "ok").count();
-        assert_eq!(served, 3, "{:?}", events.lock().unwrap());
+        assert_eq!(served, 2, "{:?}", events.lock().unwrap());
 
         // Unsharing ends the channels at once, and then the device reaches nothing.
         let cut = Instant::now();
@@ -2326,7 +2282,6 @@ mod tests {
         until("cut", &|| {
             rig.hub_channels.idle(ID_A, &Service::PassThrough) == 0
                 && rig.hub_channels.idle(ID_A, &provider) == 0
-                && rig.hub_channels.idle(ID_A, &Service::ClaudePlan) == 0
         });
         eprintln!("cut after {:?}", cut.elapsed());
         assert!(cut.elapsed() < Duration::from_secs(5), "the channels outlived the share");

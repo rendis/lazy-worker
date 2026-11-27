@@ -321,7 +321,6 @@ pub struct Overview {
 #[serde(rename_all = "camelCase")]
 pub struct ShareCounts {
     pub pass_through: usize,
-    pub claude_plan: usize,
     /// By the id of each provider server of this Mac.
     pub providers: std::collections::BTreeMap<String, usize>,
 }
@@ -330,7 +329,6 @@ impl ShareCounts {
     pub fn new(shares: &[&crate::remote::controlled::Share], providers: &[String]) -> Self {
         Self {
             pass_through: shares.iter().filter(|share| !share.no_pass_through).count(),
-            claude_plan: shares.iter().filter(|share| !share.no_claude_plan).count(),
             providers: providers
                 .iter()
                 .map(|id| (id.clone(), shares.iter().filter(|share| share.covers_provider(id)).count()))
@@ -453,16 +451,16 @@ mod tests {
         let providers = ["p-kimi".to_owned(), "p-glm".to_owned()];
         // No device: nothing is shared with anyone.
         let none = ShareCounts::new(&[], &providers);
-        assert_eq!((none.pass_through, none.claude_plan), (0, 0));
+        assert_eq!(none.pass_through, 0);
         assert_eq!(none.providers.values().copied().collect::<Vec<_>>(), [0, 0]);
         // Sharing is on by default, so two new devices get everything.
         let all = Share::default();
-        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], no_claude_plan: true };
+        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] };
         let counts = ShareCounts::new(&[&all, &all], &providers);
-        assert_eq!((counts.pass_through, counts.claude_plan, counts.providers["p-kimi"]), (2, 2, 2));
+        assert_eq!((counts.pass_through, counts.providers["p-kimi"]), (2, 2));
         // A device that keeps something back is not counted for it, and still is for the rest.
         let counts = ShareCounts::new(&[&all, &kept, &all], &providers);
-        assert_eq!((counts.pass_through, counts.claude_plan), (2, 2));
+        assert_eq!(counts.pass_through, 2);
         assert_eq!((counts.providers["p-kimi"], counts.providers["p-glm"]), (2, 3));
     }
 
@@ -523,7 +521,7 @@ mod tests {
             shared: ShareCounts::new(&[], &["p-kimi".into()]),
         })
         .unwrap();
-        assert_eq!(value["shared"], serde_json::json!({"passThrough": 0, "claudePlan": 0, "providers": {"p-kimi": 0}}));
+        assert_eq!(value["shared"], serde_json::json!({"passThrough": 0, "providers": {"p-kimi": 0}}));
         assert_eq!(value["thisDevice"]["name"], "Studio");
         assert_eq!(value["thisDevice"]["kind"], "laptop");
         assert_eq!(

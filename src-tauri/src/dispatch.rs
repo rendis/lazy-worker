@@ -390,18 +390,6 @@ pub enum Request {
     /// The copied lines whose key lives now.
     GetProxyCopies,
     RevokeProxyCopy { id: String },
-    /// Whether this Mac keeps a Claude sign-in to share as a hub. Never the sign-in.
-    GetClaudePlan,
-    /// Keeps the token that `claude setup-token` printed in the Keychain. No request answers it.
-    SetClaudePlan { token: String },
-    DeleteClaudePlan,
-    /// Asks the Anthropic API for its models with `token` when the person just pasted one, else with
-    /// the saved sign-in.
-    TestClaudePlan { token: Option<String> },
-    /// Runs `claude setup-token` and keeps the token it prints in the Keychain. The token is never shown.
-    SignInClaudePlan,
-    /// Ends a sign-in that waits for the browser, such as one whose tab the person closed.
-    CancelClaudeSignIn,
     /// The notifications of the bell, newest first.
     ListNotifications,
     /// Removes the named notifications from the bell.
@@ -664,12 +652,6 @@ impl Request {
             | Self::CopyProxyCommand { .. }
             | Self::GetProxyCopies
             | Self::RevokeProxyCopy { .. }
-            | Self::GetClaudePlan
-            | Self::SetClaudePlan { .. }
-            | Self::DeleteClaudePlan
-            | Self::TestClaudePlan { .. }
-            | Self::SignInClaudePlan
-            | Self::CancelClaudeSignIn
             // The bell belongs to the person at this device.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -757,7 +739,6 @@ impl Request {
             | Self::CheckHubPassThrough { .. }
             | Self::PreviewProxyCommand { .. }
             | Self::GetProxyCopies
-            | Self::GetClaudePlan
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
             Self::SetHubShare { .. } | Self::SetHubShares { .. } => false,
@@ -842,11 +823,6 @@ impl Request {
             | Self::LaunchWithProvider { .. }
             | Self::CopyProxyCommand { .. }
             | Self::RevokeProxyCopy { .. }
-            | Self::SetClaudePlan { .. }
-            | Self::DeleteClaudePlan
-            | Self::TestClaudePlan { .. }
-            | Self::SignInClaudePlan
-            | Self::CancelClaudeSignIn
             | Self::DismissNotifications { .. }
             | Self::DismissNotificationRoute { .. }
             | Self::ClearNotifications
@@ -1016,12 +992,6 @@ impl Request {
             | Self::CopyProxyCommand { .. }
             | Self::GetProxyCopies
             | Self::RevokeProxyCopy { .. }
-            | Self::GetClaudePlan
-            | Self::SetClaudePlan { .. }
-            | Self::DeleteClaudePlan
-            | Self::TestClaudePlan { .. }
-            | Self::SignInClaudePlan
-            | Self::CancelClaudeSignIn
             // The bell is hidden in a window that controls a device, and a device never reads another's bell.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -2438,13 +2408,7 @@ async fn run(
         | Request::PreviewProxyCommand { .. }
         | Request::CopyProxyCommand { .. }
         | Request::GetProxyCopies
-        | Request::RevokeProxyCopy { .. }
-        | Request::GetClaudePlan
-        | Request::SetClaudePlan { .. }
-        | Request::DeleteClaudePlan
-        | Request::TestClaudePlan { .. }
-        | Request::SignInClaudePlan
-        | Request::CancelClaudeSignIn) => {
+        | Request::RevokeProxyCopy { .. }) => {
             #[cfg(unix)]
             return providers_request(request, origin, app, controller).await;
             #[cfg(not(unix))]
@@ -2599,28 +2563,6 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
         }
         Request::GetProxyCopies => json(providers.copies()),
         Request::RevokeProxyCopy { id } => providers.revoke_copy(&id).map(|()| Value::Null),
-        Request::GetClaudePlan => blocking(Box::new(move || json(serde_json::json!({ "hasToken": providers.has_claude_plan()? })))).await,
-        Request::SetClaudePlan { token } => {
-            let outcome = blocking(Box::new(move || providers.set_claude_plan(&token).map(|()| Value::Null))).await;
-            app.state::<Service>().hub_changed();
-            outcome
-        }
-        Request::DeleteClaudePlan => {
-            let outcome = blocking(Box::new(move || providers.delete_claude_plan().map(|()| Value::Null))).await;
-            app.state::<Service>().hub_changed();
-            outcome
-        }
-        Request::TestClaudePlan { token } => blocking(Box::new(move || json(providers.test_claude_plan(token.as_deref())?))).await,
-        Request::CancelClaudeSignIn => {
-            providers.cancel_claude_sign_in();
-            Ok(Value::Null)
-        }
-        Request::SignInClaudePlan => {
-            // The person signs in in the browser, so this waits up to the sign-in's own limit.
-            let outcome = blocking(Box::new(move || providers.sign_in_claude_plan().map(|()| Value::Null))).await;
-            app.state::<Service>().hub_changed();
-            outcome
-        }
         Request::GetSharedProviders => {
             // Control covers the provider servers here. The origin comes from the peers store on each request.
             let control = match origin {
@@ -2711,15 +2653,14 @@ async fn route_line(
         }
         proxy::Route::DevicePlan { device } => pass_through_route(app, controller, settings, id, Through::Device(device), mode).await?.ok_or("proxyLaunchFailed")?,
         proxy::Route::HubPassThrough { hub } => pass_through_route(app, controller, settings, id, Through::Hub(hub), mode).await?.ok_or("proxyLaunchFailed")?,
-        proxy::Route::Provider { .. } | proxy::Route::DeviceProvider { .. } | proxy::Route::HubProvider { .. } | proxy::Route::HubClaudePlan { .. } => {
+        proxy::Route::Provider { .. } | proxy::Route::DeviceProvider { .. } | proxy::Route::HubProvider { .. } => {
             provider_route(app, preferences, providers, id, None, mode).await?.ok_or("proxyLaunchFailed")?.into()
         }
     };
     Ok(line)
 }
 
-/// Opens, copies, or shows the client `id` with the provider server or the Claude sign-in of its
-/// saved route, through a gateway and a token of its own.
+/// Opens, copies, or shows the client `id` with the provider server of its saved route, through a gateway and a token of its own.
 #[cfg(unix)]
 async fn provider_route(
     app: &AppHandle,
@@ -2736,22 +2677,6 @@ async fn provider_route(
     };
     let client_app = preferences.proxy.apps.iter().find(|app| app.id == id).ok_or("proxyLaunchFailed")?;
     let id = id.to_owned();
-    // The sign-in of a hub serves Claude Code only, with its own models.
-    if let proxy::Route::HubClaudePlan { hub } = client_app.route.clone() {
-        if proxy::BuiltIn::of(&client_app.id) != Some(proxy::BuiltIn::ClaudeCode) {
-            return Err("claudePlanNeedsCode");
-        }
-        let app = app.clone();
-        return blocking(Box::new(move || {
-            let service = app.state::<Service>();
-            if mode != Mode::Preview && !service.hub_share(&hub).is_some_and(|shares| shares.claude_plan) {
-                return Err("hubNotShared");
-            }
-            let scope = Scope::Hub { hub: hub.clone(), service: crate::remote::stream::Service::ClaudePlan.argument() };
-            providers.launch_claude_plan(&hub, mode.delivery(&id, scope), service.hub_streams()?)
-        }))
-        .await;
-    }
     let client = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
         // The desktop apps may not read a per-process environment, so a provider needs a command-line tool.
         (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => return Err("providerNeedsCode"),
@@ -2818,7 +2743,7 @@ async fn provider_route(
             }))
             .await
         }
-        proxy::Route::Plan | proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. } | proxy::Route::HubClaudePlan { .. } => {
+        proxy::Route::Plan | proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. } => {
             Err("providerInvalid")
         }
     }
@@ -3235,8 +3160,8 @@ mod tests {
         assert_eq!(authorize(Origin::Local, &provider, &preferences), Ok(()));
         // Without Control the old refusal comes first.
         assert_eq!(authorize(NONE, &provider, &preferences), Err("notPermitted"));
-        // Only the person here changes it, and the sign-in runs only here.
-        for value in [json!({"command": "setRemotePower", "args": {"allowed": true}}), json!({"command": "signInClaudePlan"}), json!({"command": "cancelClaudeSignIn"})] {
+        // Only the person here changes it.
+        for value in [json!({"command": "setRemotePower", "args": {"allowed": true}})] {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
             assert!(!parsed.is_read() && !parsed.runs_on_viewer(), "{value}");
@@ -3730,13 +3655,9 @@ mod tests {
     }
 
     #[test]
-    fn the_claude_sign_in_and_copied_lines_are_the_person_here_only() {
+    fn copied_lines_are_the_person_here_only() {
         let preferences = Preferences::default();
         for (value, read) in [
-            (json!({"command": "getClaudePlan"}), true),
-            (json!({"command": "setClaudePlan", "args": {"token": "sk-ant-oat01-x"}}), false),
-            (json!({"command": "deleteClaudePlan"}), false),
-            (json!({"command": "testClaudePlan", "args": {"token": null}}), false),
             (json!({"command": "previewProxyCommand", "args": {"id": "claude-code"}}), true),
             (json!({"command": "copyProxyCommand", "args": {"id": "claude-code"}}), false),
             (json!({"command": "getProxyCopies"}), true),
@@ -3751,13 +3672,13 @@ mod tests {
             }
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()), "{value}");
         }
-        // Keeping the sign-in back is data of the hub. The old form of a share is refused from the webview.
-        let share = request(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"noClaudePlan": true}}}));
-        assert!(matches!(share, Request::SetHubShare { share, .. } if share.no_claude_plan && !share.no_pass_through));
-        assert!(serde_json::from_value::<Request>(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"claudePlan": true}}})).is_err());
-        let told = request(json!({"command": "setHubShares", "args": {"shares": {"claudePlan": true}}}));
-        assert!(matches!(told, Request::SetHubShares { shares } if shares.claude_plan && !shares.pass_through));
-        assert!(serde_json::from_value::<Request>(json!({"command": "setHubShares", "args": {"shares": {"claudePlan": true, "token": "x"}}})).is_err());
+        // What is kept back is data of the hub. The old form of a share is refused from the webview.
+        let share = request(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"noPassThrough": true}}}));
+        assert!(matches!(share, Request::SetHubShare { share, .. } if share.no_pass_through));
+        assert!(serde_json::from_value::<Request>(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"passThrough": true}}})).is_err());
+        let told = request(json!({"command": "setHubShares", "args": {"shares": {"passThrough": true}}}));
+        assert!(matches!(told, Request::SetHubShares { shares } if shares.pass_through));
+        assert!(serde_json::from_value::<Request>(json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "token": "x"}}})).is_err());
     }
 
     #[test]
