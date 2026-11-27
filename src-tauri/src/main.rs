@@ -18,6 +18,7 @@ mod providers;
 mod remote;
 mod resume;
 mod reveal;
+mod run_for;
 
 #[cfg(target_os = "macos")]
 mod login_launch;

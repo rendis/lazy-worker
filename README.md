@@ -74,7 +74,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 
 - Moves the pointer briefly after 45 seconds without input, and at most once every 45 seconds. It waits while you use the Mac.
 - Keeps the Mac awake while it runs: on the charger only, or always, on battery too.
-- Runs for 15 minutes, 30 minutes, one hour, or until you stop it.
+- Runs until you stop it, for a time you set, or while a process you choose stays open. Choose the process from a list or enter its PID.
 - Runs on a daily schedule with a start and an end time. A schedule can span midnight.
 - Shows the time left or the time elapsed in its header.
 - Needs the Accessibility permission. It records no keystrokes.

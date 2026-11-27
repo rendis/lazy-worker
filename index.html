@@ -114,20 +114,21 @@
 
         <div data-module-view="activity" hidden>
           <section class="module-body" aria-labelledby="activity-heading">
-            <div class="setting-row">
-              <i data-lucide="clock"></i>
-              <span class="setting-label" id="activity-mode-label" data-text="activityMode">Run mode</span>
-              <div class="segments activity-modes segment-icons" id="activity-modes" role="radiogroup" aria-labelledby="activity-mode-label" data-selection="duration">
-                <label>
-                  <input type="radio" name="activity-mode" value="duration" aria-controls="activity-duration" checked />
-                  <span><i data-lucide="timer"></i><span data-text="activityDuration">Duration</span></span>
-                </label>
-                <label>
-                  <input type="radio" name="activity-mode" value="schedule" aria-controls="schedule-form" />
-                  <span><i data-lucide="calendar-clock"></i><span data-text="schedule">Daily schedule</span></span>
-                </label>
-                <span class="segment-indicator" aria-hidden="true"></span>
-              </div>
+            <div id="activity-run-for">
+              <!-- The content of the Schedule option of Run for. -->
+              <form class="schedule-form" id="schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
+                <div class="setting-row">
+                  <i data-lucide="sunrise"></i>
+                  <label class="setting-label" for="start" data-text="start">Start time</label>
+                  <input class="field" type="time" id="start" value="09:00" required />
+                </div>
+                <div class="setting-row">
+                  <i data-lucide="sunset"></i>
+                  <label class="setting-label" for="end" data-text="end">End time</label>
+                  <input class="field" type="time" id="end" value="17:00" required />
+                </div>
+                <p class="schedule-description"><span id="schedule-state" class="schedule-state" role="status"></span> <span id="schedule-description" data-text="scheduleDescription"></span></p>
+              </form>
             </div>
             <div class="setting-row">
               <i data-lucide="plug-zap"></i>
@@ -147,109 +148,13 @@
                 <span class="segment-indicator" aria-hidden="true"></span>
               </div>
             </div>
-            <div class="activity-mode-panels">
-              <div class="activity-mode-panel" id="activity-duration" data-active>
-                <div class="setting-row">
-                  <i data-lucide="hourglass"></i>
-                  <span class="setting-label" id="duration-label" data-text="manualDuration">Manual duration</span>
-                  <div class="segments plain-segments duration-segments" role="group" aria-labelledby="duration-label">
-                    <button type="button" data-duration="minutes15" data-text="minutes15" aria-pressed="true">15 min</button>
-                    <button type="button" data-duration="minutes30" data-text="minutes30" aria-pressed="false">30 min</button>
-                    <button type="button" data-duration="hour" data-text="hour" aria-pressed="false">1 hour</button>
-                    <button type="button" data-duration="untilStopped" data-text="untilStopped" aria-pressed="false">Until stopped</button>
-                    <span class="segment-indicator" aria-hidden="true"></span>
-                  </div>
-                </div>
-              </div>
-              <form class="activity-mode-panel" id="schedule-form" aria-label="Daily schedule" data-label="schedule" aria-hidden="true" inert>
-                <div class="setting-row">
-                  <i data-lucide="sunrise"></i>
-                  <label class="setting-label" for="start" data-text="start">Start time</label>
-                  <input class="field" type="time" id="start" value="09:00" required disabled />
-                </div>
-                <div class="setting-row">
-                  <i data-lucide="sunset"></i>
-                  <label class="setting-label" for="end" data-text="end">End time</label>
-                  <input class="field" type="time" id="end" value="17:00" required disabled />
-                </div>
-                <div class="schedule-actions">
-                  <span id="schedule-state" class="schedule-state" role="status"></span>
-                  <button type="button" class="schedule-disable" id="schedule-disable" data-text="scheduleDisable" aria-hidden="true" disabled>Turn off</button>
-                  <button type="submit" class="save-button" id="schedule-save" disabled><i data-lucide="check"></i><span id="schedule-save-label">Enable schedule</span></button>
-                </div>
-                <p id="schedule-description" class="schedule-description" data-text="scheduleDescription">Runs while Lazy Worker is open. The power button starts or stops a session now.</p>
-              </form>
-            </div>
           </section>
         </div>
 
         <div data-module-view="caffeinate" hidden>
           <section class="module-body" aria-labelledby="caffeinate-heading">
             <form id="caffeinate-form">
-              <div class="setting-row">
-                <i data-lucide="clock"></i>
-                <span class="setting-label" id="caffeinate-mode-label" data-text="caffeinateMode">Run for</span>
-                <div class="segments caffeinate-modes segment-icons" role="radiogroup" aria-labelledby="caffeinate-mode-label" data-selection="untilStopped">
-                  <label>
-                    <input type="radio" name="caffeinate-mode" value="untilStopped" checked />
-                    <span><i data-lucide="infinity"></i><span data-text="untilStopped">Until stopped</span></span>
-                  </label>
-                  <label>
-                    <input type="radio" name="caffeinate-mode" value="timer" />
-                    <span><i data-lucide="timer"></i><span data-text="caffeinateTimer">Timer</span></span>
-                  </label>
-                  <label>
-                    <input type="radio" name="caffeinate-mode" value="process" />
-                    <span><i data-lucide="cpu"></i><span data-text="caffeinateProcess">Process</span></span>
-                  </label>
-                  <span class="segment-indicator" aria-hidden="true"></span>
-                </div>
-              </div>
-
-              <div class="caffeinate-mode-fields">
-                <div class="caffeinate-fields setting-row" data-caffeinate-fields="timer" aria-hidden="true">
-                  <i data-lucide="hourglass"></i>
-                  <label class="setting-label" for="caffeinate-duration" data-text="caffeinateDuration">Duration</label>
-                  <div class="caffeinate-timer-control">
-                    <input class="field" id="caffeinate-duration" type="number" min="1" step="1" inputmode="numeric" disabled />
-                    <div class="caffeinate-unit-control">
-                      <select id="caffeinate-unit" data-label="caffeinateUnit" aria-label="Unit" disabled>
-                        <option value="minutes" data-text="caffeinateMinutes">Minutes</option>
-                        <option value="seconds" data-text="caffeinateSeconds">Seconds</option>
-                      </select>
-                      <i data-lucide="chevron-right"></i>
-                    </div>
-                  </div>
-                </div>
-                <div class="caffeinate-fields setting-row" data-caffeinate-fields="process" aria-hidden="true">
-                  <i data-lucide="search"></i>
-                  <label class="setting-label" id="caffeinate-process-label" for="caffeinate-process" data-text="caffeinateRunningProcess">Running process</label>
-                  <div class="caffeinate-process-entry">
-                    <div class="caffeinate-process-picker">
-                      <div class="caffeinate-process-control">
-                        <input class="field" id="caffeinate-process" type="text" role="combobox" aria-autocomplete="list"
-                          aria-expanded="false" aria-controls="caffeinate-processes" autocomplete="off" spellcheck="false" placeholder=" " disabled />
-                        <span class="caffeinate-process-placeholder" aria-hidden="true" data-text="caffeinateChooseProcess">Search by name or PID</span>
-                        <i data-lucide="chevron-right"></i>
-                      </div>
-                      <div class="popover caffeinate-process-popup" aria-hidden="true">
-                        <div class="caffeinate-process-toolbar">
-                          <p role="status" class="caffeinate-process-feedback">
-                            <span data-process-status="loading" data-text="caffeinateLoadingProcesses" hidden>Loading processes…</span>
-                            <span data-process-status="error" data-text="caffeinateListProcessesFailed" hidden>Could not load processes.</span>
-                            <span data-process-status="local" data-text="caffeinateProcessesLocalOnly" hidden>Only the person at this device sees its programs. Keep it awake for a time instead.</span>
-                            <span data-process-status="empty" data-text="caffeinateNoProcesses" hidden>No matching processes.</span>
-                          </p>
-                          <button type="button" id="caffeinate-refresh-processes" data-text="caffeinateRefreshProcesses" disabled>Refresh</button>
-                        </div>
-                        <ul class="caffeinate-process-list" id="caffeinate-processes" role="listbox" aria-labelledby="caffeinate-process-label"></ul>
-                      </div>
-                    </div>
-                    <input class="field" id="caffeinate-pid" type="number" min="1" max="2147483647" step="1" inputmode="numeric"
-                      placeholder="PID" data-label="caffeinatePid" aria-label="Manual PID" disabled />
-                  </div>
-                </div>
-              </div>
+              <div id="caffeinate-run-for"></div>
 
               <div class="setting-row">
                 <i data-lucide="plug-zap"></i>
@@ -717,17 +622,7 @@
                   <p class="setting-note" data-text="caffeinateDescription">Control when your Mac can go to sleep.</p>
                 </article>
               </div>
-              <div class="setting-row">
-                <i data-lucide="hourglass"></i>
-                <span class="setting-label" id="onboarding-duration" data-text="onboardingDuration">Activity runs for</span>
-                <div class="segments plain-segments duration-segments" role="group" aria-labelledby="onboarding-duration">
-                  <button type="button" data-duration="minutes15" data-text="minutes15" aria-pressed="true">15 min</button>
-                  <button type="button" data-duration="minutes30" data-text="minutes30" aria-pressed="false">30 min</button>
-                  <button type="button" data-duration="hour" data-text="hour" aria-pressed="false">1 hour</button>
-                  <button type="button" data-duration="untilStopped" data-text="untilStopped" aria-pressed="false">Until stopped</button>
-                  <span class="segment-indicator" aria-hidden="true"></span>
-                </div>
-              </div>
+              <div id="onboarding-run-for"></div>
             </div>
             <div class="onboarding-step" data-step="ready" hidden>
               <h1 tabindex="-1" data-text="onboardingReady">You are set</h1>

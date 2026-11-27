@@ -41,8 +41,9 @@ In **Settings**, turn on **Open Lazy Worker at login** to open the installed app
 
 Activity needs the [Accessibility permission](#accessibility).
 
-- In **Duration**, choose 15 minutes, 30 minutes, one hour, or until stopped. The power button starts or stops a session immediately. The header counts down for a fixed-duration session and shows elapsed time for an open-ended or scheduled session.
-- In **Daily schedule**, set a start and end time, then enable or update the schedule. A schedule can span midnight and runs while Lazy Worker is open. Turn it off to disarm it. Stopping a scheduled session with the power button skips the rest of that window.
+- **Run for** has four choices, the same row as in Caffeinate. **Until stopped** runs until you press the power button. **Timer** runs for the minutes or seconds you enter. **Process** runs while a program you choose stays open: choose it from the list or enter its PID. **Schedule** runs every day between a start and an end time, while Lazy Worker is open. A schedule can span midnight.
+- The power button starts or stops a session at once. With **Schedule**, it starts a session that ends at the end time. Stopping a scheduled session skips the rest of that window. The header counts down for a timer or a schedule, and shows the time elapsed otherwise.
+- A change to **Run for** saves at once and applies to a running session. A timer starts again from its new length. If the process you choose is not running, the session keeps its current end and Activity says so.
 - In **Keep the Mac awake**, choose **On charger** to keep the Mac awake only while it is plugged in, or **Always** to keep it awake on battery too.
 
 The macOS helper keeps the Mac awake as you chose while Activity runs, and lets it sleep again when Activity stops. It measures the system idle time and moves the pointer briefly only after 45 seconds without input, at most once per 45 seconds. Resumed input postpones the next movement. The helper reads an elapsed time counter and records no keystrokes. The activity indicator describes the local session. Presence in a third-party app depends on what that app observes.
@@ -57,7 +58,7 @@ Caffeinate keeps the Mac awake with the macOS `caffeinate` utility.
 - **Keep the screen on** stops the screen from turning off. With it, the Mac stays awake on battery too.
 - **Advanced** holds two rare options and the command that runs, with a button that copies it. **Keep the disk awake** is for an external hard disk that pauses when idle. **Turn the screen on at start** wakes the screen when Caffeinate starts; without a timer its effect lasts five seconds.
 
-Choose to run until stopped, for a duration, or while a running process stays open. Choose a process from the list or enter its PID. Stopping Caffeinate releases the sleep assertions. The target process can finish independently. Valid changes save automatically after a short pause and apply to a running session. Quick start uses the saved settings. Saved command mode migrates to Until stopped and drops the old executable and arguments.
+**Run for** chooses to run until stopped, for a duration, or while a running process stays open. Choose a process from the list or enter its PID. Stopping Caffeinate releases the sleep assertions. The target process can finish independently. Valid changes save automatically after a short pause and apply to a running session. Quick start uses the saved settings. Saved command mode migrates to Until stopped and drops the old executable and arguments.
 
 **Stay awake with the lid closed** decides what the Mac does when you close its lid with no screen connected. The sleep options above do not cover that case.
 

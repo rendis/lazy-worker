@@ -1,4 +1,8 @@
-use crate::{caffeinate::CaffeinateSettings, proxy::ProxySettings};
+use crate::{
+    caffeinate::CaffeinateSettings,
+    proxy::ProxySettings,
+    run_for::{RunFor, RunMode},
+};
 use chrono::NaiveTime;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
@@ -105,15 +109,30 @@ pub enum Theme {
     Dark,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+/// How long Activity ran before it had a Run for choice. Read once, then saved as `activityRun`.
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ManualDuration {
-    #[default]
+enum LegacyDuration {
     Minutes15,
     Minutes30,
     Hour,
     UntilStopped,
 }
+
+impl LegacyDuration {
+    fn run_for(self) -> RunFor {
+        let timer = |seconds| RunFor { mode: RunMode::Timer, seconds, pid: None };
+        match self {
+            Self::Minutes15 => timer(900),
+            Self::Minutes30 => timer(1800),
+            Self::Hour => timer(3600),
+            Self::UntilStopped => RunFor { mode: RunMode::UntilStopped, ..ACTIVITY_RUN },
+        }
+    }
+}
+
+/// A new installation runs Activity for 15 minutes.
+pub const ACTIVITY_RUN: RunFor = RunFor { mode: RunMode::Timer, seconds: 900, pid: None };
 
 /// When Activity keeps the Mac from sleeping, like Caffeinate's `-s` and `-i`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -124,17 +143,6 @@ pub enum ActivityAwake {
     Charger,
     /// On battery too.
     Always,
-}
-
-impl ManualDuration {
-    pub fn seconds(self) -> Option<u64> {
-        match self {
-            Self::Minutes15 => Some(900),
-            Self::Minutes30 => Some(1800),
-            Self::Hour => Some(3600),
-            Self::UntilStopped => None,
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
@@ -162,6 +170,14 @@ impl Schedule {
             return None;
         }
         Some((start, end))
+    }
+
+    /// How long from `now` until the end time comes next, today or tomorrow.
+    pub fn until_end(&self, now: NaiveTime) -> Option<std::time::Duration> {
+        let (_, end) = self.bounds()?;
+        let seconds = (end - now).num_seconds().rem_euclid(86_400);
+        let seconds = if seconds == 0 { 86_400 } else { seconds };
+        Some(std::time::Duration::from_secs(seconds as u64))
     }
 
     pub fn contains(&self, now: NaiveTime) -> bool {
@@ -201,7 +217,11 @@ pub struct LastUsed {
 pub struct Preferences {
     pub language: Language,
     pub theme: Theme,
-    pub duration: ManualDuration,
+    /// How long Activity runs. In Schedule mode the schedule below is on, and `schedule.enabled` follows it.
+    pub activity_run: RunFor,
+    /// The Activity duration of an older version, read once by `load`.
+    #[serde(rename = "duration", skip_serializing)]
+    legacy_duration: Option<LegacyDuration>,
     pub schedule: Schedule,
     /// When a running Activity keeps the Mac from sleeping.
     pub activity_awake: ActivityAwake,
@@ -230,7 +250,8 @@ impl Default for Preferences {
         Self {
             language: Language::default(),
             theme: Theme::default(),
-            duration: ManualDuration::default(),
+            activity_run: ACTIVITY_RUN,
+            legacy_duration: None,
             schedule: Schedule::default(),
             activity_awake: ActivityAwake::default(),
             quick_start: QuickStart::default(),
@@ -249,9 +270,35 @@ impl Default for Preferences {
     }
 }
 
+impl Preferences {
+    /// Moves the settings of an older version to where this one reads them. An enabled schedule chose when Activity
+    /// ran, so it becomes the Schedule mode, and the old duration stays as the timer to go back to.
+    fn migrate(&mut self) {
+        if let Some(duration) = self.legacy_duration.take() {
+            self.activity_run = duration.run_for();
+            if self.activity_run.mode == RunMode::UntilStopped {
+                self.activity_run.seconds = ACTIVITY_RUN.seconds;
+            }
+        }
+        if self.schedule.enabled {
+            self.activity_run.mode = RunMode::Schedule;
+        }
+        self.sync_schedule();
+    }
+
+    /// Keeps the schedule on exactly while Activity runs on it, so an older version reads the same choice.
+    pub fn sync_schedule(&mut self) {
+        self.schedule.enabled = self.activity_run.mode == RunMode::Schedule;
+    }
+}
+
 pub fn load(path: &Path) -> Result<Preferences, Box<dyn std::error::Error>> {
     match fs::read(path) {
-        Ok(data) => Ok(serde_json::from_slice(&data)?),
+        Ok(data) => {
+            let mut preferences: Preferences = serde_json::from_slice(&data)?;
+            preferences.migrate();
+            Ok(preferences)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(error) => Err(error.into()),
     }
@@ -271,7 +318,7 @@ pub fn prepare(directory: &Path) -> io::Result<()> {
 }
 
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> {
-    if preferences.schedule.bounds().is_none() {
+    if preferences.schedule.bounds().is_none() || preferences.schedule.enabled != (preferences.activity_run.mode == RunMode::Schedule) {
         return Err("invalidSchedule");
     }
 
@@ -385,12 +432,11 @@ mod tests {
             serde_json::from_str(r#"{"theme":"dark","duration":"minutes30"}"#).unwrap();
         assert!(matches!(preferences.theme, Theme::Dark));
         assert!(matches!(preferences.language, Language::System));
-        assert!(matches!(preferences.duration, ManualDuration::Minutes30));
         assert!(!preferences.quick_start.activity);
         assert!(!preferences.quick_start.caffeinate);
         assert!(!preferences.quick_start.proxy);
         assert!(!preferences.start_tools_on_launch);
-        assert_eq!(preferences.caffeinate.seconds, 1800);
+        assert_eq!(preferences.caffeinate.run.seconds, 1800);
     }
 
     #[test]
@@ -407,6 +453,56 @@ mod tests {
         assert!(partial.notifications.sound);
         let saved = serde_json::to_string(&partial).unwrap();
         assert!(saved.contains(r#""soundName":"pop""#));
+    }
+
+    fn migrated(json: &str) -> Preferences {
+        let directory = crate::remote::testing::scratch("preferences-migrate");
+        let path = directory.join("preferences.json");
+        fs::write(&path, json).unwrap();
+        let preferences = load(&path).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+        preferences
+    }
+
+    #[test]
+    fn each_old_duration_migrates_to_its_run_for() {
+        let run = |json: &str| migrated(json).activity_run;
+        let timer = |seconds| RunFor { mode: RunMode::Timer, seconds, pid: None };
+        assert_eq!(run(r#"{"duration":"minutes15"}"#), timer(900));
+        assert_eq!(run(r#"{"duration":"minutes30"}"#), timer(1800));
+        assert_eq!(run(r#"{"duration":"hour"}"#), timer(3600));
+        assert_eq!(run(r#"{"duration":"untilStopped"}"#), RunFor { mode: RunMode::UntilStopped, seconds: 900, pid: None });
+        // A new installation and a file without the old field both run for 15 minutes.
+        assert_eq!(run("{}"), ACTIVITY_RUN);
+        assert_eq!(Preferences::default().activity_run, ACTIVITY_RUN);
+    }
+
+    #[test]
+    fn an_enabled_schedule_migrates_to_the_schedule_mode_and_keeps_its_times() {
+        let preferences = migrated(r#"{"duration":"hour","schedule":{"enabled":true,"start":"08:30","end":"18:00"}}"#);
+        assert_eq!(preferences.activity_run, RunFor { mode: RunMode::Schedule, seconds: 3600, pid: None });
+        assert!(preferences.schedule.enabled);
+        assert_eq!((preferences.schedule.start.as_str(), preferences.schedule.end.as_str()), ("08:30", "18:00"));
+        let off = migrated(r#"{"duration":"hour","schedule":{"enabled":false,"start":"08:30","end":"18:00"}}"#);
+        assert_eq!(off.activity_run.mode, RunMode::Timer);
+    }
+
+    #[test]
+    fn a_migrated_file_saves_only_the_new_field() {
+        let preferences = migrated(r#"{"duration":"minutes30"}"#);
+        let saved = serde_json::to_value(&preferences).unwrap();
+        assert!(saved.get("duration").is_none());
+        assert_eq!(saved["activityRun"], serde_json::json!({"mode": "timer", "seconds": 1800, "pid": null}));
+        let again: Preferences = serde_json::from_value(saved).unwrap();
+        assert_eq!(again.activity_run, preferences.activity_run);
+    }
+
+    #[test]
+    fn the_time_until_the_schedule_ends_counts_to_the_next_end() {
+        let schedule = Schedule { enabled: true, ..Schedule::default() };
+        assert_eq!(schedule.until_end(time(16, 0)), Some(std::time::Duration::from_secs(3600)));
+        assert_eq!(schedule.until_end(time(18, 0)), Some(std::time::Duration::from_secs(23 * 3600)));
+        assert_eq!(schedule.until_end(time(17, 0)), Some(std::time::Duration::from_secs(24 * 3600)));
     }
 
     #[test]
