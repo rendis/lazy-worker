@@ -346,8 +346,9 @@ fn pass(inner: &Arc<Inner>) {
                     .filter(|channel| channel.service == *service && channel.state != State::Busy)
                     .count();
                 let mut missing = inner.idle_target(service).saturating_sub(waiting);
-                // While a device has not answered once, one channel tries for all of them.
-                if device.failures > 0 || device.live() == 0 {
+                // While a device has no channel that answered, one channel tries for all of them. A device with
+                // live channels keeps up with its connections even after one channel failed to open.
+                if device.live() == 0 {
                     let opening = device.channels.values().any(|channel| channel.state == State::Opening);
                     missing = usize::from(!opening).min(missing);
                 }
@@ -403,7 +404,7 @@ fn run_channel(inner: &Arc<Inner>, key: &str, service: &Service) {
     let opened = inner.opener.open(device, service);
     let DeviceStream { mut reader, writer, end } = match opened {
         Ok(stream) => stream,
-        Err(code) => return failed(inner, device, id, code),
+        Err(code) => return failed(inner, device, id, code, service),
     };
     // The pool may have dropped it while it opened, so its end is set only while it is still listed.
     let listed = {
@@ -423,12 +424,12 @@ fn run_channel(inner: &Arc<Inner>, key: &str, service: &Service) {
         Some(line) if is_ok(&line) => {}
         Some(line) => {
             end.close();
-            return failed(inner, device, id, refusal(&line));
+            return failed(inner, device, id, refusal(&line), service);
         }
         None => {
             let reason = end.reason();
             end.close();
-            return failed(inner, device, id, reason);
+            return failed(inner, device, id, reason, service);
         }
     }
     if !set_state(inner, device, id, State::Idle, true) {
@@ -598,7 +599,9 @@ fn drop_channel(inner: &Inner, device: &str, id: u64) {
 
 /// A channel that did not open. The device is tried again later, each time a little later, except
 /// when its masters were only full.
-fn failed(inner: &Inner, device: &str, id: u64, code: &'static str) {
+fn failed(inner: &Inner, device: &str, id: u64, code: &'static str, service: &Service) {
+    // Counted per minute, so a channel that cannot open says why instead of staying unseen.
+    inner.services.record(device, "hubChannelFailed", code, service);
     let mut devices = inner.lock();
     let Some(entry) = devices.get_mut(device) else { return };
     entry.channels.remove(&id);
