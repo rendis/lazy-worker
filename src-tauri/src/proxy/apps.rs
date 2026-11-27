@@ -128,6 +128,10 @@ impl crate::providers::Desktop for SystemDesktop {
     fn open(&self, launch: &DesktopLaunch) -> Result<(), &'static str> {
         platform::open_desktop(launch)
     }
+
+    fn quit(&self, bundle: &str, pid: i32) -> Result<(), &'static str> {
+        platform::quit_app(bundle, pid)
+    }
 }
 
 /// The command of a client whose route leaves from this Mac, as it runs.
@@ -358,6 +362,21 @@ mod platform {
             .find(|pid| *pid > 0)
     }
 
+    /// Asks the app of this process to quit, as its Quit menu does, only when it has this bundle id.
+    /// The app may still ask the person something before it quits.
+    pub fn quit_app(bundle: &str, pid: i32) -> Result<(), &'static str> {
+        use objc2_app_kit::NSRunningApplication;
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid).ok_or("reopenNothing")?;
+        if app.bundleIdentifier().map(|id| id.to_string()).as_deref() != Some(bundle) {
+            return Err("reopenNothing");
+        }
+        if app.terminate() {
+            Ok(())
+        } else {
+            Err("reopenQuitFailed")
+        }
+    }
+
     /// Opens the app by its bundle id with its environment and arguments, with no shell.
     pub fn open_desktop(launch: &super::DesktopLaunch) -> Result<(), &'static str> {
         let mut command = Command::new("/usr/bin/open");
@@ -434,6 +453,11 @@ mod platform {
 
     #[cfg_attr(not(unix), allow(dead_code))]
     pub fn open_desktop(_launch: &super::DesktopLaunch) -> Result<(), &'static str> {
+        Err("proxyLaunchUnsupported")
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn quit_app(_bundle: &str, _pid: i32) -> Result<(), &'static str> {
         Err("proxyLaunchUnsupported")
     }
 }

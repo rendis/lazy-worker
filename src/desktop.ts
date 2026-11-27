@@ -56,6 +56,8 @@ export type CommandLine = { line: string; keyed: boolean };
 export type CopiedLine = { line: string; session: string | null };
 /** A copied line whose key lives now, with its key masked. `at` is in seconds since the Unix epoch. */
 export type ProxyCopy = { id: string; app: string; at: number; line: string };
+/** A client whose launch from before a restart of the app lost its way out. `reopen` marks a desktop app that Reopen moves to a new port. */
+export type LostLaunch = { client: string; reason: string; reopen: boolean };
 export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 /**
@@ -492,6 +494,10 @@ type PreviewSession = {
 };
 const native = isTauri();
 const previewQuery = new URLSearchParams(location.search);
+/** The launches a preview shows as lost after a restart, until Reopen. */
+let previewLost: LostLaunch[] = previewQuery.get("lost") === "port"
+  ? [{ client: "claude-app", reason: "restartPortTaken", reopen: true }]
+  : previewQuery.get("lost") === "key" ? [{ client: "claude-code", reason: "restartKeyEnded", reopen: false }] : [];
 let previewUpdate: UpdateStatus = { version: null, checked: null };
 const macApp = native && navigator.userAgent.includes("Macintosh");
 const previewKey = "lazy-worker-preview-preferences";
@@ -2385,6 +2391,18 @@ export const desktop = {
     const masked = line.replace("<port>", "52044");
     previewCopies.push({ id: session, app: id, at: Math.floor(Date.now() / 1000), line: masked });
     return { line: masked, session };
+  },
+  /** A preview shows a desktop app whose port was taken with `?lost=port`, and a lost Terminal session with `?lost=key`. */
+  async getLostLaunches(): Promise<LostLaunch[]> {
+    if (native) return call("getLostLaunches");
+    return [...previewLost];
+  },
+  /** Quits a desktop app whose port was taken after a restart, and opens it again on a new one. */
+  async reopenProxyApp(id: string): Promise<void> {
+    if (native) return call("reopenProxyApp", { id });
+    if (!previewLost.some(entry => entry.client === id && entry.reopen)) throw "reopenNothing";
+    await new Promise(resolve => window.setTimeout(resolve, 900));
+    previewLost = previewLost.filter(entry => entry.client !== id);
   },
   async getProxyCopies(): Promise<ProxyCopy[]> {
     if (native) return call("getProxyCopies");

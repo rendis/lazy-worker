@@ -2081,7 +2081,7 @@ mod tests {
             opened.lock().unwrap().push(line.to_owned());
             Ok(())
         };
-        device.launch_device(ID_A, &stand_in, &Client::ClaudeCode, None, "/bin/zsh", crate::providers::Delivery::Open(&open), streams.clone()).unwrap();
+        device.launch_device(ID_A, &stand_in, &Client::ClaudeCode, None, "/bin/zsh", crate::providers::Delivery::Open(&open, None), streams.clone()).unwrap();
         let line = lines.lock().unwrap()[0].clone();
         let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
         let plan = launch::receive(Path::new(&socket)).unwrap();
@@ -2344,7 +2344,7 @@ mod tests {
             Ok(())
         };
         controller
-            .launch_device(peer().as_str(), &stand_in, &Client::ClaudeCode, None, "/bin/zsh", crate::providers::Delivery::Open(&open), streams)
+            .launch_device(peer().as_str(), &stand_in, &Client::ClaudeCode, None, "/bin/zsh", crate::providers::Delivery::Open(&open, None), streams)
             .unwrap();
         let line = lines.lock().unwrap()[0].clone();
         let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
@@ -2504,7 +2504,7 @@ mod tests {
             opened.lock().unwrap().push(line.to_owned());
             Ok(())
         };
-        controller.launch_pass_through(peer().as_str(), &Client::ClaudeCode, "/bin/zsh", crate::providers::Delivery::Open(&open), streams).unwrap();
+        controller.launch_pass_through(peer().as_str(), &Client::ClaudeCode, "/bin/zsh", crate::providers::Delivery::Open(&open, None), streams).unwrap();
         let line = lines.lock().unwrap()[0].clone();
         let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
         let plan = launch::receive(Path::new(&socket)).unwrap();

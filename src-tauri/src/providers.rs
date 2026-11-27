@@ -16,10 +16,15 @@
 //! Every launch may also give its line to copy instead of opening it (`Delivery::Copy`): the person
 //! runs it in any terminal, and its token lives until revoked, idle for `sessions::COPY_IDLE`, its
 //! route ends, or the app quits. Only the pasteboard gets the full line, marked concealed.
+//!
+//! A launch whose process runs is written down without its key (`launches`), so after a restart of
+//! Lazy Worker the keyless listener of a desktop app comes back on its port (`restore`), and a launch
+//! that cannot come back is listed for its card (`lost`).
 
 mod gateway;
 mod keys;
 pub mod launch;
+pub mod launches;
 mod pass_through;
 mod relay;
 mod sessions;
@@ -106,12 +111,21 @@ pub trait Desktop: Send + Sync {
     /// The process of the app with this bundle id, while one runs.
     fn pid(&self, bundle: &str) -> Option<i32>;
     fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str>;
+    /// Asks the app with this bundle id and process to quit, as its Quit menu does.
+    fn quit(&self, bundle: &str, pid: i32) -> Result<(), &'static str>;
+}
+
+/// The client and the saved route of a launch that opens, for the record that outlives a restart.
+#[derive(Clone, Debug)]
+pub struct Owner {
+    pub client: String,
+    pub route: crate::proxy::Route,
 }
 
 /// What a launch does with its plan: opens it in Terminal, gives its line to copy with a token that
 /// lives without a process, or shows its line with no token and no listener.
 pub enum Delivery<'a> {
-    Open(&'a Opener),
+    Open(&'a Opener, Option<Owner>),
     Copy(Copied),
     Preview,
 }
@@ -160,6 +174,25 @@ pub struct CopyView {
 /// How long a desktop app has to show its process after `open`, and how often it is looked for.
 const APP_START_TIMEOUT: Duration = Duration::from_secs(60);
 const APP_POLL: Duration = Duration::from_millis(250);
+/// How long Reopen waits for the app to quit before it says so.
+const QUIT_WAIT: Duration = Duration::from_secs(20);
+
+/// A launch from before a restart whose process runs, but that could not come back.
+#[derive(Clone, Debug)]
+struct Lost {
+    entry: launches::Remembered,
+    reason: &'static str,
+}
+
+/// A client whose launch from before a restart lost its way out, as its card shows it.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LostLaunch {
+    pub client: String,
+    pub reason: &'static str,
+    /// True for a desktop app, which only Reopen can move to a new port.
+    pub reopen: bool,
+}
 
 struct Inner {
     keys: Box<dyn KeyStore>,
@@ -171,6 +204,10 @@ struct Inner {
     own: Mutex<HashMap<String, Gateway>>,
     /// The Pass-through listeners that live for one launch, by launch id.
     relays: Mutex<HashMap<String, pass_through::Relay>>,
+    /// The launches whose process runs, also in the config folder.
+    launches: launches::Store,
+    /// The launches from before a restart that could not come back, while their process runs.
+    lost: Mutex<Vec<Lost>>,
     errors: Mutex<HashMap<String, &'static str>>,
     /// True once this launch read the saved keys (`warm_up`).
     warmed: AtomicBool,
@@ -216,15 +253,15 @@ fn config(server: &ProviderServer, key: Option<keys::Secret>) -> Config {
 }
 
 impl Providers {
-    pub fn new(keys: Box<dyn KeyStore>) -> Self {
+    pub fn new(keys: Box<dyn KeyStore>, launches: launches::Store) -> Self {
         let program = std::env::current_exe().unwrap_or_default();
-        let providers = Self::with(keys, handoff_directory(), program, std::env::temp_dir().join("lazy-worker"));
+        let providers = Self::with(keys, handoff_directory(), program, std::env::temp_dir().join("lazy-worker"), launches);
         let watched = Arc::downgrade(&providers.0);
         thread::spawn(move || watch(watched));
         providers
     }
 
-    fn with(keys: Box<dyn KeyStore>, handoff: PathBuf, program: PathBuf, scripts: PathBuf) -> Self {
+    fn with(keys: Box<dyn KeyStore>, handoff: PathBuf, program: PathBuf, scripts: PathBuf, launches: launches::Store) -> Self {
         Self(Arc::new(Inner {
             keys,
             sessions: Arc::default(),
@@ -232,6 +269,8 @@ impl Providers {
             saved: Mutex::default(),
             own: Mutex::default(),
             relays: Mutex::default(),
+            launches,
+            lost: Mutex::default(),
             errors: Mutex::default(),
             warmed: AtomicBool::new(false),
             model_lists: Mutex::default(),
@@ -243,12 +282,13 @@ impl Providers {
         }))
     }
 
-    /// The store of this system: the Keychain on macOS, nothing elsewhere.
-    pub fn system() -> Self {
+    /// The store of this system: the Keychain on macOS, nothing elsewhere. `launches` keeps the
+    /// launches that run, for the next start of the app.
+    pub fn system(launches: launches::Store) -> Self {
         #[cfg(target_os = "macos")]
-        return Self::new(Box::new(keys::Keychain));
+        return Self::new(Box::new(keys::Keychain), launches);
         #[cfg(not(target_os = "macos"))]
-        Self::new(Box::new(keys::Unsupported))
+        Self::new(Box::new(keys::Unsupported), launches)
     }
 
     fn key(&self, id: &str) -> Option<keys::Secret> {
@@ -472,9 +512,11 @@ impl Providers {
     }
 
     /// On app exit: every token ends and every gateway stops.
+    /// Ends everything when the app quits. The launches whose process runs stay written down, so the
+    /// next start can bring them back.
     pub fn stop_all(&self) {
         let ended = self.0.sessions.revoke(|_| true);
-        self.cleanup(ended);
+        self.end(ended, false);
         if let Ok(mut saved) = self.0.saved.lock() {
             saved.clear();
         }
@@ -560,9 +602,17 @@ impl Providers {
         self.0.log.list()
     }
 
-    /// Ends what the sessions held: a gateway of their own and the script that started them.
+    /// Ends what the sessions held: a gateway of their own and the script that started them. They are
+    /// forgotten too, for none of them comes back.
     fn cleanup(&self, ended: Vec<Session>) {
+        self.end(ended, true);
+    }
+
+    fn end(&self, ended: Vec<Session>, forget: bool) {
         for session in ended {
+            if forget {
+                self.0.launches.remove(&session.launch);
+            }
             if session.route == Route::Own {
                 let gateway = self.0.own.lock().ok().and_then(|mut own| own.remove(&session.launch));
                 drop(gateway);
@@ -581,6 +631,143 @@ impl Providers {
     pub fn tick(&self) {
         let ended = self.0.sessions.sweep(process_alive);
         self.cleanup(ended);
+        // A lost launch whose process exited is forgotten.
+        let gone: Vec<Lost> = match self.0.lost.lock() {
+            Ok(mut lost) => {
+                let (gone, kept) = std::mem::take(&mut *lost).into_iter().partition(|lost| !launches::alive(&lost.entry));
+                *lost = kept;
+                gone
+            }
+            Err(_) => Vec::new(),
+        };
+        for lost in gone {
+            self.0.launches.remove(&lost.entry.launch);
+        }
+    }
+
+    /// Brings back the launches of `remembered` after a restart of the app. A launch whose process is
+    /// gone is forgotten. The keyless listener of a desktop app comes back on its port, for the same
+    /// saved route, with the streams that `place` gives for it as a new launch gets them, so the device
+    /// checks Control and its share on each connection as before. One whose route changed or is gone,
+    /// or whose port stays taken for `wait`, is lost, and so is every keyed launch: its key lived in
+    /// memory only. A lost launch is listed until its process exits.
+    pub fn restore(
+        &self,
+        remembered: Vec<launches::Remembered>,
+        apps: &[crate::proxy::ProxyApp],
+        place: impl Fn(&crate::proxy::Route) -> Result<(String, Arc<dyn DeviceStreams>), &'static str>,
+        desktop: &dyn Desktop,
+        wait: Duration,
+    ) {
+        for entry in remembered {
+            let alive = launches::alive(&entry)
+                && match entry.listener {
+                    // The app with that bundle id must be that process.
+                    launches::Listener::Open { .. } => {
+                        crate::proxy::desktop_bundle(&entry.client).and_then(|bundle| desktop.pid(bundle)) == Some(entry.pid)
+                    }
+                    launches::Listener::Keyed => true,
+                };
+            if !alive {
+                self.0.launches.remove(&entry.launch);
+                continue;
+            }
+            let outcome = match entry.listener {
+                launches::Listener::Keyed => Err("restartKeyEnded"),
+                launches::Listener::Open { port } => self.bring_back(&entry, port, apps, &place, wait),
+            };
+            if let Err(reason) = outcome {
+                if let Ok(mut lost) = self.0.lost.lock() {
+                    lost.push(Lost { entry, reason });
+                }
+            }
+        }
+    }
+
+    fn bring_back(
+        &self,
+        entry: &launches::Remembered,
+        port: u16,
+        apps: &[crate::proxy::ProxyApp],
+        place: &impl Fn(&crate::proxy::Route) -> Result<(String, Arc<dyn DeviceStreams>), &'static str>,
+        wait: Duration,
+    ) -> Result<(), &'static str> {
+        // The route comes from the saved client, never from the file: a client that moved stays where it is.
+        let app = apps
+            .iter()
+            .find(|app| app.id == entry.client && app.route == entry.route)
+            .filter(|app| matches!(app.route, crate::proxy::Route::DevicePlan { .. } | crate::proxy::Route::HubPassThrough { .. }))
+            .ok_or("restartRouteChanged")?;
+        let (device, streams) = place(&app.route)?;
+        let relay = pass_through::Relay::start_on(port, wait, &device, pass_through::Admission::Open { client: app.name.clone() }, streams)?;
+        self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(entry.launch.clone(), relay);
+        self.0.sessions.add(Session {
+            launch: entry.launch.clone(),
+            server: format!("{device}:pass-through-app"),
+            token: new_token(),
+            route: Route::Own,
+            proxy: None,
+            pid: Some(entry.pid),
+            created: Instant::now(),
+            copy: None,
+        });
+        Ok(())
+    }
+
+    /// The clients whose launch from before a restart lost its way out, while their process runs.
+    pub fn lost(&self) -> Vec<LostLaunch> {
+        let Ok(lost) = self.0.lost.lock() else { return Vec::new() };
+        lost.iter()
+            .map(|lost| LostLaunch {
+                client: lost.entry.client.clone(),
+                reason: lost.reason,
+                reopen: matches!(lost.entry.listener, launches::Listener::Open { .. }),
+            })
+            .collect()
+    }
+
+    /// For Reopen, which the person clicked and confirmed: asks the desktop app `client`, whose
+    /// listener could not come back, to quit, and waits until it did. Only a lost launch quits, and
+    /// only the process that was given that launch. The caller opens it again on a new port.
+    pub fn quit_lost(&self, client: &str, desktop: &dyn Desktop) -> Result<(), &'static str> {
+        let lost = self
+            .0
+            .lost
+            .lock()
+            .map_err(|_| "workerUnavailable")?
+            .iter()
+            .find(|lost| lost.entry.client == client && matches!(lost.entry.listener, launches::Listener::Open { .. }))
+            .cloned()
+            .ok_or("reopenNothing")?;
+        let bundle = crate::proxy::desktop_bundle(client).ok_or("proxyLaunchFailed")?;
+        if launches::alive(&lost.entry) && desktop.pid(bundle) == Some(lost.entry.pid) {
+            desktop.quit(bundle, lost.entry.pid)?;
+            let deadline = Instant::now() + QUIT_WAIT;
+            while launches::alive(&lost.entry) {
+                if Instant::now() >= deadline {
+                    return Err("reopenQuitTimeout");
+                }
+                thread::sleep(APP_POLL);
+            }
+        }
+        if let Ok(mut all) = self.0.lost.lock() {
+            all.retain(|kept| kept.entry.launch != lost.entry.launch);
+        }
+        self.0.launches.remove(&lost.entry.launch);
+        Ok(())
+    }
+
+    /// Writes down a launch whose process took it, without its key.
+    fn remember(&self, launch: &str, owner: &Owner, listener: launches::Listener, pid: i32) {
+        let Some(started) = launches::started(pid) else { return };
+        self.0.launches.add(launches::Remembered {
+            launch: launch.to_owned(),
+            client: owner.client.clone(),
+            route: owner.route.clone(),
+            listener,
+            pid,
+            started,
+        });
     }
 
     /// Opens a client with a provider through the gateway of its server. A server that is off opens
@@ -701,11 +888,12 @@ impl Providers {
     pub fn launch_pass_through_app(
         &self,
         device: &str,
-        id: &str,
+        owner: Owner,
         name: &str,
         desktop: Arc<dyn Desktop>,
         streams: Arc<dyn DeviceStreams>,
     ) -> Result<(), &'static str> {
+        let id = owner.client.as_str();
         let bundle = crate::proxy::desktop_bundle(id).ok_or("proxyLaunchFailed")?;
         if desktop.pid(bundle).is_some() {
             return Err("passThroughAppRunning");
@@ -732,12 +920,17 @@ impl Providers {
             return Err(error);
         }
         // The app's process shows a moment after `open` returns. One that never shows ends with the claim timeout.
-        let sessions = self.0.sessions.clone();
+        // Its launch is written down, so a restart of this app brings its listener back on the same port.
+        let port = plan.args.first().and_then(|arg| arg.rsplit(':').next()).and_then(|port| port.parse().ok()).unwrap_or(0);
+        let weak = Arc::downgrade(&self.0);
         thread::spawn(move || {
             let deadline = Instant::now() + APP_START_TIMEOUT;
             while Instant::now() < deadline {
                 if let Some(pid) = desktop.pid(bundle) {
-                    sessions.claim(&launch, pid);
+                    let Some(inner) = weak.upgrade() else { return };
+                    let providers = Providers(inner);
+                    providers.0.sessions.claim(&launch, pid);
+                    providers.remember(&launch, &owner, launches::Listener::Open { port }, pid);
                     return;
                 }
                 thread::sleep(APP_POLL);
@@ -785,10 +978,10 @@ impl Providers {
         plan: impl FnOnce(&str) -> Result<launch::Plan, &'static str>,
     ) -> Result<Option<Line>, &'static str> {
         // A preview never gets here: it starts nothing.
-        let (open, copy) = match delivery {
-            Delivery::Open(open) => (Some(open), None),
-            Delivery::Copy(copy) => (None, Some(copy)),
-            Delivery::Preview => (None, None),
+        let (open, owner, copy) = match delivery {
+            Delivery::Open(open, owner) => (Some(open), owner, None),
+            Delivery::Copy(copy) => (None, None, Some(copy)),
+            Delivery::Preview => (None, None, None),
         };
         let mut session = Session {
             launch: launch.clone(),
@@ -834,7 +1027,13 @@ impl Providers {
         let waiting = launch.clone();
         let weak = Arc::downgrade(&self.0);
         thread::spawn(move || match handoff.serve(&plan, sessions::CLAIM_TIMEOUT) {
-            Ok(pid) => sessions.claim(&waiting, pid),
+            Ok(pid) => {
+                sessions.claim(&waiting, pid);
+                // Written down without its key or token, so a restart can say that it lost its way out.
+                if let (Some(owner), Some(inner)) = (&owner, weak.upgrade()) {
+                    Providers(inner).remember(&waiting, owner, launches::Listener::Keyed, pid);
+                }
+            }
             Err(_) => {
                 let ended = sessions.revoke(|session| session.launch == waiting);
                 if let Some(inner) = weak.upgrade() {
@@ -925,6 +1124,7 @@ pub fn test_providers(keys: Box<dyn KeyStore>, directory: &std::path::Path) -> P
         directory.join("handoff"),
         std::env::current_exe().unwrap(),
         directory.join("scripts"),
+        launches::Store::memory(),
     )
 }
 
@@ -1045,13 +1245,13 @@ mod tests {
             Ok(())
         };
         // Off means off: no gateway of its own starts, and nothing opens.
-        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open)).err(), Some("providerOff"));
+        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open, None)).err(), Some("providerOff"));
         assert!(opened.lock().unwrap().is_empty());
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
 
         providers.start(&server).unwrap();
-        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open)).unwrap();
+        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open, None)).unwrap();
         let line = opened.lock().unwrap()[0].clone();
         assert!(!line.contains("lw_"), "the script holds no token: {line}");
         assert!(providers.0.own.lock().unwrap().is_empty(), "the gateway of the server serves it");
@@ -1206,7 +1406,7 @@ mod tests {
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
-        providers.launch_device(device, &server, &Client::ClaudeCode, None, "/bin/zsh", Delivery::Open(&open), streams).unwrap();
+        providers.launch_device(device, &server, &Client::ClaudeCode, None, "/bin/zsh", Delivery::Open(&open, None), streams).unwrap();
         // A token of this launch opens no gateway of a server of this Mac with the same id.
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
         let line = lines.lock().unwrap()[0].clone();
@@ -1250,7 +1450,7 @@ mod tests {
             Ok(())
         };
         let device = "0123456789abcdef0123456789abcdef";
-        providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", Delivery::Open(&open), streams).unwrap();
+        providers.launch_pass_through(device, &Client::ClaudeCode, "/bin/zsh", Delivery::Open(&open, None), streams).unwrap();
         let (name, line) = lines.lock().unwrap()[0].clone();
         let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
         let plan = launch::receive(std::path::Path::new(&socket)).unwrap();
@@ -1379,6 +1579,7 @@ mod tests {
     struct FakeDesktop {
         running: Mutex<Option<std::process::Child>>,
         opened: Mutex<Vec<crate::proxy::DesktopLaunch>>,
+        quits: Mutex<Vec<i32>>,
     }
 
     impl Desktop for FakeDesktop {
@@ -1393,6 +1594,19 @@ mod tests {
             *self.running.lock().unwrap() = Some(std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap());
             Ok(())
         }
+        fn quit(&self, _bundle: &str, pid: i32) -> Result<(), &'static str> {
+            self.quits.lock().unwrap().push(pid);
+            if let Some(mut child) = self.running.lock().unwrap().take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Ok(())
+        }
+    }
+
+    /// The Claude App client on the Pass-through of `device`.
+    fn app_owner(device: &str) -> Owner {
+        Owner { client: "claude-app".into(), route: crate::proxy::Route::DevicePlan { device: device.into() } }
     }
 
     #[test]
@@ -1408,7 +1622,7 @@ mod tests {
         let opened = streams.opened.clone();
         let desktop = Arc::new(FakeDesktop::default());
         let device = "0123456789abcdef0123456789abcdef";
-        providers.launch_pass_through_app(device, "claude-app", "Claude App", desktop.clone(), streams.clone()).unwrap();
+        providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams.clone()).unwrap();
         let launch = desktop.opened.lock().unwrap()[0].clone();
         assert_eq!(launch.bundle, "com.anthropic.claudefordesktop");
         let port: u16 = launch.args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
@@ -1427,7 +1641,7 @@ mod tests {
 
         // The app runs now, so a second launch could not give it the proxy.
         assert_eq!(
-            providers.launch_pass_through_app(device, "claude-app", "Claude App", desktop.clone(), streams).err(),
+            providers.launch_pass_through_app(device, app_owner(device), "Claude App", desktop.clone(), streams).err(),
             Some("passThroughAppRunning")
         );
         // Its process is found and holds the listener. It quits: the listener and its tunnel end.
@@ -1447,6 +1661,231 @@ mod tests {
         assert!(providers.connections().is_empty());
         assert_eq!(client.read(&mut [0; 1]).unwrap_or(0), 0);
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn providers_at(dir: &std::path::Path) -> Providers {
+        Providers::with(
+            Box::new(MemoryKeys::default()),
+            dir.join("handoff"),
+            std::env::current_exe().unwrap(),
+            dir.join("scripts"),
+            launches::Store::at(dir, launches::load(dir)),
+        )
+    }
+
+    const DEVICE: &str = "0123456789abcdef0123456789abcdef";
+
+    fn claude_app(route: crate::proxy::Route) -> crate::proxy::ProxyApp {
+        crate::proxy::ProxyApp {
+            id: "claude-app".into(),
+            name: "Claude App".into(),
+            icon: "claude".into(),
+            command: None,
+            quick_start: false,
+            route,
+            models: Default::default(),
+        }
+    }
+
+    fn device_streams() -> Arc<pass_through::tests::Device> {
+        Arc::new(pass_through::tests::Device {
+            answer: b"{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\n",
+            received: Arc::default(),
+            opened: Arc::default(),
+        })
+    }
+
+    /// Where a remembered launch leaves through, as `dispatch::restore_place` answers for a paired device.
+    fn place(streams: Arc<pass_through::tests::Device>) -> impl Fn(&crate::proxy::Route) -> Result<(String, Arc<dyn DeviceStreams>), &'static str> {
+        move |route| match route {
+            crate::proxy::Route::DevicePlan { device } => Ok((device.clone(), streams.clone() as Arc<dyn DeviceStreams>)),
+            _ => Err("restartRouteGone"),
+        }
+    }
+
+    /// A desktop whose app runs now as a `sleep` process, and the launch of it that a restart finds.
+    fn running_app(listener: launches::Listener) -> (Arc<FakeDesktop>, launches::Remembered) {
+        let desktop = Arc::new(FakeDesktop::default());
+        let child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as i32;
+        *desktop.running.lock().unwrap() = Some(child);
+        let entry = launches::Remembered {
+            launch: random_hex(8),
+            client: "claude-app".into(),
+            route: crate::proxy::Route::DevicePlan { device: DEVICE.into() },
+            listener,
+            pid,
+            started: launches::started(pid).unwrap(),
+        };
+        (desktop, entry)
+    }
+
+    fn tunnel(port: u16) -> std::net::TcpStream {
+        use std::io::{Read, Write};
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(client, "CONNECT claude.ai:443 HTTP/1.1\r\nHost: claude.ai:443\r\n\r\n").unwrap();
+        let mut established = [0; 39];
+        client.read_exact(&mut established).unwrap();
+        assert_eq!(&established, b"HTTP/1.1 200 Connection Established\r\n\r\n");
+        client
+    }
+
+    #[test]
+    fn a_desktop_app_keeps_its_port_across_a_restart_and_the_file_holds_no_secret() {
+        let dir = directory("restart");
+        let streams = device_streams();
+        let desktop = Arc::new(FakeDesktop::default());
+        let first = providers_at(&dir);
+        first.launch_pass_through_app(DEVICE, app_owner(DEVICE), "Claude App", desktop.clone(), streams.clone()).unwrap();
+        let port: u16 = desktop.opened.lock().unwrap()[0].args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while launches::load(&dir).is_empty() {
+            assert!(Instant::now() < deadline, "the launch was not written down");
+            thread::sleep(Duration::from_millis(50));
+        }
+        let token = first.0.sessions.0.lock().unwrap()[0].token.clone();
+        let written = std::fs::read_to_string(dir.join(launches::FILE)).unwrap();
+        assert!(!written.contains(&token) && !written.contains("lw_"), "{written}");
+        assert_eq!(launches::load(&dir)[0].listener, launches::Listener::Open { port });
+
+        // Lazy Worker quits: its listener ends, and the launch stays written down.
+        first.stop_all();
+        drop(first);
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        assert_eq!(launches::load(&dir).len(), 1);
+
+        // The next one brings the listener back on the same port, for the saved route, logged under its name.
+        let second = providers_at(&dir);
+        let apps = [claude_app(crate::proxy::Route::DevicePlan { device: DEVICE.into() })];
+        second.restore(launches::load(&dir), &apps, place(streams.clone()), desktop.as_ref(), Duration::from_secs(2));
+        assert!(second.lost().is_empty());
+        let _client = tunnel(port);
+        assert_eq!(second.connections()[0].peer, "Claude App");
+
+        // The app quits: the listener ends and the launch is forgotten.
+        let mut child = desktop.running.lock().unwrap().take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        second.tick();
+        assert!(second.0.relays.lock().unwrap().is_empty());
+        assert!(launches::load(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_port_still_held_by_the_ending_app_is_tried_again_until_it_frees() {
+        let dir = directory("retry");
+        let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = busy.local_addr().unwrap().port();
+        let (desktop, entry) = running_app(launches::Listener::Open { port });
+        let providers = providers_at(&dir);
+        let freed = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(700));
+            drop(busy);
+        });
+        let apps = [claude_app(entry.route.clone())];
+        providers.restore(vec![entry], &apps, place(device_streams()), desktop.as_ref(), Duration::from_secs(5));
+        freed.join().unwrap();
+        assert!(providers.lost().is_empty());
+        let _client = tunnel(port);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_port_taken_for_good_is_reported_and_only_reopen_quits_the_app() {
+        let dir = directory("taken");
+        let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = busy.local_addr().unwrap().port();
+        let (desktop, entry) = running_app(launches::Listener::Open { port });
+        launches::Store::at(&dir, Vec::new()).add(entry.clone());
+        let providers = providers_at(&dir);
+        let apps = [claude_app(entry.route.clone())];
+        providers.restore(launches::load(&dir), &apps, place(device_streams()), desktop.as_ref(), Duration::from_millis(400));
+        assert_eq!(providers.lost(), vec![LostLaunch { client: "claude-app".into(), reason: "restartPortTaken", reopen: true }]);
+        assert!(providers.0.relays.lock().unwrap().is_empty());
+        // Nothing quits the app by itself: it runs, and it stays listed.
+        providers.tick();
+        assert!(desktop.quits.lock().unwrap().is_empty());
+        assert_eq!(providers.lost().len(), 1);
+        assert_eq!(launches::load(&dir).len(), 1);
+        // Reopen quits that process only, and forgets the launch.
+        assert_eq!(providers.quit_lost("codex-app", desktop.as_ref()).err(), Some("reopenNothing"));
+        providers.quit_lost("claude-app", desktop.as_ref()).unwrap();
+        assert_eq!(*desktop.quits.lock().unwrap(), vec![entry.pid]);
+        assert!(providers.lost().is_empty());
+        assert!(launches::load(&dir).is_empty());
+        drop(busy);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_launch_whose_app_is_gone_is_forgotten_and_one_that_cannot_come_back_says_why() {
+        let dir = directory("gone");
+        let (desktop, entry) = running_app(launches::Listener::Open { port: free_port() });
+        let gone = launches::Remembered { pid: dead_pid(), launch: random_hex(8), ..entry.clone() };
+        let keyed = launches::Remembered { listener: launches::Listener::Keyed, launch: random_hex(8), client: "claude-code".into(), ..entry.clone() };
+        let store = launches::Store::at(&dir, Vec::new());
+        for item in [&gone, &keyed, &entry] {
+            store.add(item.clone());
+        }
+        let providers = providers_at(&dir);
+        // The client moved to another route since: its listener does not come back.
+        let apps = [claude_app(crate::proxy::Route::Plan)];
+        providers.restore(launches::load(&dir), &apps, place(device_streams()), desktop.as_ref(), Duration::from_millis(200));
+        assert_eq!(
+            providers.lost(),
+            vec![
+                LostLaunch { client: "claude-code".into(), reason: "restartKeyEnded", reopen: false },
+                LostLaunch { client: "claude-app".into(), reason: "restartRouteChanged", reopen: true },
+            ]
+        );
+        assert!(providers.0.relays.lock().unwrap().is_empty());
+        let kept: Vec<String> = launches::load(&dir).into_iter().map(|kept| kept.launch).collect();
+        assert_eq!(kept, vec![keyed.launch.clone(), entry.launch.clone()], "the launch of the app that is gone is forgotten");
+        // Once their process exits, they are forgotten too.
+        let mut child = desktop.running.lock().unwrap().take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        providers.tick();
+        assert!(providers.lost().is_empty());
+        assert!(launches::load(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_keyed_launch_is_written_down_without_its_key_and_is_lost_after_a_restart() {
+        let dir = directory("keyed");
+        let providers = providers_at(&dir);
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = lines.clone();
+        let open = move |_: &str, line: &str| {
+            seen.lock().unwrap().push(line.to_owned());
+            Ok(())
+        };
+        let owner = Owner { client: "claude-code".into(), route: crate::proxy::Route::DevicePlan { device: DEVICE.into() } };
+        providers.launch_pass_through(DEVICE, &Client::ClaudeCode, "/bin/zsh", Delivery::Open(&open, Some(owner)), device_streams()).unwrap();
+        let line = lines.lock().unwrap()[0].clone();
+        let socket = line.rsplit(' ').next().unwrap().trim_matches('\'').to_owned();
+        let plan = launch::receive(std::path::Path::new(&socket)).unwrap();
+        let proxy = plan.env.iter().find(|(key, _)| key == "HTTPS_PROXY").unwrap().1.clone();
+        let key = proxy.strip_prefix("http://lw:").unwrap().split_once('@').unwrap().0.to_owned();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while launches::load(&dir).is_empty() {
+            assert!(Instant::now() < deadline, "the launch was not written down");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let written = std::fs::read_to_string(dir.join(launches::FILE)).unwrap();
+        assert!(!written.contains(&key) && !written.contains("lw_"), "{written}");
+        assert_eq!(launches::load(&dir)[0].listener, launches::Listener::Keyed);
+        providers.stop_all();
+
+        // Its key lived in memory only, so its listener does not come back. Its card says to open it again.
+        let next = providers_at(&dir);
+        next.restore(launches::load(&dir), &[], place(device_streams()), &FakeDesktop::default(), Duration::from_millis(100));
+        assert_eq!(next.lost(), vec![LostLaunch { client: "claude-code".into(), reason: "restartKeyEnded", reopen: false }]);
+        assert!(next.0.relays.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1472,7 +1911,7 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         };
-        providers.launch(&server, &Client::Codex, None, None, "/bin/zsh", Delivery::Open(&open)).unwrap();
+        providers.launch(&server, &Client::Codex, None, None, "/bin/zsh", Delivery::Open(&open, None)).unwrap();
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 1);
         providers.stop(&server.id);
@@ -1482,7 +1921,7 @@ mod tests {
         // A launch that cannot open revokes its token at once.
         providers.start(&server).unwrap();
         let failing = |_: &str, _: &str| Err("proxyLaunchFailed");
-        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&failing)).err(), Some("proxyLaunchFailed"));
+        assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&failing, None)).err(), Some("proxyLaunchFailed"));
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(lines.load(Ordering::SeqCst), 1);
@@ -1500,7 +1939,7 @@ mod tests {
         providers.start_quick(&[server.clone()]);
         assert!(providers.is_on(&server.id));
         let open = |_: &str, _: &str| Ok(());
-        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open)).unwrap();
+        providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open, None)).unwrap();
         providers.stop_all();
         assert!(!providers.is_on(&server.id));
         assert_eq!(providers.statuses(&[server])[0].sessions, 0);

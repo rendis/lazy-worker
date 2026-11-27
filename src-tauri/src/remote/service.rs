@@ -944,6 +944,11 @@ impl Service {
         running.hub_channels.shares(hub)
     }
 
+    /// Whether `hub` is a paired device with Control over this one.
+    pub fn hub_controls(&self, hub: &str) -> bool {
+        self.running().ok().and_then(|running| running.peers.get(hub)).is_some_and(|peer| peer.permissions.control)
+    }
+
     /// The streams of a launch here whose route goes to a device that controls this one.
     pub fn hub_streams(&self) -> Result<Arc<dyn crate::providers::DeviceStreams>, &'static str> {
         Ok(Arc::new(super::hub_channels::HubStreams(self.running()?.hub_channels.clone())))

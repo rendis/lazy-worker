@@ -43,6 +43,8 @@ pub const USER: &str = "lw";
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ANSWER: u64 = 256;
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(100);
+/// How often a listener that comes back after a restart tries its port again.
+const BIND_RETRY: Duration = Duration::from_millis(200);
 /// Connections of one launch at once. A desktop app opens dozens of tunnels at once, and one link
 /// carries `mux::MAX_STREAMS` streams.
 const MAX_OPEN: usize = crate::remote::mux::MAX_STREAMS;
@@ -137,6 +139,25 @@ impl Relay {
     /// Binds first, so the address goes to the child only once it is ours.
     pub fn start(device: &str, admission: Admission, streams: Arc<dyn DeviceStreams>) -> Result<Self, &'static str> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "passThroughLaunchFailed")?;
+        Self::serve_on(listener, device, admission, streams)
+    }
+
+    /// Binds `port` again, for a launch whose app still runs after Lazy Worker restarted: that app
+    /// keeps the address it got at launch. The Lazy Worker that ends may hold the port for a moment,
+    /// so it tries again until `wait` passed. A port that stays taken is `restartPortTaken`.
+    pub fn start_on(port: u16, wait: Duration, device: &str, admission: Admission, streams: Arc<dyn DeviceStreams>) -> Result<Self, &'static str> {
+        let deadline = std::time::Instant::now() + wait;
+        let listener = loop {
+            match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+                Ok(listener) => break listener,
+                Err(_) if std::time::Instant::now() < deadline => thread::sleep(BIND_RETRY),
+                Err(_) => return Err("restartPortTaken"),
+            }
+        };
+        Self::serve_on(listener, device, admission, streams)
+    }
+
+    fn serve_on(listener: TcpListener, device: &str, admission: Admission, streams: Arc<dyn DeviceStreams>) -> Result<Self, &'static str> {
         listener.set_nonblocking(true).map_err(|_| "passThroughLaunchFailed")?;
         let port = listener.local_addr().map_err(|_| "passThroughLaunchFailed")?.port();
         let (expected, client) = match admission {
