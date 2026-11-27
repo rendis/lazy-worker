@@ -248,8 +248,11 @@ p, h1, h2 { margin: 0; }
 }
 
 main { min-width: 0; padding: 33px var(--content-inset) 26px; }
-/* A larger window gives the views room up to a width that still reads in one glance. */
-main > [data-module-view] { max-width: 1120px; }
+/* A larger window gives the views room up to a width that still reads in one glance, centered so the space left over
+   is shared on both sides. A row of settings keeps its label near its control. Views of cards take a wider column and
+   more cards to a row. */
+main > [data-module-view] { max-width: 1120px; margin-inline: auto; }
+main > :is([data-module-view="tools"], [data-module-view="proxy"]) { max-width: 1400px; }
 [data-module-view]:not([hidden]) { animation: view-enter .18s ease-out; }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
