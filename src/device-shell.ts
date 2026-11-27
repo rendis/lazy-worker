@@ -61,7 +61,7 @@ export function mountShellWindow(host: Host) {
     });
     return { id, button };
   });
-  const group = h("div", { class: "segments shell-duration", role: "group", style: "--segment-count: 4" },
+  const group = h("div", { class: "segments shell-duration", role: "group" },
     ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
   bind(group, "shellDuration", "aria-label");
   const durationRow = h("div", { class: "shell-duration-row" },

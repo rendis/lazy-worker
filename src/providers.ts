@@ -809,9 +809,7 @@ export function mountProviders(host: ProvidersHost) {
       h("span", { class: "segment-indicator", "aria-hidden": "true" }));
       host.refreshIcons();
     }
-    const at = Math.max(0, options.indexOf(current));
-    planInputs.style.setProperty("--segment-count", String(options.length));
-    planInputs.style.setProperty("--segment-position", String(at));
+    planInputs.dataset.selection = current.id;
     for (const input of planInputs.querySelectorAll("input")) {
       input.checked = input.value === current.id;
       input.disabled = draft!.saved !== undefined || Boolean(locked);

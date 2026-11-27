@@ -424,8 +424,8 @@ h1:focus { outline: none; }
   color: #f7f4ed;
 }
 .control-label { color: var(--text); font-size: 13px; font-weight: 680; margin: 0 0 7px; }
+/* src/segments.ts sets `--segment-count` and `--segment-position` of every choice from its options. */
 .segments {
-  --segment-count: 2;
   --segment-gap: 2px;
   --segment-inset: 3px;
   position: relative;
@@ -440,7 +440,6 @@ h1:focus { outline: none; }
   background: var(--track);
 }
 .plain-segments { border-color: transparent; background: transparent; }
-.duration-segments { --segment-count: 4; }
 .segment-indicator {
   position: absolute;
   z-index: 0;
@@ -451,7 +450,7 @@ h1:focus { outline: none; }
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
-  width: calc((100% + var(--segment-gap)) / var(--segment-count) - var(--segment-gap));
+  width: calc((100% + var(--segment-gap)) / var(--segment-count, 2) - var(--segment-gap));
   border-radius: 8px;
   background: var(--choice);
   box-shadow: 0 1px 4px var(--shadow);
@@ -459,9 +458,6 @@ h1:focus { outline: none; }
   transition: transform var(--selection-duration) var(--selection-easing),
     background-color var(--theme-motion, 0s), box-shadow var(--theme-motion, 0s);
 }
-.segments button[aria-pressed="true"]:nth-child(2) ~ .segment-indicator { --segment-position: 1; }
-.segments button[aria-pressed="true"]:nth-child(3) ~ .segment-indicator { --segment-position: 2; }
-.segments button[aria-pressed="true"]:nth-child(4) ~ .segment-indicator { --segment-position: 3; }
 .segments button {
   position: relative;
   z-index: 1;
@@ -685,11 +681,6 @@ h1:focus { outline: none; }
 .save-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 14px; border-radius: 17px; font-size: 13px; transition: background-color .16s ease; }
 .save-button .lucide { width: 16px; height: 16px; }
 
-.caffeinate-modes { --segment-count: 3; }
-.activity-modes[data-selection="schedule"],
-.caffeinate-modes[data-selection="timer"],
-.radio-segments:is([data-selection="client"], [data-selection="code"], [data-selection="proxy"], [data-selection="provider"], [data-selection="xApiKey"]) { --segment-position: 1; }
-.caffeinate-modes[data-selection="process"] { --segment-position: 2; }
 :is(.activity-modes, .caffeinate-modes, .radio-segments) label {
   position: relative;
   z-index: 1;
@@ -919,7 +910,7 @@ h1:focus { outline: none; }
 }
 .settings-group .lucide { width: 16px; height: 16px; }
 .settings-group .control-label { display: flex; align-items: center; gap: 7px; transition: color var(--theme-ink-motion, 0s); }
-.settings-group .segments { --segment-count: 3; display: grid; color: var(--text); }
+.settings-group .segments { display: grid; color: var(--text); }
 .settings-group .segments button { gap: 4px; padding-inline: 5px; }
 .settings-preferences, .settings-group .segments, .settings-permissions, .permission-symbol, .notice-symbol {
   transition: background-color var(--theme-motion, 0s), border-color var(--theme-motion, 0s),
@@ -1714,8 +1705,8 @@ h1:focus { outline: none; }
 .onboarding-lead { margin: 10px 0 22px; color: var(--secondary); font-size: 15px; line-height: 1.45; }
 .onboarding .setting-row { min-height: 58px; }
 .onboarding label.setting-row { cursor: pointer; }
-.onboarding .setting-row .segments { --segment-count: 3; width: 300px; }
-.onboarding .setting-row .duration-segments { --segment-count: 4; width: 400px; }
+.onboarding .setting-row .segments { width: 300px; }
+.onboarding .setting-row .duration-segments { width: 400px; }
 .onboarding .setting-row .segments button { gap: 5px; }
 .onboarding .setting-row .segments .lucide { width: 15px; height: 15px; }
 .onboarding-option { display: grid; gap: 2px; min-width: 0; }
@@ -1779,9 +1770,6 @@ h1:focus { outline: none; }
 .changelog li { margin-top: 4px; font-size: 13.5px; line-height: 1.45; }
 .changelog li::marker { color: var(--choice); }
 
-.caffeinate-lid-modes { --segment-count: 3; }
-.caffeinate-lid-modes[data-selection="charger"] { --segment-position: 1; }
-.caffeinate-lid-modes[data-selection="always"] { --segment-position: 2; }
 .caffeinate-lid .setting-row { border-bottom: 0; }
 .caffeinate-lid { padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
 .choice-note {
@@ -1915,8 +1903,6 @@ h1:focus { outline: none; }
   .onboarding-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 
-:is(.caffeinate-power-modes, .activity-awake-modes) { --segment-count: 2; }
-:is(.caffeinate-power-modes, .activity-awake-modes)[data-selection="always"] { --segment-position: 1; }
 .command-preview .setting-row code { color: var(--secondary); font-size: 12px; text-align: end; overflow-wrap: anywhere; }
 .command-preview[open] summary { margin-bottom: 4px; }
 
@@ -2378,7 +2364,6 @@ h1:focus { outline: none; }
 .provider-pairs { display: grid; gap: 2px; width: 100%; }
 .provider-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; align-items: center; gap: 6px; }
 .provider-pair .field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-.provider-key-header { --segment-count: 2; }
 /* The plan choice, with one line under it that says what the chosen plan is. */
 .provider-panel .provider-plan-row { grid-template-columns: 20px auto minmax(0, 1fr); row-gap: 6px; }
 .provider-panel .provider-plan-row > .provider-plans-wrap { justify-self: end; }

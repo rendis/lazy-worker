@@ -223,7 +223,7 @@ export function mountActionWindows(host: Host) {
     });
     return { id, button };
   });
-  const repeatGroup = h("div", { class: "segments action-repeat", role: "group", style: "--segment-count: 3" },
+  const repeatGroup = h("div", { class: "segments action-repeat", role: "group" },
     ...repeatButtons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
   const repeatRow = h("div", { class: "setting-row action-repeat-row" },
     icon("repeat"), bind(h("span", { class: "setting-label" }), "scheduleRepeat"), h("div", { class: "device-end" }, repeatGroup));

@@ -388,7 +388,6 @@
 .text-button[hidden] { display: none; }
 .text-button .lucide { width: 14px; height: 14px; }
 .text-button.danger { border-color: transparent; color: var(--control-accent); padding-inline: 4px; }
-.action-repeat { --segment-count: 3; }
 .action-repeat-row .device-end { min-width: 0; }
 .field[type="time"], .field[type="date"], select.field { min-width: 9.5em; }
 select.field { padding-inline: 4px 2px; }
