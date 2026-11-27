@@ -1361,6 +1361,11 @@ mod tests {
         fn handle(&self, _: Origin, _: Request) -> Result<Value, &'static str> {
             Ok(Value::Null)
         }
+
+        /// The test stands in for the helper.
+        fn confirms(&self, _: &UnixStream, _: crate::remote::askpass::Claim) -> bool {
+            true
+        }
     }
 
     #[test]
