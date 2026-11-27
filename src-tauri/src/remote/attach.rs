@@ -18,7 +18,7 @@ use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -118,7 +118,7 @@ fn attach(socket: &Path, peer: &str, token: &str) -> i32 {
         return 1;
     };
     // The program is fixed. The arguments come from the app, and attach to its master only.
-    let mut ssh = Command::new(super::askpass::SSH);
+    let mut ssh = crate::spawn::command(super::askpass::SSH);
     ssh.args(&args).env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
     for name in ["HOME", "TERM", "LANG", "LC_ALL", "LC_CTYPE"] {
         if let Some(value) = std::env::var_os(name) {

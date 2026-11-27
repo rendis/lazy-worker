@@ -846,7 +846,7 @@ pub fn check_folders(
 
 /// Opens Privacy & Security at Full Disk Access. It changes nothing: the person turns the switch.
 pub fn open_full_disk_access() -> Result<(), &'static str> {
-    let opened = std::process::Command::new("/usr/bin/open")
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         .stdin(std::process::Stdio::null())
         .status()

@@ -28,7 +28,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -461,7 +461,7 @@ fn quarantine(path: &Path) {
 
 /// A copy that shares the blocks of the original on APFS, or a plain copy elsewhere.
 fn snapshot(from: &Path, to: &Path) -> Result<(), &'static str> {
-    let cloned = Command::new("/bin/cp")
+    let cloned = crate::spawn::command("/bin/cp")
         .arg("-c")
         .arg(from)
         .arg(to)
@@ -479,7 +479,7 @@ fn snapshot(from: &Path, to: &Path) -> Result<(), &'static str> {
 
 /// Compresses a folder into `zip`, keeping the folder itself, as Finder does.
 fn compress(folder: &Path, zip: &Path) -> Result<(), &'static str> {
-    let done = Command::new("/usr/bin/ditto")
+    let done = crate::spawn::command("/usr/bin/ditto")
         .args(["-c", "-k", "--keepParent"])
         .arg(folder)
         .arg(zip)
@@ -1940,7 +1940,7 @@ pub fn run(app: &tauri::AppHandle, origin: crate::dispatch::Origin, request: cra
 /// Opens a file with its default application, or shows it in Finder. The path is absolute, so
 /// `open` reads it as a file and never as an option.
 fn open_path(path: &Path, reveal: bool) -> Result<(), &'static str> {
-    let mut command = Command::new("/usr/bin/open");
+    let mut command = crate::spawn::command("/usr/bin/open");
     if reveal {
         command.arg("-R");
     }

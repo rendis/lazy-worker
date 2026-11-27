@@ -100,11 +100,11 @@ impl ProcessExit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     #[test]
     fn process_watcher_reports_exit_without_signaling_the_process() {
-        let mut child = Command::new("/bin/cat")
+        let mut child = crate::spawn::command("/bin/cat")
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();

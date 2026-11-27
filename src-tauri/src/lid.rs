@@ -141,14 +141,14 @@ impl Lid {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     pub const SUPPORTED: bool = true;
     const PMSET: &str = "/usr/bin/pmset";
     const RULE: &str = "/etc/sudoers.d/lazy-worker-lid";
 
     fn output(program: &str, args: &[&str]) -> Option<String> {
-        let output = Command::new(program)
+        let output = crate::spawn::command(program)
             .args(args)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -194,7 +194,7 @@ mod platform {
              status=$?; /bin/rm -f $tmp; exit $status"
         );
         let prompt = "Lazy Worker needs permission to keep your Mac awake with the lid closed.";
-        let result = Command::new("/usr/bin/osascript")
+        let result = crate::spawn::command("/usr/bin/osascript")
             .args(["-e", &format!("do shell script \"{script}\" with prompt \"{prompt}\" with administrator privileges")])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

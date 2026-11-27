@@ -9,7 +9,7 @@ use std::{
     io::Read,
     os::unix::process::CommandExt,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Arc, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
@@ -225,7 +225,7 @@ fn watch(runner: &Runner, command: &str, limit: Duration, handle: &Handle) -> Do
     let Ok(second) = writer.try_clone() else {
         return failed();
     };
-    let mut process = Command::new(&runner.shell);
+    let mut process = crate::spawn::command(&runner.shell);
     if runner.login {
         process.arg("-l");
     }

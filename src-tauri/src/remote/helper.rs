@@ -429,7 +429,7 @@ fn login_shell() -> Option<PathBuf> {
 /// The user's login shell, interactive, in its own process group, which becomes the foreground
 /// group of the terminal. Nothing from the request reaches it.
 fn shell_command(shell: &Path) -> Command {
-    let mut command = Command::new(shell);
+    let mut command = crate::spawn::command(shell);
     command
         .args(["-l", "-i"])
         .env_remove("SSH_ORIGINAL_COMMAND")
@@ -740,7 +740,7 @@ mod tests {
 
     /// A shell stand-in in its own group, with no terminal. It prints the id of a background `sleep`.
     fn group(script: &str) -> Command {
-        let mut command = Command::new("/bin/sh");
+        let mut command = crate::spawn::command("/bin/sh");
         command
             .args(["-c", script])
             .stdin(Stdio::null())
