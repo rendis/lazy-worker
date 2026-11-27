@@ -94,6 +94,7 @@ export type ProxyLogEntry = {
   reason?: string;
 };
 export type LidMode = "sleep" | "charger" | "always";
+export type ActivityAwake = "charger" | "always";
 /** `external` means the Mac already stays awake with its lid closed, and the app did not set that. */
 export type LidStatus = { supported: boolean; external: boolean };
 /** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
@@ -246,6 +247,8 @@ export type Preferences = {
   proxy: ProxySettings;
   /** What the Mac does with its lid closed while Caffeinate is on. */
   lidAwake: LidMode;
+  /** When Activity also keeps the Mac awake while it runs. */
+  activityAwake: ActivityAwake;
   /** The tools pinned to the front of Tools, in the order they were pinned. */
   pinned: ToolId[];
   /** The version whose changes the user has seen. `null` until the setup or What’s new closes. */
@@ -446,6 +449,7 @@ export const defaults: Preferences = {
   startToolsOnLaunch: false,
   hideWhileSharing: true,
   lidAwake: "sleep",
+  activityAwake: "charger",
   pinned: [],
   seenVersion: null,
   providers: [],
@@ -1435,6 +1439,10 @@ export const desktop = {
   async saveDuration(duration: Duration): Promise<void> {
     if (native) return call("setDuration", { duration });
     savePreview(current => ({ ...current, duration }));
+  },
+  async saveActivityAwake(awake: ActivityAwake): Promise<void> {
+    if (native) return call("setActivityAwake", { awake });
+    savePreview(current => ({ ...current, activityAwake: awake }));
   },
   async saveSchedule(schedule: Preferences["schedule"]): Promise<void> {
     if (native) return call("setSchedule", { schedule });

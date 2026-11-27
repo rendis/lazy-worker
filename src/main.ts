@@ -76,6 +76,8 @@ if (remote) {
 }
 const activityModes = element("activity-modes");
 const modeChoices = activityModes.querySelectorAll<HTMLInputElement>('input[name="activity-mode"]');
+const activityAwake = element("activity-awake");
+const activityAwakeChoices = activityAwake.querySelectorAll<HTMLInputElement>("input");
 const activityDuration = element("activity-duration");
 const activityPower = element<HTMLButtonElement>("power");
 const scheduleForm = element<HTMLFormElement>("schedule-form");
@@ -145,7 +147,7 @@ element("login-launch-setting").hidden = !desktop.macApp;
 type ActivityMode = "duration" | "schedule";
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
-type PreferenceChoice = "duration" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
+type PreferenceChoice = "duration" | "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
 type PreferenceChange = {
   key: PreferenceChoice | ToolId | "proxySettings" | "pinned";
   apply: (current: Preferences) => Preferences;
@@ -730,6 +732,10 @@ function renderPreferences(previous?: Preferences): void {
     }
   }
   renderTheme(previous !== undefined);
+  if (previous?.activityAwake !== preferences.activityAwake) {
+    activityAwake.dataset.selection = preferences.activityAwake;
+    for (const option of activityAwakeChoices) option.checked = option.value === preferences.activityAwake;
+  }
   if (previous?.duration !== preferences.duration) {
     for (const button of durationButtons) {
       setAttribute(button, "aria-pressed", String(button.dataset.duration === preferences.duration));
@@ -927,6 +933,7 @@ async function save(next: Preferences): Promise<void> {
     choice("language", desktop.saveLanguage),
     choice("theme", desktop.saveTheme),
     choice("duration", desktop.saveDuration),
+    choice("activityAwake", desktop.saveActivityAwake),
     choice("schedule", desktop.saveSchedule),
     ...tools.map(({ id }): SaveStep => ({
       changed: next.quickStart[id] !== before.quickStart[id],
@@ -1520,3 +1527,9 @@ async function initialize(): Promise<void> {
 }
 
 void initialize();
+
+activityAwake.addEventListener("input", event => {
+  const value = (event.target as HTMLInputElement).value as Preferences["activityAwake"];
+  activityAwake.dataset.selection = value;
+  updateChoice("activity", "activityAwake", value);
+});
