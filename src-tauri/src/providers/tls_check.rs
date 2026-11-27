@@ -448,7 +448,7 @@ mod tests {
     /// Makes a root and a leaf that it signs, and answers the root, the leaf, and the leaf key.
     fn issue(dir: &std::path::Path, name: &str, organization: &str, common_name: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let run = |args: &[&str]| {
-            let done = std::process::Command::new("/usr/bin/openssl").args(args).current_dir(dir).output().unwrap();
+            let done = crate::spawn::command("/usr/bin/openssl").args(args).current_dir(dir).output().unwrap();
             assert!(done.status.success(), "openssl {args:?}: {}", String::from_utf8_lossy(&done.stderr));
         };
         let file = |suffix: &str| format!("{name}-{suffix}");
@@ -456,7 +456,9 @@ mod tests {
         std::fs::write(dir.join(file("leaf.cnf")), openssl_config("CN = api.anthropic.com")).unwrap();
         run(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", &file("root.key")]);
         run(&["req", "-x509", "-new", "-config", &file("root.cnf"), "-extensions", "ca", "-key", &file("root.key"), "-sha256", "-days", "3650", "-out", &file("root.pem")]);
-        run(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", &file("leaf.key")]);
+        // RSA, because the LibreSSL of macOS writes about one P-256 key in a hundred with a private
+        // value of 31 bytes, which ring refuses.
+        run(&["genrsa", "-out", &file("leaf.key"), "2048"]);
         run(&["req", "-new", "-config", &file("leaf.cnf"), "-key", &file("leaf.key"), "-out", &file("leaf.csr")]);
         run(&[
             "x509", "-req", "-in", &file("leaf.csr"), "-CA", &file("root.pem"), "-CAkey", &file("root.key"), "-CAcreateserial",
