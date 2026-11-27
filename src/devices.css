@@ -1,7 +1,13 @@
 /* The Devices view. A device is a row that opens into its details. */
-/* The heading stays at the top of the panel while the devices scroll under it. The offset is measured from the top padding of `main`
-   (33px), so the title keeps 12px above it. A backing fades in only once rows pass under it. */
-.devices-header { position: sticky; z-index: 3; top: -42px; margin-top: -21px; padding-block: 21px 10px; }
+/* The heading stays at the top of the panel while the devices scroll under it. The offset is measured from the top padding of `main`,
+   so the title keeps 12px above it. A backing fades in only once rows pass under it. */
+.devices-header {
+  position: sticky;
+  z-index: 3;
+  top: calc(12px - var(--main-pad-top) - 21px);
+  margin-top: -21px;
+  padding-block: 21px 10px;
+}
 .devices-header::before {
   content: ""; position: absolute; z-index: -1; inset: 0 calc(var(--scrollbar) - var(--content-inset)) 0 calc(-1 * var(--content-inset));
   border-bottom: 1px solid var(--hairline); background: var(--panel); opacity: 0; pointer-events: none;
@@ -25,7 +31,6 @@
 .add-device-button .lucide { width: 16px; height: 16px; }
 .device-list {
   --catalog-power-size: 34px;
-  margin-top: 18px;
   border-top: 1px solid var(--hairline);
 }
 .device { border-bottom: 1px solid var(--hairline); }

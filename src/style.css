@@ -244,7 +244,16 @@ p, h1, h2 { margin: 0; }
   transform: scale(1);
 }
 
-main { --card-width: 260px; --view-width: 1120px; min-width: 0; padding: 33px var(--content-inset) 26px; }
+/* `--main-pad-top` is the room above every view. The section tabs and the sticky Devices header are placed from it. */
+main {
+  --card-width: 260px;
+  --view-width: 1120px;
+  --main-pad-top: 33px;
+  /* The room between a view header and the body of the view. */
+  --view-gap: 18px;
+  min-width: 0;
+  padding: var(--main-pad-top) var(--content-inset) 26px;
+}
 /* A larger window gives the views room up to a width that still reads in one glance, centered so the space left over
    is shared on both sides. A row of settings keeps its label near its control. Views of cards take a wider column and
    more cards to a row. */
@@ -263,8 +272,9 @@ main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-g
   from { opacity: .88; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
-h1 { font-size: clamp(35px, 4.75vw, 47px); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
+h1 { font-size: clamp(32px, 4.4vw, 44px); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
 h1:focus { outline: none; }
+/* The header of every view, built by `mountViewHeader` in src/modules.ts. */
 .module-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -278,7 +288,6 @@ h1:focus { outline: none; }
   gap: 10px;
 }
 .module-heading { min-width: 0; }
-.module-heading h1 { font-size: clamp(32px, 4.4vw, 44px); }
 .module-status { gap: 8px; }
 .module-actions { gap: 14px; }
 .module-description { grid-column: 1 / -1; }
@@ -321,7 +330,7 @@ h1:focus { outline: none; }
   visibility: visible;
   transition-delay: 0s;
 }
-.module-body { margin-top: 14px; }
+.module-body { margin-top: var(--view-gap); }
 .module-help { position: relative; display: flex; }
 .help-button {
   display: inline-flex;
@@ -899,7 +908,6 @@ h1:focus { outline: none; }
    Its panels never get shorter than the fullest one: Notifications while it shows its permission note, 240px in English and Spanish. */
 .settings-preferences {
   --tab-panel-height: 240px;
-  margin-top: 22px;
   padding: 14px 20px 20px;
 }
 .settings-panel {
@@ -1227,8 +1235,7 @@ h1:focus { outline: none; }
 }
 .permission-notice .notice-dismiss { margin-top: -3px; }
 
-.tools-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
-.quick-start { --catalog-power-size: 34px; margin-top: 20px; }
+.quick-start { --catalog-power-size: 34px; }
 .quick-start h2 { font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
 .section-description { margin-top: 3px; font-size: 14px; }
 .quick-start-actions {
@@ -1386,7 +1393,8 @@ h1:focus { outline: none; }
 .round-action .lucide { width: 15px; height: 15px; }
 .round-action:disabled { background: var(--track); color: var(--secondary); box-shadow: none; }
 
-.section-tabs { display: flex; gap: 22px; margin: -14px 0 18px; border-bottom: 1px solid var(--hairline); }
+/* The tab bar sits 19px under the top of the panel, above the view header. */
+.section-tabs { display: flex; gap: 22px; margin: calc(19px - var(--main-pad-top)) 0 18px; border-bottom: 1px solid var(--hairline); }
 .section-tab {
   position: relative;
   padding: 0 2px 9px;
@@ -1617,7 +1625,7 @@ h1:focus { outline: none; }
   .workspace { --sidebar-width: 149px; }
   .sidebar { padding: 21px 8px 14px; }
   .nav-button { gap: 8px; padding-inline: 8px; }
-  main { padding: 26px var(--content-inset) 19px; }
+  main { --main-pad-top: 26px; padding-bottom: 19px; }
   .segments button { font-size: 12px; padding: 4px 9px; }
 }
 @media (max-width: 580px) {
@@ -1637,7 +1645,6 @@ h1:focus { outline: none; }
   .module-actions { grid-row: 3; justify-self: start; }
   .quick-start { --catalog-power-size: 30px; }
   .tool-row { padding: 0 2px; gap: 6px; }
-  .tools-heading { flex-direction: column; align-items: flex-start; }
   .setting-row { grid-template-columns: 20px minmax(0, 1fr); }
   .setting-row > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
   .tool-name { gap: 4px; font-size: 14px; }

@@ -68,20 +68,17 @@
 
       <main>
         <div data-module-view="tools">
-          <!-- The bulk actions share the title line, so their width never moves the tool list. -->
-          <div class="tools-heading">
-            <h1 data-text="tools" tabindex="-1">Tools</h1>
-            <div id="quick-start-actions" class="quick-start-actions" data-mode="start">
-              <button id="start-selected" class="selected-action" type="button" disabled>
-                <i data-lucide="power"></i><span data-text="startSelected">Start selected</span>
-              </button>
-              <button id="stop-selected" class="selected-action" type="button" aria-hidden="true" tabindex="-1" disabled>
-                <i data-lucide="square"></i><span data-text="stopSelected">Stop selected</span>
-              </button>
-              <span class="selected-action-surface" aria-hidden="true"></span>
-            </div>
+          <!-- The bulk actions go to the actions of the view header, on the title line, so their width never moves the tool list. -->
+          <div id="quick-start-actions" class="quick-start-actions" data-mode="start">
+            <button id="start-selected" class="selected-action" type="button" disabled>
+              <i data-lucide="power"></i><span data-text="startSelected">Start selected</span>
+            </button>
+            <button id="stop-selected" class="selected-action" type="button" aria-hidden="true" tabindex="-1" disabled>
+              <i data-lucide="square"></i><span data-text="stopSelected">Stop selected</span>
+            </button>
+            <span class="selected-action-surface" aria-hidden="true"></span>
           </div>
-          <section class="quick-start" aria-labelledby="quick-start-heading">
+          <section class="module-body quick-start" aria-labelledby="quick-start-heading">
             <div class="quick-start-line">
               <div class="quick-start-title">
                 <h2 id="quick-start-heading" data-text="quickStart">Quick start</h2>
@@ -437,21 +434,16 @@
         </div>
 
         <div data-module-view="devices" hidden>
-          <header class="module-header devices-header">
-            <h1 data-text="devices" tabindex="-1">Devices</h1>
-            <span class="tip" id="add-device-tip">
-              <button class="add-device-button" id="add-device" type="button">
-                <i data-lucide="plus"></i><span data-text="addDevice">Add device</span>
-              </button>
-            </span>
-            <p class="module-description" data-text="devicesDescription">This device and the ones you control from here.</p>
-          </header>
-          <div class="device-list" id="device-list"></div>
+          <span class="tip" id="add-device-tip">
+            <button class="add-device-button" id="add-device" type="button">
+              <i data-lucide="plus"></i><span data-text="addDevice">Add device</span>
+            </button>
+          </span>
+          <div class="module-body device-list" id="device-list"></div>
         </div>
 
         <div data-module-view="settings" hidden>
-          <h1 data-text="settings" tabindex="-1">Settings</h1>
-          <div class="settings-preferences" id="settings-preferences">
+          <div class="module-body settings-preferences" id="settings-preferences">
             <div class="segments tab-segments" role="tablist" id="settings-tabs" data-label="settings" aria-label="Settings" data-summaries>
               <button type="button" role="tab" id="settings-tab-general" data-tab="general" aria-controls="settings-panel-general" aria-selected="true" tabindex="0"><span class="tab-title" data-text="settingsGeneral">General</span><span class="tab-summary"></span></button>
               <button type="button" role="tab" id="settings-tab-notifications" data-tab="notifications" aria-controls="settings-panel-notifications" aria-selected="false" tabindex="-1" data-local-only><span class="tab-title" data-text="notifications">Notifications</span><span class="tab-summary"></span></button>
@@ -1159,7 +1151,7 @@
         </span>
       </div>
     </template>
-    <template id="tool-header-template">
+    <template id="view-header-template">
       <header class="module-header">
         <div class="module-heading">
           <h1 tabindex="-1"></h1>

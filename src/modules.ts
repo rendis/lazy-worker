@@ -220,14 +220,13 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
   pin.dataset.toolPin = tool.id;
   pin.setAttribute("aria-labelledby", rowTitle.id);
 
-  const header = instantiate("tool-header-template");
+  const header = mountViewHeader(tool.id, { title: tool.title, description: tool.description, help: tool.help, actions: "tool" });
   const heading = header.querySelector("h1")!;
   const power = header.querySelector<HTMLButtonElement>("[data-tool-power]")!;
   const status = header.querySelector<HTMLElement>("[data-tool-status]")!;
   const timer = header.querySelector<HTMLElement>("[data-tool-timer]")!;
   const headerSwitchLabel = header.querySelector<HTMLElement>(".quick-switch-label")!;
   const headerSwitch = header.querySelector("input")!;
-  heading.id = `${tool.id}-heading`;
   headerSwitchLabel.id = `${tool.id}-header-quick-start`;
   headerSwitch.dataset.toolInclude = tool.id;
   headerSwitch.setAttribute("aria-labelledby", `${headerSwitchLabel.id} ${heading.id}`);
@@ -235,30 +234,59 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
   power.setAttribute("aria-labelledby", heading.id);
   mountStatus(status, tool.id);
   timer.dataset.toolTimer = tool.id;
-  const helpButton = header.querySelector<HTMLButtonElement>("[data-help-button]")!;
-  const helpPanel = header.querySelector<HTMLElement>(".help-panel")!;
-  const clip = helpPanel.querySelector("video")!;
-  helpPanel.id = `${tool.id}-help`;
-  helpButton.setAttribute("aria-controls", helpPanel.id);
-  label(helpPanel.querySelector("p")!, tool.help.text);
-  if (tool.help.clip) {
-    clip.src = tool.help.clip.video;
-    clip.poster = tool.help.clip.poster;
-    clip.dataset.label = tool.help.clip.label;
-  } else {
-    clip.parentElement!.remove();
-    helpPanel.toggleAttribute("data-text-only", true);
-  }
   if (tool.id === "activity") {
     power.id = "power";
     status.id = "status";
   } else {
     header.querySelector("[data-permission-warning]")?.remove();
   }
-  label(heading, tool.title);
-  label(header.querySelector<HTMLElement>(".module-description")!, tool.description);
-  document.querySelector(`[data-module-view="${tool.id}"] .module-body`)!.before(header);
   return row;
+}
+
+type ViewHeader = {
+  title: Message;
+  description?: Message;
+  /** The help popover beside the title: one plain paragraph and the tool's clip. */
+  help?: Tool["help"];
+  /** What sits at the end of the title line: an element of the view, or "tool" for the status, Quick start, and power of a tool. */
+  actions?: HTMLElement | "tool";
+};
+
+/**
+ * The header of a view: its title, its help, the actions on its title line, and its description, from
+ * `#view-header-template`. Every view has one, placed before its `.module-body`, so each title has one size and each
+ * view one gap under its header. Section tabs go above it.
+ */
+export function mountViewHeader(id: string, options: ViewHeader): HTMLElement {
+  const header = instantiate("view-header-template");
+  const heading = header.querySelector("h1")!;
+  heading.id = `${id}-heading`;
+  label(heading, options.title);
+  const description = header.querySelector<HTMLElement>(".module-description")!;
+  if (options.description) label(description, options.description);
+  else description.remove();
+  const actions = header.querySelector<HTMLElement>(".module-actions")!;
+  if (options.actions instanceof HTMLElement) actions.replaceChildren(options.actions);
+  else if (!options.actions) actions.remove();
+  const help = header.querySelector<HTMLElement>(".module-help")!;
+  if (options.help) {
+    const button = help.querySelector<HTMLButtonElement>("[data-help-button]")!;
+    const panel = help.querySelector<HTMLElement>(".help-panel")!;
+    const clip = panel.querySelector("video")!;
+    panel.id = `${id}-help`;
+    button.setAttribute("aria-controls", panel.id);
+    label(panel.querySelector("p")!, options.help.text);
+    if (options.help.clip) {
+      clip.src = options.help.clip.video;
+      clip.poster = options.help.clip.poster;
+      clip.dataset.label = options.help.clip.label;
+    } else {
+      clip.parentElement!.remove();
+      panel.toggleAttribute("data-text-only", true);
+    }
+  } else help.remove();
+  document.querySelector(`[data-module-view="${id}"] > .module-body`)!.before(header);
+  return header;
 }
 
 export function updateQuickStartMode(mode: "start" | "stop" | "mixed"): void {
@@ -324,6 +352,10 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
   const rows = tools.map(tool => ({ tool, id: tool.id, row: mountTool(tool, navigation, catalog) }))
     .filter(({ tool }) => !tool.row?.group);
   mountSectionTabs();
+  mountViewHeader("tools", { title: "tools", actions: document.getElementById("quick-start-actions")! });
+  mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("add-device-tip")! })
+    .classList.add("devices-header");
+  mountViewHeader("settings", { title: "settings" });
   const groupSelect = document.getElementById("tool-group-by") as HTMLSelectElement;
   const onlyOnSwitch = document.getElementById("tool-only-on") as HTMLInputElement;
   let { groupBy, onlyOn } = catalogView();
