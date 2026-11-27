@@ -64,6 +64,9 @@ const SECURITY: &[&str] = &[
     "hubChannelRefused",
     "hubChannelUnavailable",
     "hubSharesSet",
+    "screenStreamRefused",
+    "screenRelayStart",
+    "screenRelayEnd",
 ];
 
 /// Security events that a device can cause as often as it likes. Each repeat within a minute is
@@ -81,6 +84,7 @@ const COUNTED_SECURITY: &[&str] = &[
     "hubChannelFailed",
     "hubChannelUnavailable",
     "hubSharesSet",
+    "screenStreamRefused",
 ];
 
 /// The events that a device causes as often as it likes with a grant it has. They have the activity
@@ -96,6 +100,7 @@ const ACTIVITY: &[&str] = &[
     "fileRename",
     "providerStream",
     "passThroughStream",
+    "screenStream",
 ];
 
 /// The file that an entry belongs in.
