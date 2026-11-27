@@ -1,9 +1,5 @@
 import "./tabs.css";
-import { fadeText } from "./motion";
-
-const tabOutMs = 110;
-const tabInMs = 180;
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+import { durations, fadeText, inTiming, outTiming, reducedMotion } from "./motion";
 
 function setAttribute(node: HTMLElement, name: string, value: string): void {
   if (node.getAttribute(name) !== value) node.setAttribute(name, value);
@@ -65,9 +61,8 @@ export function mountTabs(
     }
     from.classList.add("tab-leaving");
     to.hidden = false;
-    const easing = "cubic-bezier(.22, .7, .36, 1)";
-    const out = from.animate([{ opacity: 1 }, { opacity: 0 }], { duration: tabOutMs, easing: "ease-in", fill: "forwards" });
-    to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: tabInMs, delay: tabOutMs / 2, easing, fill: "backwards" });
+    const out = from.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
+    to.animate([{ opacity: 0 }, { opacity: 1 }], { ...inTiming, delay: durations.fadeOut / 2, fill: "backwards" });
     const end = (): void => {
       if (mine !== token) return;
       from.hidden = true;
@@ -76,7 +71,7 @@ export function mountTabs(
     };
     // A timer also ends it, because a hidden window can pause animations.
     void out.finished.then(end, end);
-    window.setTimeout(end, tabOutMs + tabInMs);
+    window.setTimeout(end, durations.fadeOut + durations.fadeIn);
   };
 
   const select = (id: string, focus = false): void => {

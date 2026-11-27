@@ -6,8 +6,13 @@
   color-scheme: light;
   --content-inset: 28px;
   --scrollbar: 9px;
-  --selection-duration: .24s;
+  /* The motion of the interface. src/motion.ts holds the same values for animations made in TypeScript. */
   --selection-easing: cubic-bezier(.22, .7, .36, 1);
+  --motion-fade-out: .11s;
+  --motion-fade-in: .18s;
+  --motion-move: .24s;
+  --motion-glide: .32s;
+  --selection-duration: var(--motion-move);
 }
 
 :root[data-theme-transition] {
@@ -246,14 +251,13 @@ main { --card-width: 260px; --view-width: 1120px; min-width: 0; padding: 33px va
 /* Every view uses one frame: the same width and the same left edge, so a change of view never moves the page sideways. */
 main > [data-module-view] { max-width: var(--view-width); margin-left: var(--center-shift, 0px); }
 /* `src/glide.ts` sets the shift. It glides only after a resize ends, so content never moves while the panel changes size. */
-main[data-gliding] > [data-module-view] { transition: margin-left .32s var(--selection-easing); }
-[data-module-view]:not([hidden]) { animation: view-in .2s ease-out; }
+main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-glide) var(--selection-easing); }
+[data-module-view]:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
-[data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: view-in .2s ease-out both; }
+[data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
 /* A view and the content of a tab come in the same way: a short fade in place, with no slide. */
 @keyframes view-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { [data-module-view]:not([hidden]), [data-module-view] > * { animation: none !important; } }
 
 @keyframes view-enter {
   from { opacity: .88; transform: translateY(4px); }
@@ -1538,7 +1542,7 @@ h1:focus { outline: none; }
 .proxy-log-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--online); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome { color: var(--pending-color); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--control-accent); }
-#proxy-server:not([hidden]), #proxy-client:not([hidden]) { animation: view-in .2s ease-out; }
+#proxy-server:not([hidden]), #proxy-client:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
 .brand-icon {
   display: block;
   flex: none;
@@ -1663,11 +1667,15 @@ h1:focus { outline: none; }
 @media (min-width: 581px) and (max-width: 770px) {
   main { padding-inline-end: calc(var(--content-inset) - var(--scrollbar)); }
 }
+/* Reduced motion stops every transition and keyframe animation here. A rule below that names reduced motion only
+   gives a still look in place of a moving one. Animations made in TypeScript check `reducedMotion` in src/motion.ts. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
   .power::before, .power .lucide { transform: none; }
-  [data-module-view]:not([hidden]), #proxy-server, #proxy-client { animation: none !important; }
 }
+/* One turn for every spinner and one pulse for every wait. `--pulse-dim` is the faintest point of a pulse. */
+@keyframes spin { to { rotate: 360deg; } }
+@keyframes pulse { 50% { opacity: var(--pulse-dim, .4); } }
 
 /* The first-run setup covers the panel. The canvas stays visible, so the theme crossfades under it. */
 .workspace[data-onboarding] > :not(.onboarding, .notification-stack) { display: none; }
@@ -1732,9 +1740,6 @@ h1:focus { outline: none; }
 .onboarding-button.primary { border-color: transparent; background: var(--choice); color: var(--choice-ink); }
 .onboarding-button.primary:hover { background: var(--choice-hover); }
 .onboarding-button .lucide { width: 16px; height: 16px; }
-@media (prefers-reduced-motion: reduce) {
-  .onboarding, .onboarding-step:not([hidden]) { animation: none; }
-}
 
 .onboarding .setting-row > .onboarding-button { height: 32px; padding: 0 12px; font-size: 13px; }
 #onboarding-permission-state[data-granted] { color: var(--online); }
@@ -1876,7 +1881,6 @@ h1:focus { outline: none; }
   100% { transform: translateX(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .permission-demo-switch[data-target], .permission-demo-switch[data-target]::after, .permission-demo > .lucide { animation: none; }
   .permission-demo-switch[data-target] { background: var(--online); }
   .permission-demo-switch[data-target]::after { transform: translateX(11px); }
 }
@@ -1901,7 +1905,7 @@ h1:focus { outline: none; }
   70%, 100% { box-shadow: 0 0 0 9px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .onboarding-button[data-attention] { animation: none; box-shadow: 0 0 0 3px var(--attention); }
+  .onboarding-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 
 :is(.caffeinate-power-modes, .activity-awake-modes) { --segment-count: 2; }
@@ -1956,11 +1960,9 @@ h1:focus { outline: none; }
 .remote-banner-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--online); transition: background-color .2s ease; }
 .remote-banner[data-state="lost"] { border-color: var(--pending-border); background: var(--pending-panel); }
 .remote-banner[data-state="lost"] .remote-banner-link { color: var(--pending-color); }
-.remote-banner[data-state="lost"] .remote-banner-dot { background: var(--pending-color); animation: remote-pulse 1.4s ease-in-out infinite; }
+.remote-banner[data-state="lost"] .remote-banner-dot { --pulse-dim: .35; background: var(--pending-color); animation: pulse 1.4s ease-in-out infinite; }
 .remote-banner-update { display: flex; align-items: center; gap: 10px; min-width: 0; padding-top: 6px; color: var(--secondary); }
 .remote-banner-update .accessibility-button { flex: none; margin: 0; padding: 4px 8px; font-size: 12px; }
-@keyframes remote-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .remote-banner[data-state="lost"] .remote-banner-dot { animation: none; } }
 @media (max-width: 580px) { .workspace[data-remote] { grid-template-rows: auto auto 1fr; } }
 /* The address list belongs to the person at the device, so a window that controls it only shows the list. */
 #proxy-server-settings[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
@@ -2224,9 +2226,7 @@ h1:focus { outline: none; }
 }
 .model-option[data-current] { color: var(--choice); font-weight: 650; }
 .model-option[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
-.model-loading { padding: 6px 8px; color: var(--secondary); font-size: 13px; animation: route-pulse 1.2s ease-in-out infinite; }
-@keyframes route-pulse { 50% { opacity: .45; } }
-@media (prefers-reduced-motion: reduce) { .model-loading { animation: none; } }
+.model-loading { padding: 6px 8px; color: var(--secondary); font-size: 13px; --pulse-dim: .45; animation: pulse 1.2s ease-in-out infinite; }
 .model-option.model-type-own { margin-top: 4px; border-top: 1px solid var(--hairline); border-radius: 0 0 6px 6px; color: var(--secondary); font-family: inherit; font-size: 13px; }
 .model-option.model-type-own[aria-selected="true"] { color: var(--selected-ink); }
 .model-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
@@ -2323,9 +2323,7 @@ h1:focus { outline: none; }
 .provider-test .lucide { width: 14px; height: 14px; }
 .provider-test:hover:enabled { background: var(--track); }
 .provider-test:disabled { opacity: .5; cursor: default; }
-.provider-test[data-state="testing"] .lucide { animation: provider-testing 1s ease-in-out infinite; }
-@keyframes provider-testing { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { .provider-test[data-state="testing"] .lucide { animation: none; } }
+.provider-test[data-state="testing"] .lucide { --pulse-dim: .3; animation: pulse 1s ease-in-out infinite; }
 .provider-test-state { min-height: 1.4em; margin: 0; text-align: end; transition: color .16s ease; }
 .provider-test-state[data-tone="ok"] { color: var(--online); }
 .provider-test-state[data-tone="error"] { color: var(--pending-color); }
@@ -2455,15 +2453,14 @@ h1:focus { outline: none; }
 .route-power .lucide { grid-area: 1 / 1; transition: transform var(--power-release), opacity var(--selection-duration) var(--selection-easing); }
 .route-power:not([aria-busy="true"]) .lucide-loader-circle { opacity: 0; }
 .route-power[aria-busy="true"] .lucide-power { opacity: 0; }
-.route-power[aria-busy="true"] .lucide-loader-circle { opacity: .8; animation: route-turn 1s linear infinite; }
-@keyframes route-turn { to { rotate: 360deg; } }
+.route-power[aria-busy="true"] .lucide-loader-circle { opacity: .8; animation: spin 1s linear infinite; }
 .route-row-note { margin: 0; padding: 0 10px 4px 36px; color: var(--pending-color); }
 /* The Pass-through of a device ends with the check of its network, Test again, and its power. Their places stay, so a change only crossfades. */
 .route-line:has(> .route-end) { grid-template-columns: minmax(0, 1fr) auto; }
 .route-end { display: flex; align-items: center; gap: 2px; }
 .route-tls { position: relative; display: grid; place-items: center; width: 22px; height: 22px; color: var(--secondary); }
 .route-tls .lucide { grid-area: 1 / 1; width: 15px; height: 15px; opacity: 0; transition: opacity var(--selection-duration) var(--selection-easing); }
-.route-tls[data-state="checking"] .lucide-loader-circle { opacity: .7; animation: route-turn 1s linear infinite; }
+.route-tls[data-state="checking"] .lucide-loader-circle { opacity: .7; animation: spin 1s linear infinite; }
 .route-tls[data-state="verified"] .lucide-shield-check { opacity: .6; }
 .route-tls[data-state="inspected"] { color: var(--pending-color); }
 .route-tls[data-state="inspected"] .lucide-triangle-alert { opacity: 1; }
@@ -2593,7 +2590,7 @@ h1:focus { outline: none; }
 .notification-permission .accessibility-button { flex: none; margin: 0; }
 .notification-permission .accessibility-button[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .notification-permission .accessibility-button[data-attention] { animation: none; box-shadow: 0 0 0 3px var(--attention); }
+  .notification-permission .accessibility-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 
 /* The mailbox with one device: a conversation, then the composer. Mine on the right, theirs on the left. */

@@ -3,7 +3,7 @@ import {
   formatBytes, joinPath, pathParts, type FileEntry, type FileShare, type SharedRoot, type Transfer,
 } from "./files";
 import { messages, type Language, type Message } from "./messages";
-import { fadeText, only } from "./motion";
+import { fadeText, only, reducedMotion } from "./motion";
 import { h, icon } from "./proxy";
 import { isLinkError } from "./remote";
 import { formatModified } from "./time";
@@ -34,7 +34,6 @@ const idlePoll = 1500;
 /** How long the end of a transfer shows in the bar, in milliseconds. */
 const resultShown = 4000;
 const closeDelay = 300;
-const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 const imageTypes = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "bmp", "tiff"]);
 const textTypes = new Set(["txt", "md", "pdf", "doc", "docx", "xls", "xlsx", "csv", "json", "ts", "js", "rs", "html", "css", "pages", "numbers", "key"]);
 
@@ -278,7 +277,7 @@ export function mountFilesExplorer(host: Host) {
     const scope = JSON.stringify([rootId, path, host.language()]);
     const swapped = rendered !== scope;
     rendered = scope;
-    const animate = !swapped && !reduced.matches && rowsList.isConnected && !overlay.hasAttribute("inert");
+    const animate = !swapped && !reducedMotion.matches && rowsList.isConnected && !overlay.hasAttribute("inert");
     if (swapped) {
       rows.clear();
       rowsList.replaceChildren();

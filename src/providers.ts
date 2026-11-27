@@ -3,8 +3,8 @@ import {
   type ProviderTest,
 } from "./desktop";
 import { messages, type Message } from "./messages";
-import { anyIcon, enter, glide, h, icon, leave, places, reducedMotion } from "./cards";
-import { flowText } from "./motion";
+import { anyIcon, enter, glide, h, icon, leave, places } from "./cards";
+import { flowText, inTiming, reducedMotion } from "./motion";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
 export type ProvidersHost = {
@@ -829,7 +829,7 @@ export function mountProviders(host: ProvidersHost) {
     if (planNote.textContent !== text) {
       const changed = planNote.textContent !== "";
       planNote.textContent = text;
-      if (changed && !reducedMotion.matches) planNote.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+      if (changed && !reducedMotion.matches) planNote.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
     }
   }
 

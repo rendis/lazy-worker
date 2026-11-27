@@ -1,4 +1,5 @@
 /** The pieces that the cards of AI share: elements, icons, brand marks, and the motion of a card grid. */
+import { moveTiming, reducedMotion } from "./motion";
 
 // Brand marks from Simple Icons 16.38.1 (CC0). The marks belong to their owners.
 const brandFiles = import.meta.glob<string>("./assets/brands/*.svg", { eager: true, import: "default", query: "?url" });
@@ -32,13 +33,11 @@ export function anyIcon(name: string): HTMLElement {
   return node;
 }
 
-export const rowMotion = { duration: 240, easing: "cubic-bezier(.22, .7, .36, 1)" };
-export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 /** Opens a new card from nothing. */
 export function enter(root: HTMLElement): void {
   if (reducedMotion.matches || !root.animate) return;
-  root.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], rowMotion);
+  root.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], moveTiming);
 }
 
 /** A hidden window can pause animations, so a timer also ends the change. */
@@ -47,7 +46,7 @@ export function settle(animation: Animation, done: () => void): void {
   window.setTimeout(() => {
     animation.cancel();
     done();
-  }, rowMotion.duration + 80);
+  }, moveTiming.duration + 80);
 }
 
 /** Where each card of a grid stands now, so `glide` can move it from there. */
@@ -63,7 +62,7 @@ export function glide(before: Map<Element, DOMRect>): void {
     const to = child.getBoundingClientRect();
     const x = from.left - to.left;
     const y = from.top - to.top;
-    if (x || y) child.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], rowMotion);
+    if (x || y) child.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], moveTiming);
   }
 }
 
@@ -76,7 +75,7 @@ export function leave(root: HTMLElement): void {
   root.toggleAttribute("data-leaving", true);
   root.inert = true;
   settle(root.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }],
-    { ...rowMotion, fill: "forwards" }), () => {
+    { ...moveTiming, fill: "forwards" }), () => {
     const container = root.parentElement;
     if (!container) return;
     const before = places(container);
