@@ -1,54 +1,42 @@
 //! The device side of the services that the hub shares with this device.
 //!
 //! The hub is the device that controls this one. This device never connects to it, in any sense,
-//! and the hub needs no Remote Login. The hub opens standby channels here instead, over its own
-//! SSH to this device: `ssh <this device> -- stream serve:<service>` (`super::hub`). The helper
-//! brings each one to the app socket like any stream, and the socket checks that the caller is
-//! this app's own program and that the peer is paired and has Control here (`server.rs`). Then the
-//! channel waits here, idle, in `HubChannels`.
+//! and the hub needs no Remote Login. For each service it shares, the hub opens one link here
+//! instead, over its own SSH to this device: `ssh <this device> -- stream mux:hub:<service>`
+//! (`super::hub`). The helper brings it to the app socket like any stream, and the socket checks
+//! that the caller is this app's own program and that the peer is paired and has Control here
+//! (`server.rs`). Then the link stays here, in `HubChannels`, until it ends. A new link of the same
+//! hub and service replaces the old one.
 //!
-//! An app on this device reaches a shared service through a listener of its launch on `127.0.0.1`
-//! (`providers::pass_through` or `providers::relay`), which opens a stream through
-//! `HubChannels` as `DeviceStreams`. That takes one idle channel, hands this one connection to it,
-//! and gives it back to nobody: one channel carries one connection. When no channel waits, the
-//! connection fails after a short wait with `hubChannelUnavailable`, which is logged.
-//!
-//! On an idle channel only this device speaks: one `PING` byte now and then, so a channel whose
-//! hub went away is found and dropped. Handing a connection over is one `HANDOFF` byte. The hub
-//! answers it with one status line, `{"ok":"stream"}` or `{"error":"<code>"}`, and then the bytes of
-//! the connection go both ways, as on any stream.
+//! A link carries every connection of its service as a stream of its own (`super::mux`). An app on
+//! this device reaches a shared service through a listener of its launch on `127.0.0.1`
+//! (`providers::pass_through` or `providers::relay`), which opens a stream through `HubChannels` as
+//! `DeviceStreams`. This device opens the stream, and the hub answers it with one status line,
+//! `{"ok":"stream"}` or `{"error":"<code>"}`, and then serves its bytes. Without a link up, a
+//! connection fails at once with `hubChannelUnavailable`, and past `mux::MAX_STREAMS` streams with
+//! `hubStreamsFull`. Both are logged.
 //!
 //! The hub also sends what it shares, as data only (`setHubShares`), which the route list shows.
 //! Nothing it sends runs here.
 
 use super::{
     log::{Entry, Log},
+    mux,
     stream::Service,
 };
 use crate::providers::{DeviceStream, DeviceStreams, SharedServer, StreamEnd, StreamTarget, MAX_SERVERS};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
-    io::{Cursor, Read, Write},
+    collections::HashMap,
+    io::{Cursor, Read},
     net::Shutdown,
     os::unix::net::UnixStream,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-/// The byte that keeps an idle channel alive.
-pub const PING: u8 = b'.';
-/// The byte that hands one connection to a channel.
-pub const HANDOFF: u8 = b'>';
-/// How often an idle channel is pinged.
-pub const PING_EVERY: Duration = Duration::from_secs(15);
-/// How long a connection waits for an idle channel.
-pub const TAKE_WAIT: Duration = Duration::from_secs(5);
-/// How long the hub has to answer a hand-off.
+/// How long the hub has to answer a new stream.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(5);
-/// A hub that handed a channel this recently still serves, even while a burst uses every idle one:
-/// it opens a new channel for each one used.
-pub const READY_RECENT: Duration = Duration::from_secs(60);
 /// The longest status line of the hub.
 const MAX_ANSWER: usize = 256;
 /// Tells the main window that a hub sent what it shares: when its link comes up, and on each change.
@@ -101,65 +89,29 @@ impl HubShares {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum State {
-    Idle,
-    Taken,
-    Done,
-}
-
-/// One standby channel: the app socket connection of a helper that the hub opened.
-struct Channel {
-    stream: UnixStream,
-    state: Mutex<State>,
-    changed: Condvar,
-}
-
-impl Channel {
-    fn finish(&self) {
-        let _ = self.stream.shutdown(Shutdown::Both);
-        if let Ok(mut state) = self.state.lock() {
-            *state = State::Done;
-        }
-        self.changed.notify_all();
-    }
-}
-
 type Key = (String, Service);
 
 #[derive(Default)]
 struct Inner {
-    idle: HashMap<Key, VecDeque<Arc<Channel>>>,
-    /// When the hub last opened a channel for each service.
-    arrived: HashMap<Key, Instant>,
+    links: HashMap<Key, Arc<mux::Link>>,
     shares: HashMap<String, HubShares>,
 }
 
-/// The waits of `HubChannels`. A test uses shorter ones.
-#[derive(Clone, Copy)]
-pub struct Waits {
-    pub ping: Duration,
-    pub take: Duration,
-    pub answer: Duration,
-}
-
-pub const WAITS: Waits = Waits { ping: PING_EVERY, take: TAKE_WAIT, answer: ANSWER_WAIT };
-
-/// The standby channels of the hubs of this device, and what each hub shares.
+/// The links of the hubs of this device, and what each hub shares.
 pub struct HubChannels {
     inner: Mutex<Inner>,
-    available: Condvar,
-    waits: Waits,
+    /// How long the hub has to answer a new stream. A test uses a shorter one.
+    answer: Duration,
     log: Option<Arc<Log>>,
 }
 
 impl HubChannels {
     pub fn new(log: Option<Arc<Log>>) -> Self {
-        Self::with(log, WAITS)
+        Self::with(log, ANSWER_WAIT)
     }
 
-    pub fn with(log: Option<Arc<Log>>, waits: Waits) -> Self {
-        Self { inner: Mutex::default(), available: Condvar::new(), waits, log }
+    pub fn with(log: Option<Arc<Log>>, answer: Duration) -> Self {
+        Self { inner: Mutex::default(), answer, log }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -172,120 +124,56 @@ impl HubChannels {
         }
     }
 
-    /// Holds one channel that `hub` opened, until a connection takes it and ends, or it dies. It
-    /// blocks the thread of that socket connection, which keeps it listed, so losing Control,
-    /// a removal, or Cut all ends it.
+    /// Holds the link that `hub` opened for `service`, until it ends. It blocks the thread of that
+    /// socket connection, which keeps it listed, so losing Control, a removal, or Cut all ends it.
     pub fn hold(&self, hub: &str, service: Service, stream: UnixStream) {
-        let channel = Arc::new(Channel { stream, state: Mutex::new(State::Idle), changed: Condvar::new() });
+        let Ok(link) = mux::Link::start(stream, None) else { return };
         let key = (hub.to_owned(), service);
-        {
-            let mut inner = self.lock();
-            inner.idle.entry(key.clone()).or_default().push_back(channel.clone());
-            inner.arrived.insert(key.clone(), Instant::now());
+        let replaced = self.lock().links.insert(key.clone(), link.clone());
+        if let Some(old) = replaced {
+            old.close();
         }
-        self.available.notify_all();
-        let lock = || channel.state.lock().unwrap_or_else(|error| error.into_inner());
-        let mut state = lock();
-        loop {
-            match *state {
-                State::Idle => {
-                    drop(state);
-                    // The hub sends nothing on an idle channel, so anything readable is its end. The
-                    // wait only looks: a taker that comes meanwhile reads the answer itself.
-                    let readable = readable_within(&channel.stream, self.waits.ping);
-                    state = lock();
-                    if *state != State::Idle {
-                        continue;
-                    }
-                    if readable {
-                        *state = State::Done;
-                    } else if (&channel.stream).write_all(&[PING]).is_err() {
-                        // Only this thread writes while the channel is idle, and a taker changes the
-                        // state under the same lock first, so a ping never mixes into a connection.
-                        *state = State::Done;
-                    }
-                }
-                State::Taken => {
-                    state = channel.changed.wait(state).unwrap_or_else(|error| error.into_inner());
-                }
-                State::Done => break,
-            }
-        }
-        drop(state);
-        let _ = channel.stream.shutdown(Shutdown::Both);
+        link.wait();
         let mut inner = self.lock();
-        if let Some(queue) = inner.idle.get_mut(&key) {
-            queue.retain(|other| !Arc::ptr_eq(other, &channel));
-            if queue.is_empty() {
-                inner.idle.remove(&key);
-            }
+        if inner.links.get(&key).is_some_and(|listed| Arc::ptr_eq(listed, &link)) {
+            inner.links.remove(&key);
         }
     }
 
-    /// Idle channels of a hub for a service now.
-    #[cfg(test)]
-    pub fn idle(&self, hub: &str, service: &Service) -> usize {
-        self.lock().idle.get(&(hub.to_owned(), service.clone())).map_or(0, VecDeque::len)
-    }
-
-    /// Whether the hub serves a service now: a channel waits, or one arrived within `READY_RECENT`.
-    /// A desktop app can use every idle channel at once, and a connection then waits for the next.
+    /// Whether the link of a hub for a service is up now.
     pub fn ready(&self, hub: &str, service: &Service) -> bool {
-        let key = (hub.to_owned(), service.clone());
-        let inner = self.lock();
-        inner.idle.get(&key).is_some_and(|queue| !queue.is_empty())
-            || inner.arrived.get(&key).is_some_and(|at| at.elapsed() < READY_RECENT)
+        self.lock().links.get(&(hub.to_owned(), service.clone())).is_some_and(|link| link.is_up())
     }
 
-    /// Takes an idle channel and hands it one connection. It waits `waits.take` for one. A channel
-    /// whose hub is gone is dropped, and the next one is tried.
-    pub fn take(&self, hub: &str, service: &Service) -> Result<DeviceStream, &'static str> {
-        let deadline = Instant::now() + self.waits.take;
-        let key = (hub.to_owned(), service.clone());
-        loop {
-            let mut inner = self.lock();
-            let channel = inner.idle.get_mut(&key).and_then(VecDeque::pop_front);
-            let Some(channel) = channel else {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    drop(inner);
-                    self.record(hub, "hubChannelUnavailable", "hubChannelUnavailable", service);
-                    return Err("hubChannelUnavailable");
-                }
-                let _ = self.available.wait_timeout(inner, left).unwrap_or_else(|error| error.into_inner());
-                continue;
-            };
-            drop(inner);
-            if let Some(stream) = self.hand_off(&channel) {
-                return Ok(stream);
-            }
-        }
+    /// Streams open now on the link of a hub for a service.
+    #[cfg(test)]
+    pub fn streams(&self, hub: &str, service: &Service) -> usize {
+        self.lock().links.get(&(hub.to_owned(), service.clone())).map_or(0, |link| link.streams())
     }
 
-    /// Hands one connection to a channel: the hand-off byte, then the status line of the hub.
-    fn hand_off(&self, channel: &Arc<Channel>) -> Option<DeviceStream> {
-        {
-            let mut state = channel.state.lock().ok()?;
-            if *state != State::Idle {
-                return None;
-            }
-            *state = State::Taken;
-            if (&channel.stream).write_all(&[HANDOFF]).is_err() {
-                drop(state);
-                channel.finish();
-                return None;
-            }
-        }
-        let line = read_answer(&channel.stream, self.waits.answer);
-        let (Some(line), Ok(reader), Ok(writer)) = (line, channel.stream.try_clone(), channel.stream.try_clone()) else {
-            channel.finish();
-            return None;
+    /// Opens one stream on the link of a hub for a service, and reads the status line of the hub.
+    fn open(&self, hub: &str, service: &Service) -> Result<DeviceStream, &'static str> {
+        let link = self.lock().links.get(&(hub.to_owned(), service.clone())).filter(|link| link.is_up()).cloned();
+        let refuse = |code: &'static str| {
+            self.record(hub, "hubChannelUnavailable", code, service);
+            Err(code)
+        };
+        let Some(link) = link else { return refuse("hubChannelUnavailable") };
+        let stream = match link.open() {
+            Ok(stream) => stream,
+            Err("streamsFull") => return refuse("hubStreamsFull"),
+            Err(_) => return refuse("hubChannelUnavailable"),
+        };
+        let line = read_answer(&stream, self.answer);
+        let (Some(line), Ok(reader), Ok(writer)) = (line, stream.try_clone(), stream.try_clone()) else {
+            mux::end(&stream);
+            return refuse("hubChannelUnavailable");
         };
         let _ = reader.set_read_timeout(None);
-        Some(DeviceStream {
+        Ok(DeviceStream {
             reader: Box::new(Cursor::new(line).chain(reader)),
-            writer: Box::new(writer),
-            end: Arc::new(ChannelEnd(channel.clone())),
+            writer: Box::new(HalfClose(writer)),
+            end: Arc::new(StreamClose(stream)),
         })
     }
 
@@ -312,20 +200,17 @@ impl HubChannels {
         list
     }
 
-    /// Forgets a hub: what it shares and its idle channels, when it is removed, loses Control, or
-    /// access is cut. The socket ends the channels that are in use.
+    /// Forgets a hub: what it shares and its links, when it is removed, loses Control, or access is
+    /// cut. Closing a link ends every stream in it.
     pub fn forget(&self, hub: &str) {
-        let mut inner = self.lock();
-        inner.shares.remove(hub);
-        inner.arrived.retain(|(owner, _), _| owner != hub);
-        let keys: Vec<Key> = inner.idle.keys().filter(|(owner, _)| owner == hub).cloned().collect();
-        let mut gone = Vec::new();
-        for key in keys {
-            gone.extend(inner.idle.remove(&key).unwrap_or_default());
-        }
-        drop(inner);
-        for channel in gone {
-            channel.finish();
+        let gone: Vec<Arc<mux::Link>> = {
+            let mut inner = self.lock();
+            inner.shares.remove(hub);
+            let keys: Vec<Key> = inner.links.keys().filter(|(owner, _)| owner == hub).cloned().collect();
+            keys.iter().filter_map(|key| inner.links.remove(key)).collect()
+        };
+        for link in gone {
+            link.close();
         }
     }
 
@@ -333,7 +218,7 @@ impl HubChannels {
     pub fn forget_all(&self) {
         let hubs: Vec<String> = {
             let inner = self.lock();
-            inner.shares.keys().cloned().chain(inner.idle.keys().map(|(hub, _)| hub.clone())).collect()
+            inner.shares.keys().cloned().chain(inner.links.keys().map(|(hub, _)| hub.clone())).collect()
         };
         for hub in hubs {
             self.forget(&hub);
@@ -341,17 +226,7 @@ impl HubChannels {
     }
 }
 
-/// Whether the socket has something to read, or has ended, within `wait`. It reads nothing.
-fn readable_within(stream: &UnixStream, wait: Duration) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut poll = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    let millis = libc::c_int::try_from(wait.as_millis()).unwrap_or(libc::c_int::MAX);
-    // SAFETY: one valid `pollfd` for a descriptor that `stream` keeps open during the call.
-    let ready = unsafe { libc::poll(&mut poll, 1, millis) };
-    ready > 0 && poll.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
-}
-
-/// Reads the status line of the hub after a hand-off, within `wait`. Only `{"ok":"stream"}` or
+/// Reads the status line of the hub on a new stream, within `wait`. Only `{"ok":"stream"}` or
 /// `{"error":"<word>"}` goes on, so text of the hub never reaches an app as anything else.
 fn read_answer(stream: &UnixStream, wait: Duration) -> Option<Vec<u8>> {
     let deadline = Instant::now() + wait;
@@ -382,12 +257,32 @@ fn read_answer(stream: &UnixStream, wait: Duration) -> Option<Vec<u8>> {
     Some(format!("{answer}\n").into_bytes())
 }
 
-/// Ends the connection on a channel. The channel is not used again.
-struct ChannelEnd(Arc<Channel>);
+/// The writing half of a stream. Dropping it ends the request, as closing the input of ssh does,
+/// and the answer goes on.
+struct HalfClose(UnixStream);
 
-impl StreamEnd for ChannelEnd {
+impl std::io::Write for HalfClose {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for HalfClose {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Write);
+    }
+}
+
+/// Ends one stream on a link. The link goes on.
+struct StreamClose(UnixStream);
+
+impl StreamEnd for StreamClose {
     fn close(&self) {
-        self.0.finish();
+        mux::end(&self.0);
     }
 
     fn reason(&self) -> &'static str {
@@ -395,7 +290,7 @@ impl StreamEnd for ChannelEnd {
     }
 }
 
-/// The streams of a launch here whose route goes to the hub: each takes one idle channel of that hub.
+/// The streams of a launch here whose route goes to the hub: each is one stream on its link.
 pub struct HubStreams(pub Arc<HubChannels>);
 
 impl DeviceStreams for HubStreams {
@@ -409,7 +304,7 @@ impl DeviceStreams for HubStreams {
             self.0.record(hub, "hubChannelUnavailable", "hubNotShared", &service);
             return Err("hubNotShared");
         }
-        self.0.take(hub, &service)
+        self.0.open(hub, &service)
     }
 }
 
@@ -417,151 +312,107 @@ impl DeviceStreams for HubStreams {
 mod tests {
     use super::*;
     use crate::remote::testing::scratch;
-    use std::{io::BufRead, thread};
+    use std::{io::Write, thread};
 
     const HUB: &str = "0123456789abcdef0123456789abcdef";
-
-    fn fast() -> Waits {
-        Waits { ping: Duration::from_millis(50), take: Duration::from_millis(300), answer: Duration::from_millis(300) }
-    }
 
     fn shares() -> HubShares {
         HubShares { pass_through: true, pass_through_on: true, providers: Vec::new() }
     }
 
-    /// Opens one standby channel as the hub would, and answers each hand-off with `answer`. Returns
-    /// the hub's end, which reads what the app sends after the answer.
-    fn standby(channels: &Arc<HubChannels>, service: Service, answer: &'static str) -> thread::JoinHandle<Vec<u8>> {
+    /// Holds one link as the hub would open it, and answers each stream with `answer` and then an echo.
+    fn link(channels: &Arc<HubChannels>, answer: &'static str) -> (Arc<mux::Link>, thread::JoinHandle<()>) {
         let (app, hub) = UnixStream::pair().unwrap();
         let holder = channels.clone();
-        thread::spawn(move || holder.hold(HUB, service, app));
-        thread::spawn(move || {
-            let mut hub = hub;
-            let mut byte = [0u8; 1];
-            loop {
-                if hub.read(&mut byte).unwrap_or(0) == 0 {
-                    return Vec::new();
+        let held = thread::spawn(move || holder.hold(HUB, Service::PassThrough, app));
+        let served = mux::Link::start(
+            hub,
+            Some(Arc::new(move |mut stream: UnixStream| {
+                let _ = stream.write_all(answer.as_bytes());
+                let mut chunk = [0u8; 256];
+                while let Ok(read) = stream.read(&mut chunk) {
+                    if read == 0 || stream.write_all(&chunk[..read]).is_err() {
+                        break;
+                    }
                 }
-                match byte[0] {
-                    PING => continue,
-                    HANDOFF => break,
-                    other => panic!("unexpected byte {other}"),
-                }
-            }
-            hub.write_all(answer.as_bytes()).unwrap();
-            let mut rest = Vec::new();
-            let mut reader = std::io::BufReader::new(hub.try_clone().unwrap());
-            let _ = reader.read_until(b'!', &mut rest);
-            hub.write_all(b"back").unwrap();
-            let _ = hub.shutdown(Shutdown::Both);
-            rest
-        })
+            })),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !channels.ready(HUB, &Service::PassThrough) {
+            assert!(Instant::now() < deadline, "the link never came up");
+            thread::sleep(Duration::from_millis(5));
+        }
+        (served, held)
     }
 
-    fn wait_idle(channels: &HubChannels, service: &Service, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while channels.idle(HUB, service) != count {
-            assert!(Instant::now() < deadline, "idle {} of {count}", channels.idle(HUB, service));
-            thread::sleep(Duration::from_millis(5));
+    #[test]
+    fn each_connection_is_one_stream_on_the_link_and_bytes_go_both_ways() {
+        let channels = Arc::new(HubChannels::with(None, Duration::from_secs(2)));
+        channels.set_shares(HUB, shares());
+        let (_hub, _held) = link(&channels, "{\"ok\":\"stream\"}\n");
+        let streams = HubStreams(channels.clone());
+        let mut open: Vec<DeviceStream> = (0..3).map(|_| streams.open(HUB, StreamTarget::PassThrough).unwrap()).collect();
+        assert_eq!(channels.streams(HUB, &Service::PassThrough), 3);
+        for (index, stream) in open.iter_mut().enumerate() {
+            write!(stream.writer, "CONNECT {index}").unwrap();
+            let mut answer = vec![0u8; "{\"ok\":\"stream\"}\n".len() + 9];
+            stream.reader.read_exact(&mut answer).unwrap();
+            assert_eq!(String::from_utf8(answer).unwrap(), format!("{{\"ok\":\"stream\"}}\nCONNECT {index}"));
+        }
+        for stream in open {
+            stream.end.close();
         }
     }
 
     #[test]
-    fn a_hub_that_just_handed_a_channel_stays_ready_while_every_channel_is_in_use() {
-        let channels = Arc::new(HubChannels::with(None, fast()));
-        channels.set_shares(HUB, shares());
-        assert!(!channels.ready(HUB, &Service::PassThrough), "no channel came yet");
-        let hub = standby(&channels, Service::PassThrough, "{\"ok\":\"stream\"}\n");
-        wait_idle(&channels, &Service::PassThrough, 1);
-        let DeviceStream { mut writer, .. } = HubStreams(channels.clone()).open(HUB, StreamTarget::PassThrough).unwrap();
-        assert_eq!(channels.idle(HUB, &Service::PassThrough), 0);
-        assert!(channels.ready(HUB, &Service::PassThrough), "the hub serves, and the next connection waits");
-        writer.write_all(b"!").unwrap();
-        hub.join().unwrap();
-        channels.forget(HUB);
-        assert!(!channels.ready(HUB, &Service::PassThrough), "a forgotten hub is not ready");
-    }
-
-    #[test]
-    fn each_connection_takes_one_channel_and_bytes_go_both_ways() {
-        let channels = Arc::new(HubChannels::with(None, fast()));
-        channels.set_shares(HUB, shares());
-        let first = standby(&channels, Service::PassThrough, "{\"ok\":\"stream\"}\n");
-        let second = standby(&channels, Service::PassThrough, "{\"ok\":\"stream\"}\n");
-        wait_idle(&channels, &Service::PassThrough, 2);
-        // Pings go out while they wait, and never reach a connection.
-        thread::sleep(Duration::from_millis(150));
-        let streams = HubStreams(channels.clone());
-        let DeviceStream { reader, mut writer, end } = streams.open(HUB, StreamTarget::PassThrough).unwrap();
-        assert_eq!(channels.idle(HUB, &Service::PassThrough), 1, "one channel carries one connection");
-        writer.write_all(b"CONNECT a:443!").unwrap();
-        let mut answer = String::new();
-        let mut reader = std::io::BufReader::new(reader);
-        reader.read_line(&mut answer).unwrap();
-        assert_eq!(answer, "{\"ok\":\"stream\"}\n");
-        let mut rest = String::new();
-        reader.read_to_string(&mut rest).unwrap();
-        assert_eq!(rest, "back");
-        end.close();
-        assert_eq!(first.join().unwrap(), b"CONNECT a:443!");
-        let _again = streams.open(HUB, StreamTarget::PassThrough).unwrap();
-        assert_eq!(channels.idle(HUB, &Service::PassThrough), 0);
-        drop(second);
-    }
-
-    #[test]
-    fn without_a_channel_a_connection_fails_after_a_short_wait_and_is_logged() {
+    fn without_a_link_a_connection_fails_at_once_and_is_logged() {
         let root = scratch("hub-none");
         let log = Arc::new(Log::open(root.join("log.jsonl")).unwrap());
-        let channels = Arc::new(HubChannels::with(Some(log.clone()), fast()));
+        let channels = Arc::new(HubChannels::with(Some(log.clone()), Duration::from_secs(2)));
         let streams = HubStreams(channels.clone());
         // Nothing shared: the device never reaches the hub.
         assert_eq!(streams.open(HUB, StreamTarget::PassThrough).err(), Some("hubNotShared"));
         channels.set_shares(HUB, shares());
         let started = Instant::now();
         assert_eq!(streams.open(HUB, StreamTarget::PassThrough).err(), Some("hubChannelUnavailable"));
-        assert!(started.elapsed() >= fast().take && started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(1));
         let entries = log.read();
         assert!(entries.iter().any(|entry| entry.request == "hubChannelUnavailable" && entry.outcome == "hubNotShared"));
         assert!(entries.iter().any(|entry| entry.request == "hubChannelUnavailable" && entry.outcome == "hubChannelUnavailable"));
     }
 
     #[test]
-    fn a_dead_channel_is_skipped_and_a_refusal_of_the_hub_goes_on_as_a_word() {
-        let channels = Arc::new(HubChannels::with(None, fast()));
+    fn a_refusal_of_the_hub_goes_on_as_a_word_and_a_new_link_replaces_the_old() {
+        let channels = Arc::new(HubChannels::with(None, Duration::from_secs(2)));
         channels.set_shares(HUB, shares());
-        // A channel whose hub went away.
-        let (app, hub) = UnixStream::pair().unwrap();
-        let holder = channels.clone();
-        thread::spawn(move || holder.hold(HUB, Service::PassThrough, app));
-        wait_idle(&channels, &Service::PassThrough, 1);
-        drop(hub);
-        let refusing = standby(&channels, Service::PassThrough, "{\"error\":\"passThroughOff\",\"x\":\"<b>\"}\n");
+        let (old, old_held) = link(&channels, "{\"error\":\"passThroughOff\",\"x\":\"<b>\"}\n");
         let streams = HubStreams(channels.clone());
         let stream = streams.open(HUB, StreamTarget::PassThrough).unwrap();
         let mut line = String::new();
-        std::io::BufReader::new(stream.reader).read_line(&mut line).unwrap();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(stream.reader), &mut line).unwrap();
         assert_eq!(line, "{\"error\":\"passThroughOff\"}\n");
-        stream.end.close();
-        let _ = refusing.join();
+        let (_new, _held) = link(&channels, "{\"ok\":\"stream\"}\n");
+        old_held.join().unwrap();
+        old.wait();
+        assert!(channels.ready(HUB, &Service::PassThrough), "the new link stays");
     }
 
     #[test]
-    fn forgetting_a_hub_ends_its_idle_channels_and_its_shares() {
-        let channels = Arc::new(HubChannels::with(None, fast()));
+    fn forgetting_a_hub_ends_its_links_and_its_shares() {
+        let channels = Arc::new(HubChannels::with(None, Duration::from_secs(2)));
         channels.set_shares(HUB, shares());
-        let (app, mut hub) = UnixStream::pair().unwrap();
-        let holder = channels.clone();
-        let held = thread::spawn(move || holder.hold(HUB, Service::PassThrough, app));
-        wait_idle(&channels, &Service::PassThrough, 1);
-        hub.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let (hub, held) = link(&channels, "{\"ok\":\"stream\"}\n");
+        let stream = HubStreams(channels.clone()).open(HUB, StreamTarget::PassThrough).unwrap();
         channels.forget(HUB);
         held.join().unwrap();
-        assert_eq!(channels.idle(HUB, &Service::PassThrough), 0);
+        hub.wait();
+        assert!(!channels.ready(HUB, &Service::PassThrough));
         assert!(channels.shares(HUB).is_none());
+        let mut reader = stream.reader;
         let mut rest = Vec::new();
-        let _ = hub.read_to_end(&mut rest);
-        assert!(rest.iter().all(|byte| *byte == PING));
+        let _ = reader.read_to_end(&mut rest);
+        assert_eq!(rest, b"{\"ok\":\"stream\"}\n", "the stream ended with its link");
     }
 
     #[test]

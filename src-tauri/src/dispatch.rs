@@ -332,15 +332,15 @@ pub enum Request {
     /// Sends one of a few requests to a paired device, for the Devices view.
     RemoteCall { id: String, request: Value },
     /// What this Mac, as the hub, shares with a device it controls: its Pass-through and provider
-    /// servers. Only the person here sets it, and turning a service off ends its channels at once.
+    /// servers. Only the person here sets it, and turning a service off ends its link at once.
     SetHubShare { id: String, share: HubShare },
     /// What the device that controls this one shares with it now, as data. Only that device sends
     /// it, over its own dispatch to this one. Nothing in it runs here.
     SetHubShares { shares: HubShares },
     /// What each device that controls this one shares with it, for the route list here.
     GetHubShares,
-    /// Whether the network of the hub `hub` inspects encrypted traffic, through a standby channel of
-    /// its Pass-through, checked against the trust store of this Mac. It sends no request.
+    /// Whether the network of the hub `hub` inspects encrypted traffic, through a stream on the link
+    /// of its Pass-through, checked against the trust store of this Mac. It sends no request.
     CheckHubPassThrough {
         hub: String,
         #[serde(default)]
@@ -2784,7 +2784,7 @@ fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassT
 enum Through {
     /// A paired device that this Mac controls.
     Device(String),
-    /// The hub that controls this device, over the standby channels it opened here: this device never
+    /// The hub that controls this device, over the links it opened here: this device never
     /// connects to the hub.
     Hub(String),
 }

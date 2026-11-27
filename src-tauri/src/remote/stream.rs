@@ -56,7 +56,8 @@ use std::{
 pub const WORD: &str = "stream";
 const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
-const SERVE: &str = "serve:";
+/// A multiplexed link of the hub that controls this device, which serves its own service to apps here.
+const HUB_LINK: &str = "mux:hub:";
 
 /// A service that one device offers another: a provider server, by its id, or the Pass-through.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -90,10 +91,11 @@ pub enum StreamName {
     Provider(String),
     /// The Pass-through.
     PassThrough,
-    /// A standby channel of the device that controls this one, which serves `Service` of its own
-    /// to apps here (`serve:<service>`). The controller opens it, and this device only hands one
-    /// connection of an app here to it. See `super::hub`.
-    Serve(Service),
+    /// The link of the device that controls this one, which serves `Service` of its own to apps
+    /// here (`mux:hub:<service>`): one SSH session that carries every connection of that service as a
+    /// stream of its own (`super::mux`). The controller opens it, and this device opens the streams
+    /// in it. See `super::hub`.
+    HubLink(Service),
 }
 
 impl StreamName {
@@ -110,10 +112,10 @@ impl StreamName {
         Self::parse(original.strip_prefix(WORD)?.strip_prefix(' ')?)
     }
 
-    /// Reads a name alone: `provider:<id>`, `passthrough`, or `serve:` before one of them.
+    /// Reads a name alone: `provider:<id>`, `passthrough`, or `mux:hub:` before one of them.
     pub fn parse(text: &str) -> Option<Self> {
-        if let Some(service) = text.strip_prefix(SERVE) {
-            return Service::parse(service).map(Self::Serve);
+        if let Some(service) = text.strip_prefix(HUB_LINK) {
+            return Service::parse(service).map(Self::HubLink);
         }
         match Service::parse(text)? {
             Service::PassThrough => Some(Self::PassThrough),
@@ -126,7 +128,7 @@ impl StreamName {
         match self {
             Self::Provider(server) => format!("{PROVIDER}{server}"),
             Self::PassThrough => PASS_THROUGH.to_owned(),
-            Self::Serve(service) => format!("{SERVE}{}", service.argument()),
+            Self::HubLink(service) => format!("{HUB_LINK}{}", service.argument()),
         }
     }
 
@@ -280,8 +282,22 @@ impl DeviceStreams for SshStreams {
 }
 
 impl SshStreams {
-    /// Opens one stream of any name, a standby channel of the hub too, on the masters of the device.
-    pub fn open_name(&self, device: &str, name: &StreamName) -> Result<DeviceStream, &'static str> {
+    /// Opens the link of the hub to one service of its own, on an SSH connection of its own: one
+    /// session for the whole link, so it never shares a master with anything else.
+    pub fn open_link(&self, device: &str, service: &Service) -> Result<DeviceStream, &'static str> {
+        let peer = DeviceId::parse(device)?;
+        if !self.configured.load(Ordering::Acquire) {
+            ssh::write_config(&self.layout)?;
+            self.configured.store(true, Ordering::Release);
+        }
+        let destination = (self.addresses)(device)?;
+        let name = StreamName::HubLink(service.clone());
+        let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name, None)?)?;
+        Ok(DeviceStream { reader: pipes.reader, writer: pipes.writer, end: Arc::new(SshStreamEnd { end: pipes.end, lease: None }) })
+    }
+
+    /// Opens one stream on the masters of the device.
+    fn open_name(&self, device: &str, name: &StreamName) -> Result<DeviceStream, &'static str> {
         let name = name.clone();
         let peer = DeviceId::parse(device)?;
         if !self.configured.load(Ordering::Acquire) {
@@ -374,16 +390,16 @@ mod tests {
     }
 
     #[test]
-    fn a_standby_channel_names_one_service_exactly() {
-        assert_eq!(StreamName::from_command("stream serve:passthrough"), Some(StreamName::Serve(Service::PassThrough)));
-        let provider = StreamName::from_command("stream serve:provider:p-kimi").unwrap();
-        assert_eq!(provider, StreamName::Serve(Service::Provider("p-kimi".into())));
-        assert_eq!(provider.argument(), "serve:provider:p-kimi");
+    fn a_hub_link_names_one_service_exactly() {
+        assert_eq!(StreamName::from_command("stream mux:hub:passthrough"), Some(StreamName::HubLink(Service::PassThrough)));
+        let provider = StreamName::from_command("stream mux:hub:provider:p-kimi").unwrap();
+        assert_eq!(provider, StreamName::HubLink(Service::Provider("p-kimi".into())));
+        assert_eq!(provider.argument(), "mux:hub:provider:p-kimi");
         assert_eq!(StreamName::parse(&provider.argument()), Some(provider));
         for bad in [
-            "stream serve:", "stream serve:serve:passthrough", "stream serve:provider:", "stream serve:provider:../x",
-            "stream serve: passthrough", "stream serve:passthrough ", "stream Serve:passthrough", "stream serve:shell",
-            "stream serve:provider:p-a;id", "stream serve passthrough",
+            "stream mux:hub:", "stream mux:hub:mux:hub:passthrough", "stream mux:hub:provider:", "stream mux:hub:provider:../x",
+            "stream mux:hub: passthrough", "stream mux:hub:passthrough ", "stream Mux:hub:passthrough", "stream mux:hub:shell",
+            "stream mux:hub:provider:p-a;id", "stream mux:hub passthrough", "stream serve:passthrough", "stream mux:Hub:passthrough",
         ] {
             assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
         }

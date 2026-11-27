@@ -184,7 +184,7 @@ pub struct Remote {
     /// What this Mac keeps back from the device, as its hub. It shares the rest of what is on.
     #[cfg(unix)]
     pub share: crate::remote::controlled::Share,
-    /// Standby channels that wait on the device now, for what is shared.
+    /// Links up to the device now, one for each service shared with it.
     pub share_channels: usize,
     /// The services shared with the device now: what is on here, less what is kept back.
     pub share_services: usize,
