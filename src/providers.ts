@@ -4,7 +4,7 @@ import {
 } from "./desktop";
 import { messages, type Message } from "./messages";
 import { anyIcon, card, enter, glide, leave, places } from "./cards";
-import { h, icon, setCollapse } from "./dom";
+import { disclosure, h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, reducedMotion } from "./motion";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
@@ -517,13 +517,13 @@ export function mountProviders(host: ProvidersHost) {
   const claudeBlock = h("div", { class: "provider-block" },
     h("div", { class: "provider-block-head" }, word("h3", "providerClaudeCode")),
     modelLine("modelOpus", pickers.opus), modelLine("modelSonnet", pickers.sonnet), modelLine("modelHaiku", pickers.haiku));
-  const moreButton = h("button", { type: "button", class: "text-link provider-more", "aria-expanded": "false" },
-    icon("chevron-right"), word("span", "providerMore"));
-  const more = h("div", { class: "collapse", inert: true },
-    h("div", {}, modelLine("modelReview", pickers.codexReview), modelLine("modelSubagent", pickers.codexSubagent)));
+  const more = disclosure({
+    label: [word("span", "providerMore")], class: "text-link disclosure-link provider-more",
+    onChange: open => { if (draft) draft.more = open; },
+  }, modelLine("modelReview", pickers.codexReview), modelLine("modelSubagent", pickers.codexSubagent));
   const codexBlock = h("div", { class: "provider-block" },
-    h("div", { class: "provider-block-head" }, word("h3", "providerCodex"), moreButton),
-    modelLine("modelCodex", pickers.codex), more);
+    h("div", { class: "provider-block-head" }, word("h3", "providerCodex"), more.trigger),
+    modelLine("modelCodex", pickers.codex), more.root);
   const claudeWrap = h("div", { class: "collapse" }, h("div", {}, claudeBlock));
   const codexWrap = h("div", { class: "collapse" }, h("div", {}, codexBlock));
 
@@ -566,17 +566,15 @@ export function mountProviders(host: ProvidersHost) {
     h("div", { class: "setting-row provider-pairs-row" }, icon(iconName),
       h("span", { class: "provider-label" }, word("span", label, { class: "setting-label" }), tipWord(tip)),
       h("div", { class: "provider-pairs-entry" }, list, add));
-  const advancedButton = h("button", { type: "button", class: "provider-advanced", "aria-expanded": "false" },
-    icon("chevron-right"), word("span", "providerAdvanced", { class: "setting-label" }),
-    word("span", "providerAdvancedNote", { class: "setting-note" }));
-  const advancedBody = h("div", {});
-  const advanced = h("div", { class: "collapse", inert: true }, advancedBody);
-  advancedBody.append(
-    headerRow,
-    pairsRow("list-plus", "providerHeaders", "providerHeadersTip", headerList, addHeader),
-    pairsRow("sliders-horizontal", "providerEnv", "providerEnvTip", envList, addEnv));
+  const advanced = disclosure({
+    label: [word("span", "providerAdvanced", { class: "setting-label" }), word("span", "providerAdvancedNote", { class: "setting-note" })],
+    onChange: open => { if (draft) draft.advanced = open; },
+  }, headerRow,
+  pairsRow("list-plus", "providerHeaders", "providerHeadersTip", headerList, addHeader),
+  pairsRow("sliders-horizontal", "providerEnv", "providerEnvTip", envList, addEnv));
+  const advancedBody = advanced.root.firstElementChild as HTMLElement;
 
-  const gated = h("fieldset", { class: "provider-gated" }, claudeWrap, codexWrap, portRow, whoRow, quickRow, advancedButton, advanced);
+  const gated = h("fieldset", { class: "provider-gated" }, claudeWrap, codexWrap, portRow, whoRow, quickRow, advanced.trigger, advanced.root);
   const saveError = h("p", { class: "setting-note provider-save-error", role: "alert" });
   const deleteButton = h("button", { type: "button", class: "text-link danger-link provider-delete" }, word("span", "providerDelete"));
   const deleteConfirm = h("span", { class: "provider-key-links" },
@@ -762,8 +760,7 @@ export function mountProviders(host: ProvidersHost) {
     pickers.codex.set(codex("modelCodex", models.codex));
     pickers.codexReview.set(codex("modelReview", models.codexReview, t("modelSame")));
     pickers.codexSubagent.set(codex("modelSubagent", models.codexSubagent, t("modelSame")));
-    moreButton.setAttribute("aria-expanded", String(draft.more));
-    setCollapse(more, draft.more);
+    more.set(draft.more);
 
     renderWho();
 
@@ -784,8 +781,7 @@ export function mountProviders(host: ProvidersHost) {
     for (const input of headerInputs.querySelectorAll("input")) input.checked = input.value === server.keyHeader;
     renderPairs(headerList, "extraHeaders");
     renderPairs(envList, "extraEnv");
-    advancedButton.setAttribute("aria-expanded", String(draft.advanced));
-    setCollapse(advanced, draft.advanced);
+    advanced.set(draft.advanced);
 
     deleteButton.hidden = !draft.saved || draft.deleting;
     deleteButton.disabled = Boolean(locked) || draft.busy;
@@ -1306,16 +1302,6 @@ export function mountProviders(host: ProvidersHost) {
       draft.keyMode = "saved";
       render();
     }
-  });
-  moreButton.addEventListener("click", () => {
-    if (!draft) return;
-    draft.more = !draft.more;
-    render();
-  });
-  advancedButton.addEventListener("click", () => {
-    if (!draft) return;
-    draft.advanced = !draft.advanced;
-    render();
   });
   port.addEventListener("input", () => {
     if (!draft) return;

@@ -85,3 +85,51 @@ export function note(warning = false) {
     },
   };
 }
+
+/** A trigger and the `.collapse` it opens. `set` opens or closes it, as a render does from the state it keeps. */
+export type Disclosure = { trigger: HTMLButtonElement; root: HTMLElement; readonly open: boolean; set(open: boolean): void };
+
+let disclosures = 0;
+
+/**
+ * Ties a trigger to the `.collapse` it opens: `aria-expanded`, `aria-controls`, and `inert` while closed. The chevron
+ * of the trigger (`.disclosure-chevron`) turns with `aria-expanded`. A click opens or closes it and then calls `onChange`.
+ */
+export function mountDisclosure(trigger: HTMLButtonElement, panel: HTMLElement, onChange?: (open: boolean) => void): Disclosure {
+  if (!panel.id) panel.id = `disclosure-${++disclosures}`;
+  trigger.classList.add("disclosure");
+  trigger.setAttribute("aria-controls", panel.id);
+  const set = (open: boolean): void => {
+    setAttribute(trigger, "aria-expanded", String(open));
+    setCollapse(panel, open);
+  };
+  set(panel.hasAttribute("data-open"));
+  trigger.addEventListener("click", () => {
+    const open = trigger.getAttribute("aria-expanded") !== "true";
+    set(open);
+    onChange?.(open);
+  });
+  return { trigger, root: panel, get open() { return trigger.getAttribute("aria-expanded") === "true"; }, set };
+}
+
+/** The chevron of a disclosure trigger. */
+export function disclosureChevron(): HTMLElement {
+  const node = icon("chevron-right");
+  node.classList.add("disclosure-chevron");
+  return node;
+}
+
+/**
+ * A disclosure whose trigger shows its chevron and then `label`. The trigger is a `.disclosure-row` (a setting line with
+ * a label and a note) unless `class` names another look, such as `.disclosure-link` for a link inside a heading.
+ * `chevron: "end"` puts the chevron last, for a list row that leads with its own icon.
+ */
+export function disclosure(
+  options: { label: Child[]; class?: string; chevron?: "start" | "end"; onChange?: (open: boolean) => void },
+  ...children: Child[]
+): Disclosure {
+  const chevron = disclosureChevron();
+  const trigger = h("button", { type: "button", class: options.class ?? "disclosure-row" },
+    ...(options.chevron === "end" ? [...options.label, chevron] : [chevron, ...options.label]));
+  return mountDisclosure(trigger, collapse(...children).root, options.onChange);
+}

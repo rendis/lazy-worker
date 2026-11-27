@@ -14,7 +14,7 @@ import guideImage13 from "./assets/guide/remote-login-13.png";
 import { messages, type Language, type Message } from "./messages";
 import { tools } from "./modules";
 import { anyIcon } from "./cards";
-import { collapse, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
+import { collapse, disclosure, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
 import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
 import { tabset, type TabSpec } from "./tabs";
 import { mountWindow } from "./windows";
@@ -410,8 +410,11 @@ export function mountDevices(host: Host) {
     return { root: h("span", { class: "tip", "data-tip": tip }, button), button };
   }
 
-  /** The row that opens and closes `body`. A button over the whole row keeps the row's own buttons clickable. */
-  function disclosure(key: string, head: HTMLElement, label: HTMLElement, body: HTMLElement, fallback = false): HTMLButtonElement {
+  /**
+   * The device row that opens and closes `body`, one open device per list. A button over the whole row keeps the row's own
+   * buttons clickable, so the trigger holds no chevron and the head shows it. Other disclosures use `disclosure` in `src/dom.ts`.
+   */
+  function deviceDisclosure(key: string, head: HTMLElement, label: HTMLElement, body: HTMLElement, fallback = false): HTMLButtonElement {
     const id = `device-panel-${++sequence}`;
     label.id = `${id}-label`;
     body.id = id;
@@ -424,8 +427,7 @@ export function mountDevices(host: Host) {
     const apply = (open: boolean, animate: boolean): void => {
       window.clearTimeout(settling);
       head.toggleAttribute("data-open", open);
-      body.toggleAttribute("data-open", open);
-      body.toggleAttribute("inert", !open);
+      setCollapse(body, open);
       toggle.setAttribute("aria-expanded", String(open));
       if (open && animate && !reducedMotion.matches) {
         body.removeAttribute("data-settled");
@@ -1521,15 +1523,14 @@ export function mountDevices(host: Host) {
   const otherRows = h("div", { class: "device-rows found-others-rows" });
   const otherList = list<Found>(otherRows, foundSignature, otherRow);
   const othersLabel = h("span");
-  const othersToggle = h("button", {
-    type: "button", class: "device-row found-row found-others disclosure", "aria-expanded": "false", "aria-controls": "found-others",
-  }, icon("eye-off"), othersLabel, icon("chevron-right"));
-  const othersToggleRow = collapse(othersToggle).root;
-  const others = h("div", { class: "collapse", id: "found-others", inert: true }, h("div", {}, otherRows));
-  othersToggle.addEventListener("click", () => {
-    showOthers = !showOthers;
-    renderFound();
-  });
+  const others = disclosure({
+    label: [icon("eye-off"), othersLabel], class: "device-row found-row found-others", chevron: "end",
+    onChange: open => {
+      showOthers = open;
+      renderFound();
+    },
+  }, otherRows);
+  const othersToggleRow = collapse(others.trigger).root;
   const addressField = h("input", {
     class: "field", type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", inputmode: "url",
   });
@@ -1545,7 +1546,7 @@ export function mountDevices(host: Host) {
     bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
   const chooseStep = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
-    foundNote.root, foundRows, othersToggleRow, others,
+    foundNote.root, foundRows, othersToggleRow, others.root,
     h("div", { class: "device-subhead" }, bind(h("h3"), "addEnterAddress")), addressForm);
 
   const summaryName = h("strong");
@@ -1643,11 +1644,8 @@ export function mountDevices(host: Host) {
     foundList.sync(pairing);
     otherList.sync(rest);
     if (!rest.length) showOthers = false;
-    othersToggleRow.toggleAttribute("data-open", rest.length > 0);
-    othersToggleRow.inert = rest.length === 0;
-    others.toggleAttribute("data-open", showOthers);
-    others.inert = !showOthers;
-    othersToggle.setAttribute("aria-expanded", String(showOthers));
+    setCollapse(othersToggleRow, rest.length > 0);
+    others.set(showOthers);
     const othersText = showOthers ? t("addOthersHide")
       : rest.length === 1 ? t("addOthersOne") : fill(t("addOthersMany"), { count: String(rest.length) });
     if (othersLabel.textContent !== othersText) fadeText(othersLabel, othersText);
@@ -2788,7 +2786,6 @@ export function mountDevices(host: Host) {
    */
   function shareTab(device: RemoteDevice) {
     let latest = device;
-    let customizing = false;
     const ownSwitch = (input: HTMLInputElement) => h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" }));
 
     const summary = h("strong");
@@ -2796,9 +2793,6 @@ export function mountDevices(host: Host) {
       h("span", { class: "action-icon" }, icon("layers")),
       h("div", { class: "device-row-text" }, summary, bind(h("span", { class: "setting-note" }), "hubShareEverythingNote")));
 
-    const customize = h("button", { type: "button", class: "provider-advanced", "aria-expanded": "false" },
-      icon("chevron-right"), bind(h("span", { class: "setting-label" }), "hubShareCustomize"),
-      bind(h("span", { class: "setting-note" }), "hubShareCustomizeNote"));
 
     const passInput = h("input", { type: "checkbox", switch: true, role: "switch" });
     bind(passInput, "hubSharePassThrough", "aria-label");
@@ -2828,16 +2822,15 @@ export function mountDevices(host: Host) {
       };
     });
     const noServers = bind(h("p", { class: "setting-note share-none" }), "hubShareNoServers");
-    const choices = collapse(passRow, serverHost, noServers).root;
-    customize.addEventListener("click", () => {
-      customizing = !customizing;
-      render();
-    });
+    // Customize opens the choices to keep something back. Each device keeps its own while the view stays.
+    const customize = disclosure({
+      label: [bind(h("span", { class: "setting-label" }), "hubShareCustomize"), bind(h("span", { class: "setting-note" }), "hubShareCustomizeNote")],
+    }, passRow, serverHost, noServers);
 
     const status = h("span", { class: "section-summary share-status", role: "status" });
     const tip = bind(bind(h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info")), "hubShareTip", "data-tip"), "hubShareTip", "aria-label");
     const head = h("div", { class: "tab-head" }, h("span", { class: "share-title" }, bind(h("span", { class: "setting-label" }), "hubShareTitle"), tip), status);
-    const body = tabBody(h("div", { class: "device-rows" }, summaryRow, customize, choices));
+    const body = tabBody(h("div", { class: "device-rows" }, summaryRow, customize.trigger, customize.root));
 
     return {
       panel: tabColumn(body, head),
@@ -2848,9 +2841,6 @@ export function mountDevices(host: Host) {
         passInput.checked = !current.share.noPassThrough;
         serverList.sync(providerServers);
         noServers.hidden = providerServers.length > 0;
-        setAttribute(customize, "aria-expanded", String(customizing));
-        choices.toggleAttribute("data-open", customizing);
-        choices.inert = !customizing;
         const shared = current.shareServices > 0;
         const ready = shared && current.online === true && current.shareChannels > 0;
         fadeText(status, current.online === false ? t("routeNotAvailable") : !shared ? t("hubShareNothingOn") : ready ? t("hubShareReady") : t("hubShareConnecting"));
@@ -3061,7 +3051,7 @@ export function mountDevices(host: Host) {
       !item.self && state, !item.self && refreshButton.root, !item.self && open.root, !item.self && mailbox.root, !item.self && forget.root, !item.self && confirm, chevron());
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
     const body = h("div", { class: "collapse" }, content.root);
-    disclosure(item.id, head, name, body, item.self);
+    deviceDisclosure(item.id, head, name, body, item.self);
     const root = h("div", { class: "device" }, head, body);
     return {
       root,
