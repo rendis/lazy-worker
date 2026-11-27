@@ -6,6 +6,8 @@ import caffeinatePoster from "./assets/clips/caffeinate-poster.jpg";
 import proxyClip from "./assets/clips/proxy-loop.mp4";
 import proxyPoster from "./assets/clips/proxy-poster.jpg";
 import type { Preferences, Status } from "./desktop";
+import { card } from "./cards";
+import { h, icon } from "./dom";
 import { messages, type Message } from "./messages";
 import { closeWindows } from "./windows";
 import { durations, easing, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
@@ -194,31 +196,36 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
     navigation.append(link);
   }
 
-  const row = instantiate("tool-card-template");
-  const rowLink = row.querySelector<HTMLButtonElement>(".tool-row-link")!;
-  const rowTitle = row.querySelector("strong")!;
-  const rowSwitchLabel = row.querySelector<HTMLElement>(".catalog-switch-label")!;
-  const rowSwitch = row.querySelector("input")!;
-  const rowPower = row.querySelector<HTMLButtonElement>("[data-tool-power]")!;
-  rowTitle.id = `${tool.id}-row-title`;
-  rowSwitchLabel.id = `${tool.id}-row-quick-start`;
-  rowLink.dataset.view = tool.id;
-  rowLink.setAttribute("aria-labelledby", rowTitle.id);
-  rowSwitch.dataset.toolInclude = tool.id;
-  rowSwitch.setAttribute("aria-labelledby", `${rowSwitchLabel.id} ${rowTitle.id}`);
-  rowPower.dataset.toolPower = tool.id;
-  rowPower.setAttribute("aria-labelledby", rowTitle.id);
-  row.querySelector<HTMLElement>(".tool-icon")!.dataset.lucide = tool.icon;
-  mountStatus(row.querySelector<HTMLElement>("[data-tool-status]")!, tool.id);
-  label(rowTitle, tool.row?.title ?? tool.title);
   // The category of a tool is the sidebar section it sits under.
-  const category = row.querySelector<HTMLElement>(".tool-category")!;
-  if (tool.section) label(category, tool.section.title);
-  else category.remove();
+  const category = tool.section && h("span", { class: "tool-category" });
+  const pin = h("button", { class: "tool-pin", type: "button", "aria-pressed": "false", "data-tool-pin": tool.id }, icon("pin"));
+  const rowCard = card({
+    id: `${tool.id}-row`,
+    link: { "data-view": tool.id },
+    icon: h("i", { class: "tool-icon", "data-lucide": tool.icon }),
+    name: "",
+    afterName: category,
+    middle: [h("span", { class: "status", "data-mode": "off", role: "status" }, "Off")],
+    quick: {
+      input: h("input", { type: "checkbox", role: "switch", "data-tool-include": tool.id, disabled: true }),
+      hint: "",
+      label: messages.en.quickStart,
+    },
+    end: [
+      h("button", {
+        class: "power catalog-power", type: "button", role: "switch", "aria-checked": "false", "data-tool-power": tool.id,
+        "aria-labelledby": `${tool.id}-row-name`, disabled: true,
+      }, icon("power")),
+      h("i", { class: "tool-arrow", "data-lucide": "chevron-right" }),
+      h("span", { class: "tip tool-pin-tip" }, pin),
+    ],
+  });
+  const row = rowCard.root;
+  pin.setAttribute("aria-labelledby", rowCard.name.id);
+  mountStatus(row.querySelector<HTMLElement>(".status")!, tool.id);
+  label(rowCard.name, tool.row?.title ?? tool.title);
+  if (category) label(category, tool.section!.title);
   (tool.row?.group ? document.getElementById(tool.row.group)! : catalog).append(row);
-  const pin = row.querySelector<HTMLButtonElement>(".tool-pin")!;
-  pin.dataset.toolPin = tool.id;
-  pin.setAttribute("aria-labelledby", rowTitle.id);
 
   const header = mountViewHeader(tool.id, { title: tool.title, description: tool.description, help: tool.help, actions: "tool" });
   const heading = header.querySelector("h1")!;

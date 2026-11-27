@@ -25,7 +25,7 @@ import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId,
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
 import { mountOnboarding } from "./onboarding";
-import { mountProxy } from "./proxy";
+import { mountPassThroughCard, mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
 import { tabset } from "./tabs";
 import { isLinkError, refusal, type Reason, type Session } from "./remote";
@@ -55,6 +55,7 @@ const updateToolOrder = mountTools(pinned => updatePreference("tools", {
   key: "pinned",
   apply: current => ({ ...current, pinned }),
 }));
+mountPassThroughCard();
 function renderIcons(): void {
   createIcons({
     icons: {

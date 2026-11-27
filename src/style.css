@@ -1341,18 +1341,6 @@ h1:focus { outline: none; }
   gap: 12px;
   margin-top: 16px;
 }
-.tool-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) max-content var(--catalog-power-size) 16px;
-  align-items: center;
-  gap: 14px;
-  min-height: 54px;
-  /* Room inside the row, so its last control and its hover never touch the row's edge. */
-  padding: 0 12px 0 8px;
-  border-bottom: 1px solid var(--hairline);
-}
-.tool-row:hover { background: var(--glass); }
 .tool-row-link { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
 .tool-row-link:focus-visible { outline-offset: -3px; }
 .tool-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; }
@@ -1635,7 +1623,6 @@ h1:focus { outline: none; }
   .module-header { grid-template-columns: minmax(0, 1fr); }
   .module-actions { grid-row: 3; justify-self: start; }
   .quick-start { --catalog-power-size: 30px; }
-  .tool-row { padding: 0 2px; gap: 6px; }
   .setting-row { grid-template-columns: 20px minmax(0, 1fr); }
   .setting-row > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
   .tool-name { gap: 4px; font-size: 14px; }
@@ -1646,14 +1633,7 @@ h1:focus { outline: none; }
   .schedule-disable { grid-column: 2; }
 }
 @media (max-width: 385px) {
-  .tool-row { grid-template-columns: minmax(0, 1fr) max-content var(--catalog-power-size); }
-  .tool-row {
-    grid-template-areas: "name include power" "status include power";
-    row-gap: 3px;
-    padding-block: 6px;
-  }
   .tool-name { grid-area: name; }
-  .tool-row .status { grid-area: status; justify-self: start; }
   .catalog-switch { grid-area: include; }
   .catalog-power { grid-area: power; }
   .tool-arrow.lucide { display: none; }
@@ -1959,8 +1939,11 @@ h1:focus { outline: none; }
 @media (max-width: 580px) { .workspace[data-remote] { grid-template-rows: auto auto 1fr; } }
 /* The address list belongs to the person at the device, so a window that controls it only shows the list. */
 #proxy-server-settings[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
-/* A card: its name and pin on top, its status in the middle, Quick start and power at the bottom. */
+/* A card, built by `card` in src/cards.ts: its name and pin on top, its status in the middle, Quick start and power at
+   the bottom. A link covers the whole card. */
 .tool-catalog > .tool-row {
+  position: relative;
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-areas:
     "name name pin"
