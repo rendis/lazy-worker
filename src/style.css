@@ -1319,6 +1319,7 @@ h1:focus { outline: none; }
 }
 /* Tools stand as compact cards, three to a row, so the list grows sideways before it grows down. */
 .tool-catalog {
+  position: relative;
   display: grid;
   /* Every card keeps one width, so a resize only changes how many fit in a row and no card stretches or snaps. */
   grid-template-columns: repeat(auto-fill, minmax(0, var(--card-width)));
@@ -2020,7 +2021,8 @@ h1:focus { outline: none; }
 .catalog-group::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
 .catalog-empty { grid-column: 1 / -1; margin: 6px 2px; color: var(--secondary); font-size: 14px; }
 /* A copy of a card or heading that leaves, fading where it was. */
-.catalog-leaving { position: absolute; z-index: 0; margin: 0; pointer-events: none; }
+/* A copy of a card that closes where it stood while the grid moves on (`leaveInPlace` in src/cards.ts). */
+.card-ghost { position: absolute; z-index: 0; margin: 0; pointer-events: none; }
 
 /* AI proxy: servers and client tools stand as cards like the tools in Tools. A card opens its settings in the modal. */
 .proxy-cards { --catalog-power-size: 34px; margin-top: 10px; }

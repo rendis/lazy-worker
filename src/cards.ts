@@ -55,14 +55,31 @@ export function anyIcon(name: string): HTMLElement {
   return node;
 }
 
-/** Opens a new card from nothing. */
-export function enter(root: HTMLElement): void {
+// The motion of a card grid: the one engine for every grid of cards, Tools included. A card that comes opens from
+// nothing, a card that goes closes, and the cards that change place slide from where they stood, across rows,
+// columns, and group headings. A change that comes while one runs starts from where each card is on screen.
+
+/** The running motion of each card, so a new change replaces it instead of stacking on it. */
+const moving = new WeakMap<Element, Animation>();
+
+function run(node: HTMLElement, keyframes: Keyframe[], timing: KeyframeAnimationOptions): Animation {
+  moving.get(node)?.cancel();
+  const animation = node.animate(keyframes, timing);
+  moving.set(node, animation);
+  return animation;
+}
+
+const shown: Keyframe = { opacity: 1, transform: "none" };
+const gone: Keyframe = { opacity: 0, transform: "scale(.96)" };
+
+/** Opens a new card from nothing. `delay` lets the cards that move go first. */
+export function enter(root: HTMLElement, delay = 0): void {
   if (reducedMotion.matches || !root.animate) return;
-  root.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], moveTiming);
+  run(root, [gone, shown], { ...moveTiming, delay, fill: "backwards" });
 }
 
 /** A hidden window can pause animations, so a timer also ends the change. */
-export function settle(animation: Animation, done: () => void): void {
+function settle(animation: Animation, done: () => void): void {
   void animation.finished.catch(() => {}).then(done);
   window.setTimeout(() => {
     animation.cancel();
@@ -70,9 +87,10 @@ export function settle(animation: Animation, done: () => void): void {
   }, moveTiming.duration + 80);
 }
 
-/** Where each card of a grid stands now, so `glide` can move it from there. */
+/** Where each shown card of a grid stands now, so `glide` can move it from there. */
 export function places(container: HTMLElement): Map<Element, DOMRect> {
-  return new Map([...container.children].map(child => [child, child.getBoundingClientRect()]));
+  return new Map([...container.children].filter(child => child.getClientRects().length > 0)
+    .map(child => [child, child.getBoundingClientRect()]));
 }
 
 /** Moves the cards that changed place from where they stood, so the grid slides instead of jumping. */
@@ -80,10 +98,12 @@ export function glide(before: Map<Element, DOMRect>): void {
   if (reducedMotion.matches) return;
   for (const [child, from] of before) {
     if (!child.isConnected || child.hasAttribute("data-leaving") || !(child instanceof HTMLElement)) continue;
+    moving.get(child)?.cancel();
+    if (child.getClientRects().length === 0) continue;
     const to = child.getBoundingClientRect();
     const x = from.left - to.left;
     const y = from.top - to.top;
-    if (x || y) child.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], moveTiming);
+    if (x || y) run(child, [{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], moveTiming);
   }
 }
 
@@ -95,8 +115,7 @@ export function leave(root: HTMLElement): void {
   }
   root.toggleAttribute("data-leaving", true);
   root.inert = true;
-  settle(root.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }],
-    { ...moveTiming, fill: "forwards" }), () => {
+  settle(run(root, [shown, gone], { ...moveTiming, fill: "forwards" }), () => {
     const container = root.parentElement;
     if (!container) return;
     const before = places(container);
@@ -104,4 +123,25 @@ export function leave(root: HTMLElement): void {
     root.remove();
     glide(before);
   });
+}
+
+/**
+ * Closes a card that leaves its place at once, such as one that a filter hides or a heading that goes: a copy of it
+ * closes where it stood (`from`), out of the flow, so the cards that slide into its place never wait for it.
+ */
+export function leaveInPlace(node: HTMLElement, from: DOMRect, container: HTMLElement): void {
+  if (reducedMotion.matches || !node.animate) return;
+  const origin = container.getBoundingClientRect();
+  const ghost = node.cloneNode(true) as HTMLElement;
+  for (const named of [ghost, ...ghost.querySelectorAll<HTMLElement>("[id]")]) named.removeAttribute("id");
+  ghost.removeAttribute("hidden");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  ghost.classList.add("card-ghost");
+  ghost.toggleAttribute("data-leaving", true);
+  Object.assign(ghost.style, {
+    left: `${from.left - origin.left}px`, top: `${from.top - origin.top}px`, width: `${from.width}px`, height: `${from.height}px`,
+  });
+  container.append(ghost);
+  settle(ghost.animate([shown, gone], { ...moveTiming, fill: "forwards" }), () => ghost.remove());
 }

@@ -6,11 +6,11 @@ import caffeinatePoster from "./assets/clips/caffeinate-poster.jpg";
 import proxyClip from "./assets/clips/proxy-loop.mp4";
 import proxyPoster from "./assets/clips/proxy-poster.jpg";
 import type { Preferences, Status } from "./desktop";
-import { card } from "./cards";
+import { card, enter, glide, leaveInPlace, places } from "./cards";
 import { h, icon } from "./dom";
 import { messages, type Message } from "./messages";
 import { closeWindows } from "./windows";
-import { durations, easing, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
+import { durations, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
 
 export type ToolId = "activity" | "caffeinate" | "proxy";
 
@@ -49,7 +49,6 @@ export const tools: readonly Tool[] = [
 ];
 
 const statusModes = ["off", "manual", "scheduled"] as const satisfies readonly Status["mode"][];
-const rowAnimations = new WeakMap<HTMLElement, Animation>();
 const statusAnimations = new WeakMap<HTMLElement, Animation[]>();
 
 function instantiate(id: string): HTMLElement {
@@ -475,25 +474,6 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     return node;
   }
 
-  /** A copy of a leaving element fades where it was, out of the flow, so nothing under it jumps. */
-  function fadeOut(node: HTMLElement, from: DOMRect, origin: DOMRect): void {
-    const ghost = node.cloneNode(true) as HTMLElement;
-    for (const named of [ghost, ...ghost.querySelectorAll<HTMLElement>("[id]")]) named.removeAttribute("id");
-    ghost.removeAttribute("hidden");
-    ghost.setAttribute("aria-hidden", "true");
-    ghost.inert = true;
-    ghost.classList.add("catalog-leaving");
-    Object.assign(ghost.style, {
-      left: `${from.left - origin.left}px`, top: `${from.top - origin.top}px`, width: `${from.width}px`, height: `${from.height}px`,
-    });
-    catalog.append(ghost);
-    const fade = ghost.animate([
-      { opacity: 1, transform: "scale(1)" },
-      { opacity: 0, transform: "scale(.96)" },
-    ], { ...outTiming, duration: durations.fadeIn });
-    fade.onfinish = fade.oncancel = () => ghost.remove();
-  }
-
   function reorder(still = false): void {
     const groups = layout();
     const signature = [groupBy, ...groups.map(group => `${group.key}:${group.entries.map(entry => entry.id).join(",")}`)]
@@ -510,32 +490,27 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
       items.push(...group.entries.map(entry => entry.row));
     }
     const wanted = new Set(items);
-    const tracked = [...rows.map(entry => entry.row), ...headings.values()];
-    // Use the current on-screen positions when reversing a move in progress.
-    const origin = catalog.getBoundingClientRect();
-    const starting = new Map(animate
-      ? tracked.filter(node => node.isConnected && !node.hidden).map(node => [node, node.getBoundingClientRect()] as const)
-      : []);
+    // The cards and headings move with the card grid engine of src/cards.ts, from where each one is on screen now.
+    const before = animate ? places(catalog) : new Map<Element, DOMRect>();
     const focused = document.activeElement;
+    const goes = (node: HTMLElement): void => {
+      const from = before.get(node);
+      if (from) leaveInPlace(node, from, catalog);
+    };
 
     for (const [key, node] of headings) {
       if (wanted.has(node)) continue;
-      const from = starting.get(node);
-      if (from) fadeOut(node, from, origin);
+      goes(node);
       node.remove();
       headings.delete(key);
     }
     for (const { row } of rows) {
       const shown = wanted.has(row);
-      if (!shown && !row.hidden) {
-        const from = starting.get(row);
-        if (from) fadeOut(row, from, origin);
-      }
+      if (!shown && !row.hidden) goes(row);
       row.hidden = !shown;
     }
     let previous = catalog.firstElementChild!;
     for (const node of items) {
-      rowAnimations.get(node)?.cancel();
       if (previous.nextElementSibling !== node) previous.after(node);
       previous = node;
     }
@@ -546,26 +521,9 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     }
 
     if (!animate) return;
-    // Each card and heading glides from its old place to its new one, across rows, columns, and groups.
-    for (const node of items) {
-      const from = starting.get(node);
-      if (!from) {
-        // A card or heading that was not there grows in where it lands.
-        rowAnimations.set(node, node.animate([
-          { opacity: 0, transform: "scale(.96)" },
-          { opacity: 1, transform: "scale(1)" },
-        ], { ...moveTiming, delay: 80, fill: "backwards" }));
-        continue;
-      }
-      const now = node.getBoundingClientRect();
-      const x = from.left - now.left;
-      const y = from.top - now.top;
-      if (!x && !y) continue;
-      rowAnimations.set(node, node.animate([
-        { transform: `translate(${x}px, ${y}px)` },
-        { transform: "translate(0, 0)" },
-      ], { duration: durations.glide, easing }));
-    }
+    glide(before);
+    // A card or heading that was not there opens where it lands, once the others have started to move.
+    for (const node of items) if (!before.has(node)) enter(node, 80);
   }
 
   function updateToolOrder(next: (message: Message) => string, pinned: readonly ToolId[], current: ToolState | undefined): void {

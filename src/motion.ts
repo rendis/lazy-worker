@@ -5,8 +5,8 @@
 
 export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 export const easing = "cubic-bezier(.22, .7, .36, 1)";
-/** Milliseconds. `fadeOut` and `fadeIn` swap content, `move` slides or opens it, `glide` recenters a view. */
-export const durations = { fadeOut: 110, fadeIn: 180, move: 240, glide: 320 } as const;
+/** Milliseconds. `fadeOut` and `fadeIn` swap content, and `move` slides or opens it. */
+export const durations = { fadeOut: 110, fadeIn: 180, move: 240 } as const;
 export const outTiming = { duration: durations.fadeOut, easing: "ease-in" };
 export const inTiming = { duration: durations.fadeIn, easing };
 export const moveTiming = { duration: durations.move, easing };
