@@ -12,7 +12,26 @@
   --motion-fade-in: .18s;
   --motion-move: .24s;
   --motion-glide: .32s;
+  /* A small change of state, such as a hover or a color. */
+  --motion-fast: .16s;
   --selection-duration: var(--motion-move);
+  /* The scales of the shared components (views, tabs, choices, popovers, windows, cards). A new component takes its
+     corners, text sizes, room, and shadows from here. */
+  --radius-s: 6px;
+  --radius-m: 8px;
+  --radius-l: 11px;
+  --radius-xl: 14px;
+  --text-xs: 12px;
+  --text-s: 13px;
+  --text-m: 14px;
+  --text-l: 15px;
+  --text-title: clamp(32px, 4.4vw, 44px);
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --shadow-pop: 0 7px 20px var(--shadow);
+  --shadow-window: 0 18px 44px var(--shadow), 0 2px 8px var(--shadow);
 }
 
 :root[data-theme-transition] {
@@ -271,7 +290,7 @@ main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-g
 /* A view and the content of a tab come in the same way: a short fade in place, with no slide. */
 @keyframes view-in { from { opacity: 0; } }
 
-h1 { font-size: clamp(32px, 4.4vw, 44px); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
+h1 { font-size: var(--text-title); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
 h1:focus { outline: none; }
 /* The header of every view, built by `mountViewHeader` in src/modules.ts. */
 .module-header {
@@ -290,13 +309,13 @@ h1:focus { outline: none; }
 .module-status { gap: 8px; }
 .module-actions { gap: 14px; }
 .module-description { grid-column: 1 / -1; }
-.module-description, .section-description { color: var(--secondary); line-height: 1.4; font-size: 15px; }
+.module-description, .section-description { color: var(--secondary); line-height: 1.4; font-size: var(--text-l); }
 .status {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 670;
   white-space: nowrap;
 }
@@ -360,17 +379,18 @@ h1:focus { outline: none; }
   position: absolute;
   z-index: 3;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-l);
   background: var(--panel);
-  box-shadow: 0 7px 20px var(--shadow);
+  box-shadow: var(--shadow-pop);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transform: translateY(-4px);
   max-height: 0;
   overflow: hidden;
-  transition: opacity .16s ease, transform .16s var(--selection-easing), visibility 0s linear .16s, max-height 0s linear .16s,
-    padding 0s linear .16s, border-width 0s linear .16s;
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--selection-easing),
+    visibility 0s linear var(--motion-fast), max-height 0s linear var(--motion-fast),
+    padding 0s linear var(--motion-fast), border-width 0s linear var(--motion-fast);
 }
 /* The class twice outranks the padding of each kind of popover, so a closed one keeps no height at all. */
 .popover.popover:not([data-open]) { padding-block: 0; border-block-width: 0; }
@@ -391,7 +411,7 @@ h1:focus { outline: none; }
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-s);
   line-height: 1.45;
 }
 .help-panel[data-open] { overflow: visible; }
@@ -441,7 +461,7 @@ h1:focus { outline: none; }
   grid-auto-columns: 1fr;
   gap: var(--segment-gap);
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-l);
   padding: var(--segment-inset);
   background: var(--track);
 }
@@ -457,7 +477,7 @@ h1:focus { outline: none; }
   position: absolute;
   inset: 0 auto 0 0;
   width: calc((100% + var(--segment-gap)) / var(--segment-count, 2) - var(--segment-gap));
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: var(--choice);
   box-shadow: 0 1px 4px var(--shadow);
   transform: translateX(calc(var(--segment-position, 0) * (100% + var(--segment-gap))));
@@ -475,15 +495,15 @@ h1:focus { outline: none; }
   min-height: 30px;
   padding: 4px 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: transparent;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 650;
   line-height: 1.2;
   text-align: center;
   white-space: nowrap;
-  transition: color var(--theme-ink-motion, .16s ease);
+  transition: color var(--theme-ink-motion, var(--motion-fast) ease);
 }
 .segments button[aria-pressed="false"]:hover:enabled { color: var(--text); }
 .segments button[aria-pressed="true"] { color: var(--choice-ink); }
@@ -696,13 +716,13 @@ h1:focus { outline: none; }
   min-width: 0;
   min-height: 30px;
   padding: 4px 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 650;
   text-align: center;
   white-space: nowrap;
-  transition: color var(--theme-ink-motion, .16s ease);
+  transition: color var(--theme-ink-motion, var(--motion-fast) ease);
 }
 :is(.activity-modes, .caffeinate-modes, .radio-segments) label:hover { color: var(--text); }
 :is(.activity-modes, .caffeinate-modes, .radio-segments) input {
@@ -721,7 +741,7 @@ h1:focus { outline: none; }
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   outline: var(--focus-ring);
   outline-offset: 1px;
   pointer-events: none;
@@ -1324,12 +1344,12 @@ h1:focus { outline: none; }
   /* Every card keeps one width, so a resize only changes how many fit in a row and no card stretches or snaps. */
   grid-template-columns: repeat(auto-fill, minmax(0, var(--card-width)));
   justify-content: start;
-  gap: 12px;
-  margin-top: 16px;
+  gap: var(--space-m);
+  margin-top: var(--space-l);
 }
 .tool-row-link { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
 .tool-row-link:focus-visible { --focus-offset: -3px; }
-.tool-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; }
+.tool-name { display: flex; align-items: center; gap: var(--space-s); min-width: 0; font-size: var(--text-l); }
 .tool-name .tool-icon { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name strong { min-width: 0; overflow-wrap: anywhere; }
 .catalog-switch { z-index: 2; }
@@ -1367,7 +1387,7 @@ h1:focus { outline: none; }
   font-size: 15px;
   font-weight: 680;
 }
-.section-tab { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; font-family: inherit; cursor: pointer; transition: color .16s ease; }
+.section-tab { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; font-family: inherit; cursor: pointer; transition: color var(--motion-fast) ease; }
 .section-tab:hover { color: var(--text); }
 .section-tab[aria-current="true"] { color: var(--text); cursor: default; }
 /* A module that runs, seen from another tab of its section. */
@@ -1389,8 +1409,8 @@ h1:focus { outline: none; }
 .proxy-role .tab-segments { display: inline-grid; width: auto; margin-block-end: 0; }
 .proxy-role .icon-segments button { min-height: 36px; gap: 8px; padding-inline: 18px; }
 .icon-segments .lucide { width: 17px; height: 17px; }
-.mini-segments { --segment-inset: 2px; border-radius: 9px; }
-.mini-segments label { display: flex; min-height: 26px; padding: 2px 11px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.mini-segments { --segment-inset: 2px; border-radius: var(--radius-m); }
+.mini-segments label { display: flex; min-height: 26px; padding: 2px 11px; border-radius: var(--radius-s); font-size: var(--text-xs); cursor: pointer; }
 .mini-segments label > span { display: grid; place-items: center; }
 .mini-segments .lucide { width: 15px; height: 15px; }
 /* A hint that names an icon waits a little, so it does not flash while the pointer passes. */
@@ -1398,8 +1418,8 @@ h1:focus { outline: none; }
 .mini-segments .tip[data-tip]:is(:hover, :has(:focus-visible))::after { transition-delay: .6s, 0s; }
 /* The hint drops over the next row, so its selector rises above that row's controls. */
 .mini-segments:is(:hover, :focus-within) { z-index: 3; }
-.mini-segments .segment-indicator::before { border-radius: 6px; }
-.setting-note { color: var(--secondary); font-size: 13px; line-height: 1.4; }
+.mini-segments .segment-indicator::before { border-radius: var(--radius-s); }
+.setting-note { color: var(--secondary); font-size: var(--text-s); line-height: 1.4; }
 .setting-note[data-warning] { color: var(--pending-color); }
 .icon-button {
   display: grid;
@@ -1458,7 +1478,7 @@ h1:focus { outline: none; }
   background: rgba(10, 18, 26, .32);
   opacity: 0;
   visibility: hidden;
-  transition: opacity .18s ease, visibility 0s linear .18s, left var(--sidebar-motion);
+  transition: opacity var(--motion-fade-in) ease, visibility 0s linear var(--motion-fade-in), left var(--sidebar-motion);
 }
 .log-overlay[data-open] { opacity: 1; visibility: visible; transition-delay: 0s; }
 .log-window {
@@ -1469,16 +1489,16 @@ h1:focus { outline: none; }
   height: min(430px, 100%);
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--panel);
-  box-shadow: 0 18px 44px var(--shadow), 0 2px 8px var(--shadow);
+  box-shadow: var(--shadow-window);
   transform: translateY(6px) scale(.985);
   transition: transform var(--selection-duration) var(--selection-easing);
 }
 .log-overlay[data-open] .log-window { transform: none; }
 .log-window header { display: flex; align-items: center; gap: 9px; }
 .log-window header > .lucide { width: 17px; height: 17px; color: var(--secondary); }
-.log-window h2 { font-size: 15px; font-weight: 700; }
+.log-window h2 { font-size: var(--text-l); font-weight: 700; }
 .log-window header .icon-button { margin-inline-start: auto; }
 .proxy-log {
   display: block;
@@ -1939,13 +1959,13 @@ h1:focus { outline: none; }
   min-height: 0;
   padding: 14px 14px 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--glass);
   box-shadow: inset 0 1px 0 var(--light-edge);
-  transition: border-color .2s ease, background-color .2s ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 .tool-catalog > .tool-row:hover { border-color: var(--secondary); background: var(--glass); }
-.tool-catalog > .tool-row .tool-name { grid-area: name; font-size: 15px; }
+.tool-catalog > .tool-row .tool-name { grid-area: name; font-size: var(--text-l); }
 .tool-catalog > .tool-row .status { grid-area: status; justify-self: start; }
 .tool-catalog > .tool-row .catalog-switch { grid-area: include; justify-self: start; }
 .tool-catalog > .tool-row .catalog-power { grid-area: power; }
