@@ -148,14 +148,13 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     adopt(&panel, size_path(app.handle(), "window.json"), true)
 }
 
-/// Gives a window the behavior of the panel: it can be resized and zoomed, it asks for a full screen, the
-/// yellow button hides it, and its size is kept in `size_file` of the app's folder and restored now. The panel
-/// hides when it is closed (`hide_on_close`); a window of a device closes as any other.
-pub fn adopt(window: &WebviewWindow, size_file: Option<PathBuf>, hide_on_close: bool) -> tauri::Result<()> {
+/// Asks for a full-screen space and makes the yellow button hide the window. Runs on the main thread.
+fn native_setup(window: &WebviewWindow) {
     // The app lives in the menu bar, and macOS gives such a window no full screen of its own: the green
     // button would only zoom. The window asks for one.
     // SAFETY: The window is kept alive by the WebviewWindow and this runs on the main thread.
-    let native = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+    let Ok(pointer) = window.ns_window() else { return };
+    let native = unsafe { &*pointer.cast::<NSWindow>() };
     native.setCollectionBehavior(native.collectionBehavior() | NSWindowCollectionBehavior::FullScreenPrimary);
     // The yellow button hides the window as the red one does. The app lives in the menu bar, and a minimized
     // window would leave a tile in the Dock. `orderOut:` is the window's own action, so it needs no object of ours.
@@ -168,6 +167,15 @@ pub fn adopt(window: &WebviewWindow, size_file: Option<PathBuf>, hide_on_close: 
             let _: () = objc2::msg_send![button, setAction: objc2::sel!(orderOut:)];
         }
     }
+}
+
+/// Gives a window the behavior of the panel: it can be resized and zoomed, it asks for a full screen, the
+/// yellow button hides it, and its size is kept in `size_file` of the app's folder and restored now. The panel
+/// hides when it is closed (`hide_on_close`); a window of a device closes as any other.
+pub fn adopt(window: &WebviewWindow, size_file: Option<PathBuf>, hide_on_close: bool) -> tauri::Result<()> {
+    // AppKit refuses these calls off the main thread, and a device window is made from a request thread.
+    let target = window.clone();
+    window.run_on_main_thread(move || native_setup(&target))?;
     let path = size_file;
     if let Some(path) = &path {
         restore(window, path);
