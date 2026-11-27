@@ -30,7 +30,8 @@ import { mountPassThroughCard, mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
 import { tabset } from "./tabs";
 import { isLinkError, refusal, type Reason, type Session } from "./remote";
-import { formatSession, SESSION_WIDTH } from "./time";
+import { SESSION_WIDTH } from "./time";
+import { setSessionTimer } from "./session-timer";
 import { mountUpdateNotice } from "./update-notice";
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -641,19 +642,8 @@ function renderStatus(): void {
     updateToolStatus(label, mode, translate(mode));
   }
   for (const timer of sessionTimers) {
-    const tool = timer.dataset.toolTimer as ToolId;
-    const status = statuses[tool];
-    const remaining = tool === "activity" ? status.secondsLeft : null;
-    const seconds = remaining ?? status.elapsedSeconds;
-    if (seconds !== null) {
-      const display = formatSession(seconds);
-      const label = translate(remaining === null ? "elapsedTime" : "remainingTime");
-      setText(timer, display);
-      setAttribute(timer, "aria-label", label + " " + display);
-      setAttribute(timer, "title", label);
-    }
-    timer.toggleAttribute("data-visible", seconds !== null);
-    setAttribute(timer, "aria-hidden", String(seconds === null));
+    const status = statuses[timer.dataset.toolTimer as ToolId];
+    setSessionTimer(timer, { elapsed: status.elapsedSeconds, left: status.secondsLeft }, translate);
   }
   renderControls();
   renderFeedback();

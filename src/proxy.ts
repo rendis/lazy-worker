@@ -10,6 +10,7 @@ import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
 import { flowText } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
+import { sessionTimer } from "./session-timer";
 import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
 import { anyIcon, brandMarks, card, enter, glide, leave, places } from "./cards";
@@ -126,6 +127,9 @@ function appIcon(app: ProxyApp): HTMLElement {
  * is built before the app binds the controls of every tool, and its words are translated with the rest of the markup.
  */
 export function mountPassThroughCard(): void {
+  // How long the Pass-through has been on. The app sets it with the timers of the tools.
+  const timer = sessionTimer();
+  timer.dataset.toolTimer = "proxy";
   const passThrough = card({
     id: "proxy-passthrough",
     className: "proxy-card",
@@ -145,6 +149,7 @@ export function mountPassThroughCard(): void {
       hint: "",
       label: messages.en.quickStart,
     },
+    timer,
     end: [h("button", {
       class: "power catalog-power", type: "button", role: "switch", "aria-checked": "false", "data-tool-power": "proxy",
       "aria-labelledby": "proxy-passthrough-name", disabled: true,

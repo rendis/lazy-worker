@@ -71,6 +71,8 @@ pub struct Status {
     /// Launches that hold a token for this server.
     pub sessions: usize,
     pub error: Option<&'static str>,
+    /// How long its gateway has been on, in whole seconds, while it is on.
+    pub elapsed_seconds: Option<u64>,
 }
 
 /// The model names of one server, for each side, as its provider listed them with the key of this Mac.
@@ -262,6 +264,12 @@ impl Providers {
         }
     }
 
+    /// How long the gateway of a server has been on, while it is on.
+    pub fn elapsed_seconds(&self, id: &str) -> Option<u64> {
+        let saved = self.0.saved.lock().ok()?;
+        saved.get(id).filter(|gateway| gateway.is_running()).map(Gateway::elapsed_seconds)
+    }
+
     pub fn is_on(&self, id: &str) -> bool {
         self.0
             .saved
@@ -335,6 +343,7 @@ impl Providers {
                     port: gateway.map(Gateway::port),
                     sessions: self.0.sessions.count(&server.id),
                     error: errors.as_ref().and_then(|errors| errors.get(&server.id).copied()),
+                    elapsed_seconds: gateway.map(Gateway::elapsed_seconds),
                 }
             })
             .collect()
@@ -352,6 +361,7 @@ impl Providers {
                 port: server.port,
                 on: self.is_on(&server.id),
                 has_key: self.has_key(&server.id).unwrap_or(false),
+                elapsed_seconds: self.elapsed_seconds(&server.id),
             })
             .collect()
     }

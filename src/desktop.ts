@@ -132,7 +132,8 @@ export type ProviderServer = {
   extraEnv: { name: string; value: string }[];
 };
 /** A provider server and its state. A remote device gets only `PublicProviderServer`. */
-export type ProviderServerState = ProviderServer & { on: boolean; hasKey: boolean; sessions: number; error: string | null };
+/** `elapsedSeconds` is how long its gateway has been on, while it is on. */
+export type ProviderServerState = ProviderServer & { on: boolean; hasKey: boolean; sessions: number; error: string | null; elapsedSeconds: number | null };
 export type PublicProviderServer = Pick<ProviderServer, "id" | "name" | "template" | "icon" | "port"> & { on: boolean; hasKey: boolean };
 /** A provider the app knows. `{workspace}` in an address stands for the workspace id the user types. */
 export type ProviderTemplate = {
@@ -152,7 +153,7 @@ export type ProviderTemplate = {
   /** The name of this template within its family, such as "Coding Plan". */
   plan: string | null;
 };
-export type ProviderStatus = { id: string; on: boolean; port: number | null; sessions: number; error: string | null };
+export type ProviderStatus = { id: string; on: boolean; port: number | null; sessions: number; error: string | null; elapsedSeconds: number | null };
 /**
  * What a Test found, with one list per side: Claude Code takes the Anthropic ids, Codex the Responses ids.
  * A side without an address has an empty list. A side that gave no list, or a failed Test, has the template's list.
@@ -672,7 +673,10 @@ const previewTemplates: ProviderTemplate[] = (() => {
 })();
 /** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
 const previewProviderKeys = new Set<string>();
-const previewProvidersOn = new Set<string>();
+/** The provider servers that are on in a preview, with when each one started. */
+const previewProvidersOn = new Map<string, number>();
+/** `?session-offset=<seconds>` makes every running time of a preview that much longer, to check long times. */
+const previewSessionOffset = Number(previewQuery.get("session-offset")) || 0;
 // `?server-samples` gives this Mac an OpenRouter server that runs and an Ollama server that is off.
 if (previewQuery.has("server-samples") && loadPreviewPreferences().providers.length === 0) {
   const sample = (id: string, template: string, name: string, base: string, port: number, models: ProviderModels): ProviderServer => ({
@@ -694,12 +698,14 @@ if (previewQuery.has("server-samples") && loadPreviewPreferences().providers.len
 }
 if (previewQuery.has("server-samples")) {
   previewProviderKeys.add("p-openrouter");
-  previewProvidersOn.add("p-openrouter");
+  previewProvidersOn.set("p-openrouter", performance.now());
 }
 function previewProviderStatuses(): ProviderStatus[] {
   return loadPreviewPreferences().providers.map(server => {
-    const on = previewProvidersOn.has(server.id);
-    return { id: server.id, on, port: on ? server.port : null, sessions: 0, error: null };
+    const started = previewProvidersOn.get(server.id);
+    const on = started !== undefined;
+    const elapsedSeconds = on ? Math.floor((performance.now() - started) / 1000) + previewSessionOffset : null;
+    return { id: server.id, on, port: on ? server.port : null, sessions: 0, error: null, elapsedSeconds };
   });
 }
 
@@ -717,7 +723,7 @@ function previewStatus(id: ToolId): Status {
       return {
         mode: "manual",
         supported: true,
-        elapsedSeconds: Math.floor(elapsed),
+        elapsedSeconds: Math.floor(elapsed) + previewSessionOffset,
         secondsLeft: session.duration === null ? null : Math.ceil(session.duration - elapsed),
         error,
       };
@@ -2202,6 +2208,7 @@ export const desktop = {
     const statuses = previewProviderStatuses();
     return loadPreviewPreferences().providers.map((server, index) => ({
       ...server, on: statuses[index].on, hasKey: previewProviderKeys.has(server.id), sessions: 0, error: null,
+      elapsedSeconds: statuses[index].elapsedSeconds,
     }));
   },
   async suggestProviderPort(): Promise<number | null> {
@@ -2271,15 +2278,15 @@ export const desktop = {
   async setProviderActive(id: string, active: boolean): Promise<ProviderStatus[]> {
     if (native) return call("setProviderActive", { id, active });
     previewGate("setProviderActive");
-    if (active) previewProvidersOn.add(id);
-    else previewProvidersOn.delete(id);
+    if (!active) previewProvidersOn.delete(id);
+    else if (!previewProvidersOn.has(id)) previewProvidersOn.set(id, performance.now());
     return previewProviderStatuses();
   },
   async getProviderLog(): Promise<ProviderLogEntry[]> {
     if (native) return call("getProviderLog");
     previewGate("getProviderLog");
     const now = Math.floor(Date.now() / 1000);
-    return [...previewProvidersOn].map((server, index): ProviderLogEntry => ({
+    return [...previewProvidersOn.keys()].map((server, index): ProviderLogEntry => ({
       id: index, time: now - index * 40, server, launch: "preview", method: "POST", path: "/anthropic/v1/messages",
       status: 200, bytesIn: 2048, bytesOut: 18_432,
     }));

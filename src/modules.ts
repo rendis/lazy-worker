@@ -10,6 +10,7 @@ import { card, enter, glide, leaveInPlace, places } from "./cards";
 import { h, icon } from "./dom";
 import { messages, type Message } from "./messages";
 import { closeWindows } from "./windows";
+import { sessionTimer } from "./session-timer";
 import { durations, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
 
 export type ToolId = "activity" | "caffeinate" | "proxy";
@@ -27,6 +28,8 @@ type Tool = {
   section?: { id: string; title: Message; icon: string };
   /** Tools row, when the module belongs to a group there. */
   row?: { title: Message; group?: string };
+  /** Each server of the module shows its own time on its card, so its header shows none. */
+  serverTimers?: true;
 };
 
 export const tools: readonly Tool[] = [
@@ -45,6 +48,7 @@ export const tools: readonly Tool[] = [
     help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
     section: { id: "ai", title: "ai", icon: "sparkles" },
     row: { title: "aiProxy" },
+    serverTimers: true,
   },
 ];
 
@@ -198,6 +202,8 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
   // The category of a tool is the sidebar section it sits under.
   const category = tool.section && h("span", { class: "tool-category" });
   const pin = h("button", { class: "tool-pin", type: "button", "aria-pressed": "false", "data-tool-pin": tool.id }, icon("pin"));
+  const rowTimer = sessionTimer();
+  rowTimer.dataset.toolTimer = tool.id;
   const rowCard = card({
     id: `${tool.id}-row`,
     link: { "data-view": tool.id },
@@ -205,6 +211,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
     name: "",
     afterName: category,
     middle: [h("span", { class: "status", "data-mode": "off", role: "status" }, "Off")],
+    timer: rowTimer,
     quick: {
       input: h("input", { type: "checkbox", role: "switch", "data-tool-include": tool.id, disabled: true }),
       hint: "",
@@ -239,7 +246,8 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
   power.dataset.toolPower = tool.id;
   power.setAttribute("aria-labelledby", heading.id);
   mountStatus(status, tool.id);
-  timer.dataset.toolTimer = tool.id;
+  if (tool.serverTimers) timer.remove();
+  else timer.dataset.toolTimer = tool.id;
   if (tool.id === "activity") {
     power.id = "power";
     status.id = "status";
