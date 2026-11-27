@@ -59,6 +59,8 @@ function routeFromKey(key: string): ClientRoute | undefined {
   if (word === "hub") return server ? { kind: "hubProvider", hub: device, server } : { kind: "hubPassThrough", hub: device };
   return server ? { kind: "deviceProvider", device, server } : { kind: "devicePlan", device };
 }
+/** How often the open view asks which desktop apps run, so Open follows an app that quits. */
+const APP_CHECK_MS = 2000;
 const deviceIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
 /** How often the paired devices are checked while a client tool's modal shows, in milliseconds. */
 const devicePoll = 10_000;
@@ -515,6 +517,11 @@ export function mountProxy(host: Host) {
       refreshInstalls();
     }, devicePoll) : undefined;
   }
+
+  // While the view shows, a desktop app that quits or opens outside the app turns its Open back within a moment.
+  window.setInterval(() => {
+    if (!view.hidden && !document.hidden) refreshInstalls();
+  }, APP_CHECK_MS);
 
   // A hub tells this Mac what it shares when its link comes up and on each change, so its group shows with no refresh.
   void desktop.onHubSharesChanged(() => void readHubs());
