@@ -297,14 +297,15 @@ impl SshStreams {
         let masters = self.masters(device)?;
         let lease = masters.reserve()?;
         let pool = ssh::PoolName::new(&peer, lease.slot)?;
-        if !masters.ready(lease.slot) {
+        // The master is asked each time, also one this count calls ready: a master ends by itself when it is
+        // idle or its connection drops, and a stream sent to one that is gone would connect alone, without
+        // the key, and be refused. The check is a local call to its socket.
+        if !masters.ready(lease.slot) || !ssh::pool_master_alive(&self.layout, &destination, &peer, &pool) {
             let _opening = masters.opening.lock().map_err(|_| "streamUnavailable")?;
-            if !masters.ready(lease.slot) {
-                if !ssh::pool_master_alive(&self.layout, &destination, &peer, &pool) {
-                    ssh::open_stream_master(&self.layout, &destination, &peer, &pool, self.persist)?;
-                }
-                masters.set_ready(lease.slot);
+            if !ssh::pool_master_alive(&self.layout, &destination, &peer, &pool) {
+                ssh::open_stream_master(&self.layout, &destination, &peer, &pool, self.persist)?;
             }
+            masters.set_ready(lease.slot);
         }
         let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name, Some(&pool))?)?;
         Ok(DeviceStream {
