@@ -5,8 +5,9 @@
 //! The one exception is the word `shell`: while the user at this device has granted a full shell,
 //! the helper starts that user's own login shell in the terminal that sshd made, and ends it when
 //! the grant ends. It never hands the shell any text from the request. The other exception is
-//! `stream provider:<id>`: while the user here has granted that provider server to this peer, the
-//! helper copies bytes between ssh and the app, which serves them as a gateway (see `super::stream`).
+//! `stream mux:<service>` (and `stream mux:hub:<service>`): while the peer has Control here, the
+//! helper copies bytes between ssh and the app, which carries a link of many streams on them (see
+//! `super::stream`).
 
 use super::{
     identity::DeviceId,
@@ -666,10 +667,11 @@ mod tests {
         assert_eq!(check_command(&peer, Some("dispatch")), Ok(()));
         assert_eq!(check_command(&peer, Some("shell")), Ok(()));
         assert_eq!(check_command(&Role::Pair, Some("pair")), Ok(()));
-        assert_eq!(check_command(&peer, Some("stream provider:p-0a1b2c3d4e5f")), Ok(()));
-        // The pairing key never reaches a stream either.
-        assert_eq!(check_command(&Role::Pair, Some("stream provider:p-0a1b2c3d4e5f")), Err("commandNotAllowed"));
-        for bad in ["stream", "stream provider:", "stream provider:../x", "stream provider:p-a; id", "stream shell"] {
+        assert_eq!(check_command(&peer, Some("stream mux:provider:p-0a1b2c3d4e5f")), Ok(()));
+        assert_eq!(check_command(&peer, Some("stream mux:hub:passthrough")), Ok(()));
+        // The pairing key never reaches a link either.
+        assert_eq!(check_command(&Role::Pair, Some("stream mux:provider:p-0a1b2c3d4e5f")), Err("commandNotAllowed"));
+        for bad in ["stream", "stream mux:provider:", "stream mux:provider:../x", "stream mux:provider:p-a; id", "stream shell", "stream provider:p-a"] {
             assert_eq!(check_command(&peer, Some(bad)), Err("commandNotAllowed"), "{bad}");
         }
         // The pairing key never gets a shell, whatever the grants of the user are.

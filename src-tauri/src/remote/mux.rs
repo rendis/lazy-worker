@@ -27,7 +27,7 @@ use std::{
         mpsc, Arc, Condvar, Mutex, OnceLock,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Streams that one link carries at once, at most.
@@ -78,6 +78,8 @@ struct State {
     over: tokio_util::sync::CancellationToken,
     /// Streams open now, and those being opened.
     streams: AtomicUsize,
+    /// When the last stream ended, or when the link opened.
+    quiet_since: Mutex<Option<Instant>>,
     ended: Mutex<bool>,
     changed: Condvar,
 }
@@ -105,7 +107,9 @@ struct Place(Arc<State>);
 
 impl Drop for Place {
     fn drop(&mut self) {
-        self.0.streams.fetch_sub(1, Ordering::SeqCst);
+        if self.0.streams.fetch_sub(1, Ordering::SeqCst) == 1 {
+            *self.0.quiet_since.lock().unwrap_or_else(|error| error.into_inner()) = Some(Instant::now());
+        }
     }
 }
 
@@ -131,7 +135,7 @@ impl Link {
         // Stream ids of the two sides differ by parity, so the side that serves is the server.
         let mode = if accept.is_some() { yamux::Mode::Server } else { yamux::Mode::Client };
         let connection = yamux::Connection::new(socket.compat(), config(), mode);
-        let state = Arc::new(State::default());
+        let state = Arc::new(State { quiet_since: Mutex::new(Some(Instant::now())), ..State::default() });
         let (commands, waiting) = tokio::sync::mpsc::unbounded_channel();
         runtime.spawn(drive(connection, waiting, accept, state.clone()));
         Ok(Arc::new(Self { commands, raw, state, closed: AtomicBool::new(false) }))
@@ -158,6 +162,14 @@ impl Link {
         self.state.streams.load(Ordering::SeqCst)
     }
 
+    /// How long the link has carried no stream. Zero while one is open.
+    pub fn quiet_for(&self) -> Duration {
+        match *self.state.quiet_since.lock().unwrap_or_else(|error| error.into_inner()) {
+            Some(since) if self.streams() == 0 => since.elapsed(),
+            _ => Duration::ZERO,
+        }
+    }
+
     /// Ends the link at once, and every stream in it.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
@@ -170,6 +182,13 @@ impl Link {
         while !*ended {
             ended = self.state.changed.wait(ended).unwrap_or_else(|error| error.into_inner());
         }
+    }
+
+    /// Waits until the link ended, or `wait` passed. True when it ended.
+    pub fn wait_timeout(&self, wait: Duration) -> bool {
+        let ended = self.state.ended.lock().unwrap_or_else(|error| error.into_inner());
+        let (ended, _) = self.state.changed.wait_timeout_while(ended, wait, |ended| !*ended).unwrap_or_else(|error| error.into_inner());
+        *ended
     }
 }
 
@@ -311,7 +330,6 @@ pub fn end(socket: &UnixStream) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::time::Instant;
 
     /// Two links on the two ends of one socket pair: one that opens, one that echoes each stream.
     pub fn pair(accept: Accept) -> (Arc<Link>, Arc<Link>) {
@@ -358,6 +376,11 @@ pub(crate) mod tests {
         });
         until("all ended", || opener.streams() == 0 && server.streams() == 0);
         assert!(opener.is_up() && server.is_up());
+        assert!(!opener.wait_timeout(Duration::from_millis(10)));
+        thread::sleep(Duration::from_millis(50));
+        assert!(opener.quiet_for() >= Duration::from_millis(50));
+        let _open = opener.open().unwrap();
+        assert_eq!(opener.quiet_for(), Duration::ZERO, "a link with a stream is not quiet");
     }
 
     #[test]
@@ -425,6 +448,7 @@ pub(crate) mod tests {
         assert!(!opener.is_up() && !server.is_up());
         until("given back", || opener.streams() == 0 && server.streams() == 0);
         assert_eq!(opener.open().err(), Some("linkDown"));
+        assert!(opener.wait_timeout(Duration::ZERO));
     }
 
     #[test]

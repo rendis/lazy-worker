@@ -44,10 +44,9 @@ pub const MAX_CONNECTIONS: usize = 160;
 const MAX_PER_PEER: usize = 4;
 /// Open shell sessions that one paired device may have. They count apart from the connections above.
 const MAX_SHELLS_PER_PEER: usize = 2;
-/// Open streams that one paired device may have, one per request or tunnel in flight. They count apart
-/// too. A desktop app opens dozens of tunnels of the Pass-through at once, and the controller carries
-/// as many (`stream::MAX_MASTERS` masters of `stream::SESSIONS_PER_MASTER`). The link of a hub
-/// (`mux:hub:<service>`) is one of them, whatever it carries.
+/// Open links that one paired device may have: one for each service it reaches here, or that its hub
+/// shares (`stream::StreamName`). They count apart too. Each link carries at most `mux::MAX_STREAMS`
+/// requests or tunnels at once.
 pub const MAX_STREAMS_PER_PEER: usize = 64;
 /// For every write to a stream. An answer that streams waits on the client of the other device.
 const STREAM_WRITE: Duration = Duration::from_secs(60);
@@ -535,83 +534,121 @@ fn serve_shell(
     record(Some(&name), "shellEnd", "ok");
 }
 
-/// Serves one stream of a peer: to a provider server, or to the Pass-through. It answers `ok` only
-/// while this peer has Control, and only to this app's own program. Then the connection carries the
-/// bytes of one HTTP request and its answer, or one tunnel, which the app serves. The app ends it
-/// when Control goes, when the peer is removed, when all access is cut, when the service is turned
-/// off, or when it quits. Every refusal is a security event, and every stream an activity event,
+/// Serves one link of a peer: to a provider server or the Pass-through of this device, or the link
+/// of the hub that controls this device. It answers `ok` only while this peer has Control, and only
+/// to this app's own program. The link to a service here carries one stream for each request or
+/// tunnel of the peer (`super::mux`), and each is checked again and served on its own. The app ends
+/// the link, and every stream in it, when Control goes, when the peer is removed, when all access is
+/// cut, or when it quits. Every refusal is a security event, and every stream an activity event,
 /// with the server id and nothing else.
 fn serve_stream(
     reader: BufReader<Dripped>,
     mut writer: UnixStream,
     registered: UnixStream,
     slot: &mut Slot,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     id: &str,
     name: &str,
 ) {
-    let name = super::stream::StreamName::parse(name);
+    use super::stream::{Service, StreamName};
+    let name = StreamName::parse(name);
     let (used, refused) = match name {
-        Some(super::stream::StreamName::PassThrough) => ("passThroughStream", "passThroughStreamRefused"),
-        Some(super::stream::StreamName::HubLink(_)) => ("", "hubChannelRefused"),
+        Some(StreamName::Link(Service::PassThrough)) => ("passThroughStream", "passThroughStreamRefused"),
+        Some(StreamName::HubLink(_)) => ("", "hubChannelRefused"),
         _ => ("providerStream", "providerStreamRefused"),
     };
     let server = match &name {
-        Some(super::stream::StreamName::Provider(server)) => server.clone(),
-        Some(super::stream::StreamName::HubLink(service)) => service.argument(),
+        Some(StreamName::Link(Service::Provider(server))) => server.clone(),
+        Some(StreamName::HubLink(service)) => service.argument(),
         _ => String::new(),
     };
-    let peer_name = || shared.peers.get(id).map(|peer| peer.name);
-    let mut refuse = |code: &str| {
-        let entry = Entry::new(Some(id), peer_name().as_deref(), refused, code);
-        let entry = if server.is_empty() { entry } else { entry.with_detail(&server) };
-        let _ = shared.log.append(&entry);
-        let _ = writer.write_all(error_line(code).as_bytes());
-    };
+    let refuse = |writer: &mut UnixStream, code: &str| refuse_stream(shared, writer, id, refused, &server, code);
     let Some(name) = name else {
-        return refuse("streamInvalid");
+        return refuse(&mut writer, "streamInvalid");
     };
     // The helper sends nothing before it hears `ok`.
     if !reader.buffer().is_empty() {
-        return refuse("badHello");
+        return refuse(&mut writer, "badHello");
     }
     if !shared.handler.own_program(&registered) {
-        return refuse("streamCaller");
+        return refuse(&mut writer, "streamCaller");
     }
     // Control covers the provider servers and the Pass-through of this device. The link of a hub
     // comes only from the device that controls this one, which Control here names.
-    let granted = || shared.peers.get(id).is_some_and(|peer| peer.permissions.control);
-    if !granted() {
-        return refuse("notPermitted");
+    if !granted(shared, id) {
+        return refuse(&mut writer, "notPermitted");
     }
-    let Ok(listed) = registered.try_clone() else { return refuse("remoteUnavailable") };
+    let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "remoteUnavailable") };
     if register(shared, slot, id, MAX_STREAMS_PER_PEER, listed, Use::Stream).is_err() {
-        return refuse("busy");
+        return refuse(&mut writer, "busy");
     }
     // Control that went between the check and the listing would have missed the call that closes
-    // the streams. It is read again now that the stream is listed.
-    if !granted() {
-        return refuse("notPermitted");
+    // the streams. It is read again now that the link is listed.
+    if !granted(shared, id) {
+        return refuse(&mut writer, "notPermitted");
     }
-    let serve = match &name {
-        super::stream::StreamName::Provider(server) => shared.handler.provider_stream(id, server),
-        super::stream::StreamName::PassThrough => shared.handler.pass_through_stream(id),
-        super::stream::StreamName::HubLink(service) => shared.handler.hub_link(id, service),
+    let service = match name {
+        StreamName::Link(service) => service,
+        StreamName::HubLink(service) => {
+            let serve = match shared.handler.hub_link(id, &service) {
+                Ok(serve) => serve,
+                Err(code) => return refuse(&mut writer, code),
+            };
+            if writer.write_all(b"{\"ok\":\"stream\"}\n").is_ok() {
+                // The link of a hub carries many connections, and the hub logs each one it serves.
+                serve(reader.into_inner().stream);
+            }
+            return;
+        }
     };
-    let serve = match serve {
-        Ok(serve) => serve,
-        Err(code) => return refuse(code),
-    };
-    let _ = writer.set_write_timeout(Some(STREAM_WRITE));
     if writer.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
         return;
     }
-    // The link of a hub carries many connections, and the hub logs each one it serves.
-    if !used.is_empty() {
-        let entry = Entry::new(Some(id), peer_name().as_deref(), used, "ok");
-        let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(&server) });
+    let (owner, served) = (shared.clone(), id.to_owned());
+    let accept: super::mux::Accept = Arc::new(move |stream| serve_link_stream(&owner, &served, &service, stream, used, refused));
+    if let Ok(link) = super::mux::Link::start(reader.into_inner().stream, Some(accept)) {
+        link.wait();
     }
-    let stream = reader.into_inner().stream;
+}
+
+fn granted(shared: &Shared, id: &str) -> bool {
+    shared.peers.get(id).is_some_and(|peer| peer.permissions.control)
+}
+
+/// Refuses a link or a stream: its error line, and a security event with the server id only.
+fn refuse_stream(shared: &Shared, writer: &mut UnixStream, id: &str, refused: &str, server: &str, code: &str) {
+    let name = shared.peers.get(id).map(|peer| peer.name);
+    let entry = Entry::new(Some(id), name.as_deref(), refused, code);
+    let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(server) });
+    let _ = writer.write_all(error_line(code).as_bytes());
+}
+
+/// Serves one stream on the link of a peer to a service here: Control again, the service on, one
+/// status line, and then the request and its answer, or one tunnel.
+fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service, mut stream: UnixStream, used: &str, refused: &str) {
+    use super::stream::Service;
+    let server = match service {
+        Service::Provider(server) => server.as_str(),
+        Service::PassThrough => "",
+    };
+    if !granted(shared, id) {
+        return refuse_stream(shared, &mut stream, id, refused, server, "notPermitted");
+    }
+    let serve = match service {
+        Service::Provider(server) => shared.handler.provider_stream(id, server),
+        Service::PassThrough => shared.handler.pass_through_stream(id),
+    };
+    let serve = match serve {
+        Ok(serve) => serve,
+        Err(code) => return refuse_stream(shared, &mut stream, id, refused, server, code),
+    };
+    let _ = stream.set_write_timeout(Some(STREAM_WRITE));
+    if stream.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
+        return;
+    }
+    let name = shared.peers.get(id).map(|peer| peer.name);
+    let entry = Entry::new(Some(id), name.as_deref(), used, "ok");
+    let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(server) });
     serve(stream);
 }
 
@@ -1000,29 +1037,73 @@ mod tests {
         serde_json::json!({"command": "getStatuses"})
     }
 
-    /// Runs the real helper's stream mode in this process. It sends `request` and returns what came
-    /// out, the exit code, and the input end, which stays open as ssh's would.
-    fn stream(setup: &Setup, id: &str, server: &str, request: &[u8]) -> (Sink, std::sync::mpsc::Receiver<i32>, UnixStream) {
-        stream_to(setup, id, crate::remote::stream::StreamName::provider(server).unwrap(), request)
+    /// A link opened through the real helper's stream mode in this process, as ssh carries it: the
+    /// first line of the app, the link when that line said `ok`, and the exit code of the helper.
+    struct Linked {
+        line: String,
+        link: Option<Arc<crate::remote::mux::Link>>,
+        code: std::sync::mpsc::Receiver<i32>,
     }
 
-    fn stream_to(
-        setup: &Setup,
-        id: &str,
-        name: crate::remote::stream::StreamName,
-        request: &[u8],
-    ) -> (Sink, std::sync::mpsc::Receiver<i32>, UnixStream) {
+    fn link_to(setup: &Setup, id: &str, name: crate::remote::stream::StreamName) -> Linked {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let sink = Sink::default();
-        let (output, socket) = (helper::Output::new(sink.clone()), setup.socket.clone());
-        let peer = DeviceId::parse(id).unwrap();
+        let output = helper::Output::new(theirs.try_clone().unwrap());
+        let (socket, peer) = (setup.socket.clone(), DeviceId::parse(id).unwrap());
         let (done, code) = std::sync::mpsc::channel();
         thread::spawn(move || {
             let _ = done.send(helper::stream_session(&socket, &peer, &name, theirs, &output));
         });
-        let mut writer = ours.try_clone().unwrap();
-        writer.write_all(request).unwrap();
-        (sink, code, ours)
+        ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while (&ours).read(&mut byte).is_ok_and(|read| read == 1) {
+            line.push(byte[0]);
+            if byte[0] == b'\n' {
+                break;
+            }
+        }
+        let line = String::from_utf8(line).unwrap();
+        let link = (line == "{\"ok\":\"stream\"}\n").then(|| crate::remote::mux::Link::start(ours, None).unwrap());
+        Linked { line, link, code }
+    }
+
+    fn provider_link(setup: &Setup, id: &str, server: &str) -> Linked {
+        link_to(setup, id, crate::remote::stream::StreamName::parse(&format!("mux:provider:{server}")).unwrap())
+    }
+
+    /// One stream on a link: it sends `request`, and a thread keeps what comes back.
+    fn on_link(link: &crate::remote::mux::Link, request: &[u8]) -> (Sink, UnixStream) {
+        let mut stream = link.open().unwrap();
+        stream.write_all(request).unwrap();
+        let sink = Sink::default();
+        let (mut kept, mut reader) = (sink.clone(), stream.try_clone().unwrap());
+        thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = reader.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                let _ = kept.write_all(&chunk[..read]);
+            }
+        });
+        (sink, stream)
+    }
+
+    /// The whole answer of one stream, which the app ends.
+    fn answer(link: &crate::remote::mux::Link, request: &[u8]) -> String {
+        let mut stream = link.open().unwrap();
+        stream.write_all(request).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut text = String::new();
+        let _ = stream.read_to_string(&mut text);
+        text
+    }
+
+    fn wait_for(sink: &Sink, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sink.text().contains(text) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn set_control(setup: &Setup, id: &str, control: bool) {
@@ -1045,26 +1126,29 @@ mod tests {
         setup.pair(ID_A, false, true);
         let request = b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n";
         let refused = |server: &str| {
-            let (sink, code, _input) = stream(&setup, ID_A, server, request);
-            let code = code.recv_timeout(Duration::from_secs(5)).unwrap();
-            (code, sink.text())
+            let linked = provider_link(&setup, ID_A, server);
+            (linked.code.recv_timeout(Duration::from_secs(5)).unwrap(), linked.line)
         };
         // Pairing, and Actions, are not Control.
         assert_eq!(refused("p-kimi"), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
         assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
         assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
         set_control(&setup, ID_A, true);
-        let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", request);
-        assert_eq!(code.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
-        assert_eq!(sink.text(), "{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-        // Control is checked again on every stream.
+        let linked = provider_link(&setup, ID_A, "p-kimi");
+        let link = linked.link.expect("the link opens with Control");
+        assert_eq!(answer(&link, request), "{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        assert_eq!(answer(&link, request), "{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        // Control is checked again on every stream of the link.
         set_control(&setup, ID_A, false);
-        assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
-        // A server that this device does not have.
+        assert_eq!(answer(&link, request), "{\"error\":\"notPermitted\"}\n");
         set_control(&setup, ID_A, true);
-        assert_eq!(refused("p-missing").1, "{\"error\":\"providerInvalid\"}\n");
+        // A server that this device does not have.
+        let missing = provider_link(&setup, ID_A, "p-missing").link.unwrap();
+        assert_eq!(answer(&missing, request), "{\"error\":\"providerInvalid\"}\n");
         // A server whose gateway is off here serves nobody.
-        assert_eq!(refused("p-off").1, "{\"error\":\"providerOff\"}\n");
+        let off = provider_link(&setup, ID_A, "p-off").link.unwrap();
+        assert_eq!(answer(&off, request), "{\"error\":\"providerOff\"}\n");
+        assert!(off.is_up(), "a refused stream leaves its link up");
         // An unknown device gets nothing either.
         assert_eq!(refused_for(&setup, ID_B), "{\"error\":\"notPaired\"}\n");
         let logged = refusals(&setup);
@@ -1075,8 +1159,10 @@ mod tests {
         assert!(logged.contains(&("providerInvalid".into(), Some("p-missing".into()))));
         assert!(logged.contains(&("providerOff".into(), Some("p-off".into()))));
         assert!(logged.contains(&("notPaired".into(), None)));
-        let started = setup.log.read().into_iter().filter(|entry| entry.request == "providerStream").count();
-        assert_eq!(started, 1);
+        // Each stream served is an activity event.
+        let started: u32 = setup.log.read().into_iter().filter(|entry| entry.request == "providerStream").map(|entry| entry.count).sum();
+        assert_eq!(started, 2);
+        assert!(!setup.log.read().iter().any(|entry| entry.request == "passThroughStream"));
     }
 
     #[test]
@@ -1085,8 +1171,8 @@ mod tests {
         let setup = setup("stream-hub");
         setup.pair(ID_A, false, true);
         let refused = |id: &str| {
-            let (sink, code, _input) = stream_to(&setup, id, StreamName::HubLink(Service::PassThrough), b"");
-            (code.recv_timeout(Duration::from_secs(5)).unwrap(), sink.text())
+            let linked = link_to(&setup, id, StreamName::HubLink(Service::PassThrough));
+            (linked.code.recv_timeout(Duration::from_secs(5)).unwrap(), linked.line)
         };
         // Pairing, and Actions, are not Control, and an unknown device gets nothing.
         assert_eq!(refused(ID_A), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
@@ -1108,32 +1194,31 @@ mod tests {
 
     #[test]
     fn a_pass_through_stream_needs_control_and_the_pass_through_on_and_losing_control_cuts_it() {
-        use crate::remote::stream::StreamName;
+        use crate::remote::stream::{Service, StreamName};
         let setup = setup("stream-pass");
         setup.pair(ID_A, false, true);
         let request = b"CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n";
-        let refused = || {
-            let (sink, code, _input) = stream_to(&setup, ID_A, StreamName::PassThrough, request);
-            (code.recv_timeout(Duration::from_secs(5)).unwrap(), sink.text())
-        };
+        let pass_through = || link_to(&setup, ID_A, StreamName::Link(Service::PassThrough));
         // Pairing, and Actions, are not Control.
-        assert_eq!(refused(), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        let refused = pass_through();
+        assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
         set_control(&setup, ID_A, true);
+        let linked = pass_through();
+        let link = linked.link.unwrap();
         // Off means off for everyone.
         PASS_THROUGH_OFF.store(true, Ordering::SeqCst);
-        assert_eq!(refused().1, "{\"error\":\"passThroughOff\"}\n");
+        assert_eq!(answer(&link, request), "{\"error\":\"passThroughOff\"}\n");
         PASS_THROUGH_OFF.store(false, Ordering::SeqCst);
         let (mut requests, mut answers) = setup.connect(ID_A);
-        let (sink, code, _input) = stream_to(&setup, ID_A, StreamName::PassThrough, request);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !sink.text().contains("tick") && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
+        let (sink, _stream) = on_link(&link, request);
+        wait_for(&sink, "tick");
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\ntick"), "{}", sink.text());
-        // Losing Control cuts the open tunnel, and the other requests of the device go on.
+        // Losing Control cuts the link and its open tunnel, and the other requests of the device go on.
         set_control(&setup, ID_A, false);
         setup.server.close_streams(ID_A);
-        assert_eq!(code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the stream");
+        assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+        // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
+        link.close();
         assert_eq!(ask(&mut requests, &mut answers, serde_json::json!({"command": "getSession"})), serde_json::json!({"ok": "done"}));
         let log = setup.log.read();
         let refused: Vec<_> = log.iter().filter(|entry| entry.request == "passThroughStreamRefused").map(|entry| entry.outcome.as_str()).collect();
@@ -1143,9 +1228,9 @@ mod tests {
     }
 
     fn refused_for(setup: &Setup, id: &str) -> String {
-        let (sink, code, _input) = stream(setup, id, "p-kimi", b"");
-        code.recv_timeout(Duration::from_secs(5)).unwrap();
-        sink.text()
+        let linked = provider_link(setup, id, "p-kimi");
+        linked.code.recv_timeout(Duration::from_secs(5)).unwrap();
+        linked.line
     }
 
     #[test]
@@ -1160,14 +1245,16 @@ mod tests {
             BufReader::new(stream).read_line(&mut line).unwrap();
             line
         };
-        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "provider:../../key"})).contains("streamInvalid"));
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "mux:provider:../../key"})).contains("streamInvalid"));
         assert!(hello(serde_json::json!({"peer": ID_A, "stream": "shell"})).contains("streamInvalid"));
-        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "provider:p-kimi", "shell": true})).contains("badHello"));
-        assert!(hello(serde_json::json!({"pair": true, "stream": "provider:p-kimi"})).contains("badHello"));
+        // A single stream is no name now: one link carries them all.
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "provider:p-kimi"})).contains("streamInvalid"));
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "mux:provider:p-kimi", "shell": true})).contains("badHello"));
+        assert!(hello(serde_json::json!({"pair": true, "stream": "mux:provider:p-kimi"})).contains("badHello"));
         // Bytes before the answer are refused: the helper waits for `ok`.
         let mut early = UnixStream::connect(&setup.socket).unwrap();
         early.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let line = format!("{}\nPOST / HTTP/1.1\r\n\r\n", serde_json::json!({"hello": {"peer": ID_A, "stream": "provider:p-kimi"}}));
+        let line = format!("{}\nPOST / HTTP/1.1\r\n\r\n", serde_json::json!({"hello": {"peer": ID_A, "stream": "mux:provider:p-kimi"}}));
         early.write_all(line.as_bytes()).unwrap();
         let mut answer = String::new();
         BufReader::new(early).read_line(&mut answer).unwrap();
@@ -1181,15 +1268,17 @@ mod tests {
         let setup = setup("stream-cut");
         setup.pair(ID_A, true, true);
         let (mut requests, mut answers) = setup.connect(ID_A);
-        let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !sink.text().contains("data: tick") && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
+        let linked = provider_link(&setup, ID_A, "p-kimi");
+        let link = linked.link.unwrap();
+        let (sink, _stream) = on_link(&link, b"GET /slow HTTP/1.1\r\n\r\n");
+        wait_for(&sink, "data: tick");
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
         set_control(&setup, ID_A, false);
         setup.server.close_streams(ID_A);
-        assert_eq!(code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the stream");
+        assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+        // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
+        link.close();
+        thread::sleep(Duration::from_millis(100));
         let ticks = sink.text().matches("data: tick").count();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(sink.text().matches("data: tick").count(), ticks, "nothing comes after the cut");
@@ -1198,27 +1287,28 @@ mod tests {
     }
 
     #[test]
-    fn a_device_holds_only_a_few_streams_at_once() {
+    fn a_device_holds_only_a_few_links_at_once_and_many_streams_on_one() {
         let setup = setup("stream-busy");
         setup.pair(ID_A, true, true);
-        let mut open = Vec::new();
-        for _ in 0..MAX_STREAMS_PER_PEER {
-            let (sink, code, input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !sink.text().contains("data: tick") && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-            }
-            open.push((sink, code, input));
+        let mut open: Vec<Linked> = (0..MAX_STREAMS_PER_PEER).map(|_| provider_link(&setup, ID_A, "p-kimi")).collect();
+        assert!(open.iter().all(|linked| linked.link.is_some()));
+        let refused = provider_link(&setup, ID_A, "p-kimi");
+        assert_eq!(refused.code.recv_timeout(Duration::from_secs(5)), Ok(helper::EXIT_REFUSED));
+        assert_eq!(refused.line, "{\"error\":\"busy\"}\n");
+        // One link carries many more streams than that.
+        let link = open[0].link.clone().unwrap();
+        let streams: Vec<(Sink, UnixStream)> = (0..2 * MAX_STREAMS_PER_PEER).map(|_| on_link(&link, b"GET /slow HTTP/1.1\r\n\r\n")).collect();
+        for (sink, _) in &streams {
+            wait_for(sink, "data: tick");
+            assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
         }
-        let (sink, code, _input) = stream(&setup, ID_A, "p-kimi", b"GET /slow HTTP/1.1\r\n\r\n");
-        assert_eq!(code.recv_timeout(Duration::from_secs(5)), Ok(helper::EXIT_REFUSED));
-        assert_eq!(sink.text(), "{\"error\":\"busy\"}\n");
-        // Removing the device ends every stream it has.
+        // Removing the device ends every link it has, and every stream in them.
         setup.peers.remove(ID_A).unwrap();
         setup.server.close_peer(ID_A);
-        for (_, code, _) in &open {
-            assert_eq!(code.recv_timeout(Duration::from_secs(3)), Ok(0));
+        for linked in open.drain(..) {
+            assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0));
         }
+        link.close();
     }
 
     #[test]

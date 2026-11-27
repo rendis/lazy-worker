@@ -8,9 +8,9 @@
 //! The listener takes a connection only with that key in `Proxy-Authorization: Basic`, checked in a
 //! time that does not depend on how close it came. It answers any other with 407 and opens nothing.
 //! It removes the key from the request and relays the connection over one stream to the device
-//! (`ssh <device> -- stream passthrough`), which checks Control and serves it as its Pass-through:
-//! the public internet only, on ports 443 and 80. Each tunnel or request takes one stream, over a
-//! pool of master connections to that device (`remote::stream`). Everything of the launch ends when
+//! (`ssh <device> -- stream mux:passthrough`), which checks Control and serves it as its
+//! Pass-through: the public internet only, on ports 443 and 80. Each tunnel or request takes one
+//! stream on the one link to that device (`remote::stream`). Everything of the launch ends when
 //! its client exits. A connection that cannot get through is logged with the code of why.
 //!
 //! A desktop app (the App form of Claude or Codex) has a Chromium network stack, which cannot send
@@ -652,7 +652,7 @@ pub(crate) mod tests {
         assert!(relay.log().is_empty());
     }
 
-    /// Opens nothing, as a pool of masters that is full does.
+    /// Opens nothing, as a link that is full does.
     struct Refusing(&'static str);
 
     impl DeviceStreams for Refusing {

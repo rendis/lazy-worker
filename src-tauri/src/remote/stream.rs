@@ -1,63 +1,67 @@
-//! Streams: one byte stream from a paired Lazy Worker to a service of this one, over SSH, for a
-//! device with Control here. The services are a provider server (`provider:<id>`) and the
-//! Pass-through (`passthrough`).
+//! Links: one SSH session from a paired Lazy Worker to one service of this one, which carries every
+//! connection to that service as a stream of its own (`super::mux`), for a device with Control here.
+//! The services are a provider server (`provider:<id>`) and the Pass-through (`passthrough`).
 //!
-//! The Pass-through takes the same path. Its step 3 checks that the Pass-through is on here
-//! (`passThroughOff` otherwise), and step 4 serves the connection as the Pass-through does
-//! (`proxy::Streams::serve`): one CONNECT tunnel or one plain HTTP request, to the public internet
-//! only, on ports 443 and 80. The controller's side is a loopback listener of one launch, which
-//! takes only connections with the proxy key of that launch (`providers::pass_through`).
+//! # The path of one link
 //!
-//! # The path of one stream
-//!
-//! 1. The controller runs `ssh <peer> -- stream provider:<server id>` (`ssh::stream_command`) over a
-//!    master connection of the streams of that peer, so a new stream costs a channel, not a handshake.
-//!    sshd takes 10 sessions on one connection by default (`MaxSessions`), and a desktop app opens
-//!    dozens of tunnels at once. So the streams of a peer have a pool of masters of their own
-//!    (`Pool`): each carries at most `SESSIONS_PER_MASTER`, a new one opens only when all are full,
-//!    one at a time, and an extra one closes `MASTER_PERSIST` seconds after its last stream. Over one
-//!    master, OpenSSH 10.3 falls back to a connection per stream after the tenth, and sshd drops
-//!    the handshakes past 10 at once (`MaxStartups`) before the app there hears of them.
+//! 1. The controller runs `ssh <peer> -- stream mux:<service>` (`ssh::stream_command`) on an SSH
+//!    connection of its own, the first time one of its apps reaches that service (`SshStreams`). It
+//!    keeps that one link for the device and service, and closes it when it carried nothing for
+//!    `LINK_IDLE`. sshd sees one session, so its limits (`MaxSessions`, `MaxStartups`) never matter.
 //! 2. sshd runs the forced command of the peer's `authorized_keys` line, `<app> remote --peer <id>`,
 //!    which stays as it is: `restrict` keeps every kind of forwarding off. The helper reads
-//!    `SSH_ORIGINAL_COMMAND` and accepts exactly `stream provider:<id>`, with a slug id
+//!    `SSH_ORIGINAL_COMMAND` and accepts exactly `stream mux:<service>`, with a slug id for a provider
 //!    (`StreamName::from_command`). Anything else is refused before the app hears of it.
 //! 3. The helper opens the app socket after the usual checks that it is ours, and says
-//!    `{"hello":{"peer":"<id>","stream":"provider:<server>"}}`. The app checks, in this order, that
-//!    the caller is this app's own program, that the peer is paired and has Control, and that the
-//!    server's gateway is on here: a server that is off serves nobody (`providerOff`). It lists the connection, so a revoke, an expiry, a removal, or
-//!    Cut all ends it, and reads the grant again. A refusal is a security event.
-//! 4. The app answers `{"ok":"stream"}` and serves that same socket connection as a gateway does
-//!    (`providers::Providers::serve_stream`): listed paths only, the caller's credentials dropped, the
-//!    key of this Mac put in, the answer streamed back, no redirect, and a log with no header or body.
-//! 5. The helper copies the status line to ssh, and then bytes both ways until either side closes.
+//!    `{"hello":{"peer":"<id>","stream":"mux:provider:<server>"}}`. The app checks that the caller is
+//!    this app's own program and that the peer is paired and has Control. It lists the connection, so
+//!    a revoke, an expiry, a removal, or Cut all ends it and every stream in it. A refusal is a
+//!    security event.
+//! 4. The app answers `{"ok":"stream"}`, and the link starts. The controller opens one stream in it
+//!    for each request or tunnel. For each, the app checks Control again and that the service is on
+//!    here (`providerOff`, `passThroughOff`), answers one status line, and serves it: a provider as a
+//!    gateway does (`providers::Providers::serve_stream`), with listed paths only, the caller's
+//!    credentials dropped, and the key of this Mac put in; the Pass-through as it serves its own
+//!    clients (`proxy::Streams::serve`), to the public internet only, on ports 443 and 80.
 //!
-//! No TCP port is opened for a stream, and no port number ever comes from the peer. The device is
+//! No TCP port is opened for a link, and no port number ever comes from the peer. The device is
 //! known by its SSH key, which `authorized_keys` binds to its id, and by the grant that only the
 //! person here sets. The key never leaves this Mac, and the token of a launch on the controller
 //! never leaves that Mac: its gateway drops it before the request goes out (`providers::relay`).
+//!
+//! The hub that controls a device uses the same path the other way for what it shares
+//! (`mux:hub:<service>`, `super::hub`): the hub opens the link, and the device opens the streams.
 
-use super::{
-    client,
-    destination::Destination,
-    identity::DeviceId,
-    ssh, Layout,
-};
+use super::{client, destination::Destination, identity::DeviceId, mux, ssh, Layout};
 use crate::providers::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
 use std::{
     collections::HashMap,
+    io::{Cursor, Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        mpsc, Arc, Mutex,
     },
+    thread,
+    time::Duration,
 };
 
 /// The word of a stream in the remote command.
 pub const WORD: &str = "stream";
 const PROVIDER: &str = "provider:";
 const PASS_THROUGH: &str = "passthrough";
+/// A multiplexed link to a service of the device that runs the command.
+const LINK: &str = "mux:";
 /// A multiplexed link of the hub that controls this device, which serves its own service to apps here.
-const HUB_LINK: &str = "mux:hub:";
+const HUB: &str = "hub:";
+
+/// How long a link to a service of a device stays while it carries nothing.
+pub const LINK_IDLE: Duration = Duration::from_secs(60);
+/// How long the device has to answer a new link.
+const LINK_ANSWER: Duration = Duration::from_secs(20);
+/// The longest status line of a new link.
+const MAX_LINE: usize = 256;
 
 /// A service that one device offers another: a provider server, by its id, or the Pass-through.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -82,254 +86,303 @@ impl Service {
             Self::PassThrough => PASS_THROUGH.to_owned(),
         }
     }
+
+    fn of(target: StreamTarget) -> Result<Self, &'static str> {
+        match target {
+            StreamTarget::Provider(server) if crate::providers::is_slug(server) => Ok(Self::Provider(server.to_owned())),
+            StreamTarget::Provider(_) => Err("streamInvalid"),
+            StreamTarget::PassThrough => Ok(Self::PassThrough),
+        }
+    }
 }
 
-/// The service that a stream reaches. Every name is checked here, on both sides.
+/// The link that a remote command opens. Every name is checked here, on both sides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StreamName {
-    /// A provider server, by its id.
-    Provider(String),
-    /// The Pass-through.
-    PassThrough,
+    /// A link to a service of the device that runs the command (`mux:<service>`). The other device
+    /// opens the streams in it, and this one serves them.
+    Link(Service),
     /// The link of the device that controls this one, which serves `Service` of its own to apps
-    /// here (`mux:hub:<service>`): one SSH session that carries every connection of that service as a
-    /// stream of its own (`super::mux`). The controller opens it, and this device opens the streams
-    /// in it. See `super::hub`.
+    /// here (`mux:hub:<service>`). The controller opens it, and this device opens the streams in it.
+    /// See `super::hub`.
     HubLink(Service),
 }
 
 impl StreamName {
-    pub fn provider(server: &str) -> Result<Self, &'static str> {
-        if crate::providers::is_slug(server) {
-            Ok(Self::Provider(server.to_owned()))
-        } else {
-            Err("streamInvalid")
-        }
-    }
-
     /// Reads a remote command: exactly `stream <name>`, with one space and nothing after it.
     pub fn from_command(original: &str) -> Option<Self> {
         Self::parse(original.strip_prefix(WORD)?.strip_prefix(' ')?)
     }
 
-    /// Reads a name alone: `provider:<id>`, `passthrough`, or `mux:hub:` before one of them.
+    /// Reads a name alone: `mux:` or `mux:hub:` before `provider:<id>` or `passthrough`.
     pub fn parse(text: &str) -> Option<Self> {
-        if let Some(service) = text.strip_prefix(HUB_LINK) {
-            return Service::parse(service).map(Self::HubLink);
-        }
-        match Service::parse(text)? {
-            Service::PassThrough => Some(Self::PassThrough),
-            Service::Provider(server) => Some(Self::Provider(server)),
+        let rest = text.strip_prefix(LINK)?;
+        match rest.strip_prefix(HUB) {
+            Some(service) => Service::parse(service).map(Self::HubLink),
+            None => Service::parse(rest).map(Self::Link),
         }
     }
 
     /// The name as the remote command and the hello carry it.
     pub fn argument(&self) -> String {
         match self {
-            Self::Provider(server) => format!("{PROVIDER}{server}"),
-            Self::PassThrough => PASS_THROUGH.to_owned(),
-            Self::HubLink(service) => format!("{HUB_LINK}{}", service.argument()),
+            Self::Link(service) => format!("{LINK}{}", service.argument()),
+            Self::HubLink(service) => format!("{LINK}{HUB}{}", service.argument()),
         }
-    }
-
-    fn of(target: StreamTarget) -> Result<Self, &'static str> {
-        match target {
-            StreamTarget::Provider(server) => Self::provider(server),
-            StreamTarget::PassThrough => Ok(Self::PassThrough),
-        }
-    }
-}
-
-/// Streams that one master carries at most. sshd takes 10 sessions on one connection by default, and
-/// a session that just ended still counts there for a moment. A desktop app opens and ends tunnels in
-/// bursts, so half of the 10 stay free: with 8, the server refused new sessions on a master this count
-/// called free, and every new channel failed.
-pub const SESSIONS_PER_MASTER: usize = 5;
-/// Masters of streams that one device has at most, so it has 60 streams at once.
-pub const MAX_MASTERS: usize = 12;
-/// How long an idle master of streams stays, in seconds, so a burst of requests reuses it. It counts
-/// from its open too, before its first stream rides on it.
-pub const MASTER_PERSIST: u64 = 60;
-
-/// The masters of the streams of one device.
-#[derive(Default)]
-struct Masters {
-    /// Streams on each master now, and whether it was found alive since its last stream ended.
-    slots: Mutex<[(usize, bool); MAX_MASTERS]>,
-    /// One master of a device opens at a time, so one handshake at most waits at its server.
-    opening: Mutex<()>,
-}
-
-impl Masters {
-    /// Takes a place on the first master with room. The first masters fill first, so the extra ones
-    /// go idle and close.
-    fn reserve(self: &Arc<Self>) -> Result<Lease, &'static str> {
-        let mut slots = self.slots.lock().map_err(|_| "streamUnavailable")?;
-        let slot = slots.iter().position(|(used, _)| *used < SESSIONS_PER_MASTER).ok_or("streamsFull")?;
-        slots[slot].0 += 1;
-        Ok(Lease { masters: self.clone(), slot, held: AtomicBool::new(true) })
-    }
-
-    fn ready(&self, slot: usize) -> bool {
-        self.slots.lock().is_ok_and(|slots| slots[slot].1)
-    }
-
-    fn set_ready(&self, slot: usize) {
-        if let Ok(mut slots) = self.slots.lock() {
-            slots[slot].1 = true;
-        }
-    }
-
-    #[cfg(test)]
-    fn used(&self) -> [usize; MAX_MASTERS] {
-        self.slots.lock().map(|slots| slots.map(|(used, _)| used)).unwrap_or_default()
-    }
-}
-
-/// A place of one stream on a master. It is given back once, when the stream ends.
-struct Lease {
-    masters: Arc<Masters>,
-    slot: usize,
-    held: AtomicBool,
-}
-
-impl Lease {
-    fn release(&self) {
-        if !self.held.swap(false, Ordering::SeqCst) {
-            return;
-        }
-        if let Ok(mut slots) = self.masters.slots.lock() {
-            let (used, ready) = &mut slots[self.slot];
-            *used = used.saturating_sub(1);
-            // An idle master closes after its time, so the next stream checks it again.
-            if *used == 0 {
-                *ready = false;
-            }
-        }
-    }
-}
-
-impl Drop for Lease {
-    fn drop(&mut self) {
-        self.release();
-    }
-}
-
-/// Ends the ssh of one stream, and gives its place on the master back.
-struct SshStreamEnd {
-    end: Arc<dyn client::End>,
-    lease: Option<Lease>,
-}
-
-impl StreamEnd for SshStreamEnd {
-    fn close(&self) {
-        self.end.close();
-        if let Some(lease) = &self.lease {
-            lease.release();
-        }
-    }
-
-    fn reason(&self) -> &'static str {
-        self.end.reason()
     }
 }
 
 /// Finds where a controlled device answers now.
 pub type Addresses = dyn Fn(&str) -> Result<Destination, &'static str> + Send + Sync;
 
-/// Streams to the services of devices that this one controls, over the system ssh.
+type Key = (String, Service);
+
+/// One link to a service of a device, and the ssh under it.
+struct Opened {
+    link: Arc<mux::Link>,
+    end: Arc<dyn client::End>,
+}
+
+impl Opened {
+    fn close(&self) {
+        self.link.close();
+        self.end.close();
+    }
+}
+
+/// The links of this Mac to the services of the devices it controls, over the system ssh.
 pub struct SshStreams {
     layout: Layout,
     addresses: Box<Addresses>,
     configured: AtomicBool,
-    persist: u64,
-}
-
-/// The masters of every device, by their socket folder and device. Each launch has `SshStreams` of
-/// its own, and the sockets are shared, so their counts are too.
-fn all_masters() -> &'static Mutex<HashMap<(std::path::PathBuf, String), Arc<Masters>>> {
-    static ALL: std::sync::OnceLock<Mutex<HashMap<(std::path::PathBuf, String), Arc<Masters>>>> = std::sync::OnceLock::new();
-    ALL.get_or_init(Mutex::default)
+    idle: Duration,
+    links: Arc<Mutex<HashMap<Key, Arc<Opened>>>>,
+    /// One link of a device and service opens at a time.
+    opening: Mutex<HashMap<Key, Arc<Mutex<()>>>>,
 }
 
 impl SshStreams {
     pub fn new(layout: Layout, addresses: Box<Addresses>) -> Self {
-        Self::with_persist(layout, addresses, MASTER_PERSIST)
+        Self::with_idle(layout, addresses, LINK_IDLE)
     }
 
-    /// The same, with masters that stay `persist` seconds after their last stream.
-    pub fn with_persist(layout: Layout, addresses: Box<Addresses>, persist: u64) -> Self {
-        Self { layout, addresses, configured: AtomicBool::new(false), persist }
+    /// The same, with links that close after carrying nothing for `idle`.
+    pub fn with_idle(layout: Layout, addresses: Box<Addresses>, idle: Duration) -> Self {
+        Self { layout, addresses, configured: AtomicBool::new(false), idle, links: Arc::default(), opening: Mutex::default() }
     }
 
-    fn masters(&self, device: &str) -> Result<Arc<Masters>, &'static str> {
-        let folder = self.layout.control_dir().ok_or("streamUnavailable")?.to_path_buf();
-        let mut all = all_masters().lock().map_err(|_| "streamUnavailable")?;
-        Ok(all.entry((folder, device.to_owned())).or_default().clone())
+    /// Starts `ssh <device> -- stream <name>` on an SSH connection of its own: one session for the
+    /// whole link, so it never shares a master with anything else.
+    fn ssh(&self, device: &str, name: &StreamName) -> Result<client::Pipes, &'static str> {
+        let peer = DeviceId::parse(device)?;
+        if !self.configured.load(Ordering::Acquire) {
+            ssh::write_config(&self.layout)?;
+            self.configured.store(true, Ordering::Release);
+        }
+        let destination = (self.addresses)(device)?;
+        client::spawn(ssh::stream_command(&self.layout, &destination, &peer, name)?)
     }
 
-    /// Streams on each master of a device now.
+    /// Opens the link of the hub to one service of its own (`mux:hub:<service>`). The hub keeps it.
+    pub fn open_link(&self, device: &str, service: &Service) -> Result<DeviceStream, &'static str> {
+        let pipes = self.ssh(device, &StreamName::HubLink(service.clone()))?;
+        Ok(DeviceStream { reader: pipes.reader, writer: pipes.writer, end: Arc::new(SshEnd(pipes.end)) })
+    }
+
+    /// The link to a service of a device: the one that is up, or a new one. A device that refuses the
+    /// link answers its status line, which goes to the caller as the answer of its stream.
+    fn link(&self, device: &str, service: &Service) -> Result<Result<Arc<mux::Link>, Vec<u8>>, &'static str> {
+        let key = (device.to_owned(), service.clone());
+        let up = || self.links.lock().ok().and_then(|links| links.get(&key).filter(|open| open.link.is_up()).map(|open| open.link.clone()));
+        if let Some(link) = up() {
+            return Ok(Ok(link));
+        }
+        let gate = self.opening.lock().map_err(|_| "streamUnavailable")?.entry(key.clone()).or_default().clone();
+        let _opening = gate.lock().map_err(|_| "streamUnavailable")?;
+        if let Some(link) = up() {
+            return Ok(Ok(link));
+        }
+        let client::Pipes { mut reader, writer, end } = self.ssh(device, &StreamName::Link(service.clone()))?;
+        // A device that never answers is cut, so a caller is not held.
+        let (answered, waiting) = mpsc::channel::<()>();
+        let watched = end.clone();
+        thread::spawn(move || {
+            if waiting.recv_timeout(LINK_ANSWER) == Err(mpsc::RecvTimeoutError::Timeout) {
+                watched.close();
+            }
+        });
+        let line = read_line(&mut reader);
+        let _ = answered.send(());
+        let Some(line) = line else {
+            let reason = end.reason();
+            end.close();
+            return Err(reason);
+        };
+        if !is_ok(&line) {
+            end.close();
+            return Ok(Err(refusal(&line)));
+        }
+        let link = match mux::join_pipes(reader, writer).map_err(|_| "streamFailed").and_then(|transport| mux::Link::start(transport, None)) {
+            Ok(link) => link,
+            Err(code) => {
+                end.close();
+                return Err(code);
+            }
+        };
+        let opened = Arc::new(Opened { link: link.clone(), end });
+        if let Ok(mut links) = self.links.lock() {
+            if let Some(old) = links.insert(key.clone(), opened.clone()) {
+                old.close();
+            }
+        }
+        let (links, idle) = (self.links.clone(), self.idle);
+        let _ = thread::Builder::new().name("device-link".into()).spawn(move || {
+            // It ends when it drops, or when it carried nothing for its idle time.
+            while !opened.link.wait_timeout(idle.min(Duration::from_secs(5))) && opened.link.quiet_for() < idle {}
+            if let Ok(mut links) = links.lock() {
+                if links.get(&key).is_some_and(|listed| Arc::ptr_eq(listed, &opened)) {
+                    links.remove(&key);
+                }
+            }
+            opened.close();
+        });
+        Ok(Ok(link))
+    }
+
+    /// Closes the links to a device, and every stream in them, for example when it is removed.
+    pub fn cut(&self, device: &str) {
+        let gone: Vec<Arc<Opened>> = match self.links.lock() {
+            Ok(mut links) => {
+                let keys: Vec<Key> = links.keys().filter(|(owner, _)| owner == device).cloned().collect();
+                keys.iter().filter_map(|key| links.remove(key)).collect()
+            }
+            Err(_) => Vec::new(),
+        };
+        for opened in gone {
+            opened.close();
+        }
+    }
+
+    /// Closes every link, when the app quits.
+    pub fn stop(&self) {
+        let gone: Vec<Arc<Opened>> = self.links.lock().map(|mut links| links.drain().map(|(_, opened)| opened).collect()).unwrap_or_default();
+        for opened in gone {
+            opened.close();
+        }
+    }
+
+    /// Links up to a device now.
     #[cfg(test)]
-    pub fn used(&self, device: &str) -> [usize; MAX_MASTERS] {
-        self.masters(device).map(|masters| masters.used()).unwrap_or_default()
+    pub fn links(&self, device: &str) -> usize {
+        self.links.lock().map(|links| links.iter().filter(|((owner, _), open)| owner == device && open.link.is_up()).count()).unwrap_or(0)
     }
 }
 
 impl DeviceStreams for SshStreams {
+    /// One stream on the link to that service of the device. A link that ended meanwhile is opened
+    /// again once.
     fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
-        self.open_name(device, &StreamName::of(target)?)
+        let service = Service::of(target)?;
+        for _ in 0..2 {
+            let link = match self.link(device, &service)? {
+                Ok(link) => link,
+                Err(answer) => {
+                    return Ok(DeviceStream {
+                        reader: Box::new(Cursor::new(answer)),
+                        writer: Box::new(std::io::sink()),
+                        end: Arc::new(Refused),
+                    })
+                }
+            };
+            match link.open() {
+                Ok(stream) => {
+                    let (reader, writer) = (stream.try_clone().map_err(|_| "streamFailed")?, stream.try_clone().map_err(|_| "streamFailed")?);
+                    return Ok(DeviceStream { reader: Box::new(reader), writer: Box::new(HalfClose(writer)), end: Arc::new(StreamClose(stream)) });
+                }
+                Err("streamsFull") => return Err("streamsFull"),
+                Err(_) => continue,
+            }
+        }
+        Err("streamFailed")
     }
 }
 
-impl SshStreams {
-    /// Opens the link of the hub to one service of its own, on an SSH connection of its own: one
-    /// session for the whole link, so it never shares a master with anything else.
-    pub fn open_link(&self, device: &str, service: &Service) -> Result<DeviceStream, &'static str> {
-        let peer = DeviceId::parse(device)?;
-        if !self.configured.load(Ordering::Acquire) {
-            ssh::write_config(&self.layout)?;
-            self.configured.store(true, Ordering::Release);
-        }
-        let destination = (self.addresses)(device)?;
-        let name = StreamName::HubLink(service.clone());
-        let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name, None)?)?;
-        Ok(DeviceStream { reader: pipes.reader, writer: pipes.writer, end: Arc::new(SshStreamEnd { end: pipes.end, lease: None }) })
+/// Ends the ssh of a link of the hub.
+struct SshEnd(Arc<dyn client::End>);
+
+impl StreamEnd for SshEnd {
+    fn close(&self) {
+        self.0.close();
     }
 
-    /// Opens one stream on the masters of the device.
-    fn open_name(&self, device: &str, name: &StreamName) -> Result<DeviceStream, &'static str> {
-        let name = name.clone();
-        let peer = DeviceId::parse(device)?;
-        if !self.configured.load(Ordering::Acquire) {
-            ssh::write_config(&self.layout)?;
-            self.configured.store(true, Ordering::Release);
-        }
-        let destination = (self.addresses)(device)?;
-        // Without a folder for sockets, each stream connects alone.
-        if self.layout.control_dir().is_none() {
-            let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name, None)?)?;
-            return Ok(DeviceStream { reader: pipes.reader, writer: pipes.writer, end: Arc::new(SshStreamEnd { end: pipes.end, lease: None }) });
-        }
-        let masters = self.masters(device)?;
-        let lease = masters.reserve()?;
-        let pool = ssh::PoolName::new(&peer, lease.slot)?;
-        // The master is asked each time, also one this count calls ready: a master ends by itself when it is
-        // idle or its connection drops, and a stream sent to one that is gone would connect alone, without
-        // the key, and be refused. The check is a local call to its socket.
-        if !masters.ready(lease.slot) || !ssh::pool_master_alive(&self.layout, &destination, &peer, &pool) {
-            let _opening = masters.opening.lock().map_err(|_| "streamUnavailable")?;
-            if !ssh::pool_master_alive(&self.layout, &destination, &peer, &pool) {
-                ssh::open_stream_master(&self.layout, &destination, &peer, &pool, self.persist)?;
-            }
-            masters.set_ready(lease.slot);
-        }
-        let pipes = client::spawn(ssh::stream_command(&self.layout, &destination, &peer, &name, Some(&pool))?)?;
-        Ok(DeviceStream {
-            reader: pipes.reader,
-            writer: pipes.writer,
-            end: Arc::new(SshStreamEnd { end: pipes.end, lease: Some(lease) }),
-        })
+    fn reason(&self) -> &'static str {
+        self.0.reason()
     }
+}
+
+/// The writing half of a stream. Dropping it ends the request, as closing the input of ssh does,
+/// and the answer goes on.
+struct HalfClose(UnixStream);
+
+impl Write for HalfClose {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for HalfClose {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Write);
+    }
+}
+
+/// Ends one stream on a link. The link goes on.
+struct StreamClose(UnixStream);
+
+impl StreamEnd for StreamClose {
+    fn close(&self) {
+        mux::end(&self.0);
+    }
+}
+
+/// A stream whose link the device refused: its answer says why.
+struct Refused;
+
+impl StreamEnd for Refused {
+    fn close(&self) {}
+}
+
+fn read_line(reader: &mut Box<dyn Read + Send>) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match reader.read(&mut byte) {
+            Ok(1) if byte[0] == b'\n' => return Some(line),
+            Ok(1) if line.len() < MAX_LINE => line.push(byte[0]),
+            _ => return None,
+        }
+    }
+}
+
+fn is_ok(line: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(line).ok().and_then(|value| value.get("ok").and_then(|ok| ok.as_str()).map(str::to_owned)).as_deref()
+        == Some("stream")
+}
+
+/// The refusal of the device as one line with its word, and nothing else of its text.
+fn refusal(line: &[u8]) -> Vec<u8> {
+    let value: Option<serde_json::Value> = serde_json::from_slice(line).ok();
+    let code = value
+        .as_ref()
+        .and_then(|value| value.get("error"))
+        .and_then(|code| code.as_str())
+        .filter(|code| code.len() <= 48 && code.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .unwrap_or("streamFailed");
+    format!("{}\n", serde_json::json!({ "error": code })).into_bytes()
 }
 
 #[cfg(test)]
@@ -337,56 +390,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_provider_stream_with_a_slug_id_is_a_name() {
-        let name = StreamName::from_command("stream provider:p-0a1b2c3d4e5f").unwrap();
-        assert_eq!(name, StreamName::Provider("p-0a1b2c3d4e5f".into()));
-        assert_eq!(name.argument(), "provider:p-0a1b2c3d4e5f");
+    fn only_a_link_to_a_provider_with_a_slug_id_is_a_name() {
+        let name = StreamName::from_command("stream mux:provider:p-0a1b2c3d4e5f").unwrap();
+        assert_eq!(name, StreamName::Link(Service::Provider("p-0a1b2c3d4e5f".into())));
+        assert_eq!(name.argument(), "mux:provider:p-0a1b2c3d4e5f");
         assert_eq!(StreamName::parse(&name.argument()), Some(name));
         for bad in [
             "stream",
             "stream ",
-            "stream provider:",
-            "stream  provider:p-a",
-            "stream provider:p-a ",
-            "stream provider:p-a\n",
-            "stream provider:P-A",
-            "stream provider:../key",
-            "stream provider:p a",
-            "stream provider:p-a;id",
-            "stream provider:p-a provider:p-b",
-            "stream proxy:p-a",
-            "stream Provider:p-a",
-            "Stream provider:p-a",
-            "stream:provider:p-a",
+            "stream mux:",
+            "stream mux:provider:",
+            "stream  mux:provider:p-a",
+            "stream mux:provider:p-a ",
+            "stream mux:provider:p-a\n",
+            "stream mux:provider:P-A",
+            "stream mux:provider:../key",
+            "stream mux:provider:p a",
+            "stream mux:provider:p-a;id",
+            "stream mux:provider:p-a mux:provider:p-b",
+            "stream mux:proxy:p-a",
+            "stream mux:Provider:p-a",
+            "stream Mux:provider:p-a",
+            "Stream mux:provider:p-a",
+            "stream:mux:provider:p-a",
+            "stream mux:mux:provider:p-a",
+            // The names of single streams are gone: one link carries them all.
+            "stream provider:p-a",
             "dispatch",
         ] {
             assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
         }
-        assert_eq!(StreamName::from_command(&format!("stream provider:{}", "a".repeat(65))), None);
-        assert!(StreamName::from_command(&format!("stream provider:{}", "a".repeat(64))).is_some());
-        assert_eq!(StreamName::provider("p/x").err(), Some("streamInvalid"));
-    }
-
-    #[test]
-    fn the_pool_fills_the_first_masters_and_refuses_past_its_bound() {
-        let masters = Arc::new(Masters::default());
-        let leases: Vec<Lease> = (0..MAX_MASTERS * SESSIONS_PER_MASTER).map(|_| masters.reserve().unwrap()).collect();
-        assert_eq!(masters.used(), [SESSIONS_PER_MASTER; MAX_MASTERS]);
-        assert_eq!(leases[SESSIONS_PER_MASTER].slot, 1);
-        assert_eq!(masters.reserve().err(), Some("streamsFull"));
-        masters.set_ready(3);
-        // A place is given back once, however often its stream ends.
-        let lease = &leases[3 * SESSIONS_PER_MASTER];
-        lease.release();
-        lease.release();
-        assert_eq!(masters.used()[3], SESSIONS_PER_MASTER - 1);
-        assert!(masters.ready(3), "a master with streams on it stays known");
-        assert_eq!(masters.reserve().unwrap().slot, 3);
-        drop(leases);
-        assert_eq!(masters.used(), [0; MAX_MASTERS]);
-        // An idle master may close, so it is checked again before its next stream.
-        assert!(!masters.ready(3));
-        assert_eq!(masters.reserve().unwrap().slot, 0);
+        assert_eq!(StreamName::from_command(&format!("stream mux:provider:{}", "a".repeat(65))), None);
+        assert!(StreamName::from_command(&format!("stream mux:provider:{}", "a".repeat(64))).is_some());
+        assert_eq!(Service::of(StreamTarget::Provider("p/x")).err(), Some("streamInvalid"));
     }
 
     #[test]
@@ -400,6 +436,7 @@ mod tests {
             "stream mux:hub:", "stream mux:hub:mux:hub:passthrough", "stream mux:hub:provider:", "stream mux:hub:provider:../x",
             "stream mux:hub: passthrough", "stream mux:hub:passthrough ", "stream Mux:hub:passthrough", "stream mux:hub:shell",
             "stream mux:hub:provider:p-a;id", "stream mux:hub passthrough", "stream serve:passthrough", "stream mux:Hub:passthrough",
+            "stream mux:hub:hub:passthrough",
         ] {
             assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
         }
@@ -407,13 +444,22 @@ mod tests {
 
     #[test]
     fn the_pass_through_is_one_exact_name() {
-        assert_eq!(StreamName::from_command("stream passthrough"), Some(StreamName::PassThrough));
-        assert_eq!(StreamName::PassThrough.argument(), "passthrough");
+        assert_eq!(StreamName::from_command("stream mux:passthrough"), Some(StreamName::Link(Service::PassThrough)));
+        assert_eq!(StreamName::Link(Service::PassThrough).argument(), "mux:passthrough");
         for bad in [
-            "stream passthrough ", "stream  passthrough", "stream Passthrough", "stream passthrough:443",
-            "stream passthrough\n", "stream pass-through", "stream passthrough provider:p-a", "passthrough",
+            "stream mux:passthrough ", "stream  mux:passthrough", "stream mux:Passthrough", "stream mux:passthrough:443",
+            "stream mux:passthrough\n", "stream mux:pass-through", "stream mux:passthrough mux:provider:p-a", "mux:passthrough",
+            "stream passthrough",
         ] {
             assert_eq!(StreamName::from_command(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_refusal_of_the_device_keeps_only_its_word() {
+        assert_eq!(refusal(br#"{"error":"notPermitted","x":"<b>"}"#), b"{\"error\":\"notPermitted\"}\n");
+        assert_eq!(refusal(br#"{"error":"a b"}"#), b"{\"error\":\"streamFailed\"}\n");
+        assert_eq!(refusal(b"junk"), b"{\"error\":\"streamFailed\"}\n");
+        assert!(is_ok(br#"{"ok":"stream"}"#) && !is_ok(br#"{"ok":"shell"}"#));
     }
 }
