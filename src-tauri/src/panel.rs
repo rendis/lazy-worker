@@ -83,6 +83,17 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
     // SAFETY: The window is kept alive by the WebviewWindow and setup runs on the main thread.
     let native = unsafe { &*panel.ns_window()?.cast::<NSWindow>() };
     native.setCollectionBehavior(native.collectionBehavior() | NSWindowCollectionBehavior::FullScreenPrimary);
+    // The yellow button hides the panel as the red one does. The app lives in the menu bar, and a minimized
+    // panel would leave a tile in the Dock. `orderOut:` is the window's own action, so it needs no object of ours.
+    // SAFETY: both messages go to live AppKit objects on the main thread, with the types AppKit declares.
+    unsafe {
+        const MINIATURIZE_BUTTON: usize = 1;
+        let button: *mut objc2::runtime::AnyObject = objc2::msg_send![native, standardWindowButton: MINIATURIZE_BUTTON];
+        if !button.is_null() {
+            let _: () = objc2::msg_send![button, setTarget: native];
+            let _: () = objc2::msg_send![button, setAction: objc2::sel!(orderOut:)];
+        }
+    }
     let path = size_path(app.handle());
     if let Some(path) = &path {
         restore(&panel, path);
@@ -101,6 +112,11 @@ pub fn install(app: &mut App) -> tauri::Result<()> {
             if let Err(error) = panel_to_hide.hide() {
                 eprintln!("Could not hide the Lazy Worker panel: {error}");
             }
+        }
+        // Minimized another way, such as with Command-M: it leaves the Dock and hides, like the yellow button.
+        WindowEvent::Focused(false) if panel_to_hide.is_minimized().unwrap_or(false) => {
+            let _ = panel_to_hide.unminimize();
+            let _ = panel_to_hide.hide();
         }
         WindowEvent::Resized(physical) => {
             let (Some(path), Ok(scale)) = (path.clone(), panel_to_hide.scale_factor()) else {

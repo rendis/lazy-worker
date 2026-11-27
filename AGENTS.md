@@ -4,7 +4,7 @@
 - Keep the new-tool checklist in `CONTRIBUTING.md` in step with these notes.
 - Introduce the toolbox independently of its current tools in the README. Give each tool the same card under Tools: the poster of its clip, its name, one line, and a link to its user guide section. Put three cards in a row, so the README stays short as tools grow. Show the moving clip at the top of the tool's section in the user guide. List every function of each tool under "What each tool can do" in the README, one line each, so a reader learns what the toolbox does from the README alone. Keep the steps to use them in the user guide.
 - Use the [clay workshop](docs/design/clay-workshop/README.md) as the starting point for feature clips. Produce every clip file with its `npm run export -- <tool>` command.
-- Hide the macOS panel on close and keep workers running until explicitly stopped or the app quits. The panel can be minimized and zoomed (a double click on its title bar zooms, through the drag region); `reveal::show` brings a minimized panel back.
+- Hide the macOS panel on close and keep workers running until explicitly stopped or the app quits. The panel can be zoomed (a double click on its title bar zooms, through the drag region). Minimizing hides it as closing does, with no tile in the Dock: the yellow button sends `orderOut:` (`panel.rs`), and `reveal::show` brings it back.
 - Acquire the macOS instance lock before app setup. Route repeat launches through the shared panel show path.
 - Register launch at login through a per-user LaunchAgent that opens the installed app bundle. Run startup Quick start once after acquiring the instance lock.
 - Keep the macOS menu icon legible in the system menu bar appearance and reserve space for its activity badge in both states.
