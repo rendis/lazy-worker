@@ -104,7 +104,7 @@ export class ModelPicker {
     this.control = h("span", { class: "select-control model-combo-control" }, this.combo, icon("chevron-down"));
     this.count = h("p", { class: "model-count", role: "status", id: `${this.id}-count` });
     this.list = h("div", { class: "model-list", role: "listbox", id: `${this.id}-list`, "aria-describedby": `${this.id}-count` });
-    this.popup = h("div", { class: "model-popup", "aria-hidden": "true" }, this.count, this.list);
+    this.popup = h("div", { class: "popover model-popup", "aria-hidden": "true" }, this.count, this.list);
     this.field = h("input", {
       class: "field model-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "128", hidden: true,
     });
