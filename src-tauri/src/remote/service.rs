@@ -1123,7 +1123,11 @@ impl Service {
         let peer = DeviceId::parse(id)?;
         let running = self.running()?;
         running.shell_tokens.take(id, token)?;
-        let destination = self.device(id).ok_or("notPermitted")?.destination()?;
+        // The shell has a connection of its own, so it goes to the address that answers now, as a link does.
+        let destination = match &running.controlled {
+            Ok(store) => store.address(&store.get(id).ok_or("notPermitted")?)?,
+            Err(_) => return Err("notPermitted"),
+        };
         let opened = super::attach::open(&running.layout, &destination, &peer)?;
         Ok(Box::new(move |socket| opened.serve(socket)))
     }
