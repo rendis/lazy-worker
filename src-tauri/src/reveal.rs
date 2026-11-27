@@ -92,6 +92,10 @@ pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
     if !may_show {
         return Ok(());
     }
+    // A panel the person minimized comes back from the Dock the same way it shows from the menu bar.
+    if window.is_minimized().unwrap_or(false) {
+        window.unminimize()?;
+    }
     window.show()?;
     window.set_focus()
 }
