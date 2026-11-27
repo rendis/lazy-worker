@@ -607,10 +607,38 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     return a !== b && section(a) !== undefined && section(a) === section(b);
   }
 
+  let leaving: Animation[] = [];
+  let opening = 0;
+
   function open(view: string, focus: boolean): void {
     if (openHelp) showHelp(openHelp, false);
     closeWindows();
+    const mine = ++opening;
+    for (const animation of leaving) animation.cancel();
+    leaving = [];
     const tabSwitch = sameSection(shown, view) && !reducedMotion.matches;
+    // Between tabs of one section, what is under the tab bar fades out first and the new tab fades in, so the change
+    // reads as one motion. The tab bar stays where it is.
+    const old = tabSwitch ? document.querySelector<HTMLElement>(`[data-module-view="${shown}"]`) : null;
+    const parts = old ? [...old.children].filter(child => !child.classList.contains("section-tabs")) : [];
+    if (parts.length > 0 && parts.every(part => typeof part.animate === "function")) {
+      leaving = parts.map(part => part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: "ease-in", fill: "forwards" }));
+      const finish = (): void => {
+        if (mine !== opening) return;
+        opening++;
+        show(view, focus, tabSwitch);
+        for (const animation of leaving) animation.cancel();
+        leaving = [];
+      };
+      void Promise.all(leaving.map(animation => animation.finished)).then(finish, () => {});
+      // A timer also ends it, because a hidden window can pause animations.
+      window.setTimeout(finish, 160);
+      return;
+    }
+    show(view, focus, tabSwitch);
+  }
+
+  function show(view: string, focus: boolean, tabSwitch: boolean): void {
     const from = tabSwitch
       ? document.querySelector(`[data-module-view="${shown}"] .section-tab[aria-current="true"]`)?.getBoundingClientRect()
       : undefined;

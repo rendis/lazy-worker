@@ -48,10 +48,12 @@ button:enabled:not([aria-disabled="true"]):active,
 :root .sidebar button:enabled:not([aria-disabled="true"]):active {
   box-shadow: var(--pressed-shadow);
 }
+/* One subtle focus ring for every control: thin and close to its edge. A bordered field shows focus on its own border. */
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
+  outline: 1.5px solid var(--focus);
+  outline-offset: 1px;
 }
+.group-by-control select:focus-visible, .select-control select:focus-visible { outline: none; border-color: var(--choice); }
 p, h1, h2 { margin: 0; }
 /* A thin scroll bar that stays visible without drawing attention. */
 ::-webkit-scrollbar { width: var(--scrollbar); height: var(--scrollbar); }
@@ -547,7 +549,7 @@ h1:focus { outline: none; }
 .switch > span::after { content: ""; display: block; width: 19px; height: 19px; margin: 2px; border-radius: 50%; box-shadow: 0 1px 4px var(--shadow); transition: transform var(--selection-duration) var(--selection-easing); }
 .switch input:checked + span { border-color: transparent; background: var(--choice); }
 .switch input:checked + span::after { transform: translateX(19px); }
-.switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 3px; }
+.switch input:focus-visible + span { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .switch input:disabled + span { opacity: .55; }
 /* The bolt marks Quick start wherever its switch appears. */
 .switch input:is([data-tool-include], [data-quick-start]) + span {
@@ -710,7 +712,7 @@ h1:focus { outline: none; }
   position: absolute;
   inset: 0;
   border-radius: 8px;
-  outline: 2px solid var(--focus);
+  outline: 1.5px solid var(--focus);
   outline-offset: 1px;
   pointer-events: none;
 }
@@ -878,7 +880,7 @@ h1:focus { outline: none; }
 }
 .command-preview summary::-webkit-details-marker { display: none; }
 .command-preview summary:hover { color: var(--text); }
-.command-preview summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.command-preview summary:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .command-preview summary .lucide { width: 14px; height: 14px; transition: transform .16s ease; }
 .command-preview[open] summary .lucide { transform: rotate(90deg); }
 .command-preview code {
@@ -1506,7 +1508,7 @@ h1:focus { outline: none; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
 }
-.proxy-log:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.proxy-log:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .field[aria-invalid="true"] { border-bottom-color: var(--pending-color); box-shadow: 0 1px 0 var(--pending-color); }
 .proxy-log .setting-note { padding: 10px 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .proxy-log-entry {
@@ -2006,7 +2008,9 @@ h1:focus { outline: none; }
 /* Tools: the category under each name, and the Group by and Only on controls on the Quick start line. */
 .tool-catalog > .tool-row .tool-name { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 1px; }
 .tool-category { grid-column: 2; color: var(--secondary); font-size: 12.5px; font-weight: 500; }
-.quick-start-line { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 18px; }
+/* The view controls keep their place at the right. In a narrow panel the description wraps instead, so nothing drops
+   to the next line at once. */
+.quick-start-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px 18px; }
 .quick-start-title { min-width: 0; }
 .catalog-view { display: flex; flex: none; align-items: center; gap: 16px; font-size: 13.5px; font-weight: 600; }
 .group-by, .only-on { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; cursor: pointer; }
@@ -2428,7 +2432,7 @@ h1:focus { outline: none; }
   transition: border-color var(--selection-duration) var(--selection-easing), box-shadow var(--selection-duration) var(--selection-easing), background-color var(--selection-duration) var(--selection-easing);
 }
 .route-option input:checked { border-color: var(--choice); background: var(--choice); box-shadow: inset 0 0 0 3px var(--panel); }
-.route-option input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.route-option input:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 2px; }
 .route-option > .route-mark { width: 18px; height: 18px; color: var(--secondary); }
 .route-title { overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .route-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
