@@ -84,6 +84,8 @@ export function updateToolStatus(status: HTMLElement, mode: Status["mode"], text
   const oldText = current.textContent;
   const modeChanged = status.dataset.mode !== mode;
   if (oldText !== text) current.textContent = text;
+  // A header shows the dot only, beside the Quick start switch, and its word as a tip.
+  if (status.classList.contains("status-dot") && status.dataset.tip !== text) status.dataset.tip = text;
   if (!modeChanged) return;
 
   status.dataset.mode = mode;

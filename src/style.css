@@ -201,6 +201,10 @@ h1:focus { outline: none; }
   box-shadow: 0 0 0 3px var(--pending-icon);
   opacity: 1;
 }
+/* The status of a module header is its dot alone, so it is not read as the label of the Quick start switch.
+   Its word stays for screen readers and shows as a tip. */
+.status.status-dot { gap: 0; padding: 4px; border-radius: 50%; }
+.status.status-dot .tool-status-content { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .session-timer {
   /* `src/time.ts` sets the width its longest session text needs. */
   inline-size: var(--session-width, 9ch);

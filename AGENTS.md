@@ -13,7 +13,7 @@
 - Crossfade the theme canvas layers and keep the Settings card geometry stable when its status text is translated.
 - Read the full macOS preferred-language list in native code because WebKit may expose only its first entry.
 - Read the running version through Tauri's app API. Use the configured bundle version in browser previews.
-- Register each module in `src/modules.ts` and mount its shared header so its help, status, timer, and quick-start switch stay consistent with Tools. Keep the timer slot reserved when idle so it can fade without moving the layout.
+- Register each module in `src/modules.ts` and mount its shared header so its help, status, timer, and quick-start switch stay consistent with Tools. Keep the timer slot reserved when idle so it can fade without moving the layout. Show the header status as its dot only (`.status-dot`), with its word as a tip, so it is not read as the label of the Quick start switch.
 - Format every time the interface shows through `src/time.ts`. Use `formatSession` for a running or remaining session, `age` for the time since an event, and `formatMoment` for when an event happened.
 - A tool can stay on for weeks. Add a new time format in `src/time.ts`, state its longest text there, and reserve that width where it shows. Check it at zero, at one day, and at several weeks.
 - Give each module a help popover with one plain paragraph and its `-loop.mp4` clip and poster from `src/assets/clips`. The clay workshop export writes them there, because its renders folder stays out of git.
