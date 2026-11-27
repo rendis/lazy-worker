@@ -46,7 +46,8 @@ const MAX_PER_PEER: usize = 4;
 const MAX_SHELLS_PER_PEER: usize = 2;
 /// Open streams that one paired device may have, one per request or tunnel in flight. They count apart
 /// too. A desktop app opens dozens of tunnels of the Pass-through at once, and the controller carries
-/// as many (`stream::MAX_MASTERS` masters of `stream::SESSIONS_PER_MASTER`).
+/// as many (`stream::MAX_MASTERS` masters of `stream::SESSIONS_PER_MASTER`). The link of a hub
+/// (`mux:hub:<service>`) is one of them, whatever it carries.
 pub const MAX_STREAMS_PER_PEER: usize = 64;
 /// For every write to a stream. An answer that streams waits on the client of the other device.
 const STREAM_WRITE: Duration = Duration::from_secs(60);
@@ -115,10 +116,9 @@ pub trait Handler: Send + Sync + 'static {
         Err("passThroughOff")
     }
 
-    /// Readies a standby channel that the hub `peer`, which controls this device, opened for its
-    /// `service`: what holds it until an app here hands it one connection (`super::hub_channels`).
-    /// The default refuses.
-    fn hub_channel(&self, _peer: &str, _service: &super::stream::Service) -> Result<StreamServe, &'static str> {
+    /// Readies the link that the hub `peer`, which controls this device, opened for its `service`:
+    /// what holds it while apps here open streams in it (`super::hub_channels`). The default refuses.
+    fn hub_link(&self, _peer: &str, _service: &super::stream::Service) -> Result<StreamServe, &'static str> {
         Err("hubUnavailable")
     }
 
@@ -553,12 +553,12 @@ fn serve_stream(
     let name = super::stream::StreamName::parse(name);
     let (used, refused) = match name {
         Some(super::stream::StreamName::PassThrough) => ("passThroughStream", "passThroughStreamRefused"),
-        Some(super::stream::StreamName::Serve(_)) => ("", "hubChannelRefused"),
+        Some(super::stream::StreamName::HubLink(_)) => ("", "hubChannelRefused"),
         _ => ("providerStream", "providerStreamRefused"),
     };
     let server = match &name {
         Some(super::stream::StreamName::Provider(server)) => server.clone(),
-        Some(super::stream::StreamName::Serve(service)) => service.argument(),
+        Some(super::stream::StreamName::HubLink(service)) => service.argument(),
         _ => String::new(),
     };
     let peer_name = || shared.peers.get(id).map(|peer| peer.name);
@@ -578,7 +578,7 @@ fn serve_stream(
     if !shared.handler.own_program(&registered) {
         return refuse("streamCaller");
     }
-    // Control covers the provider servers and the Pass-through of this device. A standby channel
+    // Control covers the provider servers and the Pass-through of this device. The link of a hub
     // comes only from the device that controls this one, which Control here names.
     let granted = || shared.peers.get(id).is_some_and(|peer| peer.permissions.control);
     if !granted() {
@@ -596,7 +596,7 @@ fn serve_stream(
     let serve = match &name {
         super::stream::StreamName::Provider(server) => shared.handler.provider_stream(id, server),
         super::stream::StreamName::PassThrough => shared.handler.pass_through_stream(id),
-        super::stream::StreamName::Serve(service) => shared.handler.hub_channel(id, service),
+        super::stream::StreamName::HubLink(service) => shared.handler.hub_link(id, service),
     };
     let serve = match serve {
         Ok(serve) => serve,
@@ -606,7 +606,7 @@ fn serve_stream(
     if writer.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
         return;
     }
-    // A standby channel waits idle and is no use yet. The hub logs each connection it serves.
+    // The link of a hub carries many connections, and the hub logs each one it serves.
     if !used.is_empty() {
         let entry = Entry::new(Some(id), peer_name().as_deref(), used, "ok");
         let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(&server) });
@@ -1080,18 +1080,18 @@ mod tests {
     }
 
     #[test]
-    fn a_standby_channel_comes_only_from_the_device_that_controls_this_one() {
+    fn a_hub_link_comes_only_from_the_device_that_controls_this_one() {
         use crate::remote::stream::{Service, StreamName};
         let setup = setup("stream-hub");
         setup.pair(ID_A, false, true);
         let refused = |id: &str| {
-            let (sink, code, _input) = stream_to(&setup, id, StreamName::Serve(Service::PassThrough), b"");
+            let (sink, code, _input) = stream_to(&setup, id, StreamName::HubLink(Service::PassThrough), b"");
             (code.recv_timeout(Duration::from_secs(5)).unwrap(), sink.text())
         };
         // Pairing, and Actions, are not Control, and an unknown device gets nothing.
         assert_eq!(refused(ID_A), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
         assert_eq!(refused(ID_B).1, "{\"error\":\"notPaired\"}\n");
-        // With Control, the app decides; this one holds no channels.
+        // With Control, the app decides; this one holds no links.
         set_control(&setup, ID_A, true);
         assert_eq!(refused(ID_A).1, "{\"error\":\"hubUnavailable\"}\n");
         let logged: Vec<(String, Option<String>)> = setup

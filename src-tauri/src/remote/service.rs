@@ -91,9 +91,9 @@ impl Handler for Dispatcher {
         pass_through_serve(&self.0, peer)
     }
 
-    /// A standby channel of the device that controls this one. It waits here until an app here hands
-    /// it one connection (`hub_channels`).
-    fn hub_channel(&self, peer: &str, service: &super::stream::Service) -> Result<StreamServe, &'static str> {
+    /// The link of the device that controls this one. It stays here while apps here open streams in
+    /// it (`hub_channels`).
+    fn hub_link(&self, peer: &str, service: &super::stream::Service) -> Result<StreamServe, &'static str> {
         let channels = self.0.try_state::<Service>().ok_or("hubUnavailable")?.running()?.hub_channels.clone();
         let (peer, service) = (peer.to_owned(), service.clone());
         Ok(Box::new(move |stream| channels.hold(&peer, service, stream)))
@@ -134,16 +134,16 @@ fn pass_through_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'stat
     }))
 }
 
-/// Opens the standby channels of this hub over the stream masters of each device.
+/// Opens the links of this hub, each on an SSH connection of its own.
 struct SshOpener(super::stream::SshStreams);
 
-impl super::hub::ChannelOpener for SshOpener {
+impl super::hub::LinkOpener for SshOpener {
     fn open(&self, device: &str, service: &super::stream::Service) -> Result<crate::providers::DeviceStream, &'static str> {
-        self.0.open_name(device, &super::stream::StreamName::Serve(service.clone()))
+        self.0.open_link(device, service)
     }
 }
 
-/// The app around the pool of this hub: what it shares with each device it controls, and how.
+/// The app around the links of this hub: what it shares with each device it controls, and how.
 struct HubApp(AppHandle);
 
 impl super::hub::HubServices for HubApp {
@@ -199,7 +199,7 @@ impl super::hub::HubServices for HubApp {
 
 /// What this hub shares now with each device it controls: everything that is on here, less what the
 /// person here kept back from that device. Only `devices`, the devices this Mac controls, get anything.
-/// A device with nothing on for it is left out, so its channels close.
+/// A device with nothing on for it is left out, so its links close.
 fn hub_wanted(
     devices: &[Controlled],
     pass_through_on: bool,
@@ -250,9 +250,9 @@ struct Running {
     uploads: Arc<Uploads>,
     /// The tokens of the terminal shells that the person here asked for. See `attach`.
     shell_tokens: super::attach::Tokens,
-    /// The standby channels that the device controlling this one opened here, and what it shares.
+    /// The links that the device controlling this one opened here, and what it shares.
     hub_channels: Arc<super::hub_channels::HubChannels>,
-    /// The standby channels this Mac keeps open to the devices it shares something with.
+    /// The links this Mac keeps open to the devices it shares something with.
     hub: std::sync::OnceLock<super::hub::Hub>,
 }
 
@@ -867,7 +867,7 @@ impl Service {
     }
 
     /// Saves what this Mac keeps back from a device it controls, and applies it at once: a service
-    /// kept back loses its channels, those in use too. Only the person here sets it.
+    /// kept back loses its link, and every connection in it. Only the person here sets it.
     pub fn set_hub_share(&self, id: &str, share: &super::controlled::Share) -> Result<(), &'static str> {
         DeviceId::parse(id)?;
         let running = self.running()?;
@@ -916,7 +916,7 @@ impl Service {
         Ok(running.hub_channels.set_shares(hub, shares))
     }
 
-    /// Idle standby channels of a hub for a service now.
+    /// Whether the link of a hub for a service is up now.
     pub fn hub_ready(&self, hub: &str, service: &super::stream::Service) -> bool {
         self.running().is_ok_and(|running| running.hub_channels.ready(hub, service))
     }
@@ -1184,7 +1184,7 @@ impl Service {
                 };
                 let mut remote = Remote::new(device, online);
                 let counts = running.hub.get().map(|hub| hub.counts(&device.id)).unwrap_or_default();
-                remote.share_channels = counts.idle;
+                remote.share_channels = counts.up;
                 remote.share_services = counts.services;
                 remote
             })
@@ -1549,7 +1549,7 @@ mod tests {
             assert!(service.hub_covers(ID_A, &shared));
             assert!(!service.hub_covers(ID_B, &shared), "a device this Mac does not control");
         }
-        // Nothing on here, nothing goes, so the channels close.
+        // Nothing on here, nothing goes, so the links close.
         assert!(hub_wanted(&devices, false, &[server("p-kimi", false)]).is_empty());
         // What the person here keeps back stays here. The rest still goes.
         service.set_hub_share(ID_A, &Share { no_pass_through: true, ..Default::default() }).unwrap();

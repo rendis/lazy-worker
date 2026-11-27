@@ -1763,7 +1763,7 @@ mod tests {
         /// The Pass-through of this device, while it is on.
         pass_through: Arc<Mutex<Option<crate::proxy::TestPassThrough>>>,
         log: Arc<crate::remote::log::Log>,
-        /// The standby channels that a hub opened here, as `Service` keeps them.
+        /// The links that a hub opened here, as `Service` keeps them.
         hub_channels: Arc<crate::remote::hub_channels::HubChannels>,
     }
 
@@ -1816,8 +1816,8 @@ mod tests {
             Ok(Box::new(move |stream| providers.serve_stream(&saved, &peer, stream)))
         }
 
-        /// What `Dispatcher::hub_channel` does.
-        fn hub_channel(&self, peer: &str, service: &crate::remote::stream::Service) -> Result<crate::remote::server::StreamServe, &'static str> {
+        /// What `Dispatcher::hub_link` does.
+        fn hub_link(&self, peer: &str, service: &crate::remote::stream::Service) -> Result<crate::remote::server::StreamServe, &'static str> {
             let (channels, peer, service) = (self.hub_channels.clone(), peer.to_owned(), service.clone());
             Ok(Box::new(move |stream| channels.hold(&peer, service, stream)))
         }
@@ -2019,9 +2019,9 @@ mod tests {
         ready.then_some(built)
     }
 
-    /// The built app program, when it also accepts the standby channels of a hub
-    /// (`stream serve:<service>`): with no app to ask, it says so at once. A program built before them
-    /// refuses the command, so the test skips and says why.
+    /// The built app program, when it also accepts the link of a hub (`stream mux:hub:<service>`): with
+    /// no app to ask, it says so at once. A program built before it refuses the command, so the test
+    /// skips and says why.
     fn hub_program() -> Option<PathBuf> {
         static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let built = pass_through_program()?;
@@ -2031,7 +2031,7 @@ mod tests {
                 .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
                 .env_clear()
                 .env("HOME", "/nonexistent")
-                .env("SSH_ORIGINAL_COMMAND", "stream serve:passthrough")
+                .env("SSH_ORIGINAL_COMMAND", "stream mux:hub:passthrough")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -2039,22 +2039,24 @@ mod tests {
                 !done.timed_out && done.code == Some(1) && String::from_utf8_lossy(&done.stdout).contains("appNotRunning")
             });
             if !ready {
-                eprintln!("skipped: the app program was built before the standby channels of a hub. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
+                eprintln!("skipped: the app program was built before the link of a hub. Run `cargo build --manifest-path src-tauri/Cargo.toml` first.");
             }
             ready
         });
         ready.then_some(built)
     }
 
-    /// The hub opens standby channels over its own ssh, keeping every byte that crosses.
+    /// The hub opens its links over its own ssh, keeping every byte that crosses.
     struct HubOpener {
         streams: crate::remote::stream::SshStreams,
         seen: Arc<Mutex<Vec<u8>>>,
+        opened: Arc<std::sync::atomic::AtomicUsize>,
     }
 
-    impl crate::remote::hub::ChannelOpener for HubOpener {
+    impl crate::remote::hub::LinkOpener for HubOpener {
         fn open(&self, device: &str, service: &crate::remote::stream::Service) -> Result<crate::providers::DeviceStream, &'static str> {
-            let stream = self.streams.open_name(device, &crate::remote::stream::StreamName::Serve(service.clone()))?;
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            let stream = self.streams.open_link(device, service)?;
             Ok(crate::providers::DeviceStream {
                 reader: Box::new(Tee { inner: stream.reader, seen: self.seen.clone() }),
                 writer: Box::new(Tee { inner: stream.writer, seen: self.seen.clone() }),
@@ -2124,16 +2126,18 @@ mod tests {
     }
 
     /// The whole path of the hub, with the built program as the helper of the device and the test
-    /// process as the hub. The hub opens standby channels to the device over its own ssh; the device
-    /// app holds them and hands one connection of an app there to each. A provider answers with the key
-    /// of the hub, which never crosses; the Pass-through of the hub refuses a target on its own machine;
-    /// unsharing ends the channels at once; and with nothing shared the device reaches nothing.
+    /// process as the hub. The hub opens one link for each service to the device over its own ssh;
+    /// the device app holds them, and each connection of an app there is one stream in a link. A
+    /// provider answers with the key of the hub, which never crosses; the Pass-through of the hub
+    /// refuses a target on its own machine; thirty tunnels at once share one link; unsharing ends the
+    /// links at once; and with nothing shared the device reaches nothing.
     #[test]
-    fn the_hub_serves_a_device_over_standby_channels_that_only_the_hub_opens() {
+    fn the_hub_serves_a_device_over_one_link_for_each_service_that_only_the_hub_opens() {
         use crate::{
             providers::{launch::{self, Client}, test_providers, DeviceStreams, MemoryKeys, ProviderServer, StreamTarget},
             remote::{
                 hub::{Hub, Limits, LIMITS},
+                mux,
                 hub_channels::HubStreams,
                 peers::testing::{peer as known, ID_A},
                 stream::Service,
@@ -2186,7 +2190,12 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let events = Arc::new(Mutex::new(Vec::new()));
         let found = destination.clone();
-        let opener = HubOpener { streams: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))), seen: seen.clone() };
+        let sessions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let opener = HubOpener {
+            streams: crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone()))),
+            seen: seen.clone(),
+            opened: sessions.clone(),
+        };
         let services = TestHub {
             device: peer().as_str().to_owned(),
             shared: shared.clone(),
@@ -2195,9 +2204,7 @@ mod tests {
             channels: rig.hub_channels.clone(),
             events: events.clone(),
         };
-        let limits = Limits { idle_pass_through: 2, idle_provider: 2, per_device: 8, tick: Duration::from_millis(50), ..LIMITS };
-        assert!(2 + 2 <= limits.per_device);
-        let hub = Hub::start(opener, services, limits);
+        let hub = Hub::start(opener, services, Limits { tick: Duration::from_millis(50), ..LIMITS });
         let until = |what: &str, check: &dyn Fn() -> bool| {
             let deadline = Instant::now() + Duration::from_secs(30);
             while !check() {
@@ -2206,10 +2213,7 @@ mod tests {
             }
         };
         let provider = Service::Provider(server.id.clone());
-        until("standby channels on the device", &|| {
-            rig.hub_channels.idle(ID_A, &Service::PassThrough) == 2
-                && rig.hub_channels.idle(ID_A, &provider) == 2
-        });
+        until("links on the device", &|| rig.hub_channels.ready(ID_A, &Service::PassThrough) && rig.hub_channels.ready(ID_A, &provider));
         until("the device was told", &|| rig.hub_channels.shares(ID_A).is_some_and(|shares| shares.providers.len() == 1));
 
         // The device: Claude Code with the provider of the hub, through a gateway of its launch.
@@ -2247,8 +2251,7 @@ mod tests {
         let upstream = upstream_requests.lock().unwrap()[0].to_ascii_lowercase();
         assert!(upstream.contains(&format!("authorization: bearer {}", KEY.to_ascii_lowercase())), "{upstream}");
         assert!(!upstream.contains(&token.to_ascii_lowercase()), "{upstream}");
-        // One channel carried that one request, and a new one took its place.
-        until("replaced", &|| rig.hub_channels.idle(ID_A, &provider) == 2);
+        until("the stream ended", &|| rig.hub_channels.streams(ID_A, &provider) == 0);
 
         // The Pass-through of the hub refuses a target on its own machine.
         let mut tunnel = streams.open(ID_A, StreamTarget::PassThrough).unwrap();
@@ -2267,24 +2270,53 @@ mod tests {
         assert!(refused.starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 403"), "{refused}");
         tunnel.end.close();
 
+        // Thirty tunnels at once, as a desktop app opens them, all ride the one link of the Pass-through.
+        let tunnels: Vec<Result<crate::providers::DeviceStream, &'static str>> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..30)
+                .map(|_| {
+                    let streams = streams.clone();
+                    scope.spawn(move || {
+                        let mut tunnel = streams.open(ID_A, StreamTarget::PassThrough)?;
+                        tunnel.writer.write_all(b"CONNECT 127.0.0.1:22 HTTP/1.1\r\nHost: 127.0.0.1:22\r\n\r\n").map_err(|_| "write")?;
+                        let mut seen = Vec::new();
+                        let mut chunk = [0u8; 512];
+                        while !String::from_utf8_lossy(&seen).contains("HTTP/1.1 403") {
+                            match tunnel.reader.read(&mut chunk) {
+                                Ok(0) | Err(_) => return Err("no answer"),
+                                Ok(read) => seen.extend_from_slice(&chunk[..read]),
+                            }
+                        }
+                        Ok(tunnel)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+        });
+        let failed: Vec<_> = tunnels.iter().filter_map(|tunnel| tunnel.as_ref().err()).collect();
+        assert!(failed.is_empty(), "{failed:?}");
+        // The tunnel before them may still end.
+        until("thirty streams on one link", &|| rig.hub_channels.streams(ID_A, &Service::PassThrough) == 30);
+        drop(tunnels);
+        assert_eq!(sessions.load(Ordering::SeqCst), 2, "one SSH session for each service");
+        let log = fs::read_to_string(&sshd.log).unwrap();
+        assert!(!log.contains("no more sessions") && !log.contains("Maxstartups"), "{log}");
+        assert!(mux::MAX_STREAMS > 30);
+
         // What crossed holds the request and the answer, never the key or the token.
         let crossed = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
         assert!(crossed.contains(PROMPT) && crossed.contains("event: first"), "{crossed}");
         assert!(!crossed.contains(KEY) && !crossed.contains(&token), "{crossed}");
         assert!(!crossed.to_ascii_lowercase().contains("authorization"), "{crossed}");
         let served = events.lock().unwrap().iter().filter(|(event, outcome)| event == "hubShareServed" && outcome == "ok").count();
-        assert_eq!(served, 2, "{:?}", events.lock().unwrap());
+        assert_eq!(served, 32, "{:?}", events.lock().unwrap());
 
-        // Unsharing ends the channels at once, and then the device reaches nothing.
+        // Unsharing ends the links at once, and then the device reaches nothing.
         let cut = Instant::now();
         shared.lock().unwrap().clear();
         hub.sync_now();
-        until("cut", &|| {
-            rig.hub_channels.idle(ID_A, &Service::PassThrough) == 0
-                && rig.hub_channels.idle(ID_A, &provider) == 0
-        });
+        until("cut", &|| !rig.hub_channels.ready(ID_A, &Service::PassThrough) && !rig.hub_channels.ready(ID_A, &provider));
         eprintln!("cut after {:?}", cut.elapsed());
-        assert!(cut.elapsed() < Duration::from_secs(5), "the channels outlived the share");
+        assert!(cut.elapsed() < Duration::from_secs(5), "the links outlived the share");
         until("told nothing", &|| rig.hub_channels.shares(ID_A).is_none());
         assert_eq!(streams.open(ID_A, StreamTarget::PassThrough).err(), Some("hubNotShared"));
 

@@ -50,3 +50,9 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
 # The version that reqwest already uses. The check of a device's Pass-through asks the trust store of this Mac through it.
 rustls-platform-verifier = "0.7.1"
+# One multiplexed link per device and service (`remote::mux`): yamux of libp2p, whose streams each
+# have a buffer and a window of their own. It runs on tokio, which Tauri already runs, with the
+# features that the app already builds, and reaches yamux through the `compat` traits of tokio-util.
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
+tokio-util = { version = "0.7.20", default-features = false, features = ["compat"] }
+yamux = "0.14.1"
