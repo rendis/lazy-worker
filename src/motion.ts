@@ -1,5 +1,6 @@
 // The motion of the whole interface: one easing, one set of durations, and one reduced-motion query. The same values
-// are the `--motion-*` properties in style.css. Every animation in TypeScript takes its timing from here.
+// are the `--motion-*` properties in style.css, which also holds the CSS-only `--motion-fast` and `--motion-glide`.
+// Every animation in TypeScript takes its timing from here.
 // The helpers below fade a text that changes and content that swaps with other content. They apply at once when the
 // user prefers reduced motion or the node is not on screen.
 
