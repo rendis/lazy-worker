@@ -63,14 +63,8 @@ impl Handler for Dispatcher {
         self.0.try_state::<Service>().ok_or("askpassNoKey")?.askpass(caller, prompt)
     }
 
-    fn attach(&self, peer: &str, token: &str) -> Result<(super::ssh::ShellName, Vec<String>), &'static str> {
+    fn attach(&self, peer: &str, token: &str) -> Result<StreamServe, &'static str> {
         self.0.try_state::<Service>().ok_or("shellUnavailable")?.attach(peer, token)
-    }
-
-    fn detach(&self, peer: &str, name: &super::ssh::ShellName) {
-        if let Some(service) = self.0.try_state::<Service>() {
-            service.detach(peer, name);
-        }
     }
 
     fn shell_ended(&self, peer: &str) {
@@ -356,8 +350,7 @@ impl Service {
             (Some(home), Some(helper)) => AuthorizedKeys::new(home, helper),
             _ => Err("helperPathInvalid"),
         };
-        // A grant that ended while the app was not running is revoked before anything else. The
-        // lines are rendered again right after, so they lose `pty` with it.
+        // A grant that ended while the app was not running is revoked before anything else.
         for id in peers.shell_expired(now()) {
             if let Some(peer) = peers.get(&id) {
                 if peers.set_shell(&id, None).is_ok() {
@@ -374,7 +367,8 @@ impl Service {
             }
         }
         // After a move of the app, the lines must name the new program, and a managed line that
-        // this app did not write goes.
+        // this app did not write goes. A line of an older build that still carries `pty` is
+        // written again without it.
         if let Ok(keys) = &keys {
             let _ = keys.refresh_all(&peers.list(), &peers.networks());
         }
@@ -396,6 +390,11 @@ impl Service {
             layout.devices_file(),
             Arc::new(SshProbe::new(layout.clone())),
         );
+        // The host file of a try or a pairing that a crash left behind, or of a device that is gone.
+        if let Ok(store) = &controlled {
+            let devices: Vec<DeviceId> = store.list().iter().filter_map(|device| DeviceId::parse(&device.id).ok()).collect();
+            ssh::sweep_hosts(layout, &devices);
+        }
         // New links ask the store which address of a device answers.
         let routes = controlled.as_ref().ok().cloned();
         let device_streams = routes.clone().map(|store| {
@@ -703,8 +702,8 @@ impl Service {
     }
 
     /// Grants a full shell to a device for `minutes` (1 to 1440), or until it is turned off. The
-    /// line of the device gets `pty` first in memory and then on disk, and a line that cannot be
-    /// written leaves the grant as it was.
+    /// line of the device stays as it is: no line carries `pty`, and the helper there opens its own
+    /// terminal while the grant lasts.
     pub fn grant_shell(&self, id: &str, minutes: Option<u32>) -> Result<ShellGrant, &'static str> {
         DeviceId::parse(id)?;
         if minutes.is_some_and(|minutes| !(1..=MAX_SHELL_MINUTES).contains(&minutes)) {
@@ -715,13 +714,7 @@ impl Service {
         let until = minutes.map_or(ShellUntil::OFF, |minutes| {
             ShellUntil::At(now() + u64::from(minutes) * 60)
         });
-        let previous = running.peers.set_shell(id, Some(until))?;
-        let outcome = self.rewrite_line(running, id);
-        if let Err(code) = outcome {
-            let _ = running.peers.set_shell(id, previous);
-            let _ = running.log.append(&Entry::new(Some(id), Some(&name), "shellGranted", code));
-            return Err(code);
-        }
+        running.peers.set_shell(id, Some(until))?;
         let _ = running.log.append(&Entry::new(Some(id), Some(&name), "shellGranted", "ok"));
         Ok(ShellGrant { until })
     }
@@ -993,7 +986,7 @@ impl Service {
         Ok(Arc::new(super::hub_channels::HubStreams(self.running()?.hub_channels.clone())))
     }
 
-    /// Writes the line of a peer again, with `pty` or without it as its grant says.
+    /// Writes the line of a peer again, as its access says.
     fn rewrite_line(&self, running: &Running, id: &str) -> Result<(), &'static str> {
         let peer = running.peers.get(id).ok_or("notPaired")?;
         running
@@ -1003,7 +996,7 @@ impl Service {
             .and_then(|keys| keys.install(&peer, &running.peers.networks()))
     }
 
-    /// Takes the grant away, ends the open shell sessions, and writes the line without `pty`. The
+    /// Takes the grant away, ends the open shell sessions, and writes every managed line again. The
     /// access ends first, in memory and on the open connections. Does nothing when there is no grant.
     fn end_shell(&self, running: &Running, id: &str, event: &str) -> Result<(), &'static str> {
         let name = running.peers.get(id).ok_or("notPaired")?.name;
@@ -1121,30 +1114,18 @@ impl Service {
         shell::open(&running.layout, &program, &peer, &token)
     }
 
-    /// Opens the master of one shell session for a terminal that the person here started, and
-    /// answers its name and the ssh arguments that attach to it. The token works once. The caller
-    /// was checked by the server to be this app's program.
-    pub fn attach(&self, id: &str, token: &str) -> Result<(super::ssh::ShellName, Vec<String>), &'static str> {
+    /// Opens a shell on a device that this one controls, for a terminal that the person here
+    /// started, and answers what relays it. The token works once. The caller was checked by the
+    /// server to be this app's program. The shell has an ssh connection of its own, so the device
+    /// checks the grant when it connects. It waits for the login, so the server calls it on the
+    /// thread of the connection.
+    pub fn attach(&self, id: &str, token: &str) -> Result<StreamServe, &'static str> {
         let peer = DeviceId::parse(id)?;
         let running = self.running()?;
         running.shell_tokens.take(id, token)?;
         let destination = self.device(id).ok_or("notPermitted")?.destination()?;
-        let name = super::ssh::ShellName::random()?;
-        super::ssh::open_shell_master(&running.layout, &destination, &peer, &name)?;
-        let command = super::ssh::shell_command(&running.layout, &destination, &peer, &name)?;
-        let args = command
-            .get_args()
-            .map(|arg| arg.to_str().map(str::to_owned).ok_or("shellUnavailable"))
-            .collect::<Result<Vec<String>, _>>()?;
-        Ok((name, args))
-    }
-
-    /// Closes the master of a shell session when its terminal ended.
-    pub fn detach(&self, id: &str, name: &super::ssh::ShellName) {
-        let (Ok(peer), Ok(running)) = (DeviceId::parse(id), self.running()) else { return };
-        if let Some(destination) = self.device(id).and_then(|device| device.destination().ok()) {
-            super::ssh::close_shell_master(&running.layout, &destination, &peer, name);
-        }
+        let opened = super::attach::open(&running.layout, &destination, &peer)?;
+        Ok(Box::new(move |socket| opened.serve(socket)))
     }
 
     /// Opens the screen of a device that this one controls, in Screen Sharing, through a listener
@@ -1315,6 +1296,9 @@ impl Service {
             streams.cut(id);
         }
         running.clients.close(id);
+        if let Ok(server) = &running.server {
+            server.close_terminals(id);
+        }
         // The device is gone either way. A step that fails is reported after the others ran.
         let unpinned = known_hosts::unpin(&running.layout, &device_id);
         let stopped = device.destination().and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id));
@@ -1790,7 +1774,7 @@ mod tests {
     const FROM: &str = "from=\"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fc00::/7,fe80::/10\"";
 
     #[test]
-    fn a_grant_and_its_end_rewrite_the_line_with_and_without_pty_and_are_logged() {
+    fn a_grant_and_its_end_keep_the_line_without_pty_and_are_logged() {
         let fixture = fixture("svc-shell-line");
         let service = &fixture.service;
         let command = format!(
@@ -1800,7 +1784,8 @@ mod tests {
         assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
         let grant = service.grant_shell(ID_A, Some(60)).unwrap();
         assert!(matches!(grant.until, ShellUntil::At(end) if end > now() + 3500 && end <= now() + 3600));
-        assert_eq!(line_of(&fixture, ID_A), format!("restrict,pty,{FROM},{command}"));
+        // sshd never makes a terminal: the line has the same bytes while the grant lasts.
+        assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
         assert!(service.controllers()[0].permissions.shell && service.controllers()[0].shell == Some(grant));
         assert_eq!(service.shell_of(ID_A), Some(grant));
         service.revoke_shell(ID_A).unwrap();
@@ -1808,7 +1793,7 @@ mod tests {
         assert!(service.shell_of(ID_A).is_none() && !service.controllers()[0].permissions.shell);
         // Until turned off has no end time.
         assert_eq!(service.grant_shell(ID_A, None).unwrap().until, ShellUntil::OFF);
-        assert!(line_of(&fixture, ID_A).starts_with("restrict,pty,"));
+        assert_eq!(line_of(&fixture, ID_A), format!("restrict,{FROM},{command}"));
         service.revoke_shell(ID_A).unwrap();
         // Ending it again changes nothing and logs nothing.
         let before = requests(&fixture).len();
@@ -1832,16 +1817,17 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_cannot_be_written_leaves_no_grant() {
+    fn a_grant_needs_no_change_of_the_file_of_keys() {
         let fixture = fixture("svc-shell-fail");
         let file = fixture.home.join(".ssh/authorized_keys");
+        let before = fs::read(&file).unwrap();
         let moved = fixture.home.join("elsewhere");
         fs::rename(&file, &moved).unwrap();
         std::os::unix::fs::symlink(&moved, &file).unwrap();
-        assert_eq!(fixture.service.grant_shell(ID_A, Some(5)).map(|_| ()), Err("authorizedKeysUnsafe"));
-        assert!(fixture.service.shell_of(ID_A).is_none());
-        assert!(!fixture.service.controllers()[0].permissions.shell);
-        assert_eq!(requests(&fixture), [("shellGranted".to_owned(), "authorizedKeysUnsafe".to_owned())]);
+        assert_eq!(fixture.service.grant_shell(ID_A, Some(5)).map(|_| ()), Ok(()));
+        assert!(fixture.service.shell_of(ID_A).is_some());
+        assert_eq!(fs::read(&moved).unwrap(), before);
+        assert_eq!(requests(&fixture), [("shellGranted".to_owned(), "ok".to_owned())]);
     }
 
     #[test]
@@ -1861,12 +1847,11 @@ mod tests {
         service.tick(now());
         service.tick(now());
         assert_eq!(failures(), 1, "a retry that fails logs nothing more");
-        assert!(fs::read_to_string(&moved).unwrap().contains("pty,"), "the line still has pty");
-        // The file is fine again, and the next tick writes the line without pty.
+        // The file is fine again, and the next tick writes every managed line again.
         fs::remove_file(&file).unwrap();
         fs::rename(&moved, &file).unwrap();
         service.tick(now());
-        assert!(!line_of(&fixture, ID_A).contains("pty"));
+        assert!(line_of(&fixture, ID_A).starts_with("restrict,from="));
         assert!(service.running().unwrap().line_needs_rewrite.lock().unwrap().is_empty());
         // Nothing is written on the ticks after that.
         let written = fs::read_to_string(&file).unwrap();
@@ -1948,7 +1933,8 @@ mod tests {
         fs::create_dir(&short).unwrap();
         fs::set_permissions(&short, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         let layout = Layout::for_paths(short.clone(), None);
-        // The state of an earlier run: a grant that ended, one that has not, and the lines with `pty`.
+        // The state of an earlier run: a grant that ended, one that has not, and the lines with `pty`
+        // that builds before the shell passed through the app wrote.
         {
             let peers = Peers::open(layout.peers_file()).unwrap();
             peers.insert(peer(ID_A, "Studio")).unwrap();
@@ -1957,17 +1943,18 @@ mod tests {
             peers.set_shell(ID_B, Some(ShellUntil::At(now() + 3600))).unwrap();
             let keys = AuthorizedKeys::new(home.clone(), PathBuf::from("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker")).unwrap();
             for id in [ID_A, ID_B] {
-                let mut stale = peers.get(id).unwrap();
-                stale.permissions.shell = true;
-                keys.install(&stale, &[]).unwrap();
+                keys.install(&peers.get(id).unwrap(), &[]).unwrap();
             }
-            assert!(fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap().matches("restrict,pty,").count() == 2);
+            let file = home.join(".ssh/authorized_keys");
+            let old = fs::read_to_string(&file).unwrap().replace("restrict,from=", "restrict,pty,from=");
+            fs::write(&file, old).unwrap();
+            assert!(fs::read_to_string(&file).unwrap().matches("restrict,pty,").count() == 2);
         }
         let service = Service::for_test(&layout, home.clone(), Deny);
         let keys = fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
         let line = |id: &str| keys.lines().find(|line| line.ends_with(&format!("lazy-worker:{id}"))).unwrap().to_owned();
-        assert!(!line(ID_A).contains("pty"), "the ended grant lost pty");
-        assert!(line(ID_B).starts_with("restrict,pty,"), "the grant that lasts keeps it");
+        // Every line loses `pty` at launch, the line of a grant that lasts too.
+        assert!(!line(ID_A).contains("pty") && !line(ID_B).contains("pty"), "{keys}");
         assert!(service.shell_of(ID_A).is_none() && service.shell_of(ID_B).is_some());
         let log = service.log().unwrap();
         assert_eq!((log[0].request.as_str(), log[0].peer.as_deref(), log[0].outcome.as_str()), ("shellExpired", Some(ID_A), "ok"));
