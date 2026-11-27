@@ -194,6 +194,9 @@ export function mountProxy(host: Host) {
   const logTip = element("proxy-log-tip");
   const logWindowCount = element("proxy-log-window-count");
   const logClose = element<HTMLButtonElement>("proxy-log-close");
+  const logCopy = element<HTMLButtonElement>("proxy-log-copy");
+  const logCopyTip = element("proxy-log-copy-tip");
+  let logCopied = 0;
   // One window shows the route list of the card that opened it. Each card keeps its list and moves it in.
   const routePanel = element("proxy-route-window");
   const routeTitle = element("proxy-route-title");
@@ -1025,6 +1028,22 @@ export function mountProxy(host: Host) {
     return running || providers.anyOn() || log.length > 0;
   }
 
+  /**
+   * The list of the window as plain text, one request to a line: when, who, where, and how it ended. It holds what the
+   * window shows and nothing else, for pasting somewhere to look at it.
+   */
+  function logText(): string {
+    return logRows().map(row => {
+      const when = new Date(row.entry.time * 1000).toISOString();
+      if (row.kind === "provider") {
+        const { entry } = row;
+        return [when, entry.server, `${entry.bytesIn + entry.bytesOut} B`, String(entry.status)].join("\t");
+      }
+      const { entry } = row;
+      return [when, entry.peer, entry.target || "-", entry.outcome, entry.reason ?? ""].join("\t").trimEnd();
+    }).join("\n");
+  }
+
   /** The window over the view lists the requests, which a row cannot hold. */
   function renderWindow(): void {
     const rows = logRows();
@@ -1035,6 +1054,10 @@ export function mountProxy(host: Host) {
     if (!logOpen) return;
     windowTitle.textContent = host.translate("proxyLog");
     logWindowCount.textContent = count;
+    const copyWord = host.translate(performance.now() - logCopied < 1800 ? "proxyLogCopied" : "proxyLogCopy");
+    logCopyTip.dataset.tip = copyWord;
+    logCopy.setAttribute("aria-label", copyWord);
+    logCopy.disabled = rows.length === 0;
     windowNote.textContent = host.translate("proxyLogNote");
     windowNote.hidden = false;
     sync("window", [serving(), rows, host.translate("logOk")], () => {
@@ -2336,6 +2359,14 @@ export function mountProxy(host: Host) {
     else if (!view.hidden && previous?.isConnected) previous.focus();
   }
   logToggle.addEventListener("click", () => setLogOpen(true));
+  logCopy.addEventListener("click", () => {
+    // The app writes it to the pasteboard itself: the web clipboard drops a click that waited.
+    void desktop.copyText(logText()).then(() => {
+      logCopied = performance.now();
+      renderWindow();
+      window.setTimeout(renderWindow, 1900);
+    }, () => undefined);
+  });
   // The server's card in Tools leads to the server, whatever role was showing last.
   serverCard.addEventListener("click", event => {
     if (!(event.target as Element).closest(".tool-row-link") || settings?.role === "server" || locked) return;
