@@ -1,12 +1,13 @@
 import { desktop, type ProviderTest } from "./desktop";
 import type { Message } from "./messages";
-import { anyIcon, h, icon } from "./cards";
+import { h, icon, loginMark } from "./cards";
 import { errorKey } from "./providers";
 
 /**
- * The Claude sign-in of this Mac as a hub: a card among the servers and a panel in the shared modal. The person pastes
- * the token of `claude setup-token`. It goes to the Keychain and never comes back: the panel only says that it is saved.
- * Each device that may use it is chosen in Devices, in its Share tab.
+ * The Claude sign-in of this Mac as a hub: the Claude login row of the Pass-through, and a panel in the shared modal.
+ * Sign in runs `claude setup-token` in the app, which keeps the token it prints in the Keychain. The panel takes a pasted
+ * token instead, when that sign-in cannot finish. The token never comes back: the row only says that it is saved. The
+ * share switch turns it on or off for every device this Mac controls. Devices, in its Share tab, sets it per device.
  */
 export type ClaudePlanHost = {
   translate(key: Message): string;
@@ -17,6 +18,11 @@ export type ClaudePlanHost = {
   openModal(trigger: HTMLElement): void;
   closeModal(): void;
   openDevices(): void;
+  /** The devices this Mac controls, and how many of them get the sign-in. */
+  share(): { devices: number; shared: number };
+  setShared(on: boolean): Promise<void>;
+  /** The sign-in came or went, so what shows it renders again. */
+  changed(): void;
 };
 
 export function mountClaudePlan(host: ClaudePlanHost) {
@@ -33,17 +39,66 @@ export function mountClaudePlan(host: ClaudePlanHost) {
     return node;
   };
 
-  const nameId = "claude-plan-name";
-  const link = h("button", {
-    type: "button", class: "tool-row-link", "aria-labelledby": nameId, "aria-haspopup": "dialog", "aria-expanded": "false",
-    "aria-controls": "proxy-modal",
+  let signingIn = false;
+  let signInError: Message | undefined;
+  let signingOut = false;
+  // The Claude login row of the Pass-through: Sign in while signed out, and a share switch once signed in.
+  const loginNote = h("span", { class: "proxy-login-note" });
+  const pasteLink = word("button", "claudePasteToken", { type: "button", class: "text-link" });
+  const signIn = h("button", { type: "button", class: "access-action" }, icon("log-in"), word("span", "claudeSignIn"));
+  const shareInput = h("input", { type: "checkbox", role: "switch", "aria-labelledby": "claude-login-label" });
+  const shareTip = h("span", { class: "tip" }, h("label", { class: "switch" }, shareInput, h("span", { "aria-hidden": "true" })));
+  const signOut = h("button", { type: "button", class: "icon-button" }, icon("log-out"));
+  const signOutTip = h("span", { class: "tip" }, signOut);
+  const confirmOut = word("button", "claudeSignOut", { type: "button", class: "text-link danger-link" });
+  const keepIn = word("button", "cancel", { type: "button", class: "text-link" });
+  const confirmLine = h("span", { class: "provider-key-links" },
+    word("span", "claudeSignOutConfirm", { class: "setting-note provider-warning" }), confirmOut, keepIn);
+  const login = [
+    loginMark("claude"),
+    h("div", {}, word("span", "claudeLogin", { class: "setting-label", id: "claude-login-label" }),
+      h("p", { class: "setting-note proxy-login-line" }, loginNote, pasteLink)),
+    h("span", { class: "proxy-login-end" }, signIn, confirmLine, signOutTip, shareTip),
+  ];
+  signIn.addEventListener("click", () => {
+    if (signingIn) return;
+    signingIn = true;
+    signInError = undefined;
+    render();
+    // The person approves in the browser. The app keeps the token, and this page never sees it.
+    void desktop.signInClaudePlan().catch(error => {
+      signInError = errorKey(error, "claudeSignInFailed");
+    }).then(async () => {
+      signingIn = false;
+      await refresh();
+      host.changed();
+    });
   });
-  const cardNote = h("span", { class: "provider-card-note" });
-  const card = h("div", { class: "tool-row proxy-card provider-card claude-plan-card" },
-    link,
-    h("span", { class: "tool-name" }, anyIcon("claude"), word("strong", "claudePlanTitle", { id: nameId })),
-    h("span", { class: "proxy-card-line" }, cardNote));
-  link.addEventListener("click", () => host.openModal(link));
+  // The switch keeps the choice while each device saves it, so a render in between does not undo it.
+  let sharePending: boolean | undefined;
+  shareInput.addEventListener("change", () => {
+    sharePending = shareInput.checked;
+    void host.setShared(sharePending).then(() => {
+      sharePending = undefined;
+      render();
+    });
+  });
+  signOut.addEventListener("click", () => {
+    signingOut = true;
+    render();
+    keepIn.focus();
+  });
+  keepIn.addEventListener("click", () => {
+    signingOut = false;
+    render();
+    signOut.focus();
+  });
+  confirmOut.addEventListener("click", () => void run(async () => {
+    signingOut = false;
+    await desktop.deleteClaudePlan();
+    test = undefined;
+  }).then(() => host.changed()));
+  pasteLink.addEventListener("click", () => host.openModal(pasteLink));
 
   const input = h("input", {
     class: "field provider-field", type: "password", autocomplete: "off", spellcheck: "false", id: "claude-plan-token",
@@ -161,10 +216,25 @@ export function mountClaudePlan(host: ClaudePlanHost) {
     }
     const locked = host.lockTip();
     const has = saved === true;
-    const note = t(saved === undefined ? "claudePlanUnknown" : has ? "claudePlanSavedNote" : "claudePlanNotSet");
-    if (cardNote.textContent !== note) cardNote.textContent = note;
-    cardNote.toggleAttribute("data-warning", saved === false);
-    link.disabled = Boolean(locked);
+    const share = host.share();
+    const note = t(signingIn ? "claudeLoginWaiting" : signInError ?? (saved === undefined ? "claudePlanUnknown"
+      : !has ? "claudeLoginOut" : share.devices > 0 && share.shared > 0 ? "claudeLoginShared" : "claudeLoginKept"));
+    if (loginNote.textContent !== note) loginNote.textContent = note;
+    loginNote.toggleAttribute("data-warning", signInError !== undefined);
+    pasteLink.hidden = has || signInError === undefined;
+    signIn.hidden = has;
+    signIn.disabled = signingIn || Boolean(locked);
+    signIn.setAttribute("aria-busy", String(signingIn));
+    shareTip.hidden = !has || signingOut;
+    signOutTip.hidden = !has || signingOut;
+    confirmLine.hidden = !has || !signingOut;
+    // Sharing is on by default, so with no device yet the switch shows on and waits for one.
+    shareInput.checked = sharePending ?? (share.devices === 0 || share.shared > 0);
+    shareInput.disabled = Boolean(locked) || share.devices === 0;
+    shareTip.dataset.tip = locked ?? t(share.devices === 0 ? "internetAccessNoMac" : "claudeLoginShare");
+    signOut.disabled = Boolean(locked);
+    signOut.setAttribute("aria-label", t("claudeSignOut"));
+    signOutTip.dataset.tip = locked ?? t("claudeSignOut");
     input.hidden = has;
     save.hidden = has;
     savedLinks.hidden = !has || removing;
@@ -180,8 +250,10 @@ export function mountClaudePlan(host: ClaudePlanHost) {
   }
 
   return {
-    card,
+    login,
     panel,
+    /** Whether this Mac keeps a Claude sign-in. */
+    saved: (): boolean => saved === true,
     refresh,
     render,
     /** Nothing typed stays once the panel closes or shows something else. */
@@ -194,7 +266,6 @@ export function mountClaudePlan(host: ClaudePlanHost) {
       (saved ? testButton : input).focus();
     },
     setOpen(open: boolean): void {
-      link.setAttribute("aria-expanded", String(open));
       panel.hidden = !open;
     },
     heading(): { title: string; note: string } {

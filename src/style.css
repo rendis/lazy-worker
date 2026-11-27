@@ -1436,7 +1436,6 @@ h1:focus { outline: none; }
 }
 .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name .brand-icon { width: 19px; height: 19px; }
-.proxy-app-state { display: inline-flex; align-items: center; gap: 4px; color: var(--secondary); font-size: 13px; }
 .open-button {
   display: inline-flex;
   align-items: center;
@@ -1902,16 +1901,11 @@ h1:focus { outline: none; }
 .proxy-card-line { grid-area: status; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
 /* The port comes first: the status after it keeps room for its longest word, so the line never shifts. */
 .proxy-card-port { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
-.proxy-card-form { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 13px; }
-.proxy-card-line .proxy-app-state:not([hidden])::before { content: "·"; margin-inline-end: 4px; color: var(--secondary); }
 /* The state of a client sits over the card's link, so its tip opens. The rest of the line still opens the card. */
 .proxy-app-card .proxy-card-line { position: relative; z-index: 3; pointer-events: none; }
 /* A card whose state shows its tip rises over the cards after it. */
-.proxy-app-card:has(.proxy-app-state:is(:hover, :focus-visible)) { z-index: 4; }
-.proxy-app-card .proxy-app-state { pointer-events: auto; }
-.proxy-app-card .proxy-app-state[data-tip]::after { right: auto; left: 0; }
 .proxy-card-open { grid-area: power; z-index: 2; justify-self: end; }
-.proxy-card[data-missing] :is(.tool-name, .proxy-card-form) { opacity: .55; }
+.proxy-card[data-missing] .tool-name { opacity: .55; }
 .proxy-requests { margin-top: 12px; border-top: 1px solid var(--hairline); }
 .proxy-add-card {
   position: relative;
@@ -2223,12 +2217,8 @@ h1:focus { outline: none; }
 .provider-save-error { margin: 0; color: var(--pending-color); }
 .provider-save-error:empty { display: none; }
 
-/* Where does it go: one radio list grouped by computer. Each option is a radio, a mark, a title, and a hint. */
-.route-head { align-items: start; border-bottom: 0; padding-bottom: 2px; }
-.route-head > .lucide { margin-top: 2px; }
-.route-head-text { display: grid; gap: 2px; min-width: 0; }
+/* The route list under a client's chip, grouped by computer. Each option is a radio, a mark, a title, and a hint. */
 .route-head-title { display: inline-flex; align-items: center; gap: 6px; }
-.route-tip[data-tip]::after { max-width: 290px; white-space: pre-line; }
 .route-list { display: grid; padding: 2px 0 8px 32px; border-bottom: 1px solid var(--hairline); }
 .route-group { display: grid; gap: 2px; padding-top: 6px; }
 .route-heading { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--text); font-size: 13px; font-weight: 650; }
@@ -2315,18 +2305,12 @@ h1:focus { outline: none; }
 .route-tls-again-tip { display: grid; opacity: 0; visibility: hidden; transition: opacity var(--selection-duration) var(--selection-easing), visibility 0s var(--selection-duration); }
 .route-end:is([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { opacity: 1; visibility: visible; transition-delay: 0s; }
 .route-group[data-unavailable] .route-options .route-power-tip { pointer-events: auto; }
-.route-head-text { flex: 1; }
-.route-refresh-tip { align-self: center; margin-inline-start: auto; }
-.route-refresh-tip[data-tip]::after { right: -4px; }
-.route-refresh[aria-busy="true"] .lucide { animation: route-spin 1s linear infinite; }
-@keyframes route-spin { to { transform: rotate(360deg); } }
-.route-details > div > .route-models { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 12px; padding: 4px 10px 6px 36px; }
+.route-models { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 12px; }
 .route-models-title { padding-top: 10px; color: var(--secondary); font-size: 13px; }
 .route-models-lines { display: grid; }
 .route-models .client-line { padding-inline-start: 0; }
 .route-models .client-variables { grid-column: 1 / -1; margin-inline-start: 0; }
 .route-empty { margin: 2px 0 4px; padding-inline-start: 10px; }
-.route-note { margin: 6px 0 0; color: var(--pending-color); }
 .route-option.reason[data-tip]::after { right: 6px; }
 /* Each option has its own layer, so the one that shows a tip rises above the options under it. */
 .route-option:is(:hover, :focus-within) { z-index: 1; }
@@ -2565,3 +2549,141 @@ h1:focus { outline: none; }
 .copy-list time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .copy-line { overflow: hidden; color: var(--secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .proxy-command-main > code[data-muted] { color: var(--secondary); }
+
+/* A client card keeps one size: its name, the chip of its route, one status line, then Quick start, copy, and Open. */
+.tool-catalog > .proxy-app-card {
+  grid-template-areas:
+    "name name name"
+    "chip chip chip"
+    "status status status"
+    "include . power";
+  gap: 8px;
+}
+.proxy-app-card[data-picking] { z-index: 6; }
+.proxy-app-card[data-picking] .route-chip-wrap { z-index: 5; }
+.route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
+.route-chip-tip { display: block; }
+.route-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  transition: border-color .16s ease;
+}
+.route-chip:hover:enabled, .route-chip[aria-expanded="true"] { border-color: var(--secondary); }
+.route-chip:disabled { color: var(--secondary); }
+.route-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--secondary); transition: background-color var(--selection-duration) var(--selection-easing); }
+.route-chip-dot[data-state="ok"] { background: var(--online); }
+.route-chip-dot[data-state="warning"] { background: var(--pending-color); }
+.route-chip-text { flex: 1; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.route-chip > .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
+.route-chip[aria-expanded="true"] > .lucide { transform: rotate(180deg); }
+/* The list opens over the cards under it. Closed, it has no height, so it never adds to the scroll area. */
+.route-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: -8px;
+  width: max(calc(100% + 16px), 310px);
+  max-height: 360px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 4px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 14px 34px var(--shadow);
+  animation: route-popover-in .16s ease-out;
+}
+.route-popover[hidden] { display: none; }
+/* The cards of the last column open their list toward the view, so it never runs past its edge. */
+.proxy-app-card:nth-child(3n) .route-popover { left: auto; right: -8px; }
+@keyframes route-popover-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .route-popover { animation: none; } }
+.route-popover .route-list { padding: 0; border: 0; }
+.route-popover .route-options { padding-inline-start: 0; }
+.route-popover .route-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hairline); }
+.route-popover .route-heading { padding-inline-start: 10px; color: var(--secondary); font-size: 12px; }
+.route-popover .route-option { gap: 8px; min-height: 30px; padding: 3px 8px; }
+.route-popover .route-hint { max-width: 16ch; font-size: 12px; }
+.route-power-tip[hidden] { display: none; }
+.route-line:has(> .route-power-tip[hidden]) { grid-template-columns: minmax(0, 1fr); }
+/* One line, always there. A long one ends with an ellipsis, and its tip says it in full. */
+.proxy-card-status-tip { grid-area: status; position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 18px; pointer-events: none; }
+.proxy-card-status-tip[data-tip] { z-index: 3; pointer-events: auto; }
+.proxy-card-status-tip[data-tip]::after { right: auto; left: 0; }
+.proxy-app-card:has(.proxy-card-status-tip:is(:hover, :focus-visible)) { z-index: 4; }
+.proxy-card-status-tip > .lucide { display: none; flex: none; width: 14px; height: 14px; color: var(--pending-color); }
+.proxy-card-status-tip[data-warning] > .lucide { display: block; }
+.proxy-card-status { min-width: 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-card-status-tip[data-warning] .proxy-card-status { color: var(--pending-color); }
+.proxy-card-actions { grid-area: power; position: relative; z-index: 2; display: flex; align-items: center; justify-self: end; gap: 8px; }
+.proxy-card-actions .icon-button { width: 32px; height: 30px; border: 1px solid var(--line); }
+.proxy-card-actions .proxy-card-open { grid-area: auto; }
+.route-models-row { grid-template-columns: 20px minmax(0, 1fr); align-items: start; }
+.route-models-row > .lucide { margin-top: 2px; }
+
+/* With no server anywhere, a banner over the cards says how to get one. */
+.proxy-empty-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--glass);
+}
+.proxy-empty-art { display: flex; align-items: flex-end; gap: 2px; padding-inline-end: 16px; border-inline-end: 1px solid var(--line); color: var(--secondary); }
+.proxy-empty-art .lucide { width: 26px; height: 26px; }
+.proxy-empty-art .lucide + .lucide { width: 20px; height: 20px; }
+.proxy-empty-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.proxy-empty-text strong { font-size: 15px; }
+.proxy-empty-actions { display: flex; flex: none; gap: 8px; }
+.access-action.outline { border: 1px solid var(--choice); background: transparent; color: var(--choice); }
+.access-action.outline:hover:enabled { background: var(--glass); }
+@media (max-width: 760px) { .proxy-empty-banner { flex-wrap: wrap; } .proxy-empty-art { display: none; } }
+
+/* A sign-in: the brand mark with a small person badge. The Pass-through card shows one for each sign-in it shares. */
+.login-mark { position: relative; display: inline-grid; flex: none; width: 20px; height: 20px; place-items: center; color: var(--text); }
+.login-mark .brand-icon { width: 18px; height: 18px; }
+.login-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 11px;
+  height: 11px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--panel);
+}
+.login-badge .lucide { width: 8px; height: 8px; }
+.proxy-card-logins { display: flex; gap: 8px; margin-inline-start: auto; }
+.proxy-card-logins:empty { display: none; }
+.proxy-login-mark { position: relative; z-index: 3; display: grid; }
+.proxy-login-mark[data-tip]::after { right: -4px; left: auto; }
+#proxy-passthrough-card .proxy-card-line { position: relative; z-index: 3; pointer-events: none; }
+#proxy-passthrough-card .proxy-login-mark { pointer-events: auto; }
+#proxy-passthrough-card .provider-card-note, .provider-card .provider-card-note { min-height: 1.3em; }
+.proxy-login-row > .login-mark { margin-inline-start: -1px; }
+.proxy-login-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.proxy-login-note[data-warning] { color: var(--pending-color); }
+.proxy-login-end { display: flex; align-items: center; gap: 8px; }
+.proxy-login-end [hidden] { display: none; }
+/* In the list, a check mark and Test again take room only when they have something to say. */
+.route-popover .route-tls[data-state="none"] { display: none; }
+.route-popover .route-end:not([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { display: none; }
+.route-popover .route-heading .route-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long device name never widens the list: every level takes the list's width and no more. */
+.route-popover :is(.route-list, .route-group, .route-options, .route-item) { grid-template-columns: minmax(0, 1fr); }
+.route-popover .route-devices { display: grid; grid-template-columns: minmax(0, 1fr); }

@@ -79,6 +79,8 @@ export type ProxySettings = {
   /** The loopback port of this Mac's Pass-through. */
   port: number;
   apps: ProxyApp[];
+  /** Whether a device with Control over this Mac may turn its Pass-through and provider servers on or off. */
+  remotePower: boolean;
 };
 export type ProxyNetwork = { hostname: string | null; addresses: string[] };
 /** A computer that used the Pass-through: a paired device by its id and name, or this Mac as `127.0.0.1`. */
@@ -196,7 +198,11 @@ export type SharedProviderServer = {
  * Every provider server of a paired device, whether its Pass-through runs, and whether this Mac has Control there,
  * which lets it use those servers and turn them on or off.
  */
-export type SharedProviders = { servers: SharedProviderServer[]; passThrough: boolean; control: boolean };
+export type SharedProviders = {
+  servers: SharedProviderServer[]; passThrough: boolean; control: boolean;
+  /** Whether the person there lets a device with Control turn its servers on or off. Missing from an older device: allowed. */
+  remotePower?: boolean;
+};
 /** Who signed the certificate that a host presented. Both come from the network of another device, so they are text only. */
 export type TlsIssuer = { commonName: string | null; organization: string | null };
 /** What one host answered to a TLS handshake through the Pass-through of a device, as the trust store of this Mac sees it. */
@@ -411,6 +417,7 @@ export type DiscoveredDevice = {
   pairing: { account: string; id: string } | null;
 };
 export type PairingPermissions = Pick<Controller["permissions"], "control" | "applications" | "actions" | "screen">;
+export type ShareCounts = { passThrough: number; claudePlan: number; providers: Record<string, number> };
 export type DevicesOverview = {
   thisDevice: {
     /** Empty when the system gives no name. */
@@ -428,6 +435,8 @@ export type DevicesOverview = {
     warnings: KeysWarning[];
   };
   devices: RemoteDevice[];
+  /** How many of `devices` get each service of this Mac while it is on: those that do not keep it back. */
+  shared: ShareCounts;
 };
 
 export const defaults: Preferences = {
@@ -452,6 +461,7 @@ export const defaults: Preferences = {
   proxy: {
     role: "server",
     port: 8899,
+    remotePower: true,
     apps: builtInClients.map(({ id, name, icon }) => ({
       id, name, icon, command: null, quickStart: false, route: { kind: "plan" }, models: noClientModels,
     })),
@@ -653,6 +663,29 @@ const previewTemplates: ProviderTemplate[] = (() => {
 /** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
 const previewProviderKeys = new Set<string>();
 const previewProvidersOn = new Set<string>();
+// `?server-samples` gives this Mac an OpenRouter server that runs and an Ollama server that is off.
+if (previewQuery.has("server-samples") && loadPreviewPreferences().providers.length === 0) {
+  const sample = (id: string, template: string, name: string, base: string, port: number, models: ProviderModels): ProviderServer => ({
+    id, template, name, icon: template, anthropicUrl: base, responsesUrl: `${base}/v1`, models, port, quickStart: false,
+    keyHeader: "bearer", extraHeaders: [], extraEnv: [],
+  });
+  savePreview(current => ({
+    ...current,
+    providers: [
+      sample("p-openrouter", "openrouter", "OpenRouter", "https://openrouter.ai/api", 8900, {
+        opus: "~anthropic/claude-opus-latest[1m]", sonnet: "~anthropic/claude-sonnet-latest[1m]", haiku: "~anthropic/claude-haiku-latest",
+        codex: "~openai/gpt-sol-latest", codexReview: null, codexSubagent: null,
+      }),
+      sample("p-ollama", "ollama", "Ollama", "http://127.0.0.1:11434", 8901, {
+        opus: "", sonnet: "", haiku: "", codex: "gpt-oss:120b", codexReview: null, codexSubagent: null,
+      }),
+    ],
+  }));
+}
+if (previewQuery.has("server-samples")) {
+  previewProviderKeys.add("p-openrouter");
+  previewProvidersOn.add("p-openrouter");
+}
 function previewProviderStatuses(): ProviderStatus[] {
   return loadPreviewPreferences().providers.map(server => {
     const on = previewProvidersOn.has(server.id);
@@ -1138,7 +1171,22 @@ function previewActionView(action: SavedAction, remote: boolean): SavedAction {
 function previewDevices(): DevicesOverview {
   const now = Math.floor(Date.now() / 1000);
   settlePreviewPairing(now);
+  const overview = previewDeviceList(now);
+  // `?no-devices` pairs this Mac with nothing, so the Client view can show that no server exists anywhere.
+  if (previewQuery.has("no-devices")) overview.devices = [];
+  const providers = loadPreviewPreferences().providers.map(server => server.id);
+  const shares = overview.devices.map(device => device.share);
+  overview.shared = {
+    passThrough: shares.filter(share => !share.noPassThrough).length,
+    claudePlan: shares.filter(share => !share.noClaudePlan).length,
+    providers: Object.fromEntries(providers.map(id => [id, shares.filter(share => !share.noProviders?.includes(id)).length])),
+  };
+  return overview;
+}
+
+function previewDeviceList(now: number): DevicesOverview {
   return {
+    shared: { passThrough: 0, claudePlan: 0, providers: {} },
     thisDevice: {
       name: "MacBook Pro", kind: "laptop", remoteAccess: { ...previewAccess }, pairing: { ...previewPairing },
       account: "alex",
@@ -1598,6 +1646,11 @@ export const desktop = {
     if (native) return call("setProxyPort", { port });
     previewGate("setProxyPort");
     savePreview(current => ({ ...current, proxy: { ...current.proxy, port } }));
+  },
+  async saveRemotePower(remotePower: boolean): Promise<void> {
+    if (native) return call("setRemotePower", { allowed: remotePower });
+    previewGate("setRemotePower");
+    savePreview(current => ({ ...current, proxy: { ...current.proxy, remotePower } }));
   },
   async saveProxyApps(apps: ProxyApp[]): Promise<void> {
     if (native) return call("saveProxyApps", { apps });
@@ -2081,9 +2134,9 @@ export const desktop = {
     return native ? call("getRemoteLog") : previewLogList().map(entry => ({ ...entry }));
   },
   async detectProxyApps(): Promise<ProxyInstalls> {
-    // A preview shows a running Claude App with `?app-running`.
+    // A preview shows a running Claude App with `?app-running`, and Codex Code installed with `?codex-code`.
     return native ? call("detectProxyApps") : {
-      claudeCode: true, claudeApp: true, codexCode: false, codexApp: true,
+      claudeCode: true, claudeApp: true, codexCode: previewQuery.has("codex-code"), codexApp: true,
       claudeAppRunning: previewQuery.has("app-running"), codexAppRunning: false,
     };
   },
@@ -2204,6 +2257,8 @@ export const desktop = {
     if (native) return call("remoteCall", { id, request: { command: "getSharedProviders" } });
     if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
     const passThrough = previewRemoteStatuses(id).proxy.mode !== "off";
+    // `?no-remote-power`: the person at `studio` keeps turning its servers on and off to themselves.
+    const remotePower = !(id === "studio" && previewQuery.has("no-remote-power"));
     await new Promise(resolve => setTimeout(resolve, 400));
     const on = (server: string) => previewRemoteProvidersOn.has(`${id} ${server}`);
     const kimi: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
@@ -2211,22 +2266,22 @@ export const desktop = {
     if (id === "lab") {
       return {
         servers: [{ id: "p-lab-openrouter", name: "OpenRouter", template: "openrouter", icon: "openrouter", on: on("p-lab-openrouter"), hasKey: true, anthropic: true, responses: true, models: null }],
-        passThrough, control: false,
+        passThrough, control: false, remotePower,
       };
     }
     if (id === "old") {
       return {
         servers: [{ id: "p-old-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: on("p-old-kimi"), hasKey: true, anthropic: true, responses: true, models: kimi }],
-        passThrough, control: true,
+        passThrough, control: true, remotePower,
       };
     }
-    if (id !== "studio" || previewQuery.has("providers-off")) return { servers: [], passThrough, control: true };
+    if (id !== "studio" || previewQuery.has("providers-off")) return { servers: [], passThrough, control: true, remotePower };
     return {
       servers: [
         { id: "p-studio-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: on("p-studio-kimi"), hasKey: true, anthropic: true, responses: true, models: kimi },
         { id: "p-studio-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: on("p-studio-deepseek"), hasKey: true, anthropic: true, responses: false, models: deepseek },
       ],
-      passThrough, control: true,
+      passThrough, control: true, remotePower,
     };
   },
   /**
@@ -2241,6 +2296,7 @@ export const desktop = {
     }
     await new Promise(resolve => setTimeout(resolve, previewQuery.has("remote-wait") ? 5000 : 600));
     if (id === "lab") throw "notPermitted";
+    if (id === "studio" && previewQuery.has("no-remote-power")) throw "remotePowerOff";
     const failure = previewQuery.get("remote-power");
     if (failure) throw failure;
     if (active) previewRemoteProvidersOn.add(`${id} ${server}`);
@@ -2307,6 +2363,17 @@ export const desktop = {
     if (native) return call("setClaudePlan", { token });
     if (!token.trim() || /\s/.test(token.trim())) throw "claudePlanTokenInvalid";
     if (token.trim().startsWith("sk-ant-api")) throw "claudePlanIsApiKey";
+    previewClaudePlan.saved = true;
+  },
+  /**
+   * Runs `claude setup-token` on this Mac and keeps the token it prints in the Keychain. The token never reaches this
+   * page. A preview waits a moment and signs in, or fails with `?sign-in=<error>`.
+   */
+  async signInClaudePlan(): Promise<void> {
+    if (native) return call("signInClaudePlan");
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const failure = previewQuery.get("sign-in");
+    if (failure) throw failure;
     previewClaudePlan.saved = true;
   },
   async deleteClaudePlan(): Promise<void> {

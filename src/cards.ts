@@ -32,6 +32,11 @@ export function anyIcon(name: string): HTMLElement {
   return node;
 }
 
+/** A sign-in of a brand: its mark with a small person badge at the bottom right. */
+export function loginMark(brand: string): HTMLElement {
+  return h("span", { class: "login-mark", "aria-hidden": "true" }, anyIcon(brand), h("span", { class: "login-badge" }, icon("user-round")));
+}
+
 export const rowMotion = { duration: 240, easing: "cubic-bezier(.22, .7, .36, 1)" };
 export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 

@@ -326,6 +326,8 @@
                   <span class="proxy-card-line">
                     <span class="proxy-card-port" id="proxy-passthrough-use"></span>
                     <span class="status" data-tool-status="proxy" data-mode="off" role="status">Off</span>
+                    <span class="proxy-card-logins" id="proxy-passthrough-logins"></span>
+                    <span class="provider-card-note" id="proxy-passthrough-shared"></span>
                   </span>
                   <label class="switch catalog-switch" data-quick-start-hint>
                     <input type="checkbox" role="switch" data-tool-include="proxy" aria-labelledby="proxy-passthrough-quick proxy-passthrough-name" disabled /><span aria-hidden="true"></span>
@@ -358,6 +360,21 @@
             </div>
 
             <div id="proxy-client" hidden>
+              <div class="collapse" id="proxy-empty" inert>
+                <div>
+                  <div class="proxy-empty-banner">
+                    <span class="proxy-empty-art" aria-hidden="true"><i data-lucide="laptop"></i><i data-lucide="monitor"></i></span>
+                    <div class="proxy-empty-text">
+                      <strong data-text="emptyServersTitle">No server yet</strong>
+                      <p class="setting-note" data-text="emptyServersText"></p>
+                    </div>
+                    <div class="proxy-empty-actions">
+                      <button type="button" class="access-action outline" id="proxy-empty-add" data-text="emptyServersAdd">Add a server</button>
+                      <button type="button" class="access-action outline" id="proxy-empty-pair" data-text="emptyServersPair">Pair a Mac</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
               <h2 class="section-label" data-text="proxyOpenWith">Open through the proxy</h2>
               <div class="tool-catalog proxy-cards" id="proxy-apps">
                 <button type="button" class="proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
@@ -706,17 +723,35 @@
           <div class="proxy-modal-body" id="proxy-modal-body">
             <div class="proxy-modal-panel" id="proxy-server-settings" hidden>
               <div class="setting-row">
+                <i data-lucide="globe"></i>
+                <div>
+                  <span class="setting-label" id="proxy-internet-label" data-text="internetAccess">Internet access</span>
+                  <p class="setting-note" id="proxy-internet-note"></p>
+                </div>
+                <span class="tip" id="proxy-internet-tip">
+                  <label class="switch">
+                    <input type="checkbox" role="switch" id="proxy-internet" aria-labelledby="proxy-internet-label" disabled /><span aria-hidden="true"></span>
+                  </label>
+                </span>
+              </div>
+              <div class="setting-row proxy-login-row" id="proxy-claude-login"></div>
+              <div class="setting-row proxy-login-row" id="proxy-codex-login"></div>
+              <div class="setting-row">
+                <i data-lucide="power"></i>
+                <div>
+                  <span class="route-head-title"><span class="setting-label" id="proxy-remote-power-label" data-text="remotePower">Remote on and off</span><span class="tip option-info" tabindex="0" role="img" data-tip-text="remotePowerTip"><i data-lucide="info" aria-hidden="true"></i></span></span>
+                  <p class="setting-note" id="proxy-remote-power-note"></p>
+                </div>
+                <span class="tip" id="proxy-remote-power-tip">
+                  <label class="switch">
+                    <input type="checkbox" role="switch" id="proxy-remote-power" aria-labelledby="proxy-remote-power-label" disabled /><span aria-hidden="true"></span>
+                  </label>
+                </span>
+              </div>
+              <div class="setting-row">
                 <i data-lucide="hash"></i>
                 <label class="setting-label" for="proxy-port" data-text="proxyPort">Port</label>
                 <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
-              </div>
-              <div class="setting-row">
-                <i data-lucide="monitor-smartphone"></i>
-                <div>
-                  <span class="setting-label" data-text="proxyPeers">Connected</span>
-                  <p class="setting-note" data-text="passThroughFor">For your other computers with Control. They reach it over SSH.</p>
-                </div>
-                <span class="setting-note proxy-connected" id="proxy-connected" role="status"></span>
               </div>
               <div class="setting-row">
                 <i data-lucide="zap"></i>

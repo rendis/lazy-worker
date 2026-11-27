@@ -20,6 +20,8 @@ export type ProvidersHost = {
   proxyPort(): number;
   /** The list or the state of the servers changed, so the client tools render again. */
   changed(): void;
+  /** "Shared with your 3 Macs" for a server, or nothing while this Mac controls no device. */
+  sharedNote(id: string): string;
 };
 
 /** The error code of a failed call when the interface has words for it. */
@@ -878,9 +880,9 @@ export function mountProviders(host: ProvidersHost) {
         status.textContent = t(current.on ? "providerOn" : "off");
         const reason = lockReason(current);
         const error = current.error ? errorKey(current.error, "providerStartFailed") : undefined;
-        const uses = [current.anthropicUrl && "Claude Code", current.responsesUrl && "Codex"].filter(Boolean).join(" · ");
+        // The card says who may use it. A problem or the clients that use it now come first.
         note.textContent = error ? t(error) : reason ? t(reason) : current.on && current.sessions
-          ? t("providerSessions").replace("{count}", String(current.sessions)) : uses || t("providerThisMac");
+          ? t("providerSessions").replace("{count}", String(current.sessions)) : host.sharedNote(current.id);
         note.toggleAttribute("data-warning", Boolean(error || reason));
         quickInput.checked = current.quickStart;
         quickInput.disabled = Boolean(locked);
@@ -929,8 +931,7 @@ export function mountProviders(host: ProvidersHost) {
     // The Pass-through card leads. A card that is closing keeps its place and does not count for the order.
     servers.forEach((server, index) => {
       const root = rows.get(server.id)!.card.root;
-      // The Claude sign-in follows the Pass-through and does not count for the order either.
-      const placed = [...cards.children].filter(child => !child.hasAttribute("data-leaving") && child !== passthrough && !child.classList.contains("claude-plan-card"));
+      const placed = [...cards.children].filter(child => !child.hasAttribute("data-leaving") && child !== passthrough);
       if (placed[index] !== root) cards.insertBefore(root, placed[index] ?? null);
     });
     if (built) host.refreshIcons();
@@ -1412,6 +1413,8 @@ export function mountProviders(host: ProvidersHost) {
     panel,
     /** The servers with their state. Another device sends only what they are and whether they run. */
     servers: () => servers,
+    /** True once the first list of servers came. */
+    loaded: () => loaded,
     template,
     recommended: (id: string) => recommendedModels(template(id)),
     /**
