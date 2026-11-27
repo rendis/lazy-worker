@@ -1972,11 +1972,11 @@ async fn run(
                     .hub_shares()
                     .into_iter()
                     .map(|(hub, name, shares)| {
-                        // Whether a standby channel waits now, for each service, so the list can say "not ready".
+                        // Whether the hub serves each service now, so the list can say "not ready".
                         let ready: serde_json::Map<String, Value> = std::iter::once(Shared::PassThrough)
                             .filter(|_| shares.pass_through)
                             .chain(shares.providers.iter().map(|server| Shared::Provider(server.id.clone())))
-                            .map(|shared| (shared.argument(), Value::Bool(service.hub_idle(&hub, &shared) > 0)))
+                            .map(|shared| (shared.argument(), Value::Bool(service.hub_ready(&hub, &shared))))
                             .collect();
                         serde_json::json!({ "hub": hub, "name": name, "shares": shares, "ready": ready })
                     })

@@ -46,6 +46,9 @@ pub const PING_EVERY: Duration = Duration::from_secs(15);
 pub const TAKE_WAIT: Duration = Duration::from_secs(5);
 /// How long the hub has to answer a hand-off.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(5);
+/// A hub that handed a channel this recently still serves, even while a burst uses every idle one:
+/// it opens a new channel for each one used.
+pub const READY_RECENT: Duration = Duration::from_secs(60);
 /// The longest status line of the hub.
 const MAX_ANSWER: usize = 256;
 /// Tells the main window that a hub sent what it shares: when its link comes up, and on each change.
@@ -127,6 +130,8 @@ type Key = (String, Service);
 #[derive(Default)]
 struct Inner {
     idle: HashMap<Key, VecDeque<Arc<Channel>>>,
+    /// When the hub last opened a channel for each service.
+    arrived: HashMap<Key, Instant>,
     shares: HashMap<String, HubShares>,
 }
 
@@ -173,7 +178,11 @@ impl HubChannels {
     pub fn hold(&self, hub: &str, service: Service, stream: UnixStream) {
         let channel = Arc::new(Channel { stream, state: Mutex::new(State::Idle), changed: Condvar::new() });
         let key = (hub.to_owned(), service);
-        self.lock().idle.entry(key.clone()).or_default().push_back(channel.clone());
+        {
+            let mut inner = self.lock();
+            inner.idle.entry(key.clone()).or_default().push_back(channel.clone());
+            inner.arrived.insert(key.clone(), Instant::now());
+        }
         self.available.notify_all();
         let lock = || channel.state.lock().unwrap_or_else(|error| error.into_inner());
         let mut state = lock();
@@ -216,6 +225,15 @@ impl HubChannels {
     /// Idle channels of a hub for a service now.
     pub fn idle(&self, hub: &str, service: &Service) -> usize {
         self.lock().idle.get(&(hub.to_owned(), service.clone())).map_or(0, VecDeque::len)
+    }
+
+    /// Whether the hub serves a service now: a channel waits, or one arrived within `READY_RECENT`.
+    /// A desktop app can use every idle channel at once, and a connection then waits for the next.
+    pub fn ready(&self, hub: &str, service: &Service) -> bool {
+        let key = (hub.to_owned(), service.clone());
+        let inner = self.lock();
+        inner.idle.get(&key).is_some_and(|queue| !queue.is_empty())
+            || inner.arrived.get(&key).is_some_and(|at| at.elapsed() < READY_RECENT)
     }
 
     /// Takes an idle channel and hands it one connection. It waits `waits.take` for one. A channel
@@ -298,6 +316,7 @@ impl HubChannels {
     pub fn forget(&self, hub: &str) {
         let mut inner = self.lock();
         inner.shares.remove(hub);
+        inner.arrived.retain(|(owner, _), _| owner != hub);
         let keys: Vec<Key> = inner.idle.keys().filter(|(owner, _)| owner == hub).cloned().collect();
         let mut gone = Vec::new();
         for key in keys {
@@ -444,6 +463,22 @@ mod tests {
             assert!(Instant::now() < deadline, "idle {} of {count}", channels.idle(HUB, service));
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_hub_that_just_handed_a_channel_stays_ready_while_every_channel_is_in_use() {
+        let channels = Arc::new(HubChannels::with(None, fast()));
+        channels.set_shares(HUB, shares());
+        assert!(!channels.ready(HUB, &Service::PassThrough), "no channel came yet");
+        let hub = standby(&channels, Service::PassThrough, "{\"ok\":\"stream\"}\n");
+        wait_idle(&channels, &Service::PassThrough, 1);
+        let DeviceStream { mut writer, .. } = HubStreams(channels.clone()).open(HUB, StreamTarget::PassThrough).unwrap();
+        assert_eq!(channels.idle(HUB, &Service::PassThrough), 0);
+        assert!(channels.ready(HUB, &Service::PassThrough), "the hub serves, and the next connection waits");
+        writer.write_all(b"!").unwrap();
+        hub.join().unwrap();
+        channels.forget(HUB);
+        assert!(!channels.ready(HUB, &Service::PassThrough), "a forgotten hub is not ready");
     }
 
     #[test]
