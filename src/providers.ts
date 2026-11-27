@@ -6,6 +6,7 @@ import { messages, type Message } from "./messages";
 import { anyIcon, card, enter, glide, leave, places } from "./cards";
 import { disclosure, h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, reducedMotion } from "./motion";
+import { sessionTimer, setSessionTimer } from "./session-timer";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
 export type ProvidersHost = {
@@ -402,6 +403,8 @@ export function mountProviders(host: ProvidersHost) {
   let shown = false;
   let lastHeading: { title: string; note: string; icon: string } | undefined;
   let requested = 0;
+  /** When `servers` was read, so a card counts its time on between two reads. */
+  let readAt = 0;
   let locked: string | undefined;
   let draft: Draft | undefined;
   const pending = new Set<string>();
@@ -837,6 +840,7 @@ export function mountProviders(host: ProvidersHost) {
     const tag = h("span", { class: "provider-tag" }, templateName(server.template));
     const portText = h("span", { class: "proxy-card-port" });
     const status = h("span", { class: "status", role: "status" });
+    const timer = sessionTimer();
     const note = h("span", { class: "provider-card-note" });
     const quickInput = h("input", {
       type: "checkbox", role: "switch", "data-quick-start": true, "data-provider-quick": server.id,
@@ -853,6 +857,7 @@ export function mountProviders(host: ProvidersHost) {
       icon: anyIcon(server.icon),
       name: server.name,
       middle: [tag, h("span", { class: "proxy-card-line" }, portText, status, note)],
+      timer,
       quick: { input: quickInput, hint: host.quickStartHint(), label: t("quickStart") },
       end: [powerTip],
     });
@@ -862,6 +867,8 @@ export function mountProviders(host: ProvidersHost) {
         portText.textContent = `:${current.port}`;
         status.dataset.mode = current.on ? "manual" : "off";
         status.textContent = t(current.on ? "providerOn" : "off");
+        const elapsed = current.on && current.elapsedSeconds !== null ? current.elapsedSeconds + (performance.now() - readAt) / 1000 : null;
+        setSessionTimer(timer, { elapsed }, t);
         const reason = lockReason(current);
         const error = current.error ? errorKey(current.error, "providerStartFailed") : undefined;
         // The card says who may use it. A problem or the clients that use it now come first.
@@ -998,6 +1005,7 @@ export function mountProviders(host: ProvidersHost) {
     try {
       if (templates.length === 0) templates = await desktop.getProviderTemplates();
       servers = await desktop.getProviderServers();
+      readAt = performance.now();
       loaded = true;
       if (draft?.saved) {
         const saved = servers.find(server => server.id === draft!.saved!.id);

@@ -299,6 +299,8 @@ pub struct PublicServer {
     pub port: u16,
     pub on: bool,
     pub has_key: bool,
+    /// How long its gateway has been on, in whole seconds, while it is on.
+    pub elapsed_seconds: Option<u64>,
 }
 
 /// A server of this device as any paired device reads it: what it is, whether it runs and has a key,

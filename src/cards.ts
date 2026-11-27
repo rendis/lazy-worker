@@ -27,6 +27,8 @@ export function card(parts: {
   /** The Quick start switch. `hint` says when the tool starts. `label` is the text "Quick start" in the current language. */
   quick: { input: HTMLInputElement; hint: string; label: string };
   end: Child[];
+  /** A `sessionTimer`, between Quick start and power, for how long it has been on. */
+  timer?: HTMLElement;
 }): { root: HTMLElement; link: HTMLButtonElement; name: HTMLElement; quick: HTMLLabelElement } {
   const nameId = `${parts.id}-name`;
   const quickId = `${parts.id}-quick`;
@@ -42,6 +44,7 @@ export function card(parts: {
     ...parts.middle,
     quick,
     h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, parts.quick.label),
+    parts.timer,
     ...parts.end);
   return { root, link, name, quick };
 }

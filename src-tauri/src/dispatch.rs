@@ -2469,6 +2469,7 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
                         object.insert("hasKey".into(), Value::Bool(providers.has_key(&server.id).unwrap_or(false)));
                         object.insert("sessions".into(), json(status.sessions)?);
                         object.insert("error".into(), json(status.error)?);
+                        object.insert("elapsedSeconds".into(), json(status.elapsed_seconds)?);
                     }
                     list.push(value);
                 }

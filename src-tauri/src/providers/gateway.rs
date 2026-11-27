@@ -226,6 +226,8 @@ impl Shared {
 pub struct Gateway {
     shared: Arc<Shared>,
     listener: Option<JoinHandle<()>>,
+    /// When it started listening, for the time a server has been on.
+    started_at: std::time::Instant,
 }
 
 impl Gateway {
@@ -267,7 +269,12 @@ impl Gateway {
         });
         let accepting = shared.clone();
         let listener = thread::spawn(move || accept(listener, accepting));
-        Ok(Self { shared, listener: Some(listener) })
+        Ok(Self { shared, listener: Some(listener), started_at: std::time::Instant::now() })
+    }
+
+    /// The whole seconds since it started.
+    pub fn elapsed_seconds(&self) -> u64 {
+        self.started_at.elapsed().as_secs()
     }
 
     pub fn port(&self) -> u16 {

@@ -1901,7 +1901,7 @@ h1:focus { outline: none; }
   grid-template-areas:
     "name name pin"
     "status status status"
-    "include . power";
+    "include timer power";
   align-items: center;
   gap: 10px 8px;
   min-height: 0;
@@ -1917,6 +1917,7 @@ h1:focus { outline: none; }
 .tool-catalog > .tool-row .status { grid-area: status; justify-self: start; }
 .tool-catalog > .tool-row .catalog-switch { grid-area: include; justify-self: start; }
 .tool-catalog > .tool-row .catalog-power { grid-area: power; }
+.tool-catalog > .tool-row > .session-timer { grid-area: timer; }
 .tool-catalog > .tool-row .tool-arrow { display: none; }
 .tool-catalog > .tool-row[data-pinned] { border-color: var(--choice); }
 
