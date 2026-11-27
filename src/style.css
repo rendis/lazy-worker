@@ -247,19 +247,21 @@ p, h1, h2 { margin: 0; }
   transform: scale(1);
 }
 
-main { --card-width: 260px; min-width: 0; padding: 33px var(--content-inset) 26px; }
+main { --card-width: 260px; --view-width: 1120px; min-width: 0; padding: 33px var(--content-inset) 26px; }
 /* A larger window gives the views room up to a width that still reads in one glance, centered so the space left over
    is shared on both sides. A row of settings keeps its label near its control. Views of cards take a wider column and
    more cards to a row. */
-main > [data-module-view] { max-width: 1120px; margin-left: var(--center-shift, 0px); }
+/* Every view uses one frame: the same width and the same left edge, so a change of view never moves the page sideways. */
+main > [data-module-view] { max-width: var(--view-width); margin-left: var(--center-shift, 0px); }
 /* `src/glide.ts` sets the shift. It glides only after a resize ends, so content never moves while the panel changes size. */
 main[data-gliding] > [data-module-view] { transition: margin-left .32s var(--selection-easing); }
-main > :is([data-module-view="tools"], [data-module-view="proxy"]) { max-width: 1400px; }
-[data-module-view]:not([hidden]) { animation: view-enter .18s ease-out; }
+[data-module-view]:not([hidden]) { animation: view-in .2s ease-out; }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
-[data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: tab-content-in .2s ease-out both; }
-@keyframes tab-content-in { from { opacity: 0; } }
+[data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: view-in .2s ease-out both; }
+/* A view and the content of a tab come in the same way: a short fade in place, with no slide. */
+@keyframes view-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { [data-module-view]:not([hidden]), [data-module-view] > * { animation: none !important; } }
 
 @keyframes view-enter {
   from { opacity: .88; transform: translateY(4px); }
@@ -1539,7 +1541,7 @@ h1:focus { outline: none; }
 .proxy-log-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--online); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome { color: var(--pending-color); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--control-accent); }
-#proxy-server:not([hidden]), #proxy-client:not([hidden]) { animation: view-enter .18s ease-out; }
+#proxy-server:not([hidden]), #proxy-client:not([hidden]) { animation: view-in .2s ease-out; }
 .brand-icon {
   display: block;
   flex: none;

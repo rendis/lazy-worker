@@ -34,6 +34,15 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 element("window-titlebar").hidden = !desktop.showWindowTitlebar;
+// The app handles a double click on the title bar itself, so the window zooms at once and the page never trails it.
+// Tauri's drag region would start the system zoom on the same click, so the event stops here.
+for (const type of ["mousedown", "mouseup"] as const) {
+  element("window-titlebar").addEventListener(type, event => {
+    if (event.detail !== 2 || event.button !== 0) return;
+    event.stopPropagation();
+    if (type === "mousedown") void desktop.titleBarDoubleClick();
+  });
+}
 /** The device that this window controls, or `null` in the panel. Rust decides it by the window label, and this only shapes the interface. */
 const remote = desktop.remote;
 let remoteName = "";

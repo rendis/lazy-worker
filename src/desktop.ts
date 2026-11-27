@@ -1941,6 +1941,10 @@ export const desktop = {
    * Says that this window has painted its first view, so the app shows it. It runs on this Mac and says nothing about
    * the link, so it skips `call`. The browser preview has no window to show.
    */
+  /** A double click on the title bar: the app zooms this window at once, or does what the system settings say. */
+  async titleBarDoubleClick(): Promise<void> {
+    if (native) await invoke("dispatch", { request: { command: "titleBarDoubleClick" } });
+  },
   async windowReady(): Promise<void> {
     if (native) await invoke("dispatch", { request: { command: "windowReady" } });
   },
