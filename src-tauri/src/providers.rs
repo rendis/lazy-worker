@@ -21,7 +21,7 @@
 //! Lazy Worker the keyless listener of a desktop app comes back on its port (`restore`), and a launch
 //! that cannot come back is listed for its card (`lost`).
 
-mod gateway;
+pub(crate) mod gateway;
 mod keys;
 pub mod launch;
 pub mod launches;
