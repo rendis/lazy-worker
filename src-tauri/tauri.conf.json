@@ -22,7 +22,7 @@
         "maximizable": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 14, "y": 26 },
+        "trafficLightPosition": { "x": 14, "y": 23 },
         "visible": false
       }
     ],
