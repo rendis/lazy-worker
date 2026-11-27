@@ -912,8 +912,14 @@ export function mountProxy(host: Host) {
     const name = h("span", { class: "route-name", id: `proxy-route-group-${place}-${++routeGroups}` });
     const dot = h("span", { class: "route-dot", "aria-hidden": "true" });
     const options = h("div", { class: "route-options" });
+    const heading = h("div", { class: "route-heading tip" }, icon(iconName), dot, name);
+    // A long device name ends in an ellipsis, and the tip then shows the whole heading.
+    heading.addEventListener("pointerenter", () => {
+      if (name.scrollWidth > name.clientWidth) heading.dataset.tip = name.textContent ?? "";
+      else delete heading.dataset.tip;
+    });
     const root = h("div", { class: "route-group", role: "group", "data-place": place, "aria-labelledby": name.id },
-      h("div", { class: "route-heading" }, icon(iconName), dot, name), options);
+      heading, options);
     return {
       root,
       options,
@@ -1233,7 +1239,8 @@ export function mountProxy(host: Host) {
         const online = onlineOf(device.id);
         const cached = sharedCache.get(device.id);
         const servers = cached && cached !== "failed" ? cached.servers : [];
-        entry.group.set({ title: device.name, online, available: online !== false });
+        // Choosing an option here sends the traffic out from that Mac, over SSH that this Mac opens.
+        entry.group.set({ title: t("routeDeviceGroup").replace("{device}", () => device.name), online, available: online !== false });
         for (const server of servers) {
           const rowSignature = JSON.stringify([server.name, server.icon]);
           const known = entry.rows.get(server.id);
