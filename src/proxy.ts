@@ -10,6 +10,7 @@ import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
 import { flowText } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
+import { mountWindow } from "./windows";
 import { anyIcon, brandMarks, enter, glide, h, icon, leave, places } from "./cards";
 
 export { h, icon, type Child } from "./cards";
@@ -158,6 +159,20 @@ export function mountProxy(host: Host) {
   const modalNote = element("proxy-modal-note");
   const modalClose = element<HTMLButtonElement>("proxy-modal-close");
   const appPanels = element("proxy-app-panels");
+  // Each window is part of this view's state, so closing one goes through the function that changes that state.
+  const logDialog = mountWindow(logPanel, logClose, { dismiss: () => setLogOpen(false) });
+  const routeDialog = mountWindow(routePanel, routeClose, { dismiss: () => setPicker(undefined, true) });
+  const modalDialog = mountWindow(modal, modalClose, {
+    dismiss: () => setModal(undefined),
+    // The icon picker inside the modal closes first.
+    escape: () => {
+      if (addIcons.hidden) return false;
+      addIcons.hidden = true;
+      addIconButton.setAttribute("aria-expanded", "false");
+      addIconButton.focus();
+      return true;
+    },
+  });
   mountStatus(element("proxy-passthrough-card").querySelector<HTMLElement>("[data-tool-status]")!, "proxy");
   // The proxy's own row heads the group. Its arrow takes the place of the row's arrow to the module.
   const serverCard = document.querySelector<HTMLElement>('#tool-catalog [data-tool-power="proxy"]')!.closest<HTMLElement>(".tool-row")!;
@@ -1795,8 +1810,8 @@ export function mountProxy(host: Host) {
     deletingApp = undefined;
     addIcons.hidden = true;
     addIconButton.setAttribute("aria-expanded", "false");
-    modal.toggleAttribute("data-open", modalOpen);
-    modal.inert = !modalOpen;
+    if (modalOpen) modalDialog.open();
+    else modalDialog.close(false);
     // A client tool's route lists the providers of other devices: read them again each time it opens.
     const showsRoute = modalOpen && subject?.kind === "app";
     if (showsRoute && next) {
@@ -1973,8 +1988,8 @@ export function mountProxy(host: Host) {
     watchDevices((id !== undefined || (modalOpen && subject?.kind === "app")) && locked === undefined);
     routeNote.textContent = host.translate("routeWindowNote");
     renderLists();
-    routePanel.toggleAttribute("data-open", id !== undefined);
-    routePanel.inert = id === undefined;
+    if (id) routeDialog.open();
+    else routeDialog.close(false);
     if (id) (routeBody.querySelector<HTMLElement>("input:checked:enabled") ?? routeClose).focus();
     else if (focusChip && previous) apps.querySelector<HTMLElement>(`[data-action="pick"][data-app="${previous}"]`)?.focus();
   }
@@ -2031,10 +2046,6 @@ export function mountProxy(host: Host) {
     setPicker(undefined, false);
     setModal(undefined);
   }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
-  routeClose.addEventListener("click", () => setPicker(undefined, true));
-  routePanel.addEventListener("pointerdown", event => {
-    if (event.target === routePanel) setPicker(undefined, true);
-  });
   document.addEventListener("pointerdown", event => {
     if (addIcons.hidden || (event.target instanceof Node && addIconButton.parentElement!.contains(event.target))) return;
     addIcons.hidden = true;
@@ -2058,10 +2069,6 @@ export function mountProxy(host: Host) {
     requestAnimationFrame(() => document.getElementById("add-device")?.click());
   });
   passthroughOpen.addEventListener("click", () => setModal({ kind: "server" }, passthroughOpen));
-  modalClose.addEventListener("click", () => setModal(undefined));
-  modal.addEventListener("pointerdown", event => {
-    if (event.target === modal) setModal(undefined);
-  });
   addIconButton.addEventListener("click", () => {
     addIcons.hidden = !addIcons.hidden;
     addIconButton.setAttribute("aria-expanded", String(!addIcons.hidden));
@@ -2099,29 +2106,14 @@ export function mountProxy(host: Host) {
     const previous = windowTrigger;
     logOpen = open;
     windowTrigger = open ? logToggle : undefined;
-    logPanel.toggleAttribute("data-open", open);
-    logPanel.inert = !open;
+    if (open) logDialog.open();
+    else logDialog.close(false);
     logToggle.setAttribute("aria-expanded", String(open));
     renderLists();
     if (open) logClose.focus();
     else if (!view.hidden && previous?.isConnected) previous.focus();
   }
   logToggle.addEventListener("click", () => setLogOpen(true));
-  logClose.addEventListener("click", () => setLogOpen(false));
-  logPanel.addEventListener("pointerdown", event => {
-    if (event.target === logPanel) setLogOpen(false);
-  });
-  // Escape closes the top layer only: the list window, then the icon picker, then the modal.
-  document.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    if (logOpen) setLogOpen(false);
-    else if (pickerApp) setPicker(undefined, true);
-    else if (!addIcons.hidden) {
-      addIcons.hidden = true;
-      addIconButton.setAttribute("aria-expanded", "false");
-      addIconButton.focus();
-    } else if (modalOpen) setModal(undefined);
-  });
   // The server's card in Tools leads to the server, whatever role was showing last.
   serverCard.addEventListener("click", event => {
     if (!(event.target as Element).closest(".tool-row-link") || settings?.role === "server" || locked) return;

@@ -4,6 +4,7 @@ import type { Language, Message } from "./messages";
 import { h, icon } from "./proxy";
 import { fadeText } from "./motion";
 import { formatClock, isToday } from "./time";
+import { mountWindow } from "./windows";
 
 // The window that asks which files another device may use on this one, and for how long.
 // Only the person at this device sees it. The device name comes from the other device, and the folder names from the
@@ -134,7 +135,6 @@ export function mountFilesGrantWindow(host: Host) {
   const close = document.getElementById("files-grant-close") as HTMLButtonElement;
 
   let device: { id: string; name: string } | undefined;
-  let trigger: HTMLElement | undefined;
   let scope: FilesScope = "folders";
   let mode: FilesMode = "read";
   let duration: Choice = "hour";
@@ -341,9 +341,16 @@ export function mountFilesGrantWindow(host: Host) {
     }
   }
 
+  const dialog = mountWindow(shell, close, { onClose: () => {
+    window.clearInterval(ticker);
+    ticker = undefined;
+    device = undefined;
+    saving = false;
+    session += 1;
+  } });
+
   function open(next: { id: string; name: string }, from: HTMLElement): void {
     device = next;
-    trigger = from;
     saving = false;
     session += 1;
     step = "form";
@@ -358,24 +365,11 @@ export function mountFilesGrantWindow(host: Host) {
     render();
     // The window always opens at its top, whatever the last one showed.
     body.scrollTop = 0;
-    shell.setAttribute("data-open", "");
-    shell.inert = false;
+    dialog.open(from);
     window.clearInterval(ticker);
     ticker = window.setInterval(render, clockTick);
     host.refreshIcons();
     allow.focus({ preventScroll: true });
-  }
-
-  function closeWindow(restoreFocus = true): void {
-    if (!shell.hasAttribute("data-open")) return;
-    shell.removeAttribute("data-open");
-    shell.inert = true;
-    window.clearInterval(ticker);
-    ticker = undefined;
-    device = undefined;
-    saving = false;
-    session += 1;
-    if (restoreFocus && trigger?.isConnected) trigger.focus();
   }
 
   add.addEventListener("click", () => {
@@ -398,11 +392,7 @@ export function mountFilesGrantWindow(host: Host) {
       render();
     });
   }
-  close.addEventListener("click", () => closeWindow());
-  cancel.addEventListener("click", () => closeWindow());
-  shell.addEventListener("pointerdown", event => {
-    if (event.target === shell) closeWindow();
-  });
+  cancel.addEventListener("click", () => dialog.close());
   body.addEventListener("submit", event => {
     event.preventDefault();
     const minutes = chosen();
@@ -425,7 +415,7 @@ export function mountFilesGrantWindow(host: Host) {
       if (mine !== session) return;
       saving = false;
       if (granted.privacy.length === 0) {
-        closeWindow(false);
+        dialog.close(false);
         return;
       }
       saved = chosenScope;
@@ -443,19 +433,13 @@ export function mountFilesGrantWindow(host: Host) {
       host.fail(error);
     });
   });
-  done.addEventListener("click", () => closeWindow());
+  done.addEventListener("click", () => dialog.close());
   fdaButton.addEventListener("click", () => { void desktop.openFullDiskAccess().catch((error: unknown) => host.fail(error)); });
 
   return {
     open,
-    /** Closes the window when it is open. It returns true when it was. */
-    closeTop(): boolean {
-      if (!shell.hasAttribute("data-open")) return false;
-      closeWindow();
-      return true;
-    },
     closeAll(): void {
-      closeWindow(false);
+      dialog.close(false);
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {

@@ -1,6 +1,7 @@
 import { desktop, type AppNotification } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
 import { age, type AgeUnit } from "./time";
+import { mountWindow } from "./windows";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -85,7 +86,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
       const current = rows.get(entry.id)?.entry ?? entry;
       // Opened, it is no longer new.
       void desktop.dismissNotifications([current.id]).catch(() => {});
-      setOpen(false);
+      dialog.close();
       if (current.route && current.route !== "bell") navigate(current.route);
     });
     root.append(rowButton);
@@ -153,30 +154,22 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     (open ? clearCancel : clear).focus();
   }
 
-  function setOpen(open: boolean): void {
-    if (overlay.hasAttribute("data-open") === open) return;
-    overlay.toggleAttribute("data-open", open);
-    overlay.inert = !open;
-    button.setAttribute("aria-expanded", String(open));
-    if (open) {
-      idle.hidden = false;
-      confirm.hidden = true;
-      // The ages move on while the window is closed.
-      for (const row of rows.values()) row.time.textContent = elapsed(row.entry.at);
-      list.scrollTop = 0;
-      close.focus();
-    } else {
-      button.focus();
-    }
+  const dialog = mountWindow(overlay, close, { onClose: () => button.setAttribute("aria-expanded", "false") });
+  function setOpen(): void {
+    if (dialog.isOpen()) return;
+    button.setAttribute("aria-expanded", "true");
+    idle.hidden = false;
+    confirm.hidden = true;
+    // The ages move on while the window is closed.
+    for (const row of rows.values()) row.time.textContent = elapsed(row.entry.at);
+    list.scrollTop = 0;
+    dialog.open(button, close);
   }
 
   button.addEventListener("click", () => {
-    setOpen(true);
+    setOpen();
     void refresh();
   });
-  close.addEventListener("click", () => setOpen(false));
-  overlay.addEventListener("click", event => { if (event.target === overlay) setOpen(false); });
-  overlay.addEventListener("keydown", event => { if (event.key === "Escape") setOpen(false); });
   clear.addEventListener("click", () => showConfirm(true));
   clearCancel.addEventListener("click", () => showConfirm(false));
   clearYes.addEventListener("click", () => {
@@ -190,7 +183,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     render,
     refresh,
     open(): void {
-      setOpen(true);
+      setOpen();
       void refresh();
     },
   };

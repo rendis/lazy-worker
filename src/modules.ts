@@ -7,6 +7,7 @@ import proxyClip from "./assets/clips/proxy-loop.mp4";
 import proxyPoster from "./assets/clips/proxy-poster.jpg";
 import type { Preferences, Status } from "./desktop";
 import { messages, type Message } from "./messages";
+import { closeWindows } from "./windows";
 import { durations, easing, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
 
 export type ToolId = "activity" | "caffeinate" | "proxy";
@@ -285,16 +286,6 @@ export function updateQuickStartMode(mode: "start" | "stop" | "mixed"): void {
   }
 }
 
-/** Mounts every tool. `onPin` saves the pins; the returned function applies saved pins and the language. */
-/**
- * Closes every floating window when the view changes. Each one closes through its own close button, so its cleanup runs.
- * The new view then takes the focus, so it is never left on a hidden element.
- */
-function closeWindows(): void {
-  for (const overlay of document.querySelectorAll<HTMLElement>(".log-overlay[data-open]")) {
-    overlay.querySelector<HTMLButtonElement>('header [data-label="close"]')?.click();
-  }
-}
 
 export type GroupBy = "category" | "state" | "lastUsed" | "none";
 /** What Tools groups and filters by: whether each tool is on, and when it was last turned on. */
@@ -326,6 +317,7 @@ function rememberCatalogView(groupBy: GroupBy, onlyOn: boolean): void {
   }
 }
 
+/** Mounts every tool. `onPin` saves the pins; the returned function applies saved pins and the language. */
 export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
   const navigation = document.getElementById("tool-navigation")!;
   const catalog = document.getElementById("tool-catalog")!;
@@ -610,6 +602,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
 
   function open(view: string, focus: boolean): void {
     if (openHelp) showHelp(openHelp, false);
+    // The new view then takes the focus, so it is never left on a hidden element.
     closeWindows();
     const mine = ++opening;
     for (const animation of leaving) animation.cancel();

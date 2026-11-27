@@ -1,6 +1,7 @@
 import type { Language, Message } from "./messages";
 import type { ToolId } from "./modules";
 import { formatDay } from "./time";
+import { mountWindow } from "./windows";
 
 // The changes of each release, newest first. A release adds its entry here.
 // Settings lists them, and the panel shows the new ones once after an update.
@@ -247,7 +248,6 @@ export function mountChangelog({ translate, language, onClose }: {
   const list = document.getElementById("changelog-list")!;
   const close = document.querySelector<HTMLButtonElement>("#changelog-close")!;
   let shown: readonly Release[] = releases;
-  let trigger: HTMLElement | undefined;
 
   function render(): void {
     const locale = language();
@@ -277,25 +277,11 @@ export function mountChangelog({ translate, language, onClose }: {
     }));
   }
 
-  function setOpen(open: boolean): void {
-    if (overlay.hasAttribute("data-open") === open) return;
-    overlay.toggleAttribute("data-open", open);
-    overlay.inert = !open;
-    if (open) close.focus();
-    else {
-      if (trigger?.isConnected) trigger.focus();
-      onClose();
-    }
-  }
-
-  close.addEventListener("click", () => setOpen(false));
-  overlay.addEventListener("click", event => { if (event.target === overlay) setOpen(false); });
-  overlay.addEventListener("keydown", event => { if (event.key === "Escape") setOpen(false); });
+  const dialog = mountWindow(overlay, close, { onClose });
   list.addEventListener("click", event => {
     const tool = (event.target as Element).closest<HTMLElement>("[data-open-tool]")?.dataset.openTool;
     if (!tool) return;
-    trigger = undefined;
-    setOpen(false);
+    dialog.close(false);
     document.querySelector<HTMLButtonElement>(`[data-view="${tool}"]`)?.click();
   });
 
@@ -304,10 +290,9 @@ export function mountChangelog({ translate, language, onClose }: {
     /** Shows the given releases, or every release when none is given. */
     open(only?: readonly Release[], from?: HTMLElement): void {
       shown = only ?? releases;
-      trigger = from;
       render();
       list.scrollTop = 0;
-      setOpen(true);
+      if (!dialog.isOpen()) dialog.open(from, close);
     },
   };
 }
