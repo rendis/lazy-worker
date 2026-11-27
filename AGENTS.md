@@ -95,6 +95,7 @@
 - Make test certificates and keys when the tests run (the `tls_check` tests call the system `openssl`). Never commit a private key, not even a test one: secret scanners flag it.
 - Keep Claude and Codex copy only: the Command row shows the line their route runs, built by `PreviewProxyCommand` from the same launch code, and lists its live copied lines under it. A copied line with a key gets its own session (`Delivery::Copy`), reaches the pasteboard only through `clipboard::write_concealed`, and ends on Revoke, after `COPY_IDLE`, when its route ends, or on quit.
 - Wait for the proxy host's `saved()` before asking the app for something it builds from preferences that just changed.
+- Count the connections in use from the links themselves (`Service::link_streams`: `Hub::streams` on the hub, `HubChannels::streams` on a device), never from content, and compare them with `mux::MAX_STREAMS`, which the answer carries as `limit`.
 - Keep the proxy request log in memory with a fixed size. Drop the oldest entry first and clear the log when the server stops.
 - Show a live list, such as the proxy requests, in a `.log-overlay` window over the view, so the layout under it does not move. Keep the overlay row at the overlay's own height, so a long list scrolls inside the window and never makes the panel scroll.
 - Open the settings of a card in one window per view, which swaps its panel with `hidden` for each card. Open the tips of its last line upward, because a hidden tip still adds to its scroll area.

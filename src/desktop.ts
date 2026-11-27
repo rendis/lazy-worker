@@ -58,6 +58,8 @@ export type CopiedLine = { line: string; session: string | null };
 export type ProxyCopy = { id: string; app: string; at: number; line: string };
 /** A client whose launch from before a restart of the app lost its way out. `reopen` marks a desktop app that Reopen moves to a new port. */
 export type LostLaunch = { client: string; reason: string; reopen: boolean };
+/** The connections that the Pass-through links carry now, by device id: on a hub for each device, on a device for each hub. */
+export type LinkStreams = { limit: number; devices: Record<string, number>; hubs: Record<string, number> };
 export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
 export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
 /**
@@ -2403,6 +2405,17 @@ export const desktop = {
     if (!previewLost.some(entry => entry.client === id && entry.reopen)) throw "reopenNothing";
     await new Promise(resolve => window.setTimeout(resolve, 900));
     previewLost = previewLost.filter(entry => entry.client !== id);
+  },
+  /** A preview fills a link to near its limit with `?streams=near`, and to its limit with `?streams=full`. */
+  async getLinkStreams(): Promise<LinkStreams> {
+    if (native) return call("getLinkStreams");
+    const limit = 512;
+    const level = previewQuery.get("streams");
+    const busy = level === "full" ? limit : level === "near" ? 431 : 37;
+    const devices: Record<string, number> = previewSessions.has("proxy")
+      ? { "0123456789abcdef0123456789abcdef": busy, fedcba9876543210fedcba9876543210: 3 } : {};
+    const hub = previewQuery.has("hub-samples") ? previewControllerList()[0]?.id : undefined;
+    return { limit, devices, hubs: hub ? { [hub]: busy } : {} };
   },
   async getProxyCopies(): Promise<ProxyCopy[]> {
     if (native) return call("getProxyCopies");
