@@ -86,7 +86,7 @@ On the computer that uses the connection:
 3. Choose the Pass-through of that computer, and select **Open**.
 
 - The card keeps your choice. The line under the chip says where the tool leaves from, such as **Leaves from iMac**. When the choice cannot work now, the line turns amber and says why, such as **MacBook Air is offline**, and **Open** stays off until it can.
-- With no server anywhere, neither on this Mac nor on a paired computer, a banner offers **Add a server** and **Pair a Mac**.
+- With no server anywhere, neither on this Mac nor on a paired computer, a banner offers **Add a server** and **Pair a device**.
 
 - The Pass-through listens on its own computer only. Another computer reaches it only over SSH, and only with **Control** there. When the person there turns **Control** off, or turns the Pass-through off, the open connections end at once.
 - The Pass-through reaches the public internet only, on ports 443 (HTTPS) and 80 (HTTP). It never connects to its own computer or to its local network.
