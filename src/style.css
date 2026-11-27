@@ -120,6 +120,7 @@ p, h1, h2 { margin: 0; }
   backdrop-filter: blur(12px);
 }
 .sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.sidebar { overflow-x: clip; }
 .nav-button {
   display: flex;
   align-items: center;
@@ -143,24 +144,13 @@ p, h1, h2 { margin: 0; }
   white-space: nowrap;
   transition: opacity .16s ease;
 }
-.sidebar-footer { display: grid; gap: 4px; margin-top: auto; }
-.sidebar-toggle {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 13px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
-  opacity: .72;
-  transition: background-color .16s ease, opacity .16s ease;
-}
-.sidebar-toggle:hover { background: var(--glass); opacity: 1; }
-.sidebar-toggle .lucide { width: 18px; height: 18px; }
-.workspace:not([data-sidebar="collapsed"]) .sidebar-toggle .lucide:last-child,
-.workspace[data-sidebar="collapsed"] .sidebar-toggle .lucide:first-child { display: none; }
+/* One column the width of the sidebar: the faded names of the rail still take room, and must not widen it. */
+.sidebar-footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: auto; }
+.sidebar-toggle .lucide { width: 17px; height: 17px; }
+.window-titlebar > .sidebar-toggle-tip { position: absolute; top: 50%; left: 84px; transform: translateY(-50%); pointer-events: auto; }
+.sidebar-toggle-tip[data-tip]::after { right: auto; left: -4px; }
+.sidebar-toggle[aria-expanded="true"] .lucide:last-child,
+.sidebar-toggle[aria-expanded="false"] .lucide:first-child { display: none; }
 /* The rail keeps every icon where it was and fades the names, so nothing jumps while it folds. */
 .workspace[data-sidebar="collapsed"] .nav-button > span:not([class]),
 .workspace[data-sidebar="collapsed"] .nav-button > [data-text] { opacity: 0; }
@@ -2490,6 +2480,7 @@ h1:focus { outline: none; }
 
 /* The bell of this device, at the end of the title bar. Its tip opens below it, over the panel. */
 .window-titlebar { position: relative; z-index: 5; }
+.window-titlebar > .bell-tip, .window-titlebar > .sidebar-toggle-tip { z-index: 1; }
 .window-titlebar > .bell-tip { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); pointer-events: auto; }
 .window-titlebar > .bell-tip[hidden] { display: none; }
 /* The setup guide covers the app, so the bell shows only after it. */
