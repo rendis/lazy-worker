@@ -10,6 +10,12 @@
   </head>
   <body>
     <header id="window-titlebar" class="window-titlebar" data-tauri-drag-region hidden>
+      <!-- Folds the sidebar into a rail of icons, beside the window buttons as in other Mac apps. -->
+      <span class="tip sidebar-toggle-tip" id="sidebar-toggle-tip">
+        <button id="sidebar-toggle" class="icon-button sidebar-toggle" type="button" aria-expanded="true" aria-controls="tool-navigation">
+          <i data-lucide="panel-left-close"></i><i data-lucide="panel-left-open"></i>
+        </button>
+      </span>
       <img src="/src/assets/logo.png" width="23" height="23" alt="" draggable="false" />
       <span>Lazy Worker</span>
       <!-- The bell of this device. A window that controls another device has none. -->
@@ -53,9 +59,6 @@
           <button id="settings-button" class="nav-button settings-button" type="button" data-view="settings">
             <i data-lucide="settings"></i><span data-text="settings">Settings</span>
             <span class="settings-permission-dot" id="settings-permission-dot" aria-hidden="true" hidden></span>
-          </button>
-          <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="tool-navigation">
-            <i data-lucide="panel-left-close"></i><i data-lucide="panel-left-open"></i>
           </button>
         </div>
         <!-- Drag the edge of the sidebar to make it wider, or use the arrow keys on it. -->

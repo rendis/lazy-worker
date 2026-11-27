@@ -37,6 +37,7 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
   const workspace = document.querySelector<HTMLElement>(".workspace")!;
   const sidebar = workspace.querySelector<HTMLElement>(".sidebar")!;
   const toggle = document.getElementById("sidebar-toggle") as HTMLButtonElement;
+  const toggleTip = document.getElementById("sidebar-toggle-tip")!;
   const resizer = document.getElementById("sidebar-resizer")!;
   const tip = document.getElementById("rail-tip")!;
   let { width, collapsed } = saved();
@@ -51,7 +52,9 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
     resizer.setAttribute("aria-valuemax", String(MAX_WIDTH));
     resizer.setAttribute("aria-valuenow", String(collapsed ? MIN_WIDTH : width));
     if (translate) {
-      toggle.setAttribute("aria-label", translate(collapsed ? "expandSidebar" : "collapseSidebar"));
+      const action = translate(collapsed ? "expandSidebar" : "collapseSidebar");
+      toggle.setAttribute("aria-label", action);
+      toggleTip.dataset.tip = action;
       resizer.setAttribute("aria-label", translate("sidebarWidth"));
     }
     if (tipFor) showTip(tipFor);
@@ -64,16 +67,11 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
     if (save) remember(width, collapsed);
   }
 
-  /** The name of an entry, or the action of the toggle. */
-  function nameOf(target: HTMLElement): string {
-    return target === toggle ? toggle.getAttribute("aria-label") ?? "" : target.querySelector("span")?.textContent ?? "";
-  }
-
   function showTip(target: HTMLElement): void {
-    // The entries show their names in the wide sidebar. The toggle has only its icon, so it always has a tip.
-    if (target !== toggle && !collapsed) return hideTip();
+    // The entries show their names in the wide sidebar, so only the rail needs tips.
+    if (!collapsed) return hideTip();
     tipFor = target;
-    tip.textContent = nameOf(target);
+    tip.textContent = target.querySelector("span")?.textContent ?? "";
     const box = target.getBoundingClientRect();
     const origin = workspace.getBoundingClientRect();
     tip.style.top = `${box.top - origin.top + box.height / 2}px`;
@@ -88,7 +86,7 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
   }
 
   // Every entry, also those that the tools add later, through the sidebar itself.
-  const entryOf = (event: Event) => (event.target as Element | null)?.closest?.<HTMLElement>(".nav-button, .sidebar-toggle") ?? undefined;
+  const entryOf = (event: Event) => (event.target as Element | null)?.closest?.<HTMLElement>(".nav-button") ?? undefined;
   sidebar.addEventListener("pointerover", event => {
     const target = entryOf(event);
     if (target) showTip(target);
