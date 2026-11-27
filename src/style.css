@@ -1482,6 +1482,8 @@ h1:focus { outline: none; }
   font-variant-numeric: tabular-nums;
 }
 .proxy-log time { color: var(--secondary); }
+.proxy-links .proxy-log-entry { grid-template-columns: minmax(0, 1fr) auto; }
+.proxy-streams-more { margin-inline-start: 4px; }
 .proxy-log-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proxy-log-outcome {
   display: inline-flex;
