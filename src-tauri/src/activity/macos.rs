@@ -8,7 +8,7 @@ pub const SUPPORTED: bool = true;
 
 pub(crate) fn helper_command() -> io::Result<Command> {
     let executable = std::env::current_exe()?.with_file_name("activity-helper");
-    Ok(Command::new(executable))
+    Ok(crate::spawn::command(executable))
 }
 
 pub fn accessibility_status() -> &'static str {
@@ -29,7 +29,7 @@ pub fn accessibility_status() -> &'static str {
 }
 
 pub fn request_accessibility() -> Result<(), &'static str> {
-    let status = Command::new("/usr/bin/open")
+    let status = crate::spawn::command("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

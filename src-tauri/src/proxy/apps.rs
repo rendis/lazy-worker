@@ -226,7 +226,7 @@ mod platform {
         io::Read,
         os::unix::fs::PermissionsExt,
         path::PathBuf,
-        process::{Command, Stdio},
+        process::Stdio,
         sync::OnceLock,
         thread,
         time::{Duration, Instant},
@@ -248,7 +248,7 @@ mod platform {
     }
 
     pub fn hostname() -> Option<String> {
-        let output = Command::new("/usr/sbin/scutil")
+        let output = crate::spawn::command("/usr/sbin/scutil")
             .args(["--get", "LocalHostName"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -261,7 +261,7 @@ mod platform {
 
     /// An app started from Finder has a short PATH. The login shell has the one the user sees in a terminal.
     fn shell_path() -> Vec<PathBuf> {
-        let Ok(mut child) = Command::new(shell())
+        let Ok(mut child) = crate::spawn::command(shell())
             .args(["-ilc", &format!("printf '\\n{PATH_MARKER}%s\\n' \"$PATH\"")])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -379,7 +379,7 @@ mod platform {
 
     /// Opens the app by its bundle id with its environment and arguments, with no shell.
     pub fn open_desktop(launch: &super::DesktopLaunch) -> Result<(), &'static str> {
-        let mut command = Command::new("/usr/bin/open");
+        let mut command = crate::spawn::command("/usr/bin/open");
         command.arg("-b").arg(launch.bundle);
         for item in &launch.env {
             command.arg("--env").arg(item);
@@ -394,7 +394,7 @@ mod platform {
     pub fn launch(id: &str, command: &str) -> Result<(), &'static str> {
         // `open` starts an app by itself. Any other command needs a terminal to show its interface.
         if command.starts_with("open ") {
-            let mut child = Command::new("/bin/sh")
+            let mut child = crate::spawn::command("/bin/sh")
                 .args(["-c", command])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -418,7 +418,7 @@ mod platform {
         )
             .and_then(|()| fs::set_permissions(&script, fs::Permissions::from_mode(0o700)))
             .map_err(|_| "proxyLaunchFailed")?;
-        let opened = Command::new("/usr/bin/open")
+        let opened = crate::spawn::command("/usr/bin/open")
             .args(["-a", "Terminal"])
             .arg(&script)
             .stdin(Stdio::null())

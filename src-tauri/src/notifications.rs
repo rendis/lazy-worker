@@ -22,7 +22,7 @@ use objc2_user_notifications::{
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
     UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use std::{process::Command, ptr::NonNull, sync::mpsc, time::Duration};
+use std::{ptr::NonNull, sync::mpsc, time::Duration};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The event that the main window receives with the route to open.
@@ -153,7 +153,7 @@ fn settings_url(identifier: &str) -> Option<String> {
 /// Opens the Notifications pane of System Settings at this app.
 pub fn open_settings(identifier: &str) -> Result<(), &'static str> {
     let url = settings_url(identifier).ok_or("notificationSettingsFailed")?;
-    let opened = Command::new("/usr/bin/open")
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg(url)
         .stdin(std::process::Stdio::null())
         .status()

@@ -429,7 +429,7 @@ fn probe(layout: &Layout, profile: Profile, candidate: &Path) -> Result<String, 
 /// A command for a system tool: fixed path, an environment of `PATH` and `HOME` only, and
 /// piped streams.
 pub(super) fn tool(program: &str) -> Command {
-    let mut command = Command::new(program);
+    let mut command = crate::spawn::command(program);
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
@@ -1508,7 +1508,7 @@ mod tests {
     }
 
     fn keygen(path: &Path) -> String {
-        let made = Command::new("/usr/bin/ssh-keygen")
+        let made = crate::spawn::command("/usr/bin/ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", ""])
             .arg("-f")
             .arg(path)
@@ -1541,13 +1541,13 @@ mod tests {
             ),
         )
         .unwrap();
-        let checked = Command::new("/usr/sbin/sshd").arg("-t").arg("-f").arg(&config).output().ok()?;
+        let checked = crate::spawn::command("/usr/sbin/sshd").arg("-t").arg("-f").arg(&config).output().ok()?;
         if !checked.status.success() {
             eprintln!("skipped: {}", String::from_utf8_lossy(&checked.stderr));
             return None;
         }
         let log = dir.join("sshd.log");
-        let child = Command::new("/usr/sbin/sshd")
+        let child = crate::spawn::command("/usr/sbin/sshd")
             .args(["-D", "-E"])
             .arg(&log)
             .arg("-f")
@@ -1751,10 +1751,10 @@ mod tests {
                     })
                 };
                 // The shell mode refuses a line without a token, and says why.
-                let mut shell = Command::new(&built);
+                let mut shell = crate::spawn::command(&built);
                 shell.arg(crate::remote::attach::WORD).env_clear();
                 // The askpass mode finds no app and answers nothing.
-                let mut ask = Command::new(&built);
+                let mut ask = crate::spawn::command(&built);
                 ask.arg("Enter passphrase for key '/nope': ")
                     .env_clear()
                     .env(crate::remote::askpass::SOCKET_ENV, "/nonexistent/app.sock");
@@ -1831,7 +1831,7 @@ mod tests {
         static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let built = built_program()?;
         let ready = *CHECKED.get_or_init(|| {
-            let mut probe = Command::new(&built);
+            let mut probe = crate::spawn::command(&built);
             probe
                 .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
                 .env_clear()
@@ -1857,7 +1857,7 @@ mod tests {
         static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let built = stream_program()?;
         let ready = *CHECKED.get_or_init(|| {
-            let mut probe = Command::new(&built);
+            let mut probe = crate::spawn::command(&built);
             probe
                 .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
                 .env_clear()
@@ -1884,7 +1884,7 @@ mod tests {
         static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let built = pass_through_program()?;
         let ready = *CHECKED.get_or_init(|| {
-            let mut probe = Command::new(&built);
+            let mut probe = crate::spawn::command(&built);
             probe
                 .args(["remote", "--peer", crate::remote::peers::testing::ID_A])
                 .env_clear()
@@ -2031,6 +2031,9 @@ mod tests {
         }
         .validated(&[], &[])
         .unwrap();
+        // The device reaches the server over the link, never at its port. A port that the system
+        // gives its gateway was free a moment before, which the probe of `suggest_port` cannot say.
+        let server = ProviderServer { port: 0, ..server };
         let hub_providers = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("hub"));
         hub_providers.set_key(&server.id, KEY).unwrap();
         hub_providers.start(&server).unwrap();
@@ -2319,6 +2322,8 @@ mod tests {
         }
         .validated(&[], &[])
         .unwrap();
+        // Reached over the link only, as on the hub above: a port that the system gives its gateway.
+        let server = ProviderServer { port: 0, ..server };
         let target = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("target"));
         target.set_key(&server.id, KEY).unwrap();
         // A server that is off serves nobody, so its gateway runs there.
@@ -2901,7 +2906,7 @@ mod tests {
         *rig.destination.lock().unwrap() = Some(Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap());
         let program = crate::remote::askpass::program().unwrap();
         let run = |token: &str| {
-            let mut command = Command::new(&program);
+            let mut command = crate::spawn::command(&program);
             command
                 .args([crate::remote::attach::WORD, peer().as_str(), token])
                 .env_clear()

@@ -1142,9 +1142,18 @@ mod tests {
     }
 
     /// A port that the system just gave out, so tests that run at once do not pick the same one, as
-    /// they would from `suggest_port`.
+    /// they would from `suggest_port`. Only for a port that nothing binds: a child that another test
+    /// forks may hold the closed listener for an instant, so a bind right after it can fail.
     fn free_port() -> u16 {
         TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port()
+    }
+
+    /// Starts the gateway of `server` on a port that the system gives it, and saves that port in
+    /// `server`, so no other listener held the port a moment before.
+    fn start_free(providers: &Providers, server: &mut ProviderServer) {
+        server.port = 0;
+        providers.start(server).unwrap();
+        server.port = providers.0.saved.lock().unwrap()[&server.id].port();
     }
 
     #[test]
@@ -1237,7 +1246,6 @@ mod tests {
         let dir = directory("launch");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = free_port();
         let opened = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen = opened.clone();
         let open = move |_: &str, line: &str| {
@@ -1250,7 +1258,7 @@ mod tests {
         assert!(providers.0.own.lock().unwrap().is_empty());
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
 
-        providers.start(&server).unwrap();
+        start_free(&providers, &mut server);
         providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open, None)).unwrap();
         let line = opened.lock().unwrap()[0].clone();
         assert!(!line.contains("lw_"), "the script holds no token: {line}");
@@ -1355,9 +1363,8 @@ mod tests {
         let dir = directory("off");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = free_port();
         assert_eq!(providers.check_stream(&server.id), Err("providerOff"));
-        providers.start(&server).unwrap();
+        start_free(&providers, &mut server);
         assert_eq!(providers.check_stream(&server.id), Ok(()));
         providers.stop(&server.id);
         assert_eq!(providers.check_stream(&server.id), Err("providerOff"));
@@ -1369,9 +1376,8 @@ mod tests {
         let dir = directory("models");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = free_port();
         assert_eq!(providers.list_models(&server), Err("providerOff"));
-        providers.start(&server).unwrap();
+        start_free(&providers, &mut server);
         // A list that the session keeps answers without asking the provider again.
         let kept = ModelList { anthropic: vec!["kimi-k3".into()], responses: vec![] };
         providers.0.model_lists.lock().unwrap().insert(server.id.clone(), kept.clone());
@@ -1428,7 +1434,7 @@ mod tests {
         providers.0.sessions.claim(&launch, dead_pid());
         providers.tick();
         assert!(providers.0.own.lock().unwrap().is_empty(), "the relay of the launch stopped");
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        gateway::tests::assert_unserved(port);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1489,7 +1495,7 @@ mod tests {
         providers.tick();
         assert!(providers.0.relays.lock().unwrap().is_empty(), "the listener of the launch stopped");
         assert_eq!(client.read(&mut [0; 1]).unwrap_or(0), 0);
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        gateway::tests::assert_unserved(port);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1559,7 +1565,7 @@ mod tests {
         *used.lock().unwrap() = Instant::now() - sessions::COPY_IDLE - Duration::from_secs(1);
         providers.tick();
         assert!(providers.copies().is_empty() && providers.0.relays.lock().unwrap().is_empty());
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        gateway::tests::assert_unserved(port);
 
         // Revoke, and the end of its route, end a line at once.
         let again = providers
@@ -1591,7 +1597,7 @@ mod tests {
         }
         fn open(&self, launch: &crate::proxy::DesktopLaunch) -> Result<(), &'static str> {
             self.opened.lock().unwrap().push(launch.clone());
-            *self.running.lock().unwrap() = Some(std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap());
+            *self.running.lock().unwrap() = Some(crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap());
             Ok(())
         }
         fn quit(&self, _bundle: &str, pid: i32) -> Result<(), &'static str> {
@@ -1660,7 +1666,7 @@ mod tests {
         assert!(providers.0.relays.lock().unwrap().is_empty(), "the listener of the launch stopped");
         assert!(providers.connections().is_empty());
         assert_eq!(client.read(&mut [0; 1]).unwrap_or(0), 0);
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        gateway::tests::assert_unserved(port);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1707,7 +1713,7 @@ mod tests {
     /// A desktop whose app runs now as a `sleep` process, and the launch of it that a restart finds.
     fn running_app(listener: launches::Listener) -> (Arc<FakeDesktop>, launches::Remembered) {
         let desktop = Arc::new(FakeDesktop::default());
-        let child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let child = crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap();
         let pid = child.id() as i32;
         *desktop.running.lock().unwrap() = Some(child);
         let entry = launches::Remembered {
@@ -1753,7 +1759,7 @@ mod tests {
         // Lazy Worker quits: its listener ends, and the launch stays written down.
         first.stop_all();
         drop(first);
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        gateway::tests::assert_unserved(port);
         assert_eq!(launches::load(&dir).len(), 1);
 
         // The next one brings the listener back on the same port, for the saved route, logged under its name.
@@ -1891,7 +1897,7 @@ mod tests {
 
     /// The id of a process that already exited.
     fn dead_pid() -> i32 {
-        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let mut child = crate::spawn::command("/usr/bin/true").spawn().unwrap();
         let pid = child.id() as i32;
         child.wait().unwrap();
         pid
@@ -1902,8 +1908,7 @@ mod tests {
         let dir = directory("saved");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = free_port();
-        providers.start(&server).unwrap();
+        start_free(&providers, &mut server);
         assert!(providers.is_on(&server.id));
         let lines = Arc::new(AtomicUsize::new(0));
         let count = lines.clone();
@@ -1919,7 +1924,7 @@ mod tests {
         assert!(!providers.is_on(&server.id));
 
         // A launch that cannot open revokes its token at once.
-        providers.start(&server).unwrap();
+        start_free(&providers, &mut server);
         let failing = |_: &str, _: &str| Err("proxyLaunchFailed");
         assert_eq!(providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&failing, None)).err(), Some("proxyLaunchFailed"));
         assert_eq!(providers.statuses(&[server.clone()])[0].sessions, 0);
@@ -1934,10 +1939,12 @@ mod tests {
         let dir = directory("quit");
         let providers = test_providers(Box::new(MemoryKeys::default()), &dir);
         let mut server = sample();
-        server.port = free_port();
+        // A port that the system gives the gateway, as in `start_free`.
+        server.port = 0;
         server.quick_start = true;
         providers.start_quick(&[server.clone()]);
         assert!(providers.is_on(&server.id));
+        server.port = providers.0.saved.lock().unwrap()[&server.id].port();
         let open = |_: &str, _: &str| Ok(());
         providers.launch(&server, &Client::ClaudeCode, None, None, "/bin/zsh", Delivery::Open(&open, None)).unwrap();
         providers.stop_all();
