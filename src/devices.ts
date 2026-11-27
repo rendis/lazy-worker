@@ -2947,7 +2947,8 @@ export function mountDevices(host: Host) {
         else if (!state.apps) message = state.error ? t(isLinkError(state.error) ? "remoteLost" : "appsUnavailable") : t("appsLoading");
         if (!message && listed.length === 0) message = t("appsNone");
         appsBody.say(message);
-        tabs.summary("apps", denied ? t("off") : state.apps ? String(listed.filter(app => app.open).length) : "");
+        // Off says so inside the tab, so the tab name keeps its room.
+        tabs.summary("apps", !denied && state.apps ? String(listed.filter(app => app.open).length) : "");
 
         const actionState = actionsOf(current.id);
         const actionsDenied = actionState.permitted === false;
@@ -2964,7 +2965,7 @@ export function mountDevices(host: Host) {
           actionsMessage = listedActions.length === 0 ? t("remoteActionsNone") : matching.length === 0 ? t("actionsNoMatch") : "";
         }
         actionsBody.say(actionsMessage);
-        tabs.summary("actions", actionsDenied ? t("off") : !actionState.actions ? "" : String(listedActions.length));
+        tabs.summary("actions", actionsDenied || !actionState.actions ? "" : String(listedActions.length));
 
         // The device says whether its shell is on. Only the person at that device turns it on.
         const grant = found?.shell ?? null;
