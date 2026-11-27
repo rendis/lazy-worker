@@ -1206,6 +1206,9 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
     match plan(&route, &parsed) {
         // It needs the window that sent it, which only this call knows.
         Plan::Here if matches!(parsed, Request::WindowReady) => {
+            // Queued on the main thread before the window shows, so the title bar is in place on its first frame.
+            #[cfg(target_os = "macos")]
+            crate::panel::send_window_buttons(&window, None);
             crate::reveal::ready(app, window.label());
             #[cfg(unix)]
             if window.label() == "main" {
