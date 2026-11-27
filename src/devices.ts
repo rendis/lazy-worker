@@ -669,6 +669,7 @@ export function mountDevices(host: Host) {
     return {
       root: h("div", { class: "device-tabs", "data-device": key === "this" ? "this" : "other" }, bar, container),
       selected: () => current,
+      select,
       /** The small badge after the name of a tab. An empty text hides it. `dot` adds a dot before the text, for a state that is on. */
       summary(id: string, text: string, dot = false): void {
         const entry = entries.find(item => item.spec.id === id);
@@ -1175,7 +1176,11 @@ export function mountDevices(host: Host) {
     screenEnable.addEventListener("click", () => { void enableScreen(screenEnable); });
     screenSettings.button.addEventListener("click", () => { void openScreenSettings(); });
     const pairingLabel = h("span", { class: "setting-label" }, t("addDeviceTitle"));
-    const pairingState = h("p", { class: "setting-note pairing-state" });
+    // The count of paired devices leads to the Permissions tab, where each of them is listed.
+    const pairingCount = h("span", {});
+    const pairingLink = h("button", { type: "button", class: "paired-link" }, pairingCount, icon("chevron-right"));
+    const pairingState = h("p", { class: "setting-note pairing-state" }, pairingLink);
+    pairingLink.addEventListener("click", () => tabs.select("who", true));
     const pairingButtonLabel = h("span", {}, t("pairButton"));
     const pairingButton = h("button", { type: "button", class: "access-action", "aria-haspopup": "dialog" },
       icon("lock-keyhole-open"), pairingButtonLabel);
@@ -1302,8 +1307,11 @@ export function mountDevices(host: Host) {
           : fill(t(paired === 0 ? "pairedNone" : paired === 1 ? "pairedOne" : "pairedMany"), { count: String(paired) });
         // The countdown changes every second and only sets the text. A change of wording fades.
         const pairingKind = data.pairing.open ? "open" : `closed:${paired}`;
-        if (pairingState.dataset.kind === pairingKind) setText(pairingState, pairingText);
-        else fadeText(pairingState, pairingText);
+        if (pairingState.dataset.kind === pairingKind) setText(pairingCount, pairingText);
+        else fadeText(pairingCount, pairingText);
+        // While the pairing window counts down, or with no device yet, there is nothing to open.
+        const linkOff = data.pairing.open || paired === 0;
+        if (pairingLink.disabled !== linkOff) pairingLink.disabled = linkOff;
         pairingState.dataset.kind = pairingKind;
         const pairingName = t(data.pairing.open ? "showCode" : "pairButton");
         fadeText(pairingButtonLabel, pairingName);

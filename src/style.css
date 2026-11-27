@@ -1350,6 +1350,13 @@ h1:focus { outline: none; }
 .text-link:hover:enabled { color: var(--text); }
 .text-link:enabled:active, .icon-button:enabled:active { box-shadow: none; }
 .danger-link { color: var(--pending-color); }
+/* A note that opens another place: its own text, an arrow, and an underline on hover. */
+.paired-link { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 3px; text-underline-offset: 3px; transition: color .16s ease; }
+.paired-link .lucide { width: 13px; height: 13px; transition: opacity .16s ease, transform .16s ease; }
+.paired-link:hover:enabled, .paired-link:focus-visible { color: var(--text); text-decoration: underline; }
+.paired-link:hover:enabled .lucide { transform: translateX(2px); }
+.paired-link:disabled { cursor: default; }
+.paired-link:disabled .lucide { opacity: 0; }
 .proxy-command-main code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 #proxy-port { width: 76px; text-align: end; }
 .proxy-log-summary { display: flex; align-items: center; gap: 6px; }
