@@ -2,14 +2,14 @@ use super::{CaffeinateSettings, RunningProcess};
 use crate::run_for::{ProcessExit, RunMode};
 use std::{
     path::Path,
-    process::{self, Child, Command, Stdio},
+    process::{self, Child, Stdio},
 };
 
 pub const SUPPORTED: bool = true;
 
 pub fn list_processes() -> Result<Vec<RunningProcess>, &'static str> {
     // Darwin ps defaults to the current user. comm contains the executable name without arguments.
-    let child = Command::new("/bin/ps")
+    let child = crate::spawn::command("/bin/ps")
         .args(["-x", "-ww", "-o", "pid=,comm="])
         .env("LC_ALL", "en_US.UTF-8")
         .stdin(Stdio::null())
@@ -122,7 +122,7 @@ struct Assertion {
 impl Assertion {
     fn start(settings: &CaffeinateSettings) -> Result<Self, &'static str> {
         let timed = settings.run.mode == RunMode::Timer;
-        let mut command = Command::new("/usr/bin/caffeinate");
+        let mut command = crate::spawn::command("/usr/bin/caffeinate");
         // Watch the app itself so a forced exit also releases the assertion.
         command
             .args(settings.flags.enabled())
@@ -163,7 +163,7 @@ mod tests {
     use super::*;
     #[test]
     fn reconfiguring_a_process_keeps_the_target_and_handles_failed_replacement() {
-        let mut child = Command::new("/bin/cat")
+        let mut child = crate::spawn::command("/bin/cat")
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();

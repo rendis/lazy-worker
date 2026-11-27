@@ -13,7 +13,7 @@ use crate::{
 use std::{
     net::{SocketAddr, TcpStream},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     time::Duration,
 };
 
@@ -131,7 +131,7 @@ fn sshd_accepts(dir: &Path, text: &str) -> bool {
     let key = dir.join("host_key");
     let drop_ins = dir.join("sshd_config.d");
     let config = dir.join("sshd_config");
-    let made = Command::new("/usr/bin/ssh-keygen")
+    let made = crate::spawn::command("/usr/bin/ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", ""])
         .arg("-f")
         .arg(&key)
@@ -151,7 +151,7 @@ fn sshd_accepts(dir: &Path, text: &str) -> bool {
     {
         return false;
     }
-    Command::new("/usr/sbin/sshd")
+    crate::spawn::command("/usr/sbin/sshd")
         .arg("-t")
         .arg("-f")
         .arg(&config)
@@ -236,7 +236,7 @@ fn parse_methods(stderr: &str) -> PasswordLogin {
 
 /// Whether the system lets `user` use a service that has this access group. Without the group, it lets everyone.
 pub(super) fn group_allows(user: &str, group: &str) -> Option<bool> {
-    let output = Command::new("/usr/sbin/dseditgroup")
+    let output = crate::spawn::command("/usr/sbin/dseditgroup")
         .args(["-o", "checkmember", "-m", user, group])
         .env_clear()
         .stdin(Stdio::null())
@@ -334,7 +334,7 @@ fn allow_script() -> String {
 /// Runs a script through the macOS administrator prompt.
 /// `failed` is the error for any failure that is not a cancelled prompt.
 pub(super) fn run_as_administrator(script: &str, prompt: &str, failed: &'static str) -> Result<(), &'static str> {
-    let result = Command::new("/usr/bin/osascript")
+    let result = crate::spawn::command("/usr/bin/osascript")
         .args([
             "-e",
             &format!("do shell script \"{script}\" with prompt \"{prompt}\" with administrator privileges"),
@@ -406,7 +406,7 @@ pub fn allow_password_login() -> Result<RemoteAccess, &'static str> {
 /// Opens Sharing in System Settings. On macOS 13 and later the system turns this older address
 /// into the Sharing pane with the Remote Login sheet open.
 pub fn open_sharing_settings() -> Result<(), &'static str> {
-    let opened = Command::new("/usr/bin/open")
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg(SHARING_URL)
         .stdin(Stdio::null())
         .status()
@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(allow_script(), "/bin/rm -f /etc/ssh/sshd_config.d/000-lazy-worker.conf");
         // The shell accepts both as they are.
         for script in [block, allow_script()] {
-            let check = Command::new("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
+            let check = crate::spawn::command("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
             assert!(check.success());
         }
     }
@@ -492,7 +492,7 @@ mod tests {
         assert_eq!(script.replace("first.last-2", "x"), enable_script("x").unwrap());
         assert!(enable_script("a; reboot").is_none());
         assert!(enable_script("").is_none());
-        let check = Command::new("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
+        let check = crate::spawn::command("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
         assert!(check.success());
     }
 
@@ -584,7 +584,7 @@ mod tests {
                 .replace("/usr/bin/install -m 0644 -o root -g wheel", "/bin/cp")
                 .replace("/usr/sbin/sshd -t", if accept { "/usr/bin/true" } else { "/usr/bin/false" });
             fs::write(dir.join("sshd_config"), format!("Include {}/*\n", dir.display())).unwrap();
-            let status = Command::new("/bin/sh").args(["-c", &format!("{script} exit $status")]).status().unwrap();
+            let status = crate::spawn::command("/bin/sh").args(["-c", &format!("{script} exit $status")]).status().unwrap();
             assert_eq!(status.success(), accept);
             fs::read_to_string(&file).ok()
         };
@@ -609,7 +609,7 @@ mod tests {
         }
         let dir = scratch("sshd");
         let key = dir.join("host_key");
-        let keygen = Command::new("/usr/bin/ssh-keygen")
+        let keygen = crate::spawn::command("/usr/bin/ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", ""])
             .arg("-f")
             .arg(&key)
@@ -626,7 +626,7 @@ mod tests {
         )
         .unwrap();
         let sshd = |flag: &str| {
-            Command::new("/usr/sbin/sshd")
+            crate::spawn::command("/usr/sbin/sshd")
                 .arg(flag)
                 .arg("-f")
                 .arg(&config)

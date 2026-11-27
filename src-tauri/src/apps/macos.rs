@@ -357,7 +357,7 @@ mod tests {
             "binaries/activity-helper-{}-apple-darwin",
             if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" }
         ));
-        let mut command = std::process::Command::new(helper);
+        let mut command = crate::spawn::command(helper);
         command.arg("--app-icon").arg(calculator);
         let png = run_limited(command, ICON_TIMEOUT, MAX_ICON).expect("the helper draws an icon");
         println!("Calculator icon: {} bytes", png.len());

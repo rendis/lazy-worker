@@ -235,7 +235,7 @@ pub fn child_env(own: impl IntoIterator<Item = (OsString, OsString)>, plan: &[(S
 
 /// The command the starting program `exec`s.
 pub fn command(plan: &Plan, own: impl IntoIterator<Item = (OsString, OsString)>) -> Command {
-    let mut command = Command::new(&plan.program);
+    let mut command = crate::spawn::command(&plan.program);
     command.args(&plan.args).env_clear().envs(child_env(own, &plan.env));
     command
 }

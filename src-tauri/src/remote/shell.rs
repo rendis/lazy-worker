@@ -172,7 +172,7 @@ pub fn script_text(
 /// The program and arguments that a terminal runs for a shell: this app's program, `shell`, the
 /// device, and a token that works once. See `attach`.
 fn shell_launch(program: &Path, peer: &super::identity::DeviceId, token: &str) -> std::process::Command {
-    let mut command = std::process::Command::new(program);
+    let mut command = crate::spawn::command(program);
     command.args([super::attach::WORD, peer.as_str(), token]);
     command
 }
@@ -295,8 +295,8 @@ fn sweep(dir: &Path) {
 /// of the user. The shell asks for a terminal, so it cannot run without one.
 #[cfg(target_os = "macos")]
 pub fn open_in_terminal(script: &Path) -> Result<(), &'static str> {
-    use std::process::{Command, Stdio};
-    let opened = Command::new("/usr/bin/open")
+    use std::process::Stdio;
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg(script)
         .stdin(Stdio::null())
         .status();
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(quote_text("it's"), "'it'\\''s'");
         assert_eq!(quote_text("'"), "''\\'''");
         for command in TRICKY {
-            let out = std::process::Command::new("/bin/sh")
+            let out = crate::spawn::command("/bin/sh")
                 .arg("-c")
                 .arg(format!("printf %s {}", quote_text(command)))
                 .output()

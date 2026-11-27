@@ -848,6 +848,17 @@ pub(crate) mod tests {
         answer
     }
 
+    /// Checks that nothing serves `port` after its listener closed. A child that another test forks
+    /// at that moment holds a copy of every descriptor until its exec, so the port may still take a
+    /// connection for that instant, and it never answers: the exec closes the copy, which resets it.
+    pub fn assert_unserved(port: u16) {
+        let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else { return };
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let _ = stream.write_all(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes());
+        let mut answer = [0; 1];
+        assert!(!matches!(stream.read(&mut answer), Ok(read) if read > 0), "port {port} still answers");
+    }
+
     fn post(port: u16, path: &str, extra: &str, body: &str) -> String {
         send(
             port,
@@ -1197,6 +1208,6 @@ pub(crate) mod tests {
         let port = gateway.gateway.port();
         assert!(gateway.gateway.is_running());
         drop(gateway);
-        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+        assert_unserved(port);
     }
 }

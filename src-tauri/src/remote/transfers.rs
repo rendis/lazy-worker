@@ -122,7 +122,7 @@ impl Link for AppLink {
 
     fn open(&self, local: &Path) -> Result<(), &'static str> {
         // The path is absolute, so `open` reads it as a file and never as an option.
-        let status = std::process::Command::new("/usr/bin/open")
+        let status = crate::spawn::command("/usr/bin/open")
             .arg(local)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

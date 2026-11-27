@@ -191,7 +191,7 @@ pub fn process_alive(pid: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    
 
     fn session(launch: &str, server: &str) -> Session {
         Session {
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn a_token_ends_when_its_process_exits() {
         let sessions = Sessions::default();
-        let mut child = Command::new("/bin/sleep").arg("0.3").spawn().unwrap();
+        let mut child = crate::spawn::command("/bin/sleep").arg("0.3").spawn().unwrap();
         let pid = child.id() as i32;
         let one = session("l1", "p-a");
         let token = one.token.clone();
