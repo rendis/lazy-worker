@@ -2,7 +2,7 @@
 // Test tool only. It writes WAV files for analysis; the product never stores audio.
 //
 //   p2 procs                                   list audio processes and who uses the microphone
-//   p2 record --mode sck|tap [--seconds N] [--out DIR] [--app BUNDLE_ID] [--sck-mic]
+//   p2 record --mode sck|tap [--seconds N] [--out DIR] [--app BUNDLE_ID] [--sck-mic] [--mic NAME] [--with-output]
 //
 // sck: ScreenCaptureKit audio (macOS 13+). --sck-mic also takes the microphone from the
 //      same stream (macOS 15+); otherwise the microphone comes from AVAudioEngine.
@@ -144,6 +144,12 @@ final class Mic {
     private func install(_ sink: Sink) throws {
         let input = engine.inputNode
         var dev: AudioObjectID = getProp(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
+        if let want = arg("--mic") {
+            // Pick an input device by name without changing the system default.
+            let all = getArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices)
+            if let d = all.first(where: { (getString($0, kAudioObjectPropertyName) ?? "").localizedCaseInsensitiveContains(want) }) { dev = d }
+            else { log("mic: no device named like \(want)") }
+        }
         deviceName = getString(dev, kAudioObjectPropertyName) ?? "?"
         if let au = input.audioUnit {
             let st = AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, UInt32(MemoryLayout<AudioObjectID>.size))
