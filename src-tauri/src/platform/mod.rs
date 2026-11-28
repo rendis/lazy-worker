@@ -1,0 +1,170 @@
+//! Every system concern, behind one trait per intent.
+//!
+//! - `<intent>.rs` states the intent in domain terms. No signature names an OpenSSH flag or a
+//!   macOS name, and no file here uses a type from the rest of the crate.
+//! - `macos/` holds the macOS adapters, and `unsupported/` answers for a system without one.
+//! - `fake/` holds one test fake per trait. Domain tests take `fake::system()`.
+//! - This file is the only place that picks an adapter with `cfg(target_os)`.
+//!
+//! `System` carries one adapter per intent. `main.rs` builds it once and keeps it in the app
+//! state. A domain type takes the field it needs, never the whole `System`.
+
+// The fields are wired step by step (see the platform adapters plan). Until then nothing reads them.
+#![allow(dead_code)]
+
+mod applications;
+mod clipboard;
+mod device_info;
+mod discovery;
+mod documents;
+mod install;
+mod jobs;
+mod login_item;
+mod notifier;
+mod power;
+mod processes;
+mod screen;
+mod secrets;
+mod settings;
+mod ssh_server;
+mod terminal;
+mod user_session;
+
+#[cfg(test)]
+pub mod fake;
+mod unsupported;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as imp;
+#[cfg(not(target_os = "macos"))]
+use unsupported as imp;
+
+pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp};
+pub use clipboard::Clipboard;
+pub use device_info::{DeviceInfo, DeviceKind};
+pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
+pub use documents::{BackupExclusion, Documents};
+pub use install::Install;
+pub use jobs::{Io, Job, Jobs, Run};
+pub use login_item::LoginItem;
+pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
+pub use power::{AwakeHold, KeepAwake, Power};
+pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
+pub use screen::{ScreenSharing, ScreenState};
+pub use secrets::{Secret, SecretName, SecretStore};
+pub use settings::{Pane, SystemSettings};
+pub use ssh_server::{RemoteLoginFacts, SshServer};
+pub use terminal::Terminal;
+pub use user_session::UserSession;
+
+use serde::Serialize;
+use std::sync::Arc;
+
+/// A message key of the webview (`src/messages.ts`). Adapters map system errors to these codes and
+/// never pass on an errno or the text a program printed.
+pub type Code = &'static str;
+
+/// The answer of every intent that this system has no adapter for.
+pub const UNSUPPORTED: Code = "unsupported";
+
+/// A process of this system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProcessId(pub u32);
+
+/// A user of this system. It is opaque: a uid on Unix and a SID on Windows. Only compare it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UserId(String);
+
+impl UserId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+}
+
+/// What this system can do, one flag per intent. The webview reads it to mark the tools this
+/// system has no adapter for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub processes: bool,
+    pub jobs: bool,
+    pub terminal: bool,
+    pub applications: bool,
+    pub documents: bool,
+    pub secrets: bool,
+    pub remote_login: bool,
+    pub screen_sharing: bool,
+    pub discovery: bool,
+    pub keep_awake: bool,
+    pub lid_sleep: bool,
+    pub notifications: bool,
+    pub clipboard: bool,
+    pub login_item: bool,
+    pub settings: bool,
+}
+
+impl Capabilities {
+    /// A system that can do none of it.
+    pub fn none() -> Self {
+        Self::default()
+    }
+}
+
+/// One adapter per intent, built once by `system()`. Tests replace one field:
+/// `System { terminal: Arc::new(fake::Terminal::default()), ..fake::system() }`.
+#[derive(Clone)]
+pub struct System {
+    pub processes: Arc<dyn Processes>,
+    pub jobs: Arc<dyn Jobs>,
+    pub user_session: Arc<dyn UserSession>,
+    pub terminal: Arc<dyn Terminal>,
+    pub applications: Arc<dyn Applications>,
+    pub documents: Arc<dyn Documents>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub ssh_server: Arc<dyn SshServer>,
+    pub screen: Arc<dyn ScreenSharing>,
+    pub discovery: Arc<dyn Discovery>,
+    pub device: Arc<dyn DeviceInfo>,
+    pub power: Arc<dyn Power>,
+    pub notifier: Arc<dyn Notifier>,
+    pub clipboard: Arc<dyn Clipboard>,
+    pub login_item: Arc<dyn LoginItem>,
+    pub settings: Arc<dyn SystemSettings>,
+    pub install: Arc<dyn Install>,
+    pub capabilities: Capabilities,
+}
+
+impl System {
+    pub fn capabilities(&self) -> Capabilities {
+        self.capabilities
+    }
+}
+
+/// The adapters of the system this build runs on.
+pub fn system() -> System {
+    imp::system()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_unsupported_system_can_do_nothing() {
+        let system = unsupported::system();
+        assert_eq!(system.capabilities(), Capabilities::none());
+        assert_eq!(system.secrets.get(SecretName { service: "s", account: "a" }).ok(), Some(None));
+        assert_eq!(system.clipboard.write("text", true), Err(UNSUPPORTED));
+        assert!(system.processes.list_own().is_empty());
+        assert!(!system.power.on_charger());
+    }
+
+    #[test]
+    fn the_system_of_this_build_is_built_once_and_cloned() {
+        let system = system();
+        let copy = system.clone();
+        assert!(Arc::ptr_eq(&system.secrets, &copy.secrets));
+    }
+}

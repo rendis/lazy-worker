@@ -37,7 +37,7 @@ A new tool touches the same places every time. Use this list, and see [AGENTS.md
 
 1. **Register it.** Add the module to `src/modules.ts`, which mounts its header and its card in Tools. Build its view from the shared components in [Building views](AGENTS.md#building-views): tabs, choices, cards, windows, collapses, disclosures, and popovers, with the motion and size tokens.
 2. **Name it in both languages.** Add its English and Spanish strings to `src/messages.ts`, and its menu entries to `src-tauri/src/tray.rs`.
-3. **Keep the system behind an adapter.** Reach system APIs only from a platform adapter, with an unsupported-platform fallback. Shared scheduling and preferences must work without the adapter.
+3. **Keep the system behind an adapter.** Reach system APIs only through `src-tauri/src/platform/`. A new intent adds a trait in `platform/<intent>.rs` that states it, its macOS adapter in `macos/`, its answer in `unsupported/`, its fake in `fake/`, and its field in `System`; the tool takes that field. Shared scheduling and preferences must work without the adapter.
 4. **Show times through `src/time.ts`.** A tool can stay on for weeks.
 5. **Make its clip.** Build an episode in the [clay workshop](docs/design/clay-workshop/README.md), run `npm run export -- <tool>` there, and add the clip and poster to the tool's help in `src/modules.ts`.
 6. **Document it.** Add a section to the [user guide](docs/user-guide.md) with the clip at its top. Copy a tool card in the [README](README.md), with the poster of the clip, and link it to the new section. List what the tool can do under **What each tool can do** there, one line for each function. A change that adds a function to a tool adds its line too.
@@ -57,6 +57,7 @@ Step 1 touches these places. The TypeScript and Rust compilers report most of th
 | `src/desktop.ts` | The tool in `defaults.quickStart`, in `previewStatuses`, and in the list `startPreviewTools` walks. Send each new native call through `call`, which uses the one `dispatch` command, and give it a browser-preview result. |
 | `src/main.ts` | The tool in the initial `statuses`, in `startFailures`, and in `unsupportedTools`. Import each new icon and add it to `renderIcons`. |
 | `src-tauri/src/<tool>.rs` | The tool itself: its settings, its status, and its worker behind a platform adapter. |
+| `src-tauri/src/platform/` | A trait for each new system intent, its macOS adapter, its unsupported answer, its fake, its field in `System`, and its flag in `Capabilities`. |
 | `src-tauri/src/main.rs` | The tool in `ToolId`, `Statuses`, and `Tools`, in `set_active` and `start_selected`, in the one-second clock, and in the stop on exit. Add each new native operation to `Request` in `src-tauri/src/dispatch.rs` and declare its access in `access`; `generate_handler!` registers only `dispatch`. |
 | `src-tauri/src/preferences.rs` | The tool's flag in `QuickStart`, and its settings in `Preferences` when it has any. |
 | `src-tauri/src/tray.rs` | The tool's state, its start and stop labels in both languages, its menu item, and its action. |

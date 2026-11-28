@@ -1,0 +1,18 @@
+//! The session of the person who runs the app: home, shell, environment, and command search path.
+
+use super::{Code, Run};
+use std::path::PathBuf;
+
+pub trait UserSession: Send + Sync {
+    fn home(&self) -> Option<PathBuf>;
+    /// The shell the person logs in with.
+    fn login_shell(&self) -> PathBuf;
+    /// A run of one command line in that shell. `login` reads the person's startup files first.
+    fn shell_command(&self, line: &str, login: bool) -> Run;
+    /// The names of the variables a started program keeps from this process.
+    fn base_environment(&self) -> &'static [&'static str];
+    /// Where the login shell looks for commands.
+    fn command_path(&self) -> Vec<PathBuf>;
+    /// The line a person pastes into a terminal of this system to start `run`.
+    fn render_line(&self, run: &Run) -> Result<String, Code>;
+}
