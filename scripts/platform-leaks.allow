@@ -24,7 +24,7 @@ src-tauri/src/providers/launches.rs:2
 src-tauri/src/providers/tls_check.rs:2
 src-tauri/src/proxy/apps.rs:12
 src-tauri/src/proxy/server.rs:21
-src-tauri/src/remote/access.rs:31
+src-tauri/src/remote/access.rs:30
 src-tauri/src/remote/advert.rs:2
 src-tauri/src/remote/askpass.rs:9
 src-tauri/src/remote/attach.rs:17

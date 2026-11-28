@@ -46,6 +46,8 @@ const DROP_IN_LINES: [&str; 13] = [
 const EXPOSE_AUTH_INFO: &str = "ExposeAuthInfo yes";
 /// Makes each default host key that is missing and leaves the others as they are.
 const HOST_KEYS: &str = "/usr/bin/ssh-keygen -A";
+/// Checks the configuration with the new file, as sshd reads it on the next login.
+const SSHD_CHECK: &str = "/usr/sbin/sshd -t";
 
 /// The file as the steps write it: each line ends with a newline.
 pub(super) fn drop_in_text() -> String {
@@ -311,7 +313,7 @@ fn drop_in_steps() -> String {
          {{ {lines}; }} > $tmp; \
          /usr/bin/install -m 0644 -o root -g wheel $tmp {DROP_IN}; status=$?; \
          /bin/rm -f $tmp; \
-         [ $status -eq 0 ] && {HOST_KEYS} > /dev/null && /usr/sbin/sshd -t; status=$?; \
+         [ $status -eq 0 ] && {HOST_KEYS} > /dev/null && {SSHD_CHECK}; status=$?; \
          if [ $status -ne 0 ]; then \
          if [ $had -eq 1 ]; then /usr/bin/install -m 0644 -o root -g wheel $old {DROP_IN}; \
          else /bin/rm -f {DROP_IN}; fi; fi; \
@@ -480,7 +482,7 @@ mod tests {
             assert!(!script.contains('"') && !script.contains('\\'));
             assert!(script.contains(DROP_IN));
         }
-        assert!(block.contains("/usr/sbin/sshd -t"));
+        assert!(block.contains(SSHD_CHECK));
         assert!(block.contains("-o root -g wheel"));
         for line in DROP_IN_LINES {
             assert!(block.contains(&format!("echo '{line}'")));
@@ -498,9 +500,10 @@ mod tests {
     fn the_enable_script_has_one_interpolated_value_and_the_steps_in_order() {
         let script = enable_script("first.last-2").unwrap();
         assert!(!script.contains('"') && !script.contains('\\'));
+        let host_keys = format!("{HOST_KEYS} > /dev/null");
         let order = [
-            "/usr/bin/ssh-keygen -A > /dev/null",
-            "/usr/sbin/sshd -t",
+            host_keys.as_str(),
+            SSHD_CHECK,
             "dseditgroup -o edit -a first.last-2 -t user com.apple.access_ssh",
             "/bin/launchctl enable system/com.openssh.sshd",
             "/bin/launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist",
@@ -582,7 +585,7 @@ mod tests {
         let order = [
             "/bin/cp /etc/ssh/sshd_config.d/000-lazy-worker.conf $old && had=1",
             "/usr/bin/install -m 0644 -o root -g wheel $tmp /etc/ssh/sshd_config.d/000-lazy-worker.conf",
-            "/usr/sbin/sshd -t",
+            SSHD_CHECK,
             "if [ $had -eq 1 ]; then /usr/bin/install -m 0644 -o root -g wheel $old /etc/ssh/sshd_config.d/000-lazy-worker.conf",
             "else /bin/rm -f /etc/ssh/sshd_config.d/000-lazy-worker.conf",
             "/bin/rm -f $old",
@@ -609,8 +612,9 @@ mod tests {
                 .replace(DROP_IN_DIR, dir.to_str().unwrap())
                 .replace(SSHD_CONFIG, dir.join("sshd_config").to_str().unwrap())
                 .replace("/usr/bin/install -m 0644 -o root -g wheel", "/bin/cp")
-                .replace(HOST_KEYS, "/usr/bin/true")
-                .replace("/usr/sbin/sshd -t", if accept { "/usr/bin/true" } else { "/usr/bin/false" });
+                // `:` does nothing in sh, as the keys of a Mac that has them.
+                .replace(HOST_KEYS, ":")
+                .replace(SSHD_CHECK, if accept { "/usr/bin/true" } else { "/usr/bin/false" });
             fs::write(dir.join("sshd_config"), format!("Include {}/*\n", dir.display())).unwrap();
             let status = crate::spawn::command("/bin/sh").args(["-c", &format!("{script} exit $status")]).status().unwrap();
             assert_eq!(status.success(), accept);
