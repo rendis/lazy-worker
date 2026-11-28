@@ -21,7 +21,7 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -824,8 +824,9 @@ pub fn check_folders(
             _ if folder.starts_with('/') => PathBuf::from(folder),
             _ => return Err("filesFolderInvalid"),
         };
+        // The default folder is made for the grant, so only the owner may open it.
         if home.is_some_and(|home| path == home.join("Lazy Worker")) && !path.exists() {
-            fs::create_dir(&path).map_err(|_| "filesFolderInvalid")?;
+            fs::DirBuilder::new().mode(0o700).create(&path).map_err(|_| "filesFolderInvalid")?;
         }
         let canonical = fs::canonicalize(&path).map_err(|_| "filesFolderInvalid")?;
         if !canonical.is_dir() || canonical == Path::new("/") || is_protected(protected, &canonical) {
@@ -1552,6 +1553,7 @@ mod tests {
         .unwrap();
         assert_eq!(checked, [home.join("Lazy Worker").to_str().unwrap(), home.join("Documents").to_str().unwrap()]);
         assert!(home.join("Lazy Worker").is_dir());
+        assert_eq!(fs::metadata(home.join("Lazy Worker")).unwrap().mode() & 0o777, 0o700);
         for bad in [vec![], vec!["/".to_owned()], vec!["relative".to_owned()], vec!["~/Nope".to_owned()], vec![home.join(".ssh").to_str().unwrap().to_owned()], vec!["/a\0b".to_owned()]] {
             assert_eq!(check_folders(&bad, Some(&home), &protected), Err("filesFolderInvalid"), "{bad:?}");
         }
