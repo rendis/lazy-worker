@@ -11,6 +11,35 @@ export type Release = { version: string; date: string; changes: readonly Change[
 
 export const releases: readonly Release[] = [
   {
+    version: "0.9.0",
+    date: "2026-11-28",
+    changes: [
+      { en: "New AI providers: add a server with your own key and use it from Claude Code, Codex, and their apps. The key stays in the Keychain of this Mac.",
+        es: "Nuevos proveedores de IA: agrega un servidor con tu propia clave y úsalo desde Claude Code, Codex y sus apps. La clave queda en el Llavero de esta Mac.",
+        tool: "proxy" },
+      { en: "Each client has its own card. Choose on it where its traffic goes: this Mac, a provider, or another of your Macs.",
+        es: "Cada cliente tiene su propia tarjeta. Elige en ella por dónde va su tráfico: esta Mac, un proveedor u otra de tus Macs." },
+      { en: "The Mac that controls the others shares with them what it has on. One of your Macs can also use what another one shares, through it.",
+        es: "La Mac que controla a las demás comparte con ellas lo que tiene encendido. Una de tus Macs también puede usar lo que comparte otra, a través de ella." },
+      { en: "Permissions are simpler: choose Full control, Custom, or Paired only for each device.",
+        es: "Los permisos son más simples: elige Control total, Personalizado o Solo emparejado para cada dispositivo." },
+      { en: "Pair a device in fewer steps, and open its screen or its files from its row.",
+        es: "Empareja un dispositivo en menos pasos, y abre su pantalla o sus archivos desde su fila." },
+      { en: "The screen and the terminal of another device now go through Lazy Worker, encrypted end to end.",
+        es: "La pantalla y la terminal de otro dispositivo ahora pasan por Lazy Worker, cifradas de extremo a extremo." },
+      { en: "Your Macs find each other on Tailscale too, when they are on different networks.",
+        es: "Tus Macs también se encuentran por Tailscale cuando están en redes distintas." },
+      { en: "Stronger protection between devices. If a device shows its SSH protection as outdated, press Update SSH protection there.",
+        es: "Más protección entre dispositivos. Si un dispositivo muestra su protección SSH como desactualizada, presiona Actualizar la protección SSH en él." },
+      { en: "Activity and Caffeinate are together under Awake. Choose how long Activity runs, and whether it keeps the Mac awake.",
+        es: "Actividad y Caffeinate están juntas en Despierto. Elige cuánto tiempo corre Actividad y si mantiene la Mac despierta." },
+      { en: "Make the window larger, fold the sidebar into a rail, and group Tools by category, state, or last use.",
+        es: "Agranda la ventana, pliega la barra lateral y agrupa Herramientas por categoría, estado o último uso." },
+      { en: "Send secrets in the mailbox: they live in memory only and expire.",
+        es: "Envía secretos por el buzón: viven solo en memoria y expiran." },
+    ],
+  },
+  {
     version: "0.8.3",
     date: "2026-11-25",
     changes: [
