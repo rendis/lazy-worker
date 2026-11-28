@@ -27,6 +27,23 @@ What it shows:
 - The all-zero microphone in run 3 is not explained. Nobody spoke, and AirPods may send digital silence when they hear no voice. To test it, speak during a run.
 - Stopped after three attempts. This is open, and it matters: many people take meetings with Bluetooth headsets. Next things to try: rebuild the tap when the default output device or its format changes (`kAudioHardwarePropertyDefaultOutputDevice` and `kAudioDevicePropertyNominalSampleRate` listeners); a tap tied to the meeting app's processes (`--app`) instead of a global tap; and ScreenCaptureKit audio with `--sck-mic` as the comparison.
 
+### Echo without headphones (monitor speakers, iPhone microphone through Continuity)
+
+The lid stays closed, so the test used the iPhone's microphone (`--mic iPhone`), picked by name without changing the system default.
+
+| Run | Echo in seconds with meeting speech | Correlation | Delay |
+| --- | --- | --- | --- |
+| plain microphone | 5 of 5 | 0.47 to 0.79 | about 125 ms |
+| macOS voice processing (`--vp`) | not measurable | - | - |
+
+- Without headphones, the microphone clearly hears the meeting from the speakers. The same words would be transcribed twice, once under the user's name.
+- macOS voice processing is not the fix: while it was on, the meeting audio dropped from about 0.08 to 0.003 RMS (macOS lowers other apps' audio for voice processing), so the user would hear the meeting much quieter. The microphone then came as 5 channels and our mono conversion gave silence. Rejected.
+- The fix to test next: our own echo canceller, using the tap as the far-end reference (we have the exact meeting signal and the delay is stable, about 125 ms here), for example WebRTC AEC3. Simpler fallback: drop microphone text that repeats meeting-channel text from the same seconds.
+
+### Watchdog for the tap
+
+`Tap.startWatched` rebuilds the tap when no audio arrives for a second and records each rebuild. In the runs with the monitor speakers it never had to act (0 rebuilds). It is not yet tested with a Bluetooth headset, because the AirPods were no longer connected.
+
 ## Findings for the design
 
 1. **Prefer the process tap on macOS 14.2+.** It needs only the audio capture permission, not Screen Recording, and it can tap only the meeting app (`--app <bundle id>`), so music or other apps stay out.
