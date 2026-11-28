@@ -1,0 +1,9 @@
+[package]
+name = "aec"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+webrtc-audio-processing = { version = "~2.1", features = ["bundled"] }
+webrtc-audio-processing-config = "~2.1"
