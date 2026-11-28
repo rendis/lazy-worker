@@ -45,6 +45,22 @@ What it means for the design:
 - Set `sharingType = .none` on meeting windows anyway: it worked here, it costs nothing, and hiding stays the main defense because reports say other paths ignore it.
 - Test screenshots of the full display show the user's real screen. Delete them right after the check (done).
 
+## Run 4, with Accessibility granted (2026-11-28)
+
+Accessibility, like Screen Recording, held only after the entry was removed and added again for the stable signature.
+
+| Mode | Detected by | Detected after the capture started | Covered or hidden after | First captured frame after | Frames with the marker |
+| --- | --- | --- | --- | --- | --- |
+| cover | Accessibility: Control Center item "Screen Recording is in use" | 70 ms | 75 ms | 31 ms | 2 of 36 |
+| hide | same | 61 ms | 68 ms | 31 ms | 3 of 33 |
+
+A poll of the Accessibility signal costs about 5 ms; the poll ran about every 48 ms.
+
+What it means:
+- The menu bar indicator, read through Accessibility, is a reliable signal on macOS 26. The window list is not.
+- The cover reacts in about 70 ms, but the first frames are already taken at about 31 ms. So 2 or 3 frames leak. A faster poll can shorten this but never reach zero, because macOS shows the indicator after the capture has started.
+- So the cover limits exposure; it cannot promise none. For content that must never be captured, keep it hidden until the user asks to see it, or rely on the user's own "hide now". State this limit to the user.
+
 ## To run when the owner has granted the permission
 
 1. System Settings > Privacy & Security > Screen & System Audio Recording: turn on **P5Capture** (`build/P5Capture.app` in this folder). Add it with **+** if it is not listed. For the Accessibility signal, also turn it on under Accessibility.

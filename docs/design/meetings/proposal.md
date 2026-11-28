@@ -104,9 +104,13 @@ New in this review:
 ## Windows and the screen
 
 - A cover hides meeting content while something captures the screen. It is on by default, with "show anyway". It reuses the capture signals of `src-tauri/native/Presentation.swift`.
+  P5 (macOS 26): the window list gives no signal; the Control Center item "Screen Recording is in use", read through Accessibility, does. The cover then closes in about 70 ms, but the first 2 or 3 frames are already taken. So the cover limits exposure and cannot promise none; tell the user, and offer "hide now" and "keep hidden until I open it". Without Accessibility there is no signal at all.
+- Set `sharingType = .none` on meeting windows: in P5 it kept a window out of another app's ScreenCaptureKit display capture on macOS 26. It is not the main defense.
+- Window pictures by window id, only on change, cost almost nothing (0.18 s CPU in 31 s) and never include our floating window (P5).
 - When the user shares their own screen and chose to hide the app, the Meetings windows and the floating window hide too.
 - Do not rely on `NSWindow.sharingType = .none`: on macOS 15+ ScreenCaptureKit is reported to ignore it. Hide the window.
 - An incoming Lazy Worker Screen session is a capture: the cover applies. (New.)
+- Meeting windows are Tauri windows with `incognito(true)` (P7: no trace on disk; the default store wrote the transcript to LocalStorage and IndexedDB) and `restorable = false`. Copy through native code with the concealed type; WebKit's own copy cannot carry it.
 - Meeting windows use a WebKit store that does not persist. No content in `localStorage` or in the saved window state. Pictures are served decrypted from memory through an own protocol.
 - No content in notifications, native window titles, Spotlight, logs or the device log: ids only. Copied text is marked concealed for clipboard managers.
 - Model output is shown as text only. Speech and slides are untrusted input, and the model has no tools. Tokenize that text with special-token parsing off, so words such as `<|turn>` or `<__media__>` in speech or on a slide stay plain text (found in P4).
