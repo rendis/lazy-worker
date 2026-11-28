@@ -1475,20 +1475,23 @@ impl Service {
         list.iter()
             .zip(online)
             // A session that works says more than a check of the port.
-            .map(|(device, online)| {
+            .map(|(device, checked)| {
                 let online = if running.clients.connected(&device.id) {
                     Some(true)
                 } else {
-                    online
+                    checked
                 };
                 let mut remote = Remote::new(device, online);
-                // A session that works means the device lets this Mac in, whatever an older check said.
-                if !running.clients.connected(&device.id) {
-                    remote.refusal = match store.refusal(&device.id) {
-                        Some("sshDenied") => Some("denied"),
-                        Some("sshRefused") => Some("remoteOff"),
-                        _ => None,
-                    };
+                // A check logs in anew, so its refusal is newer than a session that worked before it: that session
+                // is over, and its link goes, so the next request logs in again.
+                remote.refusal = match store.refusal(&device.id) {
+                    Some("sshDenied") => Some("denied"),
+                    Some("sshRefused") => Some("remoteOff"),
+                    _ => None,
+                };
+                if remote.refusal.is_some() {
+                    running.clients.close(&device.id);
+                    remote.online = checked;
                 }
                 let counts = running.hub.get().map(|hub| hub.counts(&device.id)).unwrap_or_default();
                 remote.share_channels = counts.up;

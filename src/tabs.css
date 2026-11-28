@@ -3,6 +3,7 @@
 .tab-segments { display: grid; width: 100%; margin-block-end: var(--space-xs); }
 .tab-segments button { min-height: 34px; padding-inline: var(--space-s); }
 .tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab-segments button > .lucide { flex: none; width: 15px; height: 15px; }
 .tab-summary {
   flex: none;
   min-width: 1.6em;
