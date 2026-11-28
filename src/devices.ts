@@ -1983,6 +1983,8 @@ export function mountDevices(host: Host) {
     if (current.kind !== "custom") choose(list);
     capabilityWindow.open(t("pairNewDevice"), registry(), list, from, choose);
   });
+  // In the pairing window each option is as wide as its words, so the long Custom keeps one line.
+  pairLevel.group.setAttribute("data-fit", "");
   pairLevel.group.setAttribute("aria-describedby", levelHint.id);
   const levelRow = h("div", { class: "pair-permission pair-level" },
     // The choice takes its own line under its label, so its three words keep their room in the narrow window.

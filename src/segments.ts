@@ -4,6 +4,10 @@
  * value of its radio, or its `data-tab`), or else the one that is pressed, selected, or checked. This sets
  * `--segment-count` and `--segment-position` on the group for any number of options, and follows every change, so a
  * new choice only needs its markup.
+ *
+ * A group with `data-fit` sizes each option to its words and shares the room left between them, so a long option
+ * keeps one line. Its pill then takes the place and width of the chosen option (`--segment-left`, `--segment-width`)
+ * and follows each change of size.
  */
 function isOption(node: Element): node is HTMLElement {
   return (node instanceof HTMLButtonElement || node instanceof HTMLLabelElement) && !node.hidden;
@@ -17,9 +21,31 @@ function chosen(option: HTMLElement, selection: string | undefined): boolean {
     || option.querySelector("input:checked") !== null;
 }
 
+/** The groups with `data-fit` whose size is watched. */
+const watched = new WeakSet<HTMLElement>();
+const resized = new ResizeObserver(entries => {
+  for (const entry of entries) {
+    const group = entry.target instanceof HTMLElement ? entry.target.closest<HTMLElement>(".segments") : null;
+    if (group) place(group);
+  }
+});
+
 function place(group: HTMLElement): void {
   const options = [...group.children].filter(isOption);
   const at = options.findIndex(option => chosen(option, group.dataset.selection));
+  if (group.hasAttribute("data-fit")) {
+    if (!watched.has(group)) {
+      watched.add(group);
+      resized.observe(group);
+      for (const option of options) resized.observe(option);
+    }
+    const option = options[Math.max(at, 0)];
+    if (option) {
+      const inset = parseFloat(getComputedStyle(group).getPropertyValue("--segment-inset")) || 0;
+      group.style.setProperty("--segment-left", `${option.offsetLeft - inset}px`);
+      group.style.setProperty("--segment-width", `${option.offsetWidth}px`);
+    }
+  }
   const count = String(Math.max(options.length, 1));
   const position = String(Math.max(at, 0));
   if (group.style.getPropertyValue("--segment-count") !== count) group.style.setProperty("--segment-count", count);

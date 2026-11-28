@@ -513,6 +513,9 @@ h1:focus { outline: none; }
 }
 .segments button[aria-pressed="false"]:hover:enabled { color: var(--text); }
 .segments button[aria-pressed="true"] { color: var(--choice-ink); }
+/* A group with `data-fit` (src/segments.ts) sizes each option to its words and shares the room left. */
+.segments[data-fit] { grid-auto-columns: auto; }
+.segments[data-fit] .segment-indicator::before { width: var(--segment-width, 0); transform: translateX(var(--segment-left, 0)); }
 /* A group isolates its layers, so its tips sit over what follows it only while they can show: on hover or keyboard
    focus, as the tips do. It rises below every window (`.log-overlay`, 4) and the sticky headers (3), because WebKit of
    macOS 12 keeps the hover after a click opens a window until the pointer moves. */

@@ -286,11 +286,10 @@
 .pair-window .collapse .setting-note, .pair-hint { padding: 8px 2px; }
 .pair-hint { margin: 0; }
 .pair-permission-hint { margin: -4px 0 6px; padding: 0 2px 0 32px; }
-/* The level of a pairing takes the full width of its window. Its options keep one width each, so the pill matches
-   them, and a word that does not fit its option goes on to a second line instead of running into the next one. */
+/* The level of a pairing takes the full width of its window. Each option is as wide as its words (`data-fit`), so
+   every option keeps one line, and the room left is shared between them. */
 .pair-level .level-choice { display: grid; margin: 0 0 8px; }
-.pair-level .level-choice button { padding-inline: 8px; white-space: normal; }
-.pair-level .level-choice .level-word { text-align: center; }
+.pair-level .level-choice button { padding-inline: 8px; }
 
 /* The capability window: the modules as headings, each capability as one line with its switch. */
 .capability-window { width: min(600px, 100%); }
