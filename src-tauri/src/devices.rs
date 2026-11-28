@@ -188,6 +188,9 @@ pub struct Remote {
     pub share_channels: usize,
     /// The services shared with the device now: what is on here, less what is kept back.
     pub share_services: usize,
+    /// What this Mac can bridge to the device from the other devices it controls, kept back or not.
+    #[cfg(unix)]
+    pub share_bridged: Vec<crate::remote::hub::BridgeChoice>,
 }
 
 /// `pinned` holds bundle identifiers. The view reads the list itself, because it changes while the view is open.
@@ -215,6 +218,7 @@ impl Remote {
             share: device.share.clone(),
             share_channels: 0,
             share_services: 0,
+            share_bridged: Vec::new(),
         }
     }
 }
@@ -455,7 +459,7 @@ mod tests {
         assert_eq!(none.providers.values().copied().collect::<Vec<_>>(), [0, 0]);
         // Sharing is on by default, so two new devices get everything.
         let all = Share::default();
-        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] };
+        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() };
         let counts = ShareCounts::new(&[&all, &all], &providers);
         assert_eq!((counts.pass_through, counts.providers["p-kimi"]), (2, 2));
         // A device that keeps something back is not counted for it, and still is for the rest.

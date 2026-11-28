@@ -46,10 +46,21 @@ pub enum Route {
     /// A provider server of a paired device, over SSH.
     DeviceProvider { device: String, server: String },
     /// The tool's own plan, through the Pass-through that the hub, the device that controls this
-    /// one, shares with it, over the link the hub opens here.
-    HubPassThrough { hub: String },
-    /// A provider server that the hub shares with this device, the same way. Its key stays there.
-    HubProvider { hub: String, server: String },
+    /// one, shares with it, over the link the hub opens here. With `via`, the Pass-through of that
+    /// other device the hub controls, which the hub bridges.
+    HubPassThrough {
+        hub: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
+    /// A provider server that the hub shares with this device, the same way. Its key stays there, or
+    /// at the device `via` that serves it.
+    HubProvider {
+        hub: String,
+        server: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
 }
 
 impl Route {
@@ -65,8 +76,8 @@ impl Route {
             Self::Provider { server } => is_slug(server),
             Self::DevicePlan { device } => is_device(device),
             Self::DeviceProvider { device, server } => is_device(device) && is_slug(server),
-            Self::HubPassThrough { hub } => is_device(hub),
-            Self::HubProvider { hub, server } => is_device(hub) && is_slug(server),
+            Self::HubPassThrough { hub, via } => is_device(hub) && is_via(hub, via),
+            Self::HubProvider { hub, server, via } => is_device(hub) && is_slug(server) && is_via(hub, via),
         };
         if valid { self } else { Self::Plan }
     }
@@ -75,6 +86,11 @@ impl Route {
 /// A device id, as `remote::identity::DeviceId::parse` accepts it.
 fn is_device(text: &str) -> bool {
     text.len() == 32 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// No other device, or another device than the hub, which the hub bridges.
+fn is_via(hub: &str, via: &Option<String>) -> bool {
+    via.as_deref().is_none_or(|via| is_device(via) && via != hub)
 }
 
 /// How a client reached its own service before `Route`. Read for migration only.
@@ -172,7 +188,7 @@ impl SavedApp {
             // The Claude sign-in that a hub shared is gone. Its client leaves through that hub's Pass-through.
             Some(value) if value.get("kind").and_then(|kind| kind.as_str()) == Some("hubClaudePlan") => {
                 let hub = value.get("hub").and_then(|hub| hub.as_str()).unwrap_or_default().to_owned();
-                (Route::HubPassThrough { hub }.sanitized(), false)
+                (Route::HubPassThrough { hub, via: None }.sanitized(), false)
             }
             Some(value) => (serde_json::from_value(value).unwrap_or_default(), false),
             None => match (self.provider, self.connection) {
@@ -355,7 +371,7 @@ impl ProxySettings {
         let mut through_devices = Vec::new();
         for app in self.apps.iter().filter(|app| app.quick_start) {
             match &app.route {
-                Route::DevicePlan { device: through } | Route::HubPassThrough { hub: through } => {
+                Route::DevicePlan { device: through } | Route::HubPassThrough { hub: through, .. } => {
                     through_devices.push((app.id.clone(), through.clone()));
                 }
                 _ => here.push(app.id.clone()),
@@ -740,12 +756,12 @@ mod tests {
         }))
         .unwrap();
         settings.sanitize();
-        let hub_provider = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into() };
+        let hub_provider = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into(), via: None };
         assert_eq!(
             routes(&settings),
             [
                 // A desktop app leaves through the hub's Pass-through with a keyless listener of its launch.
-                Route::HubPassThrough { hub: DEVICE.into() },
+                Route::HubPassThrough { hub: DEVICE.into(), via: None },
                 Route::Plan,
                 // A desktop app cannot read a provider's address.
                 Route::Plan,
@@ -763,6 +779,22 @@ mod tests {
     }
 
     #[test]
+    fn a_route_through_the_hub_to_another_device_needs_a_valid_id_that_is_not_the_hub() {
+        const OTHER: &str = "fedcba9876543210fedcba9876543210";
+        let bridged = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into(), via: Some(OTHER.into()) };
+        assert!(bridged.well_formed());
+        assert_eq!(serde_json::to_value(&bridged).unwrap()["via"], OTHER);
+        // A route saved before bridging has no `via`, and one without it writes none.
+        let own: Route = serde_json::from_value(serde_json::json!({"kind": "hubPassThrough", "hub": DEVICE})).unwrap();
+        assert_eq!(own, Route::HubPassThrough { hub: DEVICE.into(), via: None });
+        assert!(serde_json::to_value(&own).unwrap().get("via").is_none());
+        for via in [DEVICE, "studio; rm", "", "FEDCBA9876543210FEDCBA9876543210"] {
+            assert!(!Route::HubPassThrough { hub: DEVICE.into(), via: Some(via.into()) }.well_formed(), "{via:?}");
+            assert!(!Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into(), via: Some(via.into()) }.well_formed(), "{via:?}");
+        }
+    }
+
+    #[test]
     fn a_saved_hub_sign_in_route_reads_as_the_pass_through_of_that_hub() {
         let settings: ProxySettings = serde_json::from_value(serde_json::json!({
             "apps": [
@@ -771,7 +803,7 @@ mod tests {
             ]
         }))
         .unwrap();
-        let hub = Route::HubPassThrough { hub: DEVICE.into() };
+        let hub = Route::HubPassThrough { hub: DEVICE.into(), via: None };
         assert_eq!(routes(&settings), [Route::Plan, hub.clone(), Route::Plan, Route::Plan, Route::Plan]);
         assert!(!settings.moved);
         // Saved again, it stays.
@@ -788,7 +820,7 @@ mod tests {
         settings.sanitize();
         assert_eq!((settings.apps[3].command.as_deref(), settings.apps[4].command.as_deref()), (None, Some("aider")));
         assert_eq!(apps::plan_command(&settings, "claude-code").unwrap(), "claude");
-        settings.apps[1].route = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into() };
+        settings.apps[1].route = Route::HubProvider { hub: DEVICE.into(), server: "p-kimi".into(), via: None };
         assert_eq!(apps::plan_command(&settings, "claude-code"), Err("localOnly"));
         assert_eq!(
             desktop_line("claude-app").unwrap(),
@@ -804,7 +836,7 @@ mod tests {
         let kept = [
             Route::DevicePlan { device: DEVICE.into() },
             Route::DeviceProvider { device: DEVICE.into(), server: "p-kimi".into() },
-            Route::HubProvider { hub: DEVICE.into(), server: "p-gone".into() },
+            Route::HubProvider { hub: DEVICE.into(), server: "p-gone".into(), via: None },
         ];
         for route in kept {
             let mut settings = ProxySettings::default();

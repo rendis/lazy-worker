@@ -59,6 +59,8 @@ const SCREEN: &str = "screen";
 const LINK: &str = "mux:";
 /// A multiplexed link of the hub that controls this device, which serves its own service to apps here.
 const HUB: &str = "hub:";
+/// A service of another device that the hub controls, which the hub bridges to this one.
+const VIA: &str = "via:";
 
 /// How long a link to a service of a device stays while it carries nothing.
 pub const LINK_IDLE: Duration = Duration::from_secs(60);
@@ -69,14 +71,35 @@ const MAX_LINE: usize = 256;
 
 /// A service that one device offers another: a provider server, by its id, the Pass-through, or
 /// the screen. A hub shares no screen, so `mux:hub:screen` is no name.
+///
+/// `Bridged` is the Pass-through or a provider server of another device that the hub controls,
+/// which the hub bridges to a device it controls (`via:<device id>:<service>`). It is a name of a
+/// hub link only (`mux:hub:via:…`): the hub opens the link to the device that uses it, and its own
+/// link to the device that serves it (`super::hub`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Service {
     PassThrough,
     Provider(String),
     Screen,
+    Bridged { device: String, service: Box<Service> },
 }
 
 impl Service {
+    /// The Pass-through or a provider server of the device `device`, through the hub.
+    pub fn bridged(device: &str, service: Service) -> Self {
+        Self::Bridged { device: device.to_owned(), service: Box::new(service) }
+    }
+
+    /// Reads what a hub may share: `passthrough`, `provider:<slug id>`, or either after
+    /// `via:<device id>:`. Never the screen.
+    pub fn parse_shared(text: &str) -> Option<Self> {
+        let own = |text: &str| Self::parse(text).filter(|service| *service != Self::Screen);
+        let Some(rest) = text.strip_prefix(VIA) else { return own(text) };
+        let (device, service) = rest.split_once(':')?;
+        super::identity::DeviceId::parse(device).ok()?;
+        Some(Self::bridged(device, own(service)?))
+    }
+
     /// Reads `passthrough`, `screen`, or `provider:<slug id>`, and nothing else.
     pub fn parse(text: &str) -> Option<Self> {
         if text == PASS_THROUGH {
@@ -94,6 +117,7 @@ impl Service {
             Self::Provider(server) => format!("{PROVIDER}{server}"),
             Self::PassThrough => PASS_THROUGH.to_owned(),
             Self::Screen => SCREEN.to_owned(),
+            Self::Bridged { device, service } => format!("{VIA}{device}:{}", service.argument()),
         }
     }
 
@@ -121,10 +145,11 @@ pub enum StreamName {
 
 impl StreamName {
     /// Reads a name alone: `mux:` or `mux:hub:` before `provider:<id>` or `passthrough`, or `mux:screen`.
+    /// A bridged service (`via:<device id>:…`) follows `mux:hub:` only.
     pub fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix(LINK)?;
         match rest.strip_prefix(HUB) {
-            Some(service) => Service::parse(service).filter(|service| *service != Service::Screen).map(Self::HubLink),
+            Some(service) => Service::parse_shared(service).map(Self::HubLink),
             None => Service::parse(rest).map(Self::Link),
         }
     }
@@ -472,6 +497,36 @@ mod tests {
         ] {
             assert_eq!(from_command(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_bridged_service_is_a_name_of_a_hub_link_only() {
+        const ID: &str = "0123456789abcdef0123456789abcdef";
+        let provider = from_command(&format!("stream mux:hub:via:{ID}:provider:p-kimi")).unwrap();
+        assert_eq!(provider, StreamName::HubLink(Service::bridged(ID, Service::Provider("p-kimi".into()))));
+        assert_eq!(StreamName::parse(&provider.argument()), Some(provider));
+        let pass = StreamName::HubLink(Service::bridged(ID, Service::PassThrough));
+        assert_eq!(pass.argument(), format!("mux:hub:via:{ID}:passthrough"));
+        assert_eq!(StreamName::parse(&pass.argument()), Some(pass));
+        // The longest name still fits the first line.
+        let long = StreamName::HubLink(Service::bridged(ID, Service::Provider("a".repeat(64))));
+        assert!(from_command(&format!("stream {}", long.argument())).is_some());
+        for bad in [
+            format!("stream mux:via:{ID}:passthrough"),
+            format!("stream mux:hub:via:{ID}:screen"),
+            format!("stream mux:hub:via:{ID}:via:{ID}:passthrough"),
+            format!("stream mux:hub:via:{ID}:"),
+            format!("stream mux:hub:via:{ID}"),
+            format!("stream mux:hub:via:{}:passthrough", ID.to_uppercase()),
+            "stream mux:hub:via:0123:passthrough".to_owned(),
+            "stream mux:hub:via::passthrough".to_owned(),
+            format!("stream mux:hub:via:{ID}:provider:../x"),
+            format!("stream mux:hub:via:{ID}:provider:p-a passthrough"),
+            format!("stream mux:hub:via:{ID}x:passthrough"),
+        ] {
+            assert_eq!(from_command(&bad), None, "{bad:?}");
+        }
+        assert_eq!(Service::parse(&format!("via:{ID}:passthrough")), None);
     }
 
     #[test]
