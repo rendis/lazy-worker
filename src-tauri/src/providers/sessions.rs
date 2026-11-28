@@ -178,16 +178,6 @@ impl Sessions {
     }
 }
 
-/// True while a process with this id exists. `EPERM` still means it exists.
-pub fn process_alive(pid: i32) -> bool {
-    if pid <= 0 {
-        return false;
-    }
-    // SAFETY: signal 0 only checks that the process exists. It sends nothing.
-    let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,17 +224,19 @@ mod tests {
 
     #[test]
     fn a_token_ends_when_its_process_exits() {
+        use crate::platform::Processes as _;
         let sessions = Sessions::default();
-        let mut child = crate::spawn::command("/bin/sleep").arg("0.3").spawn().unwrap();
-        let pid = child.id() as i32;
+        let processes = crate::platform::fake::Processes::default();
+        let process = processes.start(4244);
+        let alive = |pid: i32| processes.exists(crate::platform::ProcessId(pid as u32));
         let one = session("l1", "p-a");
         let token = one.token.clone();
         sessions.add(one);
-        sessions.claim("l1", pid);
-        assert!(sessions.sweep(process_alive).is_empty());
+        sessions.claim("l1", 4244);
+        assert!(sessions.sweep(alive).is_empty());
         assert!(sessions.check("p-a", &token).is_some());
-        child.wait().unwrap();
-        let gone = sessions.sweep(process_alive);
+        processes.end(process.pid);
+        let gone = sessions.sweep(alive);
         assert_eq!(gone.len(), 1);
         assert_eq!(sessions.check("p-a", &token), None);
     }

@@ -9,7 +9,7 @@
 //! to 10.x.
 //!
 //! The app reads the variable from the environment that the kernel recorded when the helper started
-//! (`procs::environment`), never from what the helper says, then the file itself, and requires the
+//! (`Processes::environment`), never from what the helper says, then the file itself, and requires the
 //! one key in it to be the key stored for the line that the helper claims. A process of this user
 //! can still write such a file and start the helper with it, so this binds the key for every login
 //! that can only run its forced command. A login with a full shell of this user is this user.

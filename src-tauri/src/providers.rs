@@ -52,7 +52,8 @@ pub fn sample_server() -> ProviderServer {
 use gateway::{Config, Gateway, Log, Upstreams};
 use launch::{Client, Handoff};
 use serde::Serialize;
-use sessions::{new_token, process_alive, random_hex, Route, Session, Sessions};
+use crate::platform::{ProcessId, Processes};
+use sessions::{new_token, random_hex, Route, Session, Sessions};
 pub use keys::Secret;
 use std::{
     collections::HashMap,
@@ -221,6 +222,8 @@ struct Inner {
     /// The program the `.command` script starts for the hand-off.
     program: PathBuf,
     scripts: PathBuf,
+    /// Which processes run: the clients of the launches, and the one that takes a hand-off.
+    processes: Arc<dyn Processes>,
 }
 
 #[derive(Clone)]
@@ -230,7 +233,8 @@ pub struct Providers(Arc<Inner>);
 /// path is too long for a socket.
 fn handoff_directory() -> PathBuf {
     let preferred = std::env::temp_dir().join("lw-launch");
-    if preferred.as_os_str().len() + 1 + 16 + 5 <= 103 {
+    // A launch id is 16 characters, and its socket `<launch>.sock`.
+    if crate::platform::channel_path(&preferred, &format!("{}.sock", "0".repeat(16))).is_ok() {
         preferred
     } else {
         PathBuf::from(format!("/tmp/lw-{}-launch", crate::remote::our_uid()))
@@ -253,15 +257,22 @@ fn config(server: &ProviderServer, key: Option<keys::Secret>) -> Config {
 }
 
 impl Providers {
-    pub fn new(keys: Box<dyn KeyStore>, launches: launches::Store) -> Self {
+    pub fn new(keys: Box<dyn KeyStore>, launches: launches::Store, processes: Arc<dyn Processes>) -> Self {
         let program = std::env::current_exe().unwrap_or_default();
-        let providers = Self::with(keys, handoff_directory(), program, std::env::temp_dir().join("lazy-worker"), launches);
+        let providers = Self::with(keys, handoff_directory(), program, std::env::temp_dir().join("lazy-worker"), launches, processes);
         let watched = Arc::downgrade(&providers.0);
         thread::spawn(move || watch(watched));
         providers
     }
 
-    fn with(keys: Box<dyn KeyStore>, handoff: PathBuf, program: PathBuf, scripts: PathBuf, launches: launches::Store) -> Self {
+    fn with(
+        keys: Box<dyn KeyStore>,
+        handoff: PathBuf,
+        program: PathBuf,
+        scripts: PathBuf,
+        launches: launches::Store,
+        processes: Arc<dyn Processes>,
+    ) -> Self {
         Self(Arc::new(Inner {
             keys,
             sessions: Arc::default(),
@@ -279,16 +290,17 @@ impl Providers {
             handoff,
             program,
             scripts,
+            processes,
         }))
     }
 
     /// The store of this system: the Keychain on macOS, nothing elsewhere. `launches` keeps the
     /// launches that run, for the next start of the app.
-    pub fn system(launches: launches::Store) -> Self {
+    pub fn system(launches: launches::Store, processes: Arc<dyn Processes>) -> Self {
         #[cfg(target_os = "macos")]
-        return Self::new(Box::new(keys::Keychain), launches);
+        return Self::new(Box::new(keys::Keychain), launches, processes);
         #[cfg(not(target_os = "macos"))]
-        Self::new(Box::new(keys::Unsupported), launches)
+        Self::new(Box::new(keys::Unsupported), launches, processes)
     }
 
     fn key(&self, id: &str) -> Option<keys::Secret> {
@@ -629,12 +641,13 @@ impl Providers {
     }
 
     pub fn tick(&self) {
-        let ended = self.0.sessions.sweep(process_alive);
+        let processes = &*self.0.processes;
+        let ended = self.0.sessions.sweep(|pid| u32::try_from(pid).is_ok_and(|pid| processes.exists(ProcessId(pid))));
         self.cleanup(ended);
         // A lost launch whose process exited is forgotten.
         let gone: Vec<Lost> = match self.0.lost.lock() {
             Ok(mut lost) => {
-                let (gone, kept) = std::mem::take(&mut *lost).into_iter().partition(|lost| !launches::alive(&lost.entry));
+                let (gone, kept) = std::mem::take(&mut *lost).into_iter().partition(|lost| !launches::alive(processes, &lost.entry));
                 *lost = kept;
                 gone
             }
@@ -660,7 +673,7 @@ impl Providers {
         wait: Duration,
     ) {
         for entry in remembered {
-            let alive = launches::alive(&entry)
+            let alive = launches::alive(&*self.0.processes, &entry)
                 && match entry.listener {
                     // The app with that bundle id must be that process.
                     launches::Listener::Open { .. } => {
@@ -740,10 +753,11 @@ impl Providers {
             .cloned()
             .ok_or("reopenNothing")?;
         let bundle = crate::proxy::desktop_bundle(client).ok_or("proxyLaunchFailed")?;
-        if launches::alive(&lost.entry) && desktop.pid(bundle) == Some(lost.entry.pid) {
+        let processes = &*self.0.processes;
+        if launches::alive(processes, &lost.entry) && desktop.pid(bundle) == Some(lost.entry.pid) {
             desktop.quit(bundle, lost.entry.pid)?;
             let deadline = Instant::now() + QUIT_WAIT;
-            while launches::alive(&lost.entry) {
+            while launches::alive(processes, &lost.entry) {
                 if Instant::now() >= deadline {
                     return Err("reopenQuitTimeout");
                 }
@@ -759,7 +773,7 @@ impl Providers {
 
     /// Writes down a launch whose process took it, without its key.
     fn remember(&self, launch: &str, owner: &Owner, listener: launches::Listener, pid: i32) {
-        let Some(started) = launches::started(pid) else { return };
+        let Some(started) = launches::started(&*self.0.processes, pid) else { return };
         self.0.launches.add(launches::Remembered {
             launch: launch.to_owned(),
             client: owner.client.clone(),
@@ -1026,7 +1040,8 @@ impl Providers {
         let sessions = self.0.sessions.clone();
         let waiting = launch.clone();
         let weak = Arc::downgrade(&self.0);
-        thread::spawn(move || match handoff.serve(&plan, sessions::CLAIM_TIMEOUT) {
+        let processes = self.0.processes.clone();
+        thread::spawn(move || match handoff.serve(&*processes, &plan, sessions::CLAIM_TIMEOUT) {
             Ok(pid) => {
                 sessions.claim(&waiting, pid);
                 // Written down without its key or token, so a restart can say that it lost its way out.
@@ -1125,6 +1140,7 @@ pub fn test_providers(keys: Box<dyn KeyStore>, directory: &std::path::Path) -> P
         std::env::current_exe().unwrap(),
         directory.join("scripts"),
         launches::Store::memory(),
+        crate::platform::system().processes,
     )
 }
 
@@ -1677,6 +1693,7 @@ mod tests {
             std::env::current_exe().unwrap(),
             dir.join("scripts"),
             launches::Store::at(dir, launches::load(dir)),
+            crate::platform::system().processes,
         )
     }
 
@@ -1722,7 +1739,7 @@ mod tests {
             route: crate::proxy::Route::DevicePlan { device: DEVICE.into() },
             listener,
             pid,
-            started: launches::started(pid).unwrap(),
+            started: launches::started(&*crate::platform::system().processes, pid).unwrap(),
         };
         (desktop, entry)
     }

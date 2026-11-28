@@ -13,7 +13,8 @@
 //! `verify` is the one check of every connection to the app socket, for each thing a caller can
 //! claim to be (`Claim`).
 
-use super::{device_key::Secret, procs, user_auth};
+use super::{device_key::Secret, user_auth};
+use crate::platform::{self, Processes, UserId};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
@@ -109,7 +110,7 @@ const MAX_ANCESTORS: usize = 6;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ancestor {
     pub pid: i32,
-    pub uid: u32,
+    pub user: UserId,
     pub program: PathBuf,
 }
 
@@ -150,24 +151,25 @@ impl Claim<'_> {
 }
 
 /// The caller of a connection, or nothing when any part of it cannot be read.
-pub fn caller(stream: &UnixStream) -> Option<Caller> {
-    let pid = peer_pid(stream)?;
+pub fn caller(processes: &dyn Processes, stream: &UnixStream) -> Option<Caller> {
+    let pid = platform::peer(stream)?.process?;
     let mut ancestors = Vec::new();
-    let (mut parent, _) = procs::owner(pid)?;
-    while parent > 1 && ancestors.len() < MAX_ANCESTORS {
-        let (above, uid) = procs::owner(parent)?;
-        ancestors.push(Ancestor { pid: parent, uid, program: procs::program(parent)? });
-        parent = above;
+    let mut parent = processes.owner(pid)?.parent;
+    while parent.0 > 1 && ancestors.len() < MAX_ANCESTORS {
+        let owner = processes.owner(parent)?;
+        let program = processes.program(parent)?;
+        ancestors.push(Ancestor { pid: i32::try_from(parent.0).ok()?, user: owner.user, program });
+        parent = owner.parent;
     }
-    let user_auth = user_auth::Exposed::from_values(procs::environment(pid, user_auth::ENV));
-    Some(Caller { program: procs::program(pid)?, args: procs::arguments(pid)?, user_auth, ancestors })
+    let user_auth = user_auth::Exposed::from_values(processes.environment(pid, user_auth::ENV));
+    Some(Caller { program: processes.program(pid)?, args: processes.arguments(pid)?, user_auth, ancestors })
 }
 
 /// Whether the kernel confirms a claim. The caller always runs this app's own program `own`, and:
 ///
 /// - for a peer or the pairing, it runs with exactly the arguments of the forced command of that
 ///   line (`remote --peer <id>` or `remote --pair`), inside an SSH session of the system's sshd.
-///   Walking up from its parent, each process is ours (`ours`) until one of `sshd_uid` (root)
+///   Walking up from its parent, each process is ours (`ours`) until one of `sshd` (the system user)
 ///   runs an `SSHD` program. A process of this user cannot put itself under a root process, so only
 ///   a login that sshd accepted gets there.
 /// - for askpass, its parent is `/usr/bin/ssh`, and the parent of that ssh is this app (`app`).
@@ -175,7 +177,7 @@ pub fn caller(stream: &UnixStream) -> Option<Caller> {
 ///
 /// It cannot tell which key sshd accepted: `confirm` checks that. Nor can it stop a process that
 /// writes into ours.
-pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i32, ours: u32, sshd_uid: u32) -> bool {
+pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i32, ours: &UserId, sshd: &UserId) -> bool {
     let (Some(caller), Some(own)) = (caller, own) else { return false };
     if caller.program != own {
         return false;
@@ -183,10 +185,10 @@ pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i3
     let args = |expected: &[&str]| caller.args.iter().map(OsString::as_os_str).eq(expected.iter().map(std::ffi::OsStr::new));
     let under_sshd = || {
         for ancestor in &caller.ancestors {
-            if ancestor.uid == sshd_uid && SSHD.iter().any(|sshd| ancestor.program == Path::new(sshd)) {
+            if ancestor.user == *sshd && SSHD.iter().any(|program| ancestor.program == Path::new(program)) {
                 return true;
             }
-            if ancestor.uid != ours {
+            if ancestor.user != *ours {
                 return false;
             }
         }
@@ -215,50 +217,24 @@ pub fn confirm(caller: &Caller, claim: Claim, required: bool, read: impl FnOnce(
     user_auth::confirm(&caller.user_auth, key, required, read)
 }
 
-/// `verify`, then `confirm`, for a connection to this app, against the sshd of the system, which
-/// runs as root. It answers the code of the refusal.
-pub fn check(stream: &UnixStream, claim: Claim) -> Result<(), &'static str> {
-    check_with(stream, claim, 0, super::access::exposes_user_auth())
+/// `verify`, then `confirm`, for the caller of a connection to this app (`caller`), against the
+/// sshd of the system, which runs as the system user. It answers the code of the refusal.
+pub fn check(caller: Option<&Caller>, claim: Claim) -> Result<(), &'static str> {
+    check_with(caller, claim, &platform::system_user(), super::access::exposes_user_auth())
 }
 
 /// The same against an sshd of this user, as a test runs one, with our drop-in.
 #[cfg(test)]
-pub fn check_under(stream: &UnixStream, claim: Claim, sshd_uid: u32) -> Result<(), &'static str> {
-    check_with(stream, claim, sshd_uid, true)
+pub fn check_under(caller: Option<&Caller>, claim: Claim, sshd: &UserId) -> Result<(), &'static str> {
+    check_with(caller, claim, sshd, true)
 }
 
-fn check_with(stream: &UnixStream, claim: Claim, sshd_uid: u32, required: bool) -> Result<(), &'static str> {
-    // SAFETY: `getpid` takes no arguments.
-    let app = unsafe { libc::getpid() };
-    let caller = caller(stream);
-    if !verify(caller.as_ref(), claim, program().as_deref(), app, super::our_uid(), sshd_uid) {
+fn check_with(caller: Option<&Caller>, claim: Claim, sshd: &UserId, required: bool) -> Result<(), &'static str> {
+    let app = i32::try_from(std::process::id()).unwrap_or(0);
+    if !verify(caller, claim, program().as_deref(), app, &platform::this_user(), sshd) {
         return Err(claim.refusal());
     }
-    caller.map_or(Err(claim.refusal()), |caller| confirm(&caller, claim, required, user_auth::read_file))
-}
-
-/// The process at the other end of a Unix socket.
-#[cfg(target_os = "macos")]
-fn peer_pid(stream: &UnixStream) -> Option<i32> {
-    use std::os::fd::AsRawFd;
-    let mut pid: libc::pid_t = 0;
-    let mut length = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
-    // SAFETY: the descriptor is open for the whole call, and `pid` and `length` are valid for writes.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_LOCAL,
-            libc::LOCAL_PEERPID,
-            (&mut pid as *mut libc::pid_t).cast(),
-            &mut length,
-        )
-    };
-    (result == 0 && pid > 0).then_some(pid)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn peer_pid(_stream: &UnixStream) -> Option<i32> {
-    None
+    caller.map_or(Err(claim.refusal()), |caller| confirm(caller, claim, required, user_auth::read_file))
 }
 
 /// What the app answers to an askpass connection: the passphrase, or the reason it refuses.
@@ -271,7 +247,7 @@ pub fn answer(
     key: &Path,
     passphrase: impl FnOnce() -> Option<Secret>,
 ) -> Result<Secret, &'static str> {
-    if !verify(caller, Claim::Askpass, own, app, super::our_uid(), 0) {
+    if !verify(caller, Claim::Askpass, own, app, &platform::this_user(), &platform::system_user()) {
         return Err("askpassCaller");
     }
     if prompt != expected_prompt(key) {
@@ -286,10 +262,16 @@ mod tests {
 
     const OWN: &str = "/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker";
 
+    use crate::platform::ProcessId;
+
     const ME: u32 = 501;
 
+    fn user(uid: u32) -> UserId {
+        UserId::new(uid.to_string())
+    }
+
     fn above(pid: i32, uid: u32, program: &str) -> Ancestor {
-        Ancestor { pid, uid, program: PathBuf::from(program) }
+        Ancestor { pid, user: user(uid), program: PathBuf::from(program) }
     }
 
     fn good() -> Caller {
@@ -297,7 +279,7 @@ mod tests {
     }
 
     fn allowed(caller: &Caller, app: i32) -> bool {
-        verify(Some(caller), Claim::Askpass, Some(Path::new(OWN)), app, ME, 0)
+        verify(Some(caller), Claim::Askpass, Some(Path::new(OWN)), app, &user(ME), &user(0))
     }
 
     #[test]
@@ -314,8 +296,8 @@ mod tests {
         for bad in [other_program, other_ssh, other_parent, alone] {
             assert!(!allowed(&bad, 500), "{bad:?}");
         }
-        assert!(!verify(None, Claim::Askpass, Some(Path::new(OWN)), 500, ME, 0));
-        assert!(!verify(Some(&good()), Claim::Askpass, None, 500, ME, 0));
+        assert!(!verify(None, Claim::Askpass, Some(Path::new(OWN)), 500, &user(ME), &user(0)));
+        assert!(!verify(Some(&good()), Claim::Askpass, None, 500, &user(ME), &user(0)));
     }
 
     const PEER: &str = "0123456789abcdef0123456789abcdef";
@@ -335,7 +317,7 @@ mod tests {
     }
 
     fn confirms(caller: &Caller, claim: Claim) -> bool {
-        verify(Some(caller), claim, Some(Path::new(OWN)), 500, ME, 0)
+        verify(Some(caller), claim, Some(Path::new(OWN)), 500, &user(ME), &user(0))
     }
 
     #[test]
@@ -379,7 +361,7 @@ mod tests {
         // A test names its own user as the one of its sshd, and only then is that sshd enough.
         let mut test = peer.clone();
         test.ancestors = vec![above(900, ME, SSHD[0]), above(899, ME, SSHD[1])];
-        assert!(verify(Some(&test), PEER_CLAIM, Some(Path::new(OWN)), 500, ME, ME));
+        assert!(verify(Some(&test), PEER_CLAIM, Some(Path::new(OWN)), 500, &user(ME), &user(ME)));
     }
 
     /// The kernel names this test process at the other end of a socket pair: its program, its
@@ -388,14 +370,15 @@ mod tests {
     #[test]
     fn the_kernel_names_the_caller_with_its_arguments_and_ancestors() {
         let (one, _other) = UnixStream::pair().unwrap();
-        let found = caller(&one).expect("the caller is read");
+        let system = platform::system();
+        let found = caller(&*system.processes, &one).expect("the caller is read");
         assert_eq!(found.program, std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap());
         assert_eq!(found.args, std::env::args_os().skip(1).collect::<Vec<_>>());
         assert!(!found.ancestors.is_empty());
-        assert_eq!(procs::owner(1).map(|(_, uid)| uid), Some(0), "a root process is read too");
+        assert_eq!(system.processes.owner(ProcessId(1)).map(|owner| owner.user), Some(platform::system_user()), "a root process is read too");
         // This test runs in no SSH session.
         let own = found.program.clone();
-        assert!(!verify(Some(&found), PEER_CLAIM, Some(&own), 0, super::super::our_uid(), 0));
+        assert!(!verify(Some(&found), PEER_CLAIM, Some(&own), 0, &platform::this_user(), &platform::system_user()));
     }
 
     /// A peer needs the key stored for it, the pairing the pairing key, and both a file when our

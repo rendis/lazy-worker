@@ -8,6 +8,7 @@ mod discovery;
 mod documents;
 mod install;
 mod jobs;
+pub mod local;
 mod login_item;
 mod notifier;
 mod power;
@@ -40,6 +41,6 @@ pub fn system() -> System {
         login_item: login_item::adapter(),
         settings: settings::adapter(),
         install: install::adapter(),
-        capabilities: Capabilities::none(),
+        capabilities: Capabilities { processes: true, ..Capabilities::none() },
     }
 }
