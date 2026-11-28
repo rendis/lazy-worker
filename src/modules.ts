@@ -613,10 +613,11 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     for (const animation of leaving) animation.cancel();
     leaving = [];
     const tabSwitch = sameSection(shown, view) && !reducedMotion.matches;
-    // Between tabs of one section, what is under the tab bar fades out first and the new tab fades in, so the change
-    // reads as one motion. The tab bar stays where it is.
-    const old = tabSwitch ? document.querySelector<HTMLElement>(`[data-module-view="${shown}"]`) : null;
-    const parts = old ? [...old.children].filter(child => !child.classList.contains("section-tabs")) : [];
+    // The old view fades out first and the new one fades in, so a change of view reads as one motion. Between tabs of
+    // one section only what is under the tab bar fades, and the tab bar stays where it is.
+    const old = shown !== view && !reducedMotion.matches
+      ? document.querySelector<HTMLElement>(`[data-module-view="${shown}"]:not([hidden])`) : null;
+    const parts = !old ? [] : tabSwitch ? [...old.children].filter(child => !child.classList.contains("section-tabs")) : [old];
     if (parts.length > 0 && parts.every(part => typeof part.animate === "function")) {
       leaving = parts.map(part => part.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" }));
       const finish = (): void => {
