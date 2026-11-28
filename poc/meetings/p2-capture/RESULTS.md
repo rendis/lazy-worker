@@ -14,6 +14,19 @@ Test tool: `main.swift`, built as `build/P2Capture.app` by `build.sh` so macOS a
 | Start offset between channels | known per channel from host time (0.7 to 1.5 s); `analyze.py` aligns them |
 | Echo without headphones | not measured yet: needs a working microphone |
 
+### With AirPods Pro as microphone and output (lid closed)
+
+| Run | Change | Meeting channel | Microphone |
+| --- | --- | --- | --- |
+| 1 | tap first, then the microphone | 7 s of 14, then no more callbacks | no callbacks |
+| 2 | microphone first, 2 s to settle, restart the engine on `AVAudioEngineConfigurationChange` | no callbacks | 48 kHz, all zeros (engine on the built-in microphone, not the AirPods) |
+| 3 | also set the default input device on the engine; tap-only aggregate (no output sub-device) | no callbacks | AirPods at 24 kHz (call profile), one restart, all zeros |
+
+What it shows:
+- Opening the AirPods microphone switches them to the Bluetooth call profile (input at 24 kHz). The tap, built on the output device, stops at that switch and does not come back. This is the likely cause; it is not proven.
+- The all-zero microphone in run 3 is not explained. Nobody spoke, and AirPods may send digital silence when they hear no voice. To test it, speak during a run.
+- Stopped after three attempts. This is open, and it matters: many people take meetings with Bluetooth headsets. Next things to try: rebuild the tap when the default output device or its format changes (`kAudioHardwarePropertyDefaultOutputDevice` and `kAudioDevicePropertyNominalSampleRate` listeners); a tap tied to the meeting app's processes (`--app`) instead of a global tap; and ScreenCaptureKit audio with `--sck-mic` as the comparison.
+
 ## Findings for the design
 
 1. **Prefer the process tap on macOS 14.2+.** It needs only the audio capture permission, not Screen Recording, and it can tap only the meeting app (`--app <bundle id>`), so music or other apps stay out.
@@ -21,9 +34,12 @@ Test tool: `main.swift`, built as `build/P2Capture.app` by `build.sh` so macOS a
 3. **Closed lid means no built-in microphone.** The app must detect it (default input is the built-in microphone and the lid is closed) and say plainly that the user's voice will not be transcribed, before the meeting starts. This matters because Lazy Worker already offers sleep with the lid closed.
 4. The same Core Audio process list that the tap uses also detects the meeting: a process with `input=true`.
 
+5. **Device changes are part of normal use.** A headset that joins, leaves or switches profile changes the input and output devices during a meeting. Capture must rebuild itself on every change and say so in the transcript (a gap marker), never fail silently.
+
 ## Still to run
 
-- Echo: lid open (or an external microphone) and speakers, then with headphones.
+- Bluetooth headset capture (see the AirPods table above).
+- Echo: lid open (or an external microphone) and speakers. Postponed by the owner on 2026-11-28; not a blocker.
 - ScreenCaptureKit with `--sck-mic` (microphone from the same stream, macOS 15+) after granting Screen Recording.
 - Meet, Zoom and Teams with `--app`.
 - The M2 (macOS 26) and the Intel Mac (macOS 12: expected unsupported).
