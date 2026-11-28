@@ -1628,6 +1628,39 @@ h1:focus { outline: none; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .power::before, .power .lucide { transform: none; }
 }
+/* A result (`resultPanel` in src/success.ts): its picture, one line, its actions, and the countdown of a panel that
+   closes by itself. Every end state is the base style, so reduced motion shows it at once. */
+.result-panel { position: relative; display: grid; justify-items: center; align-content: center; gap: 16px; min-height: 100%; padding-bottom: 20px; text-align: center; }
+.result-text { max-width: 36ch; margin: 0; font-size: 17px; font-weight: 680; overflow-wrap: anywhere; }
+.result-panel .guide-actions { padding-top: 2px; }
+/* Two devices that connect (`connectVisual`). */
+.connect-visual { position: relative; display: grid; grid-template-columns: auto 96px auto; align-items: center; gap: 12px; }
+.connect-device { display: grid; place-items: center; width: 68px; height: 68px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--track); color: var(--text); }
+.connect-device .lucide { width: 34px; height: 34px; }
+.connect-link { display: flex; align-items: center; justify-content: space-between; }
+.connect-link i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.connect-visual[data-play] .connect-link i { background: var(--choice); }
+.connect-check { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--online); color: var(--panel); box-shadow: var(--shadow-window); translate: -50% -50%; scale: 0; }
+.connect-visual[data-play] .connect-check { scale: 1; }
+.connect-check .lucide { width: 20px; height: 20px; stroke-width: 2.6; }
+.connect-visual[data-play] .connect-left { animation: connect-left .5s var(--selection-easing) both; }
+.connect-visual[data-play] .connect-right { animation: connect-right .5s var(--selection-easing) both; }
+.connect-visual[data-play] .connect-link i { animation: connect-dot .5s ease-out .35s both, connect-flow 1.6s ease-in-out 1.4s infinite; }
+.connect-visual[data-play] .connect-link i:nth-child(2) { animation-delay: .5s, 1.6s; }
+.connect-visual[data-play] .connect-link i:nth-child(3) { animation-delay: .65s, 1.8s; }
+.connect-visual[data-play] .connect-check { animation: connect-check .45s cubic-bezier(.34, 1.56, .64, 1) .95s both; }
+@keyframes connect-left { from { opacity: 0; translate: -18px 0; } }
+@keyframes connect-right { from { opacity: 0; translate: 18px 0; } }
+@keyframes connect-dot { from { background: var(--line); scale: .6; } 60% { scale: 1.4; } }
+@keyframes connect-flow { 50% { opacity: .35; } }
+@keyframes connect-check { from { scale: 0; } }
+/* The time left before a panel closes by itself (`countdown`). It pauses while the panel holds the pointer or focus. */
+.countdown { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; overflow: hidden; border-radius: 2px; background: var(--track); opacity: 0; transition: opacity var(--motion-fast) ease; }
+.countdown[data-run] { opacity: 1; }
+.countdown-fill { display: block; height: 100%; background: var(--choice); transform-origin: left; }
+.countdown[data-run] .countdown-fill { animation: countdown var(--countdown) linear both; }
+.countdown[data-paused] .countdown-fill { animation-play-state: paused; }
+@keyframes countdown { to { transform: scaleX(0); } }
 /* One turn for every spinner and one pulse for every wait. `--pulse-dim` is the faintest point of a pulse. */
 @keyframes spin { to { rotate: 360deg; } }
 @keyframes pulse { 50% { opacity: var(--pulse-dim, .4); } }
