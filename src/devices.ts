@@ -20,10 +20,13 @@ import { collapse, disclosure, fill, h, icon, labels, note, setAttribute, setCol
 import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
 import { tabset, type TabSpec } from "./tabs";
 import { mountWindow } from "./windows";
+import { connectVisual, resultPanel } from "./success";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
 import { age, formatClock, formatCountdown, formatMoment, formatSession, type AgeUnit } from "./time";
 
 // Every name and text below comes from data that other devices will send, so it is only ever set as text.
+/** How long the result of a pairing that worked stays before its window closes by itself, in milliseconds. */
+const RESULT_CLOSE = 5000;
 /** The least width the name of a controller keeps before the row gives up words. */
 const MIN_NAME_WIDTH = 100;
 const openKey = "lazy-worker-devices-open";
@@ -1575,7 +1578,7 @@ export function mountDevices(host: Host) {
   let scanSequence = 0;
   type Chosen = { name: string; host: string; port: number; pairing: DiscoveredDevice["pairing"] };
   let selected: Chosen | undefined;
-  let step: "choose" | "pair" = "choose";
+  let step: "choose" | "pair" | "done" = "choose";
   /** The search that repeats while the list shows, so a pairing window that opens later is found. */
   let rescanTimer: number | undefined;
   const rescanEvery = 3000;
@@ -1656,7 +1659,11 @@ export function mountDevices(host: Host) {
     bind(h("p", { class: "setting-note pair-hint", id: "pair-code-hint" }), "addCodeHint"),
     pairError.root,
     h("div", { class: "guide-actions" }, pairButton));
-  addBody.append(chooseStep, pairStep);
+  // The end of a pairing that worked: the two devices connect, and the window closes by itself after a moment.
+  const addDone = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
+  const addResult = resultPanel({ visual: connectVisual(), actions: [addDone], closeAfter: RESULT_CLOSE, close: () => addOverlay.close() });
+  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
+  addBody.append(chooseStep, pairStep, doneStep);
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
   const accountFilter = (text: string): string => text.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 32);
@@ -1816,10 +1823,10 @@ export function mountDevices(host: Host) {
     setText(summaryWhere, selected ? (selected.port === 22 ? selected.host : `${selected.host}:${selected.port}`) : "");
   }
 
-  function showStep(next: "choose" | "pair"): void {
+  function showStep(next: "choose" | "pair" | "done"): void {
     step = next;
-    only([chooseStep, pairStep], [next === "choose" ? chooseStep : pairStep]);
-    setHidden(addBack, next === "choose");
+    only([chooseStep, pairStep, doneStep], [next === "choose" ? chooseStep : next === "pair" ? pairStep : doneStep]);
+    setHidden(addBack, next !== "pair");
     renderPairForm();
   }
 
@@ -1850,7 +1857,9 @@ export function mountDevices(host: Host) {
     void scan(true);
   }
 
+  addDone.addEventListener("click", () => addOverlay.close());
   const addOverlay = mountWindow(addWindow, addClose, { onClose: () => {
+    addResult.stop();
     scanSequence += 1;
     window.clearTimeout(rescanTimer);
     scanning = false;
@@ -1887,7 +1896,11 @@ export function mountDevices(host: Host) {
       // The new device opens its row when it appears.
       setOpen(`r:${device.id}`, true);
       pairBusy = false;
-      if (attempt === addAttempt) addOverlay.close(false);
+      if (attempt === addAttempt) {
+        showStep("done");
+        addResult.show(fill(t("pairPaired"), { name: device.name }), true);
+        addDone.focus();
+      }
       await refresh();
       return;
     } catch (error) {
@@ -2033,10 +2046,12 @@ export function mountDevices(host: Host) {
     choices,
     h("div", { class: "guide-actions" }, closePairingButton));
 
-  const resultIcon = h("span", { class: "pair-result-icon" }, icon("check"));
-  const resultText = h("p", { class: "pair-result-text", role: "status" });
   const doneButton = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
-  const doneStage = h("div", { class: "pair-step pair-result" }, resultIcon, resultText, h("div", { class: "guide-actions" }, doneButton));
+  // A pairing that worked shows the two devices connect and closes by itself. One that ended without a device stays.
+  const pairResult = resultPanel({ visual: connectVisual(), actions: [doneButton], closeAfter: RESULT_CLOSE, close: () => pairOverlay.close() });
+  /** The outcome the result shows now, so a new render does not play it again. */
+  let resultShown: string | undefined;
+  const doneStage = h("div", { class: "pair-step pair-result" }, pairResult.root);
   pairBody.append(setupStage, openStage, doneStage);
 
   /** Puts the choices back at the safe default, for the next window. */
@@ -2046,6 +2061,8 @@ export function mountDevices(host: Host) {
   }
 
   const pairOverlay = mountWindow(pairWindow, pairClose, { onClose: () => {
+    pairResult.stop();
+    resultShown = undefined;
     stage = "setup";
     outcomeName = undefined;
     openFailed = false;
@@ -2086,8 +2103,11 @@ export function mountDevices(host: Host) {
       setText(timeText, formatSession((state.expires ?? 0) - seconds()));
       setText(attemptsText, String(state.attemptsLeft));
     }
-    setHidden(resultIcon, outcomeName === undefined);
-    fadeText(resultText, outcomeName === undefined ? t("pairEnded") : fill(t("pairPaired"), { name: outcomeName }));
+    const outcome = stage !== "done" ? undefined : outcomeName === undefined ? t("pairEnded") : fill(t("pairPaired"), { name: outcomeName });
+    if (outcome !== resultShown) {
+      resultShown = outcome;
+      if (outcome !== undefined) pairResult.show(outcome, outcomeName !== undefined);
+    }
     settleIcons();
   }
 

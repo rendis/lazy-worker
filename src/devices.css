@@ -343,10 +343,8 @@
 /* The countdown reserves the width of its longest text. */
 .pair-time { display: inline-block; min-inline-size: 9ch; }
 .pair-window .guide-actions { padding-top: 14px; }
-.pair-result { display: grid; justify-items: center; gap: 12px; padding-top: 36px; text-align: center; }
-.pair-result-icon .lucide { width: 28px; height: 28px; color: var(--online); }
-.pair-result-text { margin: 0; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
-.pair-result .guide-actions { padding-top: 6px; }
+/* The result of a pairing fills its window: `resultPanel` centers it. */
+.pair-result { display: grid; height: 100%; }
 
 /* The applications of a device: the play button shows progress while an application opens. */
 .round-button .play-busy, .round-button[aria-busy="true"] .play-idle { display: none; }
