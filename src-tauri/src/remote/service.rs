@@ -41,6 +41,8 @@ use std::{
 
 /// How often the grants are checked against the wall clock, and so how late a shell can outlive its end.
 const TICK: Duration = Duration::from_secs(2);
+/// A device that answers is asked for its tailnet address at most this often.
+const TAILNET_EVERY: Duration = Duration::from_secs(10 * 60);
 /// The longest grant that can be asked for, in minutes: one day.
 pub const MAX_SHELL_MINUTES: u32 = 1440;
 use tauri::{AppHandle, Manager};
@@ -259,6 +261,8 @@ struct Running {
     device_streams: Option<Arc<super::stream::SshStreams>>,
     /// The screen listener of each device this Mac controls, while a screen of it is open.
     screens: Mutex<std::collections::HashMap<String, Arc<screen::Relay>>>,
+    /// When each device this Mac controls was last asked for its tailnet address.
+    tailnet_asked: Mutex<std::collections::HashMap<String, Instant>>,
 }
 
 /// What forgetting a device leaves undone: our key stays in its `authorized_keys`, and only that
@@ -267,6 +271,21 @@ struct Running {
 #[serde(rename_all = "camelCase")]
 pub struct Forgotten {
     pub remove_on_device: bool,
+}
+
+/// True when a device was not asked for its tailnet address within `TAILNET_EVERY`.
+fn tailnet_due(asked: Option<Instant>, now: Instant) -> bool {
+    asked.is_none_or(|asked| now.saturating_duration_since(asked) >= TAILNET_EVERY)
+}
+
+/// The tailnet address in the answer of a device: a text, or nothing when it is on no tailnet.
+/// `controlled::Store::set_tailnet` checks the text.
+fn reported_tailnet(answer: &Value) -> Result<Option<&str>, &'static str> {
+    match answer {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(Some(text)),
+        _ => Err("badRequest"),
+    }
 }
 
 /// The longest version text that an icon is kept for.
@@ -331,6 +350,7 @@ impl Service {
                 if let Some(service) = handle.try_state::<Service>() {
                     service.tick(now());
                     service.end_copies(&handle);
+                    service.learn_tailnets(&handle);
                 }
             });
         }
@@ -433,6 +453,7 @@ impl Service {
             hub: std::sync::OnceLock::new(),
             device_streams,
             screens: Mutex::default(),
+            tailnet_asked: Mutex::default(),
         })
     }
 
@@ -893,6 +914,43 @@ impl Service {
             hub.sync_now();
         }
         Ok(())
+    }
+
+    /// Asks each device this Mac controls that answers now for its tailnet address, at most once in
+    /// `TAILNET_EVERY`, each on a thread of its own. It is only data: it becomes the third address
+    /// that `controlled::Store` tries, and the pinned host key still decides which host is the device.
+    fn learn_tailnets(&self, app: &AppHandle) {
+        let Ok(running) = self.running() else { return };
+        let Ok(store) = &running.controlled else { return };
+        let now = Instant::now();
+        let due: Vec<String> = {
+            let mut asked = running.tailnet_asked.lock().unwrap_or_else(|error| error.into_inner());
+            let devices = store.list();
+            asked.retain(|id, _| devices.iter().any(|device| device.id == *id));
+            let due: Vec<String> = devices
+                .into_iter()
+                .filter(|device| store.known_online(&device.id) || running.clients.connected(&device.id))
+                .filter(|device| tailnet_due(asked.get(&device.id).copied(), now))
+                .map(|device| device.id)
+                .collect();
+            for id in &due {
+                asked.insert(id.clone(), now);
+            }
+            due
+        };
+        for id in due {
+            let handle = app.clone();
+            let _ = std::thread::Builder::new().name("remote-tailnet".into()).spawn(move || {
+                let Some(service) = handle.try_state::<Service>() else { return };
+                let Ok(Running { controlled: Ok(store), .. }) = service.running() else { return };
+                // An older device does not know the request. Only an answer changes what is saved.
+                if let Ok(answer) = service.forward(&id, &serde_json::json!({ "command": "getTailnetAddress" })) {
+                    if let Ok(reported) = reported_tailnet(&answer) {
+                        let _ = store.set_tailnet(&id, reported);
+                    }
+                }
+            });
+        }
     }
 
     /// Ends the copied lines whose route ended: a device this Mac no longer controls, or a service that
@@ -1412,6 +1470,19 @@ mod tests {
         /// The test stands in for the helper.
         fn confirms(&self, _: &UnixStream, _: crate::remote::askpass::Claim) -> bool {
             true
+        }
+    }
+
+    #[test]
+    fn a_device_is_asked_for_its_tailnet_address_rarely_and_only_a_text_or_nothing_counts() {
+        let now = Instant::now();
+        assert!(tailnet_due(None, now));
+        assert!(!tailnet_due(Some(now), now + TAILNET_EVERY - Duration::from_secs(1)));
+        assert!(tailnet_due(Some(now), now + TAILNET_EVERY));
+        assert_eq!(reported_tailnet(&Value::Null), Ok(None));
+        assert_eq!(reported_tailnet(&serde_json::json!("100.88.1.2")), Ok(Some("100.88.1.2")));
+        for bad in [serde_json::json!(1), serde_json::json!(["100.88.1.2"]), serde_json::json!({"address": "100.88.1.2"})] {
+            assert_eq!(reported_tailnet(&bad), Err("badRequest"), "{bad}");
         }
     }
 

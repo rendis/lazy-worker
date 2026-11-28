@@ -330,6 +330,9 @@ pub enum Request {
     WindowReady,
     /// Checks now whether a device that this one controls answers, and answers whether it does.
     CheckDevice { id: String },
+    /// The address of this Mac on its tailnet, so the device that controls it can reach it when
+    /// the two are not on one network. Nothing when this Mac is on no tailnet.
+    GetTailnetAddress,
     /// Whether the network of a device that this one controls inspects encrypted traffic: a TLS
     /// handshake through its Pass-through, checked against the trust store of this Mac. It sends no
     /// request. The answer is kept for the session, and `again` runs the check anew.
@@ -538,6 +541,8 @@ impl Request {
             // The list says what each server is, never where it sends or its key, and gives model names only
             // to a device with Control. Pairing is enough to ask.
             Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
+            // The controller reaches this Mac over SSH already. It learns one more address of it.
+            Self::GetTailnetAddress => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Screen,
             Self::ListFiles { .. } | Self::StatFile { .. } | Self::ReadFileChunk { .. } => {
@@ -746,6 +751,7 @@ impl Request {
             | Self::HasProviderKey { .. }
             | Self::GetProviderLog
             | Self::GetSharedProviders
+            | Self::GetTailnetAddress
             | Self::ListProviderModels { .. }
             | Self::CheckPassThrough { .. }
             | Self::GetHubShares
@@ -1008,6 +1014,7 @@ impl Request {
             | Self::GetProviderLog
             | Self::LaunchWithProvider { .. }
             | Self::GetSharedProviders
+            | Self::GetTailnetAddress
             | Self::ListProviderModels { .. }
             | Self::PreviewProxyCommand { .. }
             | Self::CopyProxyCommand { .. }
@@ -1875,6 +1882,12 @@ async fn run(
                 let _ = sound_name;
                 Err("unsupported")
             }
+        }
+        Request::GetTailnetAddress => {
+            #[cfg(unix)]
+            return json(crate::remote::authorized_keys::tailnet_address(&crate::proxy::own_interfaces()).map(|address| address.to_string()));
+            #[cfg(not(unix))]
+            json(None::<String>)
         }
         Request::CheckDevice { id } => {
             #[cfg(unix)]
@@ -4347,6 +4360,16 @@ mod tests {
         assert!(shared.is_read() && !shared.runs_on_viewer() && shared.may_be_called_remotely());
         assert_eq!(allowed(NONE, &shared, &preferences), Ok(()));
         assert_eq!(plan(&Route::Device("d".into()), &shared), Plan::Forward("d".into()));
+    }
+
+    #[test]
+    fn a_paired_device_may_ask_for_the_tailnet_address_and_the_devices_view_never_does() {
+        let preferences = Preferences::default();
+        // The controller asks it natively, never through `RemoteCall`, and it changes nothing.
+        let asked = request(json!({"command": "getTailnetAddress"}));
+        assert_eq!(asked.access(&preferences), Access::Paired);
+        assert!(asked.is_read() && !asked.runs_on_viewer() && !asked.may_be_called_remotely());
+        assert_eq!(allowed(NONE, &asked, &preferences), Ok(()));
     }
 
     #[test]

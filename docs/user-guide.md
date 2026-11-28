@@ -321,7 +321,7 @@ The log keeps security events apart from the rest: pairing, removing a device, s
 - **“<name> no longer accepts this device.”** The other device removed your access, or its pairing data changed. Pair the two devices again.
 - **“That device has a different identity than before.”** Stop. Lazy Worker saved the identity of the device when you paired. A different one can mean another device is pretending. Check the address. Check that the device was not reset. Do not continue until you are sure. Then forget the device and pair again.
 - **macOS asks to find devices on the local network.** Allow it. Lazy Worker needs it to list the devices on this network. Without it, use **Enter an address**.
-- **Cannot reach the device.** Check that the device is on and awake. Check that your firewall and your VPN let port 22 through. Lazy Worker accepts connections only from private networks, link-local addresses, and the Tailscale range.
+- **Cannot reach the device.** Check that the device is on and awake. Check that your firewall and your VPN let port 22 through. Lazy Worker accepts connections only from private networks, link-local addresses, and the Tailscale range. When both Macs use Tailscale, Lazy Worker learns the Tailscale address of the device while it reaches the device, and tries that address when the two Macs are on different networks.
 - **Pairing is not open on that device.** Select **Pair** under **Add a device** there, and try again within 10 minutes.
 
 ## Security
