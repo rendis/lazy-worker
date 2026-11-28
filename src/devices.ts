@@ -412,11 +412,6 @@ export function mountDevices(host: Host) {
     };
   }
 
-  function playButton(label: string, tip: string) {
-    const button = h("button", { type: "button", class: "round-button", "aria-label": label }, icon("play"));
-    return { root: h("span", { class: "tip", "data-tip": tip }, button), button };
-  }
-
   /**
    * The device row that opens and closes `body`, one open device per list. A button over the whole row keeps the row's own
    * buttons clickable, so the trigger holds no chevron and the head shows it. Other disclosures use `disclosure` in `src/dom.ts`.
