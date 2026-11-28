@@ -44,6 +44,8 @@ const DROP_IN_LINES: [&str; 13] = [
     EXPOSE_AUTH_INFO,
 ];
 const EXPOSE_AUTH_INFO: &str = "ExposeAuthInfo yes";
+/// Makes each default host key that is missing and leaves the others as they are.
+const HOST_KEYS: &str = "/usr/bin/ssh-keygen -A";
 
 /// The file as the steps write it: each line ends with a newline.
 pub(super) fn drop_in_text() -> String {
@@ -292,6 +294,8 @@ fn config_includes_drop_ins(config: &str) -> bool {
 /// is kept first. The new file is copied in place and `sshd -t` checks it. When the server
 /// refuses it, the kept copy comes back, or the file goes when there was none, so an update
 /// never leaves passwords open. The steps end with `status` at 0 only when the new file stays.
+/// A Mac that never had Remote Login on has no host keys, and `sshd -t` refuses any text
+/// without one, so the missing default keys are made first, as macOS does when sshd first starts.
 fn drop_in_steps() -> String {
     let lines = DROP_IN_LINES
         .iter()
@@ -307,7 +311,7 @@ fn drop_in_steps() -> String {
          {{ {lines}; }} > $tmp; \
          /usr/bin/install -m 0644 -o root -g wheel $tmp {DROP_IN}; status=$?; \
          /bin/rm -f $tmp; \
-         [ $status -eq 0 ] && /usr/sbin/sshd -t; status=$?; \
+         [ $status -eq 0 ] && {HOST_KEYS} > /dev/null && /usr/sbin/sshd -t; status=$?; \
          if [ $status -ne 0 ]; then \
          if [ $had -eq 1 ]; then /usr/bin/install -m 0644 -o root -g wheel $old {DROP_IN}; \
          else /bin/rm -f {DROP_IN}; fi; fi; \
@@ -495,6 +499,7 @@ mod tests {
         let script = enable_script("first.last-2").unwrap();
         assert!(!script.contains('"') && !script.contains('\\'));
         let order = [
+            "/usr/bin/ssh-keygen -A > /dev/null",
             "/usr/sbin/sshd -t",
             "dseditgroup -o edit -a first.last-2 -t user com.apple.access_ssh",
             "/bin/launchctl enable system/com.openssh.sshd",
@@ -604,6 +609,7 @@ mod tests {
                 .replace(DROP_IN_DIR, dir.to_str().unwrap())
                 .replace(SSHD_CONFIG, dir.join("sshd_config").to_str().unwrap())
                 .replace("/usr/bin/install -m 0644 -o root -g wheel", "/bin/cp")
+                .replace(HOST_KEYS, "/usr/bin/true")
                 .replace("/usr/sbin/sshd -t", if accept { "/usr/bin/true" } else { "/usr/bin/false" });
             fs::write(dir.join("sshd_config"), format!("Include {}/*\n", dir.display())).unwrap();
             let status = crate::spawn::command("/bin/sh").args(["-c", &format!("{script} exit $status")]).status().unwrap();
