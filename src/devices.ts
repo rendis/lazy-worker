@@ -28,7 +28,7 @@ import { age, formatClock, formatCountdown, formatMoment, formatSession, type Ag
 /** The least time a loader shows, in milliseconds, so a fast answer never flashes it. */
 const MIN_LOADING = 2000;
 /** How long the result of a pairing that worked stays before its window closes by itself, in milliseconds. */
-const RESULT_CLOSE = 5000;
+const RESULT_CLOSE = 8000;
 /** The least width the name of a controller keeps before the row gives up words. */
 const MIN_NAME_WIDTH = 100;
 const openKey = "lazy-worker-devices-open";

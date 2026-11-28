@@ -1657,12 +1657,11 @@ h1:focus { outline: none; }
 @keyframes connect-dot { from { background: var(--line); scale: .6; } 60% { scale: 1.4; } }
 @keyframes connect-flow { 50% { opacity: .35; } }
 @keyframes connect-check { from { scale: 0; } }
-/* The time left before a panel closes by itself (`countdown`). It pauses while the panel holds the pointer or focus. */
+/* The time left before a panel closes by itself (`countdown`), at one pace. */
 .countdown { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; overflow: hidden; border-radius: 2px; background: var(--track); opacity: 0; transition: opacity var(--motion-fast) ease; }
 .countdown[data-run] { opacity: 1; }
 .countdown-fill { display: block; height: 100%; background: var(--choice); transform-origin: left; }
 .countdown[data-run] .countdown-fill { animation: countdown var(--countdown) linear both; }
-.countdown[data-paused] .countdown-fill { animation-play-state: paused; }
 @keyframes countdown { to { transform: scaleX(0); } }
 /* One turn for every spinner and one pulse for every wait. `--pulse-dim` is the faintest point of a pulse. */
 @keyframes spin { to { rotate: 360deg; } }

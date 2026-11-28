@@ -1,7 +1,6 @@
 /**
  * The end of a flow that worked, as one reusable panel: a picture of what happened, one line that says it, and the
- * actions. A panel that closes by itself shows a countdown bar under them, which pauses while the pointer or the
- * focus is on the panel, so a person who reads it is never cut off.
+ * actions. A panel that closes by itself shows a countdown bar under them that empties at one pace.
  *
  * `connectVisual` is the picture of two devices that connect: they move toward each other, the link between them
  * fills, and a check appears. It plays each time `play` is called. Reduced motion shows its end at once.
@@ -31,68 +30,30 @@ export function connectVisual(left = "laptop", right = "monitor") {
 }
 
 /**
- * A bar that empties over `ms` and then calls `end`. It pauses while the pointer is over `host` or the focus is
- * inside it, and goes on with the time that was left. The timer decides the end, so it also ends with reduced motion.
+ * A bar that empties over `ms` and then calls `end`. It runs without a pause, so it always moves at one pace. The
+ * timer decides the end, so it also ends with reduced motion.
  */
-export function countdown(host: HTMLElement, ms: number, end: () => void) {
+export function countdown(ms: number, end: () => void) {
   const fill = h("span", { class: "countdown-fill" });
   const root = h("div", { class: "countdown", "aria-hidden": "true" }, fill);
   root.style.setProperty("--countdown", `${ms}ms`);
   let timer: number | undefined;
-  let left = ms;
-  let since = 0;
-  let running = false;
-  let held = false;
-  const pause = (): void => {
-    if (!running || timer === undefined) return;
-    window.clearTimeout(timer);
-    timer = undefined;
-    left = Math.max(0, left - (performance.now() - since));
-    root.setAttribute("data-paused", "");
-  };
-  const resume = (): void => {
-    if (!running || timer !== undefined || held) return;
-    since = performance.now();
-    timer = window.setTimeout(() => {
-      running = false;
-      timer = undefined;
-      end();
-    }, left);
-    root.removeAttribute("data-paused");
-  };
-  // The pointer over the panel, or the keyboard focus inside it, holds the time.
-  let hovered = false;
-  let focused = false;
-  const hold = (): void => {
-    held = hovered || focused;
-    if (held) pause();
-    else resume();
-  };
-  host.addEventListener("pointerenter", () => { hovered = true; hold(); });
-  host.addEventListener("pointerleave", () => { hovered = false; hold(); });
-  host.addEventListener("focusin", event => { focused = (event.target as HTMLElement).matches(":focus-visible"); hold(); });
-  host.addEventListener("focusout", () => { focused = false; hold(); });
   return {
     root,
     start(): void {
       window.clearTimeout(timer);
-      timer = undefined;
-      left = ms;
-      running = true;
-      held = hovered || focused;
       root.removeAttribute("data-run");
       void root.offsetWidth;
       root.setAttribute("data-run", "");
-      root.toggleAttribute("data-static", reducedMotion.matches);
-      if (held) root.setAttribute("data-paused", "");
-      else resume();
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        end();
+      }, ms);
     },
     stop(): void {
-      running = false;
       window.clearTimeout(timer);
       timer = undefined;
       root.removeAttribute("data-run");
-      root.removeAttribute("data-paused");
     },
   };
 }
@@ -105,7 +66,7 @@ export function resultPanel(options: { visual?: ReturnType<typeof connectVisual>
   const text = h("p", { class: "result-text", role: "status" });
   const actions = h("div", { class: "guide-actions" }, ...options.actions);
   const root = h("div", { class: "result-panel" }, options.visual?.root, text, actions);
-  const timer = options.closeAfter && options.close ? countdown(root, options.closeAfter, options.close) : undefined;
+  const timer = options.closeAfter && options.close ? countdown(options.closeAfter, options.close) : undefined;
   if (timer) root.append(timer.root);
   return {
     root,

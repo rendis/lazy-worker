@@ -181,7 +181,7 @@ Pairing links two devices with a code that works once. Start on the device you w
 4. Choose the device in the list. The list shows the devices with an open pairing window first. Other Macs on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
 5. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
 
-The code is not sent over the network. Three wrong codes close the window, and a code works once. When the pairing is done, both devices show the two Macs connect, and the window closes after 5 seconds. It waits while the pointer is on it. Close the pairing window with **Close pairing** if you change your mind.
+The code is not sent over the network. Three wrong codes close the window, and a code works once. When the pairing is done, both devices show the two Macs connect, and the window closes after 8 seconds, or at once with **Done**. Close the pairing window with **Close pairing** if you change your mind.
 
 ### What a device may do
 
