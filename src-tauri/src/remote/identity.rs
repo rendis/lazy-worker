@@ -176,7 +176,7 @@ pub fn parse_public_key(line: &str) -> Result<String, &'static str> {
 }
 
 /// The extended attribute that marks a sticky Time Machine exclusion.
-const EXCLUDE_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
+pub(super) const EXCLUDE_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
 
 /// Sets the sticky Time Machine exclusion, which needs no root. `tmutil` can take ten seconds,
 /// so a folder that already has the mark is not sent to it again. A failure is only a status.
