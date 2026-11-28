@@ -317,10 +317,17 @@
         </div>
 
         <div data-module-view="devices" hidden>
-          <span class="tip" id="add-device-tip">
-            <button class="add-device-button" id="add-device" type="button">
-              <i data-lucide="link"></i><span data-text="addDevice">Add device</span>
-            </button>
+          <span class="devices-actions" id="devices-actions">
+            <span class="tip" id="allow-control-tip">
+              <button class="add-device-button" id="allow-control" type="button">
+                <i data-lucide="lock-keyhole-open"></i><span id="allow-control-label">Allow control</span>
+              </button>
+            </span>
+            <span class="tip" id="add-device-tip">
+              <button class="add-device-button" id="add-device" type="button">
+                <i data-lucide="link"></i><span data-text="addDevice">Add device</span>
+              </button>
+            </span>
           </span>
           <div class="module-body device-list" id="device-list"></div>
         </div>
