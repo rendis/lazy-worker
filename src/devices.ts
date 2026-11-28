@@ -60,7 +60,6 @@ const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
 /** The width a name in a controller row keeps before the level and the chips give up their words, in pixels. */
-const MIN_NAME_WIDTH = 120;
 /**
  * What the person here allows apart from the level: the screen, and what is granted for a time. `hint` says in one
  * sentence what it allows, as the tip of the chip.
@@ -928,31 +927,6 @@ export function mountDevices(host: Host) {
       kindIcon(controller.kind),
       text,
       level.group, chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
-    /**
-     * The row is one line. While the name keeps its least width and nothing overflows, the level and the chips show their
-     * words. Otherwise the chips give up their words first, then the level gives up its words in their place, and both
-     * show icons only when neither alone is enough.
-     */
-    const fit = (): void => {
-      if (!root.isConnected || root.clientWidth === 0) return;
-      // The room left for the name, from the fixed widths of everything else on the line. The name itself is not
-      // measured: its width follows the others, and WebKit of macOS 12 reports it late or not at all.
-      const style = getComputedStyle(root);
-      const gap = parseFloat(style.columnGap) || 0;
-      const inner = root.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-      const tight = (): boolean => {
-        const others = [...root.children].filter(child => child !== text && child instanceof HTMLElement
-          && getComputedStyle(child).display !== "none") as HTMLElement[];
-        const used = others.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) + gap * others.length;
-        return inner - used < MIN_NAME_WIDTH;
-      };
-      root.removeAttribute("data-compact");
-      for (const stage of ["chips", "level", "all"]) {
-        if (!tight()) return;
-        root.setAttribute("data-compact", stage);
-      }
-    };
-    new ResizeObserver(fit).observe(root);
     return {
       root,
       update(next) {
@@ -975,9 +949,6 @@ export function mountDevices(host: Host) {
           setAttribute(chip, "aria-label", full);
           setTip(wrapper, permission.hint ? `${full}. ${t(permission.hint)}` : full);
         }
-        fit();
-        // The times fade to their new text, so the width is measured once more after they did.
-        window.setTimeout(fit, 400);
         const removing = confirming === next.id;
         const turningOff = confirming === `shell:${next.id}`;
         const turningFilesOff = confirming === `files:${next.id}`;
