@@ -173,12 +173,11 @@ If the row says that passwords can still log in, select **Allow passwords again*
 
 Pairing links two devices with a code that works once. Start on the device you want to control.
 
-1. On that device, open **Devices**. In **Access**, find **Add a device** and select **Pair**. The row shows how many devices are paired.
-2. Choose what the new device may do: an access level, and **Screen**. The level starts at **Custom**, with what the tools need: see and set the tools, Awake, the Pass-through, the AI servers, and the hub. **Screen** starts off. Shell and files are never part of pairing. You turn them on later, at this device.
-3. Select **Open for 10 minutes**. The row then says **Waiting for a device** with the time left, and the button becomes **Show code**. The device shows a 6-digit code, the user name to enter, and the address to reach it.
-4. On the other device, open **Devices** and select **Add device**.
-5. Choose the device in the list. The list shows the devices with an open pairing window first. Other Macs on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
-6. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code and select **Pair**.
+1. On that device, open **Devices**. In **Access**, find **Add a device** and select **Pair**. The row shows how many devices are paired. The pairing window opens at once for 10 minutes. The row then says **Waiting for a device** with the time left, and the button becomes **Show code**. The device shows a 6-digit code, the user name to enter, and the address to reach it.
+2. Under the code, you see what the new device may do: an access level, and **Screen**. The level starts at **Custom**, with what the tools need: see and set the tools, Awake, the Pass-through, the AI servers, and the hub. **Screen** starts off. You can change both while the code waits. The device that pairs gets your last choice. Shell and files are never part of pairing. You turn them on later, at this device.
+3. On the other device, open **Devices** and select **Add device**.
+4. Choose the device in the list. The list shows the devices with an open pairing window first. Other Macs on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
+5. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
 
 The code is not sent over the network. Three wrong codes close the window, and a code works once. The device shows when the pairing is done. Close the pairing window with **Close pairing** if you change your mind.
 
@@ -243,7 +242,7 @@ An action is a named shell command that you save on a device. Each device keeps 
 A full shell lets another device run any command on this device, as your user. Only you can allow it, only at this device.
 
 1. In the **Permissions** tab, select **Shell** on the row of a device.
-2. Read the warning. Choose **1 hour**, **2 hours**, **Custom** (1 minute to 24 hours), or **No limit**.
+2. Read the warning. **1 hour** is chosen. You can choose **2 hours**, **Custom** (1 minute to 24 hours), or **No limit** instead.
 3. Select **Allow shell**.
 
 The other device then shows **Terminal** in its **Connect** tab, with buttons to open it in Terminal or copy the command.
@@ -257,10 +256,8 @@ The shell turns off by itself when the time ends. Select **Turn off shell** to e
 Files lets another device open folders on this device and move files in both directions. Everything goes through the same SSH connection as the rest of Devices. It adds no network service and no sharing in System Settings. Only you can allow it, only at this device.
 
 1. In the **Permissions** tab, select **Files** on the row of a device.
-2. Under **Where**, choose **Chosen folders**, **My home folder**, or **Whole disk**. For folders, use **Add folder…** and pick each folder. **~/Lazy Worker** is offered first. Lazy Worker creates it the first time you share it. You can share up to 16 folders. **My home folder** shares your whole home folder, and the window shows its exact path, for example `/Users/alex`. **Whole disk** shares `/`.
-3. Under **Permission**, choose **Read only** or **Read and write**.
-4. Under **Duration**, choose **1 hour**, **2 hours**, **Custom** (1 minute to 24 hours), or **No limit**.
-5. Select **Share files**.
+2. The window starts with the safe choice: the folder **~/Lazy Worker**, **Read only**, for **1 hour**. To share that, select **Share files**. Lazy Worker creates the folder the first time you share it, and only your user can open it there.
+3. To share something else, change it before you select **Share files**. Under **Where**, choose **Chosen folders**, **My home folder**, or **Whole disk**. For folders, use **Add folder…** and pick each folder. You can share up to 16 folders. **My home folder** shares your whole home folder, and the window shows its exact path, for example `/Users/alex`. **Whole disk** shares `/`. Under **Permission**, choose **Read only** or **Read and write**. Under **Duration**, choose **1 hour**, **2 hours**, **Custom** (1 minute to 24 hours), or **No limit**.
 
 **My home folder** and **Whole disk** show a warning in a red box, with an alert icon and a bold first sentence. The home folder includes Desktop, Documents, Downloads, and iCloud Drive. The whole disk includes the system and connected drives. macOS still keeps other users' private files closed. Choose them only for a device you trust. Lazy Worker's own data and your SSH keys are never shared, with any choice. A grant that was saved as **Whole disk** before keeps that meaning.
 
@@ -270,7 +267,7 @@ Files lets another device open folders on this device and move files in both dir
 
 The chip then says **Files 17:00**, with **∞** instead of a time for **No limit**. A chip with a date and a time, or a row that is too narrow, shows only its icon and its time. Hover a chip for its full text. Select it to stop sharing. Lazy Worker asks first, in the row. Stopping, or the end of the time, takes effect on the next request and ends the transfers in progress. An upload that did not finish leaves no partial file.
 
-On the other device, the **Connect** tab shows a **Files** row, for example **2 shared folders · read and write**, **Home folder · read only**, or **Whole disk · read only**. Select **Open the files of that device** to open the explorer:
+On the other device, the **Connect** tab shows a **Files** row, for example **2 shared folders · read and write**, **Home folder · read only**, or **Whole disk · read only**. Select **Open the files of that device** there, or the folder button on the device's row in **Devices**, to open the explorer:
 
 - The shared folders are on the left. The path is above the list. Select **Name** to sort. Double-click a folder to open it. Backspace goes up.
 - **Send files here** picks files on your device and sends them to the open folder. You can also drag files from Finder onto the window. A file that has the same name is replaced, and the toolbar asks first: **Replace {name}?**
@@ -294,9 +291,9 @@ To share a screen, do this on the device that is shared:
 1. Under **This device**, in **Access**, select **Turn on screen sharing**.
 2. Enter your administrator password when macOS asks. Lazy Worker never sees it.
 
-The row then says **Open to your network, protected by this account's password**. If macOS does not let Lazy Worker turn it on, a guide opens with the steps: select **Open Sharing settings**, turn on **Screen Sharing**, and make sure your user is allowed. macOS may ask for your password there. The guide has no picture yet.
+The row then says **Open to your network, protected by this account's password**. It also offers the next step. With one device that controls this one, select **Allow <name> to open it** to turn on its **Screen** permission. With more, select **Choose who may open it** to see them in **Permissions**, and turn on **Screen** for each one you want. If macOS does not let Lazy Worker turn it on, a guide opens with the steps: select **Open Sharing settings**, turn on **Screen Sharing**, and make sure your user is allowed. macOS may ask for your password there. The guide has no picture yet.
 
-To open the screen of a device you control, once it allowed **Screen**, open its **Connect** tab and select **Open screen** on the **Screen** row. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own Mac (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
+To open the screen of a device you control, once it allowed **Screen**, select the screen button on its row in **Devices**, or **Open screen** on the **Screen** row of its **Connect** tab. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own Mac (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
 
 ### Mailbox
 

@@ -1417,6 +1417,11 @@ impl Service {
     }
 
 
+    /// Changes what the device that pairs next may do, while the window stays open.
+    pub fn set_pairing_permissions(&self, level: Level, screen: bool) -> Result<(), &'static str> {
+        self.running()?.pairing.set_permissions(PeerPermissions { level: level.normalized(), screen, shell: false })
+    }
+
     pub fn close_pairing(&self) -> Result<(), &'static str> {
         self.running()?.pairing.close()
     }

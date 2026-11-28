@@ -203,6 +203,8 @@ export function mountDevices(host: Host) {
   /** What this device found about its own Screen Sharing. Nothing until the first answer. */
   let localScreen: ScreenSharing | undefined;
   let enablingScreen = false;
+  /** Set when the person here just turned Screen Sharing on, so the row offers to let a controller open it. */
+  let offerScreen = false;
   /** Which service the guide window explains. */
   let guideKind: "login" | "screen" = "login";
   let requested = 0;
@@ -1049,11 +1051,25 @@ export function mountDevices(host: Host) {
     const screenEnableLabel = h("span", {}, t("screenSharingEnable"));
     const screenEnable = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("power"), screenEnableLabel);
     const screenSettings = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
+    // Right after Screen Sharing turns on, one button lets the device that controls this one open it.
+    // With more than one such device, it leads to their list, where the person picks.
+    const screenAllowLabel = h("span", { class: "screen-allow-label" });
+    const screenAllow = h("button", { type: "button", class: "access-action screen-allow", "data-attention": "" }, icon("monitor"), screenAllowLabel);
+    const screenAllowTip = h("span", { class: "tip screen-allow-tip", hidden: true }, screenAllow);
+    let screenFor: Controller | undefined;
     const screenRow = h("div", { class: "setting-row device-access" },
       icon("monitor"),
       h("div", { class: "access-text" }, screenLabel, screenNote),
-      h("div", { class: "device-end" }, screenEnable, screenSettings.root));
+      h("div", { class: "device-end" }, screenEnable, screenAllowTip, screenSettings.root));
     screenEnable.addEventListener("click", () => { void enableScreen(screenEnable); });
+    screenAllow.addEventListener("click", () => {
+      offerScreen = false;
+      if (screenFor) void setPermissions(screenFor, screenFor.permissions.level, true).catch(() => undefined);
+      else {
+        render();
+        tabs.select("who", true);
+      }
+    });
     screenSettings.button.addEventListener("click", () => { void openScreenSettings(); });
     const pairingLabel = h("span", { class: "setting-label" }, t("addDeviceTitle"));
     // The count of paired devices leads to the Permissions tab, where each of them is listed.
@@ -1180,6 +1196,16 @@ export function mountDevices(host: Host) {
         screenEnable.toggleAttribute("data-attention", !enablingScreen);
         screenEnable.setAttribute("aria-busy", String(enablingScreen));
         setHidden(screenSettings.root, !(screenOff || screenNoUser));
+        const waiting = data.controllers.filter(controller => !controller.permissions.screen);
+        if (offerScreen && (screen?.on !== true || screenNoUser || waiting.length === 0)) offerScreen = false;
+        screenFor = data.controllers.length === 1 ? waiting[0] : undefined;
+        const allowText = screenFor ? fill(t("screenAllowOne"), { name: screenFor.name }) : t("screenAllowChoose");
+        if (offerScreen) {
+          fadeText(screenAllowLabel, allowText);
+          setTip(screenAllowTip, allowText);
+          setAttribute(screenAllow, "aria-label", allowText);
+        }
+        setHidden(screenAllowTip, !offerScreen);
         syncGuide();
         const paired = data.controllers.length;
         const pairingText = data.pairing.open && data.pairing.expires !== null
@@ -1473,6 +1499,8 @@ export function mountDevices(host: Host) {
       else if (error !== "adminCanceled") host.fail(error);
     }
     enablingScreen = false;
+    // A Screen Sharing that is on now, with a user who may log in, offers the next step in its row.
+    offerScreen = localScreen?.on === true && localScreen.userAllowed !== false;
     await readLocalScreen();
     if (guide) openGuide(trigger, "screen");
   }
@@ -1842,6 +1870,8 @@ export function mountDevices(host: Host) {
       pairLocked = typeof error === "string" && stopErrors.has(error);
       renderPairForm();
       if (error === "wrongCode") {
+        // A new code, typed or pasted over the selected one, pairs again by itself.
+        codeDigits = 0;
         codeField.focus();
         codeField.select();
       }
@@ -1861,7 +1891,16 @@ export function mountDevices(host: Host) {
   });
   filtered(addressField, addressFilter, renderAddress);
   filtered(accountField, accountFilter, () => { pairLocked = false; renderPairForm(); });
-  filtered(codeField, codeFilter, () => { pairLocked = false; renderPairForm(); });
+  // The sixth digit pairs at once: the code is the only thing left to decide. Pair stays for a code that was pasted early.
+  let codeDigits = 0;
+  filtered(codeField, codeFilter, () => {
+    pairLocked = false;
+    renderPairForm();
+    const typed = digitsOf(codeField.value).length;
+    const completed = typed === 6 && codeDigits < 6;
+    codeDigits = typed;
+    if (completed && !pairButton.disabled) void submitPair();
+  });
 
   // ---- Pair a device: this device shows a code for ten minutes ----
   const pairWindow = document.getElementById("pair-device-window")!;
@@ -1880,15 +1919,21 @@ export function mountDevices(host: Host) {
   const pairingLevel = (): AccessLevel => grant.level ?? overview?.thisDevice.pairingLevel ?? { kind: "paired" };
 
   const levelHint = h("p", { class: "setting-note pair-permission-hint", id: "pair-permission-level" });
+  /** Sends a change of the choices to the open window. The code and its time stay. */
+  function applyGrant(): void {
+    void desktop.setPairingPermissions({ level: pairingLevel(), screen: grant.screen }).catch(error => host.fail(error));
+  }
   const pairLevel = levelChoice(t, (kind, from) => {
     if (kind !== "custom") {
       grant.level = { kind };
       renderPairLevel();
+      applyGrant();
       return;
     }
     capabilityWindow.open(t("pairNewDevice"), registry(), pairingLevel(), from, capabilities => {
       grant.level = { kind: "custom", capabilities };
       renderPairLevel();
+      applyGrant();
     });
   });
   pairLevel.group.setAttribute("aria-describedby", levelHint.id);
@@ -1905,7 +1950,10 @@ export function mountDevices(host: Host) {
   function permissionSwitch(iconName: string, label: Message, hint: Message) {
     const input = h("input", { type: "checkbox", switch: true, role: "switch" });
     input.checked = grant.screen;
-    input.addEventListener("change", () => { grant.screen = input.checked; });
+    input.addEventListener("change", () => {
+      grant.screen = input.checked;
+      applyGrant();
+    });
     const row = overlayRow(iconName, label, "label", h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" })));
     // The sentence sits under the switch, so the choice is made with it in view.
     const sentence = bind(h("p", { class: "setting-note pair-permission-hint" }), hint);
@@ -1917,12 +1965,15 @@ export function mountDevices(host: Host) {
   const openLabel = h("span");
   const openButton = h("button", { type: "button", class: "access-action" }, icon("lock-keyhole-open"), openLabel);
   const openError = note(true);
+  // Pair opens the window at once. This step shows only while it opens, or with a way to try again when it could not.
   const setupStage = h("div", { class: "pair-step" },
-    h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
-    levelRow, screenSwitch.root,
-    bind(h("p", { class: "setting-note pair-hint" }), "pairShellNever"),
     openError.root,
     h("div", { class: "guide-actions" }, openButton));
+  // The choices start at the safe default and can change while the code waits. The device that pairs gets the last one.
+  const choices = h("div", { class: "pair-step" },
+    h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
+    levelRow, screenSwitch.root,
+    bind(h("p", { class: "setting-note pair-hint" }), "pairShellNever"));
 
   const codeText = h("output", { class: "pair-code" });
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
@@ -1940,6 +1991,7 @@ export function mountDevices(host: Host) {
     h("dl", { class: "pair-facts" },
       ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
       ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText)),
+    choices,
     h("div", { class: "guide-actions" }, closePairingButton));
 
   const resultIcon = h("span", { class: "pair-result-icon" }, icon("check"));
@@ -1948,12 +2000,18 @@ export function mountDevices(host: Host) {
   const doneStage = h("div", { class: "pair-step pair-result" }, resultIcon, resultText, h("div", { class: "guide-actions" }, doneButton));
   pairBody.append(setupStage, openStage, doneStage);
 
+  /** Puts the choices back at the safe default, for the next window. */
+  function resetGrant(): void {
+    Object.assign(grant, { level: undefined, screen: false });
+    screenSwitch.input.checked = false;
+  }
+
   const pairOverlay = mountWindow(pairWindow, pairClose, { onClose: () => {
     stage = "setup";
     outcomeName = undefined;
     openFailed = false;
-    Object.assign(grant, { level: undefined, screen: false });
-    screenSwitch.input.checked = false;
+    // A window that stays open keeps what the person chose for it.
+    if (overview?.thisDevice.pairing.open !== true) resetGrant();
     renderPairWindow();
   } });
 
@@ -1994,8 +2052,10 @@ export function mountDevices(host: Host) {
     settleIcons();
   }
 
+  /** Pair opens the window at once with the safe default. The person changes the choices beside the code. */
   function openPairWindow(trigger: HTMLElement): void {
-    stage = overview?.thisDevice.pairing.open ? "open" : "setup";
+    const already = overview?.thisDevice.pairing.open === true;
+    stage = already ? "open" : "setup";
     baseline = ids();
     openFailed = false;
     reach = undefined;
@@ -2006,6 +2066,7 @@ export function mountDevices(host: Host) {
     renderPairWindow();
     pairOverlay.open(trigger, stage === "open" ? closePairingButton : openButton);
     syncTicker();
+    if (!already) void startPairing();
   }
 
   async function startPairing(): Promise<void> {
@@ -2013,6 +2074,7 @@ export function mountDevices(host: Host) {
     opening = true;
     openFailed = false;
     baseline = ids();
+    resetGrant();
     renderPairWindow();
     try {
       shown = await desktop.openPairing({ level: pairingLevel(), screen: grant.screen });
@@ -2077,6 +2139,7 @@ export function mountDevices(host: Host) {
   /** Leaving the view drops what waits for a second click, closes the windows, and drops what was typed in them. */
   function reset(): void {
     const cleared = [...searches].map(clear => clear()).includes(true);
+    offerScreen = false;
     const wasConfirming = confirming !== undefined;
     appsDialog.close(false);
     guide.close(false);
@@ -2170,10 +2233,13 @@ export function mountDevices(host: Host) {
     render();
   }
 
-  /** The devices whose row is open, whichever tab shows. Their session is what the tabs and the shell button show. */
+  /**
+   * The devices whose session, screen, and files are read while the view shows: every one that answers, open or closed,
+   * because the Screen and Files buttons of each row show whether they open.
+   */
   function watchedSessionDevices(): RemoteDevice[] {
     if (deviceList.closest("[hidden]") || !overview) return [];
-    return overview.devices.filter(device => device.online !== false && isOpen(`r:${device.id}`));
+    return overview.devices.filter(device => device.online !== false);
   }
 
   /** Starts or stops the reading of sessions. It reads at once when it starts, and when `now` says so. */
@@ -2195,7 +2261,7 @@ export function mountDevices(host: Host) {
 
   /** The devices whose tools the tab bar shows now: the view and the device row are open. Every tab says something in its title. */
   function watchedDevices(): RemoteDevice[] {
-    return watchedSessionDevices();
+    return watchedSessionDevices().filter(device => isOpen(`r:${device.id}`));
   }
 
   /** Starts or stops the reading of tools. It reads at once when it starts, and when `now` says so. */
@@ -3039,28 +3105,13 @@ export function mountDevices(host: Host) {
         const on = grant !== null && (grant.until === "untilOff" || grant.until > seconds());
         const until = !on ? t("off") : grant.until === "untilOff" ? t("deviceShellOnUntilOff")
           : fill(t("deviceShellOn"), { time: formatClock(grant.until, host.language()) });
-        // The device says what it shares. Only the person at that device turns it on.
-        const sharing = found?.files?.on === true && (found.files.until === "untilOff" || found.files.until > seconds()) ? found.files : undefined;
+        const { sharing, screenText, screenReady, filesText, filesReady } = connectState(current);
         // The tab shows a dot while a way in is on, and nothing while all are off.
         tabs.summary("connect", on || sharing ? t("tabOn") : "", on || sharing !== undefined);
         fadeText(shellNote, on ? until : t("connectOff"));
         terminal.disable(on ? undefined : t("connectOff"), t("openTerminalTip"));
         copy.disable(on ? undefined : t("connectOff"), t("copyShellCommand"));
 
-        // The device says whether Screen Sharing is on. Only the person at that device turns it on.
-        const screenFound = found?.screen;
-        const screenError = found?.screenError;
-        const screenText = screenError
-          ? (isLinkError(screenError) ? t("remoteLost") : screenError === "notPermitted" ? t("screenNotAllowed") : isRefusal(screenError) ? fill(t(screenError), { name: current.name }) : t("screenOpenFailed"))
-          : !screenFound ? t("screenReading")
-          : !screenFound.on ? t("screenOffThere")
-          : screenFound.userAllowed === false ? t("screenNoUserThere") : t("screenOn");
-        const screenReady = !screenError && screenFound?.on === true && screenFound.userAllowed !== false;
-        const filesError = found?.filesError;
-        const filesText = filesError
-          ? (isLinkError(filesError) ? t("remoteLost") : isRefusal(filesError) ? fill(t(filesError), { name: current.name }) : t("filesIo"))
-          : !found?.files ? t("filesReading") : !sharing ? t("filesOffThere") : filesSummary(sharing);
-        const filesReady = !filesError && sharing !== undefined;
         fadeText(filesState, filesText);
         filesOpen.disable(filesReady ? undefined : filesText, t("openFilesTip"));
         setAttribute(filesOpen.button, "aria-label", filesReady ? t("openFilesTip") : filesText);
@@ -3069,6 +3120,29 @@ export function mountDevices(host: Host) {
         setAttribute(screen.button, "aria-label", screenReady ? t("openScreenTip") : screenText);
       },
     };
+  }
+
+  /**
+   * What the Screen and Files ways into a device say, and whether they open. The Connect tab and the buttons of the row
+   * read it here, so both say the same. Only the person at that device turns either on.
+   */
+  function connectState(current: RemoteDevice) {
+    const found = live.get(current.id);
+    const sharing = found?.files?.on === true && (found.files.until === "untilOff" || found.files.until > seconds()) ? found.files : undefined;
+    const screenFound = found?.screen;
+    const screenError = found?.screenError;
+    const screenText = screenError
+      ? (isLinkError(screenError) ? t("remoteLost") : screenError === "notPermitted" ? t("screenNotAllowed") : isRefusal(screenError) ? fill(t(screenError), { name: current.name }) : t("screenOpenFailed"))
+      : !screenFound ? t("screenReading")
+      : !screenFound.on ? t("screenOffThere")
+      : screenFound.userAllowed === false ? t("screenNoUserThere") : t("screenOn");
+    const screenReady = !screenError && screenFound?.on === true && screenFound.userAllowed !== false;
+    const filesError = found?.filesError;
+    const filesText = filesError
+      ? (isLinkError(filesError) ? t("remoteLost") : isRefusal(filesError) ? fill(t(filesError), { name: current.name }) : t("filesIo"))
+      : !found?.files ? t("filesReading") : !sharing ? t("filesOffThere") : filesSummary(sharing);
+    const filesReady = !filesError && sharing !== undefined;
+    return { sharing, screenText, screenReady, filesText, filesReady };
   }
 
   /** `2 shared folders · read and write`, `Home folder · read only`, or `Whole disk · read only`. */
@@ -3086,8 +3160,17 @@ export function mountDevices(host: Host) {
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     const forget = iconButton(t("forgetDevice"), "user-minus");
     const mailbox = mailboxButton();
+    // The screen and the files open from the row, as in Connect. Each is off with its reason while it cannot open.
+    const screen = iconButton(t("openScreenTip"), "monitor", "outlined");
+    const files = iconButton(t("openFilesTip"), "folder-open", "outlined");
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
+    screen.button.addEventListener("click", () => {
+      if (latestRemote) void desktop.openScreen(latestRemote.id).catch(error => host.fail(error));
+    });
+    files.button.addEventListener("click", () => {
+      if (latestRemote) explorer.open({ id: latestRemote.id, name: latestRemote.name }, files.button);
+    });
     mailbox.button.addEventListener("click", () => {
       if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
     });
@@ -3116,7 +3199,8 @@ export function mountDevices(host: Host) {
     const head = h("div", { class: "device-head" },
       kindIcon(item.kind),
       h("span", { class: "device-name" }, nameTip, item.self && h("span", { class: "device-badge" }, t("thisDevice"))),
-      !item.self && state, !item.self && refreshButton.root, !item.self && open.root, !item.self && mailbox.root, !item.self && forget.root, !item.self && confirm, chevron());
+      !item.self && state, !item.self && refreshButton.root, !item.self && open.root, !item.self && screen.root, !item.self && files.root,
+      !item.self && mailbox.root, !item.self && forget.root, !item.self && confirm, chevron());
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
     const body = h("div", { class: "collapse" }, content.root);
     deviceDisclosure(item.id, head, name, body, item.self);
@@ -3133,7 +3217,7 @@ export function mountDevices(host: Host) {
         const asking = confirming === `forget:${device.id}`;
         // The mailbox is always there. Until that device allows it for this one, it is off and says where to turn it on.
         const box = mailboxOf({ device: device.id });
-        const normal = [state, refreshButton.root, open.root, mailbox.root, forget.root];
+        const normal = [state, refreshButton.root, open.root, screen.root, files.root, mailbox.root, forget.root];
         only([...normal, confirm], asking ? [confirm] : normal);
         // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
@@ -3145,6 +3229,14 @@ export function mountDevices(host: Host) {
         fadeText(state, checking ? t("deviceChecking") : t(device.online === true ? "deviceOnline" : "deviceOffline"));
         setAttribute(refreshButton.button, "aria-busy", String(checking));
         open.disable(device.online === true ? undefined : t("deviceOfflineTip"), t("openInterface"));
+        const ways = connectState(device);
+        const offline = device.online === true ? undefined : t("deviceOfflineTip");
+        const screenOff = offline ?? (ways.screenReady ? undefined : `${t("connectScreen")}: ${ways.screenText}`);
+        const filesOff = offline ?? (ways.filesReady ? undefined : `${t("connectFiles")}: ${ways.filesText}`);
+        screen.disable(screenOff, t("openScreenTip"));
+        setAttribute(screen.button, "aria-label", screenOff ?? t("openScreenTip"));
+        files.disable(filesOff, t("openFilesTip"));
+        setAttribute(files.button, "aria-label", filesOff ?? t("openFilesTip"));
         (content as ReturnType<typeof remoteBody>).update(device);
       },
     };

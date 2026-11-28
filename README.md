@@ -117,10 +117,10 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 - Lists the applications of another device, and opens them.
 - Runs saved actions on another device, and schedules them once, daily, or weekly.
 - Allows a full shell for a limited time, and only at the device that is shared. Pairing never turns it on.
-- Shares files with another device, in the folders you choose or on the whole disk, read only or read and write, for a time you set. It sends and saves files over the same SSH connection, with progress and a Stop button. Only the device itself turns it on.
+- Shares files with another device. It starts with the folder `~/Lazy Worker`, read only, for one hour, and you can choose other folders or the whole disk, read and write, or another time. It sends and saves files over the same SSH connection, with progress and a Stop button. Only the device itself turns it on.
 - Sends texts, files, and folders to another device, and receives its replies, in a mailbox. Only the device itself turns it on. Folders are compressed first, and received files go to your Downloads folder.
 - Sends a secret, such as an API key, through the mailbox. It stays in memory only, shows masked with a copy button, and expires after 10 minutes.
-- Opens the screen of another device with macOS Screen Sharing, carried over the encrypted SSH link between the two devices. Only the device itself turns it on, and macOS asks for the account password.
+- Opens the screen or the files of another device from a button on its row. The screen uses macOS Screen Sharing, carried over the encrypted SSH link between the two devices. Only the device itself turns it on, offers right away to let the device that controls it open it, and macOS asks for the account password.
 - Keeps a log of what other devices asked, and cuts all access at once.
 
 **Every tool**

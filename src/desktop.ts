@@ -1008,15 +1008,18 @@ function sampleControllers(now: number): Controller[] {
       files: { scope: "folders", folders: ["~/Lazy Worker"], mode: "read", until: far ? Math.floor(tomorrow.getTime() / 1000) : "untilOff" },
     }];
   }
+  const office: Controller = {
+    id: "office", name: "MacBook Air de la oficina", kind: "laptop", lastAccess: now - 26 * 3600, connected: false,
+    permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+  };
+  // `?controllers=one` is one controller without Screen, so turning Screen Sharing on offers it by name.
+  if (previewQuery.get("controllers") === "one") return [office];
   return [
     {
       id: "studio", name: "iMac del estudio", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
       permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: false, files: false }, shell: null, files: null,
     },
-    {
-      id: "office", name: "MacBook Air de la oficina", kind: "laptop", lastAccess: now - 26 * 3600, connected: false,
-      permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
-    },
+    office,
     {
       id: "new", name: "Mac mini", kind: "desktop", lastAccess: null, connected: false,
       permissions: { level: { kind: "paired" }, screen: false, mailbox: true, shell: false, files: false }, shell: null, files: null,
@@ -2143,6 +2146,10 @@ export const desktop = {
     previewPairingOpened = Math.floor(Date.now() / 1000);
     Object.assign(previewPairing, { open: true, expires, attemptsLeft: 3 });
     return { code: "482913", account: "alex", expires };
+  },
+  /** Changes what the device that pairs next may do, while the pairing window stays open. */
+  async setPairingPermissions(permissions: PairingPermissions): Promise<void> {
+    if (native) return call("setPairingPermissions", { ...permissions });
   },
   async closePairing(): Promise<void> {
     if (native) return call("closePairing");
