@@ -1,0 +1,3 @@
+# Binaries, the test picture, and run output (documents and per-pass records) stay out of git.
+build/
+__pycache__/
