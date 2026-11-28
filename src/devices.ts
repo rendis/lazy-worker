@@ -24,6 +24,8 @@ import { isLinkError, isRefusal, refusal, type Session } from "./remote";
 import { age, formatClock, formatCountdown, formatMoment, formatSession, type AgeUnit } from "./time";
 
 // Every name and text below comes from data that other devices will send, so it is only ever set as text.
+/** The least width the name of a controller keeps before the row gives up words. */
+const MIN_NAME_WIDTH = 100;
 const openKey = "lazy-worker-devices-open";
 /** How often the app checks whether each paired device answers, while the view shows, in milliseconds. */
 const reachPoll = 5000;
@@ -67,7 +69,7 @@ const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
 const permissions: { id: Exclude<ControllerPermission, "mailbox">; icon: string; label: Message; hint?: Message }[] = [
   { id: "screen", icon: "monitor", label: "permScreen", hint: "permScreenHint" },
   { id: "files", icon: "folder", label: "permFiles", hint: "permFilesHint" },
-  { id: "shell", icon: "terminal", label: "permShell" },
+  { id: "shell", icon: "terminal", label: "permShell", hint: "permShellHint" },
 ];
 /** The outcomes that the log shows in words. Any other one shows as it is. */
 const logOutcomes: Record<string, Message> = {
@@ -927,6 +929,40 @@ export function mountDevices(host: Host) {
       kindIcon(controller.kind),
       text,
       level.group, chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
+    /**
+     * The row is one line, and it shows whole words or icons, never cut words. `need` holds the width that the row
+     * without its name takes at each stage: all words, the chips as icons, then the level as icons too (Custom keeps its
+     * count). A copy of the row measures it outside the layout, so the stage follows only the width of the row, and a
+     * hover or a stage change can never measure again and flicker.
+     */
+    const stages = ["", "chips", "all"] as const;
+    let need: number[] = [];
+    const measure = (): void => {
+      if (!root.isConnected || !root.parentElement) return;
+      const probe = root.cloneNode(true) as HTMLElement;
+      probe.querySelector(".device-row-text")?.remove();
+      probe.classList.add("row-probe");
+      probe.setAttribute("aria-hidden", "true");
+      root.parentElement.append(probe);
+      need = stages.map(stage => {
+        if (stage) probe.setAttribute("data-compact", stage); else probe.removeAttribute("data-compact");
+        return probe.getBoundingClientRect().width;
+      });
+      probe.remove();
+    };
+    const fit = (): void => {
+      if (root.clientWidth === 0) return;
+      if (need.length === 0) measure();
+      if (need.length === 0) return;
+      const gap = parseFloat(getComputedStyle(root).columnGap) || 0;
+      const room = root.clientWidth - MIN_NAME_WIDTH - gap;
+      const at = need.findIndex(width => width <= room);
+      const stage = stages[at === -1 ? stages.length - 1 : at];
+      if ((root.getAttribute("data-compact") ?? "") === stage) return;
+      if (stage) root.setAttribute("data-compact", stage); else root.removeAttribute("data-compact");
+    };
+    const refit = (): void => { need = []; fit(); };
+    new ResizeObserver(fit).observe(root);
     return {
       root,
       update(next) {
@@ -963,6 +999,9 @@ export function mountDevices(host: Host) {
         mailbox.root.toggleAttribute("data-absent", !next.permissions.mailbox);
         mailbox.button.inert = !next.permissions.mailbox;
         mailbox.set(mailboxOf({ peer: next.id })?.unread ?? 0);
+        refit();
+        // The times fade to their new text, so the row is measured once more after they did.
+        window.setTimeout(refit, 400);
       },
     };
   }

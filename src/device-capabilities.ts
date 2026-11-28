@@ -59,10 +59,14 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
     // The room of the longest word this option can show, so the width stays when its count changes.
     const room = h("span", { class: "level-room", "aria-hidden": "true" });
     // The button is the option of the group and carries its own tip, which says what the level allows.
+    // Custom also has a short word, its count alone, for a row without room for the words (`data-compact="all"`).
+    const short = h("span");
+    const shortRoom = h("span", { class: "level-room", "aria-hidden": "true" });
     const button = h("button", { type: "button", class: "tip", "aria-pressed": "false" }, icon(item.icon),
-      h("span", { class: "level-word" }, word, room));
+      h("span", { class: "level-word" }, word, room),
+      ...(item.kind === "custom" ? [h("span", { class: "level-short" }, short, shortRoom)] : []));
     button.addEventListener("click", () => pick(item.kind, button));
-    return { ...item, button, word, room };
+    return { ...item, button, word, room, short, shortRoom };
   });
   const group = h("div", { class: "segments segment-icons level-choice", role: "group" },
     ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
@@ -76,6 +80,11 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
         const word = levelWord(t, level, item.kind, total, custom);
         setText(item.word, word);
         setText(item.room, item.kind === "custom" ? fill(t("levelCustomCount"), { n: total, m: total }) : word);
+        if (item.kind === "custom") {
+          const list = level.kind === "custom" ? level.capabilities : custom;
+          setText(item.short, fill(t("levelCustomShort"), { n: list?.length ?? 0, m: total }));
+          setText(item.shortRoom, fill(t("levelCustomShort"), { n: total, m: total }));
+        }
 
         const tip = `${word}. ${t(item.hint)}`;
         setAttribute(item.button, "aria-label", tip);
