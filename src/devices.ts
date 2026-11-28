@@ -129,53 +129,35 @@ type LiveDevice = {
 type Item = { id: string; self: boolean; name: string; kind: DeviceKind; data: DevicesOverview["thisDevice"] | RemoteDevice };
 
 /** Replaces `{name}` markers. A function does the replacing, so a `$` in a name stays as it is. */
-type Stored = { open: Record<string, boolean>; tabs: Record<string, string>; recent: Record<string, Record<string, number>> };
+type Stored = { tabs: Record<string, string>; recent: Record<string, Record<string, number>> };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
- * The open device and the last tab of each device are a per-viewer convenience: the view works without storage.
- * Older data was one flat map of rows and sections to booleans. Its section keys have no use now, and are dropped.
+ * The last tab of each device and the applications used last are a per-viewer convenience: the view works without
+ * storage. Every device starts closed, so older data that kept which one was open is not read.
  */
 function readStored(): Stored {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(openKey) ?? "{}");
-    if (!isRecord(stored)) return { open: {}, tabs: {}, recent: {} };
-    const nested = isRecord(stored.open) || isRecord(stored.tabs);
-    const open = nested ? stored.open : stored;
-    const tabs = nested ? stored.tabs : {};
+    if (!isRecord(stored)) return { tabs: {}, recent: {} };
     return {
-      open: Object.fromEntries(Object.entries(isRecord(open) ? open : {})
-        .filter(([key, value]) => typeof value === "boolean" && !key.includes("/"))) as Record<string, boolean>,
-      tabs: Object.fromEntries(Object.entries(isRecord(tabs) ? tabs : {})
+      tabs: Object.fromEntries(Object.entries(isRecord(stored.tabs) ? stored.tabs : {})
         .filter(([, value]) => typeof value === "string")) as Record<string, string>,
       recent: Object.fromEntries(Object.entries(isRecord(stored.recent) ? stored.recent : {}).flatMap(([device, apps]) => isRecord(apps)
         ? [[device, Object.fromEntries(Object.entries(apps).filter(([, time]) => typeof time === "number"))]] : [])) as Record<string, Record<string, number>>,
     };
   } catch {
-    return { open: {}, tabs: {}, recent: {} };
+    return { tabs: {}, recent: {} };
   }
-}
-
-/** At most one device is open. The last one that was opened stays open, and `this` counts as the oldest. */
-function oneOpen(stored: Record<string, boolean>): Record<string, boolean> {
-  const keys = Object.keys(stored);
-  if (!keys.includes("this")) keys.unshift("this");
-  const next = { ...stored };
-  let open: string | undefined;
-  for (const key of keys) {
-    if (!(stored[key] ?? key === "this")) continue;
-    if (open !== undefined) next[open] = false;
-    open = key;
-  }
-  return next;
 }
 
 export function mountDevices(host: Host) {
   const t = host.translate;
   const deviceList = document.getElementById("device-list")!;
+  const view = deviceList.closest<HTMLElement>("[data-module-view]")!;
   // The heading of the view has a backing only while the list scrolls under it.
   const heading = document.querySelector<HTMLElement>(".devices-header")!;
   const scroller = document.querySelector("main")!;
@@ -218,7 +200,8 @@ export function mountDevices(host: Host) {
   let logVersion = 0;
   let logTicker: number | undefined;
   const storedState = readStored();
-  let opened = oneOpen(storedState.open);
+  /** Which device is open. Every device starts closed, also this one, and all close when the person leaves the view. */
+  let opened: Record<string, boolean> = { this: false };
   /** The last tab of each device, by key. */
   let tabChoices = storedState.tabs;
   /** When an application was last opened from here, by device and bundle identifier. */
@@ -264,11 +247,28 @@ export function mountDevices(host: Host) {
     return opened[key] ?? fallback;
   }
 
+  // Leaving the view closes every device, so it opens again with all of them closed. The view is hidden then, so
+  // nothing animates.
+  new MutationObserver(() => {
+    if (!view.hidden) return;
+    for (const key of new Set([...Object.keys(opened), ...disclosures.keys(), "this"])) {
+      if (!isOpen(key)) continue;
+      remember(key, false);
+      disclosures.get(key)?.(false, false);
+    }
+    // A closed device stops its reading.
+    watchTools(true);
+    watchApps(true);
+    watchActions(true);
+    watchSessions(true);
+    watchLog(true);
+  }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
+
   function persist(): void {
     try {
-      localStorage.setItem(openKey, JSON.stringify({ open: opened, tabs: tabChoices, recent: recentApps }));
+      localStorage.setItem(openKey, JSON.stringify({ tabs: tabChoices, recent: recentApps }));
     } catch {
-      // Without storage the rows still open and close. They only start closed next time.
+      // Without storage the rows still open and close, and each device starts at its first tab.
     }
   }
 
