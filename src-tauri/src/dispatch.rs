@@ -215,6 +215,8 @@ pub enum Request {
     SetPeerPermissions { id: String, level: Level, screen: bool },
     RemovePeer { id: String },
     OpenPairing { level: Level, screen: bool },
+    /// Changes what the device that pairs next may do, while the pairing window is open.
+    SetPairingPermissions { level: Level, screen: bool },
     ClosePairing,
     PairDevice { user: String, host: String, port: Option<u16>, code: String },
     ForgetDevice { id: String },
@@ -588,6 +590,7 @@ impl Request {
             | Self::RemovePeer { .. }
             | Self::OpenPairing { .. }
             | Self::ClosePairing
+            | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
             | Self::CutAllAccess
@@ -774,6 +777,7 @@ impl Request {
             | Self::RemovePeer { .. }
             | Self::OpenPairing { .. }
             | Self::ClosePairing
+            | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
             | Self::CutAllAccess
@@ -931,6 +935,7 @@ impl Request {
             | Self::RemovePeer { .. }
             | Self::OpenPairing { .. }
             | Self::ClosePairing
+            | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
             | Self::CutAllAccess
@@ -2209,22 +2214,27 @@ async fn run(
                 Err("unsupported")
             }
         }
-        Request::OpenPairing { level, screen } => {
+        // Opening a window and changing what it grants share one arm: both reach the pairing of the service.
+        request @ (Request::OpenPairing { .. } | Request::SetPairingPermissions { .. }) => {
             #[cfg(unix)]
-            return json(
-                tauri::async_runtime::spawn_blocking({
-                    let app = app.clone();
-                    move || {
-                        app.state::<crate::remote::service::Service>()
-                            .open_pairing(level, screen)
+            return tauri::async_runtime::spawn_blocking({
+                let app = app.clone();
+                move || {
+                    let service = app.state::<crate::remote::service::Service>();
+                    match request {
+                        Request::OpenPairing { level, screen } => json(service.open_pairing(level, screen)?),
+                        Request::SetPairingPermissions { level, screen } => {
+                            service.set_pairing_permissions(level, screen).map(|()| Value::Null)
+                        }
+                        _ => Err("workerUnavailable"),
                     }
-                })
-                .await
-                .map_err(|_| "workerUnavailable")??,
-            );
+                }
+            })
+            .await
+            .map_err(|_| "workerUnavailable")?;
             #[cfg(not(unix))]
             {
-                let _ = (level, screen);
+                let _ = request;
                 Err("unsupported")
             }
         }

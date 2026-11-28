@@ -498,6 +498,24 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_permissions_while_the_window_is_open_keeps_the_code_and_is_saved() {
+        let rig = rig("pair-change");
+        let code = rig.open(true, false, false);
+        let attempts = rig.pairing.state().attempts_left;
+        let chosen = PeerPermissions {
+            level: crate::capabilities::Level::from_legacy(true, true, false, false),
+            screen: true,
+            shell: true,
+        };
+        rig.pairing.set_permissions(chosen.clone()).unwrap();
+        assert_eq!(rig.pairing.state().attempts_left, attempts);
+        rig.plain(&code).unwrap();
+        // The last choice holds, and pairing never grants the shell.
+        assert_eq!(rig.peers.get(ID_A).unwrap().permissions, PeerPermissions { shell: false, ..chosen.clone() });
+        assert_eq!(rig.pairing.set_permissions(chosen), Err("pairingClosed"));
+    }
+
+    #[test]
     fn a_used_code_does_not_open_a_second_session() {
         let rig = rig("pair-reuse");
         let code = rig.open(true, true, true);

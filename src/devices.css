@@ -234,6 +234,10 @@
 .access-action:hover:enabled { background: var(--choice-hover); }
 .access-action:disabled { opacity: .6; cursor: default; }
 .access-action .lucide { width: 15px; height: 15px; }
+/* The name of the controller can be long: the label ends in an ellipsis, and the tip holds the whole text. */
+.screen-allow-tip { min-width: 0; max-width: 100%; }
+.screen-allow { max-width: 100%; }
+.screen-allow-label { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .access-action[hidden], .device-end > [hidden] { display: none; }
 .access-action[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) {

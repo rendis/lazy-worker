@@ -317,6 +317,24 @@ impl Pairing {
         self.remove_line()
     }
 
+    /// Changes what the device that pairs next may do, while the window is open. The code, the
+    /// time, and the attempts stay. A session that is checking its code saves what is chosen
+    /// when it saves, so the last choice of the person here holds.
+    pub fn set_permissions(&self, permissions: PeerPermissions) -> Result<(), &'static str> {
+        let mut state = self.lock();
+        match state.window.as_mut() {
+            Some(window) if Instant::now() < window.deadline => {
+                // The shell is never granted by pairing.
+                window.permissions = PeerPermissions {
+                    shell: false,
+                    ..permissions
+                };
+                Ok(())
+            }
+            _ => Err("pairingClosed"),
+        }
+    }
+
     pub fn state(&self) -> State {
         match &self.lock().window {
             Some(window) if Instant::now() < window.deadline => State {
@@ -398,8 +416,8 @@ impl Pairing {
         }
         // The controller knows the code. Only now is anything saved. The window is single use,
         // so it is taken first, and a second session with the same code finds it closed.
-        self.take(window.generation)?;
-        let saved = self.save(&start.device, window.permissions);
+        let permissions = self.take(window.generation)?;
+        let saved = self.save(&start.device, permissions);
         let outcome = saved.err().unwrap_or("ok");
         let _ = self.log.append(&Entry::new(
             Some(&start.device.id),
@@ -449,9 +467,10 @@ impl Pairing {
         "wrongCode"
     }
 
-    /// Closes the window of `generation` and removes its line, if it is still the open one.
-    fn take(&self, generation: u64) -> Result<(), &'static str> {
-        {
+    /// Closes the window of `generation` and removes its line, if it is still the open one. It
+    /// answers the permissions that the window holds now, the last choice of the person here.
+    fn take(&self, generation: u64) -> Result<PeerPermissions, &'static str> {
+        let permissions = {
             let mut state = self.lock();
             let open = state
                 .window
@@ -460,14 +479,14 @@ impl Pairing {
             if !open {
                 return Err("pairingClosed");
             }
-            state.window = None;
             state.generation += 1;
-        }
+            state.window.take().map(|window| window.permissions).ok_or("pairingClosed")?
+        };
         self.changed.notify_all();
         self.sync_advert();
         // A line that stays is harmless: it expires, and the next start removes it.
         let _ = self.remove_line();
-        Ok(())
+        Ok(permissions)
     }
 
     /// Saves the controller as a peer with the permissions chosen here, and its line. A failure
