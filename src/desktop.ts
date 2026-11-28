@@ -337,7 +337,8 @@ export type Controller = {
   lastAccess: number | null;
   /** True while the device has an open connection. */
   connected: boolean;
-  permissions: Record<ControllerPermission, boolean> & { level: AccessLevel };
+  /** `custom` is the list that choosing Custom brings back: the last one, or the one a pairing offers. */
+  permissions: Record<ControllerPermission, boolean> & { level: AccessLevel; custom: CapabilityId[] };
   /** The shell that this device granted it. Only the person at this device turns it on. */
   shell: ShellState;
   /** The files that this device shared with it, or `null` while they are off. Only the person at this device turns them on. */
@@ -905,7 +906,7 @@ function settlePreviewPairing(now: number): void {
   if (previewQuery.has("pair-in") && now - previewPairingOpened >= 6) {
     previewControllerList().push({
       id: "mini", name: "Mac mini de la sala", kind: "desktop", lastAccess: null, connected: false,
-      permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
     });
     Object.assign(previewPairing, { open: false, expires: null, attemptsLeft: 0 });
   } else if (previewPairing.expires !== null && previewPairing.expires <= now) {
@@ -1003,26 +1004,26 @@ function sampleControllers(now: number): Controller[] {
     const far = previewQuery.get("stress") === "far";
     return [{
       id: "studio", name: "Estación de trabajo del estudio de diseño del tercer piso 1B", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
-      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: true, files: true },
+      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: true, files: true, custom: ["tools", "awake", "passThrough", "providers", "hub"] },
       shell: { until: far ? Math.floor(tomorrow.getTime() / 1000) : now + 3600 },
       files: { scope: "folders", folders: ["~/Lazy Worker"], mode: "read", until: far ? Math.floor(tomorrow.getTime() / 1000) : "untilOff" },
     }];
   }
   const office: Controller = {
     id: "office", name: "MacBook Air de la oficina", kind: "laptop", lastAccess: now - 26 * 3600, connected: false,
-    permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+    permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
   };
   // `?controllers=one` is one controller without Screen, so turning Screen Sharing on offers it by name.
   if (previewQuery.get("controllers") === "one") return [office];
   return [
     {
       id: "studio", name: "iMac del estudio", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
-      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
     },
     office,
     {
       id: "new", name: "Mac mini", kind: "desktop", lastAccess: null, connected: false,
-      permissions: { level: { kind: "paired" }, screen: false, mailbox: true, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: { kind: "paired" }, screen: false, mailbox: true, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
     },
   ];
 }
@@ -1820,7 +1821,8 @@ export const desktop = {
     if (native) return call("setPeerPermissions", { id, ...permissions });
     const controller = previewControllerList().find(item => item.id === id);
     if (!controller) throw "notPaired";
-    controller.permissions = { ...controller.permissions, ...permissions, mailbox: levelAllows(permissions.level, "mailbox") };
+    const custom = permissions.level.kind === "custom" ? permissions.level.capabilities : controller.permissions.custom;
+    controller.permissions = { ...controller.permissions, ...permissions, custom, mailbox: levelAllows(permissions.level, "mailbox") };
   },
 
   /**

@@ -43,8 +43,8 @@ export function levelWord(t: (key: Message) => string, level: AccessLevel | unde
 }
 
 /**
- * A choice of the three levels as one `.segments` group with an icon beside each word. Full control and Paired only apply
- * at once through `pick`. Custom calls `custom` every time, so the person opens its window again to change the list.
+ * A choice of the three levels as one `.segments` group with an icon beside each word. Every level applies at once
+ * through `pick`. Custom brings back its last list and opens its window each time, so the person can change the list.
  */
 export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind, from: HTMLButtonElement) => void) {
   const buttons = levels.map(item => {
@@ -79,7 +79,10 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
   };
 }
 
-/** The window that lists the capabilities by module, one switch and one plain line each. */
+/**
+ * The window that lists the capabilities by module, one switch and one plain line each. Each switch applies at once,
+ * so the window has no Save: closing it keeps what is on.
+ */
 export function mountCapabilityWindow(host: Host) {
   const t = host.translate;
   const { bind, retranslate } = labels(t);
@@ -91,15 +94,14 @@ export function mountCapabilityWindow(host: Host) {
   let name = "";
   let registry: DeclaredCapability[] = [];
   let chosen = new Set<CapabilityId>();
-  let save: ((capabilities: CapabilityId[]) => Promise<void> | void) | undefined;
-  let saving = false;
+  let change: ((capabilities: CapabilityId[]) => Promise<void> | void) | undefined;
+  /** The changes go out one after the other, so the last switch the person moved is the one that stays. */
+  let queue: Promise<void> = Promise.resolve();
 
   const intro = bind(h("p", { class: "setting-note capability-intro" }), "capabilitiesIntro");
   const list = h("div", { class: "capability-list" });
   const none = bind(h("p", { class: "setting-note capability-none", "data-warning": "" }), "capabilitiesNone");
-  const cancel = bind(h("button", { type: "button", class: "text-button" }), "cancel");
-  const submit = h("button", { type: "submit", class: "access-action" }, icon("check"), bind(h("span"), "capabilitiesSave"));
-  body.append(intro, list, none, h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), cancel, submit));
+  body.append(intro, list, none);
 
   function build(): void {
     const modules = [...new Set(registry.map(item => item.module))];
@@ -113,6 +115,7 @@ export function mountCapabilityWindow(host: Host) {
           if (input.checked) chosen.add(id);
           else chosen.delete(id);
           render();
+          apply();
         });
         // A capability that this window has no words for, from a newer app there, shows its id.
         const label = h("span", { class: "setting-label" }, h("span", {}, text ? t(text.label) : id));
@@ -125,44 +128,35 @@ export function mountCapabilityWindow(host: Host) {
     host.refreshIcons();
   }
 
+  /** Sends the list as it is now, in the order of the registry, so the list reads the same everywhere. */
+  function apply(): void {
+    const send = change;
+    if (!send) return;
+    const capabilities = registry.map(({ id }) => id).filter(id => chosen.has(id));
+    queue = queue.then(() => send(capabilities)).catch(() => undefined);
+  }
+
   function render(): void {
     setText(title, fill(t("capabilitiesTitle"), { name }));
     setHidden(none, chosen.size > 0);
-    if (submit.disabled !== saving) submit.disabled = saving;
   }
 
   const dialog = mountWindow(shell, close, { onClose: () => {
-    save = undefined;
-    saving = false;
+    change = undefined;
   } });
-
-  cancel.addEventListener("click", () => dialog.close());
-  body.addEventListener("submit", event => {
-    event.preventDefault();
-    if (!save || saving) return;
-    saving = true;
-    render();
-    // The order of the registry, so the list reads the same everywhere.
-    const capabilities = registry.map(({ id }) => id).filter(id => chosen.has(id));
-    void Promise.resolve(save(capabilities)).then(() => dialog.close(), () => {
-      saving = false;
-      render();
-    });
-  });
+  body.addEventListener("submit", event => event.preventDefault());
 
   return {
-    /** Opens the window for the device `device` with `current` chosen. `onSave` gets the list in the order of the registry. */
-    open(device: string, capabilities: DeclaredCapability[], current: AccessLevel, from: HTMLElement,
-      onSave: (capabilities: CapabilityId[]) => Promise<void> | void): void {
+    /** Opens the window for the device `device` with `current` on. `onChange` gets each new list in the order of the registry. */
+    open(device: string, capabilities: DeclaredCapability[], current: CapabilityId[], from: HTMLElement,
+      onChange: (capabilities: CapabilityId[]) => Promise<void> | void): void {
       name = device;
       registry = capabilities;
-      chosen = new Set(current.kind === "full" ? capabilities.map(({ id }) => id)
-        : current.kind === "paired" ? ["mailbox" as const] : current.capabilities);
-      save = onSave;
-      saving = false;
+      chosen = new Set(current);
+      change = onChange;
       build();
       render();
-      dialog.open(from, submit);
+      dialog.open(from, list.querySelector<HTMLInputElement>("input") ?? close);
     },
     isOpen: () => dialog.isOpen(),
     closeAll(): void {
@@ -173,6 +167,5 @@ export function mountCapabilityWindow(host: Host) {
       if (dialog.isOpen()) build();
       render();
     },
-
   };
 }

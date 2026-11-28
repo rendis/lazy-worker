@@ -38,16 +38,41 @@ pub struct PeerPermissions {
     /// Derived from `Peer::shell_until` each time a peer is read. A value in the file is ignored.
     #[serde(skip_serializing)]
     pub shell: bool,
+    /// The list that Custom had last, so choosing Custom again brings it back. It grants nothing by
+    /// itself. Nothing until Custom was chosen once.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "write_custom")]
+    pub custom: Option<Vec<Capability>>,
+}
+
+fn write_custom<S: serde::Serializer>(custom: &Option<Vec<Capability>>, serializer: S) -> Result<S::Ok, S::Error> {
+    match custom {
+        Some(list) => crate::capabilities::write_list(list, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
+fn read_custom<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<Capability>>, D::Error> {
+    crate::capabilities::read_list(deserializer).map(Some)
 }
 
 /// Nothing until the person here chooses: a Custom level with an empty list, which grants not even the mailbox.
 impl Default for PeerPermissions {
     fn default() -> Self {
-        Self { level: Level::custom([]), screen: false, shell: false }
+        Self { level: Level::custom([]), screen: false, shell: false, custom: None }
     }
 }
 
 impl PeerPermissions {
+    /// A level and the screen, as a pairing grants them. A Custom level is also the list that Custom brings back.
+    pub fn new(level: Level, screen: bool) -> Self {
+        let level = level.normalized();
+        let custom = match &level {
+            Level::Custom { capabilities } if !capabilities.is_empty() => Some(capabilities.clone()),
+            _ => None,
+        };
+        Self { level, screen, shell: false, custom }
+    }
+
     pub fn allows(&self, capability: Capability) -> bool {
         self.level.allows(capability)
     }
@@ -72,6 +97,8 @@ struct StoredPermissions {
     actions: bool,
     #[serde(default)]
     mailbox: bool,
+    #[serde(default, deserialize_with = "read_custom")]
+    custom: Option<Vec<Capability>>,
 }
 
 impl From<StoredPermissions> for PeerPermissions {
@@ -80,7 +107,13 @@ impl From<StoredPermissions> for PeerPermissions {
             || Level::from_legacy(stored.control, stored.applications, stored.actions, stored.mailbox),
             Level::normalized,
         );
-        Self { level, screen: stored.screen, shell: stored.shell }
+        // A Custom level saved before the list was kept apart is that list.
+        // The empty list of a new peer is no choice of the person, so it brings nothing back.
+        let custom = stored.custom.or_else(|| match &level {
+            Level::Custom { capabilities } if !capabilities.is_empty() => Some(capabilities.clone()),
+            _ => None,
+        });
+        Self { level, screen: stored.screen, shell: stored.shell, custom }
     }
 }
 
@@ -449,7 +482,12 @@ impl Peers {
                 .iter_mut()
                 .find(|peer| peer.id == id)
                 .ok_or("notPaired")?;
-            let next = PeerPermissions { level: level.normalized(), screen, shell: false };
+            let level = level.normalized();
+            let custom = match &level {
+                Level::Custom { capabilities } => Some(capabilities.clone()),
+                _ => peer.permissions.custom.clone(),
+            };
+            let next = PeerPermissions { level, screen, shell: false, custom };
             Ok(std::mem::replace(&mut peer.permissions, next))
         })
     }
@@ -681,13 +719,32 @@ mod tests {
         let stored = peers.get(ID_A).unwrap().permissions;
         assert_eq!(
             stored,
-            PeerPermissions { level: Level::custom([Capability::Tools, Capability::Applications]), screen: true, shell: false }
+            PeerPermissions { level: Level::custom([Capability::Tools, Capability::Applications]), screen: true, shell: false, custom: Some(vec![Capability::Tools, Capability::Applications]) }
         );
         assert!(stored.allows(Capability::Applications) && !stored.allows(Capability::Mailbox));
         // The file keeps the level and never a shell flag.
         let text = fs::read_to_string(dir.join("peers.json")).unwrap();
         assert!(text.contains("\"level\"") && !text.contains("\"shell\"") && !text.contains("\"control\""));
         assert_eq!(peers.set_permissions(ID_B, Level::Full, false), Err("notPaired"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Full control and Paired only keep the last Custom list, so Custom brings it back, also
+    /// after the file is read again. An empty Custom is a choice too.
+    #[test]
+    fn the_last_custom_list_stays_while_another_level_is_on() {
+        let (dir, peers) = store("peers-custom");
+        peers.insert(peer(ID_A, "Studio")).unwrap();
+        assert_eq!(peers.get(ID_A).unwrap().permissions.custom, None);
+        peers.set_permissions(ID_A, Level::custom([Capability::Tools]), false).unwrap();
+        peers.set_permissions(ID_A, Level::Full, false).unwrap();
+        peers.set_permissions(ID_A, Level::Paired, false).unwrap();
+        let reopened = Peers::open(dir.join("peers.json")).unwrap().get(ID_A).unwrap().permissions;
+        assert!(!reopened.allows(Capability::Tools));
+        assert_eq!((reopened.level, reopened.custom), (Level::Paired, Some(vec![Capability::Tools])));
+        peers.set_permissions(ID_A, Level::custom([]), false).unwrap();
+        peers.set_permissions(ID_A, Level::Full, false).unwrap();
+        assert_eq!(peers.get(ID_A).unwrap().permissions.custom, Some(vec![]));
         fs::remove_dir_all(dir).unwrap();
     }
 

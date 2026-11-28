@@ -251,6 +251,8 @@ pub struct ControllerPermissions {
     pub mailbox: bool,
     pub shell: bool,
     pub files: bool,
+    /// The list that choosing Custom brings back: the last one, or the one a pairing offers.
+    pub custom: Vec<crate::capabilities::Capability>,
 }
 
 #[cfg(unix)]
@@ -279,6 +281,10 @@ impl Controller {
                 shell: peer.permissions.shell,
 
                 files: files.is_some(),
+                custom: peer.permissions.custom.clone().unwrap_or_else(|| match crate::capabilities::Level::pairing_default() {
+                    crate::capabilities::Level::Custom { capabilities } => capabilities,
+                    _ => Vec::new(),
+                }),
             },
             shell: peer
                 .shell_until

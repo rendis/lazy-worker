@@ -605,6 +605,10 @@ h1:focus { outline: none; }
   width: max-content;
   max-width: 260px;
   padding: 5px 9px;
+  /* A tip inside a control that keeps its words on one line still wraps its own text inside its box. */
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: start;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--panel);

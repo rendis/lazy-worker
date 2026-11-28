@@ -1,6 +1,6 @@
 import "./devices.css";
 import {
-  desktop, levelAllows, type AccessLevel, type ActionSchedule, type Controller, type ControllerPermission, type DeclaredCapability,
+  desktop, levelAllows, type AccessLevel, type CapabilityId, type ActionSchedule, type Controller, type ControllerPermission, type DeclaredCapability,
   type DeviceKind, type DevicesOverview,
   type BridgeChoice, type DiscoveredDevice, type HubShare, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
   type RemoteLogEntry, type RemoteTool, type SavedAction, type ScreenSharing, type ShellState, type Statuses,
@@ -867,9 +867,10 @@ export function mountDevices(host: Host) {
         if (kind !== current.permissions.level.kind) void apply({ kind }).catch(() => undefined);
         return;
       }
-      // Custom opens its window each time, so the person changes the list there.
-      capabilityWindow.open(current.name, registry(), current.permissions.level, from,
-        capabilities => apply({ kind: "custom", capabilities }));
+      // Custom brings back its last list at once, and opens its window each time, so the person changes the list there.
+      const list = current.permissions.level.kind === "custom" ? current.permissions.level.capabilities : current.permissions.custom;
+      if (current.permissions.level.kind !== "custom") void apply({ kind: "custom", capabilities: list }).catch(() => undefined);
+      capabilityWindow.open(current.name, registry(), list, from, capabilities => apply({ kind: "custom", capabilities }));
     });
     const chips = permissions.map(permission => {
       const label = h("span", { class: "chip-label" }, t(permission.label));
@@ -923,19 +924,17 @@ export function mountDevices(host: Host) {
       cancel.button.focus();
     });
     const text = h("div", { class: "device-row-text" }, oneLine(h("strong", {}, controller.name)), detail);
+    // The level and the chips, always with their words. Without room on the line of the name, they take a line of their own.
+    const controls = h("div", { class: "controller-controls" }, level.group, chipBox);
     const root = h("div", { class: "device-row controller-row" },
       kindIcon(controller.kind),
       text,
-      level.group, chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
-    /** The level and the chips show their words while the row has room for them and the name keeps its least width. Otherwise they show their icons and times. */
+      controls, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
+    /** The controls stay on the line of the name while the name keeps its least width. Otherwise they go under it. */
     const fit = (): void => {
       if (!root.isConnected || root.clientWidth === 0) return;
-      root.removeAttribute("data-compact");
-      // The name column has a least width. When the level and the chips push it down to it, the chips give up their
-      // words first, and the level its words only when that is not enough.
-      if (text.offsetWidth > MIN_NAME_WIDTH) return;
-      root.setAttribute("data-compact", "chips");
-      if (text.offsetWidth <= MIN_NAME_WIDTH) root.setAttribute("data-compact", "all");
+      root.removeAttribute("data-stacked");
+      if (text.offsetWidth <= MIN_NAME_WIDTH) root.setAttribute("data-stacked", "");
     };
     new ResizeObserver(fit).observe(root);
     return {
@@ -968,7 +967,7 @@ export function mountDevices(host: Host) {
         const turningFilesOff = confirming === `files:${next.id}`;
         const turningMailboxOff = confirming === `mailbox:${next.id}`;
         fadeText(mailboxOffText, fill(t("mailboxOffConfirm"), { n: mailboxOf({ peer: next.id })?.pending ?? 0 }));
-        const normal = [level.group, chipBox, mailbox.root, remove.root];
+        const normal = [controls, mailbox.root, remove.root];
 
         only([...normal, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm],
           removing ? [confirm] : turningOff ? [offConfirm] : turningFilesOff ? [filesOffConfirm]
@@ -1918,6 +1917,12 @@ export function mountDevices(host: Host) {
   function applyGrant(): void {
     void desktop.setPairingPermissions({ level: pairingLevel(), screen: grant.screen }).catch(error => host.fail(error));
   }
+  /** The list that Custom brings back in the pairing window: the last one chosen there, or the one the app offers. */
+  let pairCustom: CapabilityId[] | undefined;
+  const offeredCustom = (): CapabilityId[] => {
+    const offered = overview?.thisDevice.pairingLevel;
+    return offered?.kind === "custom" ? offered.capabilities : [];
+  };
   const pairLevel = levelChoice(t, (kind, from) => {
     if (kind !== "custom") {
       grant.level = { kind };
@@ -1925,11 +1930,16 @@ export function mountDevices(host: Host) {
       applyGrant();
       return;
     }
-    capabilityWindow.open(t("pairNewDevice"), registry(), pairingLevel(), from, capabilities => {
+    const current = pairingLevel();
+    const list = current.kind === "custom" ? current.capabilities : pairCustom ?? offeredCustom();
+    const choose = (capabilities: CapabilityId[]): void => {
+      pairCustom = capabilities;
       grant.level = { kind: "custom", capabilities };
       renderPairLevel();
       applyGrant();
-    });
+    };
+    if (current.kind !== "custom") choose(list);
+    capabilityWindow.open(t("pairNewDevice"), registry(), list, from, choose);
   });
   pairLevel.group.setAttribute("aria-describedby", levelHint.id);
   const levelRow = h("div", { class: "pair-permission pair-level" },
