@@ -4,11 +4,12 @@
 //! file that is unsafe or malformed is refused and never replaced.
 //!
 //! An address can change, for example when the router hands out another IP. So a device keeps
-//! two: `host`, its Bonjour name (`name.local`) when one is known, and `last_address`, the last
-//! address that worked. A connection tries them in that order. When both fail, the device is
-//! looked for again among the SSH servers that Bonjour announces: each one gets our normal ssh
-//! call, which checks the pinned host key before our key is offered, so only the device itself
-//! gets in. Trust never depends on the address.
+//! up to three: `host`, its Bonjour name (`name.local`) when one is known, `last_address`, the last
+//! address that worked, and `tailnet_address`, the Tailscale address that the device reported, for
+//! when the two Macs are not on one network. A connection tries them in that order. When all fail,
+//! the device is looked for again among the SSH servers that Bonjour announces: each one gets our
+//! normal ssh call, which checks the pinned host key before our key is offered, so only the device
+//! itself gets in. Trust never depends on the address.
 
 use super::{
     check_private_file,
@@ -57,6 +58,10 @@ pub struct Controlled {
     /// pairing used. Nothing before the first one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_address: Option<String>,
+    /// The address of the device on its tailnet (`authorized_keys::TAILNET`), as the device itself
+    /// reports it (`getTailnetAddress`). It is never promoted to `host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailnet_address: Option<String>,
     pub added: u64,
     /// The bundle identifiers of the applications that the Devices view shows first.
     #[serde(default)]
@@ -179,6 +184,13 @@ fn valid_pins(pinned: &[String]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The tailnet address that a device reported, when it is one: an IPv4 address in
+/// `authorized_keys::TAILNET`, written as `Ipv4Addr` writes it. Anything else is nothing.
+pub fn tailnet_address(reported: &str) -> Option<String> {
+    let address = reported.parse::<Ipv4Addr>().ok()?;
+    (super::authorized_keys::in_tailnet(address) && address.to_string() == reported).then(|| reported.to_owned())
+}
+
 /// True for an IP literal, which is an address that can change. A name is not one.
 pub fn is_ip(host: &str) -> bool {
     host.parse::<Ipv4Addr>().is_ok() || host.contains(':')
@@ -201,6 +213,7 @@ impl Controlled {
             // An IP from pairing is also the last address that worked, so it is kept when the
             // Bonjour name replaces it.
             last_address: is_ip(&host).then(|| host.clone()),
+            tailnet_address: None,
             host,
             port: destination.port(),
             added,
@@ -218,7 +231,10 @@ impl Controlled {
             return Err("devicesFileInvalid");
         }
         // Each address must be one that `Destination` would give back unchanged.
-        for host in std::iter::once(&self.host).chain(&self.last_address) {
+        if self.tailnet_address.as_deref().is_some_and(|address| tailnet_address(address).is_none()) {
+            return Err("devicesFileInvalid");
+        }
+        for host in std::iter::once(&self.host).chain(&self.last_address).chain(&self.tailnet_address) {
             let destination = Destination::new(&self.user, host, Some(self.port))
                 .map_err(|_| "devicesFileInvalid")?;
             if destination.host() != host || destination.user() != self.user {
@@ -234,11 +250,14 @@ impl Controlled {
         Destination::new(&self.user, &self.host, Some(self.port))
     }
 
-    /// The addresses in the order they are tried: `host`, then `last_address` when it differs.
+    /// The addresses in the order they are tried: `host`, then `last_address`, then
+    /// `tailnet_address`, each once.
     pub fn destinations(&self) -> Result<Vec<Destination>, &'static str> {
         let mut list = vec![self.destination()?];
-        if let Some(last) = self.last_address.as_deref().filter(|last| *last != self.host) {
-            list.push(Destination::new(&self.user, last, Some(self.port))?);
+        for address in self.last_address.iter().chain(&self.tailnet_address) {
+            if list.iter().all(|known| known.host() != address) {
+                list.push(Destination::new(&self.user, address, Some(self.port))?);
+            }
         }
         Ok(list)
     }
@@ -471,6 +490,36 @@ impl Store {
         })
     }
 
+    /// Saves what the device reported as its tailnet address. Nothing is the device saying that it
+    /// is on no tailnet now. A value that is not a tailnet address is refused. Nothing is written
+    /// when nothing changed.
+    pub fn set_tailnet(&self, id: &str, reported: Option<&str>) -> Result<(), &'static str> {
+        let address = match reported {
+            Some(text) => Some(tailnet_address(text).ok_or("badRequest")?),
+            None => None,
+        };
+        if self.get(id).ok_or("notPaired")?.tailnet_address == address {
+            return Ok(());
+        }
+        self.change(|data| {
+            let device = data.devices.iter_mut().find(|device| device.id == id).ok_or("notPaired")?;
+            let mut next = device.clone();
+            next.tailnet_address = address;
+            next.validate()?;
+            *device = next;
+            Ok(())
+        })
+    }
+
+    /// True when the last check of the device found that it answers. It starts no check.
+    pub fn known_online(&self, id: &str) -> bool {
+        self.reach
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(id)
+            .is_some_and(|reach| reach.online == Some(true))
+    }
+
     pub fn remove(&self, id: &str) -> Result<Option<Controlled>, &'static str> {
         let removed = self.change(|data| {
             let index = data.devices.iter().position(|device| device.id == id);
@@ -565,10 +614,15 @@ impl Store {
     }
 
     /// Saves the address that just worked. A name that a search found becomes the `host`. The
-    /// IPv4 address of a name, or an IP that worked, becomes the `last_address`. Nothing is
-    /// written when nothing changed, or when the device went or was paired again meanwhile.
+    /// IPv4 address of a name, or an IP that worked, becomes the `last_address`. A tailnet address
+    /// that worked stays only the tailnet address, so the address on the local network is kept.
+    /// Nothing is written when nothing changed, or when the device went or was paired again
+    /// meanwhile.
     fn worked(&self, device: &Controlled, destination: &Destination, found: bool) {
         let host = destination.host();
+        if !found && device.tailnet_address.as_deref() == Some(host) {
+            return;
+        }
         let address = if is_ip(host) {
             Some(host.to_owned())
         } else {
@@ -1133,6 +1187,77 @@ mod tests {
         fs::write(&path, cleaned).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(Store::open(path, offline()).unwrap().get(ID_A).unwrap().pinned.is_empty());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn only_a_tailnet_address_written_plainly_is_kept() {
+        for good in ["100.64.0.1", "100.101.102.103", "100.127.255.254"] {
+            assert_eq!(tailnet_address(good).as_deref(), Some(good), "{good}");
+        }
+        for bad in [
+            "100.63.255.255", "100.128.0.1", "192.168.1.20", "10.0.0.9", "fd7a:115c:a1e0::1",
+            "100.064.0.1", " 100.64.0.1", "100.64.0.1\n", "100.64.0.1 -oProxyCommand=x",
+            "-oProxyCommand=x", "studio.ts.net", "", "100.64.0.1:22", "me@100.64.0.1",
+        ] {
+            assert_eq!(tailnet_address(bad), None, "{bad:?}");
+            let mut device = device(ID_A, "S");
+            device.tailnet_address = Some(bad.into());
+            assert_eq!(device.validate(), Err("devicesFileInvalid"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_tailnet_address_goes_third_once_and_never_becomes_the_host() {
+        let (base, path, fake, store) = with_fake("ctl-tailnet");
+        store.insert(device(ID_A, "Here")).unwrap();
+        store.set_tailnet(ID_A, Some("100.88.1.2")).unwrap();
+        assert_eq!(store.set_tailnet(ID_A, Some("192.168.1.20")), Err("badRequest"));
+        assert_eq!(store.set_tailnet(ID_B, Some("100.88.1.2")), Err("notPaired"));
+        let mut here = store.get(ID_A).unwrap();
+        here.last_address = Some("192.168.1.20".into());
+        store.insert(here.clone()).unwrap();
+        let order: Vec<String> = here.destinations().unwrap().iter().map(|d| d.host().to_owned()).collect();
+        assert_eq!(order, ["studio.local", "192.168.1.20", "100.88.1.2"]);
+        // An address that is also the last one is tried once.
+        let mut same = here.clone();
+        same.last_address = Some("100.88.1.2".into());
+        assert_eq!(same.destinations().unwrap().len(), 2);
+        // Away from home only the tailnet answers. It is tried before any Bonjour search, and what
+        // is saved stays as it was.
+        fake.answers("100.88.1.2", Ok(()));
+        *fake.bonjour.lock().unwrap() = vec![("other.local".into(), 22)];
+        assert_eq!(store.address(&here).unwrap().host(), "100.88.1.2");
+        assert_eq!(fake.take_tried(), ["studio.local", "192.168.1.20", "100.88.1.2"]);
+        assert_eq!(fake.browsed.load(Ordering::Acquire), 0);
+        let saved = Store::open(path.clone(), offline()).unwrap().get(ID_A).unwrap();
+        assert_eq!(
+            (saved.host.as_str(), saved.last_address.as_deref(), saved.tailnet_address.as_deref()),
+            ("studio.local", Some("192.168.1.20"), Some("100.88.1.2"))
+        );
+        // A wrong 100.x host fails its host key, and the search runs as before.
+        fake.answers("100.88.1.2", Err("sshHostKeyChanged"));
+        assert_eq!(store.address(&here), Err("sshHostKeyChanged"));
+        assert_eq!(fake.browsed.load(Ordering::Acquire), 1);
+        // The device says that it left its tailnet.
+        store.set_tailnet(ID_A, None).unwrap();
+        assert_eq!(Store::open(path, offline()).unwrap().get(ID_A).unwrap().tailnet_address, None);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_file_from_before_the_tailnet_address_reads_without_it_and_is_not_rewritten() {
+        let (base, path) = file("ctl-tailnet-old");
+        let text = format!(
+            "{{\"version\":1,\"devices\":[{{\"id\":\"{ID_A}\",\"name\":\"Studio\",\"kind\":\"desktop\",\"user\":\"me\",\"host\":\"studio.local\",\"port\":22,\"lastAddress\":\"192.168.1.20\",\"added\":1}}]}}"
+        );
+        fs::write(&path, &text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let store = Store::open(path.clone(), offline()).unwrap();
+        assert_eq!(store.get(ID_A).unwrap().tailnet_address, None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        store.set_tailnet(ID_A, Some("100.88.1.2")).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("\"tailnetAddress\": \"100.88.1.2\""));
         fs::remove_dir_all(base).unwrap();
     }
 }
