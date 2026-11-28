@@ -343,6 +343,35 @@
 /* The countdown reserves the width of its longest text. */
 .pair-time { display: inline-block; min-inline-size: 9ch; }
 .pair-window .guide-actions { padding-top: 14px; }
+/* Connect a Mac: the two directions as two large choices, each with a drawing of which Mac controls which. */
+.connect-direction { display: grid; align-content: center; gap: 12px; height: 100%; }
+.connect-choice-tip { display: grid; }
+.connect-choice {
+  appearance: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--track);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.connect-choice:hover:enabled { border-color: var(--choice); background: var(--glass); }
+.connect-choice:disabled { opacity: .55; cursor: default; }
+.connect-choice-art { display: flex; align-items: center; gap: 6px; color: var(--secondary); }
+.connect-choice-art > span { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel); color: var(--text); }
+.connect-choice-art > span .lucide { width: 24px; height: 24px; }
+/* This Mac, always on the left. */
+.connect-choice-art > .connect-choice-this { border-color: var(--choice); color: var(--choice); }
+.connect-choice-art > .lucide { width: 18px; height: 18px; }
+.connect-choice-text { display: grid; gap: 3px; }
+.connect-choice-text strong { font-size: 15px; }
 /* The result of a pairing fills its window: `resultPanel` centers it. */
 .pair-result { display: grid; height: 100%; }
 

@@ -1578,7 +1578,8 @@ export function mountDevices(host: Host) {
   let scanSequence = 0;
   type Chosen = { name: string; host: string; port: number; pairing: DiscoveredDevice["pairing"] };
   let selected: Chosen | undefined;
-  let step: "choose" | "pair" | "done" = "choose";
+  type AddStep = "direction" | "choose" | "pair" | "done";
+  let step: AddStep = "direction";
   /** The search that repeats while the list shows, so a pairing window that opens later is found. */
   let rescanTimer: number | undefined;
   const rescanEvery = 3000;
@@ -1621,6 +1622,37 @@ export function mountDevices(host: Host) {
     h("div", { class: "setting-row" }, icon("network"), addressField, h("div", { class: "device-end" }, addressNext.root)),
     addressError.root,
     bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
+  // Connect a Mac first asks which way: this Mac controls another, or another controls this one. Each choice draws
+  // its direction, so the person never has to know which side is which.
+  // This Mac is always the one on the left; the arrow says which one controls the other.
+  const directionChoice = (title: Message, note: Message, arrow: "arrow-right" | "arrow-left") => {
+    const button = h("button", { type: "button", class: "connect-choice" },
+      h("span", { class: "connect-choice-art", "aria-hidden": "true" },
+        h("span", { class: "connect-choice-this" }, icon("laptop")), icon(arrow), h("span", {}, icon("monitor"))),
+      h("span", { class: "connect-choice-text" }, bind(h("strong"), title), bind(h("span", { class: "setting-note" }), note)));
+    const wrapper = h("span", { class: "tip connect-choice-tip" }, button);
+    return { button, wrapper };
+  };
+  const controlChoice = directionChoice("connectControl", "connectControlNote", "arrow-right");
+  const allowChoice = directionChoice("connectAllow", "connectAllowNote", "arrow-left");
+  const directionStep = h("div", { class: "pair-step connect-direction" }, controlChoice.wrapper, allowChoice.wrapper);
+  controlChoice.button.addEventListener("click", () => {
+    showStep("choose");
+    addressField.focus();
+    void scan();
+  });
+  allowChoice.button.addEventListener("click", () => {
+    addOverlay.close(false);
+    openPairWindow(addButton);
+  });
+  /** Letting another Mac in needs remote access here first, as the Allow control button says. */
+  function renderDirection(): void {
+    const remote = overview?.thisDevice.remoteAccess;
+    const needsTurnOn = !remote || remote.remoteLogin === "off" || remote.userAllowed === false || remote.passwordLogin !== "blocked";
+    if (allowChoice.button.disabled !== needsTurnOn) allowChoice.button.disabled = needsTurnOn;
+    if (needsTurnOn) setTip(allowChoice.wrapper, t("pairNeedsAccess"));
+    else allowChoice.wrapper.removeAttribute("data-tip");
+  }
   const chooseStep = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
     foundNote.root, foundRows, othersToggleRow, others.root,
@@ -1663,7 +1695,7 @@ export function mountDevices(host: Host) {
   const addDone = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
   const addResult = resultPanel({ visual: connectVisual(), actions: [addDone], closeAfter: RESULT_CLOSE, close: () => addOverlay.close() });
   const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
-  addBody.append(chooseStep, pairStep, doneStep);
+  addBody.append(directionStep, chooseStep, pairStep, doneStep);
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
   const accountFilter = (text: string): string => text.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 32);
@@ -1823,10 +1855,12 @@ export function mountDevices(host: Host) {
     setText(summaryWhere, selected ? (selected.port === 22 ? selected.host : `${selected.host}:${selected.port}`) : "");
   }
 
-  function showStep(next: "choose" | "pair" | "done"): void {
+  function showStep(next: AddStep): void {
     step = next;
-    only([chooseStep, pairStep, doneStep], [next === "choose" ? chooseStep : next === "pair" ? pairStep : doneStep]);
-    setHidden(addBack, next !== "pair");
+    const shown = { direction: directionStep, choose: chooseStep, pair: pairStep, done: doneStep }[next];
+    only([directionStep, chooseStep, pairStep, doneStep], [shown]);
+    setHidden(addBack, next !== "choose" && next !== "pair");
+    if (next === "direction") renderDirection();
     renderPairForm();
   }
 
@@ -1846,6 +1880,15 @@ export function mountDevices(host: Host) {
   }
 
   function goBack(): void {
+    if (step === "choose") {
+      // Back from the list is the choice of direction. The search stops until the list shows again.
+      scanSequence += 1;
+      window.clearTimeout(rescanTimer);
+      scanning = false;
+      showStep("direction");
+      controlChoice.button.focus();
+      return;
+    }
     addAttempt += 1;
     pairBusy = false;
     selected = undefined;
@@ -1870,7 +1913,7 @@ export function mountDevices(host: Host) {
     accountField.value = "";
     codeField.value = "";
     pairErrorKey = undefined;
-    showStep("choose");
+    showStep("direction");
     renderAddress();
   } });
 
@@ -1878,10 +1921,9 @@ export function mountDevices(host: Host) {
     found = [];
     showOthers = false;
     scanError = undefined;
-    showStep("choose");
+    showStep("direction");
     renderAddress();
-    addOverlay.open(trigger, addressField);
-    void scan();
+    addOverlay.open(trigger, controlChoice.button);
   }
 
   async function submitPair(): Promise<void> {
@@ -3383,6 +3425,7 @@ export function mountDevices(host: Host) {
       })),
     ]);
     renderAppsWindow();
+    if (step === "direction") renderDirection();
     if (shownLanguage !== host.language()) {
       shownLanguage = host.language();
       retranslate();
