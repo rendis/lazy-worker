@@ -126,15 +126,39 @@ final class Sink {
 
 final class Mic {
     let engine = AVAudioEngine()
+    var restarts = 0
+    var observer: NSObjectProtocol?
     func start(_ sink: Sink) throws {
+        try install(sink)
+        // A Bluetooth headset switches profile when its microphone opens; the engine stops
+        // and must be set up again with the new input format.
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.restarts += 1
+            log("mic: configuration changed, restart \(self.restarts)")
+            self.engine.inputNode.removeTap(onBus: 0)
+            do { try self.install(sink) } catch { log("mic: restart failed \(error)") }
+        }
+    }
+    var deviceName = ""
+    private func install(_ sink: Sink) throws {
         let input = engine.inputNode
+        var dev: AudioObjectID = getProp(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
+        deviceName = getString(dev, kAudioObjectPropertyName) ?? "?"
+        if let au = input.audioUnit {
+            let st = AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, UInt32(MemoryLayout<AudioObjectID>.size))
+            log("mic: device \(deviceName) set status \(st)")
+        }
         let fmt = input.outputFormat(forBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { buf, when in
             sink.append(buf, host: hostSeconds(when.hostTime))
         }
         try engine.start()
     }
-    func stop() { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+    func stop() {
+        if let o = observer { NotificationCenter.default.removeObserver(o) }
+        engine.inputNode.removeTap(onBus: 0); engine.stop()
+    }
 }
 
 // MARK: - ScreenCaptureKit
@@ -220,16 +244,19 @@ final class Tap {
 
         let outDev: AudioObjectID = getProp(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultSystemOutputDevice, AudioObjectID(0))
         guard let outUID = getString(outDev, kAudioDevicePropertyDeviceUID) else { throw NSError(domain: "p2", code: 3) }
-        let agg: [String: Any] = [
+        var agg: [String: Any] = [
             kAudioAggregateDeviceNameKey: "P2 tap",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: outUID,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outUID]],
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: desc.uuid.uuidString]],
         ]
+        if CommandLine.arguments.contains("--with-output") {
+            agg[kAudioAggregateDeviceMainSubDeviceKey] = outUID
+            agg[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: outUID]]
+        }
+        log("tap aggregate, output device \(getString(outDev, kAudioObjectPropertyName) ?? "?") in aggregate: \(CommandLine.arguments.contains("--with-output"))")
         st = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &aggID)
         guard st == noErr else { throw NSError(domain: "p2", code: Int(st), userInfo: [NSLocalizedDescriptionKey: "aggregate \(st)"]) }
 
@@ -292,6 +319,12 @@ case "record":
 
     let sem = DispatchSemaphore(value: 0)
     Task {
+        // Open the microphone first and let a Bluetooth headset settle on its new profile,
+        // so the meeting channel is built on the final output device.
+        if !(mode == "sck" && sckMic) {
+            do { try mic.start(micSink) } catch { errors.append("mic: \(error.localizedDescription)") }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
         do {
             if mode == "sck", #available(macOS 13.0, *) {
                 let s = SCK(system: system, mic: sckMic ? micSink : nil)
@@ -307,9 +340,6 @@ case "record":
                 errors.append("tap needs macOS 14.2+")
             }
         } catch { errors.append("system: \(error.localizedDescription)") }
-        if !(mode == "sck" && sckMic) {
-            do { try mic.start(micSink) } catch { errors.append("mic: \(error.localizedDescription)") }
-        }
         sem.signal()
     }
     sem.wait()
@@ -324,7 +354,7 @@ case "record":
     if #available(macOS 14.2, *) { (tapObj as? Tap)?.stop() }
     mic.stop()
     let report: [String: Any] = [
-        "os": os, "mode": mode, "micAuth": AVCaptureDevice.authorizationStatus(for: .audio).rawValue, "tapBuffers": Array(tapBufferCounts), "sckMic": sckMic, "app": arg("--app") ?? "", "seconds": seconds,
+        "os": os, "mode": mode, "micAuth": AVCaptureDevice.authorizationStatus(for: .audio).rawValue, "tapBuffers": Array(tapBufferCounts), "micRestarts": mic.restarts, "micDevice": mic.deviceName, "sckMic": sckMic, "app": arg("--app") ?? "", "seconds": seconds,
         "wall": Date().timeIntervalSince(t0), "errors": errors,
         "system": system.report(), "mic": micSink.report(),
     ]
