@@ -1,0 +1,14 @@
+# No audio, transcript or model lands in git.
+audio/
+results/*/
+*.wav
+*.aiff
+*.mp3
+*.m4a
+*.flac
+*.gguf
+*.bin
+*.onnx
+*.tar.bz2
+*.part
+__pycache__/
