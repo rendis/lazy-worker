@@ -223,8 +223,38 @@ final class Tap {
     var aggID = AudioObjectID(kAudioObjectUnknown)
     var proc: AudioDeviceIOProcID?
     let q = DispatchQueue(label: "tap")
+    var lastCallback = Date()
+    var rebuilds: [[String: Any]] = []
+    var watchdog: DispatchSourceTimer?
+    let wq = DispatchQueue(label: "tap-watchdog")
+
+    // Rebuilds the tap when no audio arrives for a second, for example after a Bluetooth
+    // headset switches profile. Each rebuild is recorded as a gap.
+    func startWatched(_ sink: Sink, onlyBundle: String?) throws {
+        try start(sink, onlyBundle: onlyBundle)
+        let t = DispatchSource.makeTimerSource(queue: wq)
+        t.schedule(deadline: .now() + 1.5, repeating: 0.5)
+        t.setEventHandler { [weak self] in
+            guard let self else { return }
+            let idle = Date().timeIntervalSince(self.lastCallback)
+            guard idle > 1.0 else { return }
+            let outDev: AudioObjectID = getProp(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultSystemOutputDevice, AudioObjectID(0))
+            let name = getString(outDev, kAudioObjectPropertyName) ?? "?"
+            let rate: Float64 = getProp(outDev, kAudioDevicePropertyNominalSampleRate, Float64(0))
+            log("tap: no audio for \(String(format: "%.1f", idle)) s, rebuilding on \(name) at \(rate) Hz")
+            self.stop()
+            var entry: [String: Any] = ["at": hostSeconds(mach_absolute_time()), "idle": idle, "output": name, "rate": rate]
+            do { try self.start(sink, onlyBundle: onlyBundle); entry["ok"] = true }
+            catch { entry["ok"] = false; entry["error"] = error.localizedDescription }
+            self.rebuilds.append(entry)
+            self.lastCallback = Date()
+        }
+        t.resume()
+        watchdog = t
+    }
 
     func start(_ sink: Sink, onlyBundle: String?) throws {
+        tapID = AudioObjectID(kAudioObjectUnknown); aggID = AudioObjectID(kAudioObjectUnknown); proc = nil
         let ownPid = ProcessInfo.processInfo.processIdentifier
         let procs = audioProcesses()
         let desc: CATapDescription
@@ -266,6 +296,7 @@ final class Tap {
         st = AudioDeviceCreateIOProcIDWithBlock(&proc, aggID, q) { _, input, inTime, _, _ in
             let n = Int(input.pointee.mNumberBuffers)
             tapBufferCounts.insert(n)
+            self.lastCallback = Date()
             guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, bufferListNoCopy: input) else { return }
             sink.append(pcm, host: hostSeconds(inTime.pointee.mHostTime))
         }
@@ -273,6 +304,8 @@ final class Tap {
         st = AudioDeviceStart(aggID, proc)
         guard st == noErr else { throw NSError(domain: "p2", code: Int(st), userInfo: [NSLocalizedDescriptionKey: "start \(st)"]) }
     }
+
+    func stopAll() { watchdog?.cancel(); watchdog = nil; stop() }
 
     func stop() {
         if let p = proc { AudioDeviceStop(aggID, p); AudioDeviceDestroyIOProcID(aggID, p) }
@@ -282,6 +315,11 @@ final class Tap {
 }
 
 // MARK: - main
+
+func tapRebuilds(_ o: AnyObject?) -> [[String: Any]] {
+    if #available(macOS 14.2, *), let t = o as? Tap { return t.rebuilds }
+    return []
+}
 
 func arg(_ name: String) -> String? {
     let a = CommandLine.arguments
@@ -334,7 +372,7 @@ case "record":
                 errors.append("sck audio needs macOS 13+")
             } else if #available(macOS 14.2, *) {
                 let t = Tap()
-                try t.start(system, onlyBundle: arg("--app"))
+                try t.startWatched(system, onlyBundle: arg("--app"))
                 tapObj = t
             } else {
                 errors.append("tap needs macOS 14.2+")
@@ -351,10 +389,10 @@ case "record":
         done.signal()
     }
     done.wait()
-    if #available(macOS 14.2, *) { (tapObj as? Tap)?.stop() }
+    if #available(macOS 14.2, *) { (tapObj as? Tap)?.stopAll() }
     mic.stop()
     let report: [String: Any] = [
-        "os": os, "mode": mode, "micAuth": AVCaptureDevice.authorizationStatus(for: .audio).rawValue, "tapBuffers": Array(tapBufferCounts), "micRestarts": mic.restarts, "micDevice": mic.deviceName, "sckMic": sckMic, "app": arg("--app") ?? "", "seconds": seconds,
+        "os": os, "mode": mode, "micAuth": AVCaptureDevice.authorizationStatus(for: .audio).rawValue, "tapBuffers": Array(tapBufferCounts), "micRestarts": mic.restarts, "micDevice": mic.deviceName, "tapRebuilds": tapRebuilds(tapObj), "sckMic": sckMic, "app": arg("--app") ?? "", "seconds": seconds,
         "wall": Date().timeIntervalSince(t0), "errors": errors,
         "system": system.report(), "mic": micSink.report(),
     ]
