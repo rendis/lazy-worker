@@ -2223,9 +2223,10 @@ export const desktop = {
     Object.assign(previewAccess, { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, managedCurrent: true, sshProtected: true });
     return { ...previewAccess };
   },
-  async allowPasswordLogin(): Promise<RemoteAccess> {
-    if (native) return call("allowPasswordLogin");
-    Object.assign(previewAccess, { passwordLogin: "allowed", managedFile: false, managedCurrent: false, sshProtected: false });
+  /** Turns Remote Login off. The protection file stays for the next time it is on. */
+  async disableRemoteAccess(): Promise<RemoteAccess> {
+    if (native) return call("disableRemoteAccess");
+    Object.assign(previewAccess, { remoteLogin: "off" });
     return { ...previewAccess };
   },
   async openSharingSettings(): Promise<void> {

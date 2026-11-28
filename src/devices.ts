@@ -25,6 +25,8 @@ import { isLinkError, isRefusal, refusal, type Session } from "./remote";
 import { age, formatClock, formatCountdown, formatMoment, formatSession, type AgeUnit } from "./time";
 
 // Every name and text below comes from data that other devices will send, so it is only ever set as text.
+/** The least time a loader shows, in milliseconds, so a fast answer never flashes it. */
+const MIN_LOADING = 2000;
 /** How long the result of a pairing that worked stays before its window closes by itself, in milliseconds. */
 const RESULT_CLOSE = 5000;
 /** The least width the name of a controller keeps before the row gives up words. */
@@ -176,6 +178,15 @@ export function mountDevices(host: Host) {
   const allowButton = document.getElementById("allow-control") as HTMLButtonElement;
   const allowTip = allowButton.parentElement!;
   const allowLabel = document.getElementById("allow-control-label")!;
+  /** Opens the Access tab of this device and puts the focus on Turn on remote access. Set when its card is built. */
+  let revealAccess: (() => void) | undefined;
+  /** Set when Allow control led to the Access tab, so the pairing window opens once remote access is on. */
+  let pairAfterAccess = false;
+  /** Whether this device must turn remote access on before another Mac can pair with it. */
+  const accessMissing = (): boolean => {
+    const remote = overview?.thisDevice.remoteAccess;
+    return !remote || remote.remoteLogin === "off" || remote.userAllowed === false || remote.passwordLogin !== "blocked";
+  };
 
   const appsWindow = document.getElementById("device-apps-window")!;
   const appsList = document.getElementById("device-apps-list")!;
@@ -1056,14 +1067,17 @@ export function mountDevices(host: Host) {
     const enableLabel = h("span", {}, t("remoteAccessEnable"));
     const enable = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("power"), enableLabel);
     const sharing = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
-    const passwords = iconButton(t("allowPasswordsAgain"), "shield-off");
-    const passwordButtons = confirmButtons(t("allowPasswordsAccept"), () => { void allowPasswords(); }, () => {
+    // Remote access turns off with one clear button, which asks first in the row.
+    const disableLabel = bind(h("span"), "remoteAccessDisable");
+    const disable = h("button", { type: "button", class: "access-action outline" }, icon("power"), disableLabel);
+    const passwords = { root: disable, button: disable };
+    const passwordButtons = confirmButtons(t("remoteAccessDisableAccept"), () => { void disableAccess(); }, () => {
       confirming = undefined;
       render();
       passwords.button.focus();
     });
     const passwordConfirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("allowPasswordsConfirm")), passwordButtons.accept.root, passwordButtons.cancel.root);
+      bind(h("span", { class: "setting-note" }), "remoteAccessDisableConfirm"), passwordButtons.accept.root, passwordButtons.cancel.root);
     const access = {
       root: h("div", { class: "setting-row device-access" },
         icon("shield-check"),
@@ -1160,6 +1174,14 @@ export function mountDevices(host: Host) {
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
     const accessBody = tabBody(access.root, screenRow, pairingRow, cut);
+    // Allow control without remote access leads here: the Access tab opens and its Turn on button takes the focus.
+    revealAccess = () => {
+      tabs.select("access", true);
+      window.setTimeout(() => {
+        enable.scrollIntoView({ block: "nearest", behavior: reducedMotion.matches ? "auto" : "smooth" });
+        enable.focus({ preventScroll: true });
+      }, 320);
+    };
     const tabs = deviceTabs("this", t("tabListThis"), [
       { id: "access", title: "tabAccess", panel: tabColumn(accessBody) },
       { id: "who", title: "tabWho", panel: tabColumn(controllersBody) },
@@ -1206,7 +1228,7 @@ export function mountDevices(host: Host) {
         if (afterCut && (off || data.controllers.length > 0)) afterCut = false;
         setHidden(cutNote, !afterCut);
         setHidden(sharing.root, !(off || noUser || afterCut));
-        const canAllow = !needsTurnOn && remote.managedFile;
+        const canAllow = remote.remoteLogin === "on";
         if (confirming === "passwords" && !canAllow) confirming = undefined;
         only([passwords.root, passwordConfirm],
           canAllow && confirming === "passwords" ? [passwordConfirm] : canAllow ? [passwords.root] : []);
@@ -1490,6 +1512,11 @@ export function mountDevices(host: Host) {
     enabling = false;
     await refresh();
     if (guide) openGuide(trigger);
+    // The person came here from Allow control: the pairing window opens now that remote access is on.
+    else if (pairAfterAccess && !accessMissing()) {
+      pairAfterAccess = false;
+      openPairWindow(allowButton);
+    }
   }
 
   async function openScreenSettings(): Promise<void> {
@@ -1529,10 +1556,10 @@ export function mountDevices(host: Host) {
     if (guide) openGuide(trigger, "screen");
   }
 
-  async function allowPasswords(): Promise<void> {
+  async function disableAccess(): Promise<void> {
     confirming = undefined;
     try {
-      await desktop.allowPasswordLogin();
+      await desktop.disableRemoteAccess();
     } catch (error) {
       if (error !== "adminCanceled") host.fail(error);
     }
@@ -2014,10 +2041,12 @@ export function mountDevices(host: Host) {
   const openLabel = h("span");
   const openButton = h("button", { type: "button", class: "access-action" }, icon("lock-keyhole-open"), openLabel);
   const openError = note(true);
-  // Pair opens the window at once. This step shows only while it opens, or with a way to try again when it could not.
-  const setupStage = h("div", { class: "pair-step" },
-    openError.root,
-    h("div", { class: "guide-actions" }, openButton));
+  // Allow control opens the window at once. While it opens, this step is a loader in the middle of the window; when
+  // it could not open, it says so with a way to try again.
+  const loader = h("div", { class: "pair-loader", role: "status" },
+    h("span", { class: "pair-loader-spin", "aria-hidden": "true" }, icon("loader-circle")), bind(h("p", { class: "setting-note" }), "pairOpening"));
+  const retry = h("div", { class: "pair-retry" }, openError.root, h("div", { class: "guide-actions" }, openButton));
+  const setupStage = h("div", { class: "pair-step pair-setup" }, loader, retry);
   // The choices start at the safe default and can change while the code waits. The device that pairs gets the last one.
   const choices = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
@@ -2040,8 +2069,10 @@ export function mountDevices(host: Host) {
     h("dl", { class: "pair-facts" },
       ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
       ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText)),
-    choices,
-    h("div", { class: "guide-actions" }, closePairingButton));
+    choices);
+  // Close pairing sits in the title bar of the window, so it never needs a scroll.
+  closePairingButton.classList.add("header-action");
+  pairClose.before(closePairingButton);
 
   const doneButton = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
   // A pairing that worked shows the two devices connect and closes by itself. One that ended without a device stays.
@@ -2072,11 +2103,22 @@ export function mountDevices(host: Host) {
     return new Set((overview?.thisDevice.controllers ?? []).map(({ id }) => id));
   }
 
+  function stageNode(): HTMLElement {
+    return stage === "setup" ? setupStage : stage === "open" ? openStage : doneStage;
+  }
+
+  /** Shows the stage at once, before the window opens, so it never fades from the stage it closed on. */
+  function placeStage(): void {
+    for (const node of [setupStage, openStage, doneStage]) node.hidden = node !== stageNode();
+    closePairingButton.hidden = stage !== "open";
+  }
+
   function renderPairWindow(): void {
     renderPairLevel();
     const state = overview?.thisDevice.pairing;
     if (state) {
-      if (stage === "setup" && state.open && pairOverlay.isOpen()) stage = "open";
+      // While it opens, the loader keeps its least time; `startPairing` moves on to the code.
+      if (stage === "setup" && state.open && pairOverlay.isOpen() && !opening) stage = "open";
       if (stage === "open" && !state.open && !opening) {
         // The window ended: its time ran out, the code was entered, or the attempts ran out.
         const added = (overview?.thisDevice.controllers ?? []).filter(({ id }) => !baseline.has(id));
@@ -2084,11 +2126,11 @@ export function mountDevices(host: Host) {
         stage = "done";
       }
     }
-    only([setupStage, openStage, doneStage], [stage === "setup" ? setupStage : stage === "open" ? openStage : doneStage]);
-    fadeText(openLabel, t(opening ? "pairOpening" : "pairOpenFor"));
-    if (openButton.disabled !== opening) openButton.disabled = opening;
-    openButton.setAttribute("aria-busy", String(opening));
+    only([setupStage, openStage, doneStage], [stageNode()]);
+    setText(openLabel, t("pairTryAgain"));
+    only([loader, retry], [openFailed && !opening ? retry : loader]);
     openError.set(openFailed ? t("pairOpenFailed") : "");
+    setHidden(closePairingButton, stage !== "open");
     setText(closeLabel, t("pairClosePairing"));
     if (state && stage === "open") {
       const current = shown && shown.expires === state.expires ? shown : undefined;
@@ -2119,8 +2161,9 @@ export function mountDevices(host: Host) {
       reach = network;
       renderPairWindow();
     }, () => undefined);
+    placeStage();
     renderPairWindow();
-    pairOverlay.open(trigger, stage === "open" ? closePairingButton : openButton);
+    pairOverlay.open(trigger, stage === "open" ? closePairingButton : pairClose);
     syncTicker();
     if (!already) void startPairing();
   }
@@ -2132,11 +2175,15 @@ export function mountDevices(host: Host) {
     baseline = ids();
     resetGrant();
     renderPairWindow();
-    try {
-      shown = await desktop.openPairing({ level: pairingLevel(), screen: grant.screen });
-
+    // The loader shows at least `MIN_LOADING`, so a fast answer does not flash it.
+    const [answer] = await Promise.allSettled([
+      desktop.openPairing({ level: pairingLevel(), screen: grant.screen }),
+      new Promise(resolve => window.setTimeout(resolve, MIN_LOADING)),
+    ]);
+    if (answer.status === "fulfilled") {
+      shown = answer.value;
       stage = "open";
-    } catch {
+    } else {
       openFailed = true;
     }
     await refresh();
@@ -3365,13 +3412,12 @@ export function mountDevices(host: Host) {
   /** The two ways into pairing at the top of the view, each with its tip. Allow control needs remote access here. */
   function renderHeaderActions(): void {
     if (!overview) return;
-    const remote = overview.thisDevice.remoteAccess;
-    const needsTurnOn = remote.remoteLogin === "off" || remote.userAllowed === false || remote.passwordLogin !== "blocked";
+    const needsTurnOn = accessMissing();
     const open = overview.thisDevice.pairing.open;
     fadeText(allowLabel, t(open ? "showCode" : "pairButton"));
-    if (allowButton.disabled !== needsTurnOn) allowButton.disabled = needsTurnOn;
-    setTip(allowTip, t(needsTurnOn ? "pairNeedsAccess" : "allowControlTip"));
-    setAttribute(allowButton, "aria-label", t(needsTurnOn ? "pairNeedsAccess" : open ? "showCode" : "pairButton"));
+    // Without remote access it stays on: it leads to the place that turns it on.
+    setTip(allowTip, t(needsTurnOn ? "allowControlNeedsAccess" : "allowControlTip"));
+    setAttribute(allowButton, "aria-label", t(needsTurnOn ? "allowControlNeedsAccess" : open ? "showCode" : "pairButton"));
     setTip(addTip, t("addDeviceTip"));
   }
 
@@ -3460,7 +3506,15 @@ export function mountDevices(host: Host) {
   addButton.setAttribute("aria-haspopup", "dialog");
   addButton.addEventListener("click", () => openAdd(addButton));
   allowButton.setAttribute("aria-haspopup", "dialog");
-  allowButton.addEventListener("click", () => openPairWindow(allowButton));
+  allowButton.addEventListener("click", () => {
+    if (!accessMissing()) {
+      openPairWindow(allowButton);
+      return;
+    }
+    pairAfterAccess = true;
+    setOpen("this", true);
+    revealAccess?.();
+  });
   addButton.disabled = false;
   host.refreshIcons();
 

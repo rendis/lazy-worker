@@ -229,7 +229,8 @@ pub enum Request {
     /// Stops asking a device forgotten out of reach to take this Mac's key out. The person removes it there.
     DropForgetDevice { id: String },
     CutAllAccess,
-    AllowPasswordLogin,
+    /// Turns Remote Login off. Our protection file stays for the next time it is on.
+    DisableRemoteAccess,
     EnableRemoteAccess,
     OpenSharingSettings,
     /// Whether Screen Sharing is on, and whether it lets this user in. A paired device with Control reads it.
@@ -606,7 +607,7 @@ impl Request {
             | Self::UndoForgetDevice { .. }
             | Self::DropForgetDevice { .. }
             | Self::CutAllAccess
-            | Self::AllowPasswordLogin
+            | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
@@ -796,7 +797,7 @@ impl Request {
             | Self::DropForgetDevice { .. }
             | Self::LeaveDevice
             | Self::CutAllAccess
-            | Self::AllowPasswordLogin
+            | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
@@ -957,7 +958,7 @@ impl Request {
             | Self::DropForgetDevice { .. }
             | Self::LeaveDevice
             | Self::CutAllAccess
-            | Self::AllowPasswordLogin
+            | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
             | Self::OpenSharingSettings
             | Self::GetScreenSharing
@@ -2143,10 +2144,10 @@ async fn run(
                 .map_err(|_| "workerUnavailable")?,
             )
         }
-        Request::AllowPasswordLogin => {
+        Request::DisableRemoteAccess => {
             #[cfg(unix)]
             return json(
-                tauri::async_runtime::spawn_blocking(crate::remote::access::allow_password_login)
+                tauri::async_runtime::spawn_blocking(crate::remote::access::disable_remote_access)
                     .await
                     .map_err(|_| "remoteAccessChangeFailed")??,
             );
@@ -3599,7 +3600,7 @@ mod tests {
             json!({"command": "pairDevice", "args": {"user": "me", "host": "studio.local", "code": "123456"}}),
             json!({"command": "forgetDevice", "args": {"id": id}}),
             json!({"command": "cutAllAccess"}),
-            json!({"command": "allowPasswordLogin"}),
+            json!({"command": "disableRemoteAccess"}),
             json!({"command": "enableRemoteAccess"}),
             json!({"command": "openSharingSettings"}),
             json!({"command": "enableScreenSharing"}),
