@@ -1901,6 +1901,14 @@ mod tests {
         let control = base.join("c");
         ensure_private_dir(&control).ok()?;
         let layout = Layout::for_paths(remote.clone(), Some(control));
+        // The folder carries the backup mark already, so the identity does not wait on `tmutil`,
+        // which takes about 12 s for a new folder.
+        let marked = crate::spawn::command("/usr/bin/xattr")
+            .args(["-w", crate::remote::identity::EXCLUDE_ATTRIBUTE, "com.apple.backupd"])
+            .arg(&remote)
+            .status()
+            .ok()?;
+        assert!(marked.success());
         let identity = crate::remote::identity::load_or_create(&layout).ok()?;
         let peers = Arc::new(Peers::open(remote.join("peers.json")).ok()?);
         let log = Arc::new(Log::open(remote.join("log.jsonl")).ok()?);
@@ -3331,8 +3339,21 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(!canonical(&side), "raw while the shell runs");
-        // A new size of the window reaches the terminal of the shell on the other device. This
-        // terminal is not the program's controlling one, so the test sends the signal itself.
+        // A new size of the window reaches the terminal of the shell on the other device. The
+        // resize and the keys go on two threads of the program, so a line typed right after the
+        // resize may reach the shell first. The shell there waits for the change instead: its
+        // terminal signals it when the new size arrives, and it prints that size.
+        std::io::Write::write_all(
+            &mut keyboard,
+            b"sh -c 'trap \"echo size-\\$(stty size | tr \\\" \\\" x); kill \\$!; exit\" WINCH; sleep 60 & echo waits-$((1+1)); wait'\r",
+        )
+        .unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !String::from_utf8_lossy(&screen.lock().unwrap()).contains("waits-2") {
+            assert!(Instant::now() < until, "{:?}", String::from_utf8_lossy(&screen.lock().unwrap()));
+            thread::sleep(Duration::from_millis(10));
+        }
+        // This terminal is not the program's controlling one, so the test sends the signal itself.
         // SAFETY: the struct is plain data; `TIOCSWINSZ` reads it, and `kill` signals our child.
         unsafe {
             let mut size: libc::winsize = std::mem::zeroed();
@@ -3340,7 +3361,6 @@ mod tests {
             libc::ioctl(controller.as_raw_fd(), libc::TIOCSWINSZ, &size);
             libc::kill(i32::try_from(child.id()).unwrap(), libc::SIGWINCH);
         }
-        std::io::Write::write_all(&mut keyboard, b"echo size-$(stty size | tr ' ' x)\r").unwrap();
         let until = Instant::now() + Duration::from_secs(30);
         while !String::from_utf8_lossy(&screen.lock().unwrap()).contains("size-33x77") {
             assert!(Instant::now() < until, "{:?}", String::from_utf8_lossy(&screen.lock().unwrap()));
