@@ -475,6 +475,8 @@ export type DevicesOverview = {
     warnings: KeysWarning[];
   };
   devices: RemoteDevice[];
+  /** The devices forgotten while out of reach, which this Mac still asks to take its key out. */
+  leaving: { id: string; name: string; kind: DeviceKind }[];
   /** How many of `devices` get each service of this Mac while it is on: those that do not keep it back. */
   shared: ShareCounts;
 };
@@ -1272,9 +1274,13 @@ function previewDevices(): DevicesOverview {
   return overview;
 }
 
+/** The devices the preview forgot while they were offline. */
+const previewLeaving: DevicesOverview["leaving"] = [];
+
 function previewDeviceList(now: number): DevicesOverview {
   return {
     shared: { passThrough: 0, providers: {} },
+    leaving: [...previewLeaving],
     thisDevice: {
       name: "MacBook Pro", kind: "laptop", remoteAccess: { ...previewAccess }, pairing: { ...previewPairing },
       account: "alex",
@@ -2181,7 +2187,24 @@ export const desktop = {
     if (native) return call("forgetDevice", { id });
     const index = previewDeviceAdditions.findIndex(device => device.id === id);
     if (index >= 0) previewDeviceAdditions.splice(index, 1);
-    return { removeOnDevice: false, pending: true };
+    const known = previewDeviceList(Date.now()).devices.find(device => device.id === id);
+    if (known && known.online !== true) {
+      previewLeaving.push({ id, name: known.name, kind: known.kind });
+      return { removeOnDevice: false, pending: true };
+    }
+    return { removeOnDevice: false, pending: false };
+  },
+  /** Brings back a device forgotten while it was out of reach. */
+  async undoForgetDevice(id: string): Promise<void> {
+    if (native) return call("undoForgetDevice", { id });
+    const index = previewLeaving.findIndex(device => device.id === id);
+    if (index >= 0) previewLeaving.splice(index, 1);
+  },
+  /** Stops asking a device forgotten out of reach to take this Mac's key out. */
+  async dropForgetDevice(id: string): Promise<void> {
+    if (native) return call("dropForgetDevice", { id });
+    const index = previewLeaving.findIndex(device => device.id === id);
+    if (index >= 0) previewLeaving.splice(index, 1);
   },
   async removePeer(id: string): Promise<void> {
     if (native) return call("removePeer", { id });

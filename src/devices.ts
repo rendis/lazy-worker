@@ -126,7 +126,12 @@ type LiveDevice = {
   /** What the last read of its Screen Sharing found, and the code that ended it when it failed. */
   screen?: ScreenSharing; screenError?: string;
 };
-type Item = { id: string; self: boolean; name: string; kind: DeviceKind; data: DevicesOverview["thisDevice"] | RemoteDevice };
+type Item = {
+  id: string; self: boolean; name: string; kind: DeviceKind;
+  /** A device forgotten while out of reach, which this Mac still asks to take its key out. */
+  leaving?: true;
+  data: DevicesOverview["thisDevice"] | RemoteDevice | DevicesOverview["leaving"][number];
+};
 
 /** Replaces `{name}` markers. A function does the replacing, so a `$` in a name stays as it is. */
 type Stored = { tabs: Record<string, string>; recent: Record<string, Record<string, number>> };
@@ -1253,7 +1258,7 @@ export function mountDevices(host: Host) {
           logDrawn = logVersion;
           renderLog(logList, logCount, logBody);
         }
-        if (confirming && confirming !== "cut" && confirming !== "passwords" && !confirming.startsWith("forget:") &&
+        if (confirming && confirming !== "cut" && confirming !== "passwords" && !confirming.startsWith("forget:") && !confirming.startsWith("drop:") &&
           !(confirming.startsWith("action:") && localActions.some(({ id }) => `action:${id}` === confirming)) &&
           !(confirming.startsWith("shell:") && data.controllers.some(({ id, shell }) => `shell:${id}` === confirming && shell !== null)) &&
           !(confirming.startsWith("files:") && data.controllers.some(({ id, files }) => `files:${id}` === confirming && files !== null)) &&
@@ -3187,7 +3192,67 @@ export function mountDevices(host: Host) {
     return files.roots.length === 1 ? fill(t("filesOnFolder"), { mode }) : fill(t("filesOnFolders"), { mode, count: files.roots.length });
   }
 
+  /**
+   * A device forgotten while out of reach. It cannot be opened or used: it only says that its access
+   * goes when it is back online, and offers to bring it back or to stop asking.
+   */
+  function leavingRow(item: Item): Row<Item> {
+    const entry = item.data as DevicesOverview["leaving"][number];
+    const state = h("span", { class: "device-state device-pending" }, t("leavingState"));
+    // When the access goes on both, and what to do to stop waiting.
+    const info = h("span", { class: "tip option-info", tabindex: "0", role: "img", "aria-label": t("leavingTip"), "data-tip": t("leavingTip") }, icon("info"));
+    const undo = iconButton(t("leavingUndo"), "rotate-ccw", "outlined");
+    const drop = iconButton(t("leavingDrop"), "user-minus");
+    const { accept, cancel } = confirmButtons(t("leavingDrop"), () => void dropLeaving(entry), () => {
+      confirming = undefined;
+      render();
+      drop.button.focus();
+    });
+    const confirm = h("div", { class: "device-confirm", hidden: true },
+      h("span", { class: "setting-note" }, t("leavingDropConfirm")), accept.root, cancel.root);
+    undo.button.addEventListener("click", () => void undoLeaving(entry));
+    drop.button.addEventListener("click", () => {
+      confirming = `drop:${entry.id}`;
+      render();
+      cancel.button.focus();
+    });
+    const head = h("div", { class: "device-head" },
+      kindIcon(item.kind), h("span", { class: "device-name" }, oneLine(h("strong", {}, item.name))),
+      state, info, undo.root, drop.root, confirm);
+    const root = h("div", { class: "device", "data-leaving": "" }, head);
+    return {
+      root,
+      update() {
+        const asking = confirming === `drop:${entry.id}`;
+        const normal = [state, info, undo.root, drop.root];
+        only([...normal, confirm], asking ? [confirm] : normal);
+      },
+    };
+  }
+
+  async function undoLeaving(entry: DevicesOverview["leaving"][number]): Promise<void> {
+    confirming = undefined;
+    try {
+      await desktop.undoForgetDevice(entry.id);
+    } catch (error) {
+      host.fail(error);
+    }
+    await refresh();
+  }
+
+  async function dropLeaving(entry: DevicesOverview["leaving"][number]): Promise<void> {
+    confirming = undefined;
+    try {
+      await desktop.dropForgetDevice(entry.id);
+      host.notify("forgetRemoveThere");
+    } catch (error) {
+      host.fail(error);
+    }
+    await refresh();
+  }
+
   function deviceRow(item: Item): Row<Item> {
+    if (item.leaving) return leavingRow(item);
     const name = h("strong", {}, item.name || t("thisDevice"));
     const state = h("span", { class: "device-state" });
     const open = iconButton(t("openInterface"), "square-arrow-out-up-right", "outlined");
@@ -3278,17 +3343,23 @@ export function mountDevices(host: Host) {
     };
   }
 
-  const devices = list<Item>(deviceList, item => JSON.stringify([host.language(), item.self, item.name, item.kind]), deviceRow);
+  const devices = list<Item>(deviceList, item => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]), deviceRow);
 
   function render(): void {
     if (!overview) return;
     const { thisDevice } = overview;
     addTip.removeAttribute("data-tip");
     if (confirming?.startsWith("forget:") && !overview.devices.some(({ id }) => `forget:${id}` === confirming)) confirming = undefined;
+    if (confirming?.startsWith("drop:") && !overview.leaving.some(({ id }) => `drop:${id}` === confirming)) confirming = undefined;
+    // A forgotten device takes a row of its own, so its row closes and the pending one opens in its place.
+    const leavingIds = new Set(overview.leaving.map(({ id }) => id));
     devices.sync([
       { id: "this", self: true, name: thisDevice.name, kind: thisDevice.kind, data: thisDevice },
-      ...overview.devices.map(device => ({
+      ...overview.devices.filter(device => !leavingIds.has(device.id)).map(device => ({
         id: `r:${device.id}`, self: false, name: device.name, kind: device.kind, data: device,
+      })),
+      ...overview.leaving.map(entry => ({
+        id: `l:${entry.id}`, self: false, leaving: true as const, name: entry.name, kind: entry.kind, data: entry,
       })),
     ]);
     renderAppsWindow();
@@ -3336,6 +3407,7 @@ export function mountDevices(host: Host) {
           socket: { listening: true, error: null }, warnings: [],
         },
         devices: [],
+        leaving: [],
         shared: { passThrough: 0, providers: {} },
       };
     }

@@ -320,8 +320,20 @@ impl Socket {
 pub struct Overview {
     pub this_device: ThisDevice,
     pub devices: Vec<Remote>,
+    /// The devices this Mac forgot while they were out of reach, which it still asks to take its
+    /// key out. The person can bring one back or drop the request.
+    pub leaving: Vec<Leaving>,
     /// How many of `devices` get each service of this Mac while it is on, as the Proxy cards say it.
     pub shared: ShareCounts,
+}
+
+/// A device that this Mac forgot while it was out of reach, by its name and kind.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leaving {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
 }
 
 /// How many of the devices this Mac controls get each of its services while it is on here: every
@@ -404,6 +416,7 @@ pub struct Stores {
     pub socket: Socket,
     pub pairing: Pairing,
     pub devices: Vec<Remote>,
+    pub leaving: Vec<Leaving>,
     pub warnings: Vec<KeysWarning>,
     pub home: Option<String>,
     /// The ids of the provider servers of this Mac, which the share counts name.
@@ -436,6 +449,7 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
         },
         shared: ShareCounts::new(&stores.devices.iter().map(|device| &device.share).collect::<Vec<_>>(), &stores.providers),
         devices: stores.devices,
+        leaving: stores.leaving,
     }
 }
 
@@ -536,6 +550,7 @@ mod tests {
                 warnings: Vec::new(),
             },
             devices: Vec::new(),
+            leaving: Vec::new(),
             shared: ShareCounts::new(&[], &["p-kimi".into()]),
         })
         .unwrap();

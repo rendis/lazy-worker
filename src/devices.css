@@ -77,6 +77,12 @@
 .device-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
 .device-state[data-on] { color: var(--text); }
 .device-state[data-on]::before { background: var(--online); opacity: 1; }
+/* A device forgotten while out of reach: dimmed, with its pending state in the pending color. */
+.device[data-leaving] .device-head > :is(.device-kind, .device-name) { opacity: .5; }
+.device-pending { color: var(--pending-color); }
+.device-pending::before { background: var(--pending-color); opacity: 1; }
+/* Its info sits near the end of the row, so its tip opens inward. */
+.device[data-leaving] .option-info[data-tip]::after { left: auto; right: -4px; }
 .device-chevron.lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
 .device-head[data-open] .device-chevron { transform: rotate(90deg); }
 

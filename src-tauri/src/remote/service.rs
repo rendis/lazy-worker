@@ -340,6 +340,8 @@ struct Running {
     /// When the pending removals were last tried, and whether a try is running.
     leaves_tried: Mutex<Option<Instant>>,
     leaves_running: AtomicBool,
+    /// Held while one pending removal is tried, brought back, or dropped, so the three never race.
+    leave_gate: Mutex<()>,
 }
 
 /// What forgetting a device leaves undone. A device that answered took our key out itself. One out
@@ -559,6 +561,7 @@ impl Service {
             leave_clients: Clients::new(SshTransport::new(layout.clone(), None)),
             leaves_tried: Mutex::default(),
             leaves_running: AtomicBool::new(false),
+            leave_gate: Mutex::default(),
         })
     }
 
@@ -1591,11 +1594,56 @@ impl Service {
         }
     }
 
+    /// The devices this Mac still asks to take its key out, for the Devices view.
+    pub fn leaving_devices(&self) -> Vec<crate::devices::Leaving> {
+        let Ok(Running { leaving: Ok(leaving), .. }) = self.running() else { return Vec::new() };
+        leaving
+            .list()
+            .into_iter()
+            .map(|device| crate::devices::Leaving { id: device.id, name: device.name, kind: device.kind })
+            .collect()
+    }
+
+    /// Brings back a device forgotten while it was out of reach. It never got the request, so it
+    /// still holds our key, and its host key is still pinned: it is controlled again as before.
+    pub fn undo_forget(&self, id: &str) -> Result<(), &'static str> {
+        DeviceId::parse(id)?;
+        let running = self.running()?;
+        let leaving = running.leaving.as_ref().map_err(|code| *code)?;
+        let store = running.controlled.as_ref().map_err(|code| *code)?;
+        let _gate = running.leave_gate.lock().unwrap_or_else(|error| error.into_inner());
+        let device = leaving.list().into_iter().find(|device| device.id == id).ok_or("notPaired")?;
+        store.insert(device.clone())?;
+        leaving.remove(id)?;
+        let _ = running.log.append(&Entry::new(Some(id), Some(&device.name), "forgetDevice", "ok").with_detail("undone"));
+        Ok(())
+    }
+
+    /// Stops asking a device to take our key out. It keeps the key until the person there removes
+    /// this Mac, which the view says.
+    pub fn drop_forget(&self, id: &str) -> Result<(), &'static str> {
+        let device_id = DeviceId::parse(id)?;
+        let running = self.running()?;
+        let leaving = running.leaving.as_ref().map_err(|code| *code)?;
+        let _gate = running.leave_gate.lock().unwrap_or_else(|error| error.into_inner());
+        let device = leaving.list().into_iter().find(|device| device.id == id).ok_or("notPaired")?;
+        leaving.remove(id)?;
+        let _ = known_hosts::unpin(&running.layout, &device_id);
+        ssh::forget_host(&running.layout, &device_id);
+        let _ = running.log.append(&Entry::new(Some(id), Some(&device.name), "forgetDevice", "ok").with_detail("removeThere"));
+        Ok(())
+    }
+
     /// One try of every pending removal. It waits for the devices, so call it off the main thread.
     fn leave_pending(&self) {
         let Ok(running) = self.running() else { return };
         let Ok(leaving) = &running.leaving else { return };
         for device in leaving.list() {
+            let _gate = running.leave_gate.lock().unwrap_or_else(|error| error.into_inner());
+            // The person may have brought it back or dropped it while the others were tried.
+            if !leaving.list().iter().any(|known| known.id == device.id) {
+                continue;
+            }
             let Ok(device_id) = DeviceId::parse(&device.id) else {
                 let _ = leaving.remove(&device.id);
                 continue;
