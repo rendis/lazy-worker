@@ -17,6 +17,7 @@ use super::{
     wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_REQUEST_LINE},
     SOCKET_PATH_MAX,
 };
+use crate::capabilities::Capability;
 use crate::dispatch::{Origin, PeerId, Permissions, Request};
 use serde::Deserialize;
 use serde_json::Value;
@@ -383,12 +384,6 @@ impl Server {
         self.close_kind(id, Use::Shell);
     }
 
-    /// Ends the links of one peer, its screen too, and leaves its other connections open.
-    pub fn close_streams(&self, id: &str) {
-        self.close_kind(id, Use::Stream);
-        self.close_kind(id, Use::Screen);
-    }
-
     /// Ends the terminal shells that this app opened on a device it controls, when it is removed.
     pub fn close_terminals(&self, id: &str) {
         self.close_kind(id, Use::Terminal);
@@ -397,6 +392,12 @@ impl Server {
     /// Ends the screen links of one peer, when it loses Screen.
     pub fn close_screens(&self, id: &str) {
         self.close_kind(id, Use::Screen);
+    }
+
+    /// Ends the links of one peer to the services here and of its hub, when it loses a capability
+    /// that they use. The screen has its own permission.
+    pub fn close_links(&self, id: &str) {
+        self.close_kind(id, Use::Stream);
     }
 
     fn close_kind(&self, id: &str, kind: Use) {
@@ -559,7 +560,7 @@ fn serve_shell(
 /// of the hub that controls this device. It answers `ok` only while this peer has Control, and only
 /// to this app's own program. The link to a service here carries one stream for each request or
 /// tunnel of the peer (`super::mux`), and each is checked again and served on its own. The app ends
-/// the link, and every stream in it, when Control goes, when the peer is removed, when all access is
+/// the link, and every stream in it, when its capability goes, when the peer is removed, when all access is
 /// cut, or when it quits. Every refusal is a security event, and every stream an activity event,
 /// with the server id and nothing else.
 fn serve_stream(
@@ -598,13 +599,13 @@ fn serve_stream(
         Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
         Err(code) => return refuse(&mut writer, code),
     }
-    // Control covers the provider servers, the Pass-through, and the screen of this device, and the
-    // screen needs Screen too. The link of a hub comes only from the device that controls this one,
-    // which Control here names.
-    let linked = match &name {
-        StreamName::Link(service) | StreamName::HubLink(service) => service.clone(),
+    // Providers covers the provider servers of this device, Pass-through its Pass-through, and
+    // Screen its screen. The link of a hub comes only from a device whose level here grants Hub.
+    let (linked, hub) = match &name {
+        StreamName::Link(service) => (service.clone(), false),
+        StreamName::HubLink(service) => (service.clone(), true),
     };
-    if let Err(code) = granted_for(shared, id, &linked) {
+    if let Err(code) = granted_for(shared, id, &linked, hub) {
         return refuse(&mut writer, code);
     }
     let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "remoteUnavailable") };
@@ -614,7 +615,7 @@ fn serve_stream(
     }
     // Access that went between the check and the listing would have missed the call that closes
     // the streams. It is read again now that the link is listed.
-    if let Err(code) = granted_for(shared, id, &linked) {
+    if let Err(code) = granted_for(shared, id, &linked, hub) {
         return refuse(&mut writer, code);
     }
     let service = match name {
@@ -641,13 +642,21 @@ fn serve_stream(
     }
 }
 
-/// Control, and for the screen Screen as well, which only the person here sets.
-fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service) -> Result<(), &'static str> {
-    let peer = shared.peers.get(id).filter(|peer| peer.permissions.control).ok_or("notPermitted")?;
-    if *service == super::stream::Service::Screen && !peer.permissions.screen {
-        return Err("screenNotAllowed");
-    }
-    Ok(())
+/// The capability that a link needs, as the level of the peer grants it now, or for the screen
+/// Screen, which only the person here sets. `hub` is the link of a hub to this device.
+fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service, hub: bool) -> Result<(), &'static str> {
+    use super::stream::Service;
+    let peer = shared.peers.get(id).ok_or("notPermitted")?;
+    let capability = match service {
+        _ if hub => Capability::Hub,
+        Service::PassThrough => Capability::PassThrough,
+        Service::Provider(_) => Capability::Providers,
+        Service::Screen if peer.permissions.screen => return Ok(()),
+        Service::Screen => return Err("screenNotAllowed"),
+        // A bridged service reaches a device only on the link of its hub, which Hub covers above.
+        Service::Bridged { .. } => return Err("notPermitted"),
+    };
+    if peer.permissions.allows(capability) { Ok(()) } else { Err("notPermitted") }
 }
 
 /// Refuses a link or a stream: its error line, and a security event with the server id only.
@@ -658,7 +667,7 @@ fn refuse_stream(shared: &Shared, writer: &mut UnixStream, id: &str, refused: &s
     let _ = writer.write_all(error_line(code).as_bytes());
 }
 
-/// Serves one stream on the link of a peer to a service here: Control again, the service on, one
+/// Serves one stream on the link of a peer to a service here: its capability again, the service on, one
 /// status line, and then the request and its answer, or one tunnel.
 fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service, mut stream: UnixStream, used: &str, refused: &str) {
     use super::stream::Service;
@@ -666,7 +675,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
         Service::Provider(server) => server.as_str(),
         Service::PassThrough | Service::Screen | Service::Bridged { .. } => "",
     };
-    if let Err(code) = granted_for(shared, id, service) {
+    if let Err(code) = granted_for(shared, id, service, false) {
         return refuse_stream(shared, &mut stream, id, refused, server, code);
     }
     let serve = match service {
@@ -860,11 +869,9 @@ fn connection(stream: UnixStream, mut slot: Slot) {
                 // A chunk of a file is one of hundreds, so it never fills the log. Uploads and deletes are logged as events.
                 read = request.is_read() || request.is_file_chunk();
                 let origin = Origin::Remote(Permissions {
-                    control: peer.permissions.control,
-                    applications: peer.permissions.applications,
-                    actions: peer.permissions.actions,
+                    granted: peer.permissions.level.granted(),
                     screen: peer.permissions.screen,
-                    mailbox: peer.permissions.mailbox,
+
                     files: peer
                         .files_grant
                         .as_ref()
@@ -1112,7 +1119,7 @@ mod tests {
         fn pair(&self, id: &str, control: bool, actions: bool) {
             self.peers.insert(peer(id, "Studio")).unwrap();
             self.peers
-                .set_permissions(id, control, false, actions, false)
+                .set_permissions(id, crate::capabilities::Level::from_legacy(control, false, actions, false), false)
                 .unwrap();
         }
     }
@@ -1203,7 +1210,7 @@ mod tests {
     }
 
     fn set_control(setup: &Setup, id: &str, control: bool) {
-        setup.peers.set_permissions(id, control, false, false, false).unwrap();
+        setup.peers.set_permissions(id, crate::capabilities::Level::from_legacy(control, false, false, false), false).unwrap();
     }
 
     fn refusals(setup: &Setup) -> Vec<(String, Option<String>)> {
@@ -1340,7 +1347,7 @@ mod tests {
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\ntick"), "{}", sink.text());
         // Losing Control cuts the link and its open tunnel, and the other requests of the device go on.
         set_control(&setup, ID_A, false);
-        setup.server.close_streams(ID_A);
+        setup.server.close_links(ID_A);
         assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
         // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
         link.close();
@@ -1353,22 +1360,21 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_link_needs_control_and_screen_on_every_stream_and_losing_screen_cuts_it() {
+    fn a_screen_link_needs_screen_on_every_stream_whatever_the_level_and_losing_screen_cuts_it() {
         use crate::remote::stream::{Service, StreamName};
         let setup = setup("stream-screen");
         setup.pair(ID_A, false, true);
-        let permit = |control: bool, screen: bool| setup.peers.set_permissions(ID_A, control, false, false, screen).unwrap();
+        let permit = |control: bool, screen: bool| setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(control, false, false, false), screen).unwrap();
         let screen = || link_to(&setup, ID_A, StreamName::Link(Service::Screen));
-        // Pairing is not Control, and Control is not Screen.
+        // Pairing is not Screen, and neither is a level that grants every capability: only the
+        // person here turns Screen on.
         let refused = screen();
-        assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
-        permit(false, true);
-        assert_eq!(screen().line, "{\"error\":\"notPermitted\"}\n");
-        permit(true, false);
+        assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"screenNotAllowed\"}\n".into()));
+        setup.peers.set_permissions(ID_A, crate::capabilities::Level::Full, false).unwrap();
         assert_eq!(screen().line, "{\"error\":\"screenNotAllowed\"}\n");
-        permit(true, true);
+        permit(false, true);
         let linked = screen();
-        let link = linked.link.expect("the link opens with Control and Screen");
+        let link = linked.link.expect("the link opens with Screen");
         // Screen Sharing off there is refused on the stream.
         setup.fake.screen_off.store(true, Ordering::SeqCst);
         assert_eq!(answer(&link, b""), "{\"error\":\"screenOff\"}\n");
@@ -1376,12 +1382,14 @@ mod tests {
         let (sink, _stream) = on_link(&link, b"");
         wait_for(&sink, "frame");
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nRFB 003.008\nframe"), "{}", sink.text());
-        // Screen and Control are checked again on every stream.
+        // Screen is checked again on every stream.
         permit(true, false);
         assert_eq!(answer(&link, b""), "{\"error\":\"screenNotAllowed\"}\n");
-        permit(false, true);
+        setup.peers.remove(ID_A).unwrap();
         assert_eq!(answer(&link, b""), "{\"error\":\"notPermitted\"}\n");
+        setup.pair(ID_A, false, true);
         permit(true, true);
+
         // Losing Screen ends the screen link and its open stream. A provider link of the device stays.
         let provider = provider_link(&setup, ID_A, "p-kimi").link.unwrap();
         permit(true, false);
@@ -1446,7 +1454,7 @@ mod tests {
         wait_for(&sink, "data: tick");
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
         set_control(&setup, ID_A, false);
-        setup.server.close_streams(ID_A);
+        setup.server.close_links(ID_A);
         assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
         // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
         link.close();
@@ -1512,7 +1520,7 @@ mod tests {
 
         setup
             .peers
-            .set_permissions(ID_A, false, false, false, false)
+            .set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false), false)
             .unwrap();
         assert_eq!(
             ask(&mut stream, &mut reader, status()),
@@ -1520,7 +1528,7 @@ mod tests {
         );
         setup
             .peers
-            .set_permissions(ID_A, true, false, false, false)
+            .set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false)
             .unwrap();
         assert_eq!(
             ask(&mut stream, &mut reader, status()),
@@ -1556,11 +1564,11 @@ mod tests {
         // Control alone is refused.
         assert_eq!(ask(&mut stream, &mut reader, list.clone()), serde_json::json!({"error": "notPermitted"}));
         // Applications alone is enough, and it is read from the saved peer on the next request.
-        setup.peers.set_permissions(ID_A, false, true, false, false).unwrap();
+        setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, true, false, false), false).unwrap();
         assert_eq!(ask(&mut stream, &mut reader, list.clone()), serde_json::json!({"ok": "done"}));
         assert_eq!(ask(&mut stream, &mut reader, open), serde_json::json!({"ok": "done"}));
         assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"error": "notPermitted"}));
-        setup.peers.set_permissions(ID_A, true, false, true, false).unwrap();
+        setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, true, false), false).unwrap();
         assert_eq!(ask(&mut stream, &mut reader, list), serde_json::json!({"error": "notPermitted"}));
         // A refused read is logged. A read that worked is not, and opening an application always is.
         let outcomes: Vec<_> = setup.log.read().iter().map(|e| (e.request.clone(), e.outcome.clone())).collect();

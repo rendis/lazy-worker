@@ -1,6 +1,7 @@
 import "./devices.css";
 import {
-  desktop, type ActionSchedule, type Controller, type ControllerPermission, type DeviceKind, type DevicesOverview,
+  desktop, levelAllows, type AccessLevel, type ActionSchedule, type Controller, type ControllerPermission, type DeclaredCapability,
+  type DeviceKind, type DevicesOverview,
   type BridgeChoice, type DiscoveredDevice, type HubShare, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
   type RemoteLogEntry, type RemoteTool, type SavedAction, type ScreenSharing, type ShellState, type Statuses,
 } from "./desktop";
@@ -9,6 +10,7 @@ import { mountFilesExplorer } from "./device-explorer";
 import { mailboxBlocked } from "./mailbox";
 import { mountFilesGrantWindow } from "./device-files";
 import { mountShellWindow } from "./device-shell";
+import { levelChoice, levels, mountCapabilityWindow } from "./device-capabilities";
 import { formatBytes, type FilesGrant, type FileShare } from "./files";
 import guideImage13 from "./assets/guide/remote-login-13.png";
 import { messages, type Language, type Message } from "./messages";
@@ -59,14 +61,12 @@ const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
 };
 /** The least width of a name in a controller row, in pixels. Keep it equal to the `min-width` of `.controller-row .device-row-text`. */
 const MIN_NAME_WIDTH = 120;
-/** `hint` says in one sentence what the permission allows. It shows in the pairing window and as the tip of the chip. */
-const permissions: { id: ControllerPermission; icon: string; label: Message; hint?: Message }[] = [
-  { id: "control", icon: "layout-grid", label: "permControl", hint: "permControlHint" },
-  { id: "applications", icon: "app-window", label: "permApplications", hint: "permApplicationsHint" },
-  { id: "actions", icon: "play", label: "permActions", hint: "permActionsHint" },
+/**
+ * What the person here allows apart from the level: the screen, and what is granted for a time. `hint` says in one
+ * sentence what it allows, as the tip of the chip.
+ */
+const permissions: { id: Exclude<ControllerPermission, "mailbox">; icon: string; label: Message; hint?: Message }[] = [
   { id: "screen", icon: "monitor", label: "permScreen", hint: "permScreenHint" },
-  // The second line holds the mailbox, then what the person here grants for a time.
-  { id: "mailbox", icon: "mail", label: "permMailbox", hint: "permMailboxHint" },
   { id: "files", icon: "folder", label: "permFiles", hint: "permFilesHint" },
   { id: "shell", icon: "terminal", label: "permShell" },
 ];
@@ -348,6 +348,11 @@ export function mountDevices(host: Host) {
     refreshIcons: () => host.refreshIcons(),
     fail: error => host.fail(error),
     changed: () => void refresh(),
+  });
+
+  const capabilityWindow = mountCapabilityWindow({
+    translate: key => host.translate(key),
+    refreshIcons: () => host.refreshIcons(),
   });
 
   const fileGrants = mountFilesGrantWindow({
@@ -735,27 +740,21 @@ export function mountDevices(host: Host) {
 
   const actionSignature = (action: SavedAction): string => JSON.stringify([host.language(), action.name]);
 
-  /** Saves the three permissions that can change here. The shell is turned on at the device itself. */
-  async function setPermission(controller: Controller, id: ControllerPermission, on: boolean): Promise<void> {
-    const next = { ...controller.permissions, [id]: on };
+  /** Saves the level and the screen of a device. A level without the mailbox drops what waits for that device. */
+  async function setPermissions(controller: Controller, level: AccessLevel, screen: boolean): Promise<void> {
     try {
-      await desktop.setPeerPermissions(controller.id, {
-        control: next.control, applications: next.applications, actions: next.actions, screen: next.screen,
-      });
+      await desktop.setPeerPermissions(controller.id, { level, screen });
     } catch (error) {
       host.fail(error);
+      throw error;
+    } finally {
+      await refresh();
     }
-    await refresh();
   }
 
-  /** The mailbox has its own switch. Turning it off drops what waits for that device. */
-  async function setMailbox(controller: Controller, on: boolean): Promise<void> {
-    try {
-      await desktop.setPeerMailbox(controller.id, on);
-    } catch (error) {
-      host.fail(error);
-    }
-    await refresh();
+  /** The capabilities that a level can grant, as the app lists them. */
+  function registry(): DeclaredCapability[] {
+    return overview?.thisDevice.capabilities ?? [];
   }
 
   async function removeController(controller: Controller): Promise<void> {
@@ -840,17 +839,41 @@ export function mountDevices(host: Host) {
       filesChip?.focus();
     });
     let filesChip: HTMLButtonElement | undefined;
+    // A level without the mailbox deletes what waits for that device, so the row asks first when something does.
+    let waiting: AccessLevel | undefined;
     const mailboxConfirm = confirmButtons(t("mailboxTurnOff"), () => {
       confirming = undefined;
-      void setMailbox(current, false);
+      const level = waiting;
+      waiting = undefined;
+      if (level) void setPermissions(current, level, current.permissions.screen).catch(() => undefined);
     }, () => {
       confirming = undefined;
+      waiting = undefined;
       render();
-      mailboxChip?.focus();
+      level.group.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
     });
     mailboxConfirm.cancel.root.dataset.tip = t("mailboxKeep");
     mailboxConfirm.cancel.button.setAttribute("aria-label", t("mailboxKeep"));
-    let mailboxChip: HTMLButtonElement | undefined;
+    /** Applies a level, or asks first when it ends a mailbox that holds something. */
+    const apply = (next: AccessLevel): Promise<void> => {
+      if (current.permissions.mailbox && !levelAllows(next, "mailbox") && (mailboxOf({ peer: current.id })?.pending ?? 0) > 0) {
+        waiting = next;
+        confirming = `mailbox:${current.id}`;
+        render();
+        mailboxConfirm.cancel.button.focus();
+        return Promise.resolve();
+      }
+      return setPermissions(current, next, current.permissions.screen);
+    };
+    const level = levelChoice(t, (kind, from) => {
+      if (kind !== "custom") {
+        if (kind !== current.permissions.level.kind) void apply({ kind }).catch(() => undefined);
+        return;
+      }
+      // Custom opens its window each time, so the person changes the list there.
+      capabilityWindow.open(current.name, registry(), current.permissions.level, from,
+        capabilities => apply({ kind: "custom", capabilities }));
+    });
     const chips = permissions.map(permission => {
       const label = h("span", { class: "chip-label" }, t(permission.label));
       // The time that a shell or files end at, as a short suffix. The label and the suffix stay on one line.
@@ -861,20 +884,10 @@ export function mountDevices(host: Host) {
       const wrapper = h("span", { class: "tip" }, chip);
       if (permission.id === "shell") shellChip = chip;
       if (permission.id === "files") filesChip = chip;
-      if (permission.id === "mailbox") mailboxChip = chip;
       chip.addEventListener("click", () => {
         const on = chip.getAttribute("aria-pressed") === "true";
-        if (permission.id === "mailbox") {
-          // Turning it off deletes what waits for that device, so the row asks first when something does.
-          if (on && (mailboxOf({ peer: current.id })?.pending ?? 0) > 0) {
-            confirming = `mailbox:${current.id}`;
-            render();
-            mailboxConfirm.cancel.button.focus();
-          } else {
-            void setMailbox(current, !on);
-          }
-        } else if (permission.id !== "shell" && permission.id !== "files") {
-          void setPermission(current, permission.id, !on);
+        if (permission.id === "screen") {
+          void setPermissions(current, current.permissions.level, !on).catch(() => undefined);
         } else if (on) {
           // Turning the shell or the files off asks first, in the row.
           confirming = `${permission.id}:${current.id}`;
@@ -916,13 +929,16 @@ export function mountDevices(host: Host) {
     const root = h("div", { class: "device-row controller-row" },
       kindIcon(controller.kind),
       text,
-      chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
-    /** Chips show their words while the row has room for them and the name keeps its least width. Otherwise they show their icons and times. */
+      level.group, chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
+    /** The level and the chips show their words while the row has room for them and the name keeps its least width. Otherwise they show their icons and times. */
     const fit = (): void => {
       if (!root.isConnected || root.clientWidth === 0) return;
       root.removeAttribute("data-compact");
-      // The name column has a least width. When the chips push it down to it, they have no room for their words.
-      if (text.offsetWidth <= MIN_NAME_WIDTH) root.setAttribute("data-compact", "");
+      // The name column has a least width. When the level and the chips push it down to it, the chips give up their
+      // words first, and the level its words only when that is not enough.
+      if (text.offsetWidth > MIN_NAME_WIDTH) return;
+      root.setAttribute("data-compact", "chips");
+      if (text.offsetWidth <= MIN_NAME_WIDTH) root.setAttribute("data-compact", "all");
     };
     new ResizeObserver(fit).observe(root);
     return {
@@ -931,6 +947,7 @@ export function mountDevices(host: Host) {
         current = next;
         fadeText(detail, next.connected ? t("connectedNow")
           : next.lastAccess === null ? t("noAccessYet") : fill(t("lastAccess"), { age: elapsed(next.lastAccess) }));
+        level.show(next.permissions.level, registry().length);
         for (const { permission, chip, suffix, wrapper } of chips) {
           const on = next.permissions[permission.id] === true;
           setAttribute(chip, "aria-pressed", String(on));
@@ -954,7 +971,8 @@ export function mountDevices(host: Host) {
         const turningFilesOff = confirming === `files:${next.id}`;
         const turningMailboxOff = confirming === `mailbox:${next.id}`;
         fadeText(mailboxOffText, fill(t("mailboxOffConfirm"), { n: mailboxOf({ peer: next.id })?.pending ?? 0 }));
-        const normal = [chipBox, mailbox.root, remove.root];
+        const normal = [level.group, chipBox, mailbox.root, remove.root];
+
         only([...normal, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm],
           removing ? [confirm] : turningOff ? [offConfirm] : turningFilesOff ? [filesOffConfirm]
             : turningMailboxOff ? [mailboxOffConfirm] : normal);
@@ -1857,31 +1875,51 @@ export function mountDevices(host: Host) {
   let opening = false;
   let openFailed = false;
   let reach: ProxyNetwork | undefined;
-  const grant = { control: true, applications: false, actions: false, screen: false };
+  /** What the new device may do: a level, which starts as the app offers it, and the screen, which starts off. */
+  const grant: { level: AccessLevel | undefined; screen: boolean } = { level: undefined, screen: false };
+  const pairingLevel = (): AccessLevel => grant.level ?? overview?.thisDevice.pairingLevel ?? { kind: "paired" };
 
-  function permissionSwitch(id: keyof typeof grant, iconName: string, label: Message, hint: Message) {
+  const levelHint = h("p", { class: "setting-note pair-permission-hint", id: "pair-permission-level" });
+  const pairLevel = levelChoice(t, (kind, from) => {
+    if (kind !== "custom") {
+      grant.level = { kind };
+      renderPairLevel();
+      return;
+    }
+    capabilityWindow.open(t("pairNewDevice"), registry(), pairingLevel(), from, capabilities => {
+      grant.level = { kind: "custom", capabilities };
+      renderPairLevel();
+    });
+  });
+  pairLevel.group.setAttribute("aria-describedby", levelHint.id);
+  const levelRow = h("div", { class: "pair-permission pair-level" },
+    // The choice takes its own line under its label, so its three words keep their room in the narrow window.
+    h("div", { class: "setting-row" }, icon("shield"), bind(h("span", { class: "setting-label" }), "levelLabel")),
+    pairLevel.group, levelHint);
+  function renderPairLevel(): void {
+    const level = pairingLevel();
+    pairLevel.show(level, registry().length);
+    setText(levelHint, t(levels.find(item => item.kind === level.kind)!.hint));
+  }
+
+  function permissionSwitch(iconName: string, label: Message, hint: Message) {
     const input = h("input", { type: "checkbox", switch: true, role: "switch" });
-    input.checked = grant[id];
-    input.addEventListener("change", () => { grant[id] = input.checked; });
+    input.checked = grant.screen;
+    input.addEventListener("change", () => { grant.screen = input.checked; });
     const row = overlayRow(iconName, label, "label", h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" })));
     // The sentence sits under the switch, so the choice is made with it in view.
     const sentence = bind(h("p", { class: "setting-note pair-permission-hint" }), hint);
-    input.setAttribute("aria-describedby", `pair-permission-${id}`);
-    sentence.id = `pair-permission-${id}`;
+    input.setAttribute("aria-describedby", "pair-permission-screen");
+    sentence.id = "pair-permission-screen";
     return { root: h("div", { class: "pair-permission" }, row.root, sentence), input };
   }
-  const switches = [
-    permissionSwitch("control", "layout-grid", "permControl", "permControlHint"),
-    permissionSwitch("applications", "app-window", "permApplications", "permApplicationsHint"),
-    permissionSwitch("actions", "play", "permActions", "permActionsHint"),
-    permissionSwitch("screen", "monitor", "permScreen", "permScreenHint"),
-  ];
+  const screenSwitch = permissionSwitch("monitor", "permScreen", "permScreenHint");
   const openLabel = h("span");
   const openButton = h("button", { type: "button", class: "access-action" }, icon("lock-keyhole-open"), openLabel);
   const openError = note(true);
   const setupStage = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
-    ...switches.map(({ root }) => root),
+    levelRow, screenSwitch.root,
     bind(h("p", { class: "setting-note pair-hint" }), "pairShellNever"),
     openError.root,
     h("div", { class: "guide-actions" }, openButton));
@@ -1914,8 +1952,8 @@ export function mountDevices(host: Host) {
     stage = "setup";
     outcomeName = undefined;
     openFailed = false;
-    Object.assign(grant, { control: true, applications: false, actions: false, screen: false });
-    switches.forEach(({ input }, index) => { input.checked = index === 0; });
+    Object.assign(grant, { level: undefined, screen: false });
+    screenSwitch.input.checked = false;
     renderPairWindow();
   } });
 
@@ -1924,6 +1962,7 @@ export function mountDevices(host: Host) {
   }
 
   function renderPairWindow(): void {
+    renderPairLevel();
     const state = overview?.thisDevice.pairing;
     if (state) {
       if (stage === "setup" && state.open && pairOverlay.isOpen()) stage = "open";
@@ -1976,7 +2015,8 @@ export function mountDevices(host: Host) {
     baseline = ids();
     renderPairWindow();
     try {
-      shown = await desktop.openPairing({ ...grant });
+      shown = await desktop.openPairing({ level: pairingLevel(), screen: grant.screen });
+
       stage = "open";
     } catch {
       openFailed = true;
@@ -2029,6 +2069,7 @@ export function mountDevices(host: Host) {
     renderPairWindow();
     windows.retranslate();
     shells.retranslate();
+    capabilityWindow.retranslate();
     fileGrants.retranslate();
     explorer.retranslate();
   }
@@ -2043,7 +2084,9 @@ export function mountDevices(host: Host) {
     pairOverlay.close(false);
     windows.closeAll();
     shells.closeAll();
+    capabilityWindow.closeAll();
     fileGrants.closeAll();
+
     explorer.closeAll();
     syncTicker();
     watchTools();
@@ -3161,6 +3204,7 @@ export function mountDevices(host: Host) {
           name: "", kind: "desktop",
           remoteAccess: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: null },
           pairing: { open: false, expires: null, attemptsLeft: 0 }, account: null, home: null, controllers: [],
+          capabilities: [], pairingLevel: { kind: "paired" },
           socket: { listening: true, error: null }, warnings: [],
         },
         devices: [],

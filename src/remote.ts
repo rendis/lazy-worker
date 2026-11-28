@@ -1,15 +1,18 @@
 // What a window that controls another device needs to know without asking it.
 // The device decides every request itself. These rules only let the interface say why a control is off.
 
-import type { DeviceKind, ShellState } from "./desktop";
+import type { CapabilityId, DeviceKind, ShellState } from "./desktop";
 
 /** The version of the request set that two devices speak. It must equal `PROTOCOL` in `dispatch.rs`. */
 export const PROTOCOL = 1;
 
 export type Session = {
   device: { id: string; name: string; kind: DeviceKind };
-  /** What this device may do on the other one. */
-  permissions: { control: boolean; applications: boolean; actions: boolean; screen: boolean };
+  /**
+   * What this device may do on the other one. `capabilities` names what its level grants there. An older device answers
+   * only the switches, where `control` covers what Tools, Awake, Pass-through, Providers, and Hub cover now.
+   */
+  permissions: { control: boolean; applications: boolean; actions: boolean; screen: boolean; capabilities?: CapabilityId[] };
   /** The full shell that the device granted this one, or `null` while it is off. Only that device can turn it on. */
   shell: ShellState;
   version: string;
@@ -41,20 +44,33 @@ const localOnly = new Set([
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
   "deleteProviderKey", "testProvider", "getProviderLog", "launchWithProvider",
 ]);
-/** The requests that need the Control permission. Only the ones that a control of this window sends. */
-const needsControl = new Set([
-  "setToolActive", "setQuickStart", "setActivityRun", "setActivityAwake", "setSchedule", "saveCaffeinateSettings", "setLidMode",
-  "setStartToolsOnLaunch", "setHideWhileSharing", "setLoginLaunch", "setPinnedTools", "setProviderActive",
-]);
+/**
+ * The capability that a request needs. Only the requests that a control of this window sends. Keep it equal to
+ * `Access::Capability` in `dispatch.rs`. `setToolActive` depends on its tool, in `needed`.
+ */
+const needs: Record<string, CapabilityId> = {
+  setQuickStart: "tools", setStartToolsOnLaunch: "tools", setHideWhileSharing: "tools", setLoginLaunch: "tools", setPinnedTools: "tools",
+  setActivityRun: "awake", setActivityAwake: "awake", setSchedule: "awake", saveCaffeinateSettings: "awake", setLidMode: "awake",
+  setProviderActive: "providers",
+  listApplications: "applications", getAppIcon: "applications", openApplication: "applications",
+  listActions: "actions", runAction: "actions", getActionRun: "actions", stopActionRun: "actions", scheduleAction: "actions", clearSchedule: "actions",
+};
 
 /** The requests that need the Screen permission. Keep it equal to `Access::Screen` in `dispatch.rs`. */
 const needsScreen = new Set(["getScreenSharing"]);
 
-/** The requests that need the Applications permission. Keep it equal to `Access::Applications` in `dispatch.rs`. */
-const needsApplications = new Set(["listApplications", "getAppIcon", "openApplication"]);
+function needed(command: string, args: { tool?: string } | undefined): CapabilityId | undefined {
+  if (command === "setToolActive") return args?.tool === "proxy" ? "passThrough" : "awake";
+  return needs[command];
+}
 
-/** The requests that need the Actions permission. Keep it equal to `Access::Actions` in `dispatch.rs`. */
-const needsActions = new Set(["listActions", "runAction", "getActionRun", "stopActionRun", "scheduleAction", "clearSchedule"]);
+/** Whether the device grants a capability, from its list, or from the switches of an older device. */
+function grants(permissions: Session["permissions"], capability: CapabilityId): boolean {
+  if (permissions.capabilities) return permissions.capabilities.includes(capability);
+  if (capability === "applications") return permissions.applications;
+  if (capability === "actions") return permissions.actions;
+  return capability !== "mailbox" && permissions.control;
+}
 
 /** Why the device will refuse a request, when the window can know it before it asks. */
 export function refusal(
@@ -66,10 +82,10 @@ export function refusal(
   if (command === "setLidMode" && args?.mode !== undefined && args.mode !== "sleep") return "localOnly";
   // Turning on the start at launch arms the next launch to open the proxy clients, which run commands.
   if (command === "setStartToolsOnLaunch" && args?.enabled) return "localOnly";
-  if (permissions && !permissions.control && needsControl.has(command)) return "notPermitted";
-  if (permissions && !permissions.applications && needsApplications.has(command)) return "notPermitted";
-  if (permissions && !permissions.actions && needsActions.has(command)) return "notPermitted";
+  const capability = needed(command, args);
+  if (permissions && capability && !grants(permissions, capability)) return "notPermitted";
   if (permissions && !permissions.screen && needsScreen.has(command)) return "notPermitted";
+
 }
 
 /** The refusals that the interface shows as a calm note instead of a failure. */
