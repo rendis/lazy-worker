@@ -1154,7 +1154,9 @@ export function mountDevices(host: Host) {
     const logCount = h("span", { class: "setting-note" });
     const logList = h("ol", { class: "proxy-log device-log-list", "data-mode": "log" });
     const logBody = tabBody(logList, bind(h("p", { class: "setting-note" }), "remoteLogNote"));
-    const controllersBody = tabBody(controllerRows);
+    // With remote access off, the paired Macs stay, but none of them can connect: a line says so, and their rows dim.
+    const pausedNote = note();
+    const controllersBody = tabBody(pausedNote.root, controllerRows);
     let logDrawn = -1;
 
     const cutLabel = h("span", { class: "setting-label" }, t("cutAll"));
@@ -1292,6 +1294,9 @@ export function mountDevices(host: Host) {
         if (data.controllers.length === 0 && confirming === "cut") confirming = undefined;
         controllerList.sync(data.controllers);
         controllersBody.say(data.controllers.length === 0 ? t("noControllers") : "");
+        const paused = data.remoteAccess.remoteLogin === "off" && data.controllers.length > 0;
+        pausedNote.set(paused ? t("controllersPaused") : "");
+        controllerRows.toggleAttribute("data-paused", paused);
         const reason = data.socket.error;
         socketNote.set(data.socket.listening ? "" : fill(t("socketUnavailable"), {
           reason: reason && Object.prototype.hasOwnProperty.call(messages.en, reason) ? t(reason as Message) : reason ?? "",
