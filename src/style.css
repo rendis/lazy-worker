@@ -2191,10 +2191,12 @@ h1:focus { outline: none; }
 
 /* A provider server card: its template in the corner, the port and state, and one short line. */
 .provider-tag {
-  grid-area: pin;
-  justify-self: end;
-  /* A plan name such as "Qwen · Token Plan" shows in full. A longer one wraps at its dot. */
-  max-width: 11em;
+  /* One line with an ellipsis. The wrapper's tip has the full plan name. */
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 1px 8px;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -2203,8 +2205,8 @@ h1:focus { outline: none; }
   font-weight: 650;
   line-height: 1.35;
   text-align: center;
-  overflow-wrap: anywhere;
 }
+.provider-tag-wrap { grid-area: pin; justify-self: end; min-width: 0; max-width: 11em; }
 .provider-card-note { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .provider-card-note[data-warning] { color: var(--pending-color); }
 .provider-power { grid-area: power; z-index: 2; justify-self: end; }

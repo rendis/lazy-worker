@@ -40,9 +40,20 @@ pub const TAILNET: &str = "100.64.0.0/10";
 /// Whether this Mac has an address of `TAILNET` on a tunnel (`utun`), as Tailscale and other overlay
 /// networks make one. The same range on another interface is the network of a provider.
 pub fn on_tailnet(interfaces: &[(String, std::net::IpAddr)]) -> bool {
-    interfaces.iter().any(|(name, address)| {
-        name.starts_with("utun") && matches!(address, std::net::IpAddr::V4(v4) if u32::from(*v4) & 0xffc0_0000 == 0x6440_0000)
+    tailnet_address(interfaces).is_some()
+}
+
+/// The first address of `TAILNET` on a tunnel (`utun`) of this Mac, as `on_tailnet` finds it.
+pub fn tailnet_address(interfaces: &[(String, std::net::IpAddr)]) -> Option<std::net::Ipv4Addr> {
+    interfaces.iter().find_map(|(name, address)| match address {
+        std::net::IpAddr::V4(v4) if name.starts_with("utun") && in_tailnet(*v4) => Some(*v4),
+        _ => None,
     })
+}
+
+/// Whether an IPv4 address is in `TAILNET`.
+pub fn in_tailnet(address: std::net::Ipv4Addr) -> bool {
+    u32::from(address) & 0xffc0_0000 == 0x6440_0000
 }
 
 /// Whether this Mac is on a tailnet now. A test is never, unless it says so (`with_tailnet`).
@@ -489,6 +500,20 @@ command=\"\\\"{HELPER}\\\" remote --peer {ID_A}\" {KEY} lazy-worker:{ID_A}"
         assert!(!on(&[("utun4", "10.8.0.2"), ("utun5", "fd7a:115c:a1e0::1")]));
         assert!(!on(&[("utun4", "100.63.255.255")]) && !on(&[("utun4", "100.128.0.1")]));
         assert!(!on(&[]));
+    }
+
+    #[test]
+    fn the_tailnet_address_is_the_first_on_a_tunnel_and_nothing_off_a_tailnet() {
+        let address = |list: &[(&str, &str)]| {
+            tailnet_address(&list.iter().map(|(name, ip)| (name.to_string(), ip.parse().unwrap())).collect::<Vec<_>>())
+                .map(|found| found.to_string())
+        };
+        assert_eq!(
+            address(&[("en0", "100.72.10.20"), ("utun3", "fd7a:115c:a1e0::1"), ("utun4", "100.101.102.103")]).as_deref(),
+            Some("100.101.102.103")
+        );
+        assert_eq!(address(&[("en0", "192.168.1.4"), ("en0", "100.72.10.20"), ("utun4", "10.8.0.2")]), None);
+        assert_eq!(address(&[]), None);
     }
 
     #[test]

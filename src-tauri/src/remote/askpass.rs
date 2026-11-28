@@ -13,7 +13,7 @@
 //! `verify` is the one check of every connection to the app socket, for each thing a caller can
 //! claim to be (`Claim`).
 
-use super::{device_key::Secret, procs};
+use super::{device_key::Secret, procs, user_auth};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
@@ -113,12 +113,14 @@ pub struct Ancestor {
     pub program: PathBuf,
 }
 
-/// Who connected, as the kernel says: its program, the arguments it was started with, and the
-/// processes above it, its parent first.
+/// Who connected, as the kernel says: its program, the arguments it was started with, the
+/// `SSH_USER_AUTH` of the environment it was started with, and the processes above it, its parent
+/// first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {
     pub program: PathBuf,
     pub args: Vec<OsString>,
+    pub user_auth: user_auth::Exposed,
     pub ancestors: Vec<Ancestor>,
 }
 
@@ -126,8 +128,9 @@ pub struct Caller {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Claim<'a> {
     /// The helper that the `authorized_keys` line of this peer runs: requests, a shell, or a link.
-    Peer(&'a str),
-    /// The helper that the pairing line runs.
+    /// `key` is the key stored for the peer, the one its line names.
+    Peer { id: &'a str, key: &'a str },
+    /// The helper that the pairing line runs, with the pairing key.
     Pair,
     /// The askpass of an `ssh` of this app.
     Askpass,
@@ -139,7 +142,7 @@ impl Claim<'_> {
     /// The code that a claim the kernel does not confirm answers.
     pub fn refusal(self) -> &'static str {
         match self {
-            Claim::Peer(_) | Claim::Pair => "peerCaller",
+            Claim::Peer { .. } | Claim::Pair => "peerCaller",
             Claim::Askpass => "askpassCaller",
             Claim::Attach => "shellCaller",
         }
@@ -156,7 +159,8 @@ pub fn caller(stream: &UnixStream) -> Option<Caller> {
         ancestors.push(Ancestor { pid: parent, uid, program: procs::program(parent)? });
         parent = above;
     }
-    Some(Caller { program: procs::program(pid)?, args: procs::arguments(pid)?, ancestors })
+    let user_auth = user_auth::Exposed::from_values(procs::environment(pid, user_auth::ENV));
+    Some(Caller { program: procs::program(pid)?, args: procs::arguments(pid)?, user_auth, ancestors })
 }
 
 /// Whether the kernel confirms a claim. The caller always runs this app's own program `own`, and:
@@ -169,8 +173,8 @@ pub fn caller(stream: &UnixStream) -> Option<Caller> {
 /// - for askpass, its parent is `/usr/bin/ssh`, and the parent of that ssh is this app (`app`).
 /// - for a terminal shell, nothing more: the one-time token of the click proves the rest.
 ///
-/// It cannot tell which key sshd accepted: any SSH login of this user (a key of the user's own, a
-/// password) can run the helper with any id. Nor can it stop a process that writes into ours.
+/// It cannot tell which key sshd accepted: `confirm` checks that. Nor can it stop a process that
+/// writes into ours.
 pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i32, ours: u32, sshd_uid: u32) -> bool {
     let (Some(caller), Some(own)) = (caller, own) else { return false };
     if caller.program != own {
@@ -189,7 +193,7 @@ pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i3
         false
     };
     match claim {
-        Claim::Peer(id) => args(&["remote", "--peer", id]) && under_sshd(),
+        Claim::Peer { id, .. } => args(&["remote", "--peer", id]) && under_sshd(),
         Claim::Pair => args(&["remote", "--pair"]) && under_sshd(),
         Claim::Askpass => {
             let mut above = caller.ancestors.iter();
@@ -199,21 +203,38 @@ pub fn verify(caller: Option<&Caller>, claim: Claim, own: Option<&Path>, app: i3
     }
 }
 
-/// `verify` for a connection to this app, against the sshd of the system, which runs as root.
-pub fn check(stream: &UnixStream, claim: Claim) -> bool {
-    check_with(stream, claim, 0)
+/// Whether sshd accepted the key of the line that a peer or the pairing claims (`user_auth`), for a
+/// caller that `verify` confirmed. `required` holds while our drop-in exposes it. Other claims have
+/// no key.
+pub fn confirm(caller: &Caller, claim: Claim, required: bool, read: impl FnOnce(&Path) -> Result<String, &'static str>) -> Result<(), &'static str> {
+    let key = match claim {
+        Claim::Peer { key, .. } => key,
+        Claim::Pair => super::pairing_key::PUBLIC,
+        Claim::Askpass | Claim::Attach => return Ok(()),
+    };
+    user_auth::confirm(&caller.user_auth, key, required, read)
 }
 
-/// `verify` against an sshd of this user, as a test runs one.
+/// `verify`, then `confirm`, for a connection to this app, against the sshd of the system, which
+/// runs as root. It answers the code of the refusal.
+pub fn check(stream: &UnixStream, claim: Claim) -> Result<(), &'static str> {
+    check_with(stream, claim, 0, super::access::exposes_user_auth())
+}
+
+/// The same against an sshd of this user, as a test runs one, with our drop-in.
 #[cfg(test)]
-pub fn check_under(stream: &UnixStream, claim: Claim, sshd_uid: u32) -> bool {
-    check_with(stream, claim, sshd_uid)
+pub fn check_under(stream: &UnixStream, claim: Claim, sshd_uid: u32) -> Result<(), &'static str> {
+    check_with(stream, claim, sshd_uid, true)
 }
 
-fn check_with(stream: &UnixStream, claim: Claim, sshd_uid: u32) -> bool {
+fn check_with(stream: &UnixStream, claim: Claim, sshd_uid: u32, required: bool) -> Result<(), &'static str> {
     // SAFETY: `getpid` takes no arguments.
     let app = unsafe { libc::getpid() };
-    verify(caller(stream).as_ref(), claim, program().as_deref(), app, super::our_uid(), sshd_uid)
+    let caller = caller(stream);
+    if !verify(caller.as_ref(), claim, program().as_deref(), app, super::our_uid(), sshd_uid) {
+        return Err(claim.refusal());
+    }
+    caller.map_or(Err(claim.refusal()), |caller| confirm(&caller, claim, required, user_auth::read_file))
 }
 
 /// The process at the other end of a Unix socket.
@@ -272,7 +293,7 @@ mod tests {
     }
 
     fn good() -> Caller {
-        Caller { program: PathBuf::from(OWN), args: Vec::new(), ancestors: vec![above(600, ME, SSH), above(500, ME, OWN)] }
+        Caller { program: PathBuf::from(OWN), args: Vec::new(), user_auth: user_auth::Exposed::Absent, ancestors: vec![above(600, ME, SSH), above(500, ME, OWN)] }
     }
 
     fn allowed(caller: &Caller, app: i32) -> bool {
@@ -299,6 +320,8 @@ mod tests {
 
     const PEER: &str = "0123456789abcdef0123456789abcdef";
     const OTHER: &str = "fedcba9876543210fedcba9876543210";
+    const KEY: &str = crate::remote::peers::testing::KEY;
+    const PEER_CLAIM: Claim<'static> = Claim::Peer { id: PEER, key: KEY };
 
     /// The helper as the forced command of a line runs it: under the user's session process of
     /// sshd, under the root one.
@@ -306,6 +329,7 @@ mod tests {
         Caller {
             program: PathBuf::from(OWN),
             args: args.iter().map(OsString::from).collect(),
+            user_auth: user_auth::Exposed::Absent,
             ancestors: vec![above(900, ME, SSHD[0]), above(899, 0, SSHD[0])],
         }
     }
@@ -317,13 +341,13 @@ mod tests {
     #[test]
     fn a_peer_is_the_helper_of_its_own_line_inside_a_login_of_the_system_sshd() {
         let peer = helper(&["remote", "--peer", PEER]);
-        assert!(confirms(&peer, Claim::Peer(PEER)));
+        assert!(confirms(&peer, PEER_CLAIM));
         // A login shell that did not exec the command, and the sshd of macOS 12 to 14.
         let mut shell = peer.clone();
         shell.ancestors.insert(0, above(901, ME, "/bin/bash"));
         let mut old = peer.clone();
         old.ancestors = vec![above(900, ME, SSHD[1]), above(899, 0, SSHD[1])];
-        assert!(confirms(&shell, Claim::Peer(PEER)) && confirms(&old, Claim::Peer(PEER)));
+        assert!(confirms(&shell, PEER_CLAIM) && confirms(&old, PEER_CLAIM));
         assert!(confirms(&helper(&["remote", "--pair"]), Claim::Pair));
     }
 
@@ -331,11 +355,11 @@ mod tests {
     fn a_forged_peer_hello_is_refused() {
         let peer = helper(&["remote", "--peer", PEER]);
         // The hello names another peer than the line's forced command.
-        assert!(!confirms(&peer, Claim::Peer(OTHER)));
+        assert!(!confirms(&peer, Claim::Peer { id: OTHER, key: KEY }));
         assert!(!confirms(&peer, Claim::Pair));
-        assert!(!confirms(&helper(&["remote", "--pair"]), Claim::Peer(PEER)));
+        assert!(!confirms(&helper(&["remote", "--pair"]), PEER_CLAIM));
         for args in [&["remote", "--peer", PEER, "x"][..], &["remote", "--peer"], &[], &["shell", PEER, "t"]] {
-            assert!(!confirms(&helper(args), Claim::Peer(PEER)), "{args:?}");
+            assert!(!confirms(&helper(args), PEER_CLAIM), "{args:?}");
         }
         // Another program, or ours started by a process of this user: a terminal, an sshd that the
         // user started, an sshd of the system put under a process of the user, or nothing above.
@@ -350,12 +374,12 @@ mod tests {
         let mut orphan = peer.clone();
         orphan.ancestors.clear();
         for bad in [other, terminal, own_sshd, hidden, orphan] {
-            assert!(!confirms(&bad, Claim::Peer(PEER)), "{bad:?}");
+            assert!(!confirms(&bad, PEER_CLAIM), "{bad:?}");
         }
         // A test names its own user as the one of its sshd, and only then is that sshd enough.
         let mut test = peer.clone();
         test.ancestors = vec![above(900, ME, SSHD[0]), above(899, ME, SSHD[1])];
-        assert!(verify(Some(&test), Claim::Peer(PEER), Some(Path::new(OWN)), 500, ME, ME));
+        assert!(verify(Some(&test), PEER_CLAIM, Some(Path::new(OWN)), 500, ME, ME));
     }
 
     /// The kernel names this test process at the other end of a socket pair: its program, its
@@ -371,7 +395,28 @@ mod tests {
         assert_eq!(procs::owner(1).map(|(_, uid)| uid), Some(0), "a root process is read too");
         // This test runs in no SSH session.
         let own = found.program.clone();
-        assert!(!verify(Some(&found), Claim::Peer(PEER), Some(&own), 0, super::super::our_uid(), 0));
+        assert!(!verify(Some(&found), PEER_CLAIM, Some(&own), 0, super::super::our_uid(), 0));
+    }
+
+    /// A peer needs the key stored for it, the pairing the pairing key, and both a file when our
+    /// drop-in exposes it. Askpass and a terminal shell have no key.
+    #[test]
+    fn sshd_must_have_accepted_the_key_of_the_claimed_line() {
+        let pairing = crate::remote::pairing_key::PUBLIC;
+        let mut peer = helper(&["remote", "--peer", PEER]);
+        peer.user_auth = user_auth::Exposed::Path("/tmp/sshauth.AbC123dEf456GhI".into());
+        let with = |key: &'static str| move |_: &Path| Ok(format!("publickey {key}\n"));
+        assert_eq!(confirm(&peer, PEER_CLAIM, true, with(KEY)), Ok(()));
+        assert_eq!(confirm(&peer, PEER_CLAIM, true, with(pairing)), Err("userAuthKey"));
+        assert_eq!(confirm(&peer, Claim::Pair, true, with(pairing)), Ok(()));
+        assert_eq!(confirm(&peer, Claim::Pair, true, with(KEY)), Err("userAuthKey"));
+        let unread = |_: &Path| -> Result<String, &'static str> { panic!("no key to check") };
+        assert_eq!(confirm(&peer, Claim::Askpass, true, unread), Ok(()));
+        assert_eq!(confirm(&peer, Claim::Attach, true, unread), Ok(()));
+        peer.user_auth = user_auth::Exposed::Absent;
+        assert_eq!(confirm(&peer, PEER_CLAIM, true, unread), Err("userAuthMissing"));
+        assert_eq!(confirm(&peer, Claim::Pair, true, unread), Err("userAuthMissing"));
+        assert_eq!(confirm(&peer, PEER_CLAIM, false, unread), Ok(()));
     }
 
     #[test]

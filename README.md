@@ -103,6 +103,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Client: shows the command behind each tool. You can copy it, edit it, or restore it.
 - Client: runs commands of your own for other tools, each with a name and an icon. Through a Pass-through, a command gets the proxy in `HTTPS_PROXY`.
 - Hub: shares what it has on, its Pass-through and provider servers, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
+- Hub bridge: passes on what another computer it controls has on, so one controlled computer can use a provider server or Pass-through of another. The hub opens every connection, and the key stays on the computer that serves it.
 
 **Devices**
 

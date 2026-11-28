@@ -2,7 +2,7 @@ import "./devices.css";
 import {
   desktop, levelAllows, type AccessLevel, type ActionSchedule, type Controller, type ControllerPermission, type DeclaredCapability,
   type DeviceKind, type DevicesOverview,
-  type DiscoveredDevice, type HubShare, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
+  type BridgeChoice, type DiscoveredDevice, type HubShare, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
   type RemoteLogEntry, type RemoteTool, type SavedAction, type ScreenSharing, type ShellState, type Statuses,
 } from "./desktop";
 import { mountActionWindows, type Target } from "./device-actions";
@@ -2747,13 +2747,16 @@ export function mountDevices(host: Host) {
     const clean: HubShare = {};
     if (share.noPassThrough) clean.noPassThrough = true;
     if (share.noProviders?.length) clean.noProviders = [...share.noProviders];
+    if (share.noBridged?.length) clean.noBridged = [...share.noBridged];
     return clean;
   }
 
-  /** How many choices are kept back from a device. A server that is gone counts no more. */
-  function keptBack(share: HubShare): number {
+  /** How many choices are kept back from a device. A server that is gone, here or on the device it is bridged from, counts no more. */
+  function keptBack(device: RemoteDevice): number {
+    const { share } = device;
     const servers = (share.noProviders ?? []).filter(id => providerServers.some(server => server.id === id)).length;
-    return (share.noPassThrough ? 1 : 0) + servers;
+    const bridged = (share.noBridged ?? []).filter(name => device.shareBridged?.some(choice => choice.name === name)).length;
+    return (share.noPassThrough ? 1 : 0) + servers + bridged;
   }
 
   /**
@@ -2865,10 +2868,30 @@ export function mountDevices(host: Host) {
       };
     });
     const noServers = bind(h("p", { class: "setting-note share-none" }), "hubShareNoServers");
+    // What this Mac bridges from the other devices it controls, each with the name of the device that serves it, as text.
+    const bridgedHost = h("div", {});
+    const bridgedList = list<BridgeChoice & { id: string }>(bridgedHost, choice => JSON.stringify([host.language(), choice.name, choice.device, choice.title, choice.icon]), choice => {
+      const title = choice.title ?? t("hubSharePassThrough");
+      const input = h("input", { type: "checkbox", switch: true, role: "switch", "aria-label": title });
+      input.addEventListener("change", () => {
+        const kept = (latest.share.noBridged ?? []).filter(name => name !== choice.name);
+        if (!input.checked) kept.push(choice.name);
+        void saveShare(latest.id, { ...latest.share, noBridged: kept });
+      });
+      return {
+        root: h("label", { class: "device-row share-server-row" },
+          h("span", { class: "action-icon" }, anyIcon(choice.icon)),
+          h("div", { class: "device-row-text" }, h("strong", {}, title), h("span", { class: "setting-note" }, fill(t("hubShareFromDevice"), { device: choice.device }))),
+          h("div", { class: "device-end" }, ownSwitch(input))),
+        update(): void {
+          input.checked = !latest.share.noBridged?.includes(choice.name);
+        },
+      };
+    });
     // Customize opens the choices to keep something back. Each device keeps its own while the view stays.
     const customize = disclosure({
       label: [bind(h("span", { class: "setting-label" }), "hubShareCustomize"), bind(h("span", { class: "setting-note" }), "hubShareCustomizeNote")],
-    }, passRow, serverHost, noServers);
+    }, passRow, serverHost, noServers, bridgedHost);
 
     const status = h("span", { class: "section-summary share-status", role: "status" });
     const tip = bind(bind(h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info")), "hubShareTip", "data-tip"), "hubShareTip", "aria-label");
@@ -2879,11 +2902,12 @@ export function mountDevices(host: Host) {
       panel: tabColumn(body, head),
       update(current: RemoteDevice): { ready: boolean; shared: boolean } {
         latest = current;
-        const kept = keptBack(current.share);
+        const kept = keptBack(current);
         setText(summary, kept === 0 ? t("hubShareEverything") : kept === 1 ? t("hubShareExceptOne") : fill(t("hubShareExcept"), { count: kept }));
         passInput.checked = !current.share.noPassThrough;
         serverList.sync(providerServers);
-        noServers.hidden = providerServers.length > 0;
+        bridgedList.sync((current.shareBridged ?? []).map(choice => ({ ...choice, id: choice.name })));
+        noServers.hidden = providerServers.length > 0 || (current.shareBridged?.length ?? 0) > 0;
         const shared = current.shareServices > 0;
         const ready = shared && current.online === true && current.shareChannels > 0;
         fadeText(status, current.online === false ? t("routeNotAvailable") : !shared ? t("hubShareNothingOn") : ready ? t("hubShareReady") : t("hubShareConnecting"));

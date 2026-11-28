@@ -315,6 +315,9 @@ pub enum Request {
     WindowReady,
     /// Checks now whether a device that this one controls answers, and answers whether it does.
     CheckDevice { id: String },
+    /// The address of this Mac on its tailnet, so the device that controls it can reach it when
+    /// the two are not on one network. Nothing when this Mac is on no tailnet.
+    GetTailnetAddress,
     /// Whether the network of a device that this one controls inspects encrypted traffic: a TLS
     /// handshake through its Pass-through, checked against the trust store of this Mac. It sends no
     /// request. The answer is kept for the session, and `again` runs the check anew.
@@ -521,6 +524,8 @@ impl Request {
             // The list says what each server is, never where it sends or its key, and gives model names only
             // to a device with Providers. Pairing is enough to ask.
             Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
+            // The controller reaches this Mac over SSH already. It learns one more address of it.
+            Self::GetTailnetAddress => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Screen,
             Self::ListFiles { .. } | Self::StatFile { .. } | Self::ReadFileChunk { .. } => {
@@ -730,6 +735,7 @@ impl Request {
             | Self::HasProviderKey { .. }
             | Self::GetProviderLog
             | Self::GetSharedProviders
+            | Self::GetTailnetAddress
             | Self::ListProviderModels { .. }
             | Self::CheckPassThrough { .. }
             | Self::GetHubShares
@@ -991,6 +997,7 @@ impl Request {
             | Self::GetProviderLog
             | Self::LaunchWithProvider { .. }
             | Self::GetSharedProviders
+            | Self::GetTailnetAddress
             | Self::ListProviderModels { .. }
             | Self::PreviewProxyCommand { .. }
             | Self::CopyProxyCommand { .. }
@@ -1856,6 +1863,12 @@ async fn run(
                 Err("unsupported")
             }
         }
+        Request::GetTailnetAddress => {
+            #[cfg(unix)]
+            return json(crate::remote::authorized_keys::tailnet_address(&crate::proxy::own_interfaces()).map(|address| address.to_string()));
+            #[cfg(not(unix))]
+            json(None::<String>)
+        }
         Request::CheckDevice { id } => {
             #[cfg(unix)]
             return tauri::async_runtime::spawn_blocking({
@@ -1980,6 +1993,14 @@ async fn run(
                         let ready: serde_json::Map<String, Value> = std::iter::once(Shared::PassThrough)
                             .filter(|_| shares.pass_through)
                             .chain(shares.providers.iter().map(|server| Shared::Provider(server.id.clone())))
+                            // A service the hub bridges from another device it controls, by its name `via:<device>:<service>`.
+                            .chain(shares.bridged.iter().flat_map(|bridged| {
+                                let device = bridged.device.clone();
+                                std::iter::once(Shared::bridged(&device, Shared::PassThrough))
+                                    .filter(|_| bridged.pass_through)
+                                    .chain(bridged.providers.iter().map(move |server| Shared::bridged(&device, Shared::Provider(server.id.clone()))))
+                                    .collect::<Vec<_>>()
+                            }))
                             .map(|shared| (shared.argument(), Value::Bool(service.hub_ready(&hub, &shared))))
                             .collect();
                         serde_json::json!({ "hub": hub, "name": name, "shares": shares, "ready": ready })
@@ -2387,8 +2408,8 @@ async fn run(
                 Some(proxy::Route::DevicePlan { device }) => {
                     return pass_through_route(app, controller, &settings, &id, Through::Device(device), Mode::Open).await.map(|_| Value::Null)
                 }
-                Some(proxy::Route::HubPassThrough { hub }) => {
-                    return pass_through_route(app, controller, &settings, &id, Through::Hub(hub), Mode::Open).await.map(|_| Value::Null)
+                Some(proxy::Route::HubPassThrough { hub, via }) => {
+                    return pass_through_route(app, controller, &settings, &id, Through::Hub(hub, via), Mode::Open).await.map(|_| Value::Null)
                 }
                 _ => {}
             }
@@ -2420,7 +2441,7 @@ async fn run(
                 // Only a desktop app whose saved route leaves through another device, and only the launch that lost its port.
                 let through = match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
                     Some(proxy::Route::DevicePlan { device }) => Through::Device(device),
-                    Some(proxy::Route::HubPassThrough { hub }) => Through::Hub(hub),
+                    Some(proxy::Route::HubPassThrough { hub, via }) => Through::Hub(hub, via),
                     _ => return Err("reopenNothing"),
                 };
                 let client = id.clone();
@@ -2709,7 +2730,7 @@ async fn route_line(
             RouteLine { shown: command, secret: None, session: None, keyed: false }
         }
         proxy::Route::DevicePlan { device } => pass_through_route(app, controller, settings, id, Through::Device(device), mode).await?.ok_or("proxyLaunchFailed")?,
-        proxy::Route::HubPassThrough { hub } => pass_through_route(app, controller, settings, id, Through::Hub(hub), mode).await?.ok_or("proxyLaunchFailed")?,
+        proxy::Route::HubPassThrough { hub, via } => pass_through_route(app, controller, settings, id, Through::Hub(hub, via), mode).await?.ok_or("proxyLaunchFailed")?,
         proxy::Route::Provider { .. } | proxy::Route::DeviceProvider { .. } | proxy::Route::HubProvider { .. } => {
             provider_route(app, preferences, providers, id, None, mode).await?.ok_or("proxyLaunchFailed")?.into()
         }
@@ -2781,23 +2802,28 @@ async fn provider_route(
             }))
             .await
         }
-        // The hub said what it shares, with the model names. Its key stays there.
-        proxy::Route::HubProvider { hub, server } => {
+        // The hub said what it shares, with the model names. Its key stays there, or at the device `via`
+        // that serves it, which the hub bridges.
+        proxy::Route::HubProvider { hub, server, via } => {
             let app = app.clone();
             blocking(Box::new(move || {
+                use crate::remote::stream::Service as Shared;
                 let service = app.state::<Service>();
                 let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
-                let mut stand_in = shared
-                    .providers
-                    .iter()
-                    .find(|shared| shared.id == server)
-                    .ok_or("hubNotShared")?
-                    .stand_in()?;
+                let servers = match &via {
+                    None => &shared.providers,
+                    Some(via) => &shared.bridged_from(via).ok_or("hubNotShared")?.providers,
+                };
+                let mut stand_in = servers.iter().find(|shared| shared.id == server).ok_or("hubNotShared")?.stand_in()?;
                 let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
                 let shell = crate::actions::login_shell();
-                let scope = Scope::Hub { hub: hub.clone(), service: crate::remote::stream::Service::Provider(server.clone()).argument() };
+                let shared_service = match &via {
+                    None => Shared::Provider(server.clone()),
+                    Some(via) => Shared::bridged(via, Shared::Provider(server.clone())),
+                };
+                let scope = Scope::Hub { hub: hub.clone(), service: shared_service.argument() };
                 let delivery = mode.delivery(&id, scope, &saved_route);
-                providers.launch_device(&hub, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, service.hub_streams()?)
+                providers.launch_device(&hub, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, service.hub_streams_via(via)?)
             }))
             .await
         }
@@ -2838,8 +2864,9 @@ enum Through {
     /// A paired device that this Mac controls.
     Device(String),
     /// The hub that controls this device, over the links it opened here: this device never
-    /// connects to the hub.
-    Hub(String),
+    /// connects to the hub. With a second id, the Pass-through of that other device, which the hub
+    /// bridges.
+    Hub(String, Option<String>),
 }
 
 /// Opens, copies, or shows a client whose plan leaves through the Pass-through of a device or of the
@@ -2865,18 +2892,25 @@ async fn pass_through_route(
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<Service>();
         let (place, streams, scope) = match through {
-            Through::Hub(hub) => {
+            Through::Hub(hub, via) => {
+                use crate::remote::stream::Service as Shared;
                 if mode != Mode::Preview {
                     let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
-                    if !shared.pass_through {
-                        return Err("hubNotShared");
-                    }
-                    if !shared.pass_through_on {
-                        return Err("passThroughOffOn");
+                    match &via {
+                        // The hub bridges only a Pass-through that is on there.
+                        Some(via) => {
+                            if !shared.bridged_from(via).is_some_and(|bridged| bridged.pass_through) {
+                                return Err("hubNotShared");
+                            }
+                        }
+                        None if !shared.pass_through => return Err("hubNotShared"),
+                        None if !shared.pass_through_on => return Err("passThroughOffOn"),
+                        None => {}
                     }
                 }
-                let scope = Scope::Hub { hub: hub.clone(), service: crate::remote::stream::Service::PassThrough.argument() };
-                (hub, service.hub_streams()?, scope)
+                let shared_service = via.as_deref().map_or(Shared::PassThrough, |via| Shared::bridged(via, Shared::PassThrough));
+                let scope = Scope::Hub { hub: hub.clone(), service: shared_service.argument() };
+                (hub, service.hub_streams_via(via)?, scope)
             }
             Through::Device(device) => {
                 if mode != Mode::Preview {
@@ -2933,11 +2967,11 @@ pub(crate) fn restore_place(
             service.device(device).ok_or("restartRouteGone")?;
             Ok((device.clone(), service.device_streams()?))
         }
-        proxy::Route::HubPassThrough { hub } => {
+        proxy::Route::HubPassThrough { hub, via } => {
             if !service.hub_controls(hub) {
                 return Err("restartRouteGone");
             }
-            Ok((hub.clone(), service.hub_streams()?))
+            Ok((hub.clone(), service.hub_streams_via(via.clone())?))
         }
         _ => Err("restartRouteChanged"),
     }
@@ -2963,14 +2997,17 @@ pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(St
         let Ok(settings) = controller.lock().map(|tools| tools.activity.preferences().proxy) else {
             return;
         };
-        let through_hub = settings.apps.iter().any(|entry| entry.id == id && matches!(entry.route, proxy::Route::HubPassThrough { .. }));
-        let outcome = if through_hub {
+        let through_hub = settings.apps.iter().find(|entry| entry.id == id).and_then(|entry| match &entry.route {
+            proxy::Route::HubPassThrough { via, .. } => Some(via.clone()),
+            _ => None,
+        });
+        let outcome = if let Some(via) = through_hub {
             // The hub tells this device what it shares once it reaches it, a moment after launch.
             let deadline = std::time::Instant::now() + HUB_SHARE_WAIT;
             while app.state::<Service>().hub_share(&device).is_none() && std::time::Instant::now() < deadline {
                 tokio_sleep(std::time::Duration::from_millis(500)).await;
             }
-            pass_through_route(&app, &controller, &settings, &id, Through::Hub(device.clone()), Mode::Open).await
+            pass_through_route(&app, &controller, &settings, &id, Through::Hub(device.clone(), via), Mode::Open).await
         } else {
             pass_through_route(&app, &controller, &settings, &id, Through::Device(device.clone()), Mode::Open).await
         };
@@ -3373,6 +3410,14 @@ mod tests {
             assert_eq!(authorize(origin(others), &parsed, &preferences), Err("notPermitted"), "{value}");
             let paired = authorize(origin(Level::Paired), &parsed, &preferences);
             assert_eq!(paired.is_ok(), capability == Capability::Mailbox, "{value}");
+        }
+        // What any paired device may ask, whatever its level, an empty Custom too: who answers, and its tailnet address.
+        for value in [json!({"command": "getSession"}), json!({"command": "getTailnetAddress"}), json!({"command": "getSharedProviders"})] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::Paired, "{value}");
+            for level in [Level::Paired, Level::custom([])] {
+                assert_eq!(authorize(origin(level), &parsed, &preferences), Ok(()), "{value}");
+            }
         }
         // No level reaches a Local-only request, the setting of a level among them.
         let set = request(json!({"command": "setPeerPermissions", "args": {"id": DEVICE, "level": {"kind": "full"}, "screen": true}}));
@@ -4333,6 +4378,16 @@ mod tests {
         assert!(shared.is_read() && !shared.runs_on_viewer() && shared.may_be_called_remotely());
         assert_eq!(allowed(NONE, &shared, &preferences), Ok(()));
         assert_eq!(plan(&Route::Device("d".into()), &shared), Plan::Forward("d".into()));
+    }
+
+    #[test]
+    fn a_paired_device_may_ask_for_the_tailnet_address_and_the_devices_view_never_does() {
+        let preferences = Preferences::default();
+        // The controller asks it natively, never through `RemoteCall`, and it changes nothing.
+        let asked = request(json!({"command": "getTailnetAddress"}));
+        assert_eq!(asked.access(&preferences), Access::Paired);
+        assert!(asked.is_read() && !asked.runs_on_viewer() && !asked.may_be_called_remotely());
+        assert_eq!(allowed(NONE, &asked, &preferences), Ok(()));
     }
 
     #[test]
