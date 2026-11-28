@@ -1416,13 +1416,13 @@ impl Service {
     /// Opens a pairing window with the permissions that the user chose here. It reads the
     /// system, so call it off the main thread.
     pub fn open_pairing(&self, level: Level, screen: bool) -> Result<Opened, &'static str> {
-        self.running()?.pairing.open(PeerPermissions { level: level.normalized(), screen, shell: false })
+        self.running()?.pairing.open(PeerPermissions::new(level, screen))
     }
 
 
     /// Changes what the device that pairs next may do, while the window stays open.
     pub fn set_pairing_permissions(&self, level: Level, screen: bool) -> Result<(), &'static str> {
-        self.running()?.pairing.set_permissions(PeerPermissions { level: level.normalized(), screen, shell: false })
+        self.running()?.pairing.set_permissions(PeerPermissions::new(level, screen))
     }
 
     pub fn close_pairing(&self) -> Result<(), &'static str> {

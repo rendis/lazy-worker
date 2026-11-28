@@ -363,11 +363,7 @@ mod tests {
 
         fn open(&self, control: bool, applications: bool, actions: bool) -> String {
             self.pairing
-                .open(PeerPermissions {
-                    level: crate::capabilities::Level::from_legacy(control, applications, actions, false),
-                    screen: false,
-                    shell: false,
-                })
+                .open(PeerPermissions::new(crate::capabilities::Level::from_legacy(control, applications, actions, false), false))
                 .unwrap()
                 .code
         }
@@ -469,11 +465,7 @@ mod tests {
         assert_eq!(peer.name, "Laptop");
         assert_eq!(
             peer.permissions,
-            PeerPermissions {
-                level: crate::capabilities::Level::from_legacy(true, false, true, false),
-                screen: false,
-                shell: false
-            }
+            PeerPermissions::new(crate::capabilities::Level::from_legacy(true, false, true, false), false)
 
         );
         let authorized = rig.authorized();
@@ -506,6 +498,7 @@ mod tests {
             level: crate::capabilities::Level::from_legacy(true, true, false, false),
             screen: true,
             shell: true,
+            custom: Some(vec![crate::capabilities::Capability::Tools, crate::capabilities::Capability::Applications]),
         };
         rig.pairing.set_permissions(chosen.clone()).unwrap();
         assert_eq!(rig.pairing.state().attempts_left, attempts);

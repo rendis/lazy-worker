@@ -188,13 +188,13 @@ impl Level {
     }
 }
 
-fn write_list<S: Serializer>(capabilities: &[Capability], serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn write_list<S: Serializer>(capabilities: &[Capability], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(capabilities)
 }
 
 /// Reads a list of capability names. A name this version does not know, which a later version
 /// wrote, is dropped, so the list never grants more than this version can check.
-fn read_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Capability>, D::Error> {
+pub(crate) fn read_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Capability>, D::Error> {
     let names = Vec::<String>::deserialize(deserializer)?;
     if names.len() > 64 {
         return Err(serde::de::Error::custom("too many capabilities"));

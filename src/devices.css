@@ -103,10 +103,16 @@
 .device-row-text strong { font-size: 14.5px; }
 /* A controller row keeps its height: its status is one line too. Its chips take the width they need first. */
 .controller-row .device-row-text { min-width: 120px; }
-/* One line: the level as a choice, then the screen and what is granted for a time. Without room, the chips show their
-   icons first, and the level its icons too only when that is not enough. */
-.controller-row[data-compact] .chip-label, .permission-chip[data-long] .chip-label, .controller-row[data-compact="all"] .level-word { display: none; }
-.controller-row[data-compact] .permission-chips { grid-template-columns: repeat(3, auto); }
+/* One line: the level as a choice, then the screen and what is granted for a time, always with their words. Without room
+   on the line of the name, they take a line of their own under it, and the chips go under the level when even that is narrow. */
+.permission-chip[data-long] .chip-label { display: none; }
+.controller-controls { display: contents; }
+.controller-controls[hidden] { display: none; }
+.controller-row[data-stacked] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 12px; row-gap: 8px; }
+.controller-row[data-stacked] > .device-kind { grid-row: 1; grid-column: 1; }
+.controller-row[data-stacked] > .device-row-text { grid-row: 1; grid-column: 2; }
+.controller-row[data-stacked] > .controller-controls { display: flex; flex-wrap: wrap; grid-row: 2; grid-column: 2 / -1; gap: 8px 12px; }
+.controller-row[data-stacked] > .device-confirm { grid-row: 1; grid-column: 3 / -1; }
 /* The options share one width, the widest word's. Custom reserves the room of its longest count (`.level-room`), so the
    level has one width in every row, and the levels and chips of the rows line up. */
 .controller-row .level-choice { flex: none; }
