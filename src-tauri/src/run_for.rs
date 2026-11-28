@@ -4,17 +4,6 @@
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "macos")]
-#[path = "run_for/macos.rs"]
-mod platform;
-
-#[cfg(not(target_os = "macos"))]
-#[path = "run_for/unsupported.rs"]
-mod platform;
-
-/// Watches a process of this Mac and says when it has ended, without signaling it.
-pub use platform::ProcessExit;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunMode {
@@ -97,7 +86,7 @@ pub fn seconds_left(end: Instant) -> u64 {
     remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)
 }
 
-/// What ends a running session. `W` watches a process, through the adapter of each platform.
+/// What ends a running session. `W` watches a process: `Processes::watch_exit` of the platform.
 pub enum End<W> {
     Stopped,
     At(Instant),

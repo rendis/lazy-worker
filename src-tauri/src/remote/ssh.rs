@@ -1743,8 +1743,8 @@ mod tests {
         }
 
         /// The app's check, with the sshd of the test, which runs as this user.
-        fn confirms(&self, stream: &std::os::unix::net::UnixStream, claim: crate::remote::askpass::Claim) -> Result<(), &'static str> {
-            crate::remote::askpass::check_under(stream, claim, crate::remote::our_uid())
+        fn confirms(&self, caller: Option<&crate::remote::askpass::Caller>, claim: crate::remote::askpass::Claim) -> Result<(), &'static str> {
+            crate::remote::askpass::check_under(caller, claim, &crate::platform::this_user())
         }
 
         fn askpass(
@@ -1934,7 +1934,7 @@ mod tests {
             eprintln!("skipped: the app socket does not fit where the program looks for it");
             return None;
         }
-        let app = Server::start(layout.socket_file(), peers.clone(), log.clone(), pairing, answering).ok()?;
+        let app = Server::start(layout.socket_file(), peers.clone(), log.clone(), pairing, answering, crate::platform::system().processes).ok()?;
         write_config(&layout).ok()?;
         Some(Rig { base, remote, layout, identity, log, app, answered, home, tokens, destination, peers, provider, pass_through, hub_channels })
     }
@@ -3115,7 +3115,8 @@ mod tests {
 
     /// The children of a process, as the kernel lists them.
     fn children_of(pid: i32) -> Vec<i32> {
-        crate::remote::procs::table().into_iter().filter(|process| process.ppid == pid).map(|process| process.pid).collect()
+        let processes = crate::platform::system().processes;
+        processes.list_own().into_iter().filter(|process| process.parent.0 as i32 == pid).map(|process| process.pid.0 as i32).collect()
     }
 
     /// The whole shell path with the built program as the terminal program: a token that the app
@@ -3154,10 +3155,11 @@ mod tests {
         assert!(children_of(program_pid).is_empty(), "the terminal program started {:?}", children_of(program_pid));
         // SAFETY: `getpid` takes no arguments.
         let app = unsafe { libc::getpid() };
-        let ssh: Vec<i32> = children_of(app).into_iter().filter(|&pid| crate::remote::procs::program(pid).is_some_and(|path| path == Path::new(SSH))).collect();
+        let processes = crate::platform::system().processes;
+        let ssh: Vec<i32> = children_of(app).into_iter().filter(|&pid| processes.program(crate::platform::ProcessId(pid as u32)).is_some_and(|path| path == Path::new(SSH))).collect();
         assert!(!ssh.is_empty(), "the app runs the ssh of the shell");
         for pid in ssh {
-            let args = crate::remote::procs::arguments(pid).unwrap();
+            let args = processes.arguments(crate::platform::ProcessId(pid as u32)).unwrap();
             let args: Vec<String> = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
             assert_eq!(args.last().map(String::as_str), Some("lw"), "{args:?}");
             // The one path is the host file, under the app's folder, which may hold the account's name.

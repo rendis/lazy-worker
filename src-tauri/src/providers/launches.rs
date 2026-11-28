@@ -11,6 +11,7 @@
 //! again is not taken for the old one). A proxy key or a token lives in memory only, so a keyed
 //! launch is never restored: it is listed so its card can say to open it again.
 
+use crate::platform::{ProcessId, ProcessIdentity, Processes};
 use crate::proxy::Route;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -135,13 +136,13 @@ pub fn load(directory: &Path) -> Vec<Remembered> {
 }
 
 /// True while the process of `entry` runs: the same id, started at the same time.
-pub fn alive(entry: &Remembered) -> bool {
-    crate::remote::procs::info(entry.pid).is_some_and(|process| process.start == entry.started)
+pub fn alive(processes: &dyn Processes, entry: &Remembered) -> bool {
+    u32::try_from(entry.pid).is_ok_and(|pid| processes.alive(&ProcessIdentity { pid: ProcessId(pid), started: entry.started }))
 }
 
 /// When the process `pid` of this user started, while it runs.
-pub fn started(pid: i32) -> Option<(u64, u64)> {
-    crate::remote::procs::info(pid).map(|process| process.start)
+pub fn started(processes: &dyn Processes, pid: i32) -> Option<(u64, u64)> {
+    processes.info(ProcessId(u32::try_from(pid).ok()?)).map(|process| process.started)
 }
 
 #[cfg(test)]
@@ -195,13 +196,16 @@ mod tests {
 
     #[test]
     fn a_process_is_alive_only_with_the_same_start() {
-        let mut child = crate::spawn::command("/bin/sleep").arg("30").spawn().unwrap();
-        let pid = child.id() as i32;
-        let start = started(pid).unwrap();
-        assert!(alive(&Remembered { pid, started: start, ..entry("f1") }));
-        assert!(!alive(&Remembered { pid, started: (start.0 + 1, start.1), ..entry("f1") }));
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(!alive(&Remembered { pid, started: start, ..entry("f1") }));
+        let processes = crate::platform::fake::Processes::default();
+        let process = processes.start(4243);
+        let pid = 4243;
+        let start = started(&processes, pid).unwrap();
+        assert_eq!(start, process.started);
+        assert!(alive(&processes, &Remembered { pid, started: start, ..entry("f1") }));
+        assert!(!alive(&processes, &Remembered { pid, started: (start.0 + 1, start.1), ..entry("f1") }));
+        assert!(!alive(&processes, &Remembered { pid: -1, started: start, ..entry("f1") }));
+        processes.end(process.pid);
+        assert!(!alive(&processes, &Remembered { pid, started: start, ..entry("f1") }));
+        assert_eq!(started(&processes, pid), None);
     }
 }

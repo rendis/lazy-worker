@@ -1,5 +1,6 @@
 use super::{CaffeinateSettings, RunningProcess};
-use crate::run_for::{ProcessExit, RunMode};
+use crate::platform::{ExitWatch, ProcessId, Processes};
+use crate::run_for::RunMode;
 use std::{
     path::Path,
     process::{self, Child, Stdio},
@@ -62,12 +63,12 @@ pub struct Worker {
 
 enum Target {
     None,
-    Process(ProcessExit),
+    Process(Box<dyn ExitWatch>),
 }
 
 impl Worker {
-    pub fn start(settings: &CaffeinateSettings) -> Result<Self, &'static str> {
-        let target = Target::watch_process(settings)?;
+    pub fn start(settings: &CaffeinateSettings, processes: &dyn Processes) -> Result<Self, &'static str> {
+        let target = Target::watch_process(settings, processes)?;
         let assertion = Assertion::start(settings)?;
         Ok(Self { assertion, target })
     }
@@ -76,9 +77,10 @@ impl Worker {
         &mut self,
         settings: &CaffeinateSettings,
         target_changed: bool,
+        processes: &dyn Processes,
     ) -> Result<(), &'static str> {
         let target = target_changed
-            .then(|| Target::watch_process(settings))
+            .then(|| Target::watch_process(settings, processes))
             .transpose()?;
         // Prepare the new assertion before replacing the one that protects the current target.
         let mut assertion = Assertion::start(settings)?;
@@ -97,18 +99,18 @@ impl Worker {
             return Ok(false);
         }
 
-        match &self.target {
+        match &mut self.target {
             Target::None => Ok(true),
-            Target::Process(process) => process.is_running(),
+            Target::Process(process) => process.running(),
         }
     }
 }
 
 impl Target {
-    fn watch_process(settings: &CaffeinateSettings) -> Result<Self, &'static str> {
+    fn watch_process(settings: &CaffeinateSettings, processes: &dyn Processes) -> Result<Self, &'static str> {
         if settings.run.mode == RunMode::Process {
             let pid = settings.run.pid.ok_or("runForInvalidPid")?;
-            return Ok(Self::Process(ProcessExit::watch(pid)?));
+            return Ok(Self::Process(processes.watch_exit(ProcessId(pid))?));
         }
         Ok(Self::None)
     }
@@ -170,16 +172,18 @@ mod tests {
         let mut settings = CaffeinateSettings::default();
         settings.run.mode = RunMode::Process;
         settings.run.pid = Some(child.id());
-        let mut worker = Worker::start(&settings).unwrap();
+        let system = crate::platform::system();
+        let processes = &*system.processes;
+        let mut worker = Worker::start(&settings, processes).unwrap();
         let old_assertion = worker.assertion.child.id();
-        worker.reconfigure(&settings, false).unwrap();
+        worker.reconfigure(&settings, false, processes).unwrap();
         assert_ne!(worker.assertion.child.id(), old_assertion);
 
         let mut missing_process = settings.clone();
         missing_process.run.pid = Some(i32::MAX as u32);
         let new_assertion = worker.assertion.child.id();
         assert_eq!(
-            worker.reconfigure(&missing_process, true),
+            worker.reconfigure(&missing_process, true, processes),
             Err("runForProcessUnavailable")
         );
         assert_eq!(worker.assertion.child.id(), new_assertion);
