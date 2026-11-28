@@ -179,6 +179,7 @@ export class ModelPicker {
     if (!this.open) this.combo.value = this.shown();
     else if (this.signature() !== this.listed) this.renderList(false);
     if (!this.typing) this.field.value = choices.value;
+    this.combo.title = this.shown();
     this.combo.setAttribute("aria-label", choices.label);
     this.list.setAttribute("aria-label", choices.label);
     this.field.setAttribute("aria-label", choices.label);
@@ -240,6 +241,7 @@ export class ModelPicker {
     this.combo.setAttribute("aria-expanded", "false");
     this.highlight(null, false);
     this.combo.value = this.shown();
+    this.combo.title = this.combo.value;
   }
 
   /** Opens below the field, or above it when the scroll area has more room there. */
@@ -584,7 +586,10 @@ export function mountProviders(host: ProvidersHost) {
     word("span", "providerDeleteConfirm", { class: "setting-note provider-warning" }),
     word("button", "remove", { type: "button", class: "text-link danger-link", "data-confirm-delete": "" }),
     word("button", "cancel", { type: "button", class: "text-link", "data-keep-server": "" }));
-  const save = h("button", { type: "button", class: "open-button" }, icon("check"), word("span", "save"));
+  // A new server saves and starts in one step. A saved one keeps its state, because the person may have it off on purpose.
+  const saveWord = word("span", "save");
+  const startWord = word("span", "providerSaveAndStart");
+  const save = h("button", { type: "button", class: "open-button" }, icon("check"), saveWord, startWord);
   const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteButton, deleteConfirm, saveError, save);
   panel.append(iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gated, footer);
 
@@ -790,6 +795,8 @@ export function mountProviders(host: ProvidersHost) {
     deleteButton.disabled = Boolean(locked) || draft.busy;
     deleteConfirm.hidden = !draft.saved || !draft.deleting;
     saveError.textContent = draft.error && !portProblem() ? t(draft.error) : "";
+    saveWord.hidden = !draft.saved;
+    startWord.hidden = Boolean(draft.saved);
     save.disabled = !open || draft.busy || Boolean(locked) || Boolean(problem) || !current.name;
   }
 
@@ -837,7 +844,9 @@ export function mountProviders(host: ProvidersHost) {
   }
 
   function serverCard(server: ProviderServerState): Card {
-    const tag = h("span", { class: "provider-tag" }, templateName(server.template));
+    const tagName = templateName(server.template);
+    // One line with an ellipsis, and a tip with the full name, as every name in a row.
+    const tag = h("span", { class: "tip provider-tag-wrap", "data-tip": tagName }, h("span", { class: "provider-tag" }, tagName));
     const portText = h("span", { class: "proxy-card-port" });
     const status = h("span", { class: "status", role: "status" });
     const timer = sessionTimer();
@@ -1027,6 +1036,7 @@ export function mountProviders(host: ProvidersHost) {
     render();
     host.openModal(trigger);
     if (!next.saved) suggestNew(next);
+    scheduleTest(0);
   }
 
   function suggestNew(next: Draft): void {
@@ -1060,9 +1070,21 @@ export function mountProviders(host: ProvidersHost) {
     if (draft && !draft.saved && draft.test !== "testing") draft.test = undefined;
   }
 
+  let testTimer = 0;
+  /** The Test runs by itself once the person stops typing, and when the template or an address changes. */
+  function scheduleTest(delay = 700): void {
+    window.clearTimeout(testTimer);
+    if (!draft || draft.saved && !key.value.trim()) return;
+    testTimer = window.setTimeout(() => void runTest(), delay);
+  }
+
+  /** What a Test depends on, so a result of an older question is dropped. */
+  const testInput = () => JSON.stringify([draft && effective(), key.value.trim()]);
+
   async function runTest(): Promise<void> {
     if (!draft || !canTest()) return;
     const current = draft;
+    const asked = testInput();
     current.test = "testing";
     render();
     let result: ProviderTest;
@@ -1077,6 +1099,12 @@ export function mountProviders(host: ProvidersHost) {
       };
     }
     if (draft !== current) return;
+    if (testInput() !== asked) {
+      current.test = undefined;
+      render();
+      scheduleTest(0);
+      return;
+    }
     current.test = result;
     // A model the template left empty takes the first one the provider lists.
     const models = current.server.models;
@@ -1117,6 +1145,10 @@ export function mountProviders(host: ProvidersHost) {
       }
       key.value = "";
       await refresh(true);
+      if (!current.saved) {
+        const created = servers.find(server => server.id === saved.id);
+        if (created && !created.on) await setActive(created);
+      }
       if (draft === current) host.closeModal();
     } catch (error) {
       current.error = errorKey(error, "saveFailed");
@@ -1248,6 +1280,7 @@ export function mountProviders(host: ProvidersHost) {
     draft.error = undefined;
     for (const picker of Object.values(pickers)) picker.reset();
     render();
+    scheduleTest();
   });
   iconChoices.addEventListener("click", event => {
     const choice = (event.target as Element).closest<HTMLElement>("[data-icon]")?.dataset.icon;
@@ -1268,6 +1301,7 @@ export function mountProviders(host: ProvidersHost) {
     draft.workspace = clean;
     untested();
     render();
+    scheduleTest();
   });
   for (const [field, input] of [["anthropicUrl", anthropicUrl], ["responsesUrl", responsesUrl]] as const) {
     input.addEventListener("input", () => {
@@ -1275,17 +1309,25 @@ export function mountProviders(host: ProvidersHost) {
       draft.server[field] = input.value.trim() || null;
       untested();
       render();
+      scheduleTest();
     });
   }
   key.addEventListener("input", () => {
     untested();
     if (draft) draft.error = undefined;
     render();
+    scheduleTest();
   });
   key.addEventListener("keydown", event => {
-    if (event.key === "Enter") void runTest();
+    if (event.key === "Enter") {
+      window.clearTimeout(testTimer);
+      void runTest();
+    }
   });
-  test.addEventListener("click", () => void runTest());
+  test.addEventListener("click", () => {
+    window.clearTimeout(testTimer);
+    void runTest();
+  });
   replace.addEventListener("click", () => {
     if (!draft) return;
     draft.keyMode = "enter";
@@ -1335,6 +1377,7 @@ export function mountProviders(host: ProvidersHost) {
     draft.server.keyHeader = (event.target as HTMLInputElement).value as ProviderKeyHeader;
     untested();
     render();
+    scheduleTest();
   });
   for (const list of [headerList, envList]) {
     list.addEventListener("input", event => {
