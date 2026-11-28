@@ -224,6 +224,10 @@ pub enum Request {
     /// device takes the key of the sender out, as Remove does here. It names no device: the sender
     /// is the only one it removes, so it only ever takes access away.
     LeaveDevice,
+    /// Brings back a device that was forgotten while it was out of reach, before it got the request.
+    UndoForgetDevice { id: String },
+    /// Stops asking a device forgotten out of reach to take this Mac's key out. The person removes it there.
+    DropForgetDevice { id: String },
     CutAllAccess,
     AllowPasswordLogin,
     EnableRemoteAccess,
@@ -599,6 +603,8 @@ impl Request {
             | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::UndoForgetDevice { .. }
+            | Self::DropForgetDevice { .. }
             | Self::CutAllAccess
             | Self::AllowPasswordLogin
             | Self::EnableRemoteAccess
@@ -786,6 +792,8 @@ impl Request {
             | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::UndoForgetDevice { .. }
+            | Self::DropForgetDevice { .. }
             | Self::LeaveDevice
             | Self::CutAllAccess
             | Self::AllowPasswordLogin
@@ -945,6 +953,8 @@ impl Request {
             | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::UndoForgetDevice { .. }
+            | Self::DropForgetDevice { .. }
             | Self::LeaveDevice
             | Self::CutAllAccess
             | Self::AllowPasswordLogin
@@ -2104,6 +2114,7 @@ async fn run(
                     socket: service.socket(),
                     pairing: service.pairing_state(),
                     devices: service.remote_devices(),
+                    leaving: service.leaving_devices(),
                     warnings: service.warnings(),
                     home: service.home(),
                     providers: provider_ids,
@@ -2115,6 +2126,7 @@ async fn run(
                 socket: devices::Socket::unavailable("unsupported"),
                 pairing: devices::Pairing::closed(),
                 devices: Vec::new(),
+                leaving: Vec::new(),
                 warnings: Vec::new(),
                 home: None,
                 providers: provider_ids,
@@ -2292,21 +2304,27 @@ async fn run(
                 Err("unsupported")
             }
         }
-        Request::ForgetDevice { id } => {
+        // Forgetting a device, and bringing back or dropping one forgotten while it was out of reach.
+        request @ (Request::ForgetDevice { .. } | Request::UndoForgetDevice { .. } | Request::DropForgetDevice { .. }) => {
             #[cfg(unix)]
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
                     move || {
-                        let forgotten = app
-                            .state::<crate::remote::service::Service>()
-                            .forget_device(&id);
+                        let service = app.state::<crate::remote::service::Service>();
+                        let id = match request {
+                            Request::UndoForgetDevice { id } => return service.undo_forget(&id).map(|()| None),
+                            Request::DropForgetDevice { id } => return service.drop_forget(&id).map(|()| None),
+                            Request::ForgetDevice { id } => id,
+                            _ => return Err("workerUnavailable"),
+                        };
+                        let forgotten = service.forget_device(&id);
                         // The window of a device that is forgotten has nothing left to talk to.
                         crate::remote::window::close(&app, &id);
                         // So are the transfers that were on their way to it, and its mailbox.
                         crate::remote::mailbox::forget(&app, &crate::remote::mailbox::Party::Device(id.clone()));
                         app.state::<crate::remote::transfers::Transfers>().stop_device(&id);
-                        forgotten
+                        forgotten.map(Some)
                     }
                 })
                 .await
@@ -2314,7 +2332,7 @@ async fn run(
             );
             #[cfg(not(unix))]
             {
-                let _ = id;
+                let _ = request;
                 Err("unsupported")
             }
         }
