@@ -8,6 +8,7 @@ This guide covers running, building, and releasing Lazy Worker. To propose a cha
 | --- | --- |
 | `src/` | The panel: TypeScript and CSS, no framework. `modules.ts` registers each tool, `messages.ts` holds the English and Spanish strings, and `desktop.ts` is the bridge to the native app. |
 | `src-tauri/src/` | The native app in Rust: the menu bar, the panel window, preferences, updates, and one module per tool. |
+| `src-tauri/src/platform/` | Every system concern: one trait per intent, the macOS adapters, the unsupported adapter for other systems, and the test fakes. |
 | `src-tauri/native/` | The Swift helper. It posts Activity's pointer events and detects screen sharing. |
 | `docs/` | The user guide, this guide, the README images, and the [clay workshop](design/clay-workshop/README.md) that makes the tool clips. |
 | `scripts/` | The release command and its update verifier. |

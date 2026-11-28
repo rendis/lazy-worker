@@ -11,6 +11,7 @@ mod devices;
 mod dispatch;
 mod inbox;
 mod lid;
+mod platform;
 mod preferences;
 mod proxy;
 #[cfg(unix)]
@@ -238,7 +239,9 @@ fn main() {
     if let Some(code) = providers::launch::run_if_requested() {
         std::process::exit(code);
     }
-    let builder = tauri::Builder::default();
+    // The adapters of this system, built once. Domain types take the fields they need.
+    let system = platform::system();
+    let builder = tauri::Builder::default().manage(system);
     #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(single_instance::plugin())
