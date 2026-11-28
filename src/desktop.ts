@@ -1716,6 +1716,10 @@ export const desktop = {
     if (native) await listen<MailboxParty>("mailbox-changed", event => changed(event.payload));
     else mailboxListeners.add(changed);
   },
+  /** Calls `changed` when a device that controlled this one ended its own access from there. */
+  async onPeersChanged(changed: () => void): Promise<void> {
+    if (native) await listen("peers-changed", () => changed());
+  },
   /** Calls `open` with the place that a click on a macOS banner or the menu bar asks for. */
   async onNotificationOpen(open: (route: string) => void): Promise<void> {
     if (native) await listen<string>("notification-open", event => open(event.payload));
@@ -2173,11 +2177,11 @@ export const desktop = {
     return device;
   },
   /** `removeOnDevice` is true: this device cannot take its own key out of the other one. */
-  async forgetDevice(id: string): Promise<{ removeOnDevice: boolean }> {
+  async forgetDevice(id: string): Promise<{ removeOnDevice: boolean; pending: boolean }> {
     if (native) return call("forgetDevice", { id });
     const index = previewDeviceAdditions.findIndex(device => device.id === id);
     if (index >= 0) previewDeviceAdditions.splice(index, 1);
-    return { removeOnDevice: true };
+    return { removeOnDevice: false, pending: true };
   },
   async removePeer(id: string): Promise<void> {
     if (native) return call("removePeer", { id });

@@ -34,7 +34,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -332,14 +332,34 @@ struct Running {
     tailnet_asked: Mutex<std::collections::HashMap<String, Instant>>,
     /// What the devices this Mac controls have on, which its hub bridges to the others.
     bridges: Mutex<Bridges>,
+    /// The devices this Mac stopped controlling while they were out of reach. It asks each one to
+    /// take its key out when it reaches it again.
+    leaving: Result<super::leaving::Leaving, &'static str>,
+    /// The sessions that carry those requests. They go to the saved addresses of the device only.
+    leave_clients: Clients,
+    /// When the pending removals were last tried, and whether a try is running.
+    leaves_tried: Mutex<Option<Instant>>,
+    leaves_running: AtomicBool,
 }
 
-/// What forgetting a device leaves undone: our key stays in its `authorized_keys`, and only that
-/// device can remove it.
+/// What forgetting a device leaves undone. A device that answered took our key out itself. One out
+/// of reach is asked when this Mac reaches it again (`pending`). One whose version does not know the
+/// request keeps our key until the person there removes it (`remove_on_device`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Forgotten {
     pub remove_on_device: bool,
+    pub pending: bool,
+}
+
+/// How long a device has to answer that it took our key out.
+const LEAVE_WAIT: Duration = Duration::from_secs(8);
+/// How often the devices that still hold our key are tried again.
+const LEAVE_EVERY: Duration = Duration::from_secs(60);
+
+/// The answer of a device that does not know `leaveDevice`: an older version.
+fn leave_unsupported(code: &str) -> bool {
+    matches!(code, "badRequest" | "argumentsInvalid")
 }
 
 /// True when a device was not asked for its tailnet address within `TAILNET_EVERY`.
@@ -428,6 +448,7 @@ impl Service {
                     service.tick(now());
                     service.end_copies(&handle);
                     service.learn_tailnets(&handle);
+                    service.retry_leaves(&handle);
                 }
             });
         }
@@ -534,6 +555,10 @@ impl Service {
             screens: Mutex::default(),
             tailnet_asked: Mutex::default(),
             bridges: Mutex::default(),
+            leaving: super::leaving::Leaving::open(layout.leaving_file()),
+            leave_clients: Clients::new(SshTransport::new(layout.clone(), None)),
+            leaves_tried: Mutex::default(),
+            leaves_running: AtomicBool::new(false),
         })
     }
 
@@ -1476,6 +1501,10 @@ impl Service {
         let store = running.controlled.as_ref().map_err(|code| *code)?;
         let destination = Destination::new(user, host, port)?;
         let device = pair_client::pair(&running.layout, store, &running.own, &destination, code)?;
+        // A device paired again is no longer one to ask to take the key out.
+        if let Ok(leaving) = &running.leaving {
+            let _ = leaving.remove(&device.id);
+        }
         let _ = running.log.append(&Entry::new(
             Some(&device.id),
             Some(&device.name),
@@ -1485,13 +1514,22 @@ impl Service {
         Ok(Remote::new(&device, None))
     }
 
-    /// Removes a device from this one: the entry, the pinned host key, and the open connection.
-    /// Our key stays in the `authorized_keys` of that device, so the answer says that it must be
-    /// removed there too.
+    /// Removes a device from this one: the entry, the pinned host key, and the open connection. A
+    /// device that answers takes our key out first (`leaveDevice`). One out of reach is kept in
+    /// `leaving`, with its host key still pinned, and asked when this Mac reaches it again.
     pub fn forget_device(&self, id: &str) -> Result<Forgotten, &'static str> {
         let device_id = DeviceId::parse(id)?;
         let running = self.running()?;
         let store = running.controlled.as_ref().map_err(|code| *code)?;
+        let device = store.get(id).ok_or("notPaired")?;
+        // Only a device that answers now is asked here, so a device out of reach never makes the
+        // person wait. The others are asked later.
+        let reachable = store.known_online(id) || running.clients.connected(id);
+        let asked = if reachable {
+            running.clients.call_within(&device, &serde_json::json!({ "command": "leaveDevice" }), LEAVE_WAIT).map(|_| ())
+        } else {
+            Err("sshUnreachable")
+        };
         let device = store.remove(id)?.ok_or("notPaired")?;
         if let Some(hub) = running.hub.get() {
             hub.cut(id);
@@ -1504,20 +1542,91 @@ impl Service {
         if let Ok(server) = &running.server {
             server.close_terminals(id);
         }
-        // The device is gone either way. A step that fails is reported after the others ran.
-        let unpinned = known_hosts::unpin(&running.layout, &device_id);
         let stopped = device.destination().and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id));
+        let (detail, forgotten) = match asked {
+            Ok(()) => ("left", Forgotten { remove_on_device: false, pending: false }),
+            Err(code) if leave_unsupported(code) => ("removeThere", Forgotten { remove_on_device: true, pending: false }),
+            // The pinned host key stays, so only this device can take the request later.
+            Err(_) => match running.leaving.as_ref().map_err(|code| *code).and_then(|leaving| leaving.add(device.clone())) {
+                Ok(()) => ("pending", Forgotten { remove_on_device: false, pending: true }),
+                Err(_) => ("removeThere", Forgotten { remove_on_device: true, pending: false }),
+            },
+        };
+        // The device is gone either way. A step that fails is reported after the others ran.
+        let unpinned = if forgotten.pending { Ok(()) } else { known_hosts::unpin(&running.layout, &device_id) };
         ssh::forget_host(&running.layout, &device_id);
         let outcome = unpinned.and(stopped);
-        let _ = running.log.append(&Entry::new(
-            Some(id),
-            Some(&device.name),
-            "forgetDevice",
-            outcome.err().unwrap_or("ok"),
-        ));
-        outcome.map(|()| Forgotten {
-            remove_on_device: true,
-        })
+        let _ = running.log.append(
+            &Entry::new(Some(id), Some(&device.name), "forgetDevice", outcome.err().unwrap_or("ok")).with_detail(detail),
+        );
+        outcome.map(|()| forgotten)
+    }
+
+    /// Asks each device that still holds our key, at most once in `LEAVE_EVERY`, on a thread of its
+    /// own. It tries the saved addresses of the device; the pinned host key decides which host is
+    /// the device. A device that took the key out, or does not know the request, leaves the list.
+    fn retry_leaves(&self, app: &AppHandle) {
+        let Ok(running) = self.running() else { return };
+        let Ok(leaving) = &running.leaving else { return };
+        if leaving.list().is_empty() || running.leaves_running.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut tried = running.leaves_tried.lock().unwrap_or_else(|error| error.into_inner());
+            if tried.is_some_and(|at| at.elapsed() < LEAVE_EVERY) {
+                return;
+            }
+            *tried = Some(Instant::now());
+        }
+        running.leaves_running.store(true, Ordering::Release);
+        let handle = app.clone();
+        let spawned = std::thread::Builder::new().name("remote-leaving".into()).spawn(move || {
+            let Some(service) = handle.try_state::<Service>() else { return };
+            let Ok(running) = service.running() else { return };
+            service.leave_pending();
+            running.leaves_running.store(false, Ordering::Release);
+        });
+        if spawned.is_err() {
+            running.leaves_running.store(false, Ordering::Release);
+        }
+    }
+
+    /// One try of every pending removal. It waits for the devices, so call it off the main thread.
+    fn leave_pending(&self) {
+        let Ok(running) = self.running() else { return };
+        let Ok(leaving) = &running.leaving else { return };
+        for device in leaving.list() {
+            let Ok(device_id) = DeviceId::parse(&device.id) else {
+                let _ = leaving.remove(&device.id);
+                continue;
+            };
+            // A device paired again is controlled once more: there is nothing to ask.
+            if running.controlled.as_ref().is_ok_and(|store| store.get(&device.id).is_some()) {
+                let _ = leaving.remove(&device.id);
+                continue;
+            }
+            let mut answer = Err("sshUnreachable");
+            for destination in device.destinations().unwrap_or_default() {
+                let at = Controlled { host: destination.host().to_owned(), ..device.clone() };
+                answer = running.leave_clients.call_within(&at, &serde_json::json!({ "command": "leaveDevice" }), LEAVE_WAIT).map(|_| ());
+                if answer.is_ok() || answer.is_err_and(leave_unsupported) {
+                    break;
+                }
+            }
+            running.leave_clients.close(&device.id);
+            let detail = match answer {
+                Ok(()) => "left",
+                Err(code) if leave_unsupported(code) => "removeThere",
+                Err(_) => continue,
+            };
+            let _ = leaving.remove(&device.id);
+            let _ = known_hosts::unpin(&running.layout, &device_id);
+            if let Ok(destination) = device.destination() {
+                let _ = ssh::stop_master(&running.layout, &destination, &device_id);
+            }
+            ssh::forget_host(&running.layout, &device_id);
+            let _ = running.log.append(&Entry::new(Some(&device.id), Some(&device.name), "forgetDevice", "ok").with_detail(detail));
+        }
     }
 
     pub fn cut_all(&self) -> Result<(), &'static str> {

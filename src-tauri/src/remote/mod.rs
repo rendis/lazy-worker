@@ -20,6 +20,7 @@ pub mod hub_channels;
 pub mod icons;
 pub mod identity;
 pub mod known_hosts;
+pub mod leaving;
 pub mod log;
 pub mod mailbox;
 pub mod mux;
@@ -120,6 +121,11 @@ impl Layout {
     /// The devices that this one controls.
     pub fn devices_file(&self) -> PathBuf {
         self.remote.join("devices.json")
+    }
+
+    /// The devices this Mac stopped controlling that it still asks to take its key out.
+    pub fn leaving_file(&self) -> PathBuf {
+        self.remote.join("leaving.json")
     }
 
     /// The fixed pairing key, written before a pairing because ssh wants a private file.

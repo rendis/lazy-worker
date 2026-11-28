@@ -220,6 +220,10 @@ pub enum Request {
     ClosePairing,
     PairDevice { user: String, host: String, port: Option<u16>, code: String },
     ForgetDevice { id: String },
+    /// Sent by a device that controls this one when the person there removes this device: this
+    /// device takes the key of the sender out, as Remove does here. It names no device: the sender
+    /// is the only one it removes, so it only ever takes access away.
+    LeaveDevice,
     CutAllAccess,
     AllowPasswordLogin,
     EnableRemoteAccess,
@@ -528,6 +532,8 @@ impl Request {
             Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
             // The controller reaches this Mac over SSH already. It learns one more address of it.
             Self::GetTailnetAddress => Access::Paired,
+            // A device may always end its own access here, and nothing else.
+            Self::LeaveDevice => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Screen,
             Self::ListFiles { .. } | Self::StatFile { .. } | Self::ReadFileChunk { .. } => {
@@ -780,6 +786,7 @@ impl Request {
             | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::LeaveDevice
             | Self::CutAllAccess
             | Self::AllowPasswordLogin
             | Self::EnableRemoteAccess
@@ -938,6 +945,7 @@ impl Request {
             | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::LeaveDevice
             | Self::CutAllAccess
             | Self::AllowPasswordLogin
             | Self::EnableRemoteAccess
@@ -2192,25 +2200,40 @@ async fn run(
                 Err("unsupported")
             }
         }
-        Request::RemovePeer { id } => {
+        // A device removed here, or a device that controlled this one and ends its own access from there.
+        request @ (Request::RemovePeer { .. } | Request::LeaveDevice) => {
             #[cfg(unix)]
-            return tauri::async_runtime::spawn_blocking({
+            {
+                let leaving = matches!(request, Request::LeaveDevice);
+                let id = match request {
+                    Request::RemovePeer { id } => id,
+                    _ => origin.peer().ok_or("notPermitted")?.to_owned(),
+                };
                 let app = app.clone();
-                move || {
+                let remove = move || {
                     let removed = app.state::<crate::remote::service::Service>().remove_peer(&id);
                     // The schedules of a device go with its access, even when its line could not be removed.
                     crate::actions::forget_peer(&app, Some(&id));
                     // So does its mailbox.
                     crate::remote::mailbox::forget(&app, &crate::remote::mailbox::Party::Peer(id.clone()));
+                    if leaving {
+                        let _ = tauri::Emitter::emit_to(&app, "main", "peers-changed", ());
+                    }
                     removed
+                };
+                if leaving {
+                    // The answer goes first: removing the device ends the session that carries it.
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        let _ = remove();
+                    });
+                    return Ok(Value::Null);
                 }
-            })
-            .await
-            .map_err(|_| "workerUnavailable")?
-            .map(|()| Value::Null);
+                return tauri::async_runtime::spawn_blocking(remove).await.map_err(|_| "workerUnavailable")?.map(|()| Value::Null);
+            }
             #[cfg(not(unix))]
             {
-                let _ = id;
+                let _ = request;
                 Err("unsupported")
             }
         }
@@ -3421,8 +3444,14 @@ mod tests {
             let paired = authorize(origin(Level::Paired), &parsed, &preferences);
             assert_eq!(paired.is_ok(), capability == Capability::Mailbox, "{value}");
         }
-        // What any paired device may ask, whatever its level, an empty Custom too: who answers, and its tailnet address.
-        for value in [json!({"command": "getSession"}), json!({"command": "getTailnetAddress"}), json!({"command": "getSharedProviders"})] {
+        // What any paired device may ask, whatever its level, an empty Custom too: who answers, its tailnet
+        // address, and the end of its own access.
+        for value in [
+            json!({"command": "getSession"}),
+            json!({"command": "getTailnetAddress"}),
+            json!({"command": "getSharedProviders"}),
+            json!({"command": "leaveDevice"}),
+        ] {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), Access::Paired, "{value}");
             for level in [Level::Paired, Level::custom([])] {
