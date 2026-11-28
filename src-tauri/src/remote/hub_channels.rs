@@ -18,6 +18,11 @@
 //!
 //! The hub also sends what it shares, as data only (`setHubShares`), which the route list shows.
 //! Nothing it sends runs here.
+//!
+//! The hub may also bridge a service of another device it controls (`HubShares::bridged`): its
+//! Pass-through or a provider server, named `via:<device id>:<service>`. It comes on a link of its own
+//! from the hub, as any shared service does, and the hub splices each stream to that device. This
+//! device never connects to the other one.
 
 use super::{
     log::{Entry, Log},
@@ -35,8 +40,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long the hub has to answer a new stream.
-pub const ANSWER_WAIT: Duration = Duration::from_secs(5);
+/// How long the hub has to answer a new stream. A bridged one waits for the device that serves it, a
+/// new SSH connection to it included (`hub::BRIDGE_ANSWER`).
+pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
 /// The longest status line of the hub.
 const MAX_ANSWER: usize = 256;
 /// Tells the main window that a hub sent what it shares: when its link comes up, and on each change.
@@ -53,31 +59,76 @@ pub struct HubShares {
     pub pass_through_on: bool,
     #[serde(default)]
     pub providers: Vec<SharedServer>,
+    /// What the hub bridges from other devices it controls, each with the name of that device as text.
+    /// Left out when empty, so a device of a version before bridging still reads the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridged: Vec<BridgedShares>,
+}
+
+/// What the hub bridges from one other device it controls: only what is on there now.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BridgedShares {
+    /// The id of the device that serves it.
+    pub device: String,
+    /// Its name, as text only.
+    pub name: String,
+    #[serde(default)]
+    pub pass_through: bool,
+    #[serde(default)]
+    pub providers: Vec<SharedServer>,
+}
+
+/// The most devices whose services one hub bridges.
+pub const MAX_BRIDGED_DEVICES: usize = 16;
+
+/// Keeps only servers that a launch here could use, as `SharedServer::stand_in` checks them, at most
+/// `MAX_SERVERS`, each id once, with a clean name.
+fn usable(servers: Vec<SharedServer>) -> Vec<SharedServer> {
+    let mut kept: Vec<SharedServer> = Vec::new();
+    for server in servers {
+        let server = SharedServer { name: super::peers::clean_name(&server.name), ..server };
+        let mut on = server.clone();
+        on.on = true;
+        let usable = on.models.is_some() && on.stand_in().is_ok();
+        if usable && kept.len() < MAX_SERVERS && kept.iter().all(|other| other.id != server.id) {
+            kept.push(server);
+        }
+    }
+    kept
 }
 
 impl HubShares {
-    /// Keeps only servers that a launch here could use, as `SharedServer::stand_in` checks them,
-    /// at most `MAX_SERVERS`, each id once.
-    pub fn sanitized(mut self) -> Self {
-        let mut kept: Vec<SharedServer> = Vec::new();
-        for server in std::mem::take(&mut self.providers) {
-            let server = SharedServer { name: super::peers::clean_name(&server.name), ..server };
-            let mut on = server.clone();
-            on.on = true;
-            let usable = on.models.is_some() && on.stand_in().is_ok();
-            if usable && kept.len() < MAX_SERVERS && kept.iter().all(|other| other.id != server.id) {
-                kept.push(server);
-            }
-        }
-        self.providers = kept;
+    /// Keeps only servers that a launch here could use (`usable`). A bridged device has a valid id,
+    /// once, never `hub` itself, and only what is on there.
+    pub fn sanitized_for(mut self, hub: &str) -> Self {
+        self.providers = usable(std::mem::take(&mut self.providers));
         if !self.pass_through {
             self.pass_through_on = false;
         }
+        let mut bridged: Vec<BridgedShares> = Vec::new();
+        for device in std::mem::take(&mut self.bridged) {
+            let valid = super::identity::DeviceId::parse(&device.device).is_ok() && device.device != hub;
+            if !valid || bridged.len() >= MAX_BRIDGED_DEVICES || bridged.iter().any(|other| other.device == device.device) {
+                continue;
+            }
+            let providers = usable(device.providers.into_iter().filter(|server| server.on).collect());
+            let device = BridgedShares { name: super::peers::clean_name(&device.name), providers, ..device };
+            if device.pass_through || !device.providers.is_empty() {
+                bridged.push(device);
+            }
+        }
+        self.bridged = bridged;
         self
     }
 
     pub fn is_empty(&self) -> bool {
-        !self.pass_through && self.providers.is_empty()
+        !self.pass_through && self.providers.is_empty() && self.bridged.is_empty()
+    }
+
+    /// What the hub bridges from `device`.
+    pub fn bridged_from(&self, device: &str) -> Option<&BridgedShares> {
+        self.bridged.iter().find(|bridged| bridged.device == device)
     }
 
     /// Whether the hub shares this service.
@@ -87,6 +138,11 @@ impl HubShares {
             Service::Provider(id) => self.providers.iter().any(|server| server.id == *id),
             // A hub shares no screen.
             Service::Screen => false,
+            Service::Bridged { device, service } => self.bridged_from(device).is_some_and(|bridged| match &**service {
+                Service::PassThrough => bridged.pass_through,
+                Service::Provider(id) => bridged.providers.iter().any(|server| server.id == *id),
+                Service::Screen | Service::Bridged { .. } => false,
+            }),
         }
     }
 }
@@ -180,7 +236,7 @@ impl HubChannels {
 
     /// Keeps what a hub shares now. An empty share forgets it.
     pub fn set_shares(&self, hub: &str, shares: HubShares) -> HubShares {
-        let shares = shares.sanitized();
+        let shares = shares.sanitized_for(hub);
         let mut inner = self.lock();
         if shares.is_empty() {
             inner.shares.remove(hub);
@@ -294,18 +350,38 @@ impl StreamEnd for StreamClose {
 /// The streams of a launch here whose route goes to the hub: each is one stream on its link.
 pub struct HubStreams(pub Arc<HubChannels>);
 
-impl DeviceStreams for HubStreams {
-    fn open(&self, hub: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
-        let service = match target {
-            StreamTarget::PassThrough => Service::PassThrough,
-            StreamTarget::Provider(server) => Service::parse(&format!("provider:{server}")).ok_or("streamInvalid")?,
-        };
-        // Only what the hub shares now, as it last said.
-        if !self.0.shares(hub).is_some_and(|shares| shares.covers(&service)) {
-            self.0.record(hub, "hubChannelUnavailable", "hubNotShared", &service);
+/// The streams of a launch here whose route goes through the hub to a service of the device `.1`,
+/// which the hub bridges: each is one stream on the link of the hub for that service.
+pub struct BridgedStreams(pub Arc<HubChannels>, pub String);
+
+fn service_of(target: StreamTarget) -> Result<Service, &'static str> {
+    match target {
+        StreamTarget::PassThrough => Ok(Service::PassThrough),
+        StreamTarget::Provider(server) => Service::parse(&format!("provider:{server}")).ok_or("streamInvalid"),
+    }
+}
+
+impl HubChannels {
+    /// One stream to what the hub shares now, as it last said.
+    fn open_shared(&self, hub: &str, service: Service) -> Result<DeviceStream, &'static str> {
+        if !self.shares(hub).is_some_and(|shares| shares.covers(&service)) {
+            self.record(hub, "hubChannelUnavailable", "hubNotShared", &service);
             return Err("hubNotShared");
         }
-        self.0.open(hub, &service)
+        self.open(hub, &service)
+    }
+}
+
+impl DeviceStreams for HubStreams {
+    fn open(&self, hub: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
+        self.0.open_shared(hub, service_of(target)?)
+    }
+}
+
+impl DeviceStreams for BridgedStreams {
+    fn open(&self, hub: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
+        super::identity::DeviceId::parse(&self.1).map_err(|_| "streamInvalid")?;
+        self.0.open_shared(hub, Service::bridged(&self.1, service_of(target)?))
     }
 }
 
@@ -318,7 +394,7 @@ mod tests {
     const HUB: &str = "0123456789abcdef0123456789abcdef";
 
     fn shares() -> HubShares {
-        HubShares { pass_through: true, pass_through_on: true, providers: Vec::new() }
+        HubShares { pass_through: true, pass_through_on: true, ..HubShares::default() }
     }
 
     /// Holds one link as the hub would open it, and answers each stream with `answer` and then an echo.
@@ -433,8 +509,9 @@ mod tests {
             pass_through: false,
             pass_through_on: true,
             providers: vec![server("p-kimi", true), server("p-kimi", true), server("../x", true), server("p-b", false)],
+            ..HubShares::default()
         }
-        .sanitized();
+        .sanitized_for(HUB);
         assert!(!shares.pass_through_on);
         assert_eq!(shares.providers.len(), 1);
         assert_eq!(shares.providers[0].name, "Kimi");

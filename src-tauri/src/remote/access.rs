@@ -26,8 +26,9 @@ const DROP_IN: &str = "/etc/ssh/sshd_config.d/000-lazy-worker.conf";
 /// What stays: ML-KEM, sntrup761 and curve25519 key exchange; ChaCha20-Poly1305 and AES-GCM;
 /// the `-etm` SHA-2 MACs; and ed25519 for host keys and for every user key. The last one also
 /// locks out the RSA and ECDSA keys of the user for any SSH login to this Mac: the owner chose
-/// the strongest setting with no middle ground.
-const DROP_IN_LINES: [&str; 12] = [
+/// the strongest setting with no middle ground. `ExposeAuthInfo` (OpenSSH 7.6 on) names to the
+/// session the key that sshd accepted, which the app socket checks (`super::user_auth`).
+const DROP_IN_LINES: [&str; 13] = [
     "# Lazy Worker: only ed25519 keys can log in over SSH, with modern algorithms. Remove this file to allow passwords again.",
     "PasswordAuthentication no",
     "AuthenticationMethods publickey",
@@ -40,7 +41,9 @@ const DROP_IN_LINES: [&str; 12] = [
     "MACs -*-sha1*,umac-*,hmac-md5*,hmac-sha2-256,hmac-sha2-512",
     "HostKeyAlgorithms -*rsa*,*ecdsa*,*dss*",
     "PubkeyAcceptedAlgorithms -*rsa*,*ecdsa*,*dss*",
+    EXPOSE_AUTH_INFO,
 ];
+const EXPOSE_AUTH_INFO: &str = "ExposeAuthInfo yes";
 
 /// The file as the steps write it: each line ends with a newline.
 pub(super) fn drop_in_text() -> String {
@@ -53,6 +56,18 @@ enum DropIn {
     Missing,
     Outdated,
     Current,
+}
+
+/// Whether the drop-in on disk tells sshd to name the accepted key to each session. Only root can
+/// change the file, so a process of this user cannot turn the check off. It is read on each check,
+/// so an update applies to the next connection without a restart of the app.
+pub(super) fn exposes_user_auth() -> bool {
+    std::fs::read_to_string(DROP_IN).is_ok_and(|text| text_exposes_user_auth(&text))
+}
+
+/// Any version of the drop-in from this one on has the line, so a later update keeps the check.
+fn text_exposes_user_auth(text: &str) -> bool {
+    text.lines().any(|line| line.trim() == EXPOSE_AUTH_INFO)
 }
 
 fn drop_in_state(content: Option<&str>) -> DropIn {
@@ -379,7 +394,7 @@ pub fn enable_remote_access() -> Result<RemoteAccess, &'static str> {
         .ok_or("remoteAccessChangeFailed")?;
     let updating = Path::new(DROP_IN).exists() && remote_login_on();
     let prompt = if updating {
-        "Lazy Worker needs your permission to update the SSH protection of this device: keys only, ed25519 keys only, and modern encryption."
+        "Lazy Worker needs your permission to update the SSH protection of this device: keys only, ed25519 keys only, modern encryption, and a check of which paired key logs in."
     } else {
         "Lazy Worker needs your permission to turn on remote access to this device, for ed25519 keys only."
     };
@@ -530,6 +545,13 @@ mod tests {
         assert_eq!(drop_in_state(Some("")), DropIn::Outdated);
         assert_eq!(drop_in_state(Some(drop_in_text().trim_end())), DropIn::Outdated);
         assert_eq!(drop_in_state(Some(&(drop_in_text() + "PasswordAuthentication yes\n"))), DropIn::Outdated);
+        // The text of 0.8.3, before `ExposeAuthInfo`: outdated, and it does not name the key.
+        let before = DROP_IN_LINES[..12].iter().map(|line| format!("{line}\n")).collect::<String>();
+        assert_eq!(drop_in_state(Some(&before)), DropIn::Outdated);
+        assert!(!text_exposes_user_auth(&before) && !text_exposes_user_auth(old) && !text_exposes_user_auth(""));
+        assert!(text_exposes_user_auth(&drop_in_text()));
+        assert!(text_exposes_user_auth(&(before + "ExposeAuthInfo yes\nSomeLaterLine x\n")));
+        assert!(!text_exposes_user_auth("# ExposeAuthInfo yes\nExposeAuthInfo no\n"));
     }
 
     #[test]
@@ -651,6 +673,7 @@ mod tests {
         assert_eq!(value("permitemptypasswords"), "no");
         assert_eq!(value("maxauthtries"), "3");
         assert_eq!(value("logingracetime"), "20");
+        assert_eq!(value("exposeauthinfo"), "yes");
         // What stays of each default list on this sshd.
         let list = |name: &str| -> Vec<String> { value(name).split(',').map(str::to_owned).collect() };
         for kex in list("kexalgorithms") {
