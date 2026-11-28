@@ -172,6 +172,10 @@ export function mountDevices(host: Host) {
   scroller.addEventListener("scroll", () => heading.toggleAttribute("data-stuck", scroller.scrollTop > 12), { passive: true });
   const addButton = document.getElementById("add-device") as HTMLButtonElement;
   const addTip = addButton.parentElement!;
+  // The other way into pairing: let another Mac control this one. It shows the code while the window waits.
+  const allowButton = document.getElementById("allow-control") as HTMLButtonElement;
+  const allowTip = allowButton.parentElement!;
+  const allowLabel = document.getElementById("allow-control-label")!;
 
   const appsWindow = document.getElementById("device-apps-window")!;
   const appsList = document.getElementById("device-apps-list")!;
@@ -1108,15 +1112,10 @@ export function mountDevices(host: Host) {
     const pairingLink = h("button", { type: "button", class: "paired-link" }, pairingCount, icon("chevron-right"));
     const pairingState = h("p", { class: "setting-note pairing-state" }, pairingLink);
     pairingLink.addEventListener("click", () => tabs.select("who", true));
-    const pairingButtonLabel = h("span", {}, t("pairButton"));
-    const pairingButton = h("button", { type: "button", class: "access-action", "aria-haspopup": "dialog" },
-      icon("lock-keyhole-open"), pairingButtonLabel);
-    const pairingTip = h("span", { class: "tip" }, pairingButton);
+    // Allow control, at the top of the view, opens the window. This row says how many devices are paired.
     const pairingRow = h("div", { class: "setting-row device-access" },
       icon("lock-keyhole"),
-      h("div", { class: "access-text" }, pairingLabel, pairingState),
-      h("div", { class: "device-end" }, pairingTip));
-    pairingButton.addEventListener("click", () => openPairWindow(pairingButton));
+      h("div", { class: "access-text" }, pairingLabel, pairingState));
 
     const socketNote = note();
     const controllerRows = h("div", { class: "device-rows" });
@@ -1250,12 +1249,6 @@ export function mountDevices(host: Host) {
         const linkOff = data.pairing.open || paired === 0;
         if (pairingLink.disabled !== linkOff) pairingLink.disabled = linkOff;
         pairingState.dataset.kind = pairingKind;
-        const pairingName = t(data.pairing.open ? "showCode" : "pairButton");
-        fadeText(pairingButtonLabel, pairingName);
-        if (pairingButton.disabled !== needsTurnOn) pairingButton.disabled = needsTurnOn;
-        if (needsTurnOn) setTip(pairingTip, t("pairNeedsAccess"));
-        else pairingTip.removeAttribute("data-tip");
-        setAttribute(pairingButton, "aria-label", needsTurnOn ? t("pairNeedsAccess") : pairingName);
         addAction.disable(localActionsError ? t("actionsUnavailable") : undefined, t("addAction"));
         if (logDrawn !== logVersion) {
           logDrawn = logVersion;
@@ -1578,8 +1571,8 @@ export function mountDevices(host: Host) {
   let scanSequence = 0;
   type Chosen = { name: string; host: string; port: number; pairing: DiscoveredDevice["pairing"] };
   let selected: Chosen | undefined;
-  type AddStep = "direction" | "choose" | "pair" | "done";
-  let step: AddStep = "direction";
+  type AddStep = "choose" | "pair" | "done";
+  let step: AddStep = "choose";
   /** The search that repeats while the list shows, so a pairing window that opens later is found. */
   let rescanTimer: number | undefined;
   const rescanEvery = 3000;
@@ -1622,37 +1615,6 @@ export function mountDevices(host: Host) {
     h("div", { class: "setting-row" }, icon("network"), addressField, h("div", { class: "device-end" }, addressNext.root)),
     addressError.root,
     bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
-  // Connect a Mac first asks which way: this Mac controls another, or another controls this one. Each choice draws
-  // its direction, so the person never has to know which side is which.
-  // This Mac is always the one on the left; the arrow says which one controls the other.
-  const directionChoice = (title: Message, note: Message, arrow: "arrow-right" | "arrow-left") => {
-    const button = h("button", { type: "button", class: "connect-choice" },
-      h("span", { class: "connect-choice-art", "aria-hidden": "true" },
-        h("span", { class: "connect-choice-this" }, icon("laptop")), icon(arrow), h("span", {}, icon("monitor"))),
-      h("span", { class: "connect-choice-text" }, bind(h("strong"), title), bind(h("span", { class: "setting-note" }), note)));
-    const wrapper = h("span", { class: "tip connect-choice-tip" }, button);
-    return { button, wrapper };
-  };
-  const controlChoice = directionChoice("connectControl", "connectControlNote", "arrow-right");
-  const allowChoice = directionChoice("connectAllow", "connectAllowNote", "arrow-left");
-  const directionStep = h("div", { class: "pair-step connect-direction" }, controlChoice.wrapper, allowChoice.wrapper);
-  controlChoice.button.addEventListener("click", () => {
-    showStep("choose");
-    addressField.focus();
-    void scan();
-  });
-  allowChoice.button.addEventListener("click", () => {
-    addOverlay.close(false);
-    openPairWindow(addButton);
-  });
-  /** Letting another Mac in needs remote access here first, as the Allow control button says. */
-  function renderDirection(): void {
-    const remote = overview?.thisDevice.remoteAccess;
-    const needsTurnOn = !remote || remote.remoteLogin === "off" || remote.userAllowed === false || remote.passwordLogin !== "blocked";
-    if (allowChoice.button.disabled !== needsTurnOn) allowChoice.button.disabled = needsTurnOn;
-    if (needsTurnOn) setTip(allowChoice.wrapper, t("pairNeedsAccess"));
-    else allowChoice.wrapper.removeAttribute("data-tip");
-  }
   const chooseStep = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
     foundNote.root, foundRows, othersToggleRow, others.root,
@@ -1695,7 +1657,7 @@ export function mountDevices(host: Host) {
   const addDone = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
   const addResult = resultPanel({ visual: connectVisual(), actions: [addDone], closeAfter: RESULT_CLOSE, close: () => addOverlay.close() });
   const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
-  addBody.append(directionStep, chooseStep, pairStep, doneStep);
+  addBody.append(chooseStep, pairStep, doneStep);
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
   const accountFilter = (text: string): string => text.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 32);
@@ -1857,10 +1819,9 @@ export function mountDevices(host: Host) {
 
   function showStep(next: AddStep): void {
     step = next;
-    const shown = { direction: directionStep, choose: chooseStep, pair: pairStep, done: doneStep }[next];
-    only([directionStep, chooseStep, pairStep, doneStep], [shown]);
-    setHidden(addBack, next !== "choose" && next !== "pair");
-    if (next === "direction") renderDirection();
+    const shown = { choose: chooseStep, pair: pairStep, done: doneStep }[next];
+    only([chooseStep, pairStep, doneStep], [shown]);
+    setHidden(addBack, next !== "pair");
     renderPairForm();
   }
 
@@ -1880,15 +1841,6 @@ export function mountDevices(host: Host) {
   }
 
   function goBack(): void {
-    if (step === "choose") {
-      // Back from the list is the choice of direction. The search stops until the list shows again.
-      scanSequence += 1;
-      window.clearTimeout(rescanTimer);
-      scanning = false;
-      showStep("direction");
-      controlChoice.button.focus();
-      return;
-    }
     addAttempt += 1;
     pairBusy = false;
     selected = undefined;
@@ -1913,7 +1865,7 @@ export function mountDevices(host: Host) {
     accountField.value = "";
     codeField.value = "";
     pairErrorKey = undefined;
-    showStep("direction");
+    showStep("choose");
     renderAddress();
   } });
 
@@ -1921,9 +1873,10 @@ export function mountDevices(host: Host) {
     found = [];
     showOthers = false;
     scanError = undefined;
-    showStep("direction");
+    showStep("choose");
     renderAddress();
-    addOverlay.open(trigger, controlChoice.button);
+    addOverlay.open(trigger, addressField);
+    void scan();
   }
 
   async function submitPair(): Promise<void> {
@@ -3407,10 +3360,22 @@ export function mountDevices(host: Host) {
 
   const devices = list<Item>(deviceList, item => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]), deviceRow);
 
+  /** The two ways into pairing at the top of the view, each with its tip. Allow control needs remote access here. */
+  function renderHeaderActions(): void {
+    if (!overview) return;
+    const remote = overview.thisDevice.remoteAccess;
+    const needsTurnOn = remote.remoteLogin === "off" || remote.userAllowed === false || remote.passwordLogin !== "blocked";
+    const open = overview.thisDevice.pairing.open;
+    fadeText(allowLabel, t(open ? "showCode" : "pairButton"));
+    if (allowButton.disabled !== needsTurnOn) allowButton.disabled = needsTurnOn;
+    setTip(allowTip, t(needsTurnOn ? "pairNeedsAccess" : "allowControlTip"));
+    setAttribute(allowButton, "aria-label", t(needsTurnOn ? "pairNeedsAccess" : open ? "showCode" : "pairButton"));
+    setTip(addTip, t("addDeviceTip"));
+  }
+
   function render(): void {
     if (!overview) return;
     const { thisDevice } = overview;
-    addTip.removeAttribute("data-tip");
     if (confirming?.startsWith("forget:") && !overview.devices.some(({ id }) => `forget:${id}` === confirming)) confirming = undefined;
     if (confirming?.startsWith("drop:") && !overview.leaving.some(({ id }) => `drop:${id}` === confirming)) confirming = undefined;
     // A forgotten device takes a row of its own, so its row closes and the pending one opens in its place.
@@ -3425,7 +3390,7 @@ export function mountDevices(host: Host) {
       })),
     ]);
     renderAppsWindow();
-    if (step === "direction") renderDirection();
+    renderHeaderActions();
     if (shownLanguage !== host.language()) {
       shownLanguage = host.language();
       retranslate();
@@ -3492,6 +3457,8 @@ export function mountDevices(host: Host) {
 
   addButton.setAttribute("aria-haspopup", "dialog");
   addButton.addEventListener("click", () => openAdd(addButton));
+  allowButton.setAttribute("aria-haspopup", "dialog");
+  allowButton.addEventListener("click", () => openPairWindow(allowButton));
   addButton.disabled = false;
   host.refreshIcons();
 

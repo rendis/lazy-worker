@@ -367,7 +367,7 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     .filter(({ tool }) => !tool.row?.group);
   mountSectionTabs();
   mountViewHeader("tools", { title: "tools", actions: document.getElementById("quick-start-actions")! });
-  mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("add-device-tip")! })
+  mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("devices-actions")! })
     .classList.add("devices-header");
   mountViewHeader("settings", { title: "settings" });
   const groupSelect = document.getElementById("tool-group-by") as HTMLSelectElement;

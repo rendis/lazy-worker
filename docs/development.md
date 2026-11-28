@@ -107,7 +107,7 @@ Devices lets one device control another over the system SSH server. [Devices](us
 ### Test on two devices
 
 1. On each device, open **Devices** and select **Turn on remote access**.
-2. On the device to control, select **Connect a Mac**, then **Let another Mac control this one**. On the other one, select **Connect a Mac**, then **Control another Mac from here**, and enter the code.
+2. On the device to control, select **Allow control**. On the other one, select **Connect a Mac** and enter the code.
 3. Select **Open interface** to open the remote window. Turn a tool on, open an application, and run an action.
 4. Check **Open the log** on the controlled device.
 
