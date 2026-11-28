@@ -514,8 +514,9 @@ h1:focus { outline: none; }
 .segments button[aria-pressed="false"]:hover:enabled { color: var(--text); }
 .segments button[aria-pressed="true"] { color: var(--choice-ink); }
 /* A group isolates its layers, so its tips sit over what follows it only while they can show: on hover or keyboard
-   focus, as the tips do. A window that a click opens takes the hover, so the group never rises over it. */
-.segments:is(:hover, :has(:focus-visible)) { z-index: 7; }
+   focus, as the tips do. It rises below every window (`.log-overlay`, 4) and the sticky headers (3), because WebKit of
+   macOS 12 keeps the hover after a click opens a window until the pointer moves. */
+.segments:is(:hover, :has(:focus-visible)) { z-index: 2; }
 .segments button:enabled:not([aria-disabled="true"]):active { box-shadow: none; }
 
 .power {
