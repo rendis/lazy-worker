@@ -2,7 +2,10 @@
 //!
 //! - `<intent>.rs` states the intent in domain terms. No signature names an OpenSSH flag or a
 //!   macOS name, and no file here uses a type from the rest of the crate.
-//! - `macos/` holds the macOS adapters, and `unsupported/` answers for a system without one.
+//! - `macos/` holds the macOS adapters, `unix/` the POSIX code they share with any later Unix
+//!   adapter, and `unsupported/` answers for a system without one.
+//! - The local channel facts (`peer`, `this_user`, `channel_path`) are plain functions, not trait
+//!   objects: they sit on every connection, and tests use real sockets.
 //! - `fake/` holds one test fake per trait. Domain tests take `fake::system()`.
 //! - This file is the only place that picks an adapter with `cfg(target_os)`.
 //!
@@ -30,6 +33,8 @@ mod ssh_server;
 mod terminal;
 mod user_session;
 
+mod local;
+
 #[cfg(test)]
 pub mod fake;
 mod unsupported;
@@ -40,6 +45,29 @@ mod macos;
 use macos as imp;
 #[cfg(not(target_os = "macos"))]
 use unsupported as imp;
+
+// POSIX code that the Unix adapters share, and the channel facts every Unix answers alike.
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix::local as channel;
+#[cfg(not(unix))]
+use unsupported::channel;
+
+/// One end of a local channel. A Unix socket where there is one; a system without local channels
+/// has no value of it.
+#[cfg(unix)]
+pub use std::os::unix::net::UnixStream as LocalStream;
+#[cfg(not(unix))]
+pub enum LocalStream {}
+
+pub use channel::{channel_path, system_user, this_user};
+/// The longest path `channel_path` accepts, for the tests of its callers.
+#[cfg(test)]
+pub use channel::CHANNEL_PATH_MAX;
+/// The user and the process at the other end of a local channel, as the kernel says.
+pub use imp::local::peer;
+pub use local::Peer;
 
 pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp};
 pub use clipboard::Clipboard;

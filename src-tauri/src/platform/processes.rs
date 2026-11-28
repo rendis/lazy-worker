@@ -50,8 +50,13 @@ pub trait Processes: Send + Sync {
     fn arguments(&self, pid: ProcessId) -> Option<Vec<OsString>>;
     /// Each value of the variable `name` in the environment a process of this user started with.
     fn environment(&self, pid: ProcessId, name: &str) -> Option<Vec<OsString>>;
+    /// True while this process runs, with the same start.
     fn alive(&self, process: &ProcessIdentity) -> bool;
+    /// True while a process with this id exists, of any user.
+    fn exists(&self, pid: ProcessId) -> bool;
+    /// Watches a process of this system, without signaling it. `runForProcessUnavailable` when it
+    /// cannot be watched, such as one that is gone.
     fn watch_exit(&self, pid: ProcessId) -> Result<Box<dyn ExitWatch>, Code>;
-    /// The session of this process.
+    /// The session of this process, only when this process leads it.
     fn own_session(&self) -> Option<ProcessId>;
 }
