@@ -49,6 +49,8 @@
 .device-toggle { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
 .device-toggle:focus-visible { --focus-offset: -3px; }
 .device-head .tip { position: relative; z-index: 2; }
+/* A tip that shows rises over the rows under it, whose own tips share its layer. */
+.device-head .tip:is(:hover, :focus-visible, :has(:focus-visible)) { z-index: 3; }
 .device-kind.lucide { flex: none; width: 20px; height: 20px; color: var(--secondary); }
 .device-name { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; font-size: 16px; }
 .device-name > .name-tip { flex: 0 1 auto; cursor: pointer; }
@@ -79,6 +81,9 @@
 .device-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
 .device-state[data-on] { color: var(--text); }
 .device-state[data-on]::before { background: var(--online); opacity: 1; }
+/* A device that is there but does not let this Mac in: it removed this Mac, or its remote access is off. */
+.device-state[data-warning] { color: var(--pending-color); }
+.device-state[data-warning]::before { background: var(--pending-color); opacity: 1; }
 /* A device forgotten while out of reach: dimmed, with its pending state in the pending color. */
 .device[data-leaving] .device-head > :is(.device-kind, .device-name) { opacity: .5; }
 .device-pending { color: var(--pending-color); }

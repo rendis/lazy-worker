@@ -179,6 +179,9 @@ pub struct Remote {
     pub added: u64,
     /// Nothing until the first reachability check ends.
     pub online: Option<bool>,
+    /// Why a device that is there does not let this Mac in: `denied` (it removed this Mac) or
+    /// `remoteOff` (its remote access is off). Nothing otherwise.
+    pub refusal: Option<&'static str>,
     pub tools: Vec<()>,
     pub apps: RemoteApps,
     /// What this Mac keeps back from the device, as its hub. It shares the rest of what is on.
@@ -211,6 +214,7 @@ impl Remote {
             port: device.port,
             added: device.added,
             online,
+            refusal: None,
             tools: Vec::new(),
             apps: RemoteApps {
                 pinned: device.pinned.clone(),

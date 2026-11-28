@@ -424,7 +424,7 @@ fn wipe(value: &mut Value) {
 fn failure_reason(code: &'static str) -> &'static str {
     match code {
         "notPermitted" => "mailboxOffThere",
-        "sshUnreachable" | "sshDenied" | "sshTimeout" | "sshFailed" | "sshHostKeyChanged" | "sshHostKeyUnknown"
+        "sshUnreachable" | "sshRefused" | "sshDenied" | "sshTimeout" | "sshFailed" | "sshHostKeyChanged" | "sshHostKeyUnknown"
         | "appNotRunning" | "remoteUnavailable" | "notPaired" | "busy" | "remoteFailed" | "remoteTimeout" => "mailboxOffline",
         code => code,
     }

@@ -30,7 +30,7 @@ function moving(item: MailboxItem): boolean {
 
 /** The error words of a check that did not reach the device, in plain words. Any other word is a connection problem. */
 const reasonMessages: Record<string, Message> = {
-  sshUnreachable: "mailboxReasonNetwork", remoteUnavailable: "mailboxReasonNetwork", sshFailed: "mailboxReasonNetwork",
+  sshUnreachable: "mailboxReasonNetwork", sshRefused: "deviceRemoteOffTip", remoteUnavailable: "mailboxReasonNetwork", sshFailed: "mailboxReasonNetwork",
   sshTimeout: "mailboxReasonTimeout", remoteTimeout: "mailboxReasonTimeout",
   sshDenied: "mailboxReasonKey", sshHostKeyChanged: "mailboxReasonKey", sshHostKeyUnknown: "mailboxReasonKey", notPaired: "mailboxReasonKey",
   appNotRunning: "mailboxReasonNotRunning", busy: "mailboxReasonBusy", badRequest: "mailboxReasonVersion",
