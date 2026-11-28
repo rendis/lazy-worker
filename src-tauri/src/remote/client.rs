@@ -57,7 +57,7 @@ const KNOWN_CODES: &[&str] = &[
     "socketBindFailed", "socketPathBusy", "socketPathTooLong", "sshDenied", "sshFailed",
     "sshHostKeyChanged", "sshHostKeyUnknown", "sshInputTooLarge", "sshOutputTooLarge",
     "sshTimeout", "sshUnreachable", "unsupported", "updateChanged", "updateCheckFailed",
-    "updateFailed", "workerExited", "workerUnavailable",
+    "updateFailed", "userAuthMissing", "workerExited", "workerUnavailable",
     "providerClientFailed", "providerInvalid", "providerKeyFailed", "providerKeyRejected", "providerNoList",
     "providerNotShared", "providerOff", "providerPortInUse", "providerStartFailed", "providerTestFailed",
     "providerTimeout", "providerUnreachable", "providerUrlInvalid", "providerUrlNotLocal",
@@ -67,7 +67,7 @@ const KNOWN_CODES: &[&str] = &[
 /// Errors after which the other side ends the session, so the next request opens a new one.
 const ENDS_SESSION: &[&str] = &[
     "appNotRunning", "argumentsInvalid", "badHello", "busy", "commandNotAllowed", "lineTooLong",
-    "notPaired", "remoteUnavailable", "responseTooLong",
+    "notPaired", "remoteUnavailable", "responseTooLong", "userAuthMissing",
 ];
 
 /// The error word as one of ours. A word that we do not know is `remoteFailed`.
@@ -97,6 +97,10 @@ pub struct Pipes {
 pub trait Transport: Send + Sync + 'static {
     /// Starts a link to the device. A connection that fails shows later, as the end of the pipes.
     fn open(&self, device: &Controlled) -> Result<Pipes, &'static str>;
+    /// Ends the shared connection to the device, so the next link logs in again. A device answers
+    /// `userAuthMissing` to a session of a connection that logged in before its SSH protection was
+    /// updated: that connection carries no record of the key, and only a new login has one.
+    fn renew(&self, _device: &Controlled) {}
 }
 
 enum Incoming {
@@ -306,6 +310,13 @@ impl Client {
                 Ok(answer) => {
                     self.live.store(true, Ordering::Release);
                     match answer {
+                        // The shared connection logged in before the device updated its protection. A new
+                        // login carries the record of the key, so the request goes once more on one.
+                        Err("userAuthMissing") if attempt == 0 => {
+                            self.drop_link(&mut state, &Dead::Ended);
+                            self.transport.renew(device);
+                            continue;
+                        }
                         Err(code) if ENDS_SESSION.contains(&code) => {
                             self.drop_link(&mut state, &Dead::Ended);
                             state.retry = Some((Instant::now() + self.backoff, code));
@@ -473,6 +484,16 @@ impl Transport for SshTransport {
         };
         let peer = DeviceId::parse(&device.id)?;
         spawn(ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?)
+    }
+
+    fn renew(&self, device: &Controlled) {
+        let destination = match &self.routes {
+            Some(store) => store.address(device),
+            None => device.destination(),
+        };
+        if let (Ok(destination), Ok(peer)) = (destination, DeviceId::parse(&device.id)) {
+            let _ = ssh::stop_master(&self.layout, &destination, &peer);
+        }
     }
 }
 
@@ -809,6 +830,56 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         assert_eq!(clients.call(&device, &status()), Ok(serde_json::json!("again")));
         assert_eq!(opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_session_without_the_record_of_the_key_renews_the_connection_once() {
+        // The first link is a session of a connection that logged in before the device updated its
+        // protection. The renewed one answers.
+        struct Stale {
+            opened: Arc<AtomicUsize>,
+            renewed: Arc<AtomicUsize>,
+            always: bool,
+        }
+        impl Transport for Stale {
+            fn open(&self, _: &Controlled) -> Result<Pipes, &'static str> {
+                let stale = self.always || self.renewed.load(Ordering::SeqCst) == 0;
+                self.opened.fetch_add(1, Ordering::SeqCst);
+                let (ours, theirs) = UnixStream::pair().unwrap();
+                let mut reader = BufReader::new(theirs.try_clone().unwrap());
+                let mut writer = theirs;
+                thread::spawn(move || {
+                    while read_line(&mut reader, MAX_DISPATCH_LINE).ok().flatten().is_some() {
+                        let answer = if stale { "{\"error\":\"userAuthMissing\"}\n" } else { "{\"ok\":\"fresh\"}\n" };
+                        let _ = writer.write_all(answer.as_bytes());
+                        if stale {
+                            let _ = writer.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
+                    }
+                });
+                Ok(Pipes {
+                    reader: Box::new(ours.try_clone().unwrap()),
+                    writer: Box::new(ours.try_clone().unwrap()),
+                    end: Arc::new(testing::SocketEnd(ours)),
+                })
+            }
+            fn renew(&self, _: &Controlled) {
+                self.renewed.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let device = device(ID_A, "Studio");
+        let (opened, renewed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: false });
+        assert_eq!(clients.call(&device, &status()), Ok(serde_json::json!("fresh")));
+        assert_eq!((opened.load(Ordering::SeqCst), renewed.load(Ordering::SeqCst)), (2, 1));
+
+        // A device that still refuses after a new login answers the refusal, renewed once, and backs off.
+        let (opened, renewed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: true });
+        assert_eq!(clients.call(&device, &status()), Err("userAuthMissing"));
+        assert_eq!(clients.call(&device, &status()), Err("userAuthMissing"));
+        assert_eq!((opened.load(Ordering::SeqCst), renewed.load(Ordering::SeqCst)), (2, 1));
     }
 
     #[test]
