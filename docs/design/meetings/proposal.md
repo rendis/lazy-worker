@@ -97,7 +97,7 @@ Models are downloaded on demand, pinned by hash. The download shows the model ho
 New in this review:
 
 - **Write as the meeting goes.** With no plain copy on disk, a crash loses what is only in memory. So the app appends encrypted pieces every few seconds. A crash loses seconds, not the meeting.
-- **Deletion does not reach old backups.** Time Machine and APFS snapshots keep older copies of the container, with the wrapped meeting key inside. The data stays encrypted, but "deleted" is not complete there. Decision: keep the container in backups, because losing every meeting with the disk is worse, and state the limit. Offer "keep out of backups" as an option.
+- **Deletion does not reach old backups.** Time Machine and APFS snapshots keep older copies of the container, with the wrapped meeting key inside. The data stays encrypted, but "deleted" is not complete there. Decision: keep the container in backups, because losing every meeting with the disk is worse, and state the limit. Offer "keep out of backups" as an option. P3 showed it is worse than stale ciphertext: an old snapshot keeps the meeting's wrapped key, and the current vault key opens it. So a delete also rotates the vault key: the app makes a new random vault key, wraps the remaining meeting keys with it, and destroys the old one. An old snapshot then needs a key that no longer exists. Then compact the container.
 - **Memory.** Wipe keys and audio buffers after use. Keep keys out of swap (`mlock`). Turn off core dumps for the app and the helper.
 - **Voices of other people.** A voiceprint is biometric data in several laws. The user is responsible, as with the recording. The app keeps known voices in one list with a clear delete.
 
@@ -109,12 +109,14 @@ New in this review:
 - An incoming Lazy Worker Screen session is a capture: the cover applies. (New.)
 - Meeting windows use a WebKit store that does not persist. No content in `localStorage` or in the saved window state. Pictures are served decrypted from memory through an own protocol.
 - No content in notifications, native window titles, Spotlight, logs or the device log: ids only. Copied text is marked concealed for clipboard managers.
-- Model output is shown as text only. Speech and slides are untrusted input, and the model has no tools.
+- Model output is shown as text only. Speech and slides are untrusted input, and the model has no tools. Tokenize that text with special-token parsing off, so words such as `<|turn>` or `<__media__>` in speech or on a slide stay plain text (found in P4).
 
 ## The model helper
 
 - A helper process of our own that links the runtime. It talks to the app over inherited pipes only: no localhost port, no named socket.
-- It has no network access (App Sandbox with no network entitlement, to prove in P4).
+- It has no network access: App Sandbox with no network entitlement. P4 proved it: connect, DNS and UDP fail with `EPERM`, and Metal keeps its speed.
+- The app opens the model files and passes them as inherited file descriptors, so the helper can read no file by name.
+- Ship it in `Contents/MacOS` with an embedded Info.plist, and link llama.cpp and ggml statically with their backends built in, so it loads nothing after start and passes the hardened runtime.
 - It gets text, audio and pictures from the app, and writes nothing to disk.
 
 ## Remote devices and sharing
@@ -128,6 +130,9 @@ New in this review:
 ## Platform
 
 - Meeting audio needs ScreenCaptureKit audio (macOS 13+) or Core Audio process taps (macOS 14.2+). macOS 12 has neither without a third-party audio driver, and we will not install one.
+- P2: prefer the process tap on macOS 14.2+. It needs only the audio capture permission, not Screen Recording, and it can tap only the meeting app. ScreenCaptureKit is the path for 13.0 to 14.1.
+- P2: a MacBook cuts its built-in microphone with the lid closed. Detect it and tell the user before the meeting.
+- P2: a Bluetooth headset switches to its call profile when its microphone opens, and the tap stopped at that switch. Capture must rebuild itself on every device change and mark the gap. Not solved yet.
 - Decision: Meetings is not available on macOS 12. The tool shows as not supported there, and the rest of the app keeps its macOS 12 target. P2 fixes the exact minimum.
 - Capture sits behind the platform adapters, like the activity adapters.
 - Intel Macs may only reach the Light tier, or transcript without live formatting. The test decides.
@@ -135,7 +140,7 @@ New in this review:
 ## Open decisions
 
 1. Sharing flow between Macs: what the other side can do (read, save, search) and for how long.
-2. The container format: SQLCipher, or an own append-only file with authenticated encryption (P3).
+2. ~~The container format~~: decided by P3, an own append-only container (XChaCha20-Poly1305, 4 KiB padded records, one file, mode 0600). It was 3 to 4 times faster per append than SQLCipher, keeps one file, and writes plain data nowhere by design.
 3. Minimum macOS version (P2).
 4. The tiers and their models (P1).
 5. The editor (Tiptap is acceptable) and what a note can embed. No remote content.
