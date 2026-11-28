@@ -1,0 +1,18 @@
+[package]
+name = "p7-tauri"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Its own workspace, so it never joins the app's.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# The versions of the app (Cargo.lock is a copy of src-tauri/Cargo.lock).
+tauri = { version = "~2.12.7", features = ["custom-protocol"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+objc2 = "0.6"
