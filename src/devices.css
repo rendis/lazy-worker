@@ -102,19 +102,21 @@
 .device-row-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .device-row-text strong { font-size: 14.5px; }
 /* One line, always: the name, the level as a choice, the screen and what is granted for a time, then the mailbox and
-   Remove. The name takes the room left and keeps at least 120 px. Without room, the words of the chips shorten first, a
-   little at a time, down to their icons; then the words of the level do the same. Only CSS decides it, so hovering or a
-   new time never changes the layout. Each button keeps its words in its tip. */
-.controller-row .device-row-text { flex: 1 1 0; min-width: 120px; }
-.controller-row .level-choice { flex: 0 1 auto; min-width: calc(3 * 39px + 2 * var(--segment-gap) + 2 * var(--segment-inset) + 2px); grid-auto-columns: minmax(0, 1fr); }
-.controller-row .level-choice button { padding-inline: 10px; overflow: hidden; }
-.controller-row .level-word { flex: 0 1 auto; min-width: 0; overflow: hidden; grid-template-columns: minmax(0, 1fr); }
-.controller-row .level-word > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The chips give up their room long before the level does: flexbox takes room by flex-shrink times width. */
-.controller-row .permission-chips { display: flex; flex: 0 1000 auto; min-width: calc(3 * 34px + 2 * 6px); }
-.controller-row .permission-chips > .tip { display: flex; flex: 0 1 auto; min-width: 34px; }
-.controller-row .permission-chip { flex: 1 1 auto; overflow: hidden; justify-content: flex-start; }
-.permission-chip[data-long] .chip-label { display: none; }
+   Remove. The name takes the room left. Without room for its least width, the row shows whole words or icons, never cut
+   words: the chips show icons first, then the level too, where Custom keeps its count. Each button keeps its words in
+   its tip. `fit` in `src/devices.ts` picks the stage from widths measured on a copy of the row (`.row-probe`). */
+.controller-row .device-row-text { flex: 1 1 0; min-width: 0; }
+.controller-row:is([data-compact="chips"], [data-compact="all"]) .chip-label, .permission-chip[data-long] .chip-label,
+.controller-row[data-compact="all"] .level-word { display: none; }
+.controller-row:is([data-compact="chips"], [data-compact="all"]) .permission-chip { padding-inline: 8px; }
+.level-short { display: none; font-variant-numeric: tabular-nums; }
+.level-short > * { grid-area: 1 / 1; }
+.controller-row[data-compact="all"] .level-short { display: grid; }
+.controller-row[data-compact="all"] .level-choice button { padding-inline: 9px; }
+.row-probe { position: absolute; top: 0; left: 0; width: max-content; visibility: hidden; pointer-events: none; }
+/* The last buttons of the row open their tips inward, so the scroll area does not cut them. */
+.controller-row > .tip[data-tip]::after { right: 0; }
+.controller-row .level-choice { flex: none; }
 /* A tip opens toward the room: the first option to the right, the middle one centered, so the scroll area never cuts it. */
 .level-choice > button:first-child.tip[data-tip]::after { right: auto; left: -4px; }
 .level-choice > button:nth-child(2).tip[data-tip]::after { right: auto; left: 50%; transform: translateX(-50%); }
