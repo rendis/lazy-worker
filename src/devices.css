@@ -347,6 +347,15 @@
 /* The countdown reserves the width of its longest text. */
 .pair-time { display: inline-block; min-inline-size: 9ch; }
 .pair-window .guide-actions { padding-top: 14px; }
+/* While pairing opens, a loader in the middle of the window; when it could not, the reason and Try again. */
+.pair-setup { display: grid; height: 100%; }
+.pair-loader, .pair-retry { display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; }
+.pair-loader, .pair-retry { grid-area: 1 / 1; }
+.pair-loader-spin .lucide { width: 28px; height: 28px; color: var(--choice); animation: spin 1s linear infinite; }
+/* An action in the title bar of a window, such as Close pairing. The title takes the room before it. */
+.pair-window header h2 { flex: 1; }
+.pair-window header .header-action { min-height: 28px; padding: 4px 11px; font-size: var(--text-s); }
+.pair-window header .header-action + .icon-button { margin-inline-start: 0; }
 /* The result of a pairing fills its window: `resultPanel` centers it. */
 .pair-result { display: grid; height: 100%; }
 

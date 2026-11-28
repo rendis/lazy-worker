@@ -167,7 +167,9 @@ This turns on Remote Login for your user and limits it to keys. Nobody can log i
 
 If macOS does not let Lazy Worker turn it on, a guide opens. Follow its steps: select **Open Sharing settings**, turn on **Remote Login**, and make sure your user is allowed. Lazy Worker checks again by itself when you close the window.
 
-If the row says that passwords can still log in, select **Allow passwords again** only when you want that. Lazy Worker removes only its own setting file and asks you to confirm first.
+To turn it off, select **Turn off remote access** and confirm in the row. macOS asks for your administrator password again, because only an administrator can change the system's remote login, in either direction. The Macs that control this one cannot connect until you turn it on again. Lazy Worker keeps its key-only setting, so remote login is protected again whenever it is back on.
+
+If you select **Allow control** before remote access is on, Lazy Worker takes you to **Access** and puts the focus on **Turn on remote access**. Once it is on, the pairing window opens by itself.
 
 ### Pair a device
 

@@ -83,6 +83,8 @@ fn drop_in_state(content: Option<&str>) -> DropIn {
 }
 const GROUP: &str = "com.apple.access_ssh";
 const SERVICE: &str = "system/com.openssh.sshd";
+/// Starts and stops the system services, Remote Login among them.
+const LAUNCHCTL: &str = "/bin/launchctl";
 const SERVICE_PLIST: &str = "/System/Library/LaunchDaemons/ssh.plist";
 const SHARING_URL: &str = "x-apple.systempreferences:com.apple.preferences.sharing?Services_RemoteLogin";
 
@@ -341,15 +343,16 @@ fn enable_script(user: &str) -> Option<String> {
     let group = group_step(user, GROUP);
     Some(format!(
         "{} [ $status -eq 0 ] || exit $status; {group}; \
-         /bin/launchctl enable {SERVICE}; \
-         /bin/launchctl bootstrap system {SERVICE_PLIST} > /dev/null 2>&1; exit 0",
+         {LAUNCHCTL} enable {SERVICE}; \
+         {LAUNCHCTL} bootstrap system {SERVICE_PLIST} > /dev/null 2>&1; exit 0",
         drop_in_steps()
     ))
 }
 
-/// Removes only our file.
-fn allow_script() -> String {
-    format!("/bin/rm -f {DROP_IN}")
+/// Turns Remote Login off and keeps it off after a restart. Our file stays, so the protection is
+/// there again the moment Remote Login comes back on, however it is turned on.
+fn disable_script() -> String {
+    format!("{LAUNCHCTL} bootout {SERVICE} > /dev/null 2>&1; {LAUNCHCTL} disable {SERVICE}")
 }
 
 /// Runs a script through the macOS administrator prompt.
@@ -417,11 +420,20 @@ pub fn enable_remote_access() -> Result<RemoteAccess, &'static str> {
     verdict(&status).map(|()| status)
 }
 
-/// Removes our file, so the server applies its own settings again.
-pub fn allow_password_login() -> Result<RemoteAccess, &'static str> {
-    let prompt = "Lazy Worker needs your permission to allow passwords for SSH log in to this device again.";
-    run_as_administrator(&allow_script(), prompt, "remoteAccessChangeFailed")?;
-    Ok(status())
+/// Turns remote access off: no device can log in to this one until it is turned on again.
+pub fn disable_remote_access() -> Result<RemoteAccess, &'static str> {
+    let prompt = "Lazy Worker needs your permission to turn off remote access to this device.";
+    run_as_administrator(&disable_script(), prompt, "remoteAccessChangeFailed")?;
+    // The server takes a moment to stop listening.
+    let mut status = status();
+    for _ in 0..6 {
+        if status.remote_login == RemoteLogin::Off {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        status = self::status();
+    }
+    Ok(status)
 }
 
 /// Opens Sharing in System Settings. On macOS 13 and later the system turns this older address
@@ -478,19 +490,22 @@ mod tests {
     #[test]
     fn the_scripts_are_fixed_and_safe_for_applescript() {
         let block = enable_script("first.last-2").unwrap();
-        for script in [&block, &allow_script()] {
+        for script in [&block, &disable_script()] {
             assert!(!script.contains('"') && !script.contains('\\'));
-            assert!(script.contains(DROP_IN));
         }
+        assert!(block.contains(DROP_IN));
         assert!(block.contains(SSHD_CHECK));
         assert!(block.contains("-o root -g wheel"));
         for line in DROP_IN_LINES {
             assert!(block.contains(&format!("echo '{line}'")));
         }
         assert!(!block.contains("KbdInteractiveAuthentication"));
-        assert_eq!(allow_script(), "/bin/rm -f /etc/ssh/sshd_config.d/000-lazy-worker.conf");
+        // Turning off stops Remote Login and keeps it off, and leaves our file for the next time it is on.
+        let off = disable_script();
+        assert!(off.contains(&format!("bootout {SERVICE}")) && off.contains(&format!("disable {SERVICE}")));
+        assert!(!off.contains(DROP_IN));
         // The shell accepts both as they are.
-        for script in [block, allow_script()] {
+        for script in [block, off] {
             let check = crate::spawn::command("/bin/sh").args(["-n", "-c", &script]).status().unwrap();
             assert!(check.success());
         }
@@ -501,12 +516,13 @@ mod tests {
         let script = enable_script("first.last-2").unwrap();
         assert!(!script.contains('"') && !script.contains('\\'));
         let host_keys = format!("{HOST_KEYS} > /dev/null");
+        let (enable, bootstrap) = (format!("{LAUNCHCTL} enable {SERVICE}"), format!("{LAUNCHCTL} bootstrap system {SERVICE_PLIST}"));
         let order = [
             host_keys.as_str(),
             SSHD_CHECK,
             "dseditgroup -o edit -a first.last-2 -t user com.apple.access_ssh",
-            "/bin/launchctl enable system/com.openssh.sshd",
-            "/bin/launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist",
+            enable.as_str(),
+            bootstrap.as_str(),
         ];
         let at: Vec<usize> = order.iter().map(|part| script.find(part).unwrap()).collect();
         assert!(at.windows(2).all(|pair| pair[0] < pair[1]));
