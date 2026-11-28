@@ -861,8 +861,10 @@ pub fn classify_stderr(stderr: &str) -> &'static str {
         "sshDenied"
     } else if has("timed out") {
         "sshTimeout"
-    } else if has("connection refused")
-        || has("no route to host")
+    } else if has("connection refused") {
+        // The host answers, but nothing listens on its SSH port: remote access is off there.
+        "sshRefused"
+    } else if has("no route to host")
         || has("could not resolve")
         || has("network is unreachable")
         || has("host is down")
@@ -1390,7 +1392,7 @@ mod tests {
             ("Unable to negotiate with 10.0.0.9 port 22: no matching host key type found. Their offer: ssh-rsa", "sshAlgorithmsUnsupported"),
             ("ssh: connect to host imac.local port 22: Operation timed out", "sshTimeout"),
             ("Connection timed out during banner exchange", "sshTimeout"),
-            ("ssh: connect to host 10.0.0.9 port 22: Connection refused", "sshUnreachable"),
+            ("ssh: connect to host 10.0.0.9 port 22: Connection refused", "sshRefused"),
             ("ssh: connect to host 10.0.0.9 port 22: No route to host", "sshUnreachable"),
             ("ssh: Could not resolve hostname imac.local: nodename nor servname provided, or not known", "sshUnreachable"),
             ("Connection closed by 10.0.0.9 port 22", "sshUnreachable"),

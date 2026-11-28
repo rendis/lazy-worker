@@ -404,6 +404,8 @@ export type RemoteDevice = {
   added: number;
   /** `null` until the first reachability check ends. */
   online: boolean | null;
+  /** Why a device that is there does not let this Mac in: it removed this Mac, or its remote access is off. */
+  refusal?: "denied" | "remoteOff" | null;
   tools: RemoteTool[];
   /** The bundle identifiers of the apps the user chose to see first. The view reads the list itself. */
   apps: { pinned: string[] };
@@ -1265,6 +1267,9 @@ function previewDevices(): DevicesOverview {
   const overview = previewDeviceList(now);
   // `?no-devices` pairs this Mac with nothing, so the Client view can show that no server exists anywhere.
   if (previewQuery.has("no-devices")) overview.devices = [];
+  // `?denied` and `?remote-off` show the first device as refusing this Mac, as a real check finds it.
+  const refusing = previewQuery.has("denied") ? "denied" : previewQuery.has("remote-off") ? "remoteOff" : null;
+  if (refusing && overview.devices[0]) overview.devices[0] = { ...overview.devices[0], refusal: refusing, online: refusing === "denied" };
   const providers = loadPreviewPreferences().providers.map(server => server.id);
   const shares = overview.devices.map(device => device.share);
   overview.shared = {

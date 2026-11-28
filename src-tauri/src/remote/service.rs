@@ -1482,6 +1482,14 @@ impl Service {
                     online
                 };
                 let mut remote = Remote::new(device, online);
+                // A session that works means the device lets this Mac in, whatever an older check said.
+                if !running.clients.connected(&device.id) {
+                    remote.refusal = match store.refusal(&device.id) {
+                        Some("sshDenied") => Some("denied"),
+                        Some("sshRefused") => Some("remoteOff"),
+                        _ => None,
+                    };
+                }
                 let counts = running.hub.get().map(|hub| hub.counts(&device.id)).unwrap_or_default();
                 remote.share_channels = counts.up;
                 remote.share_services = counts.services;

@@ -25,7 +25,7 @@ export type Reason = "localOnly" | "notPermitted";
 
 /** The errors that say the link to the device, not the request, failed. The window shows them as one banner. */
 const linkErrors = new Set([
-  "sshUnreachable", "sshDenied", "sshTimeout", "sshFailed", "sshHostKeyChanged", "sshHostKeyUnknown",
+  "sshUnreachable", "sshRefused", "sshDenied", "sshTimeout", "sshFailed", "sshHostKeyChanged", "sshHostKeyUnknown",
   "sshOutputTooLarge", "sshInputTooLarge", "appNotRunning", "remoteUnavailable", "notPaired", "busy",
   "responseTooLong", "remoteFailed", "lineTooLong", "sshAlgorithmsUnsupported",
 ]);

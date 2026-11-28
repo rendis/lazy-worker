@@ -394,6 +394,9 @@ pub struct Store {
 struct Reach {
     checked: Instant,
     online: Option<bool>,
+    /// Why a device that is there does not let this Mac in: `sshDenied` (it removed our key) or
+    /// `sshRefused` (its remote access is off). Nothing otherwise.
+    refusal: Option<&'static str>,
     running: bool,
 }
 
@@ -580,7 +583,10 @@ impl Store {
                 }
                 Err(code) if verified(code) => return Err(code),
                 Err(code) => {
-                    failed = code;
+                    // An address where the device answers with its port closed says more than one that does not answer.
+                    if failed != "sshRefused" {
+                        failed = code;
+                    }
                     tried.push((destination.host().to_owned(), destination.port()));
                 }
             }
@@ -669,15 +675,22 @@ impl Store {
 
     /// Whether the device answers over SSH, through a live master or a try of its addresses.
     /// A device whose `host` is still an IP is looked for by its Bonjour name as well.
-    fn answer(&self, device: &Controlled) -> bool {
+    /// Whether the device answers, and why one that is there does not let this Mac in.
+    fn answer(&self, device: &Controlled) -> (bool, Option<&'static str>) {
         let lock = self.route_lock(&device.id);
         let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
-        let online = self.probe.master_alive(device)
-            || match self.route(device) {
-                Ok(_) => true,
+        let (online, refusal) = if self.probe.master_alive(device) {
+            (true, None)
+        } else {
+            match self.route(device) {
+                Ok(_) => (true, None),
                 // The host key matched, so the device is there even if it refuses our key.
-                Err(code) => verified(code),
-            };
+                Err(code) if verified(code) => (true, Some(code)),
+                // The host answers on the network but nothing listens: its remote access is off.
+                Err("sshRefused") => (false, Some("sshRefused")),
+                Err(_) => (false, None),
+            }
+        };
         if online {
             if let (Some(current), Ok(peer)) = (self.get(&device.id), DeviceId::parse(&device.id)) {
                 if is_ip(&current.host) {
@@ -685,7 +698,12 @@ impl Store {
                 }
             }
         }
-        online
+        (online, refusal)
+    }
+
+    /// Why the device does not let this Mac in, as the last check found: `sshDenied`, `sshRefused`, or nothing.
+    pub fn refusal(&self, id: &str) -> Option<&'static str> {
+        self.reach.lock().unwrap_or_else(|error| error.into_inner()).get(id).and_then(|reach| reach.refusal)
     }
 
     /// The last known answer of each device: `Some(true)` or `Some(false)`, or nothing before
@@ -704,6 +722,7 @@ impl Store {
                         Reach {
                             checked: now,
                             online: known.and_then(|reach| reach.online),
+                            refusal: known.and_then(|reach| reach.refusal),
                             running: true,
                         },
                     );
@@ -717,7 +736,7 @@ impl Store {
     /// Checks the device now and keeps the answer, so the next list shows it. It can wait for
     /// several tries of ssh, so call it off the main thread.
     pub fn check_now(&self, device: &Controlled) -> bool {
-        let online = self.answer(device);
+        let (online, refusal) = self.answer(device);
         // A device that was removed meanwhile stays out of the table.
         if self.get(&device.id).is_some() {
             self.reach
@@ -728,6 +747,7 @@ impl Store {
                     Reach {
                         checked: Instant::now(),
                         online: Some(online),
+                        refusal,
                         running: false,
                     },
                 );
@@ -741,13 +761,14 @@ impl Store {
         let spawned = thread::Builder::new()
             .name("remote-reach".into())
             .spawn(move || {
-                let online = store.answer(&device_copy);
+                let (online, refusal) = store.answer(&device_copy);
                 let mut table = store.reach.lock().unwrap_or_else(|error| error.into_inner());
                 // A device that was removed meanwhile stays out of the table.
                 if let Some(reach) = table.get_mut(&device_copy.id) {
                     *reach = Reach {
                         checked: Instant::now(),
                         online: Some(online),
+                        refusal,
                         running: false,
                     };
                 }

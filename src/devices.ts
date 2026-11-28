@@ -86,7 +86,7 @@ const logOutcomes: Record<string, Message> = {
 const pairErrors: Record<string, Message> = {
   wrongCode: "pairWrongCode", pairingCodeInvalid: "pairCodeShort", pairingClosed: "pairClosedThere", pairingBusy: "pairBusy",
   pairingHostMismatch: "pairHostMismatch", pairingFailed: "pairFailed", pairingSaveFailed: "pairSaveFailed", pairingSelf: "pairSelf",
-  sshUnreachable: "pairUnreachable", sshDenied: "pairDenied", sshTimeout: "pairTimeout", pairingTimeout: "pairTimeout",
+  sshUnreachable: "pairUnreachable", sshRefused: "pairRemoteOff", sshDenied: "pairDenied", sshTimeout: "pairTimeout", pairingTimeout: "pairTimeout",
   sshHostKeyChanged: "pairHostKeyChanged", sshHostKeyUnknown: "pairHostKeyUnknown", destinationInvalid: "addressInvalid",
 };
 /** After these the window does not let the user press Pair again until the user goes back or changes a field. */
@@ -3322,7 +3322,8 @@ export function mountDevices(host: Host) {
   function deviceRow(item: Item): Row<Item> {
     if (item.leaving) return leavingRow(item);
     const name = h("strong", {}, item.name || t("thisDevice"));
-    const state = h("span", { class: "device-state" });
+    // The state says why a device that is there does not let this Mac in, with what to do in its tip.
+    const state = h("span", { class: "device-state tip" });
     const open = iconButton(t("openInterface"), "square-arrow-out-up-right", "outlined");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     const forget = iconButton(t("forgetDevice"), "user-minus");
@@ -3394,12 +3395,22 @@ export function mountDevices(host: Host) {
         mailbox.set(box?.unread ?? 0, box?.granted === true ? undefined
           : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name }));
         const checking = refreshing.has(device.id);
-        state.toggleAttribute("data-on", device.online === true && !checking);
-        fadeText(state, checking ? t("deviceChecking") : t(device.online === true ? "deviceOnline" : "deviceOffline"));
+        const refusal = device.refusal ?? undefined;
+        // A device that refuses this Mac is not one to use, even when it answers on the network.
+        const usable = device.online === true && refusal === undefined;
+        state.toggleAttribute("data-on", usable && !checking);
+        state.toggleAttribute("data-warning", refusal !== undefined && !checking);
+        fadeText(state, checking ? t("deviceChecking")
+          : refusal === "denied" ? t("deviceDenied") : refusal === "remoteOff" ? t("deviceRemoteOff")
+            : t(device.online === true ? "deviceOnline" : "deviceOffline"));
+        const why = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
+        if (why) setTip(state, why);
+        else state.removeAttribute("data-tip");
+        state.tabIndex = why ? 0 : -1;
         setAttribute(refreshButton.button, "aria-busy", String(checking));
-        open.disable(device.online === true ? undefined : t("deviceOfflineTip"), t("openInterface"));
+        const offline = usable ? undefined : why ?? t("deviceOfflineTip");
+        open.disable(offline, t("openInterface"));
         const ways = connectState(device);
-        const offline = device.online === true ? undefined : t("deviceOfflineTip");
         const screenOff = offline ?? (ways.screenReady ? undefined : `${t("connectScreen")}: ${ways.screenText}`);
         const filesOff = offline ?? (ways.filesReady ? undefined : `${t("connectFiles")}: ${ways.filesText}`);
         screen.disable(screenOff, t("openScreenTip"));
