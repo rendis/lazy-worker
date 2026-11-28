@@ -1066,11 +1066,13 @@ export function mountDevices(host: Host) {
     const cutNote = h("p", { class: "setting-note access-note", role: "status", hidden: true }, bind(h("span"), "cutAllRemoteLoginOn"));
     const enableLabel = h("span", {}, t("remoteAccessEnable"));
     const enable = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("power"), enableLabel);
+    // Each way to change remote access says in its tip what it does.
+    const enableTip = h("span", { class: "tip" }, enable);
     const sharing = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
     // Remote access turns off with one clear button, which asks first in the row.
     const disableLabel = bind(h("span"), "remoteAccessDisable");
     const disable = h("button", { type: "button", class: "access-action outline" }, icon("power"), disableLabel);
-    const passwords = { root: disable, button: disable };
+    const passwords = { root: h("span", { class: "tip" }, disable), button: disable };
     const passwordButtons = confirmButtons(t("remoteAccessDisableAccept"), () => { void disableAccess(); }, () => {
       confirming = undefined;
       render();
@@ -1082,7 +1084,7 @@ export function mountDevices(host: Host) {
       root: h("div", { class: "setting-row device-access" },
         icon("shield-check"),
         h("div", { class: "access-text" }, accessLabel, accessNote, cutNote),
-        h("div", { class: "device-end" }, enable, sharing.root, passwords.root, passwordConfirm)),
+        h("div", { class: "device-end" }, enableTip, sharing.root, passwords.root, passwordConfirm)),
     };
     enable.addEventListener("click", () => { void enableAccess(enable); });
     sharing.button.addEventListener("click", () => { void openSharing(); });
@@ -1221,7 +1223,9 @@ export function mountDevices(host: Host) {
         setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
         fadeText(enableLabel, t(outdated ? (enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
           : enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
-        setHidden(enable, !needsTurnOn && !outdated);
+        setHidden(enableTip, !needsTurnOn && !outdated);
+        setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : "remoteAccessEnableTip"));
+        setTip(passwords.root, t("remoteAccessDisableTip"));
         if (enable.disabled !== enabling) enable.disabled = enabling;
         enable.toggleAttribute("data-attention", !enabling);
         enable.setAttribute("aria-busy", String(enabling));
