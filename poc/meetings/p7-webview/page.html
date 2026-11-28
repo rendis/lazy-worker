@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Meeting</title>
+<style>body{font:14px -apple-system,sans-serif;margin:16px} p{margin:4px 0} img{width:240px;image-rendering:pixelated}</style>
+</head><body>
+<h1>Transcript</h1>
+<img id="pic" src="lwmeet://{{HOST}}/pic.png" alt="slide">
+<p id="c1">Copied plainly: {{CLIP_PLAIN}}</p>
+<p id="c2">Copied concealed: {{CLIP_CONCEALED}}</p>
+<div id="t">{{TRANSCRIPT}}</div>
+<script>
+// The page stores its content in every web store on purpose. The test asks whether the store
+// keeps it on disk; the app itself will never write content there.
+let intercept = false;
+document.addEventListener('copy', e => {
+  if (!intercept) return;
+  e.preventDefault();
+  window.webkit.messageHandlers.copy.postMessage(String(window.getSelection()));
+});
+function selectEl(id) {
+  const r = document.createRange();
+  r.selectNodeContents(document.getElementById(id));
+  const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  return true;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function idbPut(value) {
+  return new Promise((ok, fail) => {
+    const open = indexedDB.open('p7', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('s');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('s', 'readwrite');
+      tx.objectStore('s').put(value, 'k');
+      tx.oncomplete = () => ok(); tx.onerror = () => fail(tx.error);
+    };
+  });
+}
+async function step(r, name, f) { try { await f(); r[name] = 'ok'; } catch (e) { r[name] = 'error: ' + e; } }
+async function run() {
+  const r = {origin: location.origin, secureContext: isSecureContext};
+  await new Promise(ok => { const i = document.getElementById('pic'); i.complete ? ok() : (i.onload = i.onerror = ok); });
+  r.pictureShown = document.getElementById('pic').naturalWidth > 0;
+  const text = document.getElementById('t').innerText;
+  await step(r, 'localStorage', () => localStorage.setItem('t', text));
+  await step(r, 'sessionStorage', () => sessionStorage.setItem('t', text));
+  await step(r, 'indexedDB', async () => {
+    const pic = await (await fetch('lwmeet://{{HOST}}/pic.png')).blob();
+    await idbPut({text, pic});
+  });
+  await step(r, 'cacheAPI', async () => { const c = await caches.open('p7'); await c.put('/t', new Response(text)); });
+  await step(r, 'cookie', () => { document.cookie = 't=' + encodeURIComponent(text.slice(0, 200)) + '; max-age=3600'; if (!document.cookie) throw 'not kept'; });
+  await step(r, 'history', () => history.replaceState({text: text.slice(0, 200)}, ''));
+  const h = document.documentElement.scrollHeight;
+  for (let y = 0; y <= h; y += 150) { window.scrollTo(0, y); await sleep(15); }
+  window.scrollTo(0, 0);
+  r.scrolledTo = h;
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.p7) {
+    window.webkit.messageHandlers.p7.postMessage(JSON.stringify(r));
+  } else {
+    await fetch('lwmeet://{{HOST}}/report', {method: 'POST', body: JSON.stringify(r)});
+  }
+}
+run();
+</script>
+</body></html>
