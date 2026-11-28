@@ -12,12 +12,12 @@ use super::{
     our_uid,
     pake::SESSION_TIMEOUT,
     pairing::Pairing,
-    peer_uid,
+    peer_is_this_user,
     peers::Peers,
     wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_REQUEST_LINE},
-    SOCKET_PATH_MAX,
 };
 use crate::capabilities::Capability;
+use crate::platform::Processes;
 use crate::dispatch::{Origin, PeerId, Permissions, Request};
 use serde::Deserialize;
 use serde_json::Value;
@@ -129,11 +129,12 @@ pub trait Handler: Send + Sync + 'static {
         Err("screenOff")
     }
 
-    /// Whether the kernel confirms what the process at the other end of the socket claims to be
-    /// (`askpass::verify`), and sshd the key of its line (`askpass::confirm`), or the code of the
-    /// refusal. A test that runs the helper in its own process, or under an sshd of its own, says so.
-    fn confirms(&self, stream: &UnixStream, claim: askpass::Claim) -> Result<(), &'static str> {
-        askpass::check(stream, claim)
+    /// Whether the kernel confirms what the process at the other end of the socket (`caller`)
+    /// claims to be (`askpass::verify`), and sshd the key of its line (`askpass::confirm`), or the
+    /// code of the refusal. A test that runs the helper in its own process, or under an sshd of its
+    /// own, says so.
+    fn confirms(&self, caller: Option<&askpass::Caller>, claim: askpass::Claim) -> Result<(), &'static str> {
+        askpass::check(caller, claim)
     }
 }
 
@@ -269,6 +270,8 @@ struct Shared {
     log: Arc<Log>,
     pairing: Arc<Pairing>,
     handler: Box<dyn Handler>,
+    /// Names the process at the other end of a connection.
+    processes: Arc<dyn Processes>,
     limits: Limits,
     connections: Mutex<Connections>,
     live: AtomicUsize,
@@ -322,8 +325,9 @@ impl Server {
         log: Arc<Log>,
         pairing: Arc<Pairing>,
         handler: impl Handler,
+        processes: Arc<dyn Processes>,
     ) -> Result<Self, &'static str> {
-        Self::start_with(path, peers, log, pairing, handler, LIMITS)
+        Self::start_with(path, peers, log, pairing, handler, processes, LIMITS)
     }
 
     fn start_with(
@@ -332,12 +336,12 @@ impl Server {
         log: Arc<Log>,
         pairing: Arc<Pairing>,
         handler: impl Handler,
+        processes: Arc<dyn Processes>,
         limits: Limits,
     ) -> Result<Self, &'static str> {
-        if path.as_os_str().len() > SOCKET_PATH_MAX {
-            return Err("socketPathTooLong");
-        }
         let directory = path.parent().ok_or("remoteIo")?;
+        let name = path.file_name().and_then(|name| name.to_str()).ok_or("remoteIo")?;
+        crate::platform::channel_path(directory, name)?;
         let meta = fs::symlink_metadata(directory).map_err(|_| "remoteIo")?;
         if !meta.is_dir() || meta.uid() != our_uid() || meta.mode() & 0o077 != 0 {
             return Err("remoteDirInvalid");
@@ -357,6 +361,7 @@ impl Server {
             log,
             pairing,
             handler: Box::new(handler),
+            processes,
             limits,
             connections: Mutex::new(Connections::default()),
             live: AtomicUsize::new(0),
@@ -594,7 +599,7 @@ fn serve_stream(
         return refuse(&mut writer, "badHello");
     }
     let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
-    match shared.handler.confirms(&registered, askpass::Claim::Peer { id, key: &key }) {
+    match confirms(&*shared, &registered, askpass::Claim::Peer { id, key: &key }) {
         Ok(()) => {}
         Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
         Err(code) => return refuse(&mut writer, code),
@@ -702,7 +707,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
 /// Answers the passphrase of the device key, only to a caller that the kernel names as our own
 /// program under our own ssh. A refusal is a security event.
 fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
-    let caller = askpass::caller(writer);
+    let caller = askpass::caller(&*shared.processes, writer);
     match shared.handler.askpass(caller.as_ref(), prompt) {
         Ok(passphrase) => {
             let line = Zeroizing::new(format!("{}\n", serde_json::json!({ "ok": passphrase.as_str() })));
@@ -727,7 +732,7 @@ fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: 
     if !reader.buffer().is_empty() {
         return refuse(&mut writer, "badHello");
     }
-    if shared.handler.confirms(&writer, askpass::Claim::Attach).is_err() {
+    if confirms(&*shared, &writer, askpass::Claim::Attach).is_err() {
         return refuse(&mut writer, "shellCaller");
     }
     let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "shellUnavailable") };
@@ -746,6 +751,12 @@ fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: 
     }
 }
 
+/// What the handler says of the process at the other end of `stream`, which the kernel names.
+fn confirms(shared: &Shared, stream: &UnixStream, claim: askpass::Claim) -> Result<(), &'static str> {
+    let caller = askpass::caller(&*shared.processes, stream);
+    shared.handler.confirms(caller.as_ref(), claim)
+}
+
 /// Refuses a caller that is not the helper of the line it names, or whose session sshd accepted
 /// with another key, as a security event of no device: `code` says which check did not confirm it.
 fn refuse_caller(shared: &Shared, writer: &mut UnixStream, code: &str) {
@@ -755,7 +766,7 @@ fn refuse_caller(shared: &Shared, writer: &mut UnixStream, code: &str) {
 
 fn connection(stream: UnixStream, mut slot: Slot) {
     // Only our own user may talk to the app. The socket mode already says so, and this checks it.
-    if peer_uid(&stream) != Some(our_uid()) {
+    if !peer_is_this_user(&stream) {
         return;
     }
     let shared = slot.shared.clone();
@@ -812,7 +823,7 @@ fn connection(stream: UnixStream, mut slot: Slot) {
             }
         },
         (None, Some(true), None) if stream.is_none() => {
-            if let Err(code) = shared.handler.confirms(&registered, askpass::Claim::Pair) {
+            if let Err(code) = confirms(&*shared, &registered, askpass::Claim::Pair) {
                 return refuse_caller(&shared, &mut writer, code);
             }
             if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, Use::Requests).is_err() {
@@ -830,7 +841,7 @@ fn connection(stream: UnixStream, mut slot: Slot) {
     }
     // A stream answers its own refusal above, as a refused stream.
     let key = shared.peers.get(&id).map(|peer| peer.public_key).unwrap_or_default();
-    if let Err(code) = shared.handler.confirms(&registered, askpass::Claim::Peer { id: &id, key: &key }) {
+    if let Err(code) = confirms(&*shared, &registered, askpass::Claim::Peer { id: &id, key: &key }) {
         return refuse_caller(&shared, &mut writer, code);
     }
     if shell == Some(true) {
@@ -946,7 +957,7 @@ mod tests {
         }
 
         /// The helper runs in this test process, not as the app's program.
-        fn confirms(&self, _: &UnixStream, _: askpass::Claim) -> Result<(), &'static str> {
+        fn confirms(&self, _: Option<&askpass::Caller>, _: askpass::Claim) -> Result<(), &'static str> {
             Ok(())
         }
 
@@ -1090,6 +1101,7 @@ mod tests {
             log.clone(),
             pairing.clone(),
             handler,
+            crate::platform::system().processes,
             limits,
         )
         .unwrap();
@@ -1750,6 +1762,7 @@ mod tests {
             setup.log.clone(),
             setup.pairing.clone(),
             Fake::default(),
+            crate::platform::system().processes,
         );
         assert!(again.is_ok(), "the old socket file is replaced");
         again.unwrap().stop();
@@ -1762,6 +1775,7 @@ mod tests {
             setup.log.clone(),
             setup.pairing.clone(),
             Fake::default(),
+            crate::platform::system().processes,
         );
         assert_eq!(busy.err(), Some("socketPathBusy"));
         assert_eq!(fs::read_to_string(other).unwrap(), "x");
@@ -1777,6 +1791,7 @@ mod tests {
             setup.log.clone(),
             setup.pairing.clone(),
             Fake::default(),
+            crate::platform::system().processes,
         );
         assert_eq!(result.err(), Some("socketPathTooLong"));
     }
@@ -1793,6 +1808,7 @@ mod tests {
             setup.log.clone(),
             setup.pairing.clone(),
             Fake::default(),
+            crate::platform::system().processes,
         );
         assert_eq!(result.err(), Some("remoteDirInvalid"));
     }
@@ -2151,6 +2167,7 @@ mod tests {
             setup.log.clone(),
             setup.pairing.clone(),
             Fake::default(),
+            crate::platform::system().processes,
         )
         .unwrap();
         thread::sleep(Duration::from_millis(200));
@@ -2199,6 +2216,7 @@ mod tests {
                 theirs,
                 Some(PathBuf::from("/bin/sh")),
                 &helper::Output::new(output),
+                &*crate::platform::system().processes,
                 Duration::from_millis(500),
                 build,
             );
@@ -2383,6 +2401,7 @@ mod tests {
                 std::io::empty(),
                 Some(PathBuf::from("/bin/sh")),
                 &helper::Output::new(sink.clone()),
+                &crate::platform::fake::Processes::default(),
                 Duration::from_secs(1),
                 |_| panic!("no shell may start"),
             );
@@ -2398,7 +2417,7 @@ mod tests {
         let sink = Sink::default();
         let code = helper::shell_session_with(
             &setup.socket, &stranger, std::io::empty(), Some(PathBuf::from("/bin/sh")), &helper::Output::new(sink.clone()),
-            Duration::from_secs(1), |_| panic!("no shell may start"),
+            &crate::platform::fake::Processes::default(), Duration::from_secs(1), |_| panic!("no shell may start"),
         );
         assert_eq!(code, helper::EXIT_REFUSED);
     }

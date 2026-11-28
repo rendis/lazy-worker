@@ -111,6 +111,9 @@ impl Processes for Unsupported {
     fn alive(&self, _: &ProcessIdentity) -> bool {
         false
     }
+    fn exists(&self, _: ProcessId) -> bool {
+        false
+    }
     fn watch_exit(&self, _: ProcessId) -> Result<Box<dyn ExitWatch>, Code> {
         Err(UNSUPPORTED)
     }
@@ -350,5 +353,35 @@ impl Install for Unsupported {
     }
     fn install_root(&self) -> Option<PathBuf> {
         None
+    }
+}
+
+/// The local channel facts of a system without an adapter: no peer is ever named, so the domain
+/// refuses every connection.
+pub mod local {
+    use super::super::{LocalStream, Peer};
+
+    pub fn peer(_: &LocalStream) -> Option<Peer> {
+        None
+    }
+}
+
+/// The channel paths and users of a system without local channels.
+pub mod channel {
+    use super::super::{Code, UserId, UNSUPPORTED};
+    use std::path::{Path, PathBuf};
+
+    pub const CHANNEL_PATH_MAX: usize = 0;
+
+    pub fn this_user() -> UserId {
+        UserId::new("")
+    }
+
+    pub fn system_user() -> UserId {
+        UserId::new("system")
+    }
+
+    pub fn channel_path(_: &Path, _: &str) -> Result<PathBuf, Code> {
+        Err(UNSUPPORTED)
     }
 }

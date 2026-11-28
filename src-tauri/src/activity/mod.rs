@@ -1,3 +1,4 @@
+use crate::platform::{ExitWatch, ProcessId, Processes};
 use crate::preferences::{self, ActivityAwake, Preferences};
 use crate::run_for::{End, RunMode};
 use chrono::Local;
@@ -5,6 +6,7 @@ use serde::Serialize;
 use std::{
     marker::PhantomData,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,17 +23,17 @@ pub(crate) use platform::helper_command;
 pub use platform::{accessibility_status, request_accessibility};
 
 /// What a running Activity needs from the system. The worker moves the pointer and keeps
-/// the Mac from sleeping as `awake` says, and dropping it ends both. A watch says when a
-/// process ends, for a session that runs while that process lives.
+/// the Mac from sleeping as `awake` says, and dropping it ends both. A session that runs while a
+/// process lives watches it through `Processes`.
 pub trait Adapter {
     const SUPPORTED: bool;
     type Worker;
-    type Watch;
     fn start_worker(awake: ActivityAwake) -> Result<Self::Worker, &'static str>;
     fn is_running(worker: &mut Self::Worker) -> bool;
-    fn watch_process(pid: u32) -> Result<Self::Watch, &'static str>;
-    fn process_running(watch: &mut Self::Watch) -> Result<bool, &'static str>;
 }
+
+/// Says when the process of a Process session ends.
+type Watch = Box<dyn ExitWatch>;
 
 enum Mode<W> {
     /// Started by the power button, Quick start, or a resume. It ends as its Run for says.
@@ -43,7 +45,7 @@ enum Mode<W> {
 struct Session<A: Adapter> {
     worker: A::Worker,
     awake: ActivityAwake,
-    mode: Mode<A::Watch>,
+    mode: Mode<Watch>,
     started_at: Instant,
 }
 
@@ -63,17 +65,19 @@ pub struct Activity<A: Adapter = platform::System> {
     session: Option<Session<A>>,
     skip_schedule: bool,
     error: Option<&'static str>,
+    processes: Arc<dyn Processes>,
     adapter: PhantomData<A>,
 }
 
 impl<A: Adapter> Activity<A> {
-    pub fn new(preferences: Preferences, path: PathBuf) -> Self {
+    pub fn new(preferences: Preferences, path: PathBuf, processes: Arc<dyn Processes>) -> Self {
         Self {
             preferences,
             path,
             session: None,
             skip_schedule: false,
             error: None,
+            processes,
             adapter: PhantomData,
         }
     }
@@ -145,7 +149,7 @@ impl<A: Adapter> Activity<A> {
                 self.skip_schedule = in_schedule;
             } else {
                 let finished = match &mut session.mode {
-                    Mode::Manual(end) => end.reached(A::process_running),
+                    Mode::Manual(end) => end.reached(|watch| watch.running()),
                     Mode::Scheduled => !in_schedule,
                 };
                 if finished {
@@ -165,12 +169,12 @@ impl<A: Adapter> Activity<A> {
     }
 
     /// What ends a session that starts now, from the Run for choice. In Schedule mode it is the next end time.
-    fn manual_end(&self) -> Result<End<A::Watch>, &'static str> {
+    fn manual_end(&self) -> Result<End<Watch>, &'static str> {
         let run = self.preferences.activity_run;
         Ok(match run.mode {
             RunMode::UntilStopped => End::Stopped,
             RunMode::Timer => End::At(Instant::now() + Duration::from_secs(run.seconds.into())),
-            RunMode::Process => End::Exit(A::watch_process(run.pid.ok_or("runForInvalidPid")?)?),
+            RunMode::Process => End::Exit(self.processes.watch_exit(ProcessId(run.pid.ok_or("runForInvalidPid")?))?),
             RunMode::Schedule => End::At(
                 Instant::now()
                     + self
@@ -220,7 +224,7 @@ impl<A: Adapter> Activity<A> {
         }
     }
 
-    fn start(&mut self, mode: Mode<A::Watch>) {
+    fn start(&mut self, mode: Mode<Watch>) {
         let awake = self.preferences.activity_awake;
         match A::start_worker(awake) {
             Ok(worker) => {
@@ -240,6 +244,7 @@ impl<A: Adapter> Activity<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::fake;
     use crate::run_for::RunFor;
     use std::cell::{Cell, RefCell};
 
@@ -247,8 +252,6 @@ mod tests {
         /// The sleep assertion each live fake worker holds, in start order.
         static HELD: RefCell<Vec<ActivityAwake>> = const { RefCell::new(Vec::new()) };
         static WORKER_ALIVE: Cell<bool> = const { Cell::new(true) };
-        /// The processes a fake watch sees alive.
-        static PROCESSES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
     fn held() -> Vec<ActivityAwake> {
@@ -272,7 +275,6 @@ mod tests {
     impl Adapter for Fake {
         const SUPPORTED: bool = true;
         type Worker = FakeWorker;
-        type Watch = u32;
 
         fn start_worker(awake: ActivityAwake) -> Result<FakeWorker, &'static str> {
             WORKER_ALIVE.with(|alive| alive.set(true));
@@ -283,23 +285,17 @@ mod tests {
         fn is_running(_: &mut FakeWorker) -> bool {
             WORKER_ALIVE.with(Cell::get)
         }
-
-        fn watch_process(pid: u32) -> Result<u32, &'static str> {
-            PROCESSES
-                .with(|alive| alive.borrow().contains(&pid))
-                .then_some(pid)
-                .ok_or("runForProcessUnavailable")
-        }
-
-        fn process_running(pid: &mut u32) -> Result<bool, &'static str> {
-            Ok(PROCESSES.with(|alive| alive.borrow().contains(pid)))
-        }
     }
 
     fn activity(name: &str) -> Activity<Fake> {
+        activity_with(name, Arc::default())
+    }
+
+    /// An Activity whose Process sessions watch the processes of `processes`.
+    fn activity_with(name: &str, processes: Arc<fake::Processes>) -> Activity<Fake> {
         let path =
             crate::remote::testing::scratch(&format!("activity-{name}")).join("preferences.json");
-        Activity::new(Preferences::default(), path)
+        Activity::new(Preferences::default(), path, processes)
     }
 
     #[test]
@@ -426,13 +422,14 @@ mod tests {
 
     #[test]
     fn a_process_session_ends_when_the_process_exits() {
-        PROCESSES.with(|alive| alive.borrow_mut().push(41));
-        let mut activity = activity("process-end");
+        let processes = Arc::new(fake::Processes::default());
+        let process = processes.start(41);
+        let mut activity = activity_with("process-end", processes.clone());
         run(&mut activity, RunFor { mode: RunMode::Process, seconds: 900, pid: Some(41) }).unwrap();
         assert_eq!(activity.set_active(true).mode, "manual");
         activity.tick();
         assert_eq!(activity.status().mode, "manual");
-        PROCESSES.with(|alive| alive.borrow_mut().retain(|pid| *pid != 41));
+        processes.end(process.pid);
         activity.tick();
         assert_eq!(activity.status().mode, "off");
         assert_eq!(held(), []);
@@ -449,7 +446,8 @@ mod tests {
 
     #[test]
     fn a_failed_switch_to_a_process_keeps_the_session_and_its_end() {
-        let mut activity = activity("process-switch");
+        let processes = Arc::new(fake::Processes::default());
+        let mut activity = activity_with("process-switch", processes.clone());
         run(&mut activity, RunFor { mode: RunMode::Timer, seconds: 600, pid: None }).unwrap();
         activity.set_active(true);
         run(&mut activity, RunFor { mode: RunMode::Process, seconds: 600, pid: Some(99) }).unwrap();
@@ -459,7 +457,7 @@ mod tests {
         assert!(status.seconds_left.is_some_and(|left| left <= 600 && left > 590));
         assert_eq!(held().len(), 1);
         // A process that lives takes over.
-        PROCESSES.with(|alive| alive.borrow_mut().push(98));
+        processes.start(98);
         run(&mut activity, RunFor { mode: RunMode::Process, seconds: 600, pid: Some(98) }).unwrap();
         assert_eq!(activity.status().seconds_left, None);
         assert_eq!(activity.status().error, None);
