@@ -21,6 +21,7 @@ Follow [Run locally](docs/development.md#run-locally) in the development guide. 
 
    ```sh
    npm run build
+   npm run check:platform
    cargo test --manifest-path src-tauri/Cargo.toml
    ```
 
@@ -28,7 +29,7 @@ Follow [Run locally](docs/development.md#run-locally) in the development guide. 
 5. Write commit messages in [Conventional Commits](https://www.conventionalcommits.org/) form: `feat:`, `fix:`, `docs:`, `refactor:`, `build:`, `ci:`, or `chore:`, then one line in the imperative. For example, `fix: keep the scroll bar from shifting the content`.
 6. Open a pull request. Say what changed and why. Say how you tested it, with the architecture and macOS version. Add a screenshot for any visible change.
 
-The [Check workflow](.github/workflows/check.yml) runs the same checks on every pull request. A pull request merges when the checks pass and a maintainer approves it.
+The [Check workflow](.github/workflows/check.yml) runs the same checks on every pull request. It also runs `cargo check` on Windows and Linux, which does not block a merge yet. A pull request merges when the checks pass and a maintainer approves it.
 
 ## Add a tool
 
