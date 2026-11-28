@@ -1,0 +1,171 @@
+# Meetings: proposal
+
+Status: proposal, 2026-11-28. Nothing is built. The proofs of concept in the last section come first, and their results can change this design.
+
+Origin: the ECOS project (a local meeting recorder, six Rust proofs of concept, no product). This proposal brings that idea into Lazy Worker as one tool.
+
+## Goal
+
+A tool that follows a meeting on the user's Mac and leaves a private record of it:
+
+- who said what, with the time, in real time;
+- a picture of the meeting window each time it changes, beside the text of that moment;
+- a formatted transcript and, at the end, a summary with agreements and pending items;
+- notes, tags and projects around the meetings, with search;
+- sharing with a paired Mac, on demand.
+
+Everything runs on the Mac. No meeting content goes to a server.
+
+## Not goals
+
+- No audio or video is ever stored. Nothing can be listened to again or transcribed again. The owner accepts this.
+- The app does not hide from, or work against, any security or management tool (MDM, Netskope, Forescout, or similar). It only adds privacy for the user.
+- The app does not tell the other people in the meeting. Telling them is the user's responsibility. The app reminds the user when a recording starts.
+
+## Hard rules
+
+1. Nothing reaches the disk in plain. The app encrypts in memory, then writes. No step writes plain data "to process it later". This covers text, pictures, voiceprints, the search index and any buffer.
+2. Audio lives in memory only while it is transcribed, then it is dropped.
+3. Only the app can read what is stored.
+4. Only the person at the Mac starts a recording. A remote device never starts one.
+5. Voiceprints never leave the Mac.
+6. macOS shows its microphone and screen capture indicators and names the app. The app never tries to hide them.
+
+## Threat model
+
+Protect against: other programs and other users on the Mac, the network, and a copy of the disk or of a backup.
+
+Accepted limits, stated to the user in plain words:
+
+- The Mac's administrator and management tools can see more.
+- An app the user gave Accessibility, Screen Recording or Input Monitoring can read what is on screen or typed. The app cannot detect a read through Accessibility.
+- An observer sees that Lazy Worker uses the microphone, captures a window, runs a model and writes to one file. It does not see the content.
+- What the user copies or exports out of the app is outside the vault.
+- The guarantees hold for release builds only (hardened runtime, no `get-task-allow`).
+
+## What the user sees
+
+- When the app detects a meeting, it asks whether to record. "Always record" is a setting the user turns on.
+- A small floating window shows the live transcript. It does not take the focus.
+- The transcript always appears at once. Formatting is the user's choice: live, or after the meeting.
+- After the meeting: the formatted transcript, the pictures, the summary. The user can name a voice, add notes and tags, and put the meeting in a project.
+- "Keep only the summary" removes the full transcript and its pictures. It cannot be undone, so the app asks first, in that place.
+- Models come in named tiers (Light, Balanced, Best quality). The app recommends one for the machine. At most three, all tested.
+
+## Pipeline
+
+1. **Detect.** Core Audio reports that another process uses the microphone (the ECOS watcher did this with `IsRunningSomewhere`, and names the process on macOS 14+).
+2. **Capture two channels.** The microphone is the user. The meeting audio is everyone else. So the user needs no voiceprint to be named.
+3. **Clean and cut.** Voice activity detection cuts at pauses, never at a fixed length. Without headphones the microphone also hears the speakers, so the same words arrive on both channels: remove the echo, or drop microphone text that repeats the other channel. (New in this review.)
+4. **Speakers.** A fixed, small voiceprint model labels the voices of the meeting channel. It also labels the microphone channel when several people share one room.
+5. **Transcribe.** One transcription model per tier. The raw transcript is always kept as the source.
+6. **Pictures.** Capture the meeting window only, by window id, and only when it changes. A capture by window id cannot contain our floating window.
+7. **Format.** A language model gets the document so far, the new text and the current picture. It writes only the new part. It fixes punctuation at the joins and makes lists.
+8. **Summarize** at the end.
+9. **Index** for search.
+
+One meeting clock orders the two channels and the pictures.
+
+### Models
+
+Each role sits behind an interface: transcribe, speakers, format and summarize, search. A change of model is a new adapter. At most two runtimes (`llama.cpp`, `sherpa-onnx`).
+
+Candidates, all kept until the test decides:
+
+| Role | Candidates | Known limits |
+| --- | --- | --- |
+| Transcribe | Parakeet v3, Whisper large-v3, Gemma 4 E2B/E4B audio, LFM2.5-Audio, EmbeddingGemma 2 with a reader layer | Gemma 4: clips of 30 s, no timestamps, Spanish not listed. LFM2.5-Audio and the reader layer: English only on their cards. |
+| Speakers | a small speaker-embedding model through `sherpa-onnx` | fixed for every tier, so voiceprints stay comparable |
+| Format, pictures, summary | Gemma 4 E2B or E4B, an LFM2 text model | speed on Intel |
+| Search | an embedding model | a change of model forces a new index |
+
+Starting pick: Parakeet v3 to transcribe plus Gemma 4 for the text work. If Gemma 4 E4B transcribes Spanish almost as well as Parakeet, use one model for both.
+
+Before a model enters a tier, read its license for redistribution and commercial use. (New in this review.)
+
+Models are downloaded on demand, pinned by hash. The download shows the model host that this Mac fetched a model. That is accepted.
+
+## Storage: the vault
+
+- One container file, so the sizes and times of single meetings do not show.
+- One key per meeting, wrapped by the vault key. Deleting a meeting destroys its key.
+- The vault key is in memory only while the vault is unlocked. The vault locks on screen lock and after idle time. Touch ID is optional.
+- Recovery is the user's choice: one plain question at setup, a phrase to copy or print, and it can be turned on later. Without it, a lost Keychain or a new Mac means the vault is gone. The app says this in plain words.
+- Unnamed voiceprints live inside their meeting and go with its transcript. Naming one makes it a known voice.
+- The search index, embeddings included, lives in the vault. It is opened in memory at unlock. (New.)
+
+New in this review:
+
+- **Write as the meeting goes.** With no plain copy on disk, a crash loses what is only in memory. So the app appends encrypted pieces every few seconds. A crash loses seconds, not the meeting.
+- **Deletion does not reach old backups.** Time Machine and APFS snapshots keep older copies of the container, with the wrapped meeting key inside. The data stays encrypted, but "deleted" is not complete there. Decision: keep the container in backups, because losing every meeting with the disk is worse, and state the limit. Offer "keep out of backups" as an option.
+- **Memory.** Wipe keys and audio buffers after use. Keep keys out of swap (`mlock`). Turn off core dumps for the app and the helper.
+- **Voices of other people.** A voiceprint is biometric data in several laws. The user is responsible, as with the recording. The app keeps known voices in one list with a clear delete.
+
+## Windows and the screen
+
+- A cover hides meeting content while something captures the screen. It is on by default, with "show anyway". It reuses the capture signals of `src-tauri/native/Presentation.swift`.
+- When the user shares their own screen and chose to hide the app, the Meetings windows and the floating window hide too.
+- Do not rely on `NSWindow.sharingType = .none`: on macOS 15+ ScreenCaptureKit is reported to ignore it. Hide the window.
+- An incoming Lazy Worker Screen session is a capture: the cover applies. (New.)
+- Meeting windows use a WebKit store that does not persist. No content in `localStorage` or in the saved window state. Pictures are served decrypted from memory through an own protocol.
+- No content in notifications, native window titles, Spotlight, logs or the device log: ids only. Copied text is marked concealed for clipboard managers.
+- Model output is shown as text only. Speech and slides are untrusted input, and the model has no tools.
+
+## The model helper
+
+- A helper process of our own that links the runtime. It talks to the app over inherited pipes only: no localhost port, no named socket.
+- It has no network access (App Sandbox with no network entitlement, to prove in P4).
+- It gets text, audio and pictures from the app, and writes nothing to disk.
+
+## Remote devices and sharing
+
+- A new per-device permission, Meetings, off by default, set only at the device that holds the vault.
+- Every request that starts, stops or configures a recording is Local-only in the dispatcher.
+- A remote window never shows a live transcript.
+- Sharing is on demand, like browsing a drive: the other Mac reads a meeting through the existing link and may save it into its own vault, encrypted with its own keys. Voiceprints are never sent; speaker names go as text.
+- The exact sharing flow is open (see Open decisions).
+
+## Platform
+
+- Meeting audio needs ScreenCaptureKit audio (macOS 13+) or Core Audio process taps (macOS 14.2+). macOS 12 has neither without a third-party audio driver, and we will not install one.
+- Decision: Meetings is not available on macOS 12. The tool shows as not supported there, and the rest of the app keeps its macOS 12 target. P2 fixes the exact minimum.
+- Capture sits behind the platform adapters, like the activity adapters.
+- Intel Macs may only reach the Light tier, or transcript without live formatting. The test decides.
+
+## Open decisions
+
+1. Sharing flow between Macs: what the other side can do (read, save, search) and for how long.
+2. The container format: SQLCipher, or an own append-only file with authenticated encryption (P3).
+3. Minimum macOS version (P2).
+4. The tiers and their models (P1).
+5. The editor (Tiptap is acceptable) and what a note can embed. No remote content.
+
+## Proofs of concept
+
+A test meeting needs a recording to compare models. That recording is made outside the app, with the consent of everyone in it, and deleted after the test. It is the only exception to "no stored audio", and it is not part of the product.
+
+Leak check used in several tests: say or type a rare marker string in the test meeting, then search for it in the app folders, WebKit folders, logs, the unified log, crash reports and temporary folders. It must appear nowhere.
+
+| # | Question | Method | Pass | Proves the design wrong if |
+| --- | --- | --- | --- | --- |
+| P1 | Which models transcribe Spanish and English well enough, on which Mac? | One real meeting, both languages and a mix, on the three Macs. Compare every transcribe candidate: word error, speed against real time, memory, size on disk. | One model per tier runs faster than real time with usable error. | No candidate is faster than real time on the Intel Mac, or Spanish error is too high for all. |
+| P2 | Can we capture two clean channels, and from which macOS? | Capture microphone and meeting audio on each Mac with Meet, Zoom and Teams. Test with and without headphones. Note the indicators macOS shows. | Two channels, in step, echo handled. | Meeting audio needs a driver on a version we must support. |
+| P3 | Can the vault hold the hard rules? | Build the smallest vault both ways (SQLCipher, own file). Append during a fake meeting, kill the app, reopen. Run the leak check. Delete a meeting and try to read it. | No marker on disk. A kill loses seconds only. A deleted meeting cannot be read. | A library writes plain temporary files we cannot turn off. |
+| P4 | Can the model run with no port and no network? | A helper that links `llama.cpp`, driven over inherited pipes, sandboxed. Check with `lsof` and a network attempt from inside. | No listening socket, the network attempt fails, speed close to the normal server. | The runtime needs a socket or network, or the sandbox stops the GPU. |
+| P5 | What do pictures cost, and what does macOS show? | Capture one window by id, only on change. Note the capture indicator and the repeated Screen Recording prompt on macOS 15+. Test the cover and the hide path while another app shares the screen. | Pictures only on change, our floating window never in them, the cover closes before a frame leaks. | Single captures need a permission flow that users will not accept. |
+| P6 | Is live formatting fast enough, and does it hurt the call? | Time one formatting pass (document so far, new text, picture) per tier, during a real call. Watch the call's audio and video. | A pass ends before the next one is due, and the call stays smooth. | The call stutters on the recommended tier. Then formatting runs after the meeting only. |
+| P7 | Does the webview leak content? | Show a transcript and pictures in a window with a non-persistent store. Run the leak check after closing. | No marker anywhere. | WebKit writes content to disk in a mode we cannot turn off. |
+
+Order: P1 and P2 first, because they decide whether the tool is possible. Then P3 and P4. Then P5, P6 and P7.
+
+## Not verified
+
+These come from vendor pages, third-party posts or memory. A proof of concept or a doc check must confirm each one.
+
+- Gemma 4 audio limits, sizes and speeds; `llama.cpp` support for Gemma 4 audio.
+- Spanish coverage of Parakeet v3.
+- All model sizes and speeds on Apple silicon and Intel.
+- That a single window capture shows the capture indicator, and how often macOS 15+ asks again.
+- That ScreenCaptureKit ignores `sharingType = .none` on macOS 15+.
+- That a sandboxed helper keeps GPU access.
+- The licenses of the candidate models.
