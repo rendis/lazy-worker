@@ -119,6 +119,9 @@
    words: the chips show icons first, then the level too, where Custom keeps its count. Each button keeps its words in
    its tip. `fit` in `src/devices.ts` picks the stage from widths measured on a copy of the row (`.row-probe`). */
 .controller-row .device-row-text { flex: 1 1 0; min-width: 0; }
+/* With remote access off, a paired Mac cannot connect: its name and state dim, and its controls stay as they are. */
+.controller-row > :is(.device-kind, .device-row-text) { transition: opacity var(--motion-fast) ease; }
+.device-rows[data-paused] .controller-row > :is(.device-kind, .device-row-text) { opacity: .5; }
 .controller-row:is([data-compact="chips"], [data-compact="all"]) .chip-label, .permission-chip[data-long] .chip-label,
 .controller-row[data-compact="all"] .level-word { display: none; }
 .controller-row:is([data-compact="chips"], [data-compact="all"]) .permission-chip { padding-inline: 8px; }
