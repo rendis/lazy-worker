@@ -769,12 +769,14 @@ export function mountDevices(host: Host) {
   async function forgetRemote(device: RemoteDevice): Promise<void> {
     confirming = undefined;
     try {
-      const { removeOnDevice } = await desktop.forgetDevice(device.id);
+      const { removeOnDevice, pending } = await desktop.forgetDevice(device.id);
       const { [device.id]: _forgotten, ...rest } = recentApps;
       recentApps = rest;
       persist();
-      // This device cannot take its own key out of the other one, so the user has to do it there.
+      // A device that answered took the key out itself. One out of reach is asked when it is back. An
+      // older version does not know the request, so the person removes the key there.
       if (removeOnDevice) host.notify("forgetRemoveThere");
+      else if (pending) host.notify("forgetPending");
     } catch (error) {
       host.fail(error);
     }
@@ -3211,8 +3213,9 @@ export function mountDevices(host: Host) {
       render();
       forget.button.focus();
     });
-    const confirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("forgetConfirm")), accept.root, cancel.root);
+    // It says what happens on the other device: its access goes now, or when it is back online.
+    const confirmText = h("span", { class: "setting-note" }, t("forgetConfirm"));
+    const confirm = h("div", { class: "device-confirm", hidden: true }, confirmText, accept.root, cancel.root);
     open.button.addEventListener("click", () => {
       if (remote) void desktop.openRemoteWindow(remote.id).catch(error => host.fail(error));
     });
@@ -3247,6 +3250,7 @@ export function mountDevices(host: Host) {
         const device = current.data as RemoteDevice;
         latestRemote = device;
         const asking = confirming === `forget:${device.id}`;
+        if (!asking) setText(confirmText, t(device.online === true ? "forgetConfirm" : "forgetConfirmOffline"));
         // The mailbox is always there. Until that device allows it for this one, it is off and says where to turn it on.
         const box = mailboxOf({ device: device.id });
         const normal = [state, refreshButton.root, open.root, screen.root, files.root, mailbox.root, forget.root];
@@ -3356,5 +3360,7 @@ export function mountDevices(host: Host) {
   addButton.disabled = false;
   host.refreshIcons();
 
+  // A device that controlled this one may end its own access from there.
+  void desktop.onPeersChanged(() => void refresh());
   return { refresh, render, reset, readMailboxes };
 }
