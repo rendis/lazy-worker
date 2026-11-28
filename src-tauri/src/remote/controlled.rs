@@ -71,6 +71,10 @@ pub struct Controlled {
     pub share: Share,
 }
 
+/// The most bridged services that one device keeps back: a provider server for each place of every
+/// other device, and their Pass-throughs.
+pub const MAX_BRIDGED: usize = 4 * crate::providers::MAX_SERVERS;
+
 /// What this Mac, as the hub, keeps back from a device it controls. By default it keeps back
 /// nothing: everything that is on here (its Pass-through and each provider server) is shared with every device it controls. Only what is kept back is stored. The device reaches the
 /// rest only through channels that this Mac opens to it (`super::hub`).
@@ -83,6 +87,10 @@ pub struct Share {
     /// The provider servers not shared with the device, by id. A server added later is shared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_providers: Vec<String>,
+    /// The services of other devices this Mac controls, which it bridges, not shared with the device,
+    /// each as its name (`via:<device id>:<service>`). A service bridged later is shared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_bridged: Vec<String>,
 }
 
 impl Share {
@@ -96,7 +104,12 @@ impl Share {
         let mut seen = HashSet::new();
         let valid = self.no_providers.len() <= crate::providers::MAX_SERVERS
             && self.no_providers.iter().all(|id| crate::providers::is_slug(id) && seen.insert(id.as_str()));
-        if valid { Ok(()) } else { Err("badRequest") }
+        let mut bridged = HashSet::new();
+        let bridged_valid = self.no_bridged.len() <= MAX_BRIDGED
+            && self.no_bridged.iter().all(|name| {
+                matches!(super::stream::Service::parse_shared(name), Some(super::stream::Service::Bridged { .. })) && bridged.insert(name.as_str())
+            });
+        if valid && bridged_valid { Ok(()) } else { Err("badRequest") }
     }
 
     /// Whether the provider server `id` is shared, when it is on here.
@@ -111,6 +124,7 @@ impl Share {
             super::stream::Service::Provider(id) => self.covers_provider(id),
             // A hub shares no screen.
             super::stream::Service::Screen => false,
+            super::stream::Service::Bridged { .. } => !self.no_bridged.iter().any(|kept| *kept == service.argument()),
         }
     }
 
@@ -166,7 +180,7 @@ fn stored_share<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Sha
     }
     Ok(match Stored::deserialize(deserializer)? {
         Stored::Now(share) => share,
-        Stored::WithSignIn(old) => Share { no_pass_through: old.no_pass_through, no_providers: old.no_providers },
+        Stored::WithSignIn(old) => Share { no_pass_through: old.no_pass_through, no_providers: old.no_providers, ..Share::default() },
         Stored::Before(_) => Share::default(),
     })
 }
@@ -911,14 +925,14 @@ mod tests {
         fs::write(&path, valid("{\"noPassThrough\":true,\"noProviders\":[\"p-kimi\"]}")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
-        assert_eq!(share, Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] });
+        assert_eq!(share, Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() });
         fs::remove_dir_all(base).unwrap();
         // A share that also kept back the Claude sign-in of a test build keeps the rest.
         let (base, path) = file("ctl-sign-in-share");
         fs::write(&path, valid("{\"noPassThrough\":true,\"noClaudePlan\":true}")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let share = Store::open(path, offline()).unwrap().get(ID_A).unwrap().share;
-        assert_eq!(share, Share { no_pass_through: true, no_providers: Vec::new() });
+        assert_eq!(share, Share { no_pass_through: true, ..Default::default() });
         fs::remove_dir_all(base).unwrap();
         // A share that is neither form is refused, and so is a bad id.
         for (label, bad) in [("mixed", "{\"noPassThrough\":true,\"passThrough\":true}"), ("id", "{\"noProviders\":[\"../key\"]}")] {
@@ -942,11 +956,21 @@ mod tests {
         // What is off here goes to nobody.
         assert!(all.services(false, &[]).is_empty());
         // Each choice kept back stays here, and a server added later still goes.
-        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] };
+        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() };
         assert_eq!(kept.services(true, &on), vec![Service::Provider("p-glm".into())]);
         assert!(!kept.covers(&Service::PassThrough));
         assert!(!kept.covers(&Service::Provider("p-kimi".into())) && kept.covers(&Service::Provider("p-new".into())));
         assert!(Share { no_providers: vec!["p-kimi".into(), "p-kimi".into()], ..Default::default() }.validate().is_err());
+        // A bridged service is kept back by its name, and only that one.
+        let other = "fedcba9876543210fedcba9876543210";
+        let kimi = Service::bridged(other, Service::Provider("p-kimi".into()));
+        let kept = Share { no_bridged: vec![kimi.argument()], ..Default::default() };
+        assert!(kept.validate().is_ok());
+        assert!(!kept.covers(&kimi) && kept.covers(&Service::Provider("p-kimi".into())));
+        assert!(kept.covers(&Service::bridged(other, Service::PassThrough)));
+        for bad in [vec!["passthrough".to_owned()], vec![format!("via:{other}:screen")], vec![kimi.argument(), kimi.argument()]] {
+            assert!(Share { no_bridged: bad.clone(), ..Default::default() }.validate().is_err(), "{bad:?}");
+        }
     }
 
     #[test]

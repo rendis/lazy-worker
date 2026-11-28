@@ -135,6 +135,16 @@ To keep something from one computer, open **Devices** on the hub, open the compu
 - The hub needs **Control** on the other computer. When the person there turns **Control** off, the connections end at once.
 - Each use shows in the security log of the hub. The other computer logs a connection that it could not hand over.
 
+#### Use a server of another computer through the hub
+
+The hub also passes on what the other computers it controls have on. For example, a laptop and an iMac are both controlled by a Mac Studio. A provider server that is on at the iMac shows on the laptop too, in the hub's group, as **iMac via Mac Studio**. Pick it and select **Open** as you do for the hub's own servers.
+
+- The hub opens every connection, to the laptop and to the iMac. Neither of them connects to the hub or to the other one.
+- The provider key stays on the iMac. The model names come from the iMac.
+- The hub needs **Control** on both computers. When the iMac turns **Control** off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another Mac ended**.
+- To keep it from one computer, open its **Share** tab on the hub and select **Customize**. Each server of another computer shows there with **From iMac, through this Mac**.
+- A computer never gets its own servers back through the hub.
+
 ## Devices
 
 Devices lets you control one device from another. It is not a tool, so it has no power button. Use it to start a tool, open an application, or run a saved action on a device that is not in front of you. Both devices need Lazy Worker. They talk over SSH, the secure connection that macOS already has. Every device decides what the other one may do.

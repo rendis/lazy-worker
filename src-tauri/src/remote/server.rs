@@ -664,7 +664,7 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
     use super::stream::Service;
     let server = match service {
         Service::Provider(server) => server.as_str(),
-        Service::PassThrough | Service::Screen => "",
+        Service::PassThrough | Service::Screen | Service::Bridged { .. } => "",
     };
     if let Err(code) = granted_for(shared, id, service) {
         return refuse_stream(shared, &mut stream, id, refused, server, code);
@@ -673,6 +673,8 @@ fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service
         Service::Provider(server) => shared.handler.provider_stream(id, server),
         Service::PassThrough => shared.handler.pass_through_stream(id),
         Service::Screen => shared.handler.screen_stream(id),
+        // A bridged service is a name of a hub link only, which `StreamName::parse` keeps.
+        Service::Bridged { .. } => Err("streamInvalid"),
     };
     let serve = match serve {
         Ok(serve) => serve,
