@@ -91,7 +91,20 @@ pub fn owner(pid: i32) -> Option<(i32, u32)> {
 /// keeps them from the start; a process could only change them by writing over its own memory.
 #[cfg(target_os = "macos")]
 pub fn arguments(pid: i32) -> Option<Vec<std::ffi::OsString>> {
-    use std::os::unix::ffi::OsStrExt;
+    parse_arguments(&procargs(pid)?)
+}
+
+/// Each value of the variable `name` in the environment that a process of this user was started
+/// with, in order. The process that started it chose that environment.
+#[cfg(target_os = "macos")]
+pub fn environment(pid: i32, name: &str) -> Option<Vec<std::ffi::OsString>> {
+    parse_environment(&procargs(pid)?, name)
+}
+
+/// What `KERN_PROCARGS2` keeps of a process: its argument count, program path, arguments, and
+/// environment, as it started.
+#[cfg(target_os = "macos")]
+fn procargs(pid: i32) -> Option<Vec<u8>> {
     let mut max: libc::c_int = 0;
     let mut length = std::mem::size_of::<libc::c_int>();
     let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
@@ -106,10 +119,23 @@ pub fn arguments(pid: i32) -> Option<Vec<std::ffi::OsString>> {
     if got != 0 {
         return None;
     }
-    // The count of the arguments, the program path, its padding, then each argument.
-    let data = buffer.get(..length)?;
+    buffer.truncate(length);
+    Some(buffer)
+}
+
+/// The count of the arguments, the program path, its padding, then each argument, then each
+/// variable of the environment up to an empty word. What follows is the system's own (`apple[]`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn words(data: &[u8]) -> Option<(usize, impl Iterator<Item = &[u8]>)> {
     let count = usize::try_from(i32::from_ne_bytes(data.get(..4)?.try_into().ok()?)).ok()?;
-    let mut words = data[4..].split(|&byte| byte == 0).skip(1).skip_while(|word| word.is_empty());
+    let words = data[4..].split(|&byte| byte == 0).skip(1).skip_while(|word| word.is_empty());
+    Some((count, words))
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_arguments(data: &[u8]) -> Option<Vec<std::ffi::OsString>> {
+    use std::os::unix::ffi::OsStrExt;
+    let (count, mut words) = words(data)?;
     let mut found = Vec::with_capacity(count.saturating_sub(1));
     for index in 0..count {
         let word = words.next()?;
@@ -118,6 +144,23 @@ pub fn arguments(pid: i32) -> Option<Vec<std::ffi::OsString>> {
         }
     }
     Some(found)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_environment(data: &[u8], name: &str) -> Option<Vec<std::ffi::OsString>> {
+    use std::os::unix::ffi::OsStrExt;
+    let (count, mut words) = words(data)?;
+    for _ in 0..count {
+        words.next()?;
+    }
+    let prefix = format!("{name}=");
+    Some(
+        words
+            .take_while(|word| !word.is_empty())
+            .filter_map(|word| word.strip_prefix(prefix.as_bytes()))
+            .map(|value| std::ffi::OsStr::from_bytes(value).to_os_string())
+            .collect(),
+    )
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -132,6 +175,11 @@ pub fn owner(_pid: i32) -> Option<(i32, u32)> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn arguments(_pid: i32) -> Option<Vec<std::ffi::OsString>> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn environment(_pid: i32, _name: &str) -> Option<Vec<std::ffi::OsString>> {
     None
 }
 
@@ -263,5 +311,32 @@ mod tests {
         assert_eq!(entry.ppid, unsafe { libc::getppid() });
         // A test is never the leader of its session, so it never ends a whole session.
         assert_eq!(own_session(), None);
+    }
+
+    /// The layout of `KERN_PROCARGS2`: the count, the program path and its padding, the arguments,
+    /// the environment up to an empty word, and the system's own words after it.
+    #[test]
+    fn reads_the_arguments_and_the_environment_a_process_started_with() {
+        let mut data = 3i32.to_ne_bytes().to_vec();
+        data.extend_from_slice(b"/bin/app\0\0\0\0app\0remote\0--peer\0HOME=/h\0SSH_USER_AUTH=/tmp/a\0X=SSH_USER_AUTH=/b\0SSH_USER_AUTH=/tmp/c\0\0SSH_USER_AUTH=/apple\0");
+        let os = |words: &[&str]| words.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        assert_eq!(parse_arguments(&data), Some(os(&["remote", "--peer"])));
+        assert_eq!(parse_environment(&data, "SSH_USER_AUTH"), Some(os(&["/tmp/a", "/tmp/c"])));
+        assert_eq!(parse_environment(&data, "HOME"), Some(os(&["/h"])));
+        assert_eq!(parse_environment(&data, "NONE"), Some(Vec::new()));
+        // Fewer words than the count says, and a buffer too short for the count.
+        let mut short = 9i32.to_ne_bytes().to_vec();
+        short.extend_from_slice(b"/bin/app\0app\0");
+        assert_eq!(parse_arguments(&short), None);
+        assert_eq!(parse_environment(&short, "HOME"), None);
+        assert_eq!(parse_environment(&[1, 0], "HOME"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_kernel_gives_the_environment_this_process_started_with() {
+        let pid = i32::try_from(std::process::id()).unwrap();
+        let home = environment(pid, "HOME").unwrap();
+        assert_eq!(home.first(), std::env::var_os("HOME").as_ref());
     }
 }

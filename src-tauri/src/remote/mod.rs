@@ -38,6 +38,7 @@ pub mod ssh;
 pub mod stream;
 pub mod terminal;
 pub mod transfers;
+pub mod user_auth;
 pub mod window;
 pub mod wire;
 

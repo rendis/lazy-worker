@@ -129,9 +129,9 @@ pub trait Handler: Send + Sync + 'static {
     }
 
     /// Whether the kernel confirms what the process at the other end of the socket claims to be
-    /// (`askpass::verify`). A test that runs the helper in its own process, or under an sshd of
-    /// its own, says so.
-    fn confirms(&self, stream: &UnixStream, claim: askpass::Claim) -> bool {
+    /// (`askpass::verify`), and sshd the key of its line (`askpass::confirm`), or the code of the
+    /// refusal. A test that runs the helper in its own process, or under an sshd of its own, says so.
+    fn confirms(&self, stream: &UnixStream, claim: askpass::Claim) -> Result<(), &'static str> {
         askpass::check(stream, claim)
     }
 }
@@ -592,8 +592,11 @@ fn serve_stream(
     if !reader.buffer().is_empty() {
         return refuse(&mut writer, "badHello");
     }
-    if !shared.handler.confirms(&registered, askpass::Claim::Peer(id)) {
-        return refuse(&mut writer, "streamCaller");
+    let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
+    match shared.handler.confirms(&registered, askpass::Claim::Peer { id, key: &key }) {
+        Ok(()) => {}
+        Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
+        Err(code) => return refuse(&mut writer, code),
     }
     // Control covers the provider servers, the Pass-through, and the screen of this device, and the
     // screen needs Screen too. The link of a hub comes only from the device that controls this one,
@@ -713,7 +716,7 @@ fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: 
     if !reader.buffer().is_empty() {
         return refuse(&mut writer, "badHello");
     }
-    if !shared.handler.confirms(&writer, askpass::Claim::Attach) {
+    if shared.handler.confirms(&writer, askpass::Claim::Attach).is_err() {
         return refuse(&mut writer, "shellCaller");
     }
     let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "shellUnavailable") };
@@ -732,11 +735,11 @@ fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: 
     }
 }
 
-/// Refuses a caller that is not the helper of the line it names, as a security event of no device:
-/// the claim is what the check did not confirm.
-fn refuse_caller(shared: &Shared, writer: &mut UnixStream, claim: askpass::Claim) {
-    let _ = shared.log.append(&Entry::new(None, None, "appSocketRefused", claim.refusal()));
-    let _ = writer.write_all(error_line(claim.refusal()).as_bytes());
+/// Refuses a caller that is not the helper of the line it names, or whose session sshd accepted
+/// with another key, as a security event of no device: `code` says which check did not confirm it.
+fn refuse_caller(shared: &Shared, writer: &mut UnixStream, code: &str) {
+    let _ = shared.log.append(&Entry::new(None, None, "appSocketRefused", code));
+    let _ = writer.write_all(error_line(code).as_bytes());
 }
 
 fn connection(stream: UnixStream, mut slot: Slot) {
@@ -798,8 +801,8 @@ fn connection(stream: UnixStream, mut slot: Slot) {
             }
         },
         (None, Some(true), None) if stream.is_none() => {
-            if !shared.handler.confirms(&registered, askpass::Claim::Pair) {
-                return refuse_caller(&shared, &mut writer, askpass::Claim::Pair);
+            if let Err(code) = shared.handler.confirms(&registered, askpass::Claim::Pair) {
+                return refuse_caller(&shared, &mut writer, code);
             }
             if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, Use::Requests).is_err() {
                 return reply(&mut writer, "pairingBusy");
@@ -815,8 +818,9 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         return serve_stream(reader, writer, registered, &mut slot, &shared, &id, &name);
     }
     // A stream answers its own refusal above, as a refused stream.
-    if !shared.handler.confirms(&registered, askpass::Claim::Peer(&id)) {
-        return refuse_caller(&shared, &mut writer, askpass::Claim::Peer(&id));
+    let key = shared.peers.get(&id).map(|peer| peer.public_key).unwrap_or_default();
+    if let Err(code) = shared.handler.confirms(&registered, askpass::Claim::Peer { id: &id, key: &key }) {
+        return refuse_caller(&shared, &mut writer, code);
     }
     if shell == Some(true) {
         return serve_shell(reader, writer, registered, &mut slot, &shared, &id);
@@ -933,8 +937,8 @@ mod tests {
         }
 
         /// The helper runs in this test process, not as the app's program.
-        fn confirms(&self, _: &UnixStream, _: askpass::Claim) -> bool {
-            true
+        fn confirms(&self, _: &UnixStream, _: askpass::Claim) -> Result<(), &'static str> {
+            Ok(())
         }
 
         /// A gateway stand-in: `/slow` streams a chunk every 50 ms until the stream is cut, and any
