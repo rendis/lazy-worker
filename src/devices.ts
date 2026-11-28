@@ -924,12 +924,10 @@ export function mountDevices(host: Host) {
       cancel.button.focus();
     });
     const text = h("div", { class: "device-row-text" }, oneLine(h("strong", {}, controller.name)), detail);
-    // The level and the chips, on the line of the name.
-    const controls = h("div", { class: "controller-controls" }, level.group, chipBox);
     const root = h("div", { class: "device-row controller-row" },
       kindIcon(controller.kind),
       text,
-      controls, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
+      level.group, chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
     /**
      * The row is one line. While the name keeps its least width and nothing overflows, the level and the chips show their
      * words. Otherwise the chips give up their words first, then the level gives up its words in their place, and both
@@ -937,8 +935,17 @@ export function mountDevices(host: Host) {
      */
     const fit = (): void => {
       if (!root.isConnected || root.clientWidth === 0) return;
-      // The name may shrink to nothing, so its width alone says whether the rest fits.
-      const tight = (): boolean => text.offsetWidth < MIN_NAME_WIDTH;
+      // The room left for the name, from the fixed widths of everything else on the line. The name itself is not
+      // measured: its width follows the others, and WebKit of macOS 12 reports it late or not at all.
+      const style = getComputedStyle(root);
+      const gap = parseFloat(style.columnGap) || 0;
+      const inner = root.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+      const tight = (): boolean => {
+        const others = [...root.children].filter(child => child !== text && child instanceof HTMLElement
+          && getComputedStyle(child).display !== "none") as HTMLElement[];
+        const used = others.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) + gap * others.length;
+        return inner - used < MIN_NAME_WIDTH;
+      };
       root.removeAttribute("data-compact");
       for (const stage of ["chips", "level", "all"]) {
         if (!tight()) return;
@@ -976,7 +983,7 @@ export function mountDevices(host: Host) {
         const turningFilesOff = confirming === `files:${next.id}`;
         const turningMailboxOff = confirming === `mailbox:${next.id}`;
         fadeText(mailboxOffText, fill(t("mailboxOffConfirm"), { n: mailboxOf({ peer: next.id })?.pending ?? 0 }));
-        const normal = [controls, mailbox.root, remove.root];
+        const normal = [level.group, chipBox, mailbox.root, remove.root];
 
         only([...normal, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm],
           removing ? [confirm] : turningOff ? [offConfirm] : turningFilesOff ? [filesOffConfirm]

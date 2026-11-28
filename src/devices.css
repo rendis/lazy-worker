@@ -106,8 +106,6 @@
 /* One line, always: the level as a choice, then the screen and what is granted for a time, then the mailbox and Remove.
    Without room, the chips show their icons first, and the level its icons too when that is not enough. Each keeps its
    words in its tip, and a button without its words is only as wide as its icon. */
-.controller-controls { display: contents; }
-.controller-controls[hidden] { display: none; }
 .controller-row:is([data-compact="chips"], [data-compact="all"]) .chip-label, .permission-chip[data-long] .chip-label,
 .controller-row:is([data-compact="level"], [data-compact="all"]) .level-word { display: none; }
 .controller-row:is([data-compact="chips"], [data-compact="all"]) .permission-chip { padding-inline: 8px; }
