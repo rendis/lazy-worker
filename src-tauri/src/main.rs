@@ -250,6 +250,7 @@ fn main() {
     let app = builder
         .manage(reveal::Reveal::default())
         .setup(|app| {
+            let system = app.state::<platform::System>().inner().clone();
             let directory = app.path().app_config_dir()?;
             preferences::prepare(&directory)?;
             let path = directory.join("preferences.json");
@@ -266,12 +267,15 @@ fn main() {
             #[cfg(unix)]
             let remembered = providers::launches::load(&directory);
             let mut tools = Tools {
-                activity: Activity::new(preferences, path),
-                caffeinate: Caffeinate::new(),
+                activity: Activity::new(preferences, path, system.processes.clone()),
+                caffeinate: Caffeinate::new(system.processes.clone()),
                 proxy: Proxy::new(),
                 lid: lid::Lid::new(directory.clone()),
                 #[cfg(unix)]
-                providers: providers::Providers::system(providers::launches::Store::at(&directory, remembered.clone())),
+                providers: providers::Providers::system(
+                    providers::launches::Store::at(&directory, remembered.clone()),
+                    system.processes.clone(),
+                ),
             };
             // After an update, the tools that were on return. Their clients are still open.
             #[cfg_attr(not(unix), allow(unused_variables))]
@@ -294,7 +298,7 @@ fn main() {
             }
             // A desktop app that still runs keeps its listener, so Quick start leaves it as it is.
             #[cfg(unix)]
-            through_devices.retain(|(id, _)| !remembered.iter().any(|entry| entry.client == *id && providers::launches::alive(entry)));
+            through_devices.retain(|(id, _)| !remembered.iter().any(|entry| entry.client == *id && providers::launches::alive(&*system.processes, entry)));
             #[cfg(unix)]
             let restoring = tools.providers.clone();
             let controller = Arc::new(Mutex::new(tools));

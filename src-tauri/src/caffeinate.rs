@@ -1,6 +1,7 @@
+use crate::platform::Processes;
 use crate::run_for::{self, RunFor, RunMode};
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -11,6 +12,7 @@ use macos as platform;
 #[cfg(not(target_os = "macos"))]
 mod platform {
     use super::{CaffeinateSettings, RunningProcess};
+    use crate::platform::Processes;
 
     pub const SUPPORTED: bool = false;
 
@@ -21,7 +23,7 @@ mod platform {
     pub struct Worker;
 
     impl Worker {
-        pub fn start(_settings: &CaffeinateSettings) -> Result<Self, &'static str> {
+        pub fn start(_settings: &CaffeinateSettings, _processes: &dyn Processes) -> Result<Self, &'static str> {
             Err("caffeinateUnsupported")
         }
 
@@ -33,6 +35,7 @@ mod platform {
             &mut self,
             _settings: &CaffeinateSettings,
             _target_changed: bool,
+            _processes: &dyn Processes,
         ) -> Result<(), &'static str> {
             Err("caffeinateUnsupported")
         }
@@ -127,13 +130,16 @@ struct Session {
 pub struct Caffeinate {
     session: Option<Session>,
     error: Option<&'static str>,
+    /// Watches the process of a Process session.
+    processes: Arc<dyn Processes>,
 }
 
 impl Caffeinate {
-    pub fn new() -> Self {
+    pub fn new(processes: Arc<dyn Processes>) -> Self {
         Self {
             session: None,
             error: None,
+            processes,
         }
     }
 
@@ -199,7 +205,7 @@ impl Caffeinate {
 
         if session
             .worker
-            .reconfigure(&settings, target_changed)
+            .reconfigure(&settings, target_changed, &*self.processes)
             .is_err()
         {
             self.error = Some("runForSwitchFailed");
@@ -215,7 +221,7 @@ impl Caffeinate {
         if platform::SUPPORTED {
             settings.validate()?;
         }
-        let worker = platform::Worker::start(settings)?;
+        let worker = platform::Worker::start(settings, &*self.processes)?;
         Ok(Session {
             worker,
             started_at: Instant::now(),
@@ -271,7 +277,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn active_timer_keeps_its_elapsed_time_until_an_effective_change() {
-        let mut caffeinate = Caffeinate::new();
+        let mut caffeinate = Caffeinate::new(Arc::new(crate::platform::fake::Processes::default()));
         let mut settings = CaffeinateSettings::default();
         settings.run.mode = RunMode::Timer;
         assert_eq!(caffeinate.set_active(true, &settings).mode, "manual");

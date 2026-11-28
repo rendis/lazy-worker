@@ -404,8 +404,9 @@ impl Service {
         let home = app.path().home_dir().ok();
         let helper = std::env::current_exe().and_then(std::fs::canonicalize).ok();
         let layout = Layout::open(config_dir, &std::env::temp_dir());
+        let processes = app.state::<crate::platform::System>().processes.clone();
         let service =
-            Self(layout.and_then(|layout| Self::open(&layout, home, helper, Dispatcher(app.clone()))));
+            Self(layout.and_then(|layout| Self::open(&layout, home, helper, Dispatcher(app.clone()), processes)));
         if let Ok(running) = &service.0 {
             if let Some(streams) = &running.device_streams {
                 let _ = running.hub.set(super::hub::Hub::start(SshOpener(streams.clone()), HubApp(app.clone()), super::hub::LIMITS));
@@ -438,6 +439,7 @@ impl Service {
         home: Option<PathBuf>,
         helper: Option<PathBuf>,
         handler: impl Handler,
+        processes: Arc<dyn crate::platform::Processes>,
     ) -> Result<Running, &'static str> {
         let peers = Arc::new(Peers::open(layout.peers_file())?);
         let log = Arc::new(Log::open(layout.log_file())?);
@@ -506,6 +508,7 @@ impl Service {
             log.clone(),
             pairing.clone(),
             handler,
+            processes,
         );
         let hub_channels = Arc::new(super::hub_channels::HubChannels::new(Some(log.clone())));
         Ok(Running {
@@ -537,7 +540,7 @@ impl Service {
     #[cfg(test)]
     fn for_test(layout: &Layout, home: PathBuf, handler: impl Handler) -> Self {
         let helper = PathBuf::from("/Applications/Lazy Worker.app/Contents/MacOS/lazy-worker");
-        Self(Self::open(layout, Some(home), Some(helper), handler))
+        Self(Self::open(layout, Some(home), Some(helper), handler, Arc::new(crate::platform::fake::Processes::default())))
     }
 
     fn running(&self) -> Result<&Running, &'static str> {
@@ -1608,7 +1611,7 @@ mod tests {
         }
 
         /// The test stands in for the helper.
-        fn confirms(&self, _: &UnixStream, _: crate::remote::askpass::Claim) -> Result<(), &'static str> {
+        fn confirms(&self, _: Option<&crate::remote::askpass::Caller>, _: crate::remote::askpass::Claim) -> Result<(), &'static str> {
             Ok(())
         }
     }

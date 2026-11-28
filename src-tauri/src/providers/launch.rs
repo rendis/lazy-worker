@@ -13,8 +13,9 @@
 //! 2. It writes a script that holds only the path of this program and the path of the socket:
 //!    `exec '<this program>' provider-launch '<socket>'`. Terminal runs it in the user's login shell,
 //!    which gives it the user's `PATH`.
-//! 3. That program connects to the socket. The app asks the kernel who connected (`LOCAL_PEERPID`
-//!    and `getpeereid`), and answers only a process of this user that runs this same program.
+//! 3. That program connects to the socket. The app asks the kernel who connected
+//!    (`platform::peer`, and `Processes::program` for its program), and answers only a process of
+//!    this user that runs this same program.
 //! 4. The app sends one line: the program, its arguments, and its variables, the token among them.
 //!    Then it removes the socket, so nothing else can ask again.
 //! 5. The program starts from an empty environment, keeps only `HOME`, `USER`, `LOGNAME`, `SHELL`,
@@ -24,6 +25,7 @@
 //!    process took within two minutes ends too.
 
 use super::settings::ProviderServer;
+use crate::platform::Processes;
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -276,12 +278,12 @@ impl Handoff {
     }
 
     /// Waits for the starting program, gives it the plan once, and answers its process id.
-    pub fn serve(self, plan: &Plan, timeout: Duration) -> Result<i32, &'static str> {
+    pub fn serve(self, processes: &dyn Processes, plan: &Plan, timeout: Duration) -> Result<i32, &'static str> {
         let deadline = Instant::now() + timeout;
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(pid) = trusted_peer(&stream) {
+                    if let Some(pid) = trusted_peer(processes, &stream) {
                         // Nothing else may take the plan, so the socket goes before it is sent.
                         let _ = std::fs::remove_file(&self.path);
                         return send(stream, plan).map(|()| pid);
@@ -314,55 +316,15 @@ fn send(mut stream: UnixStream, plan: &Plan) -> Result<(), &'static str> {
 }
 
 /// The process id of the peer, when it is this user and this program.
-fn trusted_peer(stream: &UnixStream) -> Option<i32> {
-    if crate::remote::peer_uid(stream)? != crate::remote::our_uid() {
+fn trusted_peer(processes: &dyn Processes, stream: &UnixStream) -> Option<i32> {
+    let peer = crate::platform::peer(stream)?;
+    if peer.user != crate::platform::this_user() {
         return None;
     }
-    let pid = peer_pid(stream)?;
+    let pid = peer.process?;
     let own = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let peer = executable(pid)?.canonicalize().ok()?;
-    (peer == own).then_some(pid)
-}
-
-#[cfg(target_os = "macos")]
-fn peer_pid(stream: &UnixStream) -> Option<i32> {
-    use std::os::fd::AsRawFd;
-    let mut pid: libc::pid_t = 0;
-    let mut length = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
-    // SAFETY: the descriptor is open, and both pointers are valid for the size given.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_LOCAL,
-            libc::LOCAL_PEERPID,
-            (&mut pid as *mut libc::pid_t).cast(),
-            &mut length,
-        )
-    };
-    (result == 0 && pid > 0).then_some(pid)
-}
-
-#[cfg(target_os = "macos")]
-fn executable(pid: i32) -> Option<PathBuf> {
-    let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    // SAFETY: the buffer is valid for writes of its length.
-    let length = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
-    if length <= 0 {
-        return None;
-    }
-    buffer.truncate(length as usize);
-    use std::os::unix::ffi::OsStringExt;
-    Some(PathBuf::from(OsString::from_vec(buffer)))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn peer_pid(_stream: &UnixStream) -> Option<i32> {
-    None
-}
-
-#[cfg(not(target_os = "macos"))]
-fn executable(_pid: i32) -> Option<PathBuf> {
-    None
+    let program = processes.program(pid)?.canonicalize().ok()?;
+    (program == own).then(|| i32::try_from(pid.0).ok()).flatten()
 }
 
 /// The starting program's side: takes the plan from the socket.
@@ -563,7 +525,7 @@ mod tests {
 
         let plan = Plan { program: "claude".into(), args: Vec::new(), env: vec![("ANTHROPIC_AUTH_TOKEN".into(), TOKEN.into())] };
         let sent = plan.clone();
-        let server = std::thread::spawn(move || handoff.serve(&sent, Duration::from_secs(5)));
+        let server = std::thread::spawn(move || handoff.serve(&*crate::platform::system().processes, &sent, Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(100));
         // This test process runs this same program, so it may take the plan.
         assert_eq!(receive(&socket).unwrap(), plan);
@@ -573,7 +535,7 @@ mod tests {
 
         let late = Handoff::create(&directory, "late").unwrap();
         let path = late.path().to_owned();
-        assert_eq!(late.serve(&plan, Duration::from_millis(100)), Err("providerLaunchTimeout"));
+        assert_eq!(late.serve(&crate::platform::fake::Processes::default(), &plan, Duration::from_millis(100)), Err("providerLaunchTimeout"));
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&directory);
     }

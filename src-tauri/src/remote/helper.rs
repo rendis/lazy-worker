@@ -18,11 +18,12 @@
 
 use super::{
     identity::DeviceId,
-    our_uid, peer_uid, procs,
+    our_uid, peer_is_this_user, procs,
     stream::StreamName,
     terminal::{self, Frame},
     wire::{error_line, read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_OPENING_LINE, MAX_RESPONSE_LINE, REMOTE_WORD},
 };
+use crate::platform::{ProcessId, Processes};
 use std::{
     ffi::OsString,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
@@ -114,7 +115,8 @@ pub fn run_if_requested() -> Option<i32> {
             stream_session(&socket_path(&home), &peer, &name, input, &output)
         }
         (Ok((Role::Peer(peer), Opening::Shell)), Some(home)) => {
-            shell_session(&socket_path(&home), &peer, input, login_shell(), &output)
+            let system = crate::platform::system();
+            shell_session(&socket_path(&home), &peer, input, login_shell(), &output, &*system.processes)
         }
         (Ok((role, _)), Some(home)) => session(&socket_path(&home), &role, input, output),
         (Ok(_), None) => {
@@ -248,7 +250,7 @@ pub(super) fn connect(socket: &Path) -> Result<UnixStream, (&'static str, i32)> 
         }
         Err(_) => return Err(("remoteUnavailable", EXIT_APP_NOT_RUNNING)),
     };
-    if peer_uid(&stream) != Some(our_uid()) {
+    if !peer_is_this_user(&stream) {
         return Err(("remoteUnavailable", EXIT_APP_NOT_RUNNING));
     }
     Ok(stream)
@@ -524,14 +526,20 @@ const SCAN_EVERY: Duration = Duration::from_secs(1);
 /// Waits for the shell to exit or for `closed` to fire or hang up, and then ends the whole group,
 /// every job that the shell started, and, with `session`, every process of that session. Returns
 /// the exit code of the shell.
-fn supervise(child: &mut Child, closed: &mpsc::Receiver<()>, kill_after: Duration, session: Option<i32>) -> i32 {
+fn supervise(
+    child: &mut Child,
+    closed: &mpsc::Receiver<()>,
+    kill_after: Duration,
+    processes: &dyn Processes,
+    session: Option<ProcessId>,
+) -> i32 {
     let shell = i32::try_from(child.id()).unwrap_or(0);
     let mut tracked = procs::Tracked::default();
     let mut scanned = Instant::now();
-    tracked.scan(&procs::table(), shell);
+    tracked.scan(&processes.list_own(), ProcessId(child.id()));
     loop {
         if scanned.elapsed() >= SCAN_EVERY {
-            tracked.scan(&procs::table(), shell);
+            tracked.scan(&processes.list_own(), ProcessId(child.id()));
             scanned = Instant::now();
         }
         // Look before the shell is reaped, while its jobs are still its children.
@@ -548,9 +556,12 @@ fn supervise(child: &mut Child, closed: &mpsc::Receiver<()>, kill_after: Duratio
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    // SAFETY: `getpid` takes no arguments.
-    let me = unsafe { libc::getpid() };
-    let targets = tracked.targets(&procs::table(), shell, me, session);
+    let me = ProcessId(std::process::id());
+    let targets: Vec<i32> = tracked
+        .targets(&processes.list_own(), ProcessId(child.id()), me, session)
+        .into_iter()
+        .filter_map(|pid| i32::try_from(pid.0).ok())
+        .collect();
     end_group(child, kill_after, &targets)
 }
 
@@ -562,16 +573,19 @@ fn shell_session(
     input: impl Read + Send + 'static,
     shell: Option<PathBuf>,
     output: &Output,
+    processes: &dyn Processes,
 ) -> i32 {
-    shell_session_with(socket, peer, input, shell, output, KILL_AFTER, shell_command)
+    shell_session_with(socket, peer, input, shell, output, processes, KILL_AFTER, shell_command)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn shell_session_with(
     socket: &Path,
     peer: &DeviceId,
     input: impl Read + Send + 'static,
     shell: Option<PathBuf>,
     output: &Output,
+    processes: &dyn Processes,
     kill_after: Duration,
     build: impl FnOnce(&Path) -> Command,
 ) -> i32 {
@@ -666,7 +680,7 @@ pub(crate) fn shell_session_with(
             let _ = printed.send(());
         });
     }
-    let code = supervise(&mut child, &closed, kill_after, procs::own_session());
+    let code = supervise(&mut child, &closed, kill_after, processes, processes.own_session());
     let _ = drained.recv_timeout(DRAIN);
     output.raw(&Frame::Exit(code).encode());
     drop(controller);
@@ -896,7 +910,7 @@ mod tests {
         let sleeper = first_line(&mut child);
         let (end, closed) = mpsc::channel();
         end.send(()).unwrap();
-        supervise(&mut child, &closed, Duration::from_secs(3), None);
+        supervise(&mut child, &closed, Duration::from_secs(3), &*crate::platform::system().processes, None);
         assert!(gone(sleeper), "a process of the group is still running");
     }
 
@@ -908,7 +922,7 @@ mod tests {
         // A connection that drops ends the session as well as a message does.
         drop(end);
         let started = Instant::now();
-        supervise(&mut child, &closed, Duration::from_millis(400), None);
+        supervise(&mut child, &closed, Duration::from_millis(400), &*crate::platform::system().processes, None);
         assert!(started.elapsed() >= Duration::from_millis(400), "killed before the wait ended");
         assert!(gone(sleeper));
     }
@@ -918,11 +932,12 @@ mod tests {
         let mut child = group("sleep 60 & echo $!").spawn().unwrap();
         let sleeper = first_line(&mut child);
         let (_end, closed) = mpsc::channel();
-        assert_eq!(supervise(&mut child, &closed, Duration::from_secs(3), None), 0);
+        let system = crate::platform::system();
+        assert_eq!(supervise(&mut child, &closed, Duration::from_secs(3), &*system.processes, None), 0);
         assert!(gone(sleeper));
         let mut failing = group("exit 7").spawn().unwrap();
         let (_end, closed) = mpsc::channel();
-        assert_eq!(supervise(&mut failing, &closed, Duration::from_secs(3), None), 7);
+        assert_eq!(supervise(&mut failing, &closed, Duration::from_secs(3), &*system.processes, None), 7);
     }
 
     #[test]
@@ -935,6 +950,7 @@ mod tests {
             std::io::empty(),
             Some(PathBuf::from("/bin/sh")),
             &Output::new(sink.clone()),
+            &crate::platform::fake::Processes::default(),
             KILL_AFTER,
             |_| panic!("no shell may start"),
         );
@@ -972,7 +988,7 @@ mod tests {
             thread::sleep(Duration::from_millis(200));
             let (end, closed) = mpsc::channel();
             end.send(()).unwrap();
-            supervise(&mut child, &closed, Duration::from_millis(400), None);
+            supervise(&mut child, &closed, Duration::from_millis(400), &*crate::platform::system().processes, None);
             let survived = !gone(sleeper);
             if survived {
                 // SAFETY: the test started this process.
