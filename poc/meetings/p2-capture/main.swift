@@ -143,6 +143,10 @@ final class Mic {
     var deviceName = ""
     private func install(_ sink: Sink) throws {
         let input = engine.inputNode
+        if CommandLine.arguments.contains("--vp") {
+            do { try input.setVoiceProcessingEnabled(true); log("mic: voice processing on") }
+            catch { log("mic: voice processing failed \(error)") }
+        }
         var dev: AudioObjectID = getProp(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
         if let want = arg("--mic") {
             // Pick an input device by name without changing the system default.
@@ -398,7 +402,7 @@ case "record":
     if #available(macOS 14.2, *) { (tapObj as? Tap)?.stopAll() }
     mic.stop()
     let report: [String: Any] = [
-        "os": os, "mode": mode, "micAuth": AVCaptureDevice.authorizationStatus(for: .audio).rawValue, "tapBuffers": Array(tapBufferCounts), "micRestarts": mic.restarts, "micDevice": mic.deviceName, "tapRebuilds": tapRebuilds(tapObj), "sckMic": sckMic, "app": arg("--app") ?? "", "seconds": seconds,
+        "os": os, "mode": mode, "micAuth": AVCaptureDevice.authorizationStatus(for: .audio).rawValue, "tapBuffers": Array(tapBufferCounts), "micRestarts": mic.restarts, "voiceProcessing": mic.engine.inputNode.isVoiceProcessingEnabled, "micDevice": mic.deviceName, "tapRebuilds": tapRebuilds(tapObj), "sckMic": sckMic, "app": arg("--app") ?? "", "seconds": seconds,
         "wall": Date().timeIntervalSince(t0), "errors": errors,
         "system": system.report(), "mic": micSink.report(),
     ]
