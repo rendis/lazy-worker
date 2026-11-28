@@ -165,6 +165,8 @@ enum Mode {
     /// Ask the multiplexing master of the destination to exit.
     ControlExit,
     /// Ask whether the multiplexing master of the destination is alive.
+    /// Only the tests ask whether a master is alive: the reach check logs in anew each time.
+    #[cfg_attr(not(test), allow(dead_code))]
     ControlCheck,
     /// Open a dispatch session that sends nothing, on a connection of its own. It proves the host
     /// key and our key, and it never rides on a master that another address made.
@@ -619,6 +621,7 @@ fn device_command(layout: &Layout, destination: &Destination, peer: &DeviceId, m
 }
 
 /// True while a multiplexing master for this peer is alive. It sends nothing over the network.
+#[cfg(test)]
 pub fn master_alive(layout: &Layout, destination: &Destination, peer: &DeviceId) -> bool {
     if layout.control_dir().is_none() {
         return false;

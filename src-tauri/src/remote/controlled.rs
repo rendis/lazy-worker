@@ -317,8 +317,6 @@ impl Data {
 
 /// How the store reaches devices. The app uses ssh. Tests use a fake.
 pub trait Probe: Send + Sync + 'static {
-    /// True while a master connection for this device is alive. It sends nothing.
-    fn master_alive(&self, device: &Controlled) -> bool;
     /// Tries one address. `Ok` when the pinned host key matched and our key got in.
     fn try_address(&self, destination: &Destination, peer: &DeviceId) -> Result<(), &'static str>;
     /// The SSH servers that Bonjour announces now, as host and port, without this device.
@@ -343,13 +341,6 @@ impl SshProbe {
 }
 
 impl Probe for SshProbe {
-    fn master_alive(&self, device: &Controlled) -> bool {
-        match (device.destination(), DeviceId::parse(&device.id)) {
-            (Ok(destination), Ok(peer)) => ssh::master_alive(&self.layout, &destination, &peer),
-            _ => false,
-        }
-    }
-
     fn try_address(&self, destination: &Destination, peer: &DeviceId) -> Result<(), &'static str> {
         if !self.configured.load(Ordering::Acquire) {
             ssh::write_config(&self.layout)?;
@@ -679,17 +670,15 @@ impl Store {
     fn answer(&self, device: &Controlled) -> (bool, Option<&'static str>) {
         let lock = self.route_lock(&device.id);
         let _guard = lock.lock().unwrap_or_else(|error| error.into_inner());
-        let (online, refusal) = if self.probe.master_alive(device) {
-            (true, None)
-        } else {
-            match self.route(device) {
-                Ok(_) => (true, None),
-                // The host key matched, so the device is there even if it refuses our key.
-                Err(code) if verified(code) => (true, Some(code)),
-                // The host answers on the network but nothing listens: its remote access is off.
-                Err("sshRefused") => (false, Some("sshRefused")),
-                Err(_) => (false, None),
-            }
+        // Every check logs in again. A master that logged in earlier stays up after the device removes our key,
+        // so it would say nothing about whether the device still lets this Mac in.
+        let (online, refusal) = match self.route(device) {
+            Ok(_) => (true, None),
+            // The host key matched, so the device is there even if it refuses our key.
+            Err(code) if verified(code) => (true, Some(code)),
+            // The host answers on the network but nothing listens: its remote access is off.
+            Err("sshRefused") => (false, Some("sshRefused")),
+            Err(_) => (false, None),
         };
         if online {
             if let (Some(current), Ok(peer)) = (self.get(&device.id), DeviceId::parse(&device.id)) {
@@ -799,7 +788,6 @@ pub(crate) mod testing {
     /// A network of hosts for the store. `reach` maps a host to the answer of a try there.
     #[derive(Default)]
     pub struct Fake {
-        pub master: AtomicBool,
         pub reach: Mutex<HashMap<String, Result<(), &'static str>>>,
         pub bonjour: Mutex<Vec<(String, u16)>>,
         pub addresses: Mutex<HashMap<String, String>>,
@@ -818,10 +806,6 @@ pub(crate) mod testing {
     }
 
     impl Probe for Fake {
-        fn master_alive(&self, _: &Controlled) -> bool {
-            self.master.load(Ordering::Acquire)
-        }
-
         fn try_address(&self, destination: &Destination, _: &DeviceId) -> Result<(), &'static str> {
             self.tried.lock().unwrap().push(destination.host().to_owned());
             self.reach
@@ -1046,19 +1030,22 @@ mod tests {
     }
 
     #[test]
-    fn a_live_master_answers_without_a_try_but_a_link_still_finds_its_address() {
-        let (base, _, fake, store) = with_fake("ctl-master");
-        let mut here = device(ID_A, "Here");
-        here.last_address = Some("192.168.1.20".into());
+    fn a_check_says_why_a_device_that_is_there_does_not_let_this_mac_in() {
+        let (base, _, fake, store) = with_fake("ctl-refusal");
+        let here = device(ID_A, "Here");
         store.insert(here.clone()).unwrap();
-        fake.master.store(true, Ordering::Release);
+        // It removed our key: it is there, and it refuses this Mac.
+        fake.answers("studio.local", Err("sshDenied"));
         assert!(store.check_now(&here));
-        assert!(fake.take_tried().is_empty());
-        // The master was opened at the last address, and the Bonjour name no longer resolves: a
-        // link, on a connection of its own, goes to the address that answers.
-        fake.answers("studio.local", Err("sshUnreachable"));
-        fake.answers("192.168.1.20", Ok(()));
-        assert_eq!(store.address(&here).unwrap().host(), "192.168.1.20");
+        assert_eq!(store.refusal(ID_A), Some("sshDenied"));
+        // Its remote access is off: it answers on the network with its port closed.
+        fake.answers("studio.local", Err("sshRefused"));
+        assert!(!store.check_now(&here));
+        assert_eq!(store.refusal(ID_A), Some("sshRefused"));
+        // It lets this Mac in again.
+        fake.answers("studio.local", Ok(()));
+        assert!(store.check_now(&here));
+        assert_eq!(store.refusal(ID_A), None);
         fs::remove_dir_all(base).unwrap();
     }
 

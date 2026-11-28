@@ -561,6 +561,8 @@ export function mountDevices(host: Host) {
         onSelect(id);
       },
     });
+    // Each tab is as wide as its icon, words, and badge, so a long one such as Tools 1/3 is never cut.
+    tabs.bar.setAttribute("data-fit", "");
     return {
       root: h("div", { class: "device-tabs", "data-device": key === "this" ? "this" : "other" }, tabs.bar, tabs.panels),
       selected: tabs.selected,
@@ -1185,13 +1187,13 @@ export function mountDevices(host: Host) {
       }, 320);
     };
     const tabs = deviceTabs("this", t("tabListThis"), [
-      { id: "access", title: "tabAccess", panel: tabColumn(accessBody) },
-      { id: "who", title: "tabWho", panel: tabColumn(controllersBody) },
+      { id: "access", title: "tabAccess", icon: "shield-check", panel: tabColumn(accessBody) },
+      { id: "who", title: "tabWho", icon: "user-round", panel: tabColumn(controllersBody) },
       {
-        id: "actions", title: "sectionActions",
+        id: "actions", title: "sectionActions", icon: "square-terminal",
         panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root, actionsSummary, addAction.root)),
       },
-      { id: "log", title: "deviceLog", panel: tabColumn(logBody, h("div", { class: "tab-head" }, logCount)) },
+      { id: "log", title: "deviceLog", icon: "scroll-text", panel: tabColumn(logBody, h("div", { class: "tab-head" }, logCount)) },
     ], false, () => {
       watchActions(true);
       watchLog(true);
@@ -3147,11 +3149,11 @@ export function mountDevices(host: Host) {
 
     const share = shareTab(device);
     const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
-      { id: "tools", title: "tools", panel: tabColumn(toolsBody) },
-      { id: "apps", title: "sectionApplications", panel: tabColumn(appsBody) },
-      { id: "actions", title: "sectionActions", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
-      { id: "connect", title: "tabConnect", panel: tabColumn(connectBody) },
-      { id: "share", title: "tabShare", panel: share.panel },
+      { id: "tools", title: "tools", icon: "layout-grid", panel: tabColumn(toolsBody) },
+      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody) },
+      { id: "actions", title: "sectionActions", icon: "square-terminal", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
+      { id: "connect", title: "tabConnect", icon: "plug-zap", panel: tabColumn(connectBody) },
+      { id: "share", title: "tabShare", icon: "share-2", panel: share.panel },
     ], true, () => {});
 
     const offline = h("p", { class: "setting-note device-offline" }, t("deviceOfflineNote"));
