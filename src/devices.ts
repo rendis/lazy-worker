@@ -59,7 +59,7 @@ const settleDelay = 260;
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
-/** The least width of a name in a controller row, in pixels. Keep it equal to the `min-width` of `.controller-row .device-row-text`. */
+/** The width a name in a controller row keeps before the level and the chips give up their words, in pixels. */
 const MIN_NAME_WIDTH = 120;
 /**
  * What the person here allows apart from the level: the screen, and what is granted for a time. `hint` says in one
@@ -924,17 +924,26 @@ export function mountDevices(host: Host) {
       cancel.button.focus();
     });
     const text = h("div", { class: "device-row-text" }, oneLine(h("strong", {}, controller.name)), detail);
-    // The level and the chips, always with their words. Without room on the line of the name, they take a line of their own.
+    // The level and the chips, on the line of the name.
     const controls = h("div", { class: "controller-controls" }, level.group, chipBox);
     const root = h("div", { class: "device-row controller-row" },
       kindIcon(controller.kind),
       text,
       controls, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
-    /** The controls stay on the line of the name while the name keeps its least width. Otherwise they go under it. */
+    /**
+     * The row is one line. While the name keeps its least width and nothing overflows, the level and the chips show their
+     * words. Otherwise the chips give up their words first, then the level gives up its words in their place, and both
+     * show icons only when neither alone is enough.
+     */
     const fit = (): void => {
       if (!root.isConnected || root.clientWidth === 0) return;
-      root.removeAttribute("data-stacked");
-      if (text.offsetWidth <= MIN_NAME_WIDTH) root.setAttribute("data-stacked", "");
+      // The name may shrink to nothing, so its width alone says whether the rest fits.
+      const tight = (): boolean => text.offsetWidth < MIN_NAME_WIDTH;
+      root.removeAttribute("data-compact");
+      for (const stage of ["chips", "level", "all"]) {
+        if (!tight()) return;
+        root.setAttribute("data-compact", stage);
+      }
     };
     new ResizeObserver(fit).observe(root);
     return {
@@ -943,7 +952,7 @@ export function mountDevices(host: Host) {
         current = next;
         fadeText(detail, next.connected ? t("connectedNow")
           : next.lastAccess === null ? t("noAccessYet") : fill(t("lastAccess"), { age: elapsed(next.lastAccess) }));
-        level.show(next.permissions.level, registry().length);
+        level.show(next.permissions.level, registry().length, next.permissions.custom);
         for (const { permission, chip, suffix, wrapper } of chips) {
           const on = next.permissions[permission.id] === true;
           setAttribute(chip, "aria-pressed", String(on));
@@ -1948,7 +1957,7 @@ export function mountDevices(host: Host) {
     pairLevel.group, levelHint);
   function renderPairLevel(): void {
     const level = pairingLevel();
-    pairLevel.show(level, registry().length);
+    pairLevel.show(level, registry().length, pairCustom ?? offeredCustom());
     setText(levelHint, t(levels.find(item => item.kind === level.kind)!.hint));
   }
 

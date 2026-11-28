@@ -513,6 +513,8 @@ h1:focus { outline: none; }
 }
 .segments button[aria-pressed="false"]:hover:enabled { color: var(--text); }
 .segments button[aria-pressed="true"] { color: var(--choice-ink); }
+/* A group isolates its layers, so its tips sit over what follows it only while it is hovered or focused. */
+.segments:is(:hover, :focus-within) { z-index: 7; }
 .segments button:enabled:not([aria-disabled="true"]):active { box-shadow: none; }
 
 .power {

@@ -36,9 +36,16 @@ const moduleNames: Record<CapabilityModule, Message> = {
   tools: "tools", awake: "awake", ai: "ai", applications: "sectionApplications", actions: "sectionActions", mailbox: "mailbox",
 };
 
-/** The word of a level in a choice: Custom says how many of the capabilities it grants. */
-export function levelWord(t: (key: Message) => string, level: AccessLevel | undefined, kind: LevelKind, total: number): string {
-  if (kind === "custom" && level?.kind === "custom") return fill(t("levelCustomCount"), { n: level.capabilities.length, m: total });
+/**
+ * The word of a level in a choice. Custom says how many capabilities its list grants, also while another level is on:
+ * `custom` is the list it brings back.
+ */
+export function levelWord(t: (key: Message) => string, level: AccessLevel | undefined, kind: LevelKind, total: number,
+  custom?: readonly CapabilityId[]): string {
+  if (kind === "custom") {
+    const list = level?.kind === "custom" ? level.capabilities : custom;
+    if (list) return fill(t("levelCustomCount"), { n: list.length, m: total });
+  }
   return t(levels.find(item => item.kind === kind)!.label);
 }
 
@@ -62,11 +69,11 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
   return {
     group,
     buttons,
-    /** Shows `level` as chosen. Each word and tip is set again, so a change of language reaches them. */
-    show(level: AccessLevel, total: number): void {
+    /** Shows `level` as chosen, and Custom with the count of `custom`. Each word and tip is set again, so a change of language reaches them. */
+    show(level: AccessLevel, total: number, custom?: readonly CapabilityId[]): void {
       group.setAttribute("aria-label", t("levelLabel"));
       for (const item of buttons) {
-        const word = levelWord(t, level, item.kind, total);
+        const word = levelWord(t, level, item.kind, total, custom);
         setText(item.word, word);
         setText(item.room, item.kind === "custom" ? fill(t("levelCustomCount"), { n: total, m: total }) : word);
 
