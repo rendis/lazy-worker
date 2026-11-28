@@ -1410,8 +1410,8 @@ mod tests {
         }
 
         /// The test stands in for the helper.
-        fn confirms(&self, _: &UnixStream, _: crate::remote::askpass::Claim) -> bool {
-            true
+        fn confirms(&self, _: &UnixStream, _: crate::remote::askpass::Claim) -> Result<(), &'static str> {
+            Ok(())
         }
     }
 

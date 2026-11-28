@@ -1743,7 +1743,7 @@ mod tests {
         }
 
         /// The app's check, with the sshd of the test, which runs as this user.
-        fn confirms(&self, stream: &std::os::unix::net::UnixStream, claim: crate::remote::askpass::Claim) -> bool {
+        fn confirms(&self, stream: &std::os::unix::net::UnixStream, claim: crate::remote::askpass::Claim) -> Result<(), &'static str> {
             crate::remote::askpass::check_under(stream, claim, crate::remote::our_uid())
         }
 
@@ -1820,6 +1820,15 @@ mod tests {
         provider: Arc<Mutex<Option<(crate::providers::Providers, crate::providers::ProviderServer)>>>,
         pass_through: Arc<Mutex<Option<crate::proxy::TestPassThrough>>>,
         hub_channels: Arc<crate::remote::hub_channels::HubChannels>,
+    }
+
+    impl Rig {
+        /// A peer whose stored key is the key that logs in to the sshd of the test, as pairing
+        /// stores it, so the app socket finds that sshd accepted its key.
+        fn known(&self, id: &str, name: &str) -> crate::remote::peers::Peer {
+            let id = crate::remote::identity::DeviceId::parse(id).unwrap();
+            crate::remote::peers::Peer::new(&id, name, crate::devices::Kind::Laptop, &self.identity.public_key, 1_700_000_000).unwrap()
+        }
     }
 
     impl Drop for Rig {
@@ -2148,7 +2157,7 @@ mod tests {
                 hub::{Hub, Limits, LIMITS},
                 mux,
                 hub_channels::HubStreams,
-                peers::testing::{peer as known, ID_A},
+                peers::testing::ID_A,
                 stream::Service,
             },
         };
@@ -2190,7 +2199,7 @@ mod tests {
         let pass_through = crate::proxy::TestPassThrough::start(false);
 
         // The device knows the hub as ID_A, with Control.
-        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.insert(rig.known(ID_A, "Studio")).unwrap();
         rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
@@ -2442,7 +2451,7 @@ mod tests {
     fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cuts_it() {
         use crate::{
             providers::{launch::{self, Client}, test_providers, MemoryKeys, ProviderServer},
-            remote::peers::testing::{peer as known, ID_A},
+            remote::peers::testing::ID_A,
         };
         use std::io::Write;
         if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
@@ -2479,7 +2488,7 @@ mod tests {
         // A server that is off serves nobody, so its gateway runs there.
         target.start(&server).unwrap();
         *rig.provider.lock().unwrap() = Some((target.clone(), server.clone()));
-        rig.peers.insert(known(ID_A, "Laptop")).unwrap();
+        rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
         rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
@@ -2613,7 +2622,7 @@ mod tests {
     fn a_tunnel_through_the_pass_through_of_another_device_carries_bytes_both_ways_and_ends_when_it_goes_off() {
         use crate::{
             providers::{launch::{self, Client}, test_providers, MemoryKeys},
-            remote::peers::testing::{peer as known, ID_A},
+            remote::peers::testing::ID_A,
         };
         use std::io::Write;
         if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
@@ -2625,7 +2634,7 @@ mod tests {
 
         // The target: its Pass-through on, and the controller (ID_A) with Control.
         *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
-        rig.peers.insert(known(ID_A, "Laptop")).unwrap();
+        rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
         rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
@@ -2757,7 +2766,7 @@ mod tests {
     }
 
     fn pass_through_rig(label: &str) -> Option<PassThroughRig> {
-        use crate::remote::peers::testing::{peer as known, ID_A};
+        use crate::remote::peers::testing::ID_A;
         use std::io::Write;
         if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
             eprintln!("skipped: no system ssh and sshd");
@@ -2767,7 +2776,7 @@ mod tests {
         let program = pass_through_program()?;
         let rig = rig(label)?;
         *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
-        rig.peers.insert(known(ID_A, "Laptop")).unwrap();
+        rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
         rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
@@ -2792,6 +2801,34 @@ mod tests {
             }
         });
         Some(PassThroughRig { rig, sshd, destination, upstream })
+    }
+
+    /// sshd names to the session the key that it accepted (`ExposeAuthInfo` of our drop-in). The
+    /// app refuses the link of a line whose stored key is another one, and logs why. With the key
+    /// that logs in stored again, the same login opens it.
+    #[test]
+    fn a_link_whose_login_key_is_not_the_stored_key_is_refused_and_logged() {
+        use crate::remote::peers::testing::{peer as stored, ID_A};
+        let Some(PassThroughRig { rig, sshd, destination, upstream }) = pass_through_rig("ua") else { return };
+        let tunnel = || {
+            let found = destination.clone();
+            let streams = crate::remote::stream::SshStreams::new(rig.layout.clone(), Box::new(move |_| Ok(found.clone())));
+            Tunnel::open(&streams, upstream).map(drop)
+        };
+        let refused = || {
+            rig.log.read().iter().filter(|entry| entry.request == "passThroughStreamRefused" && entry.outcome == "userAuthKey").count()
+        };
+        // The same id, with the key of another device.
+        assert_ne!(rig.known(ID_A, "Laptop").public_key, stored(ID_A, "Laptop").public_key);
+        rig.peers.insert(stored(ID_A, "Laptop")).unwrap();
+        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        assert!(tunnel().is_err());
+        assert_eq!(refused(), 1, "{:?}", rig.log.read());
+        rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
+        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        assert_eq!(tunnel(), Ok(()));
+        assert_eq!(refused(), 1);
+        drop(sshd);
     }
 
     /// One tunnel to the upstream, read up to its greeting. Every read has a limit: a stream that
@@ -3087,7 +3124,7 @@ mod tests {
     /// runs under the terminal program, and nothing in the arguments says what the session is.
     #[test]
     fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
-        use crate::{devices::ShellUntil, remote::peers::testing::{peer as known, ID_A}};
+        use crate::{devices::ShellUntil, remote::peers::testing::ID_A};
         if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
             return;
         }
@@ -3095,7 +3132,7 @@ mod tests {
         let Some(program) = shell_program() else { return };
         let Some(rig) = rig("sh") else { return };
         // The target knows this device as ID_A, with a shell granted.
-        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.insert(rig.known(ID_A, "Studio")).unwrap();
         rig.peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
         // The login shell reads no startup file of the person who runs the tests, and asks nothing.
         fs::write(rig.home.join(".zshrc"), "").unwrap();
@@ -3156,14 +3193,14 @@ mod tests {
     /// end of the grant, which ends the shell at once. The terminal program then exits.
     #[test]
     fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
-        use crate::{devices::ShellUntil, remote::peers::testing::{peer as known, ID_A}};
+        use crate::{devices::ShellUntil, remote::peers::testing::ID_A};
         if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
         let Some(program) = shell_program() else { return };
         let Some(rig) = rig("sj") else { return };
-        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.insert(rig.known(ID_A, "Studio")).unwrap();
         rig.peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
         // The login shell reads no startup file of the person who runs the tests, and asks nothing.
         fs::write(rig.home.join(".zshrc"), "").unwrap();
@@ -3231,7 +3268,7 @@ mod tests {
     /// terminal is never left raw.
     #[test]
     fn the_terminal_program_sends_resizes_and_restores_its_terminal_when_a_signal_ends_it() {
-        use crate::{devices::ShellUntil, remote::peers::testing::{peer as known, ID_A}};
+        use crate::{devices::ShellUntil, remote::peers::testing::ID_A};
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
             return;
@@ -3239,7 +3276,7 @@ mod tests {
         let Some(user) = crate::remote::access::current_user() else { return };
         let Some(program) = shell_program() else { return };
         let Some(rig) = rig("sr") else { return };
-        rig.peers.insert(known(ID_A, "Studio")).unwrap();
+        rig.peers.insert(rig.known(ID_A, "Studio")).unwrap();
         rig.peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
         fs::write(rig.home.join(".zshrc"), "").unwrap();
         let host = keygen(&rig.base.join("host_key"));
