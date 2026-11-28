@@ -2119,7 +2119,7 @@ mod tests {
                     let device = device.to_owned();
                     Ok(Box::new(move |stream| providers.serve_stream(&server, &device, stream)))
                 }
-                crate::remote::stream::Service::Screen => Err("hubUnavailable"),
+                crate::remote::stream::Service::Screen | crate::remote::stream::Service::Bridged { .. } => Err("hubUnavailable"),
             }
         }
 

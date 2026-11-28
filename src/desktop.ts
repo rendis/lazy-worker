@@ -41,15 +41,16 @@ export type ProxyApp = {
 /**
  * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `devicePlan` leaves through the
  * Pass-through of a paired device, over SSH. `hubPassThrough` and `hubProvider` leave through what a hub shares with this
- * Mac: the hub controls this Mac, and its connections wait here.
+ * Mac: the hub controls this Mac, and its connections wait here. With `via`, the hub bridges that service from another
+ * device it controls.
  */
 export type ClientRoute =
   | { kind: "plan" }
   | { kind: "provider"; server: string }
   | { kind: "devicePlan"; device: string }
   | { kind: "deviceProvider"; device: string; server: string }
-  | { kind: "hubPassThrough"; hub: string }
-  | { kind: "hubProvider"; hub: string; server: string };
+  | { kind: "hubPassThrough"; hub: string; via?: string }
+  | { kind: "hubProvider"; hub: string; server: string; via?: string };
 /** The line of a client's route. `keyed` says that a copy of it holds a key of its own. */
 export type CommandLine = { line: string; keyed: boolean };
 /** A line copied with a key of its own: the line with its key masked, and the session that Revoke ends. */
@@ -219,10 +220,12 @@ export type PassThroughCheck = { hosts: TlsHostCheck[]; checkedAt: number };
 export type HubShareList = {
   hub: string;
   name: string;
-  shares: { passThrough: boolean; passThroughOn: boolean; providers: SharedProviderServer[] };
-  /** Keys `passthrough` and `provider:<id>`: whether a standby connection waits now. */
+  shares: { passThrough: boolean; passThroughOn: boolean; providers: SharedProviderServer[]; bridged?: BridgedShare[] };
+  /** Keys `passthrough`, `provider:<id>`, and `via:<device>:` before either: whether a standby connection waits now. */
   ready: Record<string, boolean>;
 };
+/** What a hub bridges from another device it controls: only what is on there. The name comes from that device, so it is text only. */
+export type BridgedShare = { device: string; name: string; passThrough: boolean; providers: SharedProviderServer[] };
 /** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
 export type ProviderModelList = { anthropic: string[]; responses: string[] };
 export type NotificationMode = "off" | "app" | "system";
@@ -394,12 +397,20 @@ export type RemoteDevice = {
   shareChannels: number;
   /** The services shared with the device now: what is on here, less what is kept back. Zero when nothing is on. */
   shareServices: number;
+  /** What this Mac can bridge to the device from the other devices it controls, kept back or not. */
+  shareBridged?: BridgeChoice[];
 };
 /**
- * What the hub keeps back from a controlled device. Everything that is on at the hub goes to every device it controls,
- * except these. An empty object keeps nothing back. A provider server added later is shared.
+ * A service that this Mac, as the hub, can bridge from another device it controls: its name (`via:<device>:<service>`),
+ * that device's name, and the server's name, or none for its Pass-through. Names come from that device, so they are text.
  */
-export type HubShare = { noPassThrough?: boolean; noProviders?: string[] };
+export type BridgeChoice = { name: string; device: string; title: string | null; icon: string };
+/**
+ * What the hub keeps back from a controlled device. Everything that is on at the hub goes to every device it controls,
+ * except these. An empty object keeps nothing back. A provider server added later is shared. `noBridged` holds the names
+ * of services it bridges from other devices it controls.
+ */
+export type HubShare = { noPassThrough?: boolean; noProviders?: string[]; noBridged?: string[] };
 /** How this device lets others in over SSH. `macosMajor` is the major version of macOS. */
 export type RemoteAccess = {
   remoteLogin: "off" | "on";
@@ -2057,8 +2068,16 @@ export const desktop = {
           { id: "p-hub-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models: kimi },
           { id: "p-hub-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: true, hasKey: true, anthropic: true, responses: false, models: deepseek },
         ],
+        // A server of another Mac that the hub controls, which the hub bridges.
+        bridged: [{
+          device: "00000000000000000000000000000b1d", name: "Office iMac", passThrough: false,
+          providers: [{ id: "p-office-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models: kimi }],
+        }],
       },
-      ready: { passthrough: true, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false },
+      ready: {
+        passthrough: true, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false,
+        "via:00000000000000000000000000000b1d:provider:p-office-kimi": true,
+      },
     }];
   },
   /** The TLS check of the Pass-through that a hub shares with this Mac. The answer has the shape of `checkPassThrough`. */
@@ -2204,7 +2223,13 @@ export const desktop = {
     if (native) return call("launchProxyApp", { id });
     const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
     if (app?.route.kind === "hubPassThrough") {
-      const hub = (await desktop.getHubShares()).find(entry => entry.hub === (app.route as { hub: string }).hub);
+      const { hub: id, via } = app.route;
+      const hub = (await desktop.getHubShares()).find(entry => entry.hub === id);
+      if (via) {
+        if (!hub?.shares.bridged?.some(entry => entry.device === via && entry.passThrough)) throw "hubNotShared";
+        if (!hub.ready[`via:${via}:passthrough`]) throw "hubChannelUnavailable";
+        return;
+      }
       if (!hub?.shares.passThrough) throw "hubNotShared";
       if (!hub.shares.passThroughOn) throw "passThroughOffOn";
       if (!hub.ready.passthrough) throw "hubChannelUnavailable";
@@ -2450,10 +2475,11 @@ export const desktop = {
       if (!entry.on) throw "providerOff";
     }
     if (app?.route.kind === "hubProvider") {
-      const { hub: id, server } = app.route;
+      const { hub: id, server, via } = app.route;
       const hub = (await desktop.getHubShares()).find(entry => entry.hub === id);
-      if (!hub?.shares.providers.some(entry => entry.id === server)) throw "hubNotShared";
-      if (!hub.ready[`provider:${server}`]) throw "hubChannelUnavailable";
+      const servers = via ? hub?.shares.bridged?.find(entry => entry.device === via)?.providers : hub?.shares.providers;
+      if (!servers?.some(entry => entry.id === server)) throw "hubNotShared";
+      if (!hub?.ready[`${via ? `via:${via}:` : ""}provider:${server}`]) throw "hubChannelUnavailable";
     }
     if (app?.route.kind === "provider" && !previewProvidersOn.has(app.route.server)) throw "providerOff";
   },

@@ -161,7 +161,7 @@ impl super::hub::HubServices for HubApp {
         };
         // Model names go with the share, so the device can launch with them. Never a key or an address.
         let servers = providers.shared(&servers, true);
-        hub_wanted(&devices, pass_through_on, &servers)
+        hub_wanted(&devices, pass_through_on, &servers, &service.bridges())
     }
 
     fn shares_now(&self, device: &str, service: &super::stream::Service) -> bool {
@@ -173,6 +173,9 @@ impl super::hub::HubServices for HubApp {
                 }),
                 super::stream::Service::PassThrough => true,
                 super::stream::Service::Screen => false,
+                super::stream::Service::Bridged { .. } => {
+                    super::hub::bridge_covers(device, service, &app.hub_devices(), &app.bridges())
+                }
             }
     }
 
@@ -181,6 +184,17 @@ impl super::hub::HubServices for HubApp {
             super::stream::Service::PassThrough => pass_through_serve(&self.0, device),
             super::stream::Service::Provider(server) => provider_serve(&self.0, device, server),
             super::stream::Service::Screen => Err("hubUnavailable"),
+            // One stream on the link of this hub to the device that serves it, which checks Control and the
+            // service again.
+            super::stream::Service::Bridged { device: from, service: inner } => {
+                let streams = self.0.try_state::<Service>().ok_or("hubUnavailable")?.device_streams()?;
+                let target = match &**inner {
+                    super::stream::Service::PassThrough => crate::providers::StreamTarget::PassThrough,
+                    super::stream::Service::Provider(server) => crate::providers::StreamTarget::Provider(server),
+                    _ => return Err("hubUnavailable"),
+                };
+                super::hub::bridge(streams.open(from, target)?, super::hub::BRIDGE_ANSWER)
+            }
         }
     }
 
@@ -198,31 +212,74 @@ impl super::hub::HubServices for HubApp {
     }
 }
 
-/// What this hub shares now with each device it controls: everything that is on here, less what the
-/// person here kept back from that device. Only `devices`, the devices this Mac controls, get anything.
-/// A device with nothing on for it is left out, so its links close.
+/// What this hub shares now with each device it controls: everything that is on here, and what it
+/// bridges from the other devices it controls (`bridges`), less what the person here kept back from
+/// that device. Only `devices`, the devices this Mac controls, get anything. A device with nothing on
+/// for it is left out, so its links close.
 fn hub_wanted(
     devices: &[Controlled],
     pass_through_on: bool,
     servers: &[crate::providers::SharedServer],
+    bridges: &std::collections::HashMap<String, super::hub::Bridge>,
 ) -> std::collections::HashMap<String, super::hub::Wanted> {
     let on: Vec<String> = servers.iter().filter(|server| server.on).map(|server| server.id.clone()).collect();
     let mut wanted = std::collections::HashMap::new();
     for device in devices {
-        let services = device.share.services(pass_through_on, &on);
+        let mut services = device.share.services(pass_through_on, &on);
+        let (bridged_services, bridged) = super::hub::bridged_for(device, devices, bridges);
+        services.extend(bridged_services);
         if services.is_empty() {
             continue;
         }
         let pass_through = !device.share.no_pass_through;
         let listed: Vec<_> = servers.iter().filter(|server| device.share.covers_provider(&server.id)).cloned().collect();
-        let shares = serde_json::json!({
+        let mut shares = serde_json::json!({
             "passThrough": pass_through,
             "passThroughOn": pass_through && pass_through_on,
             "providers": listed,
         });
+        // Only when there is something, so a device of a version before bridging reads the rest.
+        if !bridged.is_empty() {
+            shares["bridged"] = serde_json::to_value(&bridged).unwrap_or(Value::Null);
+        }
         wanted.insert(device.id.clone(), super::hub::Wanted { services, shares });
     }
     wanted
+}
+
+/// How often the hub reads what each device it controls has on, to bridge it to the others.
+const BRIDGE_TICK: Duration = Duration::from_secs(15);
+/// How long the hub waits before it reads a device again that did not answer.
+const BRIDGE_RETRY: Duration = Duration::from_secs(60);
+/// How long one read of a device may take.
+const BRIDGE_READ: Duration = Duration::from_secs(10);
+
+/// What the devices this Mac controls have on, as the hub read it last, to bridge it.
+#[derive(Default)]
+struct Bridges {
+    known: std::collections::HashMap<String, super::hub::Bridge>,
+    /// A device that did not answer is read again after this.
+    retry: std::collections::HashMap<String, Instant>,
+}
+
+/// What a device answered to `getSharedProviders` with Control: what this hub may bridge. Without
+/// Control there, nothing.
+fn read_bridge(name: &str, answer: Value) -> Result<super::hub::Bridge, &'static str> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Answer {
+        servers: Vec<crate::providers::SharedServer>,
+        pass_through: bool,
+        #[serde(default)]
+        control: bool,
+    }
+    let answer: Answer = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+    if !answer.control {
+        return Err("notPermitted");
+    }
+    let mut providers: Vec<_> = answer.servers.into_iter().filter(|server| crate::providers::is_slug(&server.id)).collect();
+    providers.truncate(crate::providers::MAX_SERVERS);
+    Ok(super::hub::Bridge { name: clean_name(name), pass_through: answer.pass_through, providers })
 }
 
 struct Running {
@@ -259,6 +316,8 @@ struct Running {
     device_streams: Option<Arc<super::stream::SshStreams>>,
     /// The screen listener of each device this Mac controls, while a screen of it is open.
     screens: Mutex<std::collections::HashMap<String, Arc<screen::Relay>>>,
+    /// What the devices this Mac controls have on, which its hub bridges to the others.
+    bridges: Mutex<Bridges>,
 }
 
 /// What forgetting a device leaves undone: our key stays in its `authorized_keys`, and only that
@@ -321,6 +380,13 @@ impl Service {
         if let Ok(running) = &service.0 {
             if let Some(streams) = &running.device_streams {
                 let _ = running.hub.set(super::hub::Hub::start(SshOpener(streams.clone()), HubApp(app.clone()), super::hub::LIMITS));
+                let handle = app.clone();
+                let _ = std::thread::Builder::new().name("hub-bridges".into()).spawn(move || loop {
+                    if let Some(service) = handle.try_state::<Service>() {
+                        service.refresh_bridges();
+                    }
+                    std::thread::sleep(BRIDGE_TICK);
+                });
             }
         }
         // The wall clock ends the grants. A sleep of the Mac only delays the next tick.
@@ -433,6 +499,7 @@ impl Service {
             hub: std::sync::OnceLock::new(),
             device_streams,
             screens: Mutex::default(),
+            bridges: Mutex::default(),
         })
     }
 
@@ -906,7 +973,7 @@ impl Service {
             Scope::Here => true,
             Scope::Device(id) => self.device(id).is_some(),
             Scope::Hub { hub, service } => {
-                let shared = super::stream::Service::parse(service);
+                let shared = super::stream::Service::parse_shared(service);
                 self.hub_share(hub).is_some_and(|shares| shared.is_some_and(|shared| shares.covers(&shared)))
             }
         });
@@ -919,12 +986,78 @@ impl Service {
         }
     }
 
-    /// Keeps what the device `hub`, which controls this one, shares with it now. Data only.
-    pub fn set_hub_shares(&self, hub: &str, shares: super::hub_channels::HubShares) -> Result<super::hub_channels::HubShares, &'static str> {
+    /// Keeps what the device `hub`, which controls this one, shares with it now. Data only. A service of
+    /// this device that a hub would bridge back to it is dropped.
+    pub fn set_hub_shares(&self, hub: &str, mut shares: super::hub_channels::HubShares) -> Result<super::hub_channels::HubShares, &'static str> {
         DeviceId::parse(hub)?;
         let running = self.running()?;
         running.peers.get(hub).filter(|peer| peer.permissions.control).ok_or("notPermitted")?;
+        let own = (running.own)().map(|own| own.id.as_str().to_owned()).ok();
+        shares.bridged.retain(|bridged| own.as_deref() != Some(bridged.device.as_str()));
         Ok(running.hub_channels.set_shares(hub, shares))
+    }
+
+    /// What the devices this Mac controls have on, as its hub read it last.
+    fn bridges(&self) -> std::collections::HashMap<String, super::hub::Bridge> {
+        self.running().ok().and_then(|running| running.bridges.lock().ok().map(|bridges| bridges.known.clone())).unwrap_or_default()
+    }
+
+    /// Reads what each device this Mac controls has on, with its Control there (`getSharedProviders`),
+    /// so the hub bridges it to the other devices it controls. With one device or none, there is
+    /// nothing to bridge and nothing is read. What ends a bridge (Control lost there, the device
+    /// gone or not answering) is logged once, and the hub looks at its links again at once.
+    fn refresh_bridges(&self) {
+        let Ok(running) = self.running() else { return };
+        let devices = self.hub_devices();
+        let now = Instant::now();
+        let due: Vec<Controlled> = match running.bridges.lock() {
+            Ok(bridges) if devices.len() >= 2 => {
+                devices.iter().filter(|device| bridges.retry.get(&device.id).is_none_or(|at| *at <= now)).cloned().collect()
+            }
+            _ => Vec::new(),
+        };
+        let mut read: Vec<(String, String, Result<super::hub::Bridge, &'static str>)> = Vec::new();
+        for device in due {
+            let answer = self.forward_within(&device.id, &serde_json::json!({ "command": "getSharedProviders" }), BRIDGE_READ);
+            read.push((device.id.clone(), device.name.clone(), answer.and_then(|answer| read_bridge(&device.name, answer))));
+        }
+        let mut ended: Vec<(String, String, &'static str)> = Vec::new();
+        let changed = {
+            let Ok(mut bridges) = running.bridges.lock() else { return };
+            let before = bridges.known.clone();
+            // A device this Mac no longer controls is forgotten, and with one device there is no bridge.
+            let kept: HashSet<&str> = if devices.len() >= 2 { devices.iter().map(|device| device.id.as_str()).collect() } else { HashSet::new() };
+            bridges.known.retain(|id, _| kept.contains(id.as_str()));
+            bridges.retry.retain(|id, _| kept.contains(id.as_str()));
+            for (id, name, outcome) in read {
+                match outcome {
+                    Ok(bridge) => {
+                        bridges.retry.remove(&id);
+                        bridges.known.insert(id, bridge);
+                    }
+                    Err(code) => {
+                        if bridges.known.remove(&id).is_some_and(|old| !old.is_empty()) {
+                            ended.push((id.clone(), name, code));
+                        }
+                        bridges.retry.insert(id, now + BRIDGE_RETRY);
+                    }
+                }
+            }
+            for (id, old) in &before {
+                if !bridges.known.contains_key(id) && !old.is_empty() && !ended.iter().any(|(ended, _, _)| ended == id) {
+                    ended.push((id.clone(), old.name.clone(), "notPaired"));
+                }
+            }
+            bridges.known != before
+        };
+        for (id, name, code) in ended {
+            let _ = running.log.append(&Entry::new(Some(&id), Some(&name), "hubBridgeEnded", code));
+        }
+        if changed {
+            if let Some(hub) = running.hub.get() {
+                hub.sync();
+            }
+        }
     }
 
     /// Whether the link of a hub for a service is up now.
@@ -983,7 +1116,16 @@ impl Service {
 
     /// The streams of a launch here whose route goes to a device that controls this one.
     pub fn hub_streams(&self) -> Result<Arc<dyn crate::providers::DeviceStreams>, &'static str> {
-        Ok(Arc::new(super::hub_channels::HubStreams(self.running()?.hub_channels.clone())))
+        self.hub_streams_via(None)
+    }
+
+    /// The same, or with `via`, the streams to a service of that other device, which the hub bridges.
+    pub fn hub_streams_via(&self, via: Option<String>) -> Result<Arc<dyn crate::providers::DeviceStreams>, &'static str> {
+        let channels = self.running()?.hub_channels.clone();
+        Ok(match via {
+            None => Arc::new(super::hub_channels::HubStreams(channels)),
+            Some(via) => Arc::new(super::hub_channels::BridgedStreams(channels, via)),
+        })
     }
 
     /// Writes the line of a peer again, as its access says.
@@ -1244,6 +1386,7 @@ impl Service {
         let Ok(running) = self.running() else {
             return Vec::new();
         };
+        let bridges = self.bridges();
         list.iter()
             .zip(online)
             // A session that works says more than a check of the port.
@@ -1257,6 +1400,7 @@ impl Service {
                 let counts = running.hub.get().map(|hub| hub.counts(&device.id)).unwrap_or_default();
                 remote.share_channels = counts.up;
                 remote.share_services = counts.services;
+                remote.share_bridged = super::hub::bridge_choices(&device.id, &list, &bridges);
                 remote
             })
             .collect()
@@ -1633,7 +1777,7 @@ mod tests {
         let devices = service.hub_devices();
         assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), vec![ID_A]);
         // By default everything that is on goes, with nothing set for the device.
-        let wanted = hub_wanted(&devices, true, &servers);
+        let wanted = hub_wanted(&devices, true, &servers, &Default::default());
         assert_eq!(wanted.keys().collect::<Vec<_>>(), vec![ID_A]);
         let want = &wanted[ID_A];
         assert_eq!(want.services, vec![Shared::PassThrough, Shared::Provider("p-kimi".into())]);
@@ -1644,20 +1788,50 @@ mod tests {
             assert!(!service.hub_covers(ID_B, &shared), "a device this Mac does not control");
         }
         // Nothing on here, nothing goes, so the links close.
-        assert!(hub_wanted(&devices, false, &[server("p-kimi", false)]).is_empty());
+        assert!(hub_wanted(&devices, false, &[server("p-kimi", false)], &Default::default()).is_empty());
         // What the person here keeps back stays here. The rest still goes.
         service.set_hub_share(ID_A, &Share { no_pass_through: true, ..Default::default() }).unwrap();
         let devices = service.hub_devices();
-        let want = &hub_wanted(&devices, true, &servers)[ID_A];
+        let want = &hub_wanted(&devices, true, &servers, &Default::default())[ID_A];
         assert_eq!(want.services, vec![Shared::Provider("p-kimi".into())]);
         assert_eq!(want.shares["passThrough"], Value::Bool(false));
         assert!(!service.hub_covers(ID_A, &Shared::PassThrough));
-        service.set_hub_share(ID_A, &Share { no_pass_through: true, no_providers: vec!["p-kimi".into()] }).unwrap();
-        assert!(hub_wanted(&service.hub_devices(), true, &servers).is_empty());
+        service.set_hub_share(ID_A, &Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() }).unwrap();
+        assert!(hub_wanted(&service.hub_devices(), true, &servers, &Default::default()).is_empty());
         // Back to the default, it all goes again without any other step.
         service.set_hub_share(ID_A, &Share::default()).unwrap();
-        assert_eq!(hub_wanted(&service.hub_devices(), true, &servers)[ID_A].services.len(), 2);
+        assert_eq!(hub_wanted(&service.hub_devices(), true, &servers, &Default::default())[ID_A].services.len(), 2);
         fs::remove_dir_all(short).unwrap();
+    }
+
+    #[test]
+    fn the_hub_bridges_what_a_device_has_on_only_with_control_there() {
+        use crate::remote::{controlled::testing::device, stream::Service as Shared};
+        let models = crate::providers::sample_server().models;
+        let kimi = serde_json::json!({
+            "id": "p-kimi", "name": "Kimi", "template": "kimi", "icon": "kimi", "on": true, "hasKey": true,
+            "anthropic": true, "responses": false, "models": models,
+        });
+        let answer = |control: bool| serde_json::json!({ "servers": [kimi.clone()], "passThrough": true, "control": control, "remotePower": true });
+        assert_eq!(read_bridge("Studio", answer(false)).err(), Some("notPermitted"));
+        assert_eq!(read_bridge("Studio", serde_json::json!({ "servers": "x" })).err(), Some("remoteFailed"));
+        let bridge = read_bridge("Studio\u{7}", answer(true)).unwrap();
+        assert_eq!((bridge.name.as_str(), bridge.pass_through, bridge.providers.len()), ("Studio", true, 1));
+        // Each of the two devices gets what the other has on, with the name of that device, and nothing of its own.
+        let devices = vec![device(ID_A, "Laptop"), device(ID_B, "Studio")];
+        let bridges = std::collections::HashMap::from([(ID_B.to_owned(), bridge)]);
+        let wanted = hub_wanted(&devices, false, &[], &bridges);
+        assert_eq!(wanted.keys().collect::<Vec<_>>(), vec![ID_A]);
+        assert_eq!(wanted[ID_A].services, vec![
+            Shared::bridged(ID_B, Shared::PassThrough),
+            Shared::bridged(ID_B, Shared::Provider("p-kimi".into())),
+        ]);
+        let told: crate::remote::hub_channels::HubShares = serde_json::from_value(wanted[ID_A].shares.clone()).unwrap();
+        assert_eq!((told.bridged[0].device.as_str(), told.bridged[0].name.as_str()), (ID_B, "Studio"));
+        assert!(told.bridged[0].providers[0].models.is_some(), "the model names travel as data");
+        // With nothing bridged, a device of a version before bridging reads the share as before.
+        let own = hub_wanted(&devices, true, &[], &Default::default());
+        assert!(own[ID_A].shares.get("bridged").is_none());
     }
 
     #[test]

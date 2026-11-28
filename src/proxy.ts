@@ -1,5 +1,5 @@
 import {
-  builtInClient, desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type LostLaunch, type LinkStreams, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
+  builtInClient, desktop, noClientModels, type ClientModels, type CommandLine, type ProxyCopy, type LostLaunch, type LinkStreams, type BridgedShare, type ClientRoute, type DeviceKind, type HubShareList, type ProviderLogEntry, type ProviderModels,
   type ProviderServerState, type ProxyApp, type ProxyInstalls, type ProxyLogEntry, type ProxyPeer, type ProxySettings,
   type PassThroughCheck, type ProviderModelList, type RemoteDevice, type HubShare, type ShareCounts, type SharedProviders, type SharedProviderServer, type TlsIssuer,
 } from "./desktop";
@@ -47,8 +47,8 @@ function routeKey(route: ClientRoute): string {
     case "provider": return `provider:${route.server}`;
     case "devicePlan": return `device:${route.device}`;
     case "deviceProvider": return `device:${route.device}:${route.server}`;
-    case "hubPassThrough": return `hub:${route.hub}`;
-    case "hubProvider": return `hub:${route.hub}:${route.server}`;
+    case "hubPassThrough": return route.via ? `via:${route.hub}:${route.via}` : `hub:${route.hub}`;
+    case "hubProvider": return route.via ? `via:${route.hub}:${route.via}:${route.server}` : `hub:${route.hub}:${route.server}`;
   }
 }
 
@@ -56,6 +56,11 @@ function routeKey(route: ClientRoute): string {
 function routeFromKey(key: string): ClientRoute | undefined {
   if (key === "plan") return { kind: key };
   if (key.startsWith("provider:")) return { kind: "provider", server: key.slice("provider:".length) };
+  if (key.startsWith("via:")) {
+    const [, hub, via, server, ...more] = key.split(":");
+    if (!hub || !via || more.length > 0) return undefined;
+    return server ? { kind: "hubProvider", hub, server, via } : { kind: "hubPassThrough", hub, via };
+  }
   const [word, device, server, ...rest] = key.split(":");
   if ((word !== "device" && word !== "hub") || !device || rest.length > 0) return undefined;
   if (word === "hub") return server ? { kind: "hubProvider", hub: device, server } : { kind: "hubPassThrough", hub: device };
@@ -462,9 +467,22 @@ export function mountProxy(host: Host) {
     return hubOf(id)?.name ?? host.translate("routeOtherDevice");
   }
 
+  /** What a hub bridges from the device `via` of a route, while the hub says so. */
+  function bridgedOf(route: { hub: string; via?: string }): BridgedShare | undefined {
+    return route.via === undefined ? undefined : hubOf(route.hub)?.shares.bridged?.find(device => device.device === route.via);
+  }
+
+  /** Where a route through a hub leaves from: the hub, or the device it bridges, "Office via Studio". Names are text. */
+  function hubPlace(route: { hub: string; via?: string }): string {
+    if (route.via === undefined) return hubName(route.hub);
+    const device = bridgedOf(route)?.name ?? host.translate("routeOtherDevice");
+    return host.translate("routeViaHub").replace("{device}", () => device).replace("{hub}", () => hubName(route.hub));
+  }
+
   /** The key a route's TLS check is kept under: its device, or `hub:<id>` for what a hub shares. */
   function tlsKeyOf(route: ClientRoute): string | undefined {
-    return route.kind === "devicePlan" ? route.device : route.kind === "hubPassThrough" ? `hub:${route.hub}` : undefined;
+    // The hub checks only its own Pass-through, so a bridged one has no check here.
+    return route.kind === "devicePlan" ? route.device : route.kind === "hubPassThrough" && !route.via ? `hub:${route.hub}` : undefined;
   }
 
   /** Checks one device. It reads what the device shares when it comes online, or always with `reread`. */
@@ -609,7 +627,10 @@ export function mountProxy(host: Host) {
   /** The provider server of a device that a route names, while this Mac knows what that device shares. */
   function sharedOf(route: ClientRoute): SharedProviderServer | undefined {
     // A provider server that a hub shares with this Mac: the hub's own list says what it is.
-    if (route.kind === "hubProvider") return hubOf(route.hub)?.shares.providers.find(server => server.id === route.server);
+    if (route.kind === "hubProvider") {
+      const servers = route.via === undefined ? hubOf(route.hub)?.shares.providers : bridgedOf(route)?.providers;
+      return servers?.find(server => server.id === route.server);
+    }
     if (route.kind !== "deviceProvider") return undefined;
     const shared = sharedCache.get(route.device);
     return shared && shared !== "failed" ? shared.servers.find(server => server.id === route.server) : undefined;
@@ -711,6 +732,7 @@ export function mountProxy(host: Host) {
       // Leaving through what a hub shares uses the connections that the hub opened, so only the person here does it.
       if (locked) return "localOnly";
       const hub = hubOf(route.hub);
+      if (hubsLoaded && route.via !== undefined) return bridgedOf(route)?.passThrough ? undefined : "hubNotShared";
       if (hubsLoaded) {
         if (!hub?.shares.passThrough) return "hubNotShared";
         if (!hub.shares.passThroughOn) return "passThroughOffOn";
@@ -872,14 +894,14 @@ export function mountProxy(host: Host) {
   function reasonText(app: ProxyApp, reason: Message): string {
     const { route } = app;
     const text = host.translate(reason);
-    if (route.kind === "hubProvider" || route.kind === "hubPassThrough") return text.replace("{device}", () => hubName(route.hub));
+    if (route.kind === "hubProvider" || route.kind === "hubPassThrough") return text.replace("{device}", () => hubPlace(route));
     return route.kind === "deviceProvider" || route.kind === "devicePlan" ? text.replace("{device}", () => deviceName(route.device)) : text;
   }
 
   /** A status line with the computer and the server of the client's route in it. */
   function fill(app: ProxyApp, text: string): string {
     const { route } = app;
-    const place = route.kind === "hubProvider" || route.kind === "hubPassThrough" ? hubName(route.hub)
+    const place = route.kind === "hubProvider" || route.kind === "hubPassThrough" ? hubPlace(route)
       : route.kind === "deviceProvider" || route.kind === "devicePlan" ? deviceName(route.device) : "";
     const server = route.kind === "provider" ? providerOf(app)?.name : sharedOf(route)?.name;
     return text.replace("{device}", () => place).replace("{server}", () => server ?? host.translate("providerChoose"));
@@ -1003,7 +1025,8 @@ export function mountProxy(host: Host) {
 
   /** The connections in use now on the link that a client's hub route takes, or nothing for any other route. */
   function hubStreams(app: ProxyApp): number | undefined {
-    return app.route.kind === "hubPassThrough" ? linkStreams.hubs[app.route.hub] ?? 0 : undefined;
+    // The count is of the hub's own Pass-through link.
+    return app.route.kind === "hubPassThrough" && !app.route.via ? linkStreams.hubs[app.route.hub] ?? 0 : undefined;
   }
 
   /** Words with a count and the limit of a link in them. */
@@ -1163,6 +1186,7 @@ export function mountProxy(host: Host) {
     if (locked !== undefined) return route.kind === "hubProvider" ? "routeDeviceHidden" : "routeDevicePlanHidden";
     if (!hubsLoaded) return;
     const hub = hubOf(route.hub);
+    if (route.kind === "hubPassThrough" && route.via !== undefined) return bridgedOf(route)?.passThrough ? undefined : "routeHubGone";
     if (route.kind === "hubPassThrough") return !hub?.shares.passThrough ? "routeHubGone" : hub.shares.passThroughOn ? undefined : "passThroughOffOn";
     const server = sharedOf(route);
     return !server ? "routeHubGone" : server.on ? undefined : "providerOffOn";
@@ -1546,7 +1570,7 @@ export function mountProxy(host: Host) {
       const first = hubGroups.size === 0;
       let built = false;
       for (const hub of list) {
-        const sharesAny = hub.shares.passThrough || hub.shares.providers.length > 0;
+        const sharesAny = hub.shares.passThrough || hub.shares.providers.length > 0 || (hub.shares.bridged?.length ?? 0) > 0;
         // A hub that shares nothing shows no group, unless the saved route still names it.
         const route = current.route;
         const keep = sharesAny || (route.kind === "hubPassThrough" || route.kind === "hubProvider") && route.hub === hub.hub;
@@ -1603,51 +1627,63 @@ export function mountProxy(host: Host) {
             note: checked && inspected ? tls.text : undefined,
           });
         }
-        const servers = hub.shares.providers;
-        for (const server of servers) {
-          const rowSignature = JSON.stringify([server.name, server.icon]);
-          const known = entry.rows.get(server.id);
+        // The hub's own servers, then what it bridges from the other devices it controls, each with that device's name.
+        type Item = { route: ClientRoute; title: string; icon: string; server?: SharedProviderServer; device?: string };
+        const items: Item[] = [
+          ...hub.shares.providers.map(server => ({ route: { kind: "hubProvider", hub: hub.hub, server: server.id } as ClientRoute, title: server.name, icon: server.icon, server })),
+          ...(hub.shares.bridged ?? []).flatMap(device => [
+            ...device.passThrough ? [{ route: { kind: "hubPassThrough", hub: hub.hub, via: device.device } as ClientRoute, title: t("routeChipPassThrough"), icon: "server", device: device.name }] : [],
+            ...device.providers.map(server => ({
+              route: { kind: "hubProvider", hub: hub.hub, server: server.id, via: device.device } as ClientRoute, title: server.name, icon: server.icon, server, device: device.name,
+            })),
+          ]),
+        ];
+        const keyOf = (item: Item) => routeKey(item.route);
+        for (const item of items) {
+          const rowSignature = JSON.stringify([item.title, item.icon, item.device]);
+          const known = entry.rows.get(keyOf(item));
           if (known?.signature === rowSignature) continue;
-          const route: ClientRoute = { kind: "hubProvider", hub: hub.hub, server: server.id };
-          // Its models and its key stay on the hub. The names it sent are set as text.
-          const row = routeOption(app, routeKey(route), anyIcon(server.icon));
+          // Its models and its key stay on the hub, or on the device it bridges. The names it sent are set as text.
+          const row = routeOption(app, keyOf(item), anyIcon(item.icon));
           if (known) known.row.root.replaceWith(row.root);
           else if (entry.rows.size > 0 || entry.plan || !first) enter(row.root);
           entry.group.options.insertBefore(row.root, entry.noneWrap);
-          entry.rows.set(server.id, { signature: rowSignature, row });
+          entry.rows.set(keyOf(item), { signature: rowSignature, row });
           built = true;
         }
-        for (const [id, known] of entry.rows) {
-          if (servers.some(server => server.id === id)) continue;
+        for (const [key, known] of entry.rows) {
+          if (items.some(item => keyOf(item) === key)) continue;
           leave(known.row.root);
-          entry.rows.delete(id);
+          entry.rows.delete(key);
         }
         let previous: Element | undefined = entry.plan?.root;
-        for (const server of servers) {
-          const root = entry.rows.get(server.id)!.row.root;
+        for (const item of items) {
+          const root = entry.rows.get(keyOf(item))!.row.root;
           if (previous ? previous.nextElementSibling !== root : entry.group.options.firstElementChild !== root) {
             if (previous) previous.after(root);
             else entry.group.options.prepend(root);
           }
           previous = root;
         }
-        for (const server of servers) {
-          const route: ClientRoute = { kind: "hubProvider", hub: hub.hub, server: server.id };
-          const reason = sharedOff(current, server);
-          const checked = selected === routeKey(route);
-          const usable = reason === undefined && server.on;
-          entry.rows.get(server.id)!.row.update({
-            title: server.name,
-            hint: reason ? t(providerOffHints[reason] ?? reason) : !server.on ? offHub("routeOffThere") : "",
+        for (const item of items) {
+          const { server } = item;
+          const reason = server ? sharedOff(current, server) : undefined;
+          const checked = selected === keyOf(item);
+          const on = server?.on ?? true;
+          const usable = reason === undefined && on;
+          const via = item.device === undefined ? "" : t("routeViaHub").replace("{device}", () => item.device!).replace("{hub}", () => hub.name);
+          entry.rows.get(keyOf(item))!.row.update({
+            title: item.title,
+            hint: reason ? t(providerOffHints[reason] ?? reason) : !on ? offHub("routeOffThere") : via,
             checked,
             disabled: off || !usable,
             tip: off ? undefined : reason ? t(reason === "providerNeedsCode" ? "providerOnlyCode" : reason)
-              : !server.on ? offHub("providerOffOn") : undefined,
+              : !on ? offHub("providerOffOn") : undefined,
             warning: checked && !usable,
           });
         }
         // A gray line says why a hub offers nothing now. It keeps its last text while it closes.
-        const nothing = !entry.plan && servers.length === 0;
+        const nothing = !entry.plan && items.length === 0;
         if (nothing) entry.none.textContent = t("routeHubNone");
         setCollapse(entry.noneWrap, nothing);
       }
@@ -1711,8 +1747,8 @@ export function mountProxy(host: Host) {
         case "provider": return pair(t("providerThisMacGroup"), providers.servers().find(server => server.id === route.server)?.name);
         case "devicePlan": return pair(deviceName(route.device), t("routeChipPassThrough"));
         case "deviceProvider": return pair(deviceName(route.device), sharedOf(route)?.name);
-        case "hubPassThrough": return pair(hubName(route.hub), t("routeChipPassThrough"));
-        case "hubProvider": return pair(hubName(route.hub), sharedOf(route)?.name);
+        case "hubPassThrough": return pair(hubPlace(route), t("routeChipPassThrough"));
+        case "hubProvider": return pair(hubPlace(route), sharedOf(route)?.name);
       }
     }
 
