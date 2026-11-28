@@ -1,0 +1,61 @@
+//! The applications of this system: known ones, installed ones, and the running ones.
+
+use super::{Code, ProcessId};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+/// How this system names an application, such as a bundle id. Only compare it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AppId(String);
+
+impl AppId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A desktop app that a built-in client opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnownApp {
+    ClaudeDesktop,
+    CodexDesktop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledApp {
+    pub id: AppId,
+    pub name: String,
+    pub version: String,
+    /// Where the scan found it. An app opens only from this path.
+    pub path: PathBuf,
+}
+
+/// A start of a desktop app with an environment and arguments. They reach the app only when this
+/// start is its first one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppLaunch {
+    pub app: AppId,
+    pub env: Vec<(String, String)>,
+    pub args: Vec<String>,
+}
+
+pub trait Applications: Send + Sync {
+    fn known(&self, app: KnownApp) -> Option<AppId>;
+    fn scan(&self) -> Vec<InstalledApp>;
+    fn running(&self) -> HashSet<AppId>;
+    /// The process of the app, while one runs.
+    fn pid(&self, app: &AppId) -> Option<ProcessId>;
+    /// Opens the app at a path that `scan` found.
+    fn open(&self, path: &Path) -> Result<(), Code>;
+    fn launch(&self, launch: &AppLaunch) -> Result<(), Code>;
+    /// Asks the app to quit, as its own Quit command does.
+    fn quit(&self, app: &AppId, pid: ProcessId) -> Result<(), Code>;
+    /// The icon of the app at `path` as a PNG of at most `max_px` on a side.
+    fn icon_png(&self, path: &Path, max_px: u32) -> Result<Vec<u8>, Code>;
+}

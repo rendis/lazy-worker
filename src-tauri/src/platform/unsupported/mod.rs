@@ -1,0 +1,354 @@
+//! The adapter of a system that has none. It compiles on every target. Every call answers
+//! `UNSUPPORTED`, nothing, an empty list, or false. An adapter that is not done yet returns
+//! the function of its intent here.
+
+use super::*;
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// Answers for every intent.
+pub struct Unsupported;
+
+pub fn system() -> System {
+    System {
+        processes: processes(),
+        jobs: jobs(),
+        user_session: user_session(),
+        terminal: terminal(),
+        applications: applications(),
+        documents: documents(),
+        secrets: secrets(),
+        ssh_server: ssh_server(),
+        screen: screen(),
+        discovery: discovery(),
+        device: device(),
+        power: power(),
+        notifier: notifier(),
+        clipboard: clipboard(),
+        login_item: login_item(),
+        settings: settings(),
+        install: install(),
+        capabilities: Capabilities::none(),
+    }
+}
+
+pub fn processes() -> Arc<dyn Processes> {
+    Arc::new(Unsupported)
+}
+pub fn jobs() -> Arc<dyn Jobs> {
+    Arc::new(Unsupported)
+}
+pub fn user_session() -> Arc<dyn UserSession> {
+    Arc::new(Unsupported)
+}
+pub fn terminal() -> Arc<dyn Terminal> {
+    Arc::new(Unsupported)
+}
+pub fn applications() -> Arc<dyn Applications> {
+    Arc::new(Unsupported)
+}
+pub fn documents() -> Arc<dyn Documents> {
+    Arc::new(Unsupported)
+}
+pub fn secrets() -> Arc<dyn SecretStore> {
+    Arc::new(Unsupported)
+}
+pub fn ssh_server() -> Arc<dyn SshServer> {
+    Arc::new(Unsupported)
+}
+pub fn screen() -> Arc<dyn ScreenSharing> {
+    Arc::new(Unsupported)
+}
+pub fn discovery() -> Arc<dyn Discovery> {
+    Arc::new(Unsupported)
+}
+pub fn device() -> Arc<dyn DeviceInfo> {
+    Arc::new(Unsupported)
+}
+pub fn power() -> Arc<dyn Power> {
+    Arc::new(Unsupported)
+}
+pub fn notifier() -> Arc<dyn Notifier> {
+    Arc::new(Unsupported)
+}
+pub fn clipboard() -> Arc<dyn Clipboard> {
+    Arc::new(Unsupported)
+}
+pub fn login_item() -> Arc<dyn LoginItem> {
+    Arc::new(Unsupported)
+}
+pub fn settings() -> Arc<dyn SystemSettings> {
+    Arc::new(Unsupported)
+}
+pub fn install() -> Arc<dyn Install> {
+    Arc::new(Unsupported)
+}
+
+impl Processes for Unsupported {
+    fn list_own(&self) -> Vec<ProcessInfo> {
+        Vec::new()
+    }
+    fn info(&self, _: ProcessId) -> Option<ProcessInfo> {
+        None
+    }
+    fn owner(&self, _: ProcessId) -> Option<ProcessOwner> {
+        None
+    }
+    fn program(&self, _: ProcessId) -> Option<PathBuf> {
+        None
+    }
+    fn arguments(&self, _: ProcessId) -> Option<Vec<OsString>> {
+        None
+    }
+    fn environment(&self, _: ProcessId, _: &str) -> Option<Vec<OsString>> {
+        None
+    }
+    fn alive(&self, _: &ProcessIdentity) -> bool {
+        false
+    }
+    fn watch_exit(&self, _: ProcessId) -> Result<Box<dyn ExitWatch>, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn own_session(&self) -> Option<ProcessId> {
+        None
+    }
+}
+
+impl Jobs for Unsupported {
+    fn start(&self, _: &Run) -> Result<Box<dyn Job>, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn become_client(&self, _: &Run, _: &mut dyn FnMut(ProcessIdentity)) -> Code {
+        UNSUPPORTED
+    }
+}
+
+impl UserSession for Unsupported {
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+    fn login_shell(&self) -> PathBuf {
+        PathBuf::new()
+    }
+    fn shell_command(&self, _: &str, _: bool) -> Run {
+        Run { program: PathBuf::new(), args: Vec::new(), env: Vec::new(), cwd: None, io: Io::Detached }
+    }
+    fn base_environment(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn command_path(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn render_line(&self, _: &Run) -> Result<String, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Terminal for Unsupported {
+    fn open(&self, _: &str, _: &Run) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Applications for Unsupported {
+    fn known(&self, _: KnownApp) -> Option<AppId> {
+        None
+    }
+    fn scan(&self) -> Vec<InstalledApp> {
+        Vec::new()
+    }
+    fn running(&self) -> HashSet<AppId> {
+        HashSet::new()
+    }
+    fn pid(&self, _: &AppId) -> Option<ProcessId> {
+        None
+    }
+    fn open(&self, _: &Path) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn launch(&self, _: &AppLaunch) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn quit(&self, _: &AppId, _: ProcessId) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn icon_png(&self, _: &Path, _: u32) -> Result<Vec<u8>, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Documents for Unsupported {
+    fn open(&self, _: &Path) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn reveal(&self, _: &Path) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn mark_from_elsewhere(&self, _: &Path) {}
+    fn fast_copy(&self, _: &Path, _: &Path) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn compress_folder(&self, _: &Path, _: &Path) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn exclude_from_backup(&self, _: &Path) -> BackupExclusion {
+        BackupExclusion::Unsupported
+    }
+    fn startup_places(&self, _: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+}
+
+/// A system without a secret store keeps no secret.
+impl SecretStore for Unsupported {
+    fn get(&self, _: SecretName) -> Result<Option<Secret>, Code> {
+        Ok(None)
+    }
+    fn set(&self, _: SecretName, _: &[u8]) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn has(&self, _: SecretName) -> Result<bool, Code> {
+        Ok(false)
+    }
+    fn delete(&self, _: SecretName) -> Result<(), Code> {
+        Ok(())
+    }
+}
+
+impl SshServer for Unsupported {
+    fn status(&self) -> RemoteLoginFacts {
+        RemoteLoginFacts::default()
+    }
+    fn enable(&self) -> Result<RemoteLoginFacts, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn allow_password_login(&self) -> Result<RemoteLoginFacts, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn keys_file(&self) -> Result<PathBuf, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn keys_file_trusted(&self, _: &Path) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn helper_command(&self, _: &Path, _: &[&str]) -> Result<String, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl ScreenSharing for Unsupported {
+    fn status(&self) -> ScreenState {
+        ScreenState::default()
+    }
+    fn enable(&self) -> Result<ScreenState, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn open_viewer(&self, _: &str, _: u16) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Discovery for Unsupported {
+    fn browse(&self, _: ServiceKind, _: Duration) -> Result<Vec<Announced>, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn announce_pairing(&self, _: &str, _: &[u8]) -> Option<Announcement> {
+        None
+    }
+}
+
+impl DeviceInfo for Unsupported {
+    fn name(&self) -> Option<String> {
+        None
+    }
+    fn kind(&self) -> DeviceKind {
+        DeviceKind::Desktop
+    }
+    fn local_hostname(&self) -> Option<String> {
+        None
+    }
+    fn own_addresses(&self) -> Vec<IpAddr> {
+        Vec::new()
+    }
+    fn languages(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn current_user(&self) -> Option<String> {
+        None
+    }
+    fn system_major(&self) -> Option<u32> {
+        None
+    }
+}
+
+impl Power for Unsupported {
+    fn supports(&self) -> KeepAwake {
+        KeepAwake::default()
+    }
+    fn hold(&self, _: &KeepAwake, _: Option<u64>) -> Result<Box<dyn AwakeHold>, Code> {
+        Err(UNSUPPORTED)
+    }
+    fn on_charger(&self) -> bool {
+        false
+    }
+    fn lid_sleep_disabled(&self) -> bool {
+        false
+    }
+    fn set_lid_sleep_disabled(&self, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    fn lid_authorized(&self) -> bool {
+        false
+    }
+    fn authorize_lid(&self) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Notifier for Unsupported {
+    fn install(&self, _: OnClick) {}
+    fn permission(&self) -> Permission {
+        Permission::Unknown
+    }
+    fn request(&self, _: Box<dyn FnOnce() + Send>) {}
+    fn post(&self, _: &Notice) {}
+    fn play(&self, _: Sound) {}
+}
+
+impl Clipboard for Unsupported {
+    fn write(&self, _: &str, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl LoginItem for Unsupported {
+    fn enabled(&self) -> Result<bool, Code> {
+        Ok(false)
+    }
+    fn set(&self, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl SystemSettings for Unsupported {
+    fn open(&self, _: Pane) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Install for Unsupported {
+    fn own_program(&self) -> Option<PathBuf> {
+        None
+    }
+    fn identifier(&self) -> String {
+        String::new()
+    }
+    fn install_root(&self) -> Option<PathBuf> {
+        None
+    }
+}
