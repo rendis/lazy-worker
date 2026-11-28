@@ -103,10 +103,17 @@
 .device-row-text strong { font-size: 14.5px; }
 /* A controller row keeps its height: its status is one line too. Its chips take the width they need first. */
 .controller-row .device-row-text { min-width: 120px; }
-/* Two lines of four chips. The row is as high as the two lines and keeps that height, so a controller never changes it. */
-.controller-row { min-height: 76px; }
-.controller-row[data-compact] .chip-label, .permission-chip[data-long] .chip-label { display: none; }
-.controller-row[data-compact] .permission-chips { grid-template-columns: repeat(4, auto); }
+/* One line: the level as a choice, then the screen and what is granted for a time. Without room, the chips show their
+   icons first, and the level its icons too only when that is not enough. */
+.controller-row[data-compact] .chip-label, .permission-chip[data-long] .chip-label, .controller-row[data-compact="all"] .level-word { display: none; }
+.controller-row[data-compact] .permission-chips { grid-template-columns: repeat(3, auto); }
+/* The options share one width, the widest word's. Custom reserves the room of its longest count (`.level-room`), so the
+   level has one width in every row, and the levels and chips of the rows line up. */
+.controller-row .level-choice { flex: none; }
+.controller-row .level-choice button { padding-inline: 10px; }
+.level-word { display: grid; font-variant-numeric: tabular-nums; }
+.level-word > * { grid-area: 1 / 1; }
+.level-room { visibility: hidden; }
 .controller-row .device-row-text > .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description[hidden] { display: none; }
@@ -121,7 +128,7 @@
 .app-icon img { display: block; width: 100%; height: 100%; }
 .app-icon .lucide { width: 20px; height: 20px; color: var(--secondary); }
 
-.permission-chips { display: grid; flex: none; grid-template-columns: repeat(4, 120px); gap: 6px; justify-items: stretch; }
+.permission-chips { display: grid; flex: none; grid-template-columns: repeat(3, auto); gap: 6px; justify-items: stretch; }
 .permission-chips > .tip { display: grid; min-width: 0; }
 /* A tip is as tall as its hint, and a hidden tip still counts for the scroll area. From the third controller on, tips open upward, so
    they stay inside the panel instead of making it scroll or being cut at its bottom edge. */
@@ -256,6 +263,17 @@
 .pair-window .collapse .setting-note, .pair-hint { padding: 8px 2px; }
 .pair-hint { margin: 0; }
 .pair-permission-hint { margin: -4px 0 6px; padding: 0 2px 0 32px; }
+.pair-level .level-choice { display: grid; margin: 0 2px 8px 32px; }
+.pair-level .level-choice button { padding-inline: 10px; }
+
+/* The capability window: the modules as headings, each capability as one line with its switch. */
+.capability-window { width: min(600px, 100%); }
+.capability-intro { margin: 0 0 4px; padding: 0 2px; }
+.capability-module .device-subhead { padding-inline-start: 2px; min-height: 38px; }
+.capability-row { cursor: pointer; }
+.capability-row .setting-label { white-space: normal; }
+.capability-none { margin: 8px 0 0; padding: 0 2px; }
+
 .log-count { margin-inline-start: .4em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .found-row { width: 100%; border-inline: 0; border-top: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .found-row:hover { background: var(--glass); }

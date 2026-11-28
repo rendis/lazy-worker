@@ -237,13 +237,13 @@ pub struct Controller {
     pub files: Option<FilesView>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControllerPermissions {
-    pub control: bool,
-    pub applications: bool,
-    pub actions: bool,
+    /// Full control, Custom with its list, or Paired only.
+    pub level: crate::capabilities::Level,
     pub screen: bool,
+    /// Whether the level grants the mailbox, so the row shows its button.
     pub mailbox: bool,
     pub shell: bool,
     pub files: bool,
@@ -269,12 +269,11 @@ impl Controller {
             last_access: peer.last_access,
             connected,
             permissions: ControllerPermissions {
-                control: peer.permissions.control,
-                applications: peer.permissions.applications,
-                actions: peer.permissions.actions,
+                level: peer.permissions.level.clone(),
                 screen: peer.permissions.screen,
-                mailbox: peer.permissions.mailbox,
+                mailbox: peer.permissions.allows(crate::capabilities::Capability::Mailbox),
                 shell: peer.permissions.shell,
+
                 files: files.is_some(),
             },
             shell: peer
@@ -350,6 +349,10 @@ pub struct ThisDevice {
     /// The home folder of this user, shown where the person shares it.
     pub home: Option<String>,
     pub controllers: Vec<Controller>,
+    /// What a level can grant, in the order and the modules of the capability window.
+    pub capabilities: Vec<crate::capabilities::Declared>,
+    /// The level a pairing window offers first.
+    pub pairing_level: crate::capabilities::Level,
     pub socket: Socket,
     /// Changes to `~/.ssh/authorized_keys` that happened while a device had a shell, until dismissed.
     pub warnings: Vec<KeysWarning>,
@@ -416,6 +419,8 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
             account: None,
             home: stores.home,
             controllers: stores.controllers,
+            capabilities: crate::capabilities::registry(),
+            pairing_level: crate::capabilities::Level::pairing_default(),
             socket: stores.socket,
             warnings: stores.warnings,
         },
@@ -514,7 +519,10 @@ mod tests {
                 account: Some("me".into()),
                 home: Some("/Users/me".into()),
                 controllers: Vec::new(),
+                capabilities: crate::capabilities::registry(),
+                pairing_level: crate::capabilities::Level::pairing_default(),
                 socket: Socket::unavailable("x"),
+
                 warnings: Vec::new(),
             },
             devices: Vec::new(),

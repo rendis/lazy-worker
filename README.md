@@ -92,10 +92,10 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 
 - Works in one of two roles. A **Server** shares its connection. A **Client** opens AI tools through another computer of yours.
 - Server: runs the Pass-through, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this Mac only.
-- Server: serves only your paired computers with Control, over SSH. It reaches the public internet only, on ports 443 and 80, never this Mac or its network.
+- Server: serves only the paired computers whose access level allows the Pass-through, over SSH. It reaches the public internet only, on ports 443 and 80, never this Mac or its network.
 - Server: shows how many computers use it now, and each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
 - Server: says on each card how many of your computers get it.
-- Server: lets the person here decide whether a computer with Control may turn its Pass-through and provider servers on or off.
+- Server: lets the person here decide whether a paired computer whose access level allows it may turn its Pass-through and provider servers on or off.
 - Client: gives each tool a card with a route chip that lists every server, on this Mac and on each paired computer, and turns one that is off on from here.
 - Client: keeps the chosen route, and says on the card where the tool leaves from, or why it cannot open now.
 - Client: opens Claude Code or Codex through the Pass-through of another computer, with a proxy key that only that launch has. It detects which tools are installed.
@@ -110,7 +110,7 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 
 - Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that.
 - Pairs two devices with a 6-digit code that works once. The code is never sent over the network.
-- Gives each device its own permissions: Control, Applications, Actions, Mailbox, Files, Shell, and Screen. A new device gets Control only.
+- Gives each device one access level: Full control, Custom (a list you choose, by part of the app), or Paired only. Screen, Files, and Shell stay apart, turned on only at the device.
 - Opens a window for another device. Every request runs there, and that device checks it.
 - Shows whether each device is online, checks again every few seconds, and has a button to check one now.
 - Lists the applications of another device, and opens them.
@@ -218,7 +218,7 @@ Lazy Worker runs on macOS 12 or later. Activity and Hide while sharing need the 
 
 - **No account.** Your settings stay on your Mac.
 - **No keystrokes.** Activity reads how long your Mac has been idle. It records nothing you type.
-- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it, and only for your paired computers with Control, over SSH.
+- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it, and only for the paired computers whose access level allows it, over SSH.
 
 <br>
 
