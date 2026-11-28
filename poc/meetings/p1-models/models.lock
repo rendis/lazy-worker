@@ -1,0 +1,115 @@
+{
+  "root": "~/.cache/lazy-worker-poc/models",
+  "files": [
+    {
+      "candidate": "whisper-large-v3",
+      "file": "whisper-large-v3/ggml-large-v3.bin",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3.bin",
+      "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+      "size": 3095033483
+    },
+    {
+      "candidate": "whisper-large-v3-turbo",
+      "file": "whisper-large-v3-turbo/ggml-large-v3-turbo.bin",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
+      "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+      "size": 1624555275
+    },
+    {
+      "candidate": "gemma-4-e2b",
+      "file": "gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q8_0.gguf",
+      "sha256": "c36d5e6be0d91124d8b995f5ad4e1ab0d307f6d95cdd08308820350dbd96ad15",
+      "size": 4967491520
+    },
+    {
+      "candidate": "gemma-4-e2b",
+      "file": "gemma-4-e2b/mmproj-gemma-4-E2B-it-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/mmproj-gemma-4-E2B-it-Q8_0.gguf",
+      "sha256": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429",
+      "size": 557368096
+    },
+    {
+      "candidate": "gemma-4-e4b",
+      "file": "gemma-4-e4b/gemma-4-E4B-it-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q8_0.gguf",
+      "sha256": "49008e7cc7edadf154c8748904a89ee86eb6905d220aac568f6b7b92ca6aa0c6",
+      "size": 8031237344
+    },
+    {
+      "candidate": "gemma-4-e4b",
+      "file": "gemma-4-e4b/mmproj-gemma-4-E4B-it-Q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/mmproj-gemma-4-E4B-it-Q8_0.gguf",
+      "sha256": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34",
+      "size": 559874848
+    },
+    {
+      "candidate": "lfm2.5-audio-1.5b",
+      "file": "lfm2.5-audio-1.5b/LFM2.5-Audio-1.5B-Q8_0.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B-GGUF/resolve/7d525f883a077e20afb782f2ff618edcae0e39e4/LFM2.5-Audio-1.5B-Q8_0.gguf",
+      "sha256": "fce1362831bad25de69a9a83d5016adf64e9a83bb5f9f97c092256ba8236f7d0",
+      "size": 1246253280
+    },
+    {
+      "candidate": "lfm2.5-audio-1.5b",
+      "file": "lfm2.5-audio-1.5b/mmproj-LFM2.5-Audio-1.5B-Q8_0.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B-GGUF/resolve/7d525f883a077e20afb782f2ff618edcae0e39e4/mmproj-LFM2.5-Audio-1.5B-Q8_0.gguf",
+      "sha256": "8f943619aa95cfb6218347ffd97edc4c485e76b6a839c899a4d9617db1939c67",
+      "size": 293443936
+    },
+    {
+      "candidate": "parakeet-tdt-0.6b-v3",
+      "file": "parakeet-tdt-0.6b-v3/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+      "sha256": "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+      "size": 487211443,
+      "extract": [
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/README.md",
+          "sha256": "701a3375e3fe77308d280c673d34146162d2f1602b44f97d99086e3f537a1119",
+          "size": 4905
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx",
+          "sha256": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+          "size": 11845274
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx",
+          "sha256": "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+          "size": 652282294
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx",
+          "sha256": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+          "size": 6355277
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/de.wav",
+          "sha256": "36d3c4845b9808a1656a2a2e92d884590e2db94389e6fe559643291ae0cd3710",
+          "size": 121388
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/en.wav",
+          "sha256": "148b936b43ce7c546a866e64da059f0458aee2d65e617f16e9d94f06e8d99ed6",
+          "size": 184608
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/es.wav",
+          "sha256": "49fd2cfa4b62db7068143c582b35de9d31ec2733495ece3611105131d21de06c",
+          "size": 235052
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/fr.wav",
+          "sha256": "b59be4349b92d344fb903677165eaf4694025d1ab119c608726ecbcb3164b528",
+          "size": 219180
+        },
+        {
+          "file": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt",
+          "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+          "size": 93939
+        }
+      ]
+    }
+  ]
+}
