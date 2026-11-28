@@ -9,5 +9,6 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" main.swift -o "$APP/Contents/MacOS/p5"
 cp Info.plist "$APP/Contents/Info.plist"
-codesign --force --sign - "$APP"
+# A stable identity keeps the Screen Recording grant across rebuilds; ad-hoc ties it to one binary.
+codesign --force --sign "${P5_SIGN_IDENTITY:-Apple Development}" "$APP"
 echo "built $APP ($ARCH)"
