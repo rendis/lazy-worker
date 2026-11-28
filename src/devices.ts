@@ -399,6 +399,7 @@ export function mountDevices(host: Host) {
     const count = h("span", { class: "mailbox-count", "aria-hidden": "true", hidden: true });
     base.button.append(count);
     base.button.setAttribute("aria-haspopup", "dialog");
+    base.root.classList.add("mailbox-tip");
     return {
       ...base,
       /** Shows the count of what is new. With `blocked`, the button is off and its wrapper's tip says why. */
