@@ -1161,6 +1161,12 @@ pub(crate) mod tests {
     }
 
     fn bridge_rig() -> BridgeRig {
+        bridge_rig_with(fast())
+    }
+
+    /// The rig with its own limits: a test that changes what is on between streams looks at the links only when
+    /// it says so, with a tick it never reaches.
+    fn bridge_rig_with(limits: Limits) -> BridgeRig {
         use crate::remote::controlled::testing::device;
         let channels = Arc::new(HubChannels::with(None, Duration::from_secs(5)));
         let bridges = Arc::new(Mutex::new(HashMap::from([(SERVER.to_owned(), studio(true))])));
@@ -1175,7 +1181,7 @@ pub(crate) mod tests {
                 channels: channels.clone(),
                 log: log.clone(),
             },
-            fast(),
+            limits,
         );
         let kimi = Service::bridged(SERVER, Service::Provider("p-kimi".into()));
         until("bridged link up", || channels.ready(DEVICE, &kimi));
@@ -1223,7 +1229,9 @@ pub(crate) mod tests {
 
     #[test]
     fn each_bridged_stream_is_checked_again_at_the_hub_and_at_the_device_that_serves_it() {
-        let rig = bridge_rig();
+        // The hub's own look at the links would close the link as soon as the service goes off, and race the
+        // stream this test sends to see the check on the stream itself. So the links are looked at by hand.
+        let rig = bridge_rig_with(Limits { tick: Duration::from_secs(3600), ..fast() });
         assert!(bridged_echo(&rig, "first").ends_with("served:first"));
         // Off there: the hub refuses the next stream before it opens anything there.
         rig.bridges.lock().unwrap().insert(SERVER.into(), studio(false));
