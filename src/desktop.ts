@@ -309,7 +309,22 @@ export type MailboxCheck = { at: number; outcome: "allowed" | "off" | "unreachab
 export type MailboxConversation = { items: MailboxItem[]; folder: string; granted: boolean | null; check: MailboxCheck | null };
 export type MailboxSummary = { party: MailboxParty; unread: number; pending: number; granted: boolean | null; check: MailboxCheck | null };
 
-export type ControllerPermission = "control" | "applications" | "actions" | "screen" | "mailbox" | "shell" | "files";
+/** What a module lets another device do here. Keep it equal to `Capability` in `capabilities.rs`. */
+export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox";
+/** The module that declares a capability, under which the capability window lists it. */
+export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox";
+export type DeclaredCapability = { id: CapabilityId; module: CapabilityModule };
+/**
+ * What a device that controls this one may do here. Full control grants everything, also what a later version adds. Custom
+ * grants its list only. Paired only grants the mailbox.
+ */
+export type AccessLevel = { kind: "full" } | { kind: "custom"; capabilities: CapabilityId[] } | { kind: "paired" };
+/** Whether a level grants a capability, as `Level::allows` decides it. */
+export function levelAllows(level: AccessLevel, capability: CapabilityId): boolean {
+  return level.kind === "full" || (level.kind === "paired" ? capability === "mailbox" : level.capabilities.includes(capability));
+}
+/** What the person here allows apart from the level, and whether the level grants the mailbox. */
+export type ControllerPermission = "screen" | "mailbox" | "shell" | "files";
 /** When a full shell ends: seconds since the Unix epoch, or `"untilOff"` while it lasts until the person turns it off. */
 export type ShellUntil = number | "untilOff";
 /** A full shell that a device granted, or `null` while it is off. */
@@ -322,7 +337,7 @@ export type Controller = {
   lastAccess: number | null;
   /** True while the device has an open connection. */
   connected: boolean;
-  permissions: Record<ControllerPermission, boolean>;
+  permissions: Record<ControllerPermission, boolean> & { level: AccessLevel };
   /** The shell that this device granted it. Only the person at this device turns it on. */
   shell: ShellState;
   /** The files that this device shared with it, or `null` while they are off. Only the person at this device turns them on. */
@@ -436,7 +451,7 @@ export type DiscoveredDevice = {
   /** What its open pairing window announced on this network. It is a hint: the code is still needed to pair. */
   pairing: { account: string; id: string } | null;
 };
-export type PairingPermissions = Pick<Controller["permissions"], "control" | "applications" | "actions" | "screen">;
+export type PairingPermissions = { level: AccessLevel; screen: boolean };
 export type ShareCounts = { passThrough: number; providers: Record<string, number> };
 export type DevicesOverview = {
   thisDevice: {
@@ -450,6 +465,10 @@ export type DevicesOverview = {
     /** The home folder of this user, shown where the person shares it. */
     home: string | null;
     controllers: Controller[];
+    /** What a level can grant, in the order and the modules of the capability window. */
+    capabilities: DeclaredCapability[];
+    /** The level a pairing window offers first. */
+    pairingLevel: AccessLevel;
     /** Whether this device can receive requests, and an error code when it cannot. */
     socket: { listening: boolean; error: string | null };
     warnings: KeysWarning[];
@@ -886,7 +905,7 @@ function settlePreviewPairing(now: number): void {
   if (previewQuery.has("pair-in") && now - previewPairingOpened >= 6) {
     previewControllerList().push({
       id: "mini", name: "Mac mini de la sala", kind: "desktop", lastAccess: null, connected: false,
-      permissions: { control: true, applications: false, actions: false, screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
     });
     Object.assign(previewPairing, { open: false, expires: null, attemptsLeft: 0 });
   } else if (previewPairing.expires !== null && previewPairing.expires <= now) {
@@ -964,6 +983,17 @@ function previewHubShareOf(id: string, online: boolean | null): Pick<RemoteDevic
 const previewRemoteProvidersOn = new Set(["studio p-studio-kimi", "lab p-lab-openrouter"]);
 let previewLog: RemoteLogEntry[] | undefined;
 
+/** The registry of the browser preview, as `capabilities::registry` answers it. */
+const previewCapabilities: DeclaredCapability[] = [
+  { id: "tools", module: "tools" }, { id: "awake", module: "awake" }, { id: "passThrough", module: "ai" },
+  { id: "providers", module: "ai" }, { id: "hub", module: "ai" }, { id: "applications", module: "applications" },
+  { id: "actions", module: "actions" }, { id: "mailbox", module: "mailbox" },
+];
+/** What the old Control permission gave, which a pairing window offers first, as `Level::pairing_default`. */
+function previewPairingLevel(): AccessLevel {
+  return { kind: "custom", capabilities: ["tools", "awake", "passThrough", "providers", "hub"] };
+}
+
 function sampleControllers(now: number): Controller[] {
   // `?stress` gives the first controller a 60-letter name and every permission, with a shell that ends today and files that last.
   // `?stress=far` ends both tomorrow, so their times show the date too.
@@ -973,7 +1003,7 @@ function sampleControllers(now: number): Controller[] {
     const far = previewQuery.get("stress") === "far";
     return [{
       id: "studio", name: "Estación de trabajo del estudio de diseño del tercer piso 1B", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
-      permissions: { control: true, applications: true, actions: true, screen: true, mailbox: false, shell: true, files: true },
+      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: true, files: true },
       shell: { until: far ? Math.floor(tomorrow.getTime() / 1000) : now + 3600 },
       files: { scope: "folders", folders: ["~/Lazy Worker"], mode: "read", until: far ? Math.floor(tomorrow.getTime() / 1000) : "untilOff" },
     }];
@@ -981,15 +1011,15 @@ function sampleControllers(now: number): Controller[] {
   return [
     {
       id: "studio", name: "iMac del estudio", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
-      permissions: { control: true, applications: true, actions: true, screen: true, mailbox: true, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: false, files: false }, shell: null, files: null,
     },
     {
       id: "office", name: "MacBook Air de la oficina", kind: "laptop", lastAccess: now - 26 * 3600, connected: false,
-      permissions: { control: true, applications: false, actions: false, screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
     },
     {
       id: "new", name: "Mac mini", kind: "desktop", lastAccess: null, connected: false,
-      permissions: { control: false, applications: false, actions: false, screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: { kind: "paired" }, screen: false, mailbox: true, shell: false, files: false }, shell: null, files: null,
     },
   ];
 }
@@ -1069,12 +1099,15 @@ function previewLinkDown(): boolean {
 function previewPermissions(): Session["permissions"] {
   const level = previewQuery.get("perm");
   // `?no-apps` shows a device that has not allowed applications, and `?no-actions` one that has not allowed actions.
-  return {
-    control: level !== "none", applications: !previewQuery.has("no-apps"),
-    actions: level !== "none" && level !== "control" && !previewQuery.has("no-actions"),
-    // `?no-screen` shows a device that has not allowed its screen.
-    screen: level !== "none" && !previewQuery.has("no-screen"),
-  };
+  const control = level !== "none";
+  const applications = !previewQuery.has("no-apps");
+  const actions = level !== "none" && level !== "control" && !previewQuery.has("no-actions");
+  const capabilities: CapabilityId[] = [
+    ...(control ? ["tools", "awake", "passThrough", "providers", "hub"] as const : []),
+    ...(applications ? ["applications"] as const : []), ...(actions ? ["actions"] as const : []), "mailbox",
+  ];
+  // `?no-screen` shows a device that has not allowed its screen.
+  return { control, applications, actions, screen: level !== "none" && !previewQuery.has("no-screen"), capabilities };
 }
 /** What a window that controls a device finds out before a call, as the device would answer it. */
 function previewGate(command: string, args?: { tool?: string; active?: boolean; enabled?: boolean }): void {
@@ -1250,6 +1283,8 @@ function previewDeviceList(now: number): DevicesOverview {
         const files = filesEnded ? null : controller.files;
         return { ...controller, shell, files, permissions: { ...controller.permissions, shell: shell !== null, files: files !== null } };
       }),
+      capabilities: previewCapabilities.map(capability => ({ ...capability })),
+      pairingLevel: previewPairingLevel(),
       socket: { listening: true, error: null },
       warnings: previewWarningList().map(warning => ({ ...warning })),
     },
@@ -1672,13 +1707,6 @@ export const desktop = {
   async mailboxSetFolder(folder: string | null): Promise<void> {
     if (native) return call("mailboxSetFolder", { folder });
   },
-  /** Turns the mailbox of a device that controls this one on or off. Only the person here decides. */
-  async setPeerMailbox(id: string, on: boolean): Promise<void> {
-    if (native) return call("setPeerMailbox", { id, on });
-    const controller = previewControllerList().find(item => item.id === id);
-    if (!controller) throw "notPaired";
-    controller.permissions = { ...controller.permissions, mailbox: on };
-  },
   /** Calls `changed` with the conversation that changed. */
   async onMailboxChanged(changed: (party: MailboxParty) => void): Promise<void> {
     if (native) await listen<MailboxParty>("mailbox-changed", event => changed(event.payload));
@@ -1784,14 +1812,14 @@ export const desktop = {
   async getDevices(): Promise<DevicesOverview> {
     return native ? call("getDevices") : previewDevices();
   },
-  async setPeerPermissions(
-    id: string, permissions: Pick<Controller["permissions"], "control" | "applications" | "actions" | "screen">,
-  ): Promise<void> {
+  /** Sets the level of a device that controls this one, and whether it may open the screen. Only the person here sets them. */
+  async setPeerPermissions(id: string, permissions: PairingPermissions): Promise<void> {
     if (native) return call("setPeerPermissions", { id, ...permissions });
     const controller = previewControllerList().find(item => item.id === id);
     if (!controller) throw "notPaired";
-    controller.permissions = { ...controller.permissions, ...permissions };
+    controller.permissions = { ...controller.permissions, ...permissions, mailbox: levelAllows(permissions.level, "mailbox") };
   },
+
   /**
    * Allows a full shell for a device that controls this one: `minutes` from 1 to 1440, or `null` until the person turns it off.
    * Only the person at this device can do it, and only here, never from a window that controls it.

@@ -669,7 +669,11 @@ mod tests {
         store::testing::{ID_A, ID_B},
         *,
     };
-    use crate::{dispatch::Permissions, remote::testing::scratch};
+    use crate::{
+        capabilities::{Capability, Granted},
+        dispatch::Permissions,
+        remote::testing::scratch,
+    };
     use serde_json::json;
     use std::fs;
 
@@ -699,7 +703,7 @@ mod tests {
     }
 
     fn peer(id: &str) -> Origin {
-        Origin::Remote(Permissions { control: false, applications: false, actions: true, screen: false, mailbox: false, files: None, peer: crate::dispatch::PeerId::parse(id) })
+        Origin::Remote(Permissions { granted: Granted::of(&[Capability::Actions]), screen: false, files: None, peer: crate::dispatch::PeerId::parse(id) })
     }
 
     fn names(id: &str) -> Option<String> {
@@ -831,7 +835,7 @@ mod tests {
             .unwrap()
             .to_owned();
         // Another device and the scheduler cannot see it, and it looks like a run that does not exist.
-        for other in [peer(ID_B), Origin::Remote(Permissions { actions: true, ..Permissions::default() })] {
+        for other in [peer(ID_B), Origin::Remote(Permissions { granted: Granted::of(&[Capability::Actions]), ..Permissions::default() })] {
             for command in ["getActionRun", "stopActionRun"] {
                 assert_eq!(
                     call(&actions, other, json!({"command": command, "args": {"runId": mine}})),

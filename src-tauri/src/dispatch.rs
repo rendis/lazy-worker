@@ -6,6 +6,7 @@
 use crate::{
     activity, apps, caffeinate,
     caffeinate::CaffeinateSettings,
+    capabilities::{Capability, Granted, Level},
     devices,
     devices::{FilesMode, FilesScope},
     lid,
@@ -40,12 +41,8 @@ type HubShares = Value;
 /// What a request needs from its origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
-    /// Reads and settings that cannot run a command or change who may connect.
-    Control,
-    /// Starts a command the user wrote.
-    Actions,
-    /// Lists, draws, and opens the applications of this device.
-    Applications,
+    /// What a module lets a device do here, as its level grants it (`capabilities`).
+    Capability(Capability),
     /// Reads the Screen Sharing state, so the device can open this screen.
     Screen,
     /// Settings that store a command, an address list, or a permission, and system prompts.
@@ -56,25 +53,20 @@ pub enum Access {
     /// Reaches the files that the person at this device shared with the caller. A request that
     /// `write`s also needs the grant to allow writing.
     Files { write: bool },
-    /// Leaves texts and files in the mailbox of this device and picks up what waits for the caller.
-    Mailbox,
 }
 
 /// The version of the request set that two devices speak. A window that controls a device
 /// whose number differs offers to update it.
 pub const PROTOCOL: u32 = 1;
 
-/// What a remote device may do. All off by default.
+/// What a remote device may do. Nothing by default.
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub struct Permissions {
-    pub control: bool,
-    pub applications: bool,
-    pub actions: bool,
+    /// The capabilities that the level of the device grants now.
+    pub granted: Granted,
     /// Whether the device may see the Screen Sharing state and open the screen.
     pub screen: bool,
-    /// Whether the device may use the mailbox of this device.
-    pub mailbox: bool,
     /// What the files grant of the device allows right now, or nothing while it has none.
     pub files: Option<FilesMode>,
     /// The device that sent the request. A request that belongs to one device, such as a run, uses it.
@@ -136,18 +128,15 @@ impl Origin {
         match access {
             // The server looked the peer up before it came here, so any remote origin is paired.
             Access::Paired => Ok(()),
-            Access::Control if permissions.control => Ok(()),
-            Access::Applications if permissions.applications => Ok(()),
-            Access::Actions if permissions.actions => Ok(()),
+            Access::Capability(capability) if permissions.granted.allows(capability) => Ok(()),
             Access::Screen if permissions.screen => Ok(()),
-            Access::Mailbox if permissions.mailbox => Ok(()),
             Access::Files { write } => match permissions.files {
                 Some(FilesMode::ReadWrite) => Ok(()),
                 Some(FilesMode::Read) if !write => Ok(()),
                 _ => Err("notPermitted"),
             },
             Access::LocalOnly => Err("localOnly"),
-            Access::Control | Access::Applications | Access::Actions | Access::Screen | Access::Mailbox => Err("notPermitted"),
+            Access::Capability(_) | Access::Screen => Err("notPermitted"),
         }
     }
 
@@ -221,15 +210,11 @@ pub enum Request {
     ReopenProxyApp { id: String },
     SaveProxyApps { apps: Vec<ProxyApp> },
     RequestActivityAccessibility,
-    SetPeerPermissions {
-        id: String,
-        control: bool,
-        applications: bool,
-        actions: bool,
-        screen: bool,
-    },
+    /// Sets the level of a device that controls this one, and whether it may open the screen. Only
+    /// the person here sets it. A capability that it takes away ends what used it.
+    SetPeerPermissions { id: String, level: Level, screen: bool },
     RemovePeer { id: String },
-    OpenPairing { control: bool, applications: bool, actions: bool, screen: bool },
+    OpenPairing { level: Level, screen: bool },
     ClosePairing,
     PairDevice { user: String, host: String, port: Option<u16>, code: String },
     ForgetDevice { id: String },
@@ -426,8 +411,7 @@ pub enum Request {
     RequestNotificationPermission,
     /// Opens the Notifications pane of System Settings at this app.
     OpenNotificationSettings,
-    /// Turns the mailbox of a device that controls this one on or off. Only the person here decides.
-    SetPeerMailbox { id: String, on: bool },
+
     // The mailbox, as a device that controls this one asks it. They run here, for that device.
     /// A text from the caller.
     MailboxPut { id: String, text: String },
@@ -498,31 +482,30 @@ impl Request {
             | Self::GetFirstRun
             | Self::GetSystemLanguage
             | Self::GetStatuses
-            | Self::GetLidStatus
             | Self::GetLoginLaunch
             | Self::GetUpdateStatus
-            | Self::GetActivityAccessibility
-            | Self::GetProxyNetwork
-            | Self::DetectProxyApps
             | Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
-            | Self::SetActivityRun { .. }
-            | Self::SetActivityAwake { .. }
-            | Self::SetSchedule { .. }
             | Self::SetHideWhileSharing { .. }
             | Self::SetSeenVersion { .. }
             | Self::SetPinnedTools { .. }
+            | Self::SetLoginLaunch { enabled: false } => Access::Capability(Capability::Tools),
+            Self::GetLidStatus
+            | Self::GetActivityAccessibility
+            | Self::SetActivityRun { .. }
+            | Self::SetActivityAwake { .. }
+            | Self::SetSchedule { .. }
             | Self::SaveCaffeinateSettings { .. }
-            | Self::SetLoginLaunch { enabled: false }
-            | Self::SetLidMode { mode: LidMode::Sleep }
-            | Self::GetProviderTemplates
+            | Self::SetLidMode { mode: LidMode::Sleep } => Access::Capability(Capability::Awake),
+            Self::GetProxyNetwork | Self::DetectProxyApps => Access::Capability(Capability::PassThrough),
+            Self::GetProviderTemplates
             | Self::GetProviderServers
             // A gateway listens on loopback only and spends nothing by itself: a launch or a granted stream does.
             | Self::SetProviderActive { .. }
-            // Control lets a device use these servers, so it may see what they offer. Names only.
-            | Self::ListProviderModels { .. } => Access::Control,
+            // Providers lets a device use these servers, so it may see what they offer. Names only.
+            | Self::ListProviderModels { .. } => Access::Capability(Capability::Providers),
             // A Mac kept awake with its lid closed can overheat in a bag, and a login item starts the
             // app for every later session. Only the person here turns either on.
             Self::SetLoginLaunch { enabled: true } | Self::SetLidMode { .. } => Access::LocalOnly,
@@ -530,16 +513,16 @@ impl Request {
             Self::ListCaffeinateProcesses => Access::LocalOnly,
             // Turning it on arms the next launch to open the proxy clients, which run commands. Only the person here does that.
             Self::SetStartToolsOnLaunch { enabled: true } => Access::LocalOnly,
-            Self::SetStartToolsOnLaunch { enabled: false } => Access::Control,
+            Self::SetStartToolsOnLaunch { enabled: false } => Access::Capability(Capability::Tools),
             // Including the proxy arms Quick start and the next launch to open the proxy clients, which run commands.
             // Only the person here does that.
             Self::SetQuickStart {
                 tool: ToolId::Proxy,
                 include: true,
             } => Access::LocalOnly,
-            Self::SetQuickStart { .. } => Access::Control,
+            Self::SetQuickStart { .. } => Access::Capability(Capability::Tools),
             // The list says what each server is, never where it sends or its key, and gives model names only
-            // to a device with Control. Pairing is enough to ask.
+            // to a device with Providers. Pairing is enough to ask.
             Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
             // The controller reaches this Mac over SSH already. It learns one more address of it.
             Self::GetTailnetAddress => Access::Paired,
@@ -560,20 +543,21 @@ impl Request {
             | Self::GetActionRun { .. }
             | Self::StopActionRun { .. }
             | Self::ScheduleAction { .. }
-            | Self::ClearSchedule { .. } => Access::Actions,
+            | Self::ClearSchedule { .. } => Access::Capability(Capability::Actions),
             // An action holds a command. Only the device that holds it writes it.
             Self::CreateAction { .. } | Self::UpdateAction { .. } | Self::DeleteAction { .. } => {
                 Access::LocalOnly
             }
             Self::ListApplications | Self::GetAppIcon { .. } | Self::OpenApplication { .. } => {
-                Access::Applications
+                Access::Capability(Capability::Applications)
             }
-            // The Pass-through listens on loopback only, and only a device with Control reaches it, over SSH.
-            // Control turns it on or off like every other tool, and the change is a security event here.
-            Self::SetToolActive { .. } => Access::Control,
-            // Only the device that controls this one, which Control names. The handler refuses the person here.
-            Self::SetHubShares { .. } => Access::Control,
-            // Leaving through the Pass-through of another device uses this device's Control there.
+            // The Pass-through listens on loopback only, and only a device with Pass-through reaches it, over SSH.
+            // It turns it on or off like every other tool, and the change is a security event here.
+            Self::SetToolActive { tool: ToolId::Proxy, .. } => Access::Capability(Capability::PassThrough),
+            Self::SetToolActive { tool: ToolId::Activity | ToolId::Caffeinate, .. } => Access::Capability(Capability::Awake),
+            // Only the device that controls this one, which Hub names. The handler refuses the person here.
+            Self::SetHubShares { .. } => Access::Capability(Capability::Hub),
+            // Leaving through the Pass-through of another device uses this device's capability there.
             Self::LaunchProxyApp { id }
                 if preferences
                     .proxy
@@ -592,9 +576,9 @@ impl Request {
                     .iter()
                     .any(|app| app.id == *id && app.command.is_some());
                 if own_command {
-                    Access::Actions
+                    Access::Capability(Capability::Actions)
                 } else {
-                    Access::Control
+                    Access::Capability(Capability::PassThrough)
                 }
             }
             Self::GetDevices
@@ -681,7 +665,6 @@ impl Request {
             | Self::GetNotificationPermission
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
-            | Self::SetPeerMailbox { .. }
             | Self::MailboxList { .. }
             | Self::MailboxSummary
             | Self::MailboxCheck { .. }
@@ -706,7 +689,8 @@ impl Request {
             | Self::MailboxAbort { .. }
             | Self::MailboxPoll
             | Self::MailboxRead { .. }
-            | Self::MailboxAck { .. } => Access::Mailbox,
+            | Self::MailboxAck { .. } => Access::Capability(Capability::Mailbox),
+
         }
     }
 }
@@ -854,7 +838,6 @@ impl Request {
             | Self::PlayNotificationSound { .. }
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
-            | Self::SetPeerMailbox { .. }
             | Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
             | Self::MailboxCopySecret { .. }
@@ -1031,7 +1014,6 @@ impl Request {
             | Self::GetNotificationPermission
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
-            | Self::SetPeerMailbox { .. }
             // The mailbox of this device, or of a device that this one controls, as the person here uses it.
             | Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
@@ -1089,7 +1071,6 @@ impl Request {
                 | Self::StopTransfer { .. }
                 | Self::ClearTransfers
                 // A window that controls a device has no mailbox. The app itself sends the device's part.
-                | Self::SetPeerMailbox { .. }
                 | Self::MailboxPut { .. }
                 | Self::MailboxPutSecret { .. }
                 | Self::MailboxPollSecrets
@@ -1809,8 +1790,7 @@ async fn run(
         Request::SetNotificationPreferences { mode, sound, sound_name } => update(app, controller, |p| {
             p.notifications = NotificationSettings { mode, sound, sound_name };
         }),
-        request @ (Request::SetPeerMailbox { .. }
-        | Request::MailboxPut { .. }
+        request @ (Request::MailboxPut { .. }
         | Request::MailboxPutSecret { .. }
         | Request::MailboxPollSecrets
         | Request::MailboxCopySecret { .. }
@@ -2183,21 +2163,27 @@ async fn run(
             #[cfg(not(unix))]
             Err("unsupported")
         }
-        Request::SetPeerPermissions { id, control, applications, actions, screen } => {
+        Request::SetPeerPermissions { id, level, screen } => {
             #[cfg(unix)]
             {
                 let lost = app
                     .state::<crate::remote::service::Service>()
-                    .set_permissions(&id, control, applications, actions, screen)?;
+                    .set_permissions(&id, level, screen)?;
                 // A device that lost Actions keeps no schedule and no run.
-                if lost {
+                if lost.contains(&Capability::Actions) {
                     crate::actions::forget_peer(app, Some(&id));
+                }
+                // A device that lost the mailbox finds nothing waiting for it any more.
+                if lost.contains(&Capability::Mailbox) {
+                    if let Some(mailbox) = app.try_state::<crate::remote::mailbox::Shared>() {
+                        mailbox.revoke_peer(&id);
+                    }
                 }
                 return Ok(Value::Null);
             }
             #[cfg(not(unix))]
             {
-                let _ = (id, control, applications, actions, screen);
+                let _ = (id, level, screen);
                 Err("unsupported")
             }
         }
@@ -2223,14 +2209,14 @@ async fn run(
                 Err("unsupported")
             }
         }
-        Request::OpenPairing { control, applications, actions, screen } => {
+        Request::OpenPairing { level, screen } => {
             #[cfg(unix)]
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
                     move || {
                         app.state::<crate::remote::service::Service>()
-                            .open_pairing(control, applications, actions, screen)
+                            .open_pairing(level, screen)
                     }
                 })
                 .await
@@ -2238,7 +2224,7 @@ async fn run(
             );
             #[cfg(not(unix))]
             {
-                let _ = (control, applications, actions, screen);
+                let _ = (level, screen);
                 Err("unsupported")
             }
         }
@@ -2651,16 +2637,20 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
         Request::GetProxyCopies => json(providers.copies()),
         Request::RevokeProxyCopy { id } => providers.revoke_copy(&id).map(|()| Value::Null),
         Request::GetSharedProviders => {
-            // Control covers the provider servers here. The origin comes from the peers store on each request.
-            let control = match origin {
-                Origin::Local => true,
-                Origin::Remote(permissions) => permissions.control,
+            // Providers covers the provider servers here, and Pass-through its Pass-through. The origin
+            // comes from the peers store on each request.
+            let (control, use_pass_through) = match origin {
+                Origin::Local => (true, true),
+                Origin::Remote(permissions) => (
+                    permissions.granted.allows(Capability::Providers),
+                    permissions.granted.allows(Capability::PassThrough),
+                ),
             };
             let servers = preferences.providers;
             let pass_through = controller.lock().map_err(|_| "workerUnavailable")?.proxy.status().mode != "off";
             blocking(Box::new(move || {
                 let remote_power = preferences.proxy.remote_power;
-            json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control, remote_power })
+            json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control, use_pass_through: Some(use_pass_through), remote_power })
             }))
             .await
         }
@@ -2926,7 +2916,7 @@ async fn pass_through_route(
                 if mode != Mode::Preview {
                     let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
                     let shared: SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
-                    if !shared.control {
+                    if !shared.use_pass_through.unwrap_or(shared.control) {
                         return Err("passThroughNeedsControl");
                     }
                     if !shared.pass_through {
@@ -3054,9 +3044,15 @@ fn startup_failure(name: &str, device: &str, code: &str) -> inbox::NewEntry {
 struct SharedProviders {
     servers: Vec<crate::providers::SharedServer>,
     pass_through: bool,
-    /// A device that answers without this field says nothing about it.
+    /// Whether the asking device may use the provider servers there (Providers). A device that
+    /// answers without this field says nothing about it.
     #[serde(default)]
     control: bool,
+    /// Whether the asking device may use the Pass-through there. An older device answers without it,
+    /// and then its Control covers both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    use_pass_through: Option<bool>,
+
     /// Whether the person there lets a device with Control turn its servers on or off. A device that
     /// answers without this field allows it, as it did before the switch.
     #[serde(default = "allowed")]
@@ -3110,11 +3106,8 @@ fn with_client_models(
 async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str> {
     let permissions = match origin {
         Origin::Local => Permissions {
-            control: true,
-            applications: true,
-            actions: true,
+            granted: Level::Full.granted(),
             screen: true,
-            mailbox: true,
             files: None,
             peer: None,
         },
@@ -3133,12 +3126,16 @@ async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str>
         .map_err(|_| "workerUnavailable")??;
     json(serde_json::json!({
         "device": { "id": own.id.as_str(), "name": own.name, "kind": own.kind },
+        // `capabilities` names what the level grants. The four switches stay for an older device
+        // that controls this one: `control` is the Tools capability.
         "permissions": {
-            "control": permissions.control,
-            "applications": permissions.applications,
-            "actions": permissions.actions,
+            "control": permissions.granted.allows(Capability::Tools),
+            "applications": permissions.granted.allows(Capability::Applications),
+            "actions": permissions.granted.allows(Capability::Actions),
             "screen": permissions.screen,
+            "capabilities": Capability::ALL.into_iter().filter(|capability| permissions.granted.allows(*capability)).collect::<Vec<_>>(),
         },
+
         "shell": shell,
         "version": version,
         "protocol": PROTOCOL,
@@ -3203,61 +3200,20 @@ mod tests {
         assert_eq!(with_client_models(&mut server, &bad, &Client::ClaudeCode, None), Err("providerModelInvalid"));
     }
 
-    const NONE: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
-    const CONTROL: Origin = Origin::Remote(Permissions {
-        control: true,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
-    const APPLICATIONS: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: true,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
-    const ACTIONS: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: true,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
+    /// A remote origin whose level grants exactly `capabilities`.
+    const fn granting(capabilities: &[Capability]) -> Origin {
+        Origin::Remote(Permissions { granted: Granted::of(capabilities), screen: false, files: None, peer: None })
+    }
 
-    const FILES_READ: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: Some(FilesMode::Read),
-        peer: None,
-    });
-    const FILES_WRITE: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: Some(FilesMode::ReadWrite),
-        peer: None,
-    });
+    const NONE: Origin = granting(&[]);
+    /// What the old Control permission gave.
+    const CONTROL: Origin = granting(&crate::capabilities::CONTROL);
+    const APPLICATIONS: Origin = granting(&[Capability::Applications]);
+    const ACTIONS: Origin = granting(&[Capability::Actions]);
+
+    const FILES_READ: Origin = Origin::Remote(Permissions { granted: Granted::of(&[]), screen: false, files: Some(FilesMode::Read), peer: None });
+    const FILES_WRITE: Origin = Origin::Remote(Permissions { granted: Granted::of(&[]), screen: false, files: Some(FilesMode::ReadWrite), peer: None });
+
 
     fn request(value: Value) -> Request {
         serde_json::from_value(value).unwrap()
@@ -3346,7 +3302,7 @@ mod tests {
         let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         let mut preferences = Preferences::default();
         preferences.proxy.apps[0].route = proxy::Route::DevicePlan { device: "0123456789abcdef0123456789abcdef".into() };
-        let all = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: true, mailbox: true, files: None, peer: None });
+        let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: None, peer: None });
         assert_eq!(allowed(all, &launch, &preferences), Err("localOnly"));
         assert_eq!(allowed(Origin::Local, &launch, &preferences), Ok(()));
     }
@@ -3361,7 +3317,7 @@ mod tests {
         assert_eq!(allowed(ACTIONS, &launch, &own), Ok(()));
         // An id that does not exist falls to the launcher's own error.
         let unknown = request(json!({"command": "launchProxyApp", "args": {"id": "nope"}}));
-        assert_eq!(unknown.access(&own), Access::Control);
+        assert_eq!(unknown.access(&own), Access::Capability(Capability::PassThrough));
     }
 
     #[test]
@@ -3419,20 +3375,67 @@ mod tests {
         assert_eq!(allowed(Origin::Local, &devices, &preferences), Ok(()));
     }
 
+    /// One request for each capability, and the capability it needs.
+    fn capability_requests() -> Vec<(Value, Capability)> {
+        vec![
+            (json!({"command": "getStatuses"}), Capability::Tools),
+            (json!({"command": "setTheme", "args": {"theme": "dark"}}), Capability::Tools),
+            (json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}), Capability::Awake),
+            (json!({"command": "setActivityAwake", "args": {"awake": "always"}}), Capability::Awake),
+            (json!({"command": "setToolActive", "args": {"tool": "proxy", "active": true}}), Capability::PassThrough),
+            (json!({"command": "getProxyNetwork"}), Capability::PassThrough),
+            (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}}), Capability::Providers),
+            (json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "passThroughOn": true, "providers": []}}}), Capability::Hub),
+            (json!({"command": "listApplications"}), Capability::Applications),
+            (json!({"command": "runAction", "args": {"id": "a"}}), Capability::Actions),
+            (json!({"command": "mailboxPoll"}), Capability::Mailbox),
+        ]
+    }
+
+    #[test]
+    fn every_registered_capability_is_needed_by_a_request_and_each_level_authorizes_its_own() {
+        let preferences = Preferences::default();
+        let requests = capability_requests();
+        // The registry has no capability that no request names, so the window lists nothing idle.
+        for capability in Capability::ALL {
+            assert!(requests.iter().any(|(_, needed)| *needed == capability), "{capability:?} is needed by nothing");
+        }
+        let origin = |level: Level| Origin::Remote(Permissions { granted: level.granted(), screen: false, files: None, peer: None });
+        for (value, capability) in requests {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::Capability(capability), "{value}");
+            assert_eq!(authorize(origin(Level::Full), &parsed, &preferences), Ok(()), "{value}");
+            assert_eq!(authorize(origin(Level::custom([capability])), &parsed, &preferences), Ok(()), "{value}");
+            let others = Level::custom(Capability::ALL.into_iter().filter(|other| *other != capability));
+            assert_eq!(authorize(origin(others), &parsed, &preferences), Err("notPermitted"), "{value}");
+            let paired = authorize(origin(Level::Paired), &parsed, &preferences);
+            assert_eq!(paired.is_ok(), capability == Capability::Mailbox, "{value}");
+        }
+        // What any paired device may ask, whatever its level, an empty Custom too: who answers, and its tailnet address.
+        for value in [json!({"command": "getSession"}), json!({"command": "getTailnetAddress"}), json!({"command": "getSharedProviders"})] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::Paired, "{value}");
+            for level in [Level::Paired, Level::custom([])] {
+                assert_eq!(authorize(origin(level), &parsed, &preferences), Ok(()), "{value}");
+            }
+        }
+        // No level reaches a Local-only request, the setting of a level among them.
+        let set = request(json!({"command": "setPeerPermissions", "args": {"id": DEVICE, "level": {"kind": "full"}, "screen": true}}));
+        assert_eq!(authorize(origin(Level::Full), &set, &preferences), Err("localOnly"));
+        assert_eq!(authorize(Origin::Local, &set, &preferences), Ok(()));
+        // The level never covers the screen, the shell, or files: the person here grants those apart.
+        let screen = request(json!({"command": "getScreenSharing"}));
+        assert_eq!(authorize(origin(Level::Full), &screen, &preferences), Err("notPermitted"));
+        let files = request(json!({"command": "listFiles", "args": {"root": "r", "path": ""}}));
+        assert_eq!(authorize(origin(Level::Full), &files, &preferences), Err("notPermitted"));
+    }
+
     #[test]
     fn the_mailbox_needs_its_own_permission_and_its_local_side_stays_local() {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
-        let mailbox = Origin::Remote(Permissions {
-            control: false,
-            applications: false,
-            actions: false,
-            screen: false,
-            mailbox: true,
-            files: None,
-            peer: PeerId::parse(id),
-        });
-        assert!(!crate::remote::peers::PeerPermissions::default().mailbox);
+        let mailbox = Origin::Remote(Permissions { granted: Granted::of(&[Capability::Mailbox]), screen: false, files: None, peer: PeerId::parse(id) });
+        assert!(!crate::remote::peers::PeerPermissions::default().allows(Capability::Mailbox));
         let device = || json!({ "device": id });
         let remote = [
             (json!({"command": "mailboxPut", "args": {"id": id, "text": "hi"}}), false),
@@ -3448,7 +3451,7 @@ mod tests {
         ];
         for (value, read) in remote {
             let parsed = request(value.clone());
-            assert_eq!(parsed.access(&preferences), Access::Mailbox, "{value}");
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Mailbox), "{value}");
             for origin in [NONE, CONTROL, ACTIONS, FILES_WRITE] {
                 assert_eq!(allowed(origin, &parsed, &preferences), Err("notPermitted"), "{value}");
             }
@@ -3459,7 +3462,6 @@ mod tests {
             assert!(parsed.is_controller_side());
         }
         let local = [
-            (json!({"command": "setPeerMailbox", "args": {"id": id, "on": true}}), false),
             (json!({"command": "mailboxList", "args": {"party": device()}}), true),
             (json!({"command": "mailboxSummary"}), true),
             (json!({"command": "mailboxCheck", "args": {"party": device()}}), false),
@@ -3532,9 +3534,9 @@ mod tests {
         for value in [
             json!({"command": "getDevices"}),
             json!({"command": "getRemoteLog"}),
-            json!({"command": "setPeerPermissions", "args": {"id": id, "control": true, "applications": true, "actions": true, "screen": true}}),
+            json!({"command": "setPeerPermissions", "args": {"id": id, "level": {"kind": "full"}, "screen": true}}),
             json!({"command": "removePeer", "args": {"id": id}}),
-            json!({"command": "openPairing", "args": {"control": true, "applications": true, "actions": true, "screen": true}}),
+            json!({"command": "openPairing", "args": {"level": {"kind": "custom", "capabilities": ["tools"]}, "screen": true}}),
             json!({"command": "closePairing"}),
             json!({"command": "pairDevice", "args": {"user": "me", "host": "studio.local", "port": 22, "code": "123456"}}),
             json!({"command": "pairDevice", "args": {"user": "me", "host": "studio.local", "code": "123456"}}),
@@ -3548,7 +3550,7 @@ mod tests {
             json!({"command": "openScreen", "args": {"id": id}}),
         ] {
             let parsed = request(value);
-            for origin in [NONE, CONTROL, ACTIONS, Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None })] {
+            for origin in [NONE, CONTROL, ACTIONS, Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None })] {
                 assert_eq!(allowed(origin, &parsed, &preferences), Err("localOnly"));
             }
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
@@ -3565,7 +3567,7 @@ mod tests {
             json!({"command": "getProxyLog"}),
         ] {
             let parsed = request(value);
-            let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+            let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
             assert_eq!(allowed(CONTROL, &parsed, &preferences), Err("localOnly"));
             assert_eq!(allowed(both, &parsed, &preferences), Err("localOnly"));
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
@@ -3750,7 +3752,7 @@ mod tests {
         let preferences = Preferences::default();
         let ready = request(json!({"command": "windowReady"}));
         assert!(!ready.is_read());
-        let all = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: true, mailbox: true, files: Some(FilesMode::ReadWrite), peer: None });
+        let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
         for origin in [NONE, CONTROL, ACTIONS, all] {
             assert_eq!(allowed(origin, &ready, &preferences), Err("localOnly"));
         }
@@ -3764,7 +3766,7 @@ mod tests {
     #[test]
     fn copying_is_local_only_runs_on_the_viewer_and_has_a_size_cap() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         let id = "0123456789abcdef0123456789abcdef";
         for value in [
             json!({"command": "copyText", "args": {"text": "hello"}}),
@@ -3847,7 +3849,7 @@ mod tests {
         }
         // What the hub tells a device it controls needs Control there, and changes nothing but that data.
         let told = request(json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "passThroughOn": true, "providers": []}}}));
-        assert_eq!(told.access(&preferences), Access::Control);
+        assert_eq!(told.access(&preferences), Access::Capability(Capability::Hub));
         assert!(!told.is_read() && !told.runs_on_viewer());
         assert_eq!(allowed(NONE, &told, &preferences), Err("notPermitted"));
         assert_eq!(allowed(CONTROL, &told, &preferences), Ok(()));
@@ -3884,7 +3886,7 @@ mod tests {
     #[test]
     fn the_viewer_and_the_windows_are_not_something_a_remote_device_may_ask() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for value in [
             json!({"command": "getViewer"}),
             json!({"command": "openRemoteWindow", "args": {"id": DEVICE}}),
@@ -3922,10 +3924,10 @@ mod tests {
     #[test]
     fn applications_need_their_own_permission_and_control_alone_is_refused() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for value in application_requests() {
             let parsed = request(value);
-            assert_eq!(parsed.access(&preferences), Access::Applications);
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Applications));
             assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
             assert_eq!(allowed(CONTROL, &parsed, &preferences), Err("notPermitted"));
             assert_eq!(allowed(ACTIONS, &parsed, &preferences), Err("notPermitted"));
@@ -4022,7 +4024,7 @@ mod tests {
     #[test]
     fn remote_control_is_refused_for_every_action_request() {
         let preferences = Preferences::default();
-        let all = Origin::Remote(Permissions { control: true, applications: true, actions: false, screen: false, mailbox: false, files: None, peer: None });
+        let all = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, false, false).granted(), screen: false, files: None, peer: None });
         for value in actions_requests().into_iter().chain(writing_requests()) {
             let parsed = request(value.clone());
             for origin in [NONE, CONTROL, APPLICATIONS, all] {
@@ -4037,14 +4039,14 @@ mod tests {
         let preferences = Preferences::default();
         for value in actions_requests() {
             let parsed = request(value.clone());
-            assert_eq!(parsed.access(&preferences), Access::Actions, "{value}");
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Actions), "{value}");
             assert_eq!(allowed(ACTIONS, &parsed, &preferences), Ok(()), "{value}");
             assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"), "{value}");
         }
         for value in writing_requests() {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
-            let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+            let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
             for origin in [NONE, CONTROL, ACTIONS, both] {
                 assert_eq!(allowed(origin, &parsed, &preferences), Err("localOnly"), "{value}");
             }
@@ -4082,7 +4084,7 @@ mod tests {
         let preferences = Preferences::default();
         let on = request(json!({"command": "setStartToolsOnLaunch", "args": {"enabled": true}}));
         let off = request(json!({"command": "setStartToolsOnLaunch", "args": {"enabled": false}}));
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for origin in [NONE, CONTROL, ACTIONS, both] {
             assert_eq!(allowed(origin, &on, &preferences), Err("localOnly"));
         }
@@ -4130,7 +4132,7 @@ mod tests {
     fn no_shell_request_is_accepted_from_any_remote_origin() {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
-        let all = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: PeerId::parse(id) });
+        let all = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: PeerId::parse(id) });
         for value in [
             json!({"command": "grantShell", "args": {"id": id, "minutes": 60}}),
             json!({"command": "grantShell", "args": {"id": id, "minutes": null}}),
@@ -4157,7 +4159,7 @@ mod tests {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
         let read = request(json!({"command": "getScreenSharing"}));
-        let screen = Origin::Remote(Permissions { control: false, applications: false, actions: false, screen: true, mailbox: false, files: None, peer: None });
+        let screen = Origin::Remote(Permissions { granted: Granted::of(&[]), screen: true, files: None, peer: None });
         assert_eq!(read.access(&preferences), Access::Screen);
         assert_eq!(allowed(screen, &read, &preferences), Ok(()));
         // Control alone does not show the screen.
@@ -4231,7 +4233,7 @@ mod tests {
     #[test]
     fn each_files_request_declares_its_access_and_only_a_matching_grant_passes() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for (value, access) in files_requests() {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), access, "{value}");
@@ -4264,7 +4266,7 @@ mod tests {
     fn granting_files_and_the_helpers_of_the_person_are_local_only_and_never_sent_to_a_device() {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: Some(FilesMode::ReadWrite), peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: Some(FilesMode::ReadWrite), peer: None });
         let local_only = [
             json!({"command": "grantFiles", "args": {"id": id, "scope": "folders", "folders": ["~/Lazy Worker"], "mode": "read", "minutes": 60}}),
             json!({"command": "grantFiles", "args": {"id": id, "scope": "disk", "folders": [], "mode": "readWrite", "minutes": null}}),
@@ -4327,8 +4329,8 @@ mod tests {
     /// Every provider request with the access it needs and whether it only reads.
     fn provider_requests() -> Vec<(Value, Access, bool)> {
         vec![
-            (json!({"command": "getProviderTemplates"}), Access::Control, true),
-            (json!({"command": "getProviderServers"}), Access::Control, true),
+            (json!({"command": "getProviderTemplates"}), Access::Capability(Capability::Providers), true),
+            (json!({"command": "getProviderServers"}), Access::Capability(Capability::Providers), true),
             (json!({"command": "suggestProviderPort"}), Access::LocalOnly, true),
             (json!({"command": "saveProviderServer", "args": {"server": provider_server()}}), Access::LocalOnly, false),
             (json!({"command": "deleteProviderServer", "args": {"id": "p-kimi"}}), Access::LocalOnly, false),
@@ -4346,15 +4348,7 @@ mod tests {
     #[test]
     fn every_provider_request_declares_its_access_and_only_reads_of_what_exists_are_remote() {
         let preferences = Preferences::default();
-        let everything = Origin::Remote(Permissions {
-            control: true,
-            applications: true,
-            actions: true,
-            screen: true,
-            mailbox: true,
-            files: Some(FilesMode::ReadWrite),
-            peer: None,
-        });
+        let everything = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
         for (value, access, read) in provider_requests() {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), access, "{value}");
@@ -4400,7 +4394,7 @@ mod tests {
     fn only_a_device_with_control_lists_the_models_of_a_server() {
         let preferences = Preferences::default();
         let parsed = request(json!({"command": "listProviderModels", "args": {"id": "p-kimi"}}));
-        assert_eq!(parsed.access(&preferences), Access::Control);
+        assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Providers));
         assert!(parsed.is_read() && !parsed.runs_on_viewer() && parsed.may_be_called_remotely());
         assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
         assert_eq!(allowed(CONTROL, &parsed, &preferences), Ok(()));
@@ -4421,21 +4415,13 @@ mod tests {
         let preferences = Preferences::default();
         for active in [true, false] {
             let parsed = request(json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": active}}));
-            assert_eq!(parsed.access(&preferences), Access::Control);
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Providers));
             assert!(!parsed.is_read() && !parsed.runs_on_viewer() && parsed.may_be_called_remotely());
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
             assert_eq!(allowed(CONTROL, &parsed, &preferences), Ok(()));
             // Pairing alone, or every other permission, is not enough.
             assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
-            let others = Origin::Remote(Permissions {
-                control: false,
-                applications: true,
-                actions: true,
-                screen: true,
-                mailbox: true,
-                files: Some(FilesMode::ReadWrite),
-                peer: None,
-            });
+            let others = Origin::Remote(Permissions { granted: Granted::of(&[Capability::Applications, Capability::Actions, Capability::Mailbox]), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
             assert_eq!(allowed(others, &parsed, &preferences), Err("notPermitted"));
             assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
         }

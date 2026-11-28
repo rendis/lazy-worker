@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{
     apps,
+    capabilities::{Capability, Level},
     devices::{self, Controller, FilesGrant, FilesMode, FilesScope, FilesView, KeysWarning, Remote, ShellGrant, ShellUntil, Socket},
     dispatch::{self, Origin, Request},
 };
@@ -87,7 +88,7 @@ impl Handler for Dispatcher {
         pass_through_serve(&self.0, peer)
     }
 
-    /// Screen Sharing of this Mac on loopback, while macOS listens. The server checked Control and Screen.
+    /// Screen Sharing of this Mac on loopback, while macOS listens. The server checked Screen.
     fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
         screen::serve_stream()
     }
@@ -264,8 +265,10 @@ struct Bridges {
     retry: std::collections::HashMap<String, Instant>,
 }
 
-/// What a device answered to `getSharedProviders` with Control: what this hub may bridge. Without
-/// Control there, nothing.
+/// What a device answered to `getSharedProviders`: what this hub may bridge, as the level of this
+/// hub there grants it. `control` is the Providers capability there, and `usePassThrough` the
+/// Pass-through one; a device of an older version answers only `control`, which then covers both.
+/// With neither, nothing.
 fn read_bridge(name: &str, answer: Value) -> Result<super::hub::Bridge, &'static str> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -274,14 +277,21 @@ fn read_bridge(name: &str, answer: Value) -> Result<super::hub::Bridge, &'static
         pass_through: bool,
         #[serde(default)]
         control: bool,
+        #[serde(default)]
+        use_pass_through: Option<bool>,
     }
     let answer: Answer = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
-    if !answer.control {
+    let use_pass_through = answer.use_pass_through.unwrap_or(answer.control);
+    if !answer.control && !use_pass_through {
         return Err("notPermitted");
     }
-    let mut providers: Vec<_> = answer.servers.into_iter().filter(|server| crate::providers::is_slug(&server.id)).collect();
+    let mut providers: Vec<_> = if answer.control {
+        answer.servers.into_iter().filter(|server| crate::providers::is_slug(&server.id)).collect()
+    } else {
+        Vec::new()
+    };
     providers.truncate(crate::providers::MAX_SERVERS);
-    Ok(super::hub::Bridge { name: clean_name(name), pass_through: answer.pass_through, providers })
+    Ok(super::hub::Bridge { name: clean_name(name), pass_through: answer.pass_through && use_pass_through, providers })
 }
 
 struct Running {
@@ -668,63 +678,56 @@ impl Service {
             .collect()
     }
 
-    /// Returns whether the device had Actions and has lost them, so the caller can end what it started.
-    pub fn set_permissions(
-        &self,
-        id: &str,
-        control: bool,
-        applications: bool,
-        actions: bool,
-        screen: bool,
-    ) -> Result<bool, &'static str> {
+    /// Sets the level of a device and its Screen. Returns the capabilities that it lost, so the
+    /// caller can end what they started; the links that used them end here.
+    pub fn set_permissions(&self, id: &str, level: Level, screen: bool) -> Result<Vec<Capability>, &'static str> {
         DeviceId::parse(id)?;
         let running = self.running()?;
-        let before = running.peers.get(id).ok_or("notPaired")?;
-        running.peers.set_permissions(id, control, applications, actions, screen)?;
+        let name = running.peers.get(id).ok_or("notPaired")?.name;
+        let before = running.peers.set_permissions(id, level.clone(), screen)?;
         // Screen covers the screen links here, so they end with it.
-        if before.permissions.screen && !screen {
+        if before.screen && !screen {
             if let Ok(server) = &running.server {
                 server.close_screens(id);
             }
         }
-        // Control covers the provider servers and the screen here, so its open streams end with it.
-        if before.permissions.control && !control {
+        let lost: Vec<Capability> = before.level.granted().lost(level.granted()).collect();
+        // Pass-through and Providers cover the links to the services here, so they end with either.
+        // A link that opens again is checked again, stream by stream.
+        if lost.iter().any(|capability| matches!(capability, Capability::PassThrough | Capability::Providers)) {
             if let Ok(server) = &running.server {
-                server.close_streams(id);
+                server.close_links(id);
             }
-            // Only the device that controls this one shares with it.
+        }
+        // Only a device with Hub here shares with this one, so its links end with it.
+        if lost.contains(&Capability::Hub) {
+            if let Ok(server) = &running.server {
+                server.close_links(id);
+            }
             running.hub_channels.forget(id);
         }
-        let _ = running.log.append(&Entry::new(Some(id), Some(&before.name), "peerPermissions", "ok"));
-        Ok(before.permissions.actions && !actions)
-    }
-
-    /// Turns the mailbox of a device on or off. Returns whether it was on.
-    pub fn set_mailbox(&self, id: &str, on: bool) -> Result<bool, &'static str> {
-        DeviceId::parse(id)?;
-        let running = self.running()?;
-        let name = running.peers.get(id).ok_or("notPaired")?.name;
-        let was = running.peers.set_mailbox(id, on)?;
-        if was != on {
+        if before.level != level.normalized() || before.screen != screen {
             let _ = running.log.append(&Entry::new(Some(id), Some(&name), "peerPermissions", "ok"));
         }
-        Ok(was)
+        Ok(lost)
+    }
+
+    /// Whether a device is paired and its level grants `capability` here.
+    pub fn peer_allows(&self, id: &str, capability: Capability) -> bool {
+        self.running()
+            .ok()
+            .and_then(|running| running.peers.get(id))
+            .is_some_and(|peer| peer.permissions.allows(capability))
     }
 
     /// Whether a device is paired and may use the mailbox here.
     pub fn peer_may_use_mailbox(&self, id: &str) -> bool {
-        self.running()
-            .ok()
-            .and_then(|running| running.peers.get(id))
-            .is_some_and(|peer| peer.permissions.mailbox)
+        self.peer_allows(id, Capability::Mailbox)
     }
 
     /// Whether a device is paired and may run actions here.
     pub fn peer_may_run_actions(&self, id: &str) -> bool {
-        self.running()
-            .ok()
-            .and_then(|running| running.peers.get(id))
-            .is_some_and(|peer| peer.permissions.actions)
+        self.peer_allows(id, Capability::Actions)
     }
 
     /// Notes a line that must be written again, and tries on each tick until it works.
@@ -1049,7 +1052,7 @@ impl Service {
     pub fn set_hub_shares(&self, hub: &str, mut shares: super::hub_channels::HubShares) -> Result<super::hub_channels::HubShares, &'static str> {
         DeviceId::parse(hub)?;
         let running = self.running()?;
-        running.peers.get(hub).filter(|peer| peer.permissions.control).ok_or("notPermitted")?;
+        running.peers.get(hub).filter(|peer| peer.permissions.allows(Capability::Hub)).ok_or("notPermitted")?;
         let own = (running.own)().map(|own| own.id.as_str().to_owned()).ok();
         shares.bridged.retain(|bridged| own.as_deref() != Some(bridged.device.as_str()));
         Ok(running.hub_channels.set_shares(hub, shares))
@@ -1154,7 +1157,7 @@ impl Service {
             .all_shares()
             .into_iter()
             .filter_map(|(hub, shares)| {
-                let peer = running.peers.get(&hub).filter(|peer| peer.permissions.control)?;
+                let peer = running.peers.get(&hub).filter(|peer| peer.permissions.allows(Capability::Hub))?;
                 Some((hub, peer.name, shares))
             })
             .collect()
@@ -1163,13 +1166,13 @@ impl Service {
     /// What one device that controls this one shares with it now.
     pub fn hub_share(&self, hub: &str) -> Option<super::hub_channels::HubShares> {
         let running = self.running().ok()?;
-        running.peers.get(hub).filter(|peer| peer.permissions.control)?;
+        running.peers.get(hub).filter(|peer| peer.permissions.allows(Capability::Hub))?;
         running.hub_channels.shares(hub)
     }
 
-    /// Whether `hub` is a paired device with Control over this one.
+    /// Whether `hub` is a paired device whose level here grants Hub.
     pub fn hub_controls(&self, hub: &str) -> bool {
-        self.running().ok().and_then(|running| running.peers.get(hub)).is_some_and(|peer| peer.permissions.control)
+        self.peer_allows(hub, Capability::Hub)
     }
 
     /// The streams of a launch here whose route goes to a device that controls this one.
@@ -1409,22 +1412,10 @@ impl Service {
 
     /// Opens a pairing window with the permissions that the user chose here. It reads the
     /// system, so call it off the main thread.
-    pub fn open_pairing(
-        &self,
-        control: bool,
-        applications: bool,
-        actions: bool,
-        screen: bool,
-    ) -> Result<Opened, &'static str> {
-        self.running()?.pairing.open(PeerPermissions {
-            control,
-            applications,
-            actions,
-            screen,
-            mailbox: false,
-            shell: false,
-        })
+    pub fn open_pairing(&self, level: Level, screen: bool) -> Result<Opened, &'static str> {
+        self.running()?.pairing.open(PeerPermissions { level: level.normalized(), screen, shell: false })
     }
+
 
     pub fn close_pairing(&self) -> Result<(), &'static str> {
         self.running()?.pairing.close()
@@ -1812,14 +1803,14 @@ mod tests {
         assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
         running.peers.insert(peer(ID_B, "Hub")).unwrap();
         assert_eq!(service.set_hub_shares(ID_B, shares.clone()).err(), Some("notPermitted"));
-        running.peers.set_permissions(ID_B, true, false, false, false).unwrap();
+        running.peers.set_permissions(ID_B, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
         service.set_hub_shares(ID_B, shares.clone()).unwrap();
         assert_eq!(service.hub_shares().len(), 1);
         assert!(service.hub_share(ID_B).is_some_and(|known| known.pass_through));
         // Losing Control forgets it, and so does a removal.
-        service.set_permissions(ID_B, false, false, false, false).unwrap();
+        service.set_permissions(ID_B, crate::capabilities::Level::from_legacy(false, false, false, false), false).unwrap();
         assert!(service.hub_share(ID_B).is_none() && service.hub_shares().is_empty());
-        service.set_permissions(ID_B, true, false, false, false).unwrap();
+        service.set_permissions(ID_B, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
         service.set_hub_shares(ID_B, shares).unwrap();
         service.remove_peer(ID_B).unwrap();
         assert!(service.hub_shares().is_empty());
@@ -1839,7 +1830,7 @@ mod tests {
         running.controlled.as_ref().unwrap().insert(crate::remote::controlled::testing::device(ID_A, "Studio")).unwrap();
         // A paired device that this Mac does not control, even one with Control here, gets nothing.
         running.peers.insert(peer(ID_B, "Hub")).unwrap();
-        running.peers.set_permissions(ID_B, true, false, false, false).unwrap();
+        running.peers.set_permissions(ID_B, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
         let server = |id: &str, on: bool| SharedServer {
             id: id.into(), name: id.into(), template: "custom".into(), icon: "server".into(), on, has_key: true,
             anthropic: true, responses: false, models: None,
@@ -1885,6 +1876,16 @@ mod tests {
         });
         let answer = |control: bool| serde_json::json!({ "servers": [kimi.clone()], "passThrough": true, "control": control, "remotePower": true });
         assert_eq!(read_bridge("Studio", answer(false)).err(), Some("notPermitted"));
+        // The capabilities apart: Providers alone bridges the servers, Pass-through alone the Pass-through.
+        let apart = |providers: bool, pass_through: bool| serde_json::json!({
+            "servers": [kimi.clone()], "passThrough": true, "control": providers, "usePassThrough": pass_through,
+        });
+        let only_servers = read_bridge("Studio", apart(true, false)).unwrap();
+        assert!(!only_servers.pass_through && only_servers.providers.len() == 1);
+        let only_pass = read_bridge("Studio", apart(false, true)).unwrap();
+        assert!(only_pass.pass_through && only_pass.providers.is_empty());
+        assert_eq!(read_bridge("Studio", apart(false, false)).err(), Some("notPermitted"));
+
         assert_eq!(read_bridge("Studio", serde_json::json!({ "servers": "x" })).err(), Some("remoteFailed"));
         let bridge = read_bridge("Studio\u{7}", answer(true)).unwrap();
         assert_eq!((bridge.name.as_str(), bridge.pass_through, bridge.providers.len()), ("Studio", true, 1));
@@ -2112,14 +2113,20 @@ mod tests {
     fn losing_actions_is_reported_once_and_logged() {
         let fixture = fixture("svc-perm-actions");
         let service = &fixture.service;
-        assert_eq!(service.set_permissions(ID_A, true, false, true, false), Ok(false));
-        assert!(service.peer_may_run_actions(ID_A));
-        assert_eq!(service.set_permissions(ID_A, true, false, false, false), Ok(true));
+        let with_actions = |actions| Level::from_legacy(true, false, actions, false);
+        service.set_permissions(ID_A, Level::Full, false).unwrap();
+        assert!(service.peer_may_run_actions(ID_A) && service.peer_may_use_mailbox(ID_A));
+        assert_eq!(service.set_permissions(ID_A, with_actions(true), false), Ok(vec![Capability::Applications, Capability::Mailbox]));
+        assert!(service.peer_may_run_actions(ID_A) && !service.peer_may_use_mailbox(ID_A));
+        assert_eq!(service.set_permissions(ID_A, with_actions(false), false), Ok(vec![Capability::Actions]));
         assert!(!service.peer_may_run_actions(ID_A));
-        assert_eq!(service.set_permissions(ID_A, true, false, false, false), Ok(false));
+        // The same level again loses nothing and is not logged.
+        assert_eq!(service.set_permissions(ID_A, with_actions(false), false), Ok(vec![]));
+        assert_eq!(service.set_permissions(ID_A, Level::Paired, false).map(|lost| lost.contains(&Capability::Hub)), Ok(true));
+        assert!(service.peer_may_use_mailbox(ID_A) && !service.peer_may_run_actions(ID_A));
         assert!(!service.peer_may_run_actions(ID_B), "a device that is not paired may run nothing");
-        assert_eq!(service.set_permissions(ID_B, true, false, false, false), Err("notPaired"));
-        assert_eq!(requests(&fixture).iter().filter(|(name, _)| name == "peerPermissions").count(), 3);
+        assert_eq!(service.set_permissions(ID_B, Level::Full, false), Err("notPaired"));
+        assert_eq!(requests(&fixture).iter().filter(|(name, _)| name == "peerPermissions").count(), 4);
     }
 
     #[test]

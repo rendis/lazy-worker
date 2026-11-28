@@ -364,11 +364,8 @@ mod tests {
         fn open(&self, control: bool, applications: bool, actions: bool) -> String {
             self.pairing
                 .open(PeerPermissions {
-                    control,
-                    applications,
-                    actions,
+                    level: crate::capabilities::Level::from_legacy(control, applications, actions, false),
                     screen: false,
-                    mailbox: false,
                     shell: false,
                 })
                 .unwrap()
@@ -473,13 +470,11 @@ mod tests {
         assert_eq!(
             peer.permissions,
             PeerPermissions {
-                control: true,
-                applications: false,
-                actions: true,
+                level: crate::capabilities::Level::from_legacy(true, false, true, false),
                 screen: false,
-                mailbox: false,
                 shell: false
             }
+
         );
         let authorized = rig.authorized();
         assert!(authorized.contains(&format!("remote --peer {ID_A}")));
@@ -547,7 +542,7 @@ mod tests {
         assert_eq!(rig.authorized().matches("remote --pair").count(), 1);
         assert_eq!(rig.plain(&first).err(), Some("wrongCode"));
         rig.plain(&second).unwrap();
-        assert_eq!(rig.peers.get(ID_A).unwrap().permissions, PeerPermissions::default());
+        assert_eq!(rig.peers.get(ID_A).unwrap().permissions, PeerPermissions { level: crate::capabilities::Level::custom([]), ..PeerPermissions::default() });
     }
 
     #[test]

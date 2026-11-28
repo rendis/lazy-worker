@@ -1870,17 +1870,6 @@ pub fn run(app: &tauri::AppHandle, origin: crate::dispatch::Origin, request: cra
     let mailbox = app.try_state::<Shared>().map(|state| state.inner().clone()).ok_or("unsupported")?;
     let peer = || origin.peer().map(str::to_owned).ok_or("notPermitted");
     match request {
-        Request::SetPeerMailbox { id, on } => {
-            if !is_id(&id) {
-                return Err("badRequest");
-            }
-            let service = app.state::<super::service::Service>();
-            let was = service.set_mailbox(&id, on)?;
-            if was && !on {
-                mailbox.revoke_peer(&id);
-            }
-            Ok(Value::Null)
-        }
         Request::MailboxPut { id, text } => mailbox.put(&peer()?, &id, &text),
         Request::MailboxPutSecret { id, text } => {
             let text = Zeroizing::new(text);
