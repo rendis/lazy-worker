@@ -27,6 +27,24 @@ Other findings:
 - No public API tells an app that another process captures the screen. SDK 27.2 headers have `SCStream.isCapturing` (macOS 27) and `streamDidBecomeActive` (15.2), but both are about our own stream. `CGDisplayIsCaptured` is about exclusive display capture, not recording. So the cover can only rely on indirect signals (the indicator window, Accessibility), and it polls.
 - A rebuild of an ad-hoc signed bundle changes its code hash, so a grant can stop matching. Do not run `build.sh` between the grant and the runs.
 
+## Run 2, with Screen Recording granted (2026-11-28)
+
+The grant held only after the test app was signed with a stable identity (`Apple Development`, see `build.sh`). With an ad-hoc signature the designated requirement is one `cdhash`, and macOS kept refusing and asking again although the app was on in System Settings. Release builds use Developer ID, so this affects test builds only.
+
+| Question | Result |
+| --- | --- |
+| (a) One window, only on change | Pass. 31 frames at 1 fps in 31 s; 7 pictures kept (first frame plus the 6 slide changes; the small clock tick never kept one); 0.18 s CPU in our process; 107 KB kept in memory. `replayd` used 0.39 s CPU. |
+| (b) What macOS shows and asks | Granting needs System Settings; the in-app request only returns false. The capture indicator and the monthly prompt were not observed in this run. |
+| (c) Our floating window in the pictures | Pass. Our marker panel over the watched window: 0 frames with the marker in the window capture; the display control screenshot shows it (3017 marker pixels). |
+| (d) Cover before a frame leaks | **Fail.** A second app captured the whole display at 30 fps. The window-list poll (mean 1.4 to 2.5 ms per poll, about 290 polls) never detected it, and no Control Center window appeared during the capture. 193 of 193 frames (cover mode) and 136 of 136 (hide mode) show the marker uncovered. Accessibility was not granted, so the Accessibility signal used by `Presentation.swift` was not tried. |
+| (e) `sharingType = .none` on macOS 26.6.2 | It held for this path: 0 of 137 display frames from another app's `SCStream` show the marker, while the same window with sharing on showed it in every frame. Only this capture path was tested (not `screencapture`, not other tools). |
+
+What it means for the design:
+- Window pictures by window id, only on change, cost almost nothing and never include our floating window.
+- On macOS 26 there is no window-list signal that another app captures the screen. The cover cannot rely on it. Next: grant Accessibility and test the menu bar capture indicator signal; if that fails too, the cover can only react to our own known cases (our screen share, an incoming Lazy Worker Screen session) plus a manual "hide now".
+- Set `sharingType = .none` on meeting windows anyway: it worked here, it costs nothing, and hiding stays the main defense because reports say other paths ignore it.
+- Test screenshots of the full display show the user's real screen. Delete them right after the check (done).
+
 ## To run when the owner has granted the permission
 
 1. System Settings > Privacy & Security > Screen & System Audio Recording: turn on **P5Capture** (`build/P5Capture.app` in this folder). Add it with **+** if it is not listed. For the Accessibility signal, also turn it on under Accessibility.
