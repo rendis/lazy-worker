@@ -2191,7 +2191,7 @@ mod tests {
 
         // The device knows the hub as ID_A, with Control.
         rig.peers.insert(known(ID_A, "Studio")).unwrap();
-        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
         let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
@@ -2480,7 +2480,7 @@ mod tests {
         target.start(&server).unwrap();
         *rig.provider.lock().unwrap() = Some((target.clone(), server.clone()));
         rig.peers.insert(known(ID_A, "Laptop")).unwrap();
-        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
         let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
@@ -2559,8 +2559,8 @@ mod tests {
         let mut answer = String::new();
         assert!(read_until(&mut client, &mut answer, "event: tick"), "{answer}");
         let revoked = Instant::now();
-        rig.peers.set_permissions(ID_A, false, false, false, false).unwrap();
-        rig.app.close_streams(ID_A);
+        rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false), false).unwrap();
+        rig.app.close_links(ID_A);
         let mut rest = Vec::new();
         let _ = client.read_to_end(&mut rest);
         eprintln!("cut after {:?}", revoked.elapsed());
@@ -2626,7 +2626,7 @@ mod tests {
         // The target: its Pass-through on, and the controller (ID_A) with Control.
         *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
         rig.peers.insert(known(ID_A, "Laptop")).unwrap();
-        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
         let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
@@ -2722,8 +2722,8 @@ mod tests {
         let memory = rig.pass_through.lock().unwrap().as_ref().unwrap().log();
         assert_eq!((memory[0].peer.as_str(), memory[0].target.as_str(), memory[0].outcome), ("Laptop", "127.0.0.1:443", "blocked"));
         // Losing Control refuses the next tunnel at the target.
-        rig.peers.set_permissions(ID_A, false, false, false, false).unwrap();
-        rig.app.close_streams(ID_A);
+        rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false), false).unwrap();
+        rig.app.close_links(ID_A);
         let mut client = tunnel(&format!("127.0.0.1:{upstream_port}"));
         let mut denied = String::new();
         let _ = client.read_to_string(&mut denied);
@@ -2768,7 +2768,7 @@ mod tests {
         let rig = rig(label)?;
         *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
         rig.peers.insert(known(ID_A, "Laptop")).unwrap();
-        rig.peers.set_permissions(ID_A, true, false, false, false).unwrap();
+        rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
         let host = keygen(&rig.base.join("host_key"));
         let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
         // The sshd keeps its defaults: 10 sessions on one connection, and 10 handshakes at once.

@@ -8,7 +8,10 @@ use super::{
     identity::{parse_public_key, DeviceId},
     now, read_small, write_atomic,
 };
-use crate::devices::{FilesGrant, Kind, ShellUntil};
+use crate::{
+    capabilities::{Capability, Level},
+    devices::{FilesGrant, Kind, ShellUntil},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -24,25 +27,61 @@ const VERSION: u32 = 1;
 /// A new time of last access is written at most this often. The memory copy always has it.
 const SAVE_EVERY: u64 = 30;
 
-/// What a peer may do. All off until the user turns each on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+/// What a peer may do: its level, and the screen, which the person here allows apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "StoredPermissions")]
 pub struct PeerPermissions {
-    #[serde(default)]
-    pub control: bool,
-    #[serde(default)]
-    pub applications: bool,
-    #[serde(default)]
-    pub actions: bool,
+    /// Full control, Custom, or Paired only. Only the person at this device sets it.
+    pub level: Level,
     /// Whether the device may see the Screen Sharing state and open this screen. Off until the user turns it on here.
-    #[serde(default)]
     pub screen: bool,
-    /// Whether the device may leave texts and files here and pick up what waits for it. Off until the user turns it on here.
-    #[serde(default)]
-    pub mailbox: bool,
     /// Derived from `Peer::shell_until` each time a peer is read. A value in the file is ignored.
-    #[serde(default)]
+    #[serde(skip_serializing)]
     pub shell: bool,
+}
+
+/// Nothing until the person here chooses: a Custom level with an empty list, which grants not even the mailbox.
+impl Default for PeerPermissions {
+    fn default() -> Self {
+        Self { level: Level::custom([]), screen: false, shell: false }
+    }
+}
+
+impl PeerPermissions {
+    pub fn allows(&self, capability: Capability) -> bool {
+        self.level.allows(capability)
+    }
+}
+
+/// The permissions as a file holds them: the level, or the switches that an older version saved.
+/// The switches are read only to migrate them once to the level that grants no more.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredPermissions {
+    #[serde(default)]
+    level: Option<Level>,
+    #[serde(default)]
+    screen: bool,
+    #[serde(default)]
+    shell: bool,
+    #[serde(default)]
+    control: bool,
+    #[serde(default)]
+    applications: bool,
+    #[serde(default)]
+    actions: bool,
+    #[serde(default)]
+    mailbox: bool,
+}
+
+impl From<StoredPermissions> for PeerPermissions {
+    fn from(stored: StoredPermissions) -> Self {
+        let level = stored.level.map_or_else(
+            || Level::from_legacy(stored.control, stored.applications, stored.actions, stored.mailbox),
+            Level::normalized,
+        );
+        Self { level, screen: stored.screen, shell: stored.shell }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -222,6 +261,14 @@ impl Data {
         Ok(data)
     }
 
+    /// Whether a peer of a parsed file still holds the switches of an older version.
+    fn has_legacy_permissions(text: &str) -> bool {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else { return false };
+        value["peers"]
+            .as_array()
+            .is_some_and(|peers| peers.iter().any(|peer| peer["permissions"].get("level").is_none()))
+    }
+
     fn to_bytes(&self) -> Result<Vec<u8>, &'static str> {
         serde_json::to_vec_pretty(self).map_err(|_| "remoteIo")
     }
@@ -242,6 +289,7 @@ impl Peers {
     /// Reads the file. A missing file is an empty store. A file that is unsafe, unknown, or
     /// malformed is refused, and it is never replaced.
     pub fn open(path: PathBuf) -> Result<Self, &'static str> {
+        let mut migrated = false;
         let data = match read_small(&path)? {
             None => Data {
                 version: VERSION,
@@ -249,9 +297,18 @@ impl Peers {
             },
             Some(text) => {
                 check_private_file(&path)?;
-                Data::parse(&text)?
+                let data = Data::parse(&text)?;
+                migrated = Data::has_legacy_permissions(&text);
+                data
             }
         };
+        // The switches of an older version become a level once: the file keeps the level from now on.
+        // A failed write keeps the level in memory and tries again on the next change.
+        if migrated {
+            if let Ok(bytes) = data.to_bytes() {
+                let _ = write_atomic(&path, &bytes);
+            }
+        }
         let saved_access = data
             .peers
             .iter()
@@ -383,41 +440,17 @@ impl Peers {
         })
     }
 
-    /// Sets what the user can set here. The shell has its own grant.
-    pub fn set_permissions(
-        &self,
-        id: &str,
-        control: bool,
-        applications: bool,
-        actions: bool,
-        screen: bool,
-    ) -> Result<(), &'static str> {
+    /// Sets what the user can set here: the level and the screen. The shell and the files have
+    /// their own grants. Returns the permissions it had.
+    pub fn set_permissions(&self, id: &str, level: Level, screen: bool) -> Result<PeerPermissions, &'static str> {
         self.change(|data| {
             let peer = data
                 .peers
                 .iter_mut()
                 .find(|peer| peer.id == id)
                 .ok_or("notPaired")?;
-            peer.permissions = PeerPermissions {
-                control,
-                applications,
-                actions,
-                screen,
-                // The mailbox has its own switch.
-                mailbox: peer.permissions.mailbox,
-                shell: false,
-            };
-            Ok(())
-        })
-    }
-
-    /// Turns the mailbox of a device on or off. Returns whether it was on.
-    pub fn set_mailbox(&self, id: &str, on: bool) -> Result<bool, &'static str> {
-        self.change(|data| {
-            let peer = data.peers.iter_mut().find(|peer| peer.id == id).ok_or("notPaired")?;
-            let before = peer.permissions.mailbox;
-            peer.permissions.mailbox = on;
-            Ok(before)
+            let next = PeerPermissions { level: level.normalized(), screen, shell: false };
+            Ok(std::mem::replace(&mut peer.permissions, next))
         })
     }
 
@@ -638,41 +671,71 @@ mod tests {
     }
 
     #[test]
-    fn permissions_default_off_and_shell_cannot_be_set_here() {
+    fn permissions_default_to_paired_only_and_shell_cannot_be_set_here() {
         let (dir, peers) = store("peers-perm");
         peers.insert(peer(ID_A, "Studio")).unwrap();
-        peers.set_permissions(ID_A, true, true, false, true).unwrap();
+        assert_eq!(peers.get(ID_A).unwrap().permissions.level, Level::custom([]));
+        let custom = Level::custom([Capability::Applications, Capability::Tools, Capability::Tools]);
+        let before = peers.set_permissions(ID_A, custom, true).unwrap();
+        assert_eq!(before, PeerPermissions::default());
         let stored = peers.get(ID_A).unwrap().permissions;
         assert_eq!(
             stored,
-            PeerPermissions {
-                control: true,
-                applications: true,
-                actions: false,
-                screen: true,
-                mailbox: false,
-                shell: false
-            }
+            PeerPermissions { level: Level::custom([Capability::Tools, Capability::Applications]), screen: true, shell: false }
         );
-        assert_eq!(
-            peers.set_permissions(ID_B, true, true, true, false),
-            Err("notPaired")
-        );
+        assert!(stored.allows(Capability::Applications) && !stored.allows(Capability::Mailbox));
+        // The file keeps the level and never a shell flag.
+        let text = fs::read_to_string(dir.join("peers.json")).unwrap();
+        assert!(text.contains("\"level\"") && !text.contains("\"shell\"") && !text.contains("\"control\""));
+        assert_eq!(peers.set_permissions(ID_B, Level::Full, false), Err("notPaired"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Writes a file whose one peer holds `permissions` as an older version saved them.
+    fn legacy_file(dir: &std::path::Path, permissions: serde_json::Value) -> PathBuf {
+        let path = dir.join("legacy.json");
+        let file = serde_json::json!({"version": 1, "peers": [{
+            "id": ID_A, "name": "Studio", "kind": "laptop", "publicKey": KEY,
+            "permissions": permissions, "added": 1, "lastAccess": null
+        }]});
+        fs::write(&path, file.to_string()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_switches_of_an_older_version_migrate_once_to_a_level() {
+        let (dir, _peers) = store("peers-migrate");
+        let all = Capability::ALL;
+        let cases = [
+            (serde_json::json!({"control": true, "applications": true, "actions": true, "mailbox": true, "screen": true}), Level::Full, true),
+            (serde_json::json!({"mailbox": true}), Level::Paired, false),
+            (serde_json::json!({}), Level::custom([]), false),
+            (serde_json::json!({"applications": true}), Level::custom([Capability::Applications]), false),
+            (
+                serde_json::json!({"control": true, "actions": true, "shell": true}),
+                Level::custom(all.into_iter().filter(|capability| !matches!(capability, Capability::Applications | Capability::Mailbox))),
+                false,
+            ),
+        ];
+        for (old, level, screen) in cases {
+            let path = legacy_file(&dir, old.clone());
+            let stored = Peers::open(path.clone()).unwrap().get(ID_A).unwrap().permissions;
+            assert_eq!((&stored.level, stored.screen, stored.shell), (&level, screen, false), "{old}");
+            // The file holds the level now, and reads the same again.
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.contains("\"level\"") && !text.contains("\"control\"") && !text.contains("\"mailbox\":"), "{text}");
+            assert_eq!(Peers::open(path).unwrap().get(ID_A).unwrap().permissions.level, level);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_file_without_screen_loads_with_it_off() {
-        let (dir, peers) = store("peers-screen-old");
-        peers.insert(peer(ID_A, "Studio")).unwrap();
-        peers.set_permissions(ID_A, true, true, true, true).unwrap();
-        let path = dir.join("peers.json");
-        let mut file: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        let permissions = file["peers"][0]["permissions"].as_object_mut().unwrap();
-        assert_eq!(permissions.remove("screen"), Some(serde_json::Value::Bool(true)));
-        fs::write(&path, file.to_string()).unwrap();
+        let (dir, _peers) = store("peers-screen-old");
+        let path = legacy_file(&dir, serde_json::json!({"level": {"kind": "full"}}));
         let stored = Peers::open(path).unwrap().get(ID_A).unwrap().permissions;
-        assert!(stored.control && stored.applications && stored.actions && !stored.screen);
+        assert!(stored.level == Level::Full && !stored.screen);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -749,7 +812,7 @@ mod tests {
         peers.insert(peer(ID_A, "A")).unwrap();
         peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
         // Setting the other permissions leaves the grant as it is, and a stored `shell: true` is ignored.
-        peers.set_permissions(ID_A, true, true, true, false).unwrap();
+        peers.set_permissions(ID_A, Level::Full, false).unwrap();
         assert!(peers.get(ID_A).unwrap().permissions.shell);
         peers.set_shell(ID_A, None).unwrap();
         let mut forged = peer(ID_B, "B");
@@ -786,7 +849,7 @@ mod tests {
         assert_eq!(peers.files_expired(5), [ID_A]);
         assert!(peers.files_expired(4).is_empty());
         // Other permissions leave it alone. A peer that is inserted again starts with none.
-        peers.set_permissions(ID_A, true, true, true, false).unwrap();
+        peers.set_permissions(ID_A, Level::Full, false).unwrap();
         assert!(peers.get(ID_A).unwrap().files_grant.is_some());
         let mut forged = peer(ID_B, "B");
         forged.files_grant = Some(grant(ShellUntil::OFF));
@@ -813,7 +876,7 @@ mod tests {
         fs::write(&path, text.to_string()).unwrap();
         let reopened = Peers::open(path.clone()).unwrap();
         assert!(reopened.get(ID_A).is_some());
-        reopened.set_permissions(ID_A, true, false, false, false).unwrap();
+        reopened.set_permissions(ID_A, Level::Full, false).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("providersGrant"));
         fs::remove_dir_all(dir).unwrap();
     }
