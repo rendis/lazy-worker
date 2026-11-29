@@ -1,6 +1,6 @@
 # Meetings: proposal
 
-Status: proposal, 2026-11-28; revised 2026-11-29 (see "Version 1, decided" and the [user story](storytelling.md), which win where older sections differ). Nothing is built. The proofs of concept in the last section come first, and their results can change this design.
+Build plan: [build-plan.md](build-plan.md). Status: proposal, 2026-11-28; revised 2026-11-29 (see "Version 1, decided" and the [user story](storytelling.md), which win where older sections differ). Nothing is built. The proofs of concept in the last section come first, and their results can change this design.
 
 Origin: the ECOS project (a local meeting recorder, six Rust proofs of concept, no product). This proposal brings that idea into Lazy Worker as one tool.
 
