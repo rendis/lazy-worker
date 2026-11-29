@@ -1,0 +1,10 @@
+{
+  "request": "Mockup sheet for a design proposal of the app Lazy Worker: the floating live window during a video call, shown in three sizes side by side on a soft neutral background, each labeled underneath in small gray text: 'Expandido', 'Compacto', 'Mínimo'. Style: macOS, semi-opaque warm cream panels #f3efe4 with soft shadow, navy text #122538, terracotta accents #9a5946, slate blue #395067, SF Pro, rounded corners, no emoji. (1) Expandido, a tall panel about 380 px wide: top row with a red dot, 'Zoom · 12:41', and a three-part segmented control 'Texto', 'Resumen', 'Ambos' with 'Ambos' selected in terracotta; then a section 'Resumen' with three short bullets: 'Lanzamiento el 15 de enero', 'Pedro revisa los precios', 'Falta definir la demo'; then a section 'Transcripción' with the last three lines: 'Laura Méndez · Sí, el 15 de enero.', 'Persona 2 · Yo ayudo con la demo.', 'Tú · Perfecto.'; bottom row of small icon buttons with labels 'Marcar', 'Pausar', 'Detener', 'Abrir'. (2) Compacto, a short wide panel: red dot, '12:41', and only the last line 'Persona 2 · Yo ayudo con la demo.' plus small icons for expand and stop. (3) Mínimo, a small pill: red dot, '12:41', a tiny waveform. All text in Spanish exactly as quoted, spelled correctly. Fictional people.",
+  "edit": null,
+  "select": null,
+  "references": [],
+  "size": "1600x1000",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T16:45:50"
+}

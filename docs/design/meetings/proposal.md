@@ -68,14 +68,9 @@ The owner chose the simplest version that keeps the best quality, for their own 
   - **Extract:** what matters (decisions, pending items with owner and date, open questions, key points), without the small talk. Every item links to the transcript segments it comes from. Hovering or clicking an item highlights those segments; one item can cite several moments of the meeting.
 - **Speaker names:** a diarization model splits the voices; the app reads the highlighted speaker's name on the meeting window and proposes "Person 1 is <name>?". A name is set only when the user confirms (test P8 running).
 
-### Mockups
+### User story and mockups
 
-Generated images for discussion, not final design (prompts in the `.json` next to each image):
-
-- [Live transcript during a call](mockups/01-live.png)
-- [A meeting: transcript and linked extract](mockups/02-meeting.png)
-- [Confirming a speaker name](mockups/03-name-voice.png)
-- [Meetings settings: where the text work runs and how it leaves](mockups/04-settings.png)
+The full flow, every control and why it exists, with mockups: [storytelling.md](storytelling.md). The running summary during the meeting is in version 1 (the floating window shows it).
 
 ### How the model is used
 
@@ -87,7 +82,6 @@ Each transcript segment gets a stable id (meeting, time, speaker). The model nev
 
 ### Version 2 (not now)
 
-- A running extract during the meeting (points and agreements so far), using the same items and links.
 - Telling the user when someone asks them something, with the context.
 - Sharing meetings with paired devices and the team.
 

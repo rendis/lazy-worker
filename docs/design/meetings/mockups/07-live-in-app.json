@@ -1,0 +1,12 @@
+{
+  "request": "Mockup for a design proposal of the app Lazy Worker: the live meeting view inside the app while recording. Header: a red dot, 'Reunión en curso', 'Zoom', timer '12:41', tag chips 'Producto' and '+ Etiqueta', and buttons at the right: 'Marcar momento', 'Pausar', and slate blue 'Detener'. Two columns. Left 'Transcripción', live, newest at the bottom, with speaker names and times, a small slide thumbnail beside one line, and at the bottom a faint typing indicator 'Escuchando…'. Right 'Resumen en vivo' with sections 'Puntos', 'Acuerdos', 'Pendientes', one item freshly added with a subtle terracotta glow: 'Pedro revisa los precios antes del 10 ene', and a small gray note 'Actualizado hace 40 s'. Under the summary a small 'Notas' box with placeholder 'Escribe una nota…'. Use the attached image as the exact style reference: same macOS window, same warm cream palette, same left sidebar with exactly four items Herramientas, Reuniones (selected, terracotta), Dispositivos, Ajustes, no logo. Slate blue primary buttons, terracotta selected choices, thin borders, SF Pro font. All interface text in Spanish exactly as quoted, spelled correctly. All people are fictional.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/02-meeting.png"
+  ],
+  "size": "1600x1000",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T16:46:06"
+}
