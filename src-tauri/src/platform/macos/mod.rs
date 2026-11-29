@@ -10,6 +10,7 @@ mod install;
 mod jobs;
 pub mod local;
 mod login_item;
+mod meetings;
 mod notifier;
 mod power;
 mod processes;
@@ -23,6 +24,8 @@ mod user_session;
 use super::{Capabilities, System};
 
 pub fn system() -> System {
+    let meeting_support = meetings::adapter();
+    let meetings = meeting_support.support().is_supported();
     System {
         processes: processes::adapter(),
         jobs: jobs::adapter(),
@@ -40,7 +43,8 @@ pub fn system() -> System {
         clipboard: clipboard::adapter(),
         login_item: login_item::adapter(),
         settings: settings::adapter(),
+        meeting_support,
         install: install::adapter(),
-        capabilities: Capabilities { processes: true, ..Capabilities::none() },
+        capabilities: Capabilities { processes: true, meetings, ..Capabilities::none() },
     }
 }

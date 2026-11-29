@@ -11,6 +11,7 @@ use crate::{
     devices::{FilesMode, FilesScope},
     lid,
     lid::LidMode,
+    meetings,
     run_for::{RunFor, RunMode},
     inbox,
     preferences::{
@@ -467,6 +468,35 @@ pub enum Request {
     MailboxOpen { party: MailboxParty, id: String },
     /// Where files that arrive are saved. Nothing goes back to the default folder.
     MailboxSetFolder { folder: Option<String> },
+    // Meetings (`src-tauri/src/meetings`). Recording, settings, the vault, and every change are Local-only: only the
+    // person at this device starts a recording, and a device with `Capability::Meetings` only reads what is saved.
+    GetMeetingsState,
+    StartMeetingRecording,
+    StopMeetingRecording,
+    PauseMeetingRecording { paused: bool },
+    MarkMeetingMoment,
+    /// The answer to the prompt that detection shows: record this meeting, or not now.
+    AnswerMeetingPrompt { record: bool },
+    SaveMeetingsSettings { settings: meetings::Settings },
+    SetMeetingEngine { engine: meetings::settings::Engine },
+    /// Checks that the engine answers before a meeting needs it.
+    TestMeetingEngine,
+    DownloadMeetingModel { model: meetings::model::ModelKind },
+    UnlockMeetings,
+    LockMeetings,
+    CreateMeetingRecoveryPhrase,
+    ListMeetings { filter: meetings::model::Filter },
+    GetMeeting { id: String },
+    SearchMeetings { query: String, filter: meetings::model::Filter },
+    UpdateMeeting { id: String, change: meetings::model::Change },
+    DeleteMeeting { id: String },
+    /// Deletes the transcript and the pictures of a meeting and keeps its summary.
+    KeepOnlyMeetingSummary { id: String },
+    ListMeetingVoices,
+    RenameMeetingVoice { id: String, name: String },
+    DeleteMeetingVoice { id: String },
+    /// Names a voice of one meeting. The same name on two voices makes them one.
+    NameMeetingSpeaker { meeting: String, voice: String, name: String },
 }
 
 /// The other side of a mailbox conversation: a device that this one controls, or a device that controls this one.
@@ -531,6 +561,11 @@ impl Request {
                 tool: ToolId::Proxy,
                 include: true,
             } => Access::LocalOnly,
+            // Detection can start a recording on its own, so only the person here arms it for Quick start.
+            Self::SetQuickStart {
+                tool: ToolId::Meetings,
+                include: true,
+            } => Access::LocalOnly,
             Self::SetQuickStart { .. } => Access::Capability(Capability::Tools),
             // The list says what each server is, never where it sends or its key, and gives model names only
             // to a device with Providers. Pairing is enough to ask.
@@ -568,6 +603,12 @@ impl Request {
             // It turns it on or off like every other tool, and the change is a security event here.
             Self::SetToolActive { tool: ToolId::Proxy, .. } => Access::Capability(Capability::PassThrough),
             Self::SetToolActive { tool: ToolId::Activity | ToolId::Caffeinate, .. } => Access::Capability(Capability::Awake),
+            // Detection listens for a meeting app and may ask to record. Only the person here turns it on or off.
+            Self::SetToolActive { tool: ToolId::Meetings, .. } => Access::LocalOnly,
+            // A device with Meetings reads what is saved: titles, summaries, transcripts. Never a live transcript.
+            Self::ListMeetings { .. } | Self::GetMeeting { .. } | Self::SearchMeetings { .. } => {
+                Access::Capability(Capability::Meetings)
+            }
             // Only the device that controls this one, which Hub names. The handler refuses the person here.
             Self::SetHubShares { .. } => Access::Capability(Capability::Hub),
             // Leaving through the Pass-through of another device uses this device's capability there.
@@ -695,6 +736,26 @@ impl Request {
             | Self::MailboxOpen { .. }
             | Self::MailboxSetFolder { .. }
             | Self::MailboxCopySecret { .. }
+            | Self::GetMeetingsState
+            | Self::StartMeetingRecording
+            | Self::StopMeetingRecording
+            | Self::PauseMeetingRecording { .. }
+            | Self::MarkMeetingMoment
+            | Self::AnswerMeetingPrompt { .. }
+            | Self::SaveMeetingsSettings { .. }
+            | Self::SetMeetingEngine { .. }
+            | Self::TestMeetingEngine
+            | Self::DownloadMeetingModel { .. }
+            | Self::UnlockMeetings
+            | Self::LockMeetings
+            | Self::CreateMeetingRecoveryPhrase
+            | Self::UpdateMeeting { .. }
+            | Self::DeleteMeeting { .. }
+            | Self::KeepOnlyMeetingSummary { .. }
+            | Self::ListMeetingVoices
+            | Self::RenameMeetingVoice { .. }
+            | Self::DeleteMeetingVoice { .. }
+            | Self::NameMeetingSpeaker { .. }
             | Self::RequestActivityAccessibility => Access::LocalOnly,
             Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
@@ -877,11 +938,35 @@ impl Request {
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
             | Self::MailboxSetFolder { .. }
+            | Self::StartMeetingRecording
+            | Self::StopMeetingRecording
+            | Self::PauseMeetingRecording { .. }
+            | Self::MarkMeetingMoment
+            | Self::AnswerMeetingPrompt { .. }
+            | Self::SaveMeetingsSettings { .. }
+            | Self::SetMeetingEngine { .. }
+            | Self::TestMeetingEngine
+            | Self::DownloadMeetingModel { .. }
+            | Self::UnlockMeetings
+            | Self::LockMeetings
+            | Self::CreateMeetingRecoveryPhrase
+            | Self::UpdateMeeting { .. }
+            | Self::DeleteMeeting { .. }
+            | Self::KeepOnlyMeetingSummary { .. }
+            | Self::RenameMeetingVoice { .. }
+            | Self::DeleteMeetingVoice { .. }
+            | Self::NameMeetingSpeaker { .. }
+            // A device that reads a meeting reads its content, so the log keeps a line for each read.
+            | Self::ListMeetings { .. }
+            | Self::GetMeeting { .. }
+            | Self::SearchMeetings { .. }
             | Self::WindowReady => false,
             Self::MailboxPoll
             | Self::MailboxPollSecrets
             | Self::MailboxRead { .. }
             | Self::MailboxList { .. }
+            | Self::GetMeetingsState
+            | Self::ListMeetingVoices
             | Self::MailboxSummary => true,
         }
     }
@@ -1062,7 +1147,31 @@ impl Request {
             | Self::MailboxMarkRead { .. }
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
-            | Self::MailboxSetFolder { .. } => false,
+            | Self::MailboxSetFolder { .. }
+            // Meetings belong to the device of the window: a window that controls a device shows that device's.
+            | Self::GetMeetingsState
+            | Self::StartMeetingRecording
+            | Self::StopMeetingRecording
+            | Self::PauseMeetingRecording { .. }
+            | Self::MarkMeetingMoment
+            | Self::AnswerMeetingPrompt { .. }
+            | Self::SaveMeetingsSettings { .. }
+            | Self::SetMeetingEngine { .. }
+            | Self::TestMeetingEngine
+            | Self::DownloadMeetingModel { .. }
+            | Self::UnlockMeetings
+            | Self::LockMeetings
+            | Self::CreateMeetingRecoveryPhrase
+            | Self::ListMeetings { .. }
+            | Self::GetMeeting { .. }
+            | Self::SearchMeetings { .. }
+            | Self::UpdateMeeting { .. }
+            | Self::DeleteMeeting { .. }
+            | Self::KeepOnlyMeetingSummary { .. }
+            | Self::ListMeetingVoices
+            | Self::RenameMeetingVoice { .. }
+            | Self::DeleteMeetingVoice { .. }
+            | Self::NameMeetingSpeaker { .. } => false,
         }
     }
 
@@ -1160,6 +1269,9 @@ impl Request {
                 | Self::GetSharedProviders
                 | Self::SetProviderActive { .. }
                 | Self::ListProviderModels { .. }
+                | Self::ListMeetings { .. }
+                | Self::GetMeeting { .. }
+                | Self::SearchMeetings { .. }
         )
     }
 }
@@ -1343,6 +1455,10 @@ fn preferences_view(preferences: &Preferences, origin: Origin) -> Result<Value, 
         if matches!(origin, Origin::Remote(_)) {
             app.insert("command".into(), Value::Null);
         }
+    }
+    // The settings of Meetings name an engine and a way out. Only the person here reads them.
+    if let (Origin::Remote(_), Some(settings)) = (origin, value.get_mut("meetings")) {
+        *settings = json(meetings::Settings::default())?;
     }
     // A provider server names where its key goes and holds headers. Another device reads what it is only.
     if let (Origin::Remote(_), Some(servers)) = (origin, value.get_mut("providers").and_then(Value::as_array_mut)) {
@@ -2409,6 +2525,7 @@ async fn run(
             ToolId::Activity => p.quick_start.activity = include,
             ToolId::Caffeinate => p.quick_start.caffeinate = include,
             ToolId::Proxy => p.quick_start.proxy = include,
+            ToolId::Meetings => p.quick_start.meetings = include,
         }),
         Request::SetStartToolsOnLaunch { enabled } => {
             update(app, controller, |p| p.start_tools_on_launch = enabled)
@@ -2418,7 +2535,7 @@ async fn run(
         }
         Request::SetPinnedTools { tools } => {
             // Known tools only (the type), each once, and no more than there are tools.
-            if tools.len() > 3 || tools.iter().enumerate().any(|(at, tool)| tools[..at].contains(tool)) {
+            if tools.len() > 4 || tools.iter().enumerate().any(|(at, tool)| tools[..at].contains(tool)) {
                 return Err("saveFailed");
             }
             let names = tools
@@ -2427,11 +2544,35 @@ async fn run(
                     ToolId::Activity => "activity",
                     ToolId::Caffeinate => "caffeinate",
                     ToolId::Proxy => "proxy",
+                    ToolId::Meetings => "meetings",
                 })
                 .map(String::from)
                 .collect();
             update(app, controller, |p| p.pinned = names)
         }
+        request @ (Request::GetMeetingsState
+        | Request::StartMeetingRecording
+        | Request::StopMeetingRecording
+        | Request::PauseMeetingRecording { .. }
+        | Request::MarkMeetingMoment
+        | Request::AnswerMeetingPrompt { .. }
+        | Request::SaveMeetingsSettings { .. }
+        | Request::SetMeetingEngine { .. }
+        | Request::TestMeetingEngine
+        | Request::DownloadMeetingModel { .. }
+        | Request::UnlockMeetings
+        | Request::LockMeetings
+        | Request::CreateMeetingRecoveryPhrase
+        | Request::ListMeetings { .. }
+        | Request::GetMeeting { .. }
+        | Request::SearchMeetings { .. }
+        | Request::UpdateMeeting { .. }
+        | Request::DeleteMeeting { .. }
+        | Request::KeepOnlyMeetingSummary { .. }
+        | Request::ListMeetingVoices
+        | Request::RenameMeetingVoice { .. }
+        | Request::DeleteMeetingVoice { .. }
+        | Request::NameMeetingSpeaker { .. }) => meetings::run(request, controller),
         Request::SetSeenVersion { version } => {
             update(app, controller, |p| p.seen_version = version)
         }
@@ -3460,6 +3601,7 @@ mod tests {
             (json!({"command": "listApplications"}), Capability::Applications),
             (json!({"command": "runAction", "args": {"id": "a"}}), Capability::Actions),
             (json!({"command": "mailboxPoll"}), Capability::Mailbox),
+            (json!({"command": "listMeetings", "args": {"filter": {}}}), Capability::Meetings),
         ]
     }
 
@@ -3505,6 +3647,79 @@ mod tests {
         assert_eq!(authorize(origin(Level::Full), &screen, &preferences), Err("notPermitted"));
         let files = request(json!({"command": "listFiles", "args": {"root": "r", "path": ""}}));
         assert_eq!(authorize(origin(Level::Full), &files, &preferences), Err("notPermitted"));
+    }
+
+    #[test]
+    fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local() {
+        let preferences = Preferences::default();
+        const MEETINGS: Origin = granting(&[Capability::Meetings]);
+        let reads = [
+            json!({"command": "listMeetings", "args": {"filter": {}}}),
+            json!({"command": "getMeeting", "args": {"id": "m1"}}),
+            json!({"command": "searchMeetings", "args": {"query": "launch", "filter": {}}}),
+        ];
+        for value in reads {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Meetings), "{value}");
+            assert_eq!(allowed(MEETINGS, &parsed, &preferences), Ok(()), "{value}");
+            assert_eq!(allowed(CONTROL, &parsed, &preferences), Err("notPermitted"), "{value}");
+            assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"), "{value}");
+            // A remote read of a meeting is logged, and it runs on the device of the window.
+            assert!(!parsed.is_read() && !parsed.runs_on_viewer() && parsed.may_be_called_remotely(), "{value}");
+        }
+        // Recording, the vault, settings, changes, and voices belong to the person here, also for Full control.
+        let local = [
+            json!({"command": "getMeetingsState"}),
+            json!({"command": "startMeetingRecording"}),
+            json!({"command": "stopMeetingRecording"}),
+            json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
+            json!({"command": "markMeetingMoment"}),
+            json!({"command": "answerMeetingPrompt", "args": {"record": true}}),
+            json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
+            json!({"command": "setMeetingEngine", "args": {"engine": {"kind": "local"}}}),
+            json!({"command": "testMeetingEngine"}),
+            json!({"command": "downloadMeetingModel", "args": {"model": "local"}}),
+            json!({"command": "unlockMeetings"}),
+            json!({"command": "lockMeetings"}),
+            json!({"command": "createMeetingRecoveryPhrase"}),
+            json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"title": "x"}}}),
+            json!({"command": "deleteMeeting", "args": {"id": "m1"}}),
+            json!({"command": "keepOnlyMeetingSummary", "args": {"id": "m1"}}),
+            json!({"command": "listMeetingVoices"}),
+            json!({"command": "renameMeetingVoice", "args": {"id": "v1", "name": "Laura"}}),
+            json!({"command": "deleteMeetingVoice", "args": {"id": "v1"}}),
+            json!({"command": "nameMeetingSpeaker", "args": {"meeting": "m1", "voice": "v1", "name": "Laura"}}),
+            // Detection can start a recording by itself, so another device never turns it on or arms it.
+            json!({"command": "setToolActive", "args": {"tool": "meetings", "active": true}}),
+            json!({"command": "setToolActive", "args": {"tool": "meetings", "active": false}}),
+            json!({"command": "setQuickStart", "args": {"tool": "meetings", "include": true}}),
+        ];
+        for value in local {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+            assert_eq!(allowed(MEETINGS, &parsed, &preferences), Err("localOnly"), "{value}");
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()), "{value}");
+            assert!(!parsed.runs_on_viewer(), "{value}");
+        }
+        // The Devices view cannot reach the state of a recording or the vault of another device.
+        assert!(!request(json!({"command": "getMeetingsState"})).may_be_called_remotely());
+        // Taking Meetings out of Quick start is a plain setting.
+        let off = request(json!({"command": "setQuickStart", "args": {"tool": "meetings", "include": false}}));
+        assert_eq!(off.access(&preferences), Access::Capability(Capability::Tools));
+        // Reads that change nothing are not logged.
+        assert!(request(json!({"command": "getMeetingsState"})).is_read());
+        assert!(!request(json!({"command": "startMeetingRecording"})).is_read());
+    }
+
+    #[test]
+    fn another_device_never_reads_the_settings_of_meetings() {
+        let mut preferences = Preferences::default();
+        preferences.meetings.engine = meetings::settings::Engine::Plan { plan: meetings::settings::Plan::Chatgpt };
+        preferences.meetings.fallback_local = true;
+        let remote = preferences_view(&preferences, CONTROL).unwrap();
+        assert_eq!(remote["meetings"], json(meetings::Settings::default()).unwrap());
+        let local = preferences_view(&preferences, Origin::Local).unwrap();
+        assert_eq!(local["meetings"]["engine"], json!({"kind": "plan", "plan": "chatgpt"}));
     }
 
     #[test]

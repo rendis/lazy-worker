@@ -32,6 +32,7 @@ pub fn system() -> System {
         clipboard: clipboard(),
         login_item: login_item(),
         settings: settings(),
+        meeting_support: meeting_support(),
         install: install(),
         capabilities: Capabilities::none(),
     }
@@ -77,6 +78,9 @@ pub fn notifier() -> Arc<dyn Notifier> {
     Arc::new(Unsupported)
 }
 pub fn clipboard() -> Arc<dyn Clipboard> {
+    Arc::new(Unsupported)
+}
+pub fn meeting_support() -> Arc<dyn MeetingSupport> {
     Arc::new(Unsupported)
 }
 pub fn login_item() -> Arc<dyn LoginItem> {
@@ -326,6 +330,12 @@ impl Notifier for Unsupported {
 impl Clipboard for Unsupported {
     fn write(&self, _: &str, _: bool) -> Result<(), Code> {
         Err(UNSUPPORTED)
+    }
+}
+
+impl MeetingSupport for Unsupported {
+    fn support(&self) -> Support {
+        Support::Unsupported(Reason::System)
     }
 }
 

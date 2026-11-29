@@ -29,6 +29,8 @@ pub enum Capability {
     Actions,
     /// Leave texts and files in the mailbox of this device and pick up what waits.
     Mailbox,
+    /// Read the meetings saved on this device. Never a live transcript, and never a recording or a setting.
+    Meetings,
 }
 
 /// The module that declares a capability. The window groups the capabilities under it.
@@ -41,11 +43,12 @@ pub enum Module {
     Applications,
     Actions,
     Mailbox,
+    Meetings,
 }
 
 impl Capability {
     /// Every capability, in the order of the window. A new one goes here and in `module`.
-    pub const ALL: [Capability; 8] = [
+    pub const ALL: [Capability; 9] = [
         Self::Tools,
         Self::Awake,
         Self::PassThrough,
@@ -54,6 +57,7 @@ impl Capability {
         Self::Applications,
         Self::Actions,
         Self::Mailbox,
+        Self::Meetings,
     ];
 
     /// The module that declares it. There is no default arm: a new capability must name its module.
@@ -65,6 +69,7 @@ impl Capability {
             Self::Applications => Module::Applications,
             Self::Actions => Module::Actions,
             Self::Mailbox => Module::Mailbox,
+            Self::Meetings => Module::Meetings,
         }
     }
 

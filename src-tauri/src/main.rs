@@ -11,6 +11,7 @@ mod devices;
 mod dispatch;
 mod inbox;
 mod lid;
+mod meetings;
 mod platform;
 mod preferences;
 mod proxy;
@@ -55,6 +56,7 @@ enum ToolId {
     Activity,
     Caffeinate,
     Proxy,
+    Meetings,
 }
 
 #[derive(Serialize)]
@@ -62,12 +64,14 @@ struct Statuses {
     activity: activity::Status,
     caffeinate: caffeinate::Status,
     proxy: proxy::Status,
+    meetings: meetings::Status,
 }
 
 struct Tools {
     activity: Activity,
     caffeinate: Caffeinate,
     proxy: Proxy,
+    meetings: meetings::Meetings,
     lid: lid::Lid,
     /// The provider servers and their gateways. It holds its own locks, so a clone works without this one.
     #[cfg(unix)]
@@ -80,6 +84,7 @@ impl Tools {
             activity: self.activity.status(),
             caffeinate: self.caffeinate.status(),
             proxy: self.proxy.status(),
+            meetings: self.meetings.status(),
         }
     }
 
@@ -91,6 +96,7 @@ impl Tools {
             (ToolId::Activity, current.activity.mode == "manual"),
             (ToolId::Caffeinate, current.caffeinate.mode != "off"),
             (ToolId::Proxy, current.proxy.mode != "off"),
+            (ToolId::Meetings, current.meetings.mode != "off"),
         ]
         .into_iter()
         .filter_map(|(tool, on)| on.then_some(tool))
@@ -112,6 +118,7 @@ impl Tools {
             (turned_on(before.activity.mode, after.activity.mode), ToolId::Activity),
             (turned_on(before.caffeinate.mode, after.caffeinate.mode), ToolId::Caffeinate),
             (turned_on(before.proxy.mode, after.proxy.mode), ToolId::Proxy),
+            (turned_on(before.meetings.mode, after.meetings.mode), ToolId::Meetings),
         ];
         if !changes.iter().any(|(on, _)| *on) {
             return;
@@ -128,6 +135,7 @@ impl Tools {
                 ToolId::Activity => &mut preferences.last_used.activity,
                 ToolId::Caffeinate => &mut preferences.last_used.caffeinate,
                 ToolId::Proxy => &mut preferences.last_used.proxy,
+                ToolId::Meetings => &mut preferences.last_used.meetings,
             };
             *slot = Some(now);
         }
@@ -154,6 +162,7 @@ impl Tools {
                 self.proxy
                     .set_active(active, &self.activity.preferences().proxy);
             }
+            ToolId::Meetings => self.meetings.set_active(active),
         }
     }
 
@@ -192,6 +201,9 @@ impl Tools {
         }
         if preferences.quick_start.proxy && current.proxy.mode == "off" {
             self.proxy.set_active(true, &preferences.proxy);
+        }
+        if preferences.quick_start.meetings && current.meetings.supported && current.meetings.mode == "off" {
+            self.meetings.set_active(true);
         }
         #[cfg(unix)]
         self.providers.start_quick(&preferences.providers);
@@ -270,6 +282,7 @@ fn main() {
                 activity: Activity::new(preferences, path, system.processes.clone()),
                 caffeinate: Caffeinate::new(system.processes.clone()),
                 proxy: Proxy::new(),
+                meetings: meetings::Meetings::new(system.meeting_support.clone()),
                 lid: lid::Lid::new(directory.clone()),
                 #[cfg(unix)]
                 providers: providers::Providers::system(
@@ -438,6 +451,7 @@ fn main() {
                 tools.set_active(ToolId::Activity, false);
                 tools.set_active(ToolId::Caffeinate, false);
                 tools.set_active(ToolId::Proxy, false);
+                tools.set_active(ToolId::Meetings, false);
                 // Every token of a launch ends with the app, and so does every gateway.
                 #[cfg(unix)]
                 tools.providers.stop_all();
