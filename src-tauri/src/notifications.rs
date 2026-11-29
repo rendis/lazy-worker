@@ -22,7 +22,7 @@ use objc2_user_notifications::{
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
     UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use std::{process::Command, ptr::NonNull, sync::mpsc, time::Duration};
+use std::{ptr::NonNull, sync::mpsc, time::Duration};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The event that the main window receives with the route to open.
@@ -153,7 +153,7 @@ fn settings_url(identifier: &str) -> Option<String> {
 /// Opens the Notifications pane of System Settings at this app.
 pub fn open_settings(identifier: &str) -> Result<(), &'static str> {
     let url = settings_url(identifier).ok_or("notificationSettingsFailed")?;
-    let opened = Command::new("/usr/bin/open")
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg(url)
         .stdin(std::process::Stdio::null())
         .status()
@@ -206,6 +206,12 @@ fn banner(entry: &Entry, spanish: bool) -> Option<(String, String)> {
         }),
         // The device name and the text came from another device. A banner shows them as plain text.
         "mailboxText" => Some((param("device").to_owned(), param("item").to_owned())),
+        // A secret never shows what it holds: only who sent it.
+        "mailboxSecret" => Some(if spanish {
+            (format!("{} te envió un secreto", param("device")), "Abre el buzón para copiarlo. Caduca en 10 minutos.".into())
+        } else {
+            (format!("{} sent you a secret", param("device")), "Open the mailbox to copy it. It expires in 10 minutes.".into())
+        }),
         "mailboxFile" => Some(if spanish {
             (format!("{} te envió un archivo", param("device")), param("item").to_owned())
         } else {
@@ -240,6 +246,19 @@ pub fn alert(app: &AppHandle, entry: &Entry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_secret_banner_says_who_sent_it_and_nothing_of_it() {
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("device".to_owned(), "Studio".to_owned());
+        params.insert("item".to_owned(), "sk-should-never-show".to_owned());
+        let entry = Entry { id: "1-2-3".into(), at: 0, kind: inbox::Kind::Message, key: "mailboxSecret".into(), params, route: None, live: false };
+        for spanish in [false, true] {
+            let (title, body) = banner(&entry, spanish).unwrap();
+            assert!(title.contains("Studio"));
+            assert!(!title.contains("sk-") && !body.contains("sk-"));
+        }
+    }
 
     #[test]
     fn the_settings_address_holds_only_a_bundle_identifier() {

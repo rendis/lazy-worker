@@ -115,6 +115,29 @@ pub fn discover() -> Result<Vec<Found>, &'static str> {
     Err("unsupported")
 }
 
+/// The SSH servers that Bonjour announces now, as host and port, without this device. A paired
+/// device that moved is looked for among them. It blocks for `TIMEOUT`.
+#[cfg(target_os = "macos")]
+pub fn ssh_servers() -> Result<Vec<(String, u16)>, &'static str> {
+    let own = crate::proxy::network().hostname;
+    let servers: Vec<Found> = dns_sd::browse("_ssh._tcp", TIMEOUT)?
+        .into_iter()
+        .filter_map(|raw| found_from(&raw.name, &raw.host, raw.port))
+        .collect();
+    Ok(hosts(finish(servers, own.as_deref())))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn ssh_servers() -> Result<Vec<(String, u16)>, &'static str> {
+    Err("unsupported")
+}
+
+/// The host and port of each server, in the order of the list.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn hosts(found: Vec<Found>) -> Vec<(String, u16)> {
+    found.into_iter().map(|item| (item.host, item.port)).collect()
+}
+
 /// The system `dns_sd` API. The functions are declared by hand, because the surface is small.
 ///
 /// Soundness rules of this module:
@@ -445,6 +468,13 @@ mod tests {
         let found = discover();
         println!("found {:?} devices in {:?}", found.as_ref().map(Vec::len), started.elapsed());
         assert!(found.is_ok());
+    }
+
+    #[test]
+    fn the_servers_to_search_are_checked_hosts_without_this_device_or_repeats() {
+        let raw = [("Studio", "Studio-2.local.", 22), ("Me", "me.local.", 22), ("x", "-oProxyCommand=x", 22), ("Studio", "studio-2.local", 22)];
+        let found: Vec<Found> = raw.iter().filter_map(|(name, host, port)| found_from(name, host, *port)).collect();
+        assert_eq!(hosts(finish(found, Some("me.local"))), [("studio-2.local".to_owned(), 22)]);
     }
 
     #[test]

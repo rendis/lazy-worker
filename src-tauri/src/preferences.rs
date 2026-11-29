@@ -1,4 +1,8 @@
-use crate::{caffeinate::CaffeinateSettings, proxy::ProxySettings};
+use crate::{
+    caffeinate::CaffeinateSettings,
+    proxy::ProxySettings,
+    run_for::{RunFor, RunMode},
+};
 use chrono::NaiveTime;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
@@ -105,25 +109,40 @@ pub enum Theme {
     Dark,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+/// How long Activity ran before it had a Run for choice. Read once, then saved as `activityRun`.
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ManualDuration {
-    #[default]
+enum LegacyDuration {
     Minutes15,
     Minutes30,
     Hour,
     UntilStopped,
 }
 
-impl ManualDuration {
-    pub fn seconds(self) -> Option<u64> {
+impl LegacyDuration {
+    fn run_for(self) -> RunFor {
+        let timer = |seconds| RunFor { mode: RunMode::Timer, seconds, pid: None };
         match self {
-            Self::Minutes15 => Some(900),
-            Self::Minutes30 => Some(1800),
-            Self::Hour => Some(3600),
-            Self::UntilStopped => None,
+            Self::Minutes15 => timer(900),
+            Self::Minutes30 => timer(1800),
+            Self::Hour => timer(3600),
+            Self::UntilStopped => RunFor { mode: RunMode::UntilStopped, ..ACTIVITY_RUN },
         }
     }
+}
+
+/// A new installation runs Activity for 15 minutes.
+pub const ACTIVITY_RUN: RunFor = RunFor { mode: RunMode::Timer, seconds: 900, pid: None };
+
+/// When Activity keeps the Mac from sleeping, like Caffeinate's `-s` and `-i`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityAwake {
+    /// Only on the charger: macOS ignores the assertion on battery.
+    #[default]
+    Charger,
+    /// On battery too.
+    Always,
 }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
@@ -153,6 +172,14 @@ impl Schedule {
         Some((start, end))
     }
 
+    /// How long from `now` until the end time comes next, today or tomorrow.
+    pub fn until_end(&self, now: NaiveTime) -> Option<std::time::Duration> {
+        let (_, end) = self.bounds()?;
+        let seconds = (end - now).num_seconds().rem_euclid(86_400);
+        let seconds = if seconds == 0 { 86_400 } else { seconds };
+        Some(std::time::Duration::from_secs(seconds as u64))
+    }
+
     pub fn contains(&self, now: NaiveTime) -> bool {
         if !self.enabled {
             return false;
@@ -176,13 +203,28 @@ pub struct QuickStart {
     pub proxy: bool,
 }
 
+/// When each tool was last turned on, in milliseconds since the Unix epoch. A tool never turned on has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LastUsed {
+    pub activity: Option<u64>,
+    pub caffeinate: Option<u64>,
+    pub proxy: Option<u64>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
     pub language: Language,
     pub theme: Theme,
-    pub duration: ManualDuration,
+    /// How long Activity runs. In Schedule mode the schedule below is on, and `schedule.enabled` follows it.
+    pub activity_run: RunFor,
+    /// The Activity duration of an older version, read once by `load`.
+    #[serde(rename = "duration", skip_serializing)]
+    legacy_duration: Option<LegacyDuration>,
     pub schedule: Schedule,
+    /// When a running Activity keeps the Mac from sleeping.
+    pub activity_awake: ActivityAwake,
     pub quick_start: QuickStart,
     pub start_tools_on_launch: bool,
     pub caffeinate: CaffeinateSettings,
@@ -192,8 +234,13 @@ pub struct Preferences {
     pub lid_awake: crate::lid::LidMode,
     /// The tools pinned to the front of Tools, in the order they were pinned.
     pub pinned: Vec<String>,
+    /// When each tool was last turned on, for the Last used order of Tools.
+    pub last_used: LastUsed,
     /// The version whose changes the user has seen.
     pub seen_version: Option<String>,
+    /// The provider servers of this Mac. Their keys are in the Keychain, never here.
+    #[cfg(unix)]
+    pub providers: Vec<crate::providers::ProviderServer>,
     /// Where the app tells the person about something new.
     pub notifications: NotificationSettings,
 }
@@ -203,8 +250,10 @@ impl Default for Preferences {
         Self {
             language: Language::default(),
             theme: Theme::default(),
-            duration: ManualDuration::default(),
+            activity_run: ACTIVITY_RUN,
+            legacy_duration: None,
             schedule: Schedule::default(),
+            activity_awake: ActivityAwake::default(),
             quick_start: QuickStart::default(),
             start_tools_on_launch: false,
             caffeinate: CaffeinateSettings::default(),
@@ -212,28 +261,80 @@ impl Default for Preferences {
             proxy: ProxySettings::default(),
             lid_awake: crate::lid::LidMode::default(),
             pinned: Vec::new(),
+            last_used: LastUsed::default(),
             seen_version: None,
+            #[cfg(unix)]
+            providers: Vec::new(),
             notifications: NotificationSettings::default(),
         }
     }
 }
 
+impl Preferences {
+    /// Moves the settings of an older version to where this one reads them. An enabled schedule chose when Activity
+    /// ran, so it becomes the Schedule mode, and the old duration stays as the timer to go back to.
+    fn migrate(&mut self) {
+        if let Some(duration) = self.legacy_duration.take() {
+            self.activity_run = duration.run_for();
+            if self.activity_run.mode == RunMode::UntilStopped {
+                self.activity_run.seconds = ACTIVITY_RUN.seconds;
+            }
+        }
+        if self.schedule.enabled {
+            self.activity_run.mode = RunMode::Schedule;
+        }
+        self.sync_schedule();
+    }
+
+    /// Keeps the schedule on exactly while Activity runs on it, so an older version reads the same choice.
+    pub fn sync_schedule(&mut self) {
+        self.schedule.enabled = self.activity_run.mode == RunMode::Schedule;
+    }
+}
+
 pub fn load(path: &Path) -> Result<Preferences, Box<dyn std::error::Error>> {
     match fs::read(path) {
-        Ok(data) => Ok(serde_json::from_slice(&data)?),
+        Ok(data) => {
+            let mut preferences: Preferences = serde_json::from_slice(&data)?;
+            preferences.migrate();
+            Ok(preferences)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(error) => Err(error.into()),
     }
 }
 
+/// Makes the app's own folder when it is missing and closes it to other users, and closes the
+/// preferences file in it. Later it may hold names of servers or devices.
+pub fn prepare(directory: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(directory)?;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    let path = directory.join("preferences.json");
+    if path.exists() {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> {
-    if preferences.schedule.bounds().is_none() {
+    if preferences.schedule.bounds().is_none() || preferences.schedule.enabled != (preferences.activity_run.mode == RunMode::Schedule) {
         return Err("invalidSchedule");
     }
 
     let data = serde_json::to_vec_pretty(preferences).map_err(|_| "saveFailed")?;
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, data).map_err(|_| "saveFailed")?;
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let _ = fs::remove_file(&temporary);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)
+            .map_err(|_| "saveFailed")?;
+        file.write_all(&data).map_err(|_| "saveFailed")?;
+    }
     fs::rename(temporary, path).map_err(|_| "saveFailed")
 }
 
@@ -243,6 +344,47 @@ mod tests {
 
     fn time(hour: u32, minute: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(hour, minute, 0).unwrap()
+    }
+
+    #[test]
+    fn activity_awake_defaults_to_the_charger_and_reads_old_preferences_as_charger() {
+        assert_eq!(Preferences::default().activity_awake, ActivityAwake::Charger);
+        let old: Preferences = serde_json::from_str(r#"{"duration":"hour"}"#).unwrap();
+        assert_eq!(old.activity_awake, ActivityAwake::Charger);
+        let saved = serde_json::to_value(Preferences::default()).unwrap();
+        assert_eq!(saved["activityAwake"], "charger");
+        let always: Preferences = serde_json::from_str(r#"{"activityAwake":"always"}"#).unwrap();
+        assert_eq!(always.activity_awake, ActivityAwake::Always);
+    }
+
+    #[test]
+    fn old_preferences_read_every_tool_as_never_used() {
+        let old: Preferences = serde_json::from_str(r#"{"pinned":["proxy"]}"#).unwrap();
+        assert_eq!(old.last_used, LastUsed::default());
+        let saved = serde_json::to_value(Preferences { last_used: LastUsed { proxy: Some(5), ..LastUsed::default() }, ..Preferences::default() }).unwrap();
+        assert_eq!(saved["lastUsed"], serde_json::json!({"activity": null, "caffeinate": null, "proxy": 5}));
+    }
+
+    #[test]
+    fn the_folder_and_the_file_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = crate::remote::testing::scratch("preferences-private");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = directory.join("preferences.json");
+        fs::write(&path, "{}").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        prepare(&directory).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&directory), 0o700);
+        assert_eq!(mode(&path), 0o600);
+        fs::remove_file(&path).unwrap();
+        save(&path, &Preferences::default()).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        // A folder that is not there yet is made private.
+        let fresh = directory.join("fresh");
+        prepare(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -290,12 +432,11 @@ mod tests {
             serde_json::from_str(r#"{"theme":"dark","duration":"minutes30"}"#).unwrap();
         assert!(matches!(preferences.theme, Theme::Dark));
         assert!(matches!(preferences.language, Language::System));
-        assert!(matches!(preferences.duration, ManualDuration::Minutes30));
         assert!(!preferences.quick_start.activity);
         assert!(!preferences.quick_start.caffeinate);
         assert!(!preferences.quick_start.proxy);
         assert!(!preferences.start_tools_on_launch);
-        assert_eq!(preferences.caffeinate.seconds, 1800);
+        assert_eq!(preferences.caffeinate.run.seconds, 1800);
     }
 
     #[test]
@@ -312,6 +453,56 @@ mod tests {
         assert!(partial.notifications.sound);
         let saved = serde_json::to_string(&partial).unwrap();
         assert!(saved.contains(r#""soundName":"pop""#));
+    }
+
+    fn migrated(json: &str) -> Preferences {
+        let directory = crate::remote::testing::scratch("preferences-migrate");
+        let path = directory.join("preferences.json");
+        fs::write(&path, json).unwrap();
+        let preferences = load(&path).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+        preferences
+    }
+
+    #[test]
+    fn each_old_duration_migrates_to_its_run_for() {
+        let run = |json: &str| migrated(json).activity_run;
+        let timer = |seconds| RunFor { mode: RunMode::Timer, seconds, pid: None };
+        assert_eq!(run(r#"{"duration":"minutes15"}"#), timer(900));
+        assert_eq!(run(r#"{"duration":"minutes30"}"#), timer(1800));
+        assert_eq!(run(r#"{"duration":"hour"}"#), timer(3600));
+        assert_eq!(run(r#"{"duration":"untilStopped"}"#), RunFor { mode: RunMode::UntilStopped, seconds: 900, pid: None });
+        // A new installation and a file without the old field both run for 15 minutes.
+        assert_eq!(run("{}"), ACTIVITY_RUN);
+        assert_eq!(Preferences::default().activity_run, ACTIVITY_RUN);
+    }
+
+    #[test]
+    fn an_enabled_schedule_migrates_to_the_schedule_mode_and_keeps_its_times() {
+        let preferences = migrated(r#"{"duration":"hour","schedule":{"enabled":true,"start":"08:30","end":"18:00"}}"#);
+        assert_eq!(preferences.activity_run, RunFor { mode: RunMode::Schedule, seconds: 3600, pid: None });
+        assert!(preferences.schedule.enabled);
+        assert_eq!((preferences.schedule.start.as_str(), preferences.schedule.end.as_str()), ("08:30", "18:00"));
+        let off = migrated(r#"{"duration":"hour","schedule":{"enabled":false,"start":"08:30","end":"18:00"}}"#);
+        assert_eq!(off.activity_run.mode, RunMode::Timer);
+    }
+
+    #[test]
+    fn a_migrated_file_saves_only_the_new_field() {
+        let preferences = migrated(r#"{"duration":"minutes30"}"#);
+        let saved = serde_json::to_value(&preferences).unwrap();
+        assert!(saved.get("duration").is_none());
+        assert_eq!(saved["activityRun"], serde_json::json!({"mode": "timer", "seconds": 1800, "pid": null}));
+        let again: Preferences = serde_json::from_value(saved).unwrap();
+        assert_eq!(again.activity_run, preferences.activity_run);
+    }
+
+    #[test]
+    fn the_time_until_the_schedule_ends_counts_to_the_next_end() {
+        let schedule = Schedule { enabled: true, ..Schedule::default() };
+        assert_eq!(schedule.until_end(time(16, 0)), Some(std::time::Duration::from_secs(3600)));
+        assert_eq!(schedule.until_end(time(18, 0)), Some(std::time::Duration::from_secs(23 * 3600)));
+        assert_eq!(schedule.until_end(time(17, 0)), Some(std::time::Duration::from_secs(24 * 3600)));
     }
 
     #[test]

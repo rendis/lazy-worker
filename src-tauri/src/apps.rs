@@ -108,7 +108,7 @@ fn open_command(path: &std::path::Path) -> Result<Command, &'static str> {
     if !path.is_absolute() {
         return Err("appOpenFailed");
     }
-    let mut command = Command::new("/usr/bin/open");
+    let mut command = crate::spawn::command("/usr/bin/open");
     command.arg(path);
     Ok(command)
 }
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn a_program_that_is_slow_or_noisy_or_fails_gives_no_icon() {
         let sh = |script: &str| {
-            let mut command = Command::new("/bin/sh");
+            let mut command = crate::spawn::command("/bin/sh");
             command.args(["-c", script]);
             command
         };

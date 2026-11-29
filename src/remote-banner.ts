@@ -1,5 +1,6 @@
 import { desktop, type DeviceKind } from "./desktop";
 import type { Message } from "./messages";
+import { setCollapse } from "./dom";
 import { fadeText, setHidden, swap } from "./motion";
 import { PROTOCOL, type Session } from "./remote";
 import { formatClock } from "./time";
@@ -55,8 +56,7 @@ export function mountRemoteBanner(host: { translate(key: Message): string; langu
     // A link that is lost hides the version, because it may be out of date.
     const note = lost === undefined && differs();
     // The line opens and closes over a short time, and keeps its last text while it closes.
-    updateLine.toggleAttribute("data-open", note);
-    updateLine.toggleAttribute("inert", !note);
+    setCollapse(updateLine, note);
     if (!note) return;
     const messages: Record<UpdateState, Message> = {
       idle: "remoteVersionDiffers", working: "remoteUpdating", restarting: "remoteUpdateRestarts",

@@ -5,16 +5,23 @@ mod actions;
 mod activity;
 mod apps;
 mod caffeinate;
+mod capabilities;
 mod clipboard;
 mod devices;
 mod dispatch;
 mod inbox;
 mod lid;
+mod platform;
 mod preferences;
 mod proxy;
 #[cfg(unix)]
+mod providers;
+#[cfg(unix)]
 mod remote;
 mod resume;
+mod reveal;
+mod run_for;
+mod spawn;
 
 #[cfg(target_os = "macos")]
 mod login_launch;
@@ -36,7 +43,6 @@ use caffeinate::Caffeinate;
 use proxy::Proxy;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
@@ -63,6 +69,9 @@ struct Tools {
     caffeinate: Caffeinate,
     proxy: Proxy,
     lid: lid::Lid,
+    /// The provider servers and their gateways. It holds its own locks, so a clone works without this one.
+    #[cfg(unix)]
+    providers: providers::Providers,
 }
 
 impl Tools {
@@ -95,7 +104,44 @@ impl Tools {
         self.lid.reconcile(mode, active)
     }
 
+    /// Records when each tool that was off is now on, for the Last used order of Tools.
+    fn record_used(&mut self, before: &Statuses) {
+        let after = self.statuses();
+        let turned_on = |was: &str, is: &str| was == "off" && is != "off";
+        let changes = [
+            (turned_on(before.activity.mode, after.activity.mode), ToolId::Activity),
+            (turned_on(before.caffeinate.mode, after.caffeinate.mode), ToolId::Caffeinate),
+            (turned_on(before.proxy.mode, after.proxy.mode), ToolId::Proxy),
+        ];
+        if !changes.iter().any(|(on, _)| *on) {
+            return;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64);
+        let mut preferences = self.activity.preferences();
+        for (on, tool) in changes {
+            if !on {
+                continue;
+            }
+            let slot = match tool {
+                ToolId::Activity => &mut preferences.last_used.activity,
+                ToolId::Caffeinate => &mut preferences.last_used.caffeinate,
+                ToolId::Proxy => &mut preferences.last_used.proxy,
+            };
+            *slot = Some(now);
+        }
+        // The order of Tools is a convenience, so a failed save changes nothing else.
+        let _ = self.activity.save_preferences(preferences);
+    }
+
     fn set_active(&mut self, tool: ToolId, active: bool) {
+        let before = self.statuses();
+        self.switch(tool, active);
+        self.record_used(&before);
+    }
+
+    fn switch(&mut self, tool: ToolId, active: bool) {
         match tool {
             ToolId::Activity => {
                 self.activity.set_active(active);
@@ -126,6 +172,12 @@ impl Tools {
     fn start_selected(&mut self) -> Statuses {
         let preferences = self.activity.preferences();
         let current = self.statuses();
+        self.start_quick(&preferences, &current);
+        self.record_used(&current);
+        self.statuses()
+    }
+
+    fn start_quick(&mut self, preferences: &preferences::Preferences, current: &Statuses) {
         if preferences.quick_start.activity
             && current.activity.supported
             && current.activity.mode == "off"
@@ -141,11 +193,16 @@ impl Tools {
         if preferences.quick_start.proxy && current.proxy.mode == "off" {
             self.proxy.set_active(true, &preferences.proxy);
         }
-        self.statuses()
+        #[cfg(unix)]
+        self.providers.start_quick(&preferences.providers);
     }
 }
 
 type Controller = Arc<Mutex<Tools>>;
+
+/// How long a listener that comes back after a restart waits for its port.
+#[cfg(unix)]
+const RESTORE_WAIT: Duration = Duration::from_secs(10);
 
 /// True when this launch found no saved preferences, so it is a new installation.
 struct FirstRun(bool);
@@ -162,32 +219,67 @@ fn remember_running(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    // Started by an `ssh` of this app as its askpass: ask the app for the passphrase of the device key and exit.
+    #[cfg(unix)]
+    if let Some(code) = remote::askpass::run_if_requested() {
+        std::process::exit(code);
+    }
+    // Started by a terminal as `shell <device id> <token>`: attach to the shell that the app opens.
+    #[cfg(unix)]
+    if let Some(code) = remote::attach::run_if_requested() {
+        std::process::exit(code);
+    }
     // Started by sshd as `remote --peer <id>` or `remote --pair`: relay lines and exit, before any window code.
     #[cfg(unix)]
     if let Some(code) = remote::helper::run_if_requested() {
         std::process::exit(code);
     }
-    let builder = tauri::Builder::default();
+    // Started by the `.command` script of a launch with a provider: take the plan and `exec` the client.
+    #[cfg(unix)]
+    if let Some(code) = providers::launch::run_if_requested() {
+        std::process::exit(code);
+    }
+    // The adapters of this system, built once. Domain types take the fields they need.
+    let system = platform::system();
+    let builder = tauri::Builder::default().manage(system);
     #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(single_instance::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init());
     let app = builder
+        .manage(reveal::Reveal::default())
         .setup(|app| {
+            let system = app.state::<platform::System>().inner().clone();
             let directory = app.path().app_config_dir()?;
-            fs::create_dir_all(&directory)?;
+            preferences::prepare(&directory)?;
             let path = directory.join("preferences.json");
             app.manage(FirstRun(!path.exists()));
-            let preferences = preferences::load(&path)?;
+            let mut preferences = preferences::load(&path)?;
+            // A client that went through the typed Pass-through address, which is gone, now leaves from
+            // this Mac. The preferences say so once: saved now, and told in the bell below.
+            let moved = std::mem::take(&mut preferences.proxy.moved);
+            if moved {
+                let _ = preferences::save(&path, &preferences);
+            }
             let start_tools_on_launch = preferences.start_tools_on_launch;
+            // The launches whose clients ran when the last Lazy Worker ended. They come back below.
+            #[cfg(unix)]
+            let remembered = providers::launches::load(&directory);
             let mut tools = Tools {
-                activity: Activity::new(preferences, path),
-                caffeinate: Caffeinate::new(),
+                activity: Activity::new(preferences, path, system.processes.clone()),
+                caffeinate: Caffeinate::new(system.processes.clone()),
                 proxy: Proxy::new(),
                 lid: lid::Lid::new(directory.clone()),
+                #[cfg(unix)]
+                providers: providers::Providers::system(
+                    providers::launches::Store::at(&directory, remembered.clone()),
+                    system.processes.clone(),
+                ),
             };
             // After an update, the tools that were on return. Their clients are still open.
+            #[cfg_attr(not(unix), allow(unused_variables))]
+            let mut through_devices = Vec::new();
             if let Some(resumed) = resume::take(&directory) {
                 for tool in resumed {
                     tools.set_active(tool, true);
@@ -196,19 +288,60 @@ fn main() {
                 tools.start_selected();
                 // Opening an app can wait for a shell, so it stays off the startup path.
                 let settings = tools.activity.preferences().proxy;
+                let (here, devices) = settings.quick_start_clients();
+                through_devices = devices;
                 thread::spawn(move || {
-                    for app in settings.apps.iter().filter(|app| app.quick_start) {
-                        let _ = proxy::launch(&settings, &app.id);
+                    for id in here {
+                        let _ = proxy::launch(&settings, &id);
                     }
                 });
             }
+            // A desktop app that still runs keeps its listener, so Quick start leaves it as it is.
+            #[cfg(unix)]
+            through_devices.retain(|(id, _)| !remembered.iter().any(|entry| entry.client == *id && providers::launches::alive(&*system.processes, entry)));
+            #[cfg(unix)]
+            let restoring = tools.providers.clone();
             let controller = Arc::new(Mutex::new(tools));
             let clock = Arc::downgrade(&controller);
             app.manage(controller);
-            app.manage(inbox::Inbox::open(directory.join("notifications.json")));
+            // The panel is made hidden and shows once its page has painted.
+            if let Some(panel) = app.get_webview_window("main") {
+                let _ = panel.set_background_color(Some(reveal::background(app.handle(), panel.theme().ok())));
+                reveal::created(app.handle(), "main");
+            }
+            let notifications = inbox::Inbox::open(directory.join("notifications.json"));
+            // What a past run stated is stated again while it is still true.
+            let _ = notifications.settle(&app.package_info().version.to_string());
+            app.manage(notifications);
+            if moved {
+                inbox::record(
+                    app.handle(),
+                    inbox::NewEntry {
+                        kind: inbox::Kind::Info,
+                        key: "passThroughMoved".into(),
+                        params: [("detail".to_owned(), "passThroughMovedDetail".to_owned())].into(),
+                        route: Some("proxy".into()),
+                        live: false,
+                    },
+                    inbox::Alert::No,
+                    inbox::Repeat::Once,
+                );
+            }
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));
+                // The listeners of desktop apps that still run come back on their ports. The ending Lazy
+                // Worker may hold a port for a moment, so this waits off the startup path.
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    let apps = handle.state::<Controller>().lock().map(|tools| tools.activity.preferences().proxy.apps).unwrap_or_default();
+                    let service = handle.state::<remote::service::Service>();
+                    restoring.restore(remembered, &apps, |route| dispatch::restore_place(&service, route), &proxy::SystemDesktop, RESTORE_WAIT);
+                });
+                // A client through the Pass-through of a device needs the service, so it opens after it.
+                if !through_devices.is_empty() {
+                    tauri::async_runtime::spawn(dispatch::quick_start_through_devices(app.handle().clone(), through_devices));
+                }
                 app.manage(remote::transfers::Transfers::new(remote::transfers::AppLink(app.handle().clone())));
                 // The mailbox needs the transfers and the service. A folder that cannot be opened leaves it off.
                 match remote::mailbox::Mailbox::open(
@@ -305,6 +438,9 @@ fn main() {
                 tools.set_active(ToolId::Activity, false);
                 tools.set_active(ToolId::Caffeinate, false);
                 tools.set_active(ToolId::Proxy, false);
+                // Every token of a launch ends with the app, and so does every gateway.
+                #[cfg(unix)]
+                tools.providers.stop_all();
                 tools.reconcile_lid();
             };
         }

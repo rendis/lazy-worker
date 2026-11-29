@@ -1,25 +1,36 @@
 import "./devices.css";
 import {
-  desktop, type ActionSchedule, type Controller, type ControllerPermission, type DeviceKind, type DevicesOverview,
-  type DiscoveredDevice, type KeysWarning, type ProxyNetwork, type RemoteApp, type RemoteDevice, type RemoteLogEntry, type RemoteTool,
-  type SavedAction, type ScreenSharing, type ShellState, type Statuses, type MailboxParty, type MailboxSummary,
+  desktop, levelAllows, type AccessLevel, type CapabilityId, type ActionSchedule, type Controller, type ControllerPermission, type DeclaredCapability,
+  type DeviceKind, type DevicesOverview,
+  type BridgeChoice, type DiscoveredDevice, type HubShare, type KeysWarning, type MailboxParty, type MailboxSummary, type ProxyNetwork, type RemoteApp, type RemoteDevice,
+  type RemoteLogEntry, type RemoteTool, type SavedAction, type ScreenSharing, type ShellState, type Statuses,
 } from "./desktop";
 import { mountActionWindows, type Target } from "./device-actions";
 import { mountFilesExplorer } from "./device-explorer";
 import { mailboxBlocked } from "./mailbox";
 import { mountFilesGrantWindow } from "./device-files";
 import { mountShellWindow } from "./device-shell";
+import { levelChoice, levels, mountCapabilityWindow } from "./device-capabilities";
 import { formatBytes, type FilesGrant, type FileShare } from "./files";
 import guideImage13 from "./assets/guide/remote-login-13.png";
 import { messages, type Language, type Message } from "./messages";
 import { tools } from "./modules";
-import { h, icon, type Child } from "./proxy";
-import { enterNode, fadeText, only, setHidden } from "./motion";
-import { mountTabs } from "./tabs";
+import { anyIcon } from "./cards";
+import { collapse, disclosure, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
+import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
+import { tabset, type TabSpec } from "./tabs";
+import { mountWindow } from "./windows";
+import { connectVisual, resultPanel } from "./success";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
 import { age, formatClock, formatCountdown, formatMoment, formatSession, type AgeUnit } from "./time";
 
 // Every name and text below comes from data that other devices will send, so it is only ever set as text.
+/** The least time a loader shows, in milliseconds, so a fast answer never flashes it. */
+const MIN_LOADING = 2000;
+/** How long the result of a pairing that worked stays before its window closes by itself, in milliseconds. */
+const RESULT_CLOSE = 8000;
+/** The least width the name of a controller keeps before the row gives up words. */
+const MIN_NAME_WIDTH = 100;
 const openKey = "lazy-worker-devices-open";
 /** How often the app checks whether each paired device answers, while the view shows, in milliseconds. */
 const reachPoll = 5000;
@@ -39,6 +50,10 @@ const appPoll = 5000;
 /** How long an application gets to show as open after the device accepted the request. */
 const openSettle = 1000;
 const closeDelay = 300;
+/** How often what is shared with an open device is read again, in milliseconds. It tells whether its connections are ready. */
+const sharePoll = 3000;
+/** How long after a change of what is shared it is read again, so the connections that opened show as ready. */
+const shareSettle = 1600;
 /** How often the tools of an open device are read, in milliseconds. */
 const toolPoll = 2000;
 /** How often the session of an open device is read again, in milliseconds. It tells what the device allows and whether its shell is on. */
@@ -51,35 +66,32 @@ const settleDelay = 260;
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
-/** The least width of a name in a controller row, in pixels. Keep it equal to the `min-width` of `.controller-row .device-row-text`. */
-const MIN_NAME_WIDTH = 120;
-/** `hint` says in one sentence what the permission allows. It shows in the pairing window and as the tip of the chip. */
-const permissions: { id: ControllerPermission; icon: string; label: Message; hint?: Message }[] = [
-  { id: "control", icon: "layout-grid", label: "permControl", hint: "permControlHint" },
-  { id: "applications", icon: "app-window", label: "permApplications", hint: "permApplicationsHint" },
-  { id: "actions", icon: "play", label: "permActions", hint: "permActionsHint" },
-  { id: "mailbox", icon: "mail", label: "permMailbox", hint: "permMailboxHint" },
-  { id: "files", icon: "folder", label: "permFiles", hint: "permFilesHint" },
-  { id: "shell", icon: "terminal", label: "permShell" },
+/** The width a name in a controller row keeps before the level and the chips give up their words, in pixels. */
+/**
+ * What the person here allows apart from the level: the screen, and what is granted for a time. `hint` says in one
+ * sentence what it allows, as the tip of the chip.
+ */
+const permissions: { id: Exclude<ControllerPermission, "mailbox">; icon: string; label: Message; hint?: Message }[] = [
   { id: "screen", icon: "monitor", label: "permScreen", hint: "permScreenHint" },
+  { id: "files", icon: "folder", label: "permFiles", hint: "permFilesHint" },
+  { id: "shell", icon: "terminal", label: "permShell", hint: "permShellHint" },
 ];
 /** The outcomes that the log shows in words. Any other one shows as it is. */
 const logOutcomes: Record<string, Message> = {
   ok: "remoteOutcomeOk", notPermitted: "remoteOutcomeNotPermitted", localOnly: "remoteOutcomeLocalOnly",
   notPaired: "remoteOutcomeNotPaired", badRequest: "remoteOutcomeBadRequest", failed: "remoteOutcomeFailed",
-  stopped: "remoteOutcomeStopped", timedOut: "remoteOutcomeTimedOut", skipped: "remoteOutcomeSkipped",
+  stopped: "remoteOutcomeStopped", idle: "remoteOutcomeIdle", timedOut: "remoteOutcomeTimedOut", skipped: "remoteOutcomeSkipped",
 };
 /** The codes that a failed pairing can end with, in plain words. Any other code shows the generic text. */
 const pairErrors: Record<string, Message> = {
   wrongCode: "pairWrongCode", pairingCodeInvalid: "pairCodeShort", pairingClosed: "pairClosedThere", pairingBusy: "pairBusy",
   pairingHostMismatch: "pairHostMismatch", pairingFailed: "pairFailed", pairingSaveFailed: "pairSaveFailed", pairingSelf: "pairSelf",
-  sshUnreachable: "pairUnreachable", sshDenied: "pairDenied", sshTimeout: "pairTimeout", pairingTimeout: "pairTimeout",
+  sshUnreachable: "pairUnreachable", sshRefused: "pairRemoteOff", sshDenied: "pairDenied", sshTimeout: "pairTimeout", pairingTimeout: "pairTimeout",
   sshHostKeyChanged: "pairHostKeyChanged", sshHostKeyUnknown: "pairHostKeyUnknown", destinationInvalid: "addressInvalid",
 };
 /** After these the window does not let the user press Pair again until the user goes back or changes a field. */
 const stopErrors = new Set(["pairingHostMismatch", "sshHostKeyChanged"]);
 const kindIcons: Record<DeviceKind, string> = { laptop: "laptop", desktop: "monitor" };
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 type Host = {
   translate(key: Message): string;
@@ -119,74 +131,62 @@ type LiveDevice = {
   /** What the last read of its Screen Sharing found, and the code that ended it when it failed. */
   screen?: ScreenSharing; screenError?: string;
 };
-type Item = { id: string; self: boolean; name: string; kind: DeviceKind; data: DevicesOverview["thisDevice"] | RemoteDevice };
+type Item = {
+  id: string; self: boolean; name: string; kind: DeviceKind;
+  /** A device forgotten while out of reach, which this Mac still asks to take its key out. */
+  leaving?: true;
+  data: DevicesOverview["thisDevice"] | RemoteDevice | DevicesOverview["leaving"][number];
+};
 
 /** Replaces `{name}` markers. A function does the replacing, so a `$` in a name stays as it is. */
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
-}
-
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function setAttribute(node: HTMLElement, name: string, value: string): void {
-  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
-}
-
-type Stored = { open: Record<string, boolean>; tabs: Record<string, string>; recent: Record<string, Record<string, number>> };
+type Stored = { tabs: Record<string, string>; recent: Record<string, Record<string, number>> };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
- * The open device and the last tab of each device are a per-viewer convenience: the view works without storage.
- * Older data was one flat map of rows and sections to booleans. Its section keys have no use now, and are dropped.
+ * The last tab of each device and the applications used last are a per-viewer convenience: the view works without
+ * storage. Every device starts closed, so older data that kept which one was open is not read.
  */
 function readStored(): Stored {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(openKey) ?? "{}");
-    if (!isRecord(stored)) return { open: {}, tabs: {}, recent: {} };
-    const nested = isRecord(stored.open) || isRecord(stored.tabs);
-    const open = nested ? stored.open : stored;
-    const tabs = nested ? stored.tabs : {};
+    if (!isRecord(stored)) return { tabs: {}, recent: {} };
     return {
-      open: Object.fromEntries(Object.entries(isRecord(open) ? open : {})
-        .filter(([key, value]) => typeof value === "boolean" && !key.includes("/"))) as Record<string, boolean>,
-      tabs: Object.fromEntries(Object.entries(isRecord(tabs) ? tabs : {})
+      tabs: Object.fromEntries(Object.entries(isRecord(stored.tabs) ? stored.tabs : {})
         .filter(([, value]) => typeof value === "string")) as Record<string, string>,
       recent: Object.fromEntries(Object.entries(isRecord(stored.recent) ? stored.recent : {}).flatMap(([device, apps]) => isRecord(apps)
         ? [[device, Object.fromEntries(Object.entries(apps).filter(([, time]) => typeof time === "number"))]] : [])) as Record<string, Record<string, number>>,
     };
   } catch {
-    return { open: {}, tabs: {}, recent: {} };
+    return { tabs: {}, recent: {} };
   }
-}
-
-/** At most one device is open. The last one that was opened stays open, and `this` counts as the oldest. */
-function oneOpen(stored: Record<string, boolean>): Record<string, boolean> {
-  const keys = Object.keys(stored);
-  if (!keys.includes("this")) keys.unshift("this");
-  const next = { ...stored };
-  let open: string | undefined;
-  for (const key of keys) {
-    if (!(stored[key] ?? key === "this")) continue;
-    if (open !== undefined) next[open] = false;
-    open = key;
-  }
-  return next;
 }
 
 export function mountDevices(host: Host) {
   const t = host.translate;
   const deviceList = document.getElementById("device-list")!;
+  const view = deviceList.closest<HTMLElement>("[data-module-view]")!;
   // The heading of the view has a backing only while the list scrolls under it.
   const heading = document.querySelector<HTMLElement>(".devices-header")!;
   const scroller = document.querySelector("main")!;
   scroller.addEventListener("scroll", () => heading.toggleAttribute("data-stuck", scroller.scrollTop > 12), { passive: true });
   const addButton = document.getElementById("add-device") as HTMLButtonElement;
   const addTip = addButton.parentElement!;
+  // The other way into pairing: let another Mac control this one. It shows the code while the window waits.
+  const allowButton = document.getElementById("allow-control") as HTMLButtonElement;
+  const allowTip = allowButton.parentElement!;
+  const allowLabel = document.getElementById("allow-control-label")!;
+  /** Opens the Access tab of this device and puts the focus on Turn on remote access. Set when its card is built. */
+  let revealAccess: (() => void) | undefined;
+  /** Set when Allow control led to the Access tab, so the pairing window opens once remote access is on. */
+  let pairAfterAccess = false;
+  /** Whether this device must turn remote access on before another Mac can pair with it. */
+  const accessMissing = (): boolean => {
+    const remote = overview?.thisDevice.remoteAccess;
+    return !remote || remote.remoteLogin === "off" || remote.userAllowed === false || remote.passwordLogin !== "blocked";
+  };
 
   const appsWindow = document.getElementById("device-apps-window")!;
   const appsList = document.getElementById("device-apps-list")!;
@@ -209,9 +209,10 @@ export function mountDevices(host: Host) {
   /** What this device found about its own Screen Sharing. Nothing until the first answer. */
   let localScreen: ScreenSharing | undefined;
   let enablingScreen = false;
+  /** Set when the person here just turned Screen Sharing on, so the row offers to let a controller open it. */
+  let offerScreen = false;
   /** Which service the guide window explains. */
   let guideKind: "login" | "screen" = "login";
-  let guideTrigger: HTMLElement | undefined;
   let requested = 0;
   /** What waits for a second click: a device id, or `cut` for all access. Only one thing waits at a time. */
   let confirming: string | undefined;
@@ -222,7 +223,8 @@ export function mountDevices(host: Host) {
   let logVersion = 0;
   let logTicker: number | undefined;
   const storedState = readStored();
-  let opened = oneOpen(storedState.open);
+  /** Which device is open. Every device starts closed, also this one, and all close when the person leaves the view. */
+  let opened: Record<string, boolean> = { this: false };
   /** The last tab of each device, by key. */
   let tabChoices = storedState.tabs;
   /** When an application was last opened from here, by device and bundle identifier. */
@@ -244,7 +246,6 @@ export function mountDevices(host: Host) {
   const readingApps = new Set<string>();
   let appTicker: number | undefined;
   let appsDevice: string | undefined;
-  let appsTrigger: HTMLElement | undefined;
   let appsSignature = "";
   let appsRows = new Map<string, WindowRow>();
   const appsNote = h("li", { class: "setting-note", hidden: true });
@@ -259,16 +260,38 @@ export function mountDevices(host: Host) {
   /** The devices whose Refresh button was pressed and has not finished. */
   const refreshing = new Set<string>();
   let reachTicker: number | undefined;
+  /** The provider servers of this Mac, which it can share with a device. The names are its own. */
+  let providerServers: { id: string; name: string; icon: string }[] = [];
+  /** The devices whose change of what is shared is on its way, with how many. */
+  const savingShares = new Map<string, number>();
+  let shareTicker: number | undefined;
 
   function isOpen(key: string, fallback = false): boolean {
     return opened[key] ?? fallback;
   }
 
+  // Leaving the view closes every device, so it opens again with all of them closed. The view is hidden then, so
+  // nothing animates.
+  new MutationObserver(() => {
+    if (!view.hidden) return;
+    for (const key of new Set([...Object.keys(opened), ...disclosures.keys(), "this"])) {
+      if (!isOpen(key)) continue;
+      remember(key, false);
+      disclosures.get(key)?.(false, false);
+    }
+    // A closed device stops its reading.
+    watchTools(true);
+    watchApps(true);
+    watchActions(true);
+    watchSessions(true);
+    watchLog(true);
+  }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
+
   function persist(): void {
     try {
-      localStorage.setItem(openKey, JSON.stringify({ open: opened, tabs: tabChoices, recent: recentApps }));
+      localStorage.setItem(openKey, JSON.stringify({ tabs: tabChoices, recent: recentApps }));
     } catch {
-      // Without storage the rows still open and close. They only start closed next time.
+      // Without storage the rows still open and close, and each device starts at its first tab.
     }
   }
 
@@ -327,22 +350,14 @@ export function mountDevices(host: Host) {
   }
 
   /** Texts of the windows. They are set again when the language changes. */
-  const labelled: (() => void)[] = [];
-  function bind<T extends HTMLElement>(node: T, key: Message, attribute?: string): T {
-    const apply = (): void => {
-      if (attribute) setAttribute(node, attribute, t(key));
-      else setText(node, t(key));
-    };
-    apply();
-    labelled.push(apply);
-    return node;
-  }
+  const words = labels(t);
+  const { bind, track } = words;
 
   function bindTip(control: { root: HTMLElement; button: HTMLButtonElement }, key: Message): void {
-    labelled.push(() => {
+    track(() => {
       setTip(control.root, t(key));
       setAttribute(control.button, "aria-label", t(key));
-    });
+    }, false);
   }
 
   const windows = mountActionWindows({
@@ -361,6 +376,11 @@ export function mountDevices(host: Host) {
     changed: () => void refresh(),
   });
 
+  const capabilityWindow = mountCapabilityWindow({
+    translate: key => host.translate(key),
+    refreshIcons: () => host.refreshIcons(),
+  });
+
   const fileGrants = mountFilesGrantWindow({
     translate: key => host.translate(key),
     language: () => host.language(),
@@ -369,6 +389,9 @@ export function mountDevices(host: Host) {
     changed: () => void refresh(),
     home: () => overview?.thisDevice.home ?? null,
   });
+
+  /** The names of the provider servers of this Mac, for the log. */
+  let providerNames = new Map<string, string>();
 
   const explorer = mountFilesExplorer({
     translate: key => host.translate(key),
@@ -399,6 +422,7 @@ export function mountDevices(host: Host) {
     const count = h("span", { class: "mailbox-count", "aria-hidden": "true", hidden: true });
     base.button.append(count);
     base.button.setAttribute("aria-haspopup", "dialog");
+    base.root.classList.add("mailbox-tip");
     return {
       ...base,
       /** Shows the count of what is new. With `blocked`, the button is off and its wrapper's tip says why. */
@@ -413,30 +437,11 @@ export function mountDevices(host: Host) {
     };
   }
 
-  function playButton(label: string, tip: string) {
-    const button = h("button", { type: "button", class: "round-button", "aria-label": label }, icon("play"));
-    return { root: h("span", { class: "tip", "data-tip": tip }, button), button };
-  }
-
-  /** A closed note that opens over a short time. The last text stays while it closes. */
-  function note(text: string, warning = false) {
-    const paragraph = h("p", { class: "setting-note" }, text);
-    if (warning) paragraph.setAttribute("data-warning", "");
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, paragraph));
-    return {
-      root,
-      set(value: string): void {
-        fadeText(paragraph, value);
-      },
-      show(open: boolean): void {
-        root.toggleAttribute("data-open", open);
-        root.toggleAttribute("inert", !open);
-      },
-    };
-  }
-
-  /** The row that opens and closes `body`. A button over the whole row keeps the row's own buttons clickable. */
-  function disclosure(key: string, head: HTMLElement, label: HTMLElement, body: HTMLElement, fallback = false): HTMLButtonElement {
+  /**
+   * The device row that opens and closes `body`, one open device per list. A button over the whole row keeps the row's own
+   * buttons clickable, so the trigger holds no chevron and the head shows it. Other disclosures use `disclosure` in `src/dom.ts`.
+   */
+  function deviceDisclosure(key: string, head: HTMLElement, label: HTMLElement, body: HTMLElement, fallback = false): HTMLButtonElement {
     const id = `device-panel-${++sequence}`;
     label.id = `${id}-label`;
     body.id = id;
@@ -449,8 +454,7 @@ export function mountDevices(host: Host) {
     const apply = (open: boolean, animate: boolean): void => {
       window.clearTimeout(settling);
       head.toggleAttribute("data-open", open);
-      body.toggleAttribute("data-open", open);
-      body.toggleAttribute("inert", !open);
+      setCollapse(body, open);
       toggle.setAttribute("aria-expanded", String(open));
       if (open && animate && !reducedMotion.matches) {
         body.removeAttribute("data-settled");
@@ -533,10 +537,10 @@ export function mountDevices(host: Host) {
     });
     bind(input, label, "placeholder");
     bind(input, label, "aria-label");
-    labelled.push(() => {
+    track(() => {
       setTip(clear.root, t("clearSearch"));
       setAttribute(clear.button, "aria-label", t("clearSearch"));
-    });
+    }, false);
     searches.add(() => {
       if (input.value === "") return false;
       input.value = "";
@@ -546,30 +550,10 @@ export function mountDevices(host: Host) {
     return { root, query: (): string => input.value.trim().toLocaleLowerCase() };
   }
 
-  type TabSpec = { id: string; title: Message; panel: HTMLElement };
-
-  /**
-   * The tabs of a device: a bar that looks like the app's segmented choices, and one visible panel under it.
-   * The choice is kept for the device. `mountTabs` gives the bar its behavior.
-   */
-  function tabset(key: string, label: string, specs: readonly TabSpec[], summaries: boolean, onSelect: (id: string) => void) {
-    const base = `device-tabs-${++sequence}`;
-    const bar = h("div", { class: "segments tab-segments", role: "tablist", "aria-label": label });
-    bar.toggleAttribute("data-summaries", summaries);
-    const container = h("div", { class: "tab-panels" });
-    for (const spec of specs) {
-      spec.panel.classList.add("tab-panel");
-      spec.panel.setAttribute("role", "tabpanel");
-      spec.panel.id = `${base}-${spec.id}`;
-      spec.panel.setAttribute("aria-labelledby", `${base}-${spec.id}-tab`);
-      container.append(spec.panel);
-      bar.append(h("button", {
-        type: "button", role: "tab", id: `${base}-${spec.id}-tab`, "aria-controls": spec.panel.id, "data-tab": spec.id,
-        "aria-selected": "false", tabindex: "-1",
-      }, h("span", { class: "tab-title" }, t(spec.title)), h("span", { class: "tab-summary" })));
-    }
-    bar.append(h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-    const tabs = mountTabs(bar, specs.map(spec => spec.panel), {
+  /** The tabs of a device. The choice is kept for the device. */
+  function deviceTabs(key: string, label: string, specs: readonly TabSpec[], summaries: boolean, onSelect: (id: string) => void) {
+    const tabs = tabset({
+      id: `device-tabs-${++sequence}`, label, translate: t, tabs: specs, summaries,
       initial: tabOf(key, specs.map(spec => spec.id)),
       onSelect: id => {
         tabChoices = { ...tabChoices, [key]: id };
@@ -577,9 +561,12 @@ export function mountDevices(host: Host) {
         onSelect(id);
       },
     });
+    // Each tab is as wide as its icon, words, and badge, so a long one such as Tools 1/3 is never cut.
+    tabs.bar.setAttribute("data-fit", "");
     return {
-      root: h("div", { class: "device-tabs", "data-device": key === "this" ? "this" : "other" }, bar, container),
+      root: h("div", { class: "device-tabs", "data-device": key === "this" ? "this" : "other" }, tabs.bar, tabs.panels),
       selected: tabs.selected,
+      select: tabs.select,
       summary: tabs.summary,
     };
   }
@@ -777,27 +764,21 @@ export function mountDevices(host: Host) {
 
   const actionSignature = (action: SavedAction): string => JSON.stringify([host.language(), action.name]);
 
-  /** Saves the three permissions that can change here. The shell is turned on at the device itself. */
-  async function setPermission(controller: Controller, id: ControllerPermission, on: boolean): Promise<void> {
-    const next = { ...controller.permissions, [id]: on };
+  /** Saves the level and the screen of a device. A level without the mailbox drops what waits for that device. */
+  async function setPermissions(controller: Controller, level: AccessLevel, screen: boolean): Promise<void> {
     try {
-      await desktop.setPeerPermissions(controller.id, {
-        control: next.control, applications: next.applications, actions: next.actions, screen: next.screen,
-      });
+      await desktop.setPeerPermissions(controller.id, { level, screen });
     } catch (error) {
       host.fail(error);
+      throw error;
+    } finally {
+      await refresh();
     }
-    await refresh();
   }
 
-  /** The mailbox has its own switch. Turning it off drops what waits for that device. */
-  async function setMailbox(controller: Controller, on: boolean): Promise<void> {
-    try {
-      await desktop.setPeerMailbox(controller.id, on);
-    } catch (error) {
-      host.fail(error);
-    }
-    await refresh();
+  /** The capabilities that a level can grant, as the app lists them. */
+  function registry(): DeclaredCapability[] {
+    return overview?.thisDevice.capabilities ?? [];
   }
 
   async function removeController(controller: Controller): Promise<void> {
@@ -813,12 +794,14 @@ export function mountDevices(host: Host) {
   async function forgetRemote(device: RemoteDevice): Promise<void> {
     confirming = undefined;
     try {
-      const { removeOnDevice } = await desktop.forgetDevice(device.id);
+      const { removeOnDevice, pending } = await desktop.forgetDevice(device.id);
       const { [device.id]: _forgotten, ...rest } = recentApps;
       recentApps = rest;
       persist();
-      // This device cannot take its own key out of the other one, so the user has to do it there.
+      // A device that answered took the key out itself. One out of reach is asked when it is back. An
+      // older version does not know the request, so the person removes the key there.
       if (removeOnDevice) host.notify("forgetRemoveThere");
+      else if (pending) host.notify("forgetPending");
     } catch (error) {
       host.fail(error);
     }
@@ -882,17 +865,42 @@ export function mountDevices(host: Host) {
       filesChip?.focus();
     });
     let filesChip: HTMLButtonElement | undefined;
+    // A level without the mailbox deletes what waits for that device, so the row asks first when something does.
+    let waiting: AccessLevel | undefined;
     const mailboxConfirm = confirmButtons(t("mailboxTurnOff"), () => {
       confirming = undefined;
-      void setMailbox(current, false);
+      const level = waiting;
+      waiting = undefined;
+      if (level) void setPermissions(current, level, current.permissions.screen).catch(() => undefined);
     }, () => {
       confirming = undefined;
+      waiting = undefined;
       render();
-      mailboxChip?.focus();
+      level.group.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
     });
     mailboxConfirm.cancel.root.dataset.tip = t("mailboxKeep");
     mailboxConfirm.cancel.button.setAttribute("aria-label", t("mailboxKeep"));
-    let mailboxChip: HTMLButtonElement | undefined;
+    /** Applies a level, or asks first when it ends a mailbox that holds something. */
+    const apply = (next: AccessLevel): Promise<void> => {
+      if (current.permissions.mailbox && !levelAllows(next, "mailbox") && (mailboxOf({ peer: current.id })?.pending ?? 0) > 0) {
+        waiting = next;
+        confirming = `mailbox:${current.id}`;
+        render();
+        mailboxConfirm.cancel.button.focus();
+        return Promise.resolve();
+      }
+      return setPermissions(current, next, current.permissions.screen);
+    };
+    const level = levelChoice(t, (kind, from) => {
+      if (kind !== "custom") {
+        if (kind !== current.permissions.level.kind) void apply({ kind }).catch(() => undefined);
+        return;
+      }
+      // Custom brings back its last list at once, and opens its window each time, so the person changes the list there.
+      const list = current.permissions.level.kind === "custom" ? current.permissions.level.capabilities : current.permissions.custom;
+      if (current.permissions.level.kind !== "custom") void apply({ kind: "custom", capabilities: list }).catch(() => undefined);
+      capabilityWindow.open(current.name, registry(), list, from, capabilities => apply({ kind: "custom", capabilities }));
+    });
     const chips = permissions.map(permission => {
       const label = h("span", { class: "chip-label" }, t(permission.label));
       // The time that a shell or files end at, as a short suffix. The label and the suffix stay on one line.
@@ -903,20 +911,10 @@ export function mountDevices(host: Host) {
       const wrapper = h("span", { class: "tip" }, chip);
       if (permission.id === "shell") shellChip = chip;
       if (permission.id === "files") filesChip = chip;
-      if (permission.id === "mailbox") mailboxChip = chip;
       chip.addEventListener("click", () => {
         const on = chip.getAttribute("aria-pressed") === "true";
-        if (permission.id === "mailbox") {
-          // Turning it off deletes what waits for that device, so the row asks first when something does.
-          if (on && (mailboxOf({ peer: current.id })?.pending ?? 0) > 0) {
-            confirming = `mailbox:${current.id}`;
-            render();
-            mailboxConfirm.cancel.button.focus();
-          } else {
-            void setMailbox(current, !on);
-          }
-        } else if (permission.id !== "shell" && permission.id !== "files") {
-          void setPermission(current, permission.id, !on);
+        if (permission.id === "screen") {
+          void setPermissions(current, current.permissions.level, !on).catch(() => undefined);
         } else if (on) {
           // Turning the shell or the files off asks first, in the row.
           confirming = `${permission.id}:${current.id}`;
@@ -958,14 +956,40 @@ export function mountDevices(host: Host) {
     const root = h("div", { class: "device-row controller-row" },
       kindIcon(controller.kind),
       text,
-      chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
-    /** Chips show their words while the row has room for them and the name keeps its least width. Otherwise they show their icons and times. */
-    const fit = (): void => {
-      if (!root.isConnected || root.clientWidth === 0) return;
-      root.removeAttribute("data-compact");
-      // The name column has a least width. When the chips push it down to it, they have no room for their words.
-      if (text.offsetWidth <= MIN_NAME_WIDTH) root.setAttribute("data-compact", "");
+      level.group, chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
+    /**
+     * The row is one line, and it shows whole words or icons, never cut words. `need` holds the width that the row
+     * without its name takes at each stage: all words, the chips as icons, then the level as icons too (Custom keeps its
+     * count). A copy of the row measures it outside the layout, so the stage follows only the width of the row, and a
+     * hover or a stage change can never measure again and flicker.
+     */
+    const stages = ["", "chips", "all"] as const;
+    let need: number[] = [];
+    const measure = (): void => {
+      if (!root.isConnected || !root.parentElement) return;
+      const probe = root.cloneNode(true) as HTMLElement;
+      probe.querySelector(".device-row-text")?.remove();
+      probe.classList.add("row-probe");
+      probe.setAttribute("aria-hidden", "true");
+      root.parentElement.append(probe);
+      need = stages.map(stage => {
+        if (stage) probe.setAttribute("data-compact", stage); else probe.removeAttribute("data-compact");
+        return probe.getBoundingClientRect().width;
+      });
+      probe.remove();
     };
+    const fit = (): void => {
+      if (root.clientWidth === 0) return;
+      if (need.length === 0) measure();
+      if (need.length === 0) return;
+      const gap = parseFloat(getComputedStyle(root).columnGap) || 0;
+      const room = root.clientWidth - MIN_NAME_WIDTH - gap;
+      const at = need.findIndex(width => width <= room);
+      const stage = stages[at === -1 ? stages.length - 1 : at];
+      if ((root.getAttribute("data-compact") ?? "") === stage) return;
+      if (stage) root.setAttribute("data-compact", stage); else root.removeAttribute("data-compact");
+    };
+    const refit = (): void => { need = []; fit(); };
     new ResizeObserver(fit).observe(root);
     return {
       root,
@@ -973,6 +997,7 @@ export function mountDevices(host: Host) {
         current = next;
         fadeText(detail, next.connected ? t("connectedNow")
           : next.lastAccess === null ? t("noAccessYet") : fill(t("lastAccess"), { age: elapsed(next.lastAccess) }));
+        level.show(next.permissions.level, registry().length, next.permissions.custom);
         for (const { permission, chip, suffix, wrapper } of chips) {
           const on = next.permissions[permission.id] === true;
           setAttribute(chip, "aria-pressed", String(on));
@@ -988,15 +1013,13 @@ export function mountDevices(host: Host) {
           setAttribute(chip, "aria-label", full);
           setTip(wrapper, permission.hint ? `${full}. ${t(permission.hint)}` : full);
         }
-        fit();
-        // The times fade to their new text, so the width is measured once more after they did.
-        window.setTimeout(fit, 400);
         const removing = confirming === next.id;
         const turningOff = confirming === `shell:${next.id}`;
         const turningFilesOff = confirming === `files:${next.id}`;
         const turningMailboxOff = confirming === `mailbox:${next.id}`;
         fadeText(mailboxOffText, fill(t("mailboxOffConfirm"), { n: mailboxOf({ peer: next.id })?.pending ?? 0 }));
-        const normal = [chipBox, mailbox.root, remove.root];
+        const normal = [level.group, chipBox, mailbox.root, remove.root];
+
         only([...normal, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm],
           removing ? [confirm] : turningOff ? [offConfirm] : turningFilesOff ? [filesOffConfirm]
             : turningMailboxOff ? [mailboxOffConfirm] : normal);
@@ -1004,6 +1027,9 @@ export function mountDevices(host: Host) {
         mailbox.root.toggleAttribute("data-absent", !next.permissions.mailbox);
         mailbox.button.inert = !next.permissions.mailbox;
         mailbox.set(mailboxOf({ peer: next.id })?.unread ?? 0);
+        refit();
+        // The times fade to their new text, so the row is measured once more after they did.
+        window.setTimeout(refit, 400);
       },
     };
   }
@@ -1042,20 +1068,25 @@ export function mountDevices(host: Host) {
     const cutNote = h("p", { class: "setting-note access-note", role: "status", hidden: true }, bind(h("span"), "cutAllRemoteLoginOn"));
     const enableLabel = h("span", {}, t("remoteAccessEnable"));
     const enable = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("power"), enableLabel);
+    // Each way to change remote access says in its tip what it does.
+    const enableTip = h("span", { class: "tip" }, enable);
     const sharing = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
-    const passwords = iconButton(t("allowPasswordsAgain"), "shield-off");
-    const passwordButtons = confirmButtons(t("allowPasswordsAccept"), () => { void allowPasswords(); }, () => {
+    // Remote access turns off with one clear button, which asks first in the row.
+    const disableLabel = bind(h("span"), "remoteAccessDisable");
+    const disable = h("button", { type: "button", class: "access-action outline" }, icon("power"), disableLabel);
+    const passwords = { root: h("span", { class: "tip" }, disable), button: disable };
+    const passwordButtons = confirmButtons(t("remoteAccessDisableAccept"), () => { void disableAccess(); }, () => {
       confirming = undefined;
       render();
       passwords.button.focus();
     });
     const passwordConfirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("allowPasswordsConfirm")), passwordButtons.accept.root, passwordButtons.cancel.root);
+      bind(h("span", { class: "setting-note" }), "remoteAccessDisableConfirm"), passwordButtons.accept.root, passwordButtons.cancel.root);
     const access = {
       root: h("div", { class: "setting-row device-access" },
         icon("shield-check"),
         h("div", { class: "access-text" }, accessLabel, accessNote, cutNote),
-        h("div", { class: "device-end" }, enable, sharing.root, passwords.root, passwordConfirm)),
+        h("div", { class: "device-end" }, enableTip, sharing.root, passwords.root, passwordConfirm)),
     };
     enable.addEventListener("click", () => { void enableAccess(enable); });
     sharing.button.addEventListener("click", () => { void openSharing(); });
@@ -1073,25 +1104,38 @@ export function mountDevices(host: Host) {
     const screenEnableLabel = h("span", {}, t("screenSharingEnable"));
     const screenEnable = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("power"), screenEnableLabel);
     const screenSettings = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
+    // Right after Screen Sharing turns on, one button lets the device that controls this one open it.
+    // With more than one such device, it leads to their list, where the person picks.
+    const screenAllowLabel = h("span", { class: "screen-allow-label" });
+    const screenAllow = h("button", { type: "button", class: "access-action screen-allow", "data-attention": "" }, icon("monitor"), screenAllowLabel);
+    const screenAllowTip = h("span", { class: "tip screen-allow-tip", hidden: true }, screenAllow);
+    let screenFor: Controller | undefined;
     const screenRow = h("div", { class: "setting-row device-access" },
       icon("monitor"),
       h("div", { class: "access-text" }, screenLabel, screenNote),
-      h("div", { class: "device-end" }, screenEnable, screenSettings.root));
+      h("div", { class: "device-end" }, screenEnable, screenAllowTip, screenSettings.root));
     screenEnable.addEventListener("click", () => { void enableScreen(screenEnable); });
+    screenAllow.addEventListener("click", () => {
+      offerScreen = false;
+      if (screenFor) void setPermissions(screenFor, screenFor.permissions.level, true).catch(() => undefined);
+      else {
+        render();
+        tabs.select("who", true);
+      }
+    });
     screenSettings.button.addEventListener("click", () => { void openScreenSettings(); });
     const pairingLabel = h("span", { class: "setting-label" }, t("addDeviceTitle"));
-    const pairingState = h("p", { class: "setting-note pairing-state" });
-    const pairingButtonLabel = h("span", {}, t("pairButton"));
-    const pairingButton = h("button", { type: "button", class: "access-action", "aria-haspopup": "dialog" },
-      icon("lock-keyhole-open"), pairingButtonLabel);
-    const pairingTip = h("span", { class: "tip" }, pairingButton);
+    // The count of paired devices leads to the Permissions tab, where each of them is listed.
+    const pairingCount = h("span", {});
+    const pairingLink = h("button", { type: "button", class: "paired-link" }, pairingCount, icon("chevron-right"));
+    const pairingState = h("p", { class: "setting-note pairing-state" }, pairingLink);
+    pairingLink.addEventListener("click", () => tabs.select("who", true));
+    // Allow control, at the top of the view, opens the window. This row says how many devices are paired.
     const pairingRow = h("div", { class: "setting-row device-access" },
       icon("lock-keyhole"),
-      h("div", { class: "access-text" }, pairingLabel, pairingState),
-      h("div", { class: "device-end" }, pairingTip));
-    pairingButton.addEventListener("click", () => openPairWindow(pairingButton));
+      h("div", { class: "access-text" }, pairingLabel, pairingState));
 
-    const socketNote = note("");
+    const socketNote = note();
     const controllerRows = h("div", { class: "device-rows" });
     const controllerList = list<Controller>(
       controllerRows, controller => JSON.stringify([host.language(), controller.name, controller.kind]), controllerRow);
@@ -1110,7 +1154,14 @@ export function mountDevices(host: Host) {
     const logCount = h("span", { class: "setting-note" });
     const logList = h("ol", { class: "proxy-log device-log-list", "data-mode": "log" });
     const logBody = tabBody(logList, bind(h("p", { class: "setting-note" }), "remoteLogNote"));
-    const controllersBody = tabBody(controllerRows);
+    // With remote access off, the paired Macs stay, but none of them can connect: a warning says so and leads to the
+    // place that turns it on, and their rows dim and take no input, so nothing reads as active.
+    const pausedText = bind(h("span", {}), "controllersPaused");
+    const pausedLabel = bind(h("span", {}), "controllersPausedGo");
+    const pausedGo = h("button", { type: "button", class: "access-action" }, icon("power"), pausedLabel);
+    pausedGo.addEventListener("click", () => revealAccess?.());
+    const pausedBox = collapse(h("div", { class: "controllers-paused" }, icon("lock-keyhole"), pausedText, pausedGo));
+    const controllersBody = tabBody(pausedBox.root, controllerRows);
     let logDrawn = -1;
 
     const cutLabel = h("span", { class: "setting-label" }, t("cutAll"));
@@ -1134,14 +1185,22 @@ export function mountDevices(host: Host) {
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
     const accessBody = tabBody(access.root, screenRow, pairingRow, cut);
-    const tabs = tabset("this", t("tabListThis"), [
-      { id: "access", title: "tabAccess", panel: tabColumn(accessBody) },
-      { id: "who", title: "tabWho", panel: tabColumn(controllersBody) },
+    // Allow control without remote access leads here: the Access tab opens and its Turn on button takes the focus.
+    revealAccess = () => {
+      tabs.select("access", true);
+      window.setTimeout(() => {
+        enable.scrollIntoView({ block: "nearest", behavior: reducedMotion.matches ? "auto" : "smooth" });
+        enable.focus({ preventScroll: true });
+      }, 320);
+    };
+    const tabs = deviceTabs("this", t("tabListThis"), [
+      { id: "access", title: "tabAccess", icon: "shield-check", panel: tabColumn(accessBody) },
+      { id: "who", title: "tabWho", icon: "user-round", panel: tabColumn(controllersBody) },
       {
-        id: "actions", title: "sectionActions",
+        id: "actions", title: "sectionActions", icon: "square-terminal",
         panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root, actionsSummary, addAction.root)),
       },
-      { id: "log", title: "deviceLog", panel: tabColumn(logBody, h("div", { class: "tab-head" }, logCount)) },
+      { id: "log", title: "deviceLog", icon: "scroll-text", panel: tabColumn(logBody, h("div", { class: "tab-head" }, logCount)) },
     ], false, () => {
       watchActions(true);
       watchLog(true);
@@ -1159,24 +1218,30 @@ export function mountDevices(host: Host) {
         const off = remote.remoteLogin === "off";
         const noUser = remote.userAllowed === false;
         const needsTurnOn = off || noUser || remote.passwordLogin !== "blocked";
+        // An older drop-in still keeps passwords out, so pairing stays open. The same prompt updates it.
+        const outdated = !needsTurnOn && remote.managedFile && !remote.managedCurrent;
         const note: Message = off ? "remoteNoteOff" : noUser ? "remoteNoteUser"
           : remote.passwordLogin === "allowed" ? "remoteNotePasswords"
-          : remote.passwordLogin === "unknown" ? "remoteNoteUnknown" : "remoteNoteKeys";
+          : remote.passwordLogin === "unknown" ? "remoteNoteUnknown"
+          : outdated ? "remoteNoteOutdated" : remote.sshProtected ? "remoteNoteProtected" : "remoteNoteKeys";
         fadeText(accessMessage, t(note));
         const warn = noUser || remote.passwordLogin === "allowed";
-        only([warnIcon, okIcon], warn ? [warnIcon] : needsTurnOn ? [] : [okIcon]);
+        only([warnIcon, okIcon], warn ? [warnIcon] : needsTurnOn || outdated ? [] : [okIcon]);
         accessNote.toggleAttribute("data-warning", warn);
         setTip(accessInfo, t("remoteAccessHelp"));
         setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
-        fadeText(enableLabel, t(enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
-        setHidden(enable, !needsTurnOn);
+        fadeText(enableLabel, t(outdated ? (enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
+          : enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
+        setHidden(enableTip, !needsTurnOn && !outdated);
+        setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : "remoteAccessEnableTip"));
+        setTip(passwords.root, t("remoteAccessDisableTip"));
         if (enable.disabled !== enabling) enable.disabled = enabling;
         enable.toggleAttribute("data-attention", !enabling);
         enable.setAttribute("aria-busy", String(enabling));
         if (afterCut && (off || data.controllers.length > 0)) afterCut = false;
         setHidden(cutNote, !afterCut);
         setHidden(sharing.root, !(off || noUser || afterCut));
-        const canAllow = !needsTurnOn && remote.managedFile;
+        const canAllow = remote.remoteLogin === "on";
         if (confirming === "passwords" && !canAllow) confirming = undefined;
         only([passwords.root, passwordConfirm],
           canAllow && confirming === "passwords" ? [passwordConfirm] : canAllow ? [passwords.root] : []);
@@ -1196,6 +1261,16 @@ export function mountDevices(host: Host) {
         screenEnable.toggleAttribute("data-attention", !enablingScreen);
         screenEnable.setAttribute("aria-busy", String(enablingScreen));
         setHidden(screenSettings.root, !(screenOff || screenNoUser));
+        const waiting = data.controllers.filter(controller => !controller.permissions.screen);
+        if (offerScreen && (screen?.on !== true || screenNoUser || waiting.length === 0)) offerScreen = false;
+        screenFor = data.controllers.length === 1 ? waiting[0] : undefined;
+        const allowText = screenFor ? fill(t("screenAllowOne"), { name: screenFor.name }) : t("screenAllowChoose");
+        if (offerScreen) {
+          fadeText(screenAllowLabel, allowText);
+          setTip(screenAllowTip, allowText);
+          setAttribute(screenAllow, "aria-label", allowText);
+        }
+        setHidden(screenAllowTip, !offerScreen);
         syncGuide();
         const paired = data.controllers.length;
         const pairingText = data.pairing.open && data.pairing.expires !== null
@@ -1203,21 +1278,18 @@ export function mountDevices(host: Host) {
           : fill(t(paired === 0 ? "pairedNone" : paired === 1 ? "pairedOne" : "pairedMany"), { count: String(paired) });
         // The countdown changes every second and only sets the text. A change of wording fades.
         const pairingKind = data.pairing.open ? "open" : `closed:${paired}`;
-        if (pairingState.dataset.kind === pairingKind) setText(pairingState, pairingText);
-        else fadeText(pairingState, pairingText);
+        if (pairingState.dataset.kind === pairingKind) setText(pairingCount, pairingText);
+        else fadeText(pairingCount, pairingText);
+        // While the pairing window counts down, or with no device yet, there is nothing to open.
+        const linkOff = data.pairing.open || paired === 0;
+        if (pairingLink.disabled !== linkOff) pairingLink.disabled = linkOff;
         pairingState.dataset.kind = pairingKind;
-        const pairingName = t(data.pairing.open ? "showCode" : "pairButton");
-        fadeText(pairingButtonLabel, pairingName);
-        if (pairingButton.disabled !== needsTurnOn) pairingButton.disabled = needsTurnOn;
-        if (needsTurnOn) setTip(pairingTip, t("pairNeedsAccess"));
-        else pairingTip.removeAttribute("data-tip");
-        setAttribute(pairingButton, "aria-label", needsTurnOn ? t("pairNeedsAccess") : pairingName);
         addAction.disable(localActionsError ? t("actionsUnavailable") : undefined, t("addAction"));
         if (logDrawn !== logVersion) {
           logDrawn = logVersion;
           renderLog(logList, logCount, logBody);
         }
-        if (confirming && confirming !== "cut" && confirming !== "passwords" && !confirming.startsWith("forget:") &&
+        if (confirming && confirming !== "cut" && confirming !== "passwords" && !confirming.startsWith("forget:") && !confirming.startsWith("drop:") &&
           !(confirming.startsWith("action:") && localActions.some(({ id }) => `action:${id}` === confirming)) &&
           !(confirming.startsWith("shell:") && data.controllers.some(({ id, shell }) => `shell:${id}` === confirming && shell !== null)) &&
           !(confirming.startsWith("files:") && data.controllers.some(({ id, files }) => `files:${id}` === confirming && files !== null)) &&
@@ -1227,11 +1299,14 @@ export function mountDevices(host: Host) {
         if (data.controllers.length === 0 && confirming === "cut") confirming = undefined;
         controllerList.sync(data.controllers);
         controllersBody.say(data.controllers.length === 0 ? t("noControllers") : "");
+        const paused = data.remoteAccess.remoteLogin === "off" && data.controllers.length > 0;
+        pausedBox.set(paused);
+        controllerRows.toggleAttribute("data-paused", paused);
+        controllerRows.inert = paused;
         const reason = data.socket.error;
-        socketNote.set(fill(t("socketUnavailable"), {
+        socketNote.set(data.socket.listening ? "" : fill(t("socketUnavailable"), {
           reason: reason && Object.prototype.hasOwnProperty.call(messages.en, reason) ? t(reason as Message) : reason ?? "",
         }));
-        socketNote.show(!data.socket.listening);
         const matching = filterActions(localActions, actionSearch.query());
         actionList.sync(localActionsError ? [] : matching);
         fadeText(actionsSummary, localActionsError ? "" : actionCount(localActions));
@@ -1264,8 +1339,8 @@ export function mountDevices(host: Host) {
   }
 
   function outcomeText(outcome: string): string {
-    const known = logOutcomes[outcome];
-    if (known) return t(known);
+    // An own key only: a word such as `constructor` must not reach the prototype.
+    if (Object.prototype.hasOwnProperty.call(logOutcomes, outcome)) return t(logOutcomes[outcome]);
     return Object.prototype.hasOwnProperty.call(messages.en, outcome) ? t(outcome as Message) : outcome;
   }
 
@@ -1281,6 +1356,16 @@ export function mountDevices(host: Host) {
     if (entry.request === "filesGranted") {
       const [scope, mode] = entry.detail.split(" ");
       return `${t(scope === "disk" ? "filesScopeDisk" : scope === "home" ? "filesScopeHome" : "filesScopeFolders")} · ${t(mode === "readWrite" ? "filesModeWrite" : "filesModeRead")}`;
+    }
+    // A use, a refusal, or a gateway change names its server. Each shows the name the server has here.
+    if (["providerStream", "providerStreamRefused", "providerGatewayOn", "providerGatewayOff"].includes(entry.request)) return providerNames.get(entry.detail) ?? entry.detail;
+    // A shared service names what it was: the Pass-through, or a provider server of this Mac.
+    if (entry.request === "hubShareServed" || entry.request === "hubShareRefused") {
+      if (entry.detail === "passthrough") return t("hubSharePassThrough");
+      if (entry.detail.startsWith("provider:")) {
+        const id = entry.detail.slice("provider:".length);
+        return providerNames.get(id) ?? id;
+      }
     }
     return entry.size === undefined ? entry.detail : `${entry.detail} · ${formatBytes(entry.size, host.language())}`;
   }
@@ -1356,14 +1441,10 @@ export function mountDevices(host: Host) {
     if (starting || now) void readLog();
   }
 
+  // An open window takes Escape first (src/windows.ts). Then Escape drops what waits for a second click.
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    if (explorer.closeTop() || fileGrants.closeTop() || shells.closeTop() || windows.closeTop()) return;
-    if (addOverlay.isOpen()) addOverlay.close();
-    else if (pairOverlay.isOpen()) pairOverlay.close();
-    else if (appsWindow.hasAttribute("data-open")) closeApps();
-    else if (guideWindow.hasAttribute("data-open")) closeGuide();
-    else if (confirming) {
+    if (confirming) {
       confirming = undefined;
       render();
     }
@@ -1379,9 +1460,9 @@ export function mountDevices(host: Host) {
 
   /** Keeps an open guide true to the state, and closes it when the service is ready. */
   function syncGuide(): void {
-    if (!guideWindow.hasAttribute("data-open")) return;
+    if (!guide.isOpen()) return;
     if (guideNeeded()) renderGuide();
-    else closeGuide(false);
+    else guide.close(false);
   }
 
   /** The steps for the user to do in Sharing, when Lazy Worker could not turn a service on by itself. */
@@ -1413,29 +1494,15 @@ export function mountDevices(host: Host) {
       picture && h("img", {
         class: "guide-image", src: guideImage13, alt: t("remoteGuideImageAlt"), width: "470", height: "406",
       })));
-    if (guideBody.firstElementChild && guideWindow.hasAttribute("data-open")) enterNode(guideBody.firstElementChild as HTMLElement);
+    if (guideBody.firstElementChild && guide.isOpen()) enterNode(guideBody.firstElementChild as HTMLElement);
   }
 
+  const guide = mountWindow(guideWindow, guideClose);
   function openGuide(trigger: HTMLElement | undefined, kind: "login" | "screen" = "login"): void {
-    guideTrigger = trigger;
     guideKind = kind;
     renderGuide();
-    guideWindow.setAttribute("data-open", "");
-    guideWindow.inert = false;
-    guideOpen.focus();
+    guide.open(trigger, guideOpen);
   }
-
-  function closeGuide(restoreFocus = true): void {
-    if (!guideWindow.hasAttribute("data-open")) return;
-    guideWindow.removeAttribute("data-open");
-    guideWindow.inert = true;
-    if (restoreFocus && guideTrigger?.isConnected) guideTrigger.focus();
-  }
-
-  guideClose.addEventListener("click", () => closeGuide());
-  guideWindow.addEventListener("pointerdown", event => {
-    if (event.target === guideWindow) closeGuide();
-  });
   guideOpen.addEventListener("click", () => { void (guideKind === "screen" ? openScreenSettings() : openSharing()); });
 
   async function openSharing(): Promise<void> {
@@ -1462,6 +1529,11 @@ export function mountDevices(host: Host) {
     enabling = false;
     await refresh();
     if (guide) openGuide(trigger);
+    // The person came here from Allow control: the pairing window opens now that remote access is on.
+    else if (pairAfterAccess && !accessMissing()) {
+      pairAfterAccess = false;
+      openPairWindow(allowButton);
+    }
   }
 
   async function openScreenSettings(): Promise<void> {
@@ -1495,14 +1567,16 @@ export function mountDevices(host: Host) {
       else if (error !== "adminCanceled") host.fail(error);
     }
     enablingScreen = false;
+    // A Screen Sharing that is on now, with a user who may log in, offers the next step in its row.
+    offerScreen = localScreen?.on === true && localScreen.userAllowed !== false;
     await readLocalScreen();
     if (guide) openGuide(trigger, "screen");
   }
 
-  async function allowPasswords(): Promise<void> {
+  async function disableAccess(): Promise<void> {
     confirming = undefined;
     try {
-      await desktop.allowPasswordLogin();
+      await desktop.disableRemoteAccess();
     } catch (error) {
       if (error !== "adminCanceled") host.fail(error);
     }
@@ -1529,32 +1603,6 @@ export function mountDevices(host: Host) {
     });
   }
 
-  /** The window that opens over the view. It restores the focus to what opened it. */
-  function overlay(shell: HTMLElement, closeButton: HTMLElement, onClose: () => void) {
-    let trigger: HTMLElement | undefined;
-    const api = {
-      isOpen: () => shell.hasAttribute("data-open"),
-      open(from: HTMLElement | undefined, focus: HTMLElement): void {
-        trigger = from;
-        shell.setAttribute("data-open", "");
-        shell.inert = false;
-        focus.focus();
-      },
-      close(restoreFocus = true): void {
-        if (!api.isOpen()) return;
-        shell.removeAttribute("data-open");
-        shell.inert = true;
-        onClose();
-        if (restoreFocus && trigger?.isConnected) trigger.focus();
-      },
-    };
-    closeButton.addEventListener("click", () => api.close());
-    shell.addEventListener("pointerdown", event => {
-      if (event.target === shell) api.close();
-    });
-    return api;
-  }
-
   // ---- Add device: choose a device on this network or type its address, then pair with its code ----
   const addWindow = document.getElementById("add-device-window")!;
   const addBody = document.getElementById("add-device-body")!;
@@ -1567,7 +1615,8 @@ export function mountDevices(host: Host) {
   let scanSequence = 0;
   type Chosen = { name: string; host: string; port: number; pairing: DiscoveredDevice["pairing"] };
   let selected: Chosen | undefined;
-  let step: "choose" | "pair" = "choose";
+  type AddStep = "choose" | "pair" | "done";
+  let step: AddStep = "choose";
   /** The search that repeats while the list shows, so a pairing window that opens later is found. */
   let rescanTimer: number | undefined;
   const rescanEvery = 3000;
@@ -1579,7 +1628,7 @@ export function mountDevices(host: Host) {
 
   const rescan = iconButton(t("addSearchAgain"), "refresh-cw", "outlined");
   bindTip(rescan, "addSearchAgain");
-  const foundNote = note("");
+  const foundNote = note();
   const foundRows = h("div", { class: "device-rows" });
   const foundSignature = (device: Found): string => JSON.stringify([host.language(), device.name, device.host, device.port]);
   const foundList = list<Found>(foundRows, foundSignature, foundRow);
@@ -1589,15 +1638,14 @@ export function mountDevices(host: Host) {
   const otherRows = h("div", { class: "device-rows found-others-rows" });
   const otherList = list<Found>(otherRows, foundSignature, otherRow);
   const othersLabel = h("span");
-  const othersToggle = h("button", {
-    type: "button", class: "device-row found-row found-others disclosure", "aria-expanded": "false", "aria-controls": "found-others",
-  }, icon("eye-off"), othersLabel, icon("chevron-right"));
-  const othersToggleRow = h("div", { class: "collapse", inert: true }, h("div", {}, othersToggle));
-  const others = h("div", { class: "collapse", id: "found-others", inert: true }, h("div", {}, otherRows));
-  othersToggle.addEventListener("click", () => {
-    showOthers = !showOthers;
-    renderFound();
-  });
+  const others = disclosure({
+    label: [icon("eye-off"), othersLabel], class: "device-row found-row found-others", chevron: "end",
+    onChange: open => {
+      showOthers = open;
+      renderFound();
+    },
+  }, otherRows);
+  const othersToggleRow = collapse(others.trigger).root;
   const addressField = h("input", {
     class: "field", type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", inputmode: "url",
   });
@@ -1606,14 +1654,14 @@ export function mountDevices(host: Host) {
   const addressNext = iconButton(t("continue"), "arrow-right", "confirm");
   bindTip(addressNext, "continue");
   addressNext.button.type = "submit";
-  const addressError = note("", true);
+  const addressError = note(true);
   const addressForm = h("form", { class: "pair-form", novalidate: true },
     h("div", { class: "setting-row" }, icon("network"), addressField, h("div", { class: "device-end" }, addressNext.root)),
     addressError.root,
     bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
   const chooseStep = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
-    foundNote.root, foundRows, othersToggleRow, others,
+    foundNote.root, foundRows, othersToggleRow, others.root,
     h("div", { class: "device-subhead" }, bind(h("h3"), "addEnterAddress")), addressForm);
 
   const summaryName = h("strong");
@@ -1633,7 +1681,7 @@ export function mountDevices(host: Host) {
   bind(accountField, "addAccount", "aria-label");
   const account = overlayRow("user-round", "addAccount", "label", accountField, accountFixed);
   account.text.append(" ", accountInfo);
-  const accountError = note("", true);
+  const accountError = note(true);
   const codeField = h("input", {
     class: "field pair-code-field", type: "text", inputmode: "numeric", autocomplete: "one-time-code", spellcheck: "false",
     placeholder: "000 000", "aria-describedby": "pair-code-hint",
@@ -1641,7 +1689,7 @@ export function mountDevices(host: Host) {
   const code = overlayRow("key-round", "addCode", "label", codeField);
   const pairLabel = h("span");
   const pairButton = h("button", { type: "submit", class: "access-action" }, icon("link"), pairLabel);
-  const pairError = note("", true);
+  const pairError = note(true);
   pairError.root.setAttribute("aria-live", "polite");
   const pairStep = h("form", { class: "pair-step pair-form", novalidate: true },
     h("div", { class: "device-row" }, icon("monitor"), h("div", { class: "device-row-text" }, summaryName, summaryWhere)),
@@ -1649,7 +1697,11 @@ export function mountDevices(host: Host) {
     bind(h("p", { class: "setting-note pair-hint", id: "pair-code-hint" }), "addCodeHint"),
     pairError.root,
     h("div", { class: "guide-actions" }, pairButton));
-  addBody.append(chooseStep, pairStep);
+  // The end of a pairing that worked: the two devices connect, and the window closes by itself after a moment.
+  const addDone = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
+  const addResult = resultPanel({ visual: connectVisual(), actions: [addDone], closeAfter: RESULT_CLOSE, close: () => addOverlay.close() });
+  const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
+  addBody.append(chooseStep, pairStep, doneStep);
 
   const addAccountValid = (text: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(text);
   const accountFilter = (text: string): string => text.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 32);
@@ -1711,18 +1763,14 @@ export function mountDevices(host: Host) {
     foundList.sync(pairing);
     otherList.sync(rest);
     if (!rest.length) showOthers = false;
-    othersToggleRow.toggleAttribute("data-open", rest.length > 0);
-    othersToggleRow.inert = rest.length === 0;
-    others.toggleAttribute("data-open", showOthers);
-    others.inert = !showOthers;
-    othersToggle.setAttribute("aria-expanded", String(showOthers));
+    setCollapse(othersToggleRow, rest.length > 0);
+    others.set(showOthers);
     const othersText = showOthers ? t("addOthersHide")
       : rest.length === 1 ? t("addOthersOne") : fill(t("addOthersMany"), { count: String(rest.length) });
     if (othersLabel.textContent !== othersText) fadeText(othersLabel, othersText);
     const text = scanning && !found.length ? t("addSearching")
       : scanError ? t(scanError) : !found.length ? t("addNoneFound") : pairing.length ? "" : t("addNonePairing");
-    if (text) foundNote.set(text);
-    foundNote.show(text !== "");
+    foundNote.set(text);
     settleIcons();
   }
 
@@ -1786,8 +1834,7 @@ export function mountDevices(host: Host) {
     const parsed = parseAddress(addressField.value);
     const bad = parsed === "invalid";
     addressField.toggleAttribute("aria-invalid", bad);
-    if (bad) addressError.set(t("addressInvalid"));
-    addressError.show(bad);
+    addressError.set(bad ? t("addressInvalid") : "");
     addressNext.disable(parsed === undefined || bad ? t(bad ? "addressInvalid" : "continue") : undefined, t("continue"));
   }
 
@@ -1795,10 +1842,8 @@ export function mountDevices(host: Host) {
     const user = accountField.value;
     const bad = user !== "" && !addAccountValid(user);
     accountField.toggleAttribute("aria-invalid", bad);
-    if (bad) accountError.set(t("addAccountInvalid"));
-    accountError.show(bad);
-    if (pairErrorKey) pairError.set(t(pairErrorKey));
-    pairError.show(pairErrorKey !== undefined);
+    accountError.set(bad ? t("addAccountInvalid") : "");
+    pairError.set(pairErrorKey ? t(pairErrorKey) : "");
     fadeText(pairLabel, t(pairBusy ? "addPairing" : "addPair"));
     const ready = addAccountValid(user) && digitsOf(codeField.value).length === 6 && !pairBusy && !pairLocked;
     if (pairButton.disabled !== !ready) pairButton.disabled = !ready;
@@ -1816,10 +1861,11 @@ export function mountDevices(host: Host) {
     setText(summaryWhere, selected ? (selected.port === 22 ? selected.host : `${selected.host}:${selected.port}`) : "");
   }
 
-  function showStep(next: "choose" | "pair"): void {
+  function showStep(next: AddStep): void {
     step = next;
-    only([chooseStep, pairStep], [next === "choose" ? chooseStep : pairStep]);
-    setHidden(addBack, next === "choose");
+    const shown = { choose: chooseStep, pair: pairStep, done: doneStep }[next];
+    only([chooseStep, pairStep, doneStep], [shown]);
+    setHidden(addBack, next !== "pair");
     renderPairForm();
   }
 
@@ -1850,7 +1896,9 @@ export function mountDevices(host: Host) {
     void scan(true);
   }
 
-  const addOverlay = overlay(addWindow, addClose, () => {
+  addDone.addEventListener("click", () => addOverlay.close());
+  const addOverlay = mountWindow(addWindow, addClose, { onClose: () => {
+    addResult.stop();
     scanSequence += 1;
     window.clearTimeout(rescanTimer);
     scanning = false;
@@ -1863,7 +1911,7 @@ export function mountDevices(host: Host) {
     pairErrorKey = undefined;
     showStep("choose");
     renderAddress();
-  });
+  } });
 
   function openAdd(trigger: HTMLElement): void {
     found = [];
@@ -1887,7 +1935,11 @@ export function mountDevices(host: Host) {
       // The new device opens its row when it appears.
       setOpen(`r:${device.id}`, true);
       pairBusy = false;
-      if (attempt === addAttempt) addOverlay.close(false);
+      if (attempt === addAttempt) {
+        showStep("done");
+        addResult.show(fill(t("pairPaired"), { name: device.name }), true);
+        addDone.focus();
+      }
       await refresh();
       return;
     } catch (error) {
@@ -1898,6 +1950,8 @@ export function mountDevices(host: Host) {
       pairLocked = typeof error === "string" && stopErrors.has(error);
       renderPairForm();
       if (error === "wrongCode") {
+        // A new code, typed or pasted over the selected one, pairs again by itself.
+        codeDigits = 0;
         codeField.focus();
         codeField.select();
       }
@@ -1917,7 +1971,16 @@ export function mountDevices(host: Host) {
   });
   filtered(addressField, addressFilter, renderAddress);
   filtered(accountField, accountFilter, () => { pairLocked = false; renderPairForm(); });
-  filtered(codeField, codeFilter, () => { pairLocked = false; renderPairForm(); });
+  // The sixth digit pairs at once: the code is the only thing left to decide. Pair stays for a code that was pasted early.
+  let codeDigits = 0;
+  filtered(codeField, codeFilter, () => {
+    pairLocked = false;
+    renderPairForm();
+    const typed = digitsOf(codeField.value).length;
+    const completed = typed === 6 && codeDigits < 6;
+    codeDigits = typed;
+    if (completed && !pairButton.disabled) void submitPair();
+  });
 
   // ---- Pair a device: this device shows a code for ten minutes ----
   const pairWindow = document.getElementById("pair-device-window")!;
@@ -1931,34 +1994,81 @@ export function mountDevices(host: Host) {
   let opening = false;
   let openFailed = false;
   let reach: ProxyNetwork | undefined;
-  const grant = { control: true, applications: false, actions: false, screen: false };
+  /** What the new device may do: a level, which starts as the app offers it, and the screen, which starts off. */
+  const grant: { level: AccessLevel | undefined; screen: boolean } = { level: undefined, screen: false };
+  const pairingLevel = (): AccessLevel => grant.level ?? overview?.thisDevice.pairingLevel ?? { kind: "paired" };
 
-  function permissionSwitch(id: keyof typeof grant, iconName: string, label: Message, hint: Message) {
+  const levelHint = h("p", { class: "setting-note pair-permission-hint", id: "pair-permission-level" });
+  /** Sends a change of the choices to the open window. The code and its time stay. */
+  function applyGrant(): void {
+    void desktop.setPairingPermissions({ level: pairingLevel(), screen: grant.screen }).catch(error => host.fail(error));
+  }
+  /** The list that Custom brings back in the pairing window: the last one chosen there, or the one the app offers. */
+  let pairCustom: CapabilityId[] | undefined;
+  const offeredCustom = (): CapabilityId[] => {
+    const offered = overview?.thisDevice.pairingLevel;
+    return offered?.kind === "custom" ? offered.capabilities : [];
+  };
+  const pairLevel = levelChoice(t, (kind, from) => {
+    if (kind !== "custom") {
+      grant.level = { kind };
+      renderPairLevel();
+      applyGrant();
+      return;
+    }
+    const current = pairingLevel();
+    const list = current.kind === "custom" ? current.capabilities : pairCustom ?? offeredCustom();
+    const choose = (capabilities: CapabilityId[]): void => {
+      pairCustom = capabilities;
+      grant.level = { kind: "custom", capabilities };
+      renderPairLevel();
+      applyGrant();
+    };
+    if (current.kind !== "custom") choose(list);
+    capabilityWindow.open(t("pairNewDevice"), registry(), list, from, choose);
+  });
+  // In the pairing window each option is as wide as its words, so the long Custom keeps one line.
+  pairLevel.group.setAttribute("data-fit", "");
+  pairLevel.group.setAttribute("aria-describedby", levelHint.id);
+  const levelRow = h("div", { class: "pair-permission pair-level" },
+    // The choice takes its own line under its label, so its three words keep their room in the narrow window.
+    h("div", { class: "setting-row" }, icon("shield"), bind(h("span", { class: "setting-label" }), "levelLabel")),
+    pairLevel.group, levelHint);
+  function renderPairLevel(): void {
+    const level = pairingLevel();
+    pairLevel.show(level, registry().length, pairCustom ?? offeredCustom());
+    setText(levelHint, t(levels.find(item => item.kind === level.kind)!.hint));
+  }
+
+  function permissionSwitch(iconName: string, label: Message, hint: Message) {
     const input = h("input", { type: "checkbox", switch: true, role: "switch" });
-    input.checked = grant[id];
-    input.addEventListener("change", () => { grant[id] = input.checked; });
+    input.checked = grant.screen;
+    input.addEventListener("change", () => {
+      grant.screen = input.checked;
+      applyGrant();
+    });
     const row = overlayRow(iconName, label, "label", h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" })));
     // The sentence sits under the switch, so the choice is made with it in view.
     const sentence = bind(h("p", { class: "setting-note pair-permission-hint" }), hint);
-    input.setAttribute("aria-describedby", `pair-permission-${id}`);
-    sentence.id = `pair-permission-${id}`;
+    input.setAttribute("aria-describedby", "pair-permission-screen");
+    sentence.id = "pair-permission-screen";
     return { root: h("div", { class: "pair-permission" }, row.root, sentence), input };
   }
-  const switches = [
-    permissionSwitch("control", "layout-grid", "permControl", "permControlHint"),
-    permissionSwitch("applications", "app-window", "permApplications", "permApplicationsHint"),
-    permissionSwitch("actions", "play", "permActions", "permActionsHint"),
-    permissionSwitch("screen", "monitor", "permScreen", "permScreenHint"),
-  ];
+  const screenSwitch = permissionSwitch("monitor", "permScreen", "permScreenHint");
   const openLabel = h("span");
   const openButton = h("button", { type: "button", class: "access-action" }, icon("lock-keyhole-open"), openLabel);
-  const openError = note("", true);
-  const setupStage = h("div", { class: "pair-step" },
+  const openError = note(true);
+  // Allow control opens the window at once. While it opens, this step is a loader in the middle of the window; when
+  // it could not open, it says so with a way to try again.
+  const loader = h("div", { class: "pair-loader", role: "status" },
+    h("span", { class: "pair-loader-spin", "aria-hidden": "true" }, icon("loader-circle")), bind(h("p", { class: "setting-note" }), "pairOpening"));
+  const retry = h("div", { class: "pair-retry" }, openError.root, h("div", { class: "guide-actions" }, openButton));
+  const setupStage = h("div", { class: "pair-step pair-setup" }, loader, retry);
+  // The choices start at the safe default and can change while the code waits. The device that pairs gets the last one.
+  const choices = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
-    ...switches.map(({ root }) => root),
-    bind(h("p", { class: "setting-note pair-hint" }), "pairShellNever"),
-    openError.root,
-    h("div", { class: "guide-actions" }, openButton));
+    levelRow, screenSwitch.root,
+    bind(h("p", { class: "setting-note pair-hint" }), "pairShellNever"));
 
   const codeText = h("output", { class: "pair-code" });
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
@@ -1976,31 +2086,56 @@ export function mountDevices(host: Host) {
     h("dl", { class: "pair-facts" },
       ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
       ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText)),
-    h("div", { class: "guide-actions" }, closePairingButton));
+    choices);
+  // Close pairing sits in the title bar of the window, so it never needs a scroll.
+  closePairingButton.classList.add("header-action");
+  pairClose.before(closePairingButton);
 
-  const resultIcon = h("span", { class: "pair-result-icon" }, icon("check"));
-  const resultText = h("p", { class: "pair-result-text", role: "status" });
   const doneButton = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
-  const doneStage = h("div", { class: "pair-step pair-result" }, resultIcon, resultText, h("div", { class: "guide-actions" }, doneButton));
+  // A pairing that worked shows the two devices connect and closes by itself. One that ended without a device stays.
+  const pairResult = resultPanel({ visual: connectVisual(), actions: [doneButton], closeAfter: RESULT_CLOSE, close: () => pairOverlay.close() });
+  /** The outcome the result shows now, so a new render does not play it again. */
+  let resultShown: string | undefined;
+  const doneStage = h("div", { class: "pair-step pair-result" }, pairResult.root);
   pairBody.append(setupStage, openStage, doneStage);
 
-  const pairOverlay = overlay(pairWindow, pairClose, () => {
+  /** Puts the choices back at the safe default, for the next window. */
+  function resetGrant(): void {
+    Object.assign(grant, { level: undefined, screen: false });
+    screenSwitch.input.checked = false;
+  }
+
+  const pairOverlay = mountWindow(pairWindow, pairClose, { onClose: () => {
+    pairResult.stop();
+    resultShown = undefined;
     stage = "setup";
     outcomeName = undefined;
     openFailed = false;
-    Object.assign(grant, { control: true, applications: false, actions: false, screen: false });
-    switches.forEach(({ input }, index) => { input.checked = index === 0; });
+    // A window that stays open keeps what the person chose for it.
+    if (overview?.thisDevice.pairing.open !== true) resetGrant();
     renderPairWindow();
-  });
+  } });
 
   function ids(): Set<string> {
     return new Set((overview?.thisDevice.controllers ?? []).map(({ id }) => id));
   }
 
+  function stageNode(): HTMLElement {
+    return stage === "setup" ? setupStage : stage === "open" ? openStage : doneStage;
+  }
+
+  /** Shows the stage at once, before the window opens, so it never fades from the stage it closed on. */
+  function placeStage(): void {
+    for (const node of [setupStage, openStage, doneStage]) node.hidden = node !== stageNode();
+    closePairingButton.hidden = stage !== "open";
+  }
+
   function renderPairWindow(): void {
+    renderPairLevel();
     const state = overview?.thisDevice.pairing;
     if (state) {
-      if (stage === "setup" && state.open && pairOverlay.isOpen()) stage = "open";
+      // While it opens, the loader keeps its least time; `startPairing` moves on to the code.
+      if (stage === "setup" && state.open && pairOverlay.isOpen() && !opening) stage = "open";
       if (stage === "open" && !state.open && !opening) {
         // The window ended: its time ran out, the code was entered, or the attempts ran out.
         const added = (overview?.thisDevice.controllers ?? []).filter(({ id }) => !baseline.has(id));
@@ -2008,12 +2143,11 @@ export function mountDevices(host: Host) {
         stage = "done";
       }
     }
-    only([setupStage, openStage, doneStage], [stage === "setup" ? setupStage : stage === "open" ? openStage : doneStage]);
-    fadeText(openLabel, t(opening ? "pairOpening" : "pairOpenFor"));
-    if (openButton.disabled !== opening) openButton.disabled = opening;
-    openButton.setAttribute("aria-busy", String(opening));
-    if (openFailed) openError.set(t("pairOpenFailed"));
-    openError.show(openFailed);
+    only([setupStage, openStage, doneStage], [stageNode()]);
+    setText(openLabel, t("pairTryAgain"));
+    only([loader, retry], [openFailed && !opening ? retry : loader]);
+    openError.set(openFailed ? t("pairOpenFailed") : "");
+    setHidden(closePairingButton, stage !== "open");
     setText(closeLabel, t("pairClosePairing"));
     if (state && stage === "open") {
       const current = shown && shown.expires === state.expires ? shown : undefined;
@@ -2025,13 +2159,18 @@ export function mountDevices(host: Host) {
       setText(timeText, formatSession((state.expires ?? 0) - seconds()));
       setText(attemptsText, String(state.attemptsLeft));
     }
-    setHidden(resultIcon, outcomeName === undefined);
-    fadeText(resultText, outcomeName === undefined ? t("pairEnded") : fill(t("pairPaired"), { name: outcomeName }));
+    const outcome = stage !== "done" ? undefined : outcomeName === undefined ? t("pairEnded") : fill(t("pairPaired"), { name: outcomeName });
+    if (outcome !== resultShown) {
+      resultShown = outcome;
+      if (outcome !== undefined) pairResult.show(outcome, outcomeName !== undefined);
+    }
     settleIcons();
   }
 
+  /** Pair opens the window at once with the safe default. The person changes the choices beside the code. */
   function openPairWindow(trigger: HTMLElement): void {
-    stage = overview?.thisDevice.pairing.open ? "open" : "setup";
+    const already = overview?.thisDevice.pairing.open === true;
+    stage = already ? "open" : "setup";
     baseline = ids();
     openFailed = false;
     reach = undefined;
@@ -2039,9 +2178,11 @@ export function mountDevices(host: Host) {
       reach = network;
       renderPairWindow();
     }, () => undefined);
+    placeStage();
     renderPairWindow();
-    pairOverlay.open(trigger, stage === "open" ? closePairingButton : openButton);
+    pairOverlay.open(trigger, stage === "open" ? closePairingButton : pairClose);
     syncTicker();
+    if (!already) void startPairing();
   }
 
   async function startPairing(): Promise<void> {
@@ -2049,11 +2190,17 @@ export function mountDevices(host: Host) {
     opening = true;
     openFailed = false;
     baseline = ids();
+    resetGrant();
     renderPairWindow();
-    try {
-      shown = await desktop.openPairing({ ...grant });
+    // The loader shows at least `MIN_LOADING`, so a fast answer does not flash it.
+    const [answer] = await Promise.allSettled([
+      desktop.openPairing({ level: pairingLevel(), screen: grant.screen }),
+      new Promise(resolve => window.setTimeout(resolve, MIN_LOADING)),
+    ]);
+    if (answer.status === "fulfilled") {
+      shown = answer.value;
       stage = "open";
-    } catch {
+    } else {
       openFailed = true;
     }
     await refresh();
@@ -2097,13 +2244,14 @@ export function mountDevices(host: Host) {
 
   /** Puts the words of the windows in the language of the interface. */
   function retranslate(): void {
-    for (const apply of labelled) apply();
+    words.retranslate();
     renderFound();
     renderAddress();
     renderPairForm();
     renderPairWindow();
     windows.retranslate();
     shells.retranslate();
+    capabilityWindow.retranslate();
     fileGrants.retranslate();
     explorer.retranslate();
   }
@@ -2111,14 +2259,17 @@ export function mountDevices(host: Host) {
   /** Leaving the view drops what waits for a second click, closes the windows, and drops what was typed in them. */
   function reset(): void {
     const cleared = [...searches].map(clear => clear()).includes(true);
+    offerScreen = false;
     const wasConfirming = confirming !== undefined;
-    closeApps(false);
-    closeGuide(false);
+    appsDialog.close(false);
+    guide.close(false);
     addOverlay.close(false);
     pairOverlay.close(false);
     windows.closeAll();
     shells.closeAll();
+    capabilityWindow.closeAll();
     fileGrants.closeAll();
+
     explorer.closeAll();
     syncTicker();
     watchTools();
@@ -2127,6 +2278,7 @@ export function mountDevices(host: Host) {
     watchSessions();
     watchLog();
     watchReach();
+    watchShares();
     confirming = undefined;
     if (cleared || wasConfirming) render();
   }
@@ -2201,10 +2353,13 @@ export function mountDevices(host: Host) {
     render();
   }
 
-  /** The devices whose row is open, whichever tab shows. Their session is what the tabs and the shell button show. */
+  /**
+   * The devices whose session, screen, and files are read while the view shows: every one that answers, open or closed,
+   * because the Screen and Files buttons of each row show whether they open.
+   */
   function watchedSessionDevices(): RemoteDevice[] {
     if (deviceList.closest("[hidden]") || !overview) return [];
-    return overview.devices.filter(device => device.online !== false && isOpen(`r:${device.id}`));
+    return overview.devices.filter(device => device.online !== false);
   }
 
   /** Starts or stops the reading of sessions. It reads at once when it starts, and when `now` says so. */
@@ -2226,7 +2381,7 @@ export function mountDevices(host: Host) {
 
   /** The devices whose tools the tab bar shows now: the view and the device row are open. Every tab says something in its title. */
   function watchedDevices(): RemoteDevice[] {
-    return watchedSessionDevices();
+    return watchedSessionDevices().filter(device => isOpen(`r:${device.id}`));
   }
 
   /** Starts or stops the reading of tools. It reads at once when it starts, and when `now` says so. */
@@ -2440,12 +2595,11 @@ export function mountDevices(host: Host) {
   async function checkReach(id: string): Promise<boolean | undefined> {
     reaching.add(id);
     try {
+      // The answer says whether the device can be used: it answers, and it lets this Mac in. A change reads the list
+      // again, which says why, so a device that removed this Mac or turned its remote access off says so at once.
       const online = await desktop.checkDevice(id);
       const device = overview?.devices.find(item => item.id === id);
-      if (device && device.online !== online) {
-        device.online = online;
-        render();
-      }
+      if (device && (device.online === true && !device.refusal) !== online) void refresh();
       return online;
     } catch {
       return undefined;
@@ -2645,7 +2799,8 @@ export function mountDevices(host: Host) {
     const pinned = device.apps.pinned.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
     const taken = new Set(pinned.map(app => app.bundleId));
     // Opened from here comes first, newest first. The apps that the device says are open follow in its own order.
-    const recent = listed.filter(app => !taken.has(app.bundleId) && used[app.bundleId] !== undefined)
+    // The id comes from the other device, so only an own key counts.
+    const recent = listed.filter(app => !taken.has(app.bundleId) && Object.prototype.hasOwnProperty.call(used, app.bundleId))
       .sort((a, b) => used[b.bundleId] - used[a.bundleId]);
     for (const app of recent) taken.add(app.bundleId);
     const open = listed.filter(app => !taken.has(app.bundleId) && app.open);
@@ -2656,13 +2811,12 @@ export function mountDevices(host: Host) {
     const label = h("span", {});
     const button = h("button", { type: "button", class: "device-more", "aria-haspopup": "dialog" }, label, icon("chevron-right"));
     button.addEventListener("click", () => onClick(button));
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, button));
+    const root = collapse(button).root;
     return {
       root,
       update(count: number): void {
         setText(label, fill(t("moreApps"), { count }));
-        root.toggleAttribute("data-open", count > 0);
-        root.toggleAttribute("inert", count === 0);
+        setCollapse(root, count > 0);
       },
     };
   }
@@ -2731,10 +2885,10 @@ export function mountDevices(host: Host) {
 
   /** The window of every application of a device. Its rows are kept and updated in place, and rebuilt only when the list or the language changes. */
   function renderAppsWindow(): void {
-    if (!appsWindow.hasAttribute("data-open") || !appsDevice || !overview) return;
+    if (!appsDialog.isOpen() || !appsDevice || !overview) return;
     const device = overview.devices.find(item => item.id === appsDevice);
     if (!device) {
-      closeApps(false);
+      appsDialog.close(false);
       return;
     }
     const state = appsOf(device.id);
@@ -2753,37 +2907,199 @@ export function mountDevices(host: Host) {
     filterApps(device.name);
   }
 
+  const appsDialog = mountWindow(appsWindow, appsClose, { onClose: () => {
+    appsDevice = undefined;
+    watchApps();
+  } });
   function openApps(device: RemoteDevice, trigger: HTMLElement): void {
     appsDevice = device.id;
-    appsTrigger = trigger;
     appsSearch.value = "";
     appsSignature = "";
-    appsWindow.setAttribute("data-open", "");
-    appsWindow.inert = false;
+    appsDialog.open(trigger);
     renderAppsWindow();
     watchApps(true);
     appsSearch.focus();
   }
-
-  function closeApps(restoreFocus = true): void {
-    if (!appsWindow.hasAttribute("data-open")) return;
-    appsWindow.removeAttribute("data-open");
-    appsWindow.inert = true;
-    appsDevice = undefined;
-    watchApps();
-    if (restoreFocus && appsTrigger?.isConnected) appsTrigger.focus();
-  }
-
-  appsClose.addEventListener("click", () => closeApps());
-  appsWindow.addEventListener("pointerdown", event => {
-    if (event.target === appsWindow) closeApps();
-  });
   appsSearch.addEventListener("input", () => {
     const device = overview?.devices.find(item => item.id === appsDevice);
     if (device) filterApps(device.name);
   });
   bind(appsSearch, "appsSearch", "placeholder");
   bind(appsSearch, "appsSearch", "aria-label");
+
+  /** What is kept back, with nothing said for what is shared, so an equal choice compares equal. */
+  function cleanShare(share: HubShare): HubShare {
+    const clean: HubShare = {};
+    if (share.noPassThrough) clean.noPassThrough = true;
+    if (share.noProviders?.length) clean.noProviders = [...share.noProviders];
+    if (share.noBridged?.length) clean.noBridged = [...share.noBridged];
+    return clean;
+  }
+
+  /** How many choices are kept back from a device. A server that is gone, here or on the device it is bridged from, counts no more. */
+  function keptBack(device: RemoteDevice): number {
+    const { share } = device;
+    const servers = (share.noProviders ?? []).filter(id => providerServers.some(server => server.id === id)).length;
+    const bridged = (share.noBridged ?? []).filter(name => device.shareBridged?.some(choice => choice.name === name)).length;
+    return (share.noPassThrough ? 1 : 0) + servers + bridged;
+  }
+
+  /**
+   * Saves what this Mac keeps back from a device. The row shows the change at once, and a failure puts it back and says
+   * why. Keeping something back ends its connections there at once.
+   */
+  async function saveShare(id: string, next: HubShare): Promise<void> {
+    const device = overview?.devices.find(item => item.id === id);
+    if (!device) return;
+    const share = cleanShare(next);
+    if (JSON.stringify(cleanShare(device.share)) === JSON.stringify(share)) {
+      render();
+      return;
+    }
+    const before = device.share;
+    device.share = share;
+    savingShares.set(id, (savingShares.get(id) ?? 0) + 1);
+    render();
+    try {
+      await desktop.setHubShare(id, share);
+    } catch (error) {
+      const current = overview?.devices.find(item => item.id === id);
+      if (current) current.share = before;
+      host.fail(error);
+    }
+    const left = (savingShares.get(id) ?? 1) - 1;
+    if (left > 0) savingShares.set(id, left);
+    else savingShares.delete(id);
+    render();
+    void readShares();
+    window.setTimeout(() => void readShares(), shareSettle);
+  }
+
+  /** Reads what is kept back from each device again, and how many connections wait there. A device that saves now keeps its choice. */
+  async function readShares(): Promise<void> {
+    if (!overview) return;
+    try {
+      const next = await desktop.getDevices();
+      for (const device of overview.devices) {
+        const fresh = next.devices.find(item => item.id === device.id);
+        if (!fresh || savingShares.has(device.id)) continue;
+        device.share = fresh.share;
+        device.shareChannels = fresh.shareChannels;
+        device.shareServices = fresh.shareServices;
+      }
+      render();
+    } catch {
+      // The tab keeps what it showed.
+    }
+  }
+
+  function watchingShares(): boolean {
+    return !deviceList.closest("[hidden]") && (overview?.devices ?? []).some(device => showsTab(`r:${device.id}`, "share", "tools"));
+  }
+
+  /** Reads the shares while a device shows its Share tab. */
+  function watchShares(): void {
+    if (!watchingShares()) {
+      if (shareTicker !== undefined) window.clearInterval(shareTicker);
+      shareTicker = undefined;
+      return;
+    }
+    shareTicker ??= window.setInterval(() => {
+      if (watchingShares()) void readShares();
+      else watchShares();
+    }, sharePoll);
+  }
+
+  /**
+   * What this Mac shares with a device it controls. Everything that is on here goes to every device it controls, so
+   * the tab says so on one line. Customize opens the choices to keep something back from this device. The device never
+   * connects here. This Mac opens the connections, so the device only needs to wait for them.
+   */
+  function shareTab(device: RemoteDevice) {
+    let latest = device;
+    const ownSwitch = (input: HTMLInputElement) => h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" }));
+
+    const summary = h("strong");
+    const summaryRow = h("div", { class: "device-row" },
+      h("span", { class: "action-icon" }, icon("layers")),
+      h("div", { class: "device-row-text" }, summary, bind(h("span", { class: "setting-note" }), "hubShareEverythingNote")));
+
+
+    const passInput = h("input", { type: "checkbox", switch: true, role: "switch" });
+    bind(passInput, "hubSharePassThrough", "aria-label");
+    passInput.addEventListener("change", () => void saveShare(latest.id, { ...latest.share, noPassThrough: !passInput.checked }));
+    const passRow = h("label", { class: "device-row" },
+      h("span", { class: "action-icon" }, icon("server")),
+      h("div", { class: "device-row-text" }, bind(h("strong"), "hubSharePassThrough"), bind(h("span", { class: "setting-note" }), "hubSharePassThroughNote")),
+      h("div", { class: "device-end" }, ownSwitch(passInput)));
+
+    type ServerItem = { id: string; name: string; icon: string };
+    const serverHost = h("div", {});
+    const serverList = list<ServerItem>(serverHost, server => JSON.stringify([server.name, server.icon]), server => {
+      const input = h("input", { type: "checkbox", switch: true, role: "switch", "aria-label": server.name });
+      input.addEventListener("change", () => {
+        const kept = (latest.share.noProviders ?? []).filter(id => id !== server.id);
+        if (!input.checked) kept.push(server.id);
+        void saveShare(latest.id, { ...latest.share, noProviders: kept });
+      });
+      return {
+        root: h("label", { class: "device-row share-server-row" },
+          h("span", { class: "action-icon" }, anyIcon(server.icon)),
+          h("div", { class: "device-row-text" }, h("strong", {}, server.name)),
+          h("div", { class: "device-end" }, ownSwitch(input))),
+        update(): void {
+          input.checked = !latest.share.noProviders?.includes(server.id);
+        },
+      };
+    });
+    const noServers = bind(h("p", { class: "setting-note share-none" }), "hubShareNoServers");
+    // What this Mac bridges from the other devices it controls, each with the name of the device that serves it, as text.
+    const bridgedHost = h("div", {});
+    const bridgedList = list<BridgeChoice & { id: string }>(bridgedHost, choice => JSON.stringify([host.language(), choice.name, choice.device, choice.title, choice.icon]), choice => {
+      const title = choice.title ?? t("hubSharePassThrough");
+      const input = h("input", { type: "checkbox", switch: true, role: "switch", "aria-label": title });
+      input.addEventListener("change", () => {
+        const kept = (latest.share.noBridged ?? []).filter(name => name !== choice.name);
+        if (!input.checked) kept.push(choice.name);
+        void saveShare(latest.id, { ...latest.share, noBridged: kept });
+      });
+      return {
+        root: h("label", { class: "device-row share-server-row" },
+          h("span", { class: "action-icon" }, anyIcon(choice.icon)),
+          h("div", { class: "device-row-text" }, h("strong", {}, title), h("span", { class: "setting-note" }, fill(t("hubShareFromDevice"), { device: choice.device }))),
+          h("div", { class: "device-end" }, ownSwitch(input))),
+        update(): void {
+          input.checked = !latest.share.noBridged?.includes(choice.name);
+        },
+      };
+    });
+    // Customize opens the choices to keep something back. Each device keeps its own while the view stays.
+    const customize = disclosure({
+      label: [bind(h("span", { class: "setting-label" }), "hubShareCustomize"), bind(h("span", { class: "setting-note" }), "hubShareCustomizeNote")],
+    }, passRow, serverHost, noServers, bridgedHost);
+
+    const status = h("span", { class: "section-summary share-status", role: "status" });
+    const tip = bind(bind(h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info")), "hubShareTip", "data-tip"), "hubShareTip", "aria-label");
+    const head = h("div", { class: "tab-head" }, h("span", { class: "share-title" }, bind(h("span", { class: "setting-label" }), "hubShareTitle"), tip), status);
+    const body = tabBody(h("div", { class: "device-rows" }, summaryRow, customize.trigger, customize.root));
+
+    return {
+      panel: tabColumn(body, head),
+      update(current: RemoteDevice): { ready: boolean; shared: boolean } {
+        latest = current;
+        const kept = keptBack(current);
+        setText(summary, kept === 0 ? t("hubShareEverything") : kept === 1 ? t("hubShareExceptOne") : fill(t("hubShareExcept"), { count: kept }));
+        passInput.checked = !current.share.noPassThrough;
+        serverList.sync(providerServers);
+        bridgedList.sync((current.shareBridged ?? []).map(choice => ({ ...choice, id: choice.name })));
+        noServers.hidden = providerServers.length > 0 || (current.shareBridged?.length ?? 0) > 0;
+        const shared = current.shareServices > 0;
+        const ready = shared && current.online === true && current.shareChannels > 0;
+        fadeText(status, current.online === false ? t("routeNotAvailable") : !shared ? t("hubShareNothingOn") : ready ? t("hubShareReady") : t("hubShareConnecting"));
+        return { ready, shared };
+      },
+    };
+  }
 
   function remoteBody(device: RemoteDevice) {
     const key = `r:${device.id}`;
@@ -2841,11 +3157,13 @@ export function mountDevices(host: Host) {
       h("div", { class: "device-end shell-buttons" }, filesOpen.root));
     const connectBody = tabBody(h("div", { class: "device-rows" }, terminalRow, screenRow, filesRow));
 
-    const tabs = tabset(key, fill(t("tabListOther"), { name: device.name }), [
-      { id: "tools", title: "tools", panel: tabColumn(toolsBody) },
-      { id: "apps", title: "sectionApplications", panel: tabColumn(appsBody) },
-      { id: "actions", title: "sectionActions", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
-      { id: "connect", title: "tabConnect", panel: tabColumn(connectBody) },
+    const share = shareTab(device);
+    const tabs = deviceTabs(key, fill(t("tabListOther"), { name: device.name }), [
+      { id: "tools", title: "tools", icon: "layout-grid", panel: tabColumn(toolsBody) },
+      { id: "apps", title: "sectionApplications", icon: "app-window", panel: tabColumn(appsBody) },
+      { id: "actions", title: "sectionActions", icon: "square-terminal", panel: tabColumn(actionsBody, h("div", { class: "tab-head" }, actionSearch.root)) },
+      { id: "connect", title: "tabConnect", icon: "plug-zap", panel: tabColumn(connectBody) },
+      { id: "share", title: "tabShare", icon: "share-2", panel: share.panel },
     ], true, () => {});
 
     const offline = h("p", { class: "setting-note device-offline" }, t("deviceOfflineNote"));
@@ -2866,6 +3184,9 @@ export function mountDevices(host: Host) {
         tabs.summary("tools", toolsError ? "" : fill(t("tabToolsSummary"), { on: known.filter(tool => tool.running).length, total: known.length }));
 
         latest = current;
+        const shareState = share.update(current);
+        // The tab shows a dot while the connections wait ready there, and three dots while they open.
+        tabs.summary("share", shareState.ready ? t("hubShareReady") : shareState.shared && current.online === true ? "…" : "", shareState.ready);
         const state = appsOf(current.id);
         const listed = state.apps ?? [];
         const denied = state.permitted === false;
@@ -2878,7 +3199,8 @@ export function mountDevices(host: Host) {
         else if (!state.apps) message = state.error ? t(isLinkError(state.error) ? "remoteLost" : "appsUnavailable") : t("appsLoading");
         if (!message && listed.length === 0) message = t("appsNone");
         appsBody.say(message);
-        tabs.summary("apps", denied ? t("off") : state.apps ? String(listed.filter(app => app.open).length) : "");
+        // Off says so inside the tab, so the tab name keeps its room.
+        tabs.summary("apps", !denied && state.apps ? String(listed.filter(app => app.open).length) : "");
 
         const actionState = actionsOf(current.id);
         const actionsDenied = actionState.permitted === false;
@@ -2895,35 +3217,20 @@ export function mountDevices(host: Host) {
           actionsMessage = listedActions.length === 0 ? t("remoteActionsNone") : matching.length === 0 ? t("actionsNoMatch") : "";
         }
         actionsBody.say(actionsMessage);
-        tabs.summary("actions", actionsDenied ? t("off") : !actionState.actions ? "" : String(listedActions.length));
+        tabs.summary("actions", actionsDenied || !actionState.actions ? "" : String(listedActions.length));
 
         // The device says whether its shell is on. Only the person at that device turns it on.
         const grant = found?.shell ?? null;
         const on = grant !== null && (grant.until === "untilOff" || grant.until > seconds());
         const until = !on ? t("off") : grant.until === "untilOff" ? t("deviceShellOnUntilOff")
           : fill(t("deviceShellOn"), { time: formatClock(grant.until, host.language()) });
-        // The device says what it shares. Only the person at that device turns it on.
-        const sharing = found?.files?.on === true && (found.files.until === "untilOff" || found.files.until > seconds()) ? found.files : undefined;
+        const { sharing, screenText, screenReady, filesText, filesReady } = connectState(current);
         // The tab shows a dot while a way in is on, and nothing while all are off.
         tabs.summary("connect", on || sharing ? t("tabOn") : "", on || sharing !== undefined);
         fadeText(shellNote, on ? until : t("connectOff"));
         terminal.disable(on ? undefined : t("connectOff"), t("openTerminalTip"));
         copy.disable(on ? undefined : t("connectOff"), t("copyShellCommand"));
 
-        // The device says whether Screen Sharing is on. Only the person at that device turns it on.
-        const screenFound = found?.screen;
-        const screenError = found?.screenError;
-        const screenText = screenError
-          ? (isLinkError(screenError) ? t("remoteLost") : screenError === "notPermitted" ? t("screenNotAllowed") : isRefusal(screenError) ? fill(t(screenError), { name: current.name }) : t("screenOpenFailed"))
-          : !screenFound ? t("screenReading")
-          : !screenFound.on ? t("screenOffThere")
-          : screenFound.userAllowed === false ? t("screenNoUserThere") : t("screenOn");
-        const screenReady = !screenError && screenFound?.on === true && screenFound.userAllowed !== false;
-        const filesError = found?.filesError;
-        const filesText = filesError
-          ? (isLinkError(filesError) ? t("remoteLost") : isRefusal(filesError) ? fill(t(filesError), { name: current.name }) : t("filesIo"))
-          : !found?.files ? t("filesReading") : !sharing ? t("filesOffThere") : filesSummary(sharing);
-        const filesReady = !filesError && sharing !== undefined;
         fadeText(filesState, filesText);
         filesOpen.disable(filesReady ? undefined : filesText, t("openFilesTip"));
         setAttribute(filesOpen.button, "aria-label", filesReady ? t("openFilesTip") : filesText);
@@ -2934,6 +3241,29 @@ export function mountDevices(host: Host) {
     };
   }
 
+  /**
+   * What the Screen and Files ways into a device say, and whether they open. The Connect tab and the buttons of the row
+   * read it here, so both say the same. Only the person at that device turns either on.
+   */
+  function connectState(current: RemoteDevice) {
+    const found = live.get(current.id);
+    const sharing = found?.files?.on === true && (found.files.until === "untilOff" || found.files.until > seconds()) ? found.files : undefined;
+    const screenFound = found?.screen;
+    const screenError = found?.screenError;
+    const screenText = screenError
+      ? (isLinkError(screenError) ? t("remoteLost") : screenError === "notPermitted" ? t("screenNotAllowed") : isRefusal(screenError) ? fill(t(screenError), { name: current.name }) : t("screenOpenFailed"))
+      : !screenFound ? t("screenReading")
+      : !screenFound.on ? t("screenOffThere")
+      : screenFound.userAllowed === false ? t("screenNoUserThere") : t("screenOn");
+    const screenReady = !screenError && screenFound?.on === true && screenFound.userAllowed !== false;
+    const filesError = found?.filesError;
+    const filesText = filesError
+      ? (isLinkError(filesError) ? t("remoteLost") : isRefusal(filesError) ? fill(t(filesError), { name: current.name }) : t("filesIo"))
+      : !found?.files ? t("filesReading") : !sharing ? t("filesOffThere") : filesSummary(sharing);
+    const filesReady = !filesError && sharing !== undefined;
+    return { sharing, screenText, screenReady, filesText, filesReady };
+  }
+
   /** `2 shared folders · read and write`, `Home folder · read only`, or `Whole disk · read only`. */
   function filesSummary(files: FileShare & { on: true }): string {
     const mode = t(files.mode === "read" ? "filesModeReadShort" : "filesModeWriteShort");
@@ -2942,15 +3272,85 @@ export function mountDevices(host: Host) {
     return files.roots.length === 1 ? fill(t("filesOnFolder"), { mode }) : fill(t("filesOnFolders"), { mode, count: files.roots.length });
   }
 
+  /**
+   * A device forgotten while out of reach. It cannot be opened or used: it only says that its access
+   * goes when it is back online, and offers to bring it back or to stop asking.
+   */
+  function leavingRow(item: Item): Row<Item> {
+    const entry = item.data as DevicesOverview["leaving"][number];
+    const state = h("span", { class: "device-state device-pending" }, t("leavingState"));
+    // When the access goes on both, and what to do to stop waiting.
+    const info = h("span", { class: "tip option-info", tabindex: "0", role: "img", "aria-label": t("leavingTip"), "data-tip": t("leavingTip") }, icon("info"));
+    const undo = iconButton(t("leavingUndo"), "rotate-ccw", "outlined");
+    const drop = iconButton(t("leavingDrop"), "user-minus");
+    const { accept, cancel } = confirmButtons(t("leavingDrop"), () => void dropLeaving(entry), () => {
+      confirming = undefined;
+      render();
+      drop.button.focus();
+    });
+    const confirm = h("div", { class: "device-confirm", hidden: true },
+      h("span", { class: "setting-note" }, t("leavingDropConfirm")), accept.root, cancel.root);
+    undo.button.addEventListener("click", () => void undoLeaving(entry));
+    drop.button.addEventListener("click", () => {
+      confirming = `drop:${entry.id}`;
+      render();
+      cancel.button.focus();
+    });
+    const head = h("div", { class: "device-head" },
+      kindIcon(item.kind), h("span", { class: "device-name" }, oneLine(h("strong", {}, item.name))),
+      state, info, undo.root, drop.root, confirm);
+    const root = h("div", { class: "device", "data-leaving": "" }, head);
+    return {
+      root,
+      update() {
+        const asking = confirming === `drop:${entry.id}`;
+        const normal = [state, info, undo.root, drop.root];
+        only([...normal, confirm], asking ? [confirm] : normal);
+      },
+    };
+  }
+
+  async function undoLeaving(entry: DevicesOverview["leaving"][number]): Promise<void> {
+    confirming = undefined;
+    try {
+      await desktop.undoForgetDevice(entry.id);
+    } catch (error) {
+      host.fail(error);
+    }
+    await refresh();
+  }
+
+  async function dropLeaving(entry: DevicesOverview["leaving"][number]): Promise<void> {
+    confirming = undefined;
+    try {
+      await desktop.dropForgetDevice(entry.id);
+      host.notify("forgetRemoveThere");
+    } catch (error) {
+      host.fail(error);
+    }
+    await refresh();
+  }
+
   function deviceRow(item: Item): Row<Item> {
+    if (item.leaving) return leavingRow(item);
     const name = h("strong", {}, item.name || t("thisDevice"));
-    const state = h("span", { class: "device-state" });
+    // The state says why a device that is there does not let this Mac in, with what to do in its tip.
+    const state = h("span", { class: "device-state tip" });
     const open = iconButton(t("openInterface"), "square-arrow-out-up-right", "outlined");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     const forget = iconButton(t("forgetDevice"), "user-minus");
     const mailbox = mailboxButton();
+    // The screen and the files open from the row, as in Connect. Each is off with its reason while it cannot open.
+    const screen = iconButton(t("openScreenTip"), "monitor", "outlined");
+    const files = iconButton(t("openFilesTip"), "folder-open", "outlined");
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
+    screen.button.addEventListener("click", () => {
+      if (latestRemote) void desktop.openScreen(latestRemote.id).catch(error => host.fail(error));
+    });
+    files.button.addEventListener("click", () => {
+      if (latestRemote) explorer.open({ id: latestRemote.id, name: latestRemote.name }, files.button);
+    });
     mailbox.button.addEventListener("click", () => {
       if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
     });
@@ -2959,8 +3359,9 @@ export function mountDevices(host: Host) {
       render();
       forget.button.focus();
     });
-    const confirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("forgetConfirm")), accept.root, cancel.root);
+    // It says what happens on the other device: its access goes now, or when it is back online.
+    const confirmText = h("span", { class: "setting-note" }, t("forgetConfirm"));
+    const confirm = h("div", { class: "device-confirm", hidden: true }, confirmText, accept.root, cancel.root);
     open.button.addEventListener("click", () => {
       if (remote) void desktop.openRemoteWindow(remote.id).catch(error => host.fail(error));
     });
@@ -2979,10 +3380,11 @@ export function mountDevices(host: Host) {
     const head = h("div", { class: "device-head" },
       kindIcon(item.kind),
       h("span", { class: "device-name" }, nameTip, item.self && h("span", { class: "device-badge" }, t("thisDevice"))),
-      !item.self && state, !item.self && refreshButton.root, !item.self && open.root, !item.self && mailbox.root, !item.self && forget.root, !item.self && confirm, chevron());
+      !item.self && state, !item.self && refreshButton.root, !item.self && open.root, !item.self && screen.root, !item.self && files.root,
+      !item.self && mailbox.root, !item.self && forget.root, !item.self && confirm, chevron());
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
     const body = h("div", { class: "collapse" }, content.root);
-    disclosure(item.id, head, name, body, item.self);
+    const toggle = deviceDisclosure(item.id, head, name, body, item.self);
     const root = h("div", { class: "device" }, head, body);
     return {
       root,
@@ -2994,39 +3396,84 @@ export function mountDevices(host: Host) {
         const device = current.data as RemoteDevice;
         latestRemote = device;
         const asking = confirming === `forget:${device.id}`;
+        if (!asking) setText(confirmText, t(device.refusal === "denied" ? "forgetConfirmDenied"
+          : device.online === true ? "forgetConfirm" : "forgetConfirmOffline"));
         // The mailbox is always there. Until that device allows it for this one, it is off and says where to turn it on.
         const box = mailboxOf({ device: device.id });
-        const normal = [state, refreshButton.root, open.root, mailbox.root, forget.root];
+        const normal = [state, refreshButton.root, open.root, screen.root, files.root, mailbox.root, forget.root];
         only([...normal, confirm], asking ? [confirm] : normal);
         // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
-        // A device that allows it but was not reached keeps the button on, so what came before stays readable.
-        mailbox.set(box?.unread ?? 0, box?.granted === true ? undefined
-          : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name }));
         const checking = refreshing.has(device.id);
-        state.toggleAttribute("data-on", device.online === true && !checking);
-        fadeText(state, checking ? t("deviceChecking") : t(device.online === true ? "deviceOnline" : "deviceOffline"));
+        const refusal = device.refusal ?? undefined;
+        const why = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
+        // A device that allows it but was not reached keeps the button on, so what came before stays readable. A
+        // device that refuses this Mac takes no message either.
+        mailbox.set(box?.unread ?? 0, why ?? (box?.granted === true ? undefined
+          : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name })));
+        // A device that refuses this Mac has nothing to open: it closes, and only Check again and Forget stay, until
+        // it lets this Mac in again. The person decides whether to forget it.
+        const locked = why !== undefined;
+        if (locked && isOpen(`r:${device.id}`)) setOpen(`r:${device.id}`, false);
+        toggle.disabled = locked;
+        head.toggleAttribute("data-locked", locked);
+        // A device that refuses this Mac is not one to use, even when it answers on the network.
+        const usable = device.online === true && refusal === undefined;
+        state.toggleAttribute("data-on", usable && !checking);
+        state.toggleAttribute("data-warning", refusal !== undefined && !checking);
+        fadeText(state, checking ? t("deviceChecking")
+          : refusal === "denied" ? t("deviceDenied") : refusal === "remoteOff" ? t("deviceRemoteOff")
+            : t(device.online === true ? "deviceOnline" : "deviceOffline"));
+        if (why) setTip(state, why);
+        else state.removeAttribute("data-tip");
+        state.tabIndex = why ? 0 : -1;
         setAttribute(refreshButton.button, "aria-busy", String(checking));
-        open.disable(device.online === true ? undefined : t("deviceOfflineTip"), t("openInterface"));
+        const offline = usable ? undefined : why ?? t("deviceOfflineTip");
+        open.disable(offline, t("openInterface"));
+        const ways = connectState(device);
+        const screenOff = offline ?? (ways.screenReady ? undefined : `${t("connectScreen")}: ${ways.screenText}`);
+        const filesOff = offline ?? (ways.filesReady ? undefined : `${t("connectFiles")}: ${ways.filesText}`);
+        screen.disable(screenOff, t("openScreenTip"));
+        setAttribute(screen.button, "aria-label", screenOff ?? t("openScreenTip"));
+        files.disable(filesOff, t("openFilesTip"));
+        setAttribute(files.button, "aria-label", filesOff ?? t("openFilesTip"));
         (content as ReturnType<typeof remoteBody>).update(device);
       },
     };
   }
 
-  const devices = list<Item>(deviceList, item => JSON.stringify([host.language(), item.self, item.name, item.kind]), deviceRow);
+  const devices = list<Item>(deviceList, item => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]), deviceRow);
+
+  /** The two ways into pairing at the top of the view, each with its tip. Allow control needs remote access here. */
+  function renderHeaderActions(): void {
+    if (!overview) return;
+    const needsTurnOn = accessMissing();
+    const open = overview.thisDevice.pairing.open;
+    fadeText(allowLabel, t(open ? "showCode" : "pairButton"));
+    // Without remote access it stays on: it leads to the place that turns it on.
+    setTip(allowTip, t(needsTurnOn ? "allowControlNeedsAccess" : "allowControlTip"));
+    setAttribute(allowButton, "aria-label", t(needsTurnOn ? "allowControlNeedsAccess" : open ? "showCode" : "pairButton"));
+    setTip(addTip, t("addDeviceTip"));
+  }
 
   function render(): void {
     if (!overview) return;
     const { thisDevice } = overview;
-    addTip.removeAttribute("data-tip");
     if (confirming?.startsWith("forget:") && !overview.devices.some(({ id }) => `forget:${id}` === confirming)) confirming = undefined;
+    if (confirming?.startsWith("drop:") && !overview.leaving.some(({ id }) => `drop:${id}` === confirming)) confirming = undefined;
+    // A forgotten device takes a row of its own, so its row closes and the pending one opens in its place.
+    const leavingIds = new Set(overview.leaving.map(({ id }) => id));
     devices.sync([
       { id: "this", self: true, name: thisDevice.name, kind: thisDevice.kind, data: thisDevice },
-      ...overview.devices.map(device => ({
+      ...overview.devices.filter(device => !leavingIds.has(device.id)).map(device => ({
         id: `r:${device.id}`, self: false, name: device.name, kind: device.kind, data: device,
+      })),
+      ...overview.leaving.map(entry => ({
+        id: `l:${entry.id}`, self: false, leaving: true as const, name: entry.name, kind: entry.kind, data: entry,
       })),
     ]);
     renderAppsWindow();
+    renderHeaderActions();
     if (shownLanguage !== host.language()) {
       shownLanguage = host.language();
       retranslate();
@@ -3040,6 +3487,7 @@ export function mountDevices(host: Host) {
     watchSessions();
     watchLog();
     watchReach();
+    watchShares();
     if (built) {
       built = false;
       host.refreshIcons();
@@ -3049,19 +3497,29 @@ export function mountDevices(host: Host) {
   async function refresh(): Promise<void> {
     const current = ++requested;
     try {
-      const next = await desktop.getDevices();
+      const [next, servers] = await Promise.all([
+        desktop.getDevices(),
+        desktop.getProviderServers().catch(() => undefined),
+      ]);
       if (current !== requested) return;
       overview = next;
+      if (servers) {
+        providerNames = new Map(servers.map(server => [server.id, server.name]));
+        providerServers = servers.map(({ id, name, icon }) => ({ id, name, icon }));
+      }
     } catch {
       // Keep the last list. A first failure still shows this device, without its details.
       overview ??= {
         thisDevice: {
           name: "", kind: "desktop",
-          remoteAccess: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, macosMajor: null },
+          remoteAccess: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: null },
           pairing: { open: false, expires: null, attemptsLeft: 0 }, account: null, home: null, controllers: [],
+          capabilities: [], pairingLevel: { kind: "paired" },
           socket: { listening: true, error: null }, warnings: [],
         },
         devices: [],
+        leaving: [],
+        shared: { passThrough: 0, providers: {} },
       };
     }
     render();
@@ -3082,8 +3540,20 @@ export function mountDevices(host: Host) {
 
   addButton.setAttribute("aria-haspopup", "dialog");
   addButton.addEventListener("click", () => openAdd(addButton));
+  allowButton.setAttribute("aria-haspopup", "dialog");
+  allowButton.addEventListener("click", () => {
+    if (!accessMissing()) {
+      openPairWindow(allowButton);
+      return;
+    }
+    pairAfterAccess = true;
+    setOpen("this", true);
+    revealAccess?.();
+  });
   addButton.disabled = false;
   host.refreshIcons();
 
+  // A device that controlled this one may end its own access from there.
+  void desktop.onPeersChanged(() => void refresh());
   return { refresh, render, reset, readMailboxes };
 }

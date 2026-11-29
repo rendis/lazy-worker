@@ -14,21 +14,40 @@ pub fn write(text: &str) -> Result<(), &'static str> {
     platform::write(text)
 }
 
+/// Puts a secret on the pasteboard, marked so that clipboard managers do not keep it in their history.
+pub fn write_concealed(text: &str) -> Result<(), &'static str> {
+    if text.len() > MAX_TEXT {
+        return Err("badRequest");
+    }
+    platform::write_marked(text, true)
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
     use objc2_foundation::NSString;
 
-    /// `NSPasteboard` takes no main thread marker, so this runs on the caller's thread.
+    /// The markers of nspasteboard.org: a clipboard manager skips an item that carries them.
+    const CONCEALED: [&str; 2] = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"];
+
     pub fn write(text: &str) -> Result<(), &'static str> {
+        write_marked(text, false)
+    }
+
+    /// `NSPasteboard` takes no main thread marker, so this runs on the caller's thread.
+    pub fn write_marked(text: &str, concealed: bool) -> Result<(), &'static str> {
         unsafe {
             let pasteboard = NSPasteboard::generalPasteboard();
             pasteboard.clearContents();
-            if pasteboard.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) {
-                Ok(())
-            } else {
-                Err("copyFailed")
+            if !pasteboard.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) {
+                return Err("copyFailed");
             }
+            if concealed {
+                for marker in CONCEALED {
+                    pasteboard.setString_forType(&NSString::from_str(""), &NSString::from_str(marker));
+                }
+            }
+            Ok(())
         }
     }
 
@@ -45,6 +64,10 @@ mod platform {
 #[cfg(not(target_os = "macos"))]
 mod platform {
     pub fn write(_text: &str) -> Result<(), &'static str> {
+        Err("unsupported")
+    }
+
+    pub fn write_marked(_text: &str, _concealed: bool) -> Result<(), &'static str> {
         Err("unsupported")
     }
 }

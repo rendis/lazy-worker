@@ -1,10 +1,12 @@
 //! What other devices asked of this one, and what happened to it.
 //!
 //! One JSON object per line, appended. An entry names the request, never its arguments.
-//! Two files keep it. Security events (pairing, removal, shell grants, runs of actions, changes of the
-//! key file) have a file of their own, so a flood of refused requests can never push them out. Every
-//! other entry goes to the ordinary file. A refusal that repeats within a minute is one line with a
-//! count. Each file holds the newest 1000 entries, and a rewrite drops the oldest. Nothing clears them.
+//! Three files keep it. Security events (pairing, removal, shell grants, grants and permissions,
+//! changes of the key file) have a file of their own, which a device cannot fill by what it does.
+//! What a device does with its grants (file transfers, runs of actions) has the activity file. Every
+//! other entry goes to the ordinary file. A refusal, and an activity event, that repeats within a
+//! minute is one line with a count. Each file holds the newest 1000 entries, and a rewrite drops the
+//! oldest. Nothing clears them.
 
 use super::{check_private_file, now, write_atomic};
 use serde::{Deserialize, Serialize};
@@ -29,7 +31,8 @@ const COALESCE: u64 = 60;
 const MAX_PENDING: usize = 256;
 
 /// The events that the security file keeps. Only this app writes them, through `append`. A request that a device
-/// sends goes through `append_request`, so it can never take the name of one of them.
+/// sends goes through `append_request`, so it can never take the name of one of them. A device cannot repeat
+/// these at will: each needs the person here, a pairing window, or an open shell.
 const SECURITY: &[&str] = &[
     "paired",
     "pair",
@@ -43,19 +46,77 @@ const SECURITY: &[&str] = &[
     "shellStart",
     "shellEnd",
     "keysChanged",
-    "actionStart",
-    "actionEnd",
-    "actionSkipped",
-    "actionScheduleCleared",
     "peerPermissions",
     "filesGranted",
     "filesRevoked",
     "filesExpired",
+    "askpassRefused",
+    "shellAttachRefused",
+    "appSocketRefused",
+    "providerStreamRefused",
+    "providerGatewayOn",
+    "providerGatewayOff",
+    "passThroughStreamRefused",
+    "passThroughOn",
+    "passThroughOff",
+    "hubShareChanged",
+    "hubShareServed",
+    "hubShareRefused",
+    "hubBridgeEnded",
+    "hubChannelRefused",
+    "hubChannelUnavailable",
+    "hubSharesSet",
+    "screenStreamRefused",
+    "screenRelayStart",
+    "screenRelayEnd",
+];
+
+/// Security events that a device can cause as often as it likes. Each repeat within a minute is
+/// counted on one line, so a flood of them never pushes the other security events out.
+const COUNTED_SECURITY: &[&str] = &[
+    "appSocketRefused",
+    "providerStreamRefused",
+    "providerGatewayOn",
+    "providerGatewayOff",
+    "passThroughStreamRefused",
+    "passThroughOn",
+    "passThroughOff",
+    "hubShareServed",
+    "hubShareRefused",
+    "hubBridgeEnded",
+    "hubChannelRefused",
+    "hubChannelFailed",
+    "hubChannelUnavailable",
+    "hubSharesSet",
+    "screenStreamRefused",
+];
+
+/// The events that a device causes as often as it likes with a grant it has. They have the activity
+/// file, so they never push a security event out, and a repeat within a minute is counted on one line.
+const ACTIVITY: &[&str] = &[
+    "actionStart",
+    "actionEnd",
+    "actionSkipped",
+    "actionScheduleCleared",
     "fileUpload",
     "fileDownload",
     "fileDelete",
     "fileRename",
+    "providerStream",
+    "passThroughStream",
+    "screenStream",
 ];
+
+/// The file that an entry belongs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Kind {
+    Ordinary,
+    Activity,
+    Security,
+}
+
+/// What makes two entries the same for counting: the file, the device, the request, the outcome, and the path.
+type Key = (Kind, Option<String>, String, String, Option<String>);
 
 fn default_count() -> u32 {
     1
@@ -116,10 +177,27 @@ impl Entry {
         self
     }
 
-    /// Whether the entry belongs in the file that refused requests cannot fill.
-    fn is_security(&self) -> bool {
+    /// Adds what else an event names: an id of this device, such as a provider server, with no control characters.
+    pub fn with_detail(mut self, detail: &str) -> Self {
+        self.detail = Some(detail.chars().filter(|c| !c.is_control()).take(300).collect());
+        self
+    }
+
+    /// The file of an event of this app.
+    fn kind(&self) -> Kind {
+        let request = self.request.as_str();
         // A device that has no shell can ask for one as often as it likes.
-        SECURITY.contains(&self.request.as_str()) && !(self.request == "shellStart" && self.outcome == "notPermitted")
+        if SECURITY.contains(&request) && !(request == "shellStart" && self.outcome == "notPermitted") {
+            Kind::Security
+        } else if ACTIVITY.contains(&request) {
+            Kind::Activity
+        } else {
+            Kind::Ordinary
+        }
+    }
+
+    fn key(&self, kind: Kind) -> Key {
+        (kind, self.peer.clone(), self.request.clone(), self.outcome.clone(), self.detail.clone())
     }
 }
 
@@ -200,28 +278,41 @@ impl Ring {
 
 pub struct Log {
     ordinary: Ring,
+    activity: Ring,
     security: Ring,
-    /// Refusals that wait for their minute to end, so repeats can be counted on one line.
-    pending: Mutex<HashMap<(Option<String>, String, String), Entry>>,
+    /// Entries that wait for their minute to end, so repeats can be counted on one line.
+    pending: Mutex<HashMap<Key, Entry>>,
 }
 
 impl Log {
     /// Opens the files. One that is not private and ours, or too big to read, is refused.
     pub fn open(path: PathBuf) -> Result<Self, &'static str> {
         let security = path.with_extension("security.jsonl");
+        let activity = path.with_extension("activity.jsonl");
         Ok(Self {
             ordinary: Ring::open(path)?,
+            activity: Ring::open(activity)?,
             security: Ring::open(security)?,
             pending: Mutex::default(),
         })
     }
 
+    fn ring(&self, kind: Kind) -> &Ring {
+        match kind {
+            Kind::Ordinary => &self.ordinary,
+            Kind::Activity => &self.activity,
+            Kind::Security => &self.security,
+        }
+    }
+
     /// Adds an event of this app. A failure is returned, and the caller decides whether it matters.
     pub fn append(&self, entry: &Entry) -> Result<(), &'static str> {
-        if entry.is_security() {
-            return self.security.append(entry);
+        match entry.kind() {
+            Kind::Security if COUNTED_SECURITY.contains(&entry.request.as_str()) => self.count(Kind::Security, entry),
+            Kind::Security => self.security.append(entry),
+            Kind::Activity => self.count(Kind::Activity, entry),
+            Kind::Ordinary => self.append_request(entry),
         }
-        self.append_request(entry)
     }
 
     /// Adds a request that a device sent. Its name is the device's own word, so it never reaches the security file.
@@ -229,40 +320,39 @@ impl Log {
         if entry.outcome == "ok" {
             return self.ordinary.append(entry);
         }
+        self.count(Kind::Ordinary, entry)
+    }
+
+    /// Holds an entry for its minute, and counts the same entry again on its line.
+    fn count(&self, kind: Kind, entry: &Entry) -> Result<(), &'static str> {
         let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
-        let mut outcome = Self::write_due(&self.ordinary, &mut pending, entry.time, false);
-        let key = (entry.peer.clone(), entry.request.clone(), entry.outcome.clone());
-        match pending.get_mut(&key) {
+        let mut outcome = self.write_due(&mut pending, entry.time, false);
+        match pending.get_mut(&entry.key(kind)) {
             Some(first) => first.count = first.count.saturating_add(1),
             None => {
-                pending.insert(key, entry.clone());
+                pending.insert(entry.key(kind), entry.clone());
             }
         }
         if pending.len() >= MAX_PENDING {
-            outcome = outcome.and(Self::write_due(&self.ordinary, &mut pending, entry.time, true));
+            outcome = outcome.and(self.write_due(&mut pending, entry.time, true));
         }
         outcome
     }
 
-    /// Writes the refusals whose minute is over, or all of them.
-    fn write_due(
-        ring: &Ring,
-        pending: &mut HashMap<(Option<String>, String, String), Entry>,
-        at: u64,
-        all: bool,
-    ) -> Result<(), &'static str> {
-        let mut due: Vec<Entry> = Vec::new();
-        pending.retain(|_, entry| {
+    /// Writes the entries whose minute is over, or all of them, each to its file.
+    fn write_due(&self, pending: &mut HashMap<Key, Entry>, at: u64, all: bool) -> Result<(), &'static str> {
+        let mut due: Vec<(Kind, Entry)> = Vec::new();
+        pending.retain(|key, entry| {
             let over = all || at.saturating_sub(entry.time) >= COALESCE;
             if over {
-                due.push(entry.clone());
+                due.push((key.0, entry.clone()));
             }
             !over
         });
-        due.sort_by_key(|entry| (entry.time, entry.seq));
+        due.sort_by_key(|(_, entry)| (entry.time, entry.seq));
         let mut outcome = Ok(());
-        for entry in &due {
-            outcome = outcome.and(ring.append(entry));
+        for (kind, entry) in &due {
+            outcome = outcome.and(self.ring(*kind).append(entry));
         }
         outcome
     }
@@ -270,13 +360,14 @@ impl Log {
     /// Writes what waits for its minute, when the app quits.
     pub fn flush(&self) {
         let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
-        let _ = Self::write_due(&self.ordinary, &mut pending, now(), true);
+        let _ = self.write_due(&mut pending, now(), true);
     }
 
-    /// The entries of both files, newest first.
+    /// The entries of all files, newest first.
     pub fn read(&self) -> Vec<Entry> {
         self.flush();
         let mut entries = self.ordinary.read();
+        entries.extend(self.activity.read());
         entries.extend(self.security.read());
         entries.sort_by_key(|entry| std::cmp::Reverse((entry.time, entry.seq)));
         entries
@@ -402,6 +493,31 @@ mod tests {
             log.append_request(&Entry::new(Some("a"), None, "setTheme", "ok")).unwrap();
         }
         assert_eq!(log.read().iter().filter(|e| e.outcome == "ok").count(), 3);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn file_and_action_events_of_a_device_never_push_out_pairing_shell_or_key_events() {
+        let dir = scratch("log-activity");
+        let log = Log::open(dir.join("log.jsonl")).unwrap();
+        log.append(&Entry::new(Some("a"), Some("Studio"), "paired", "ok")).unwrap();
+        log.append(&Entry::new(Some("a"), Some("Studio"), "filesGranted", "ok")).unwrap();
+        for index in 0..(MAX_ENTRIES * 2) {
+            let file = Entry::new(Some("a"), Some("Studio"), "fileDownload", "ok").with_file(&format!("f{index}.txt"), Some(1));
+            log.append(&file).unwrap();
+        }
+        for _ in 0..(MAX_ENTRIES * 2) {
+            log.append(&Entry::new(Some("a"), Some("Studio"), "actionStart", "ok")).unwrap();
+        }
+        let entries = log.read();
+        assert!(entries.iter().any(|entry| entry.request == "paired"));
+        assert!(entries.iter().any(|entry| entry.request == "filesGranted"));
+        // The same event again within the minute is one line with a count.
+        let starts: Vec<&Entry> = entries.iter().filter(|entry| entry.request == "actionStart").collect();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].count as usize, MAX_ENTRIES * 2);
+        let security = fs::read_to_string(dir.join("log.security.jsonl")).unwrap();
+        assert!(security.contains("paired") && !security.contains("fileDownload") && !security.contains("actionStart"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

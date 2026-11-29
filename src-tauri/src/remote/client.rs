@@ -6,7 +6,7 @@
 //! word that we do not know becomes `remoteFailed`.
 
 use super::{
-    controlled::Controlled,
+    controlled::{Controlled, Store},
     identity::DeviceId,
     ssh::{self, RemoteCommand},
     wire::{read_line, LineError, MAX_DISPATCH_LINE, MAX_RESPONSE_LINE},
@@ -27,6 +27,9 @@ use std::{
 
 /// How long one request may take, from its first byte out to the end of its answer.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a request may take that can wait for the person at the other device, such as a
+/// Keychain prompt when a provider server reads its key there.
+pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 /// After a link fails, the next try waits this long. The calls in between get the same error.
 pub const BACKOFF: Duration = Duration::from_secs(5);
 
@@ -36,9 +39,9 @@ const KNOWN_CODES: &[&str] = &[
     "accessibilityRequestFailed", "accountUnknown", "adminCanceled", "appIconFailed", "appNotFound",
     "appNotRunning", "appOpenFailed",
     "argumentsInvalid", "authorizedKeysIo", "authorizedKeysUnsafe", "badHello", "badMessage",
-    "badRequest", "busy", "caffeinateExited", "caffeinateInvalidDuration",
-    "caffeinateInvalidPid", "caffeinateNoFlags", "caffeinateProcessListFailed",
-    "caffeinateProcessUnavailable", "caffeinateReconfigureFailed", "caffeinateStartFailed",
+    "badRequest", "busy", "caffeinateExited", "runForInvalidDuration",
+    "runForInvalidPid", "caffeinateNoFlags", "caffeinateProcessListFailed",
+    "runForProcessUnavailable", "runForSwitchFailed", "caffeinateStartFailed",
     "caffeinateUnsupported", "commandNotAllowed", "destinationInvalid", "deviceIdInvalid",
     "devicesFileInvalid", "devicesFull", "discoveryFailed", "expiryInvalid",
     "idleMonitorUnavailable", "invalidSchedule", "lidAuthorizationCanceled",
@@ -53,15 +56,18 @@ const KNOWN_CODES: &[&str] = &[
     "responseTooLarge", "responseTooLong", "saveFailed", "sharingSettingsFailed",
     "socketBindFailed", "socketPathBusy", "socketPathTooLong", "sshDenied", "sshFailed",
     "sshHostKeyChanged", "sshHostKeyUnknown", "sshInputTooLarge", "sshOutputTooLarge",
-    "sshTimeout", "sshUnreachable", "unsupported", "updateChanged", "updateCheckFailed",
-    "updateFailed", "workerExited", "workerUnavailable",
+    "sshRefused", "sshTimeout", "sshUnreachable", "unsupported", "updateChanged", "updateCheckFailed",
+    "updateFailed", "userAuthMissing", "workerExited", "workerUnavailable",
+    "providerClientFailed", "providerInvalid", "providerKeyFailed", "providerKeyRejected", "providerNoList",
+    "providerNotShared", "providerOff", "providerPortInUse", "providerStartFailed", "providerTestFailed",
+    "providerTimeout", "providerUnreachable", "providerUrlInvalid", "providerUrlNotLocal",
     "filesChunkInvalid", "filesDenied", "filesDiskFull", "filesExists", "filesFolderInvalid", "filesIncomplete", "filesIo", "filesIsFolder", "filesNotEmpty", "filesNotFolder", "filesNotFound", "filesNotRegular", "filesOffsetInvalid", "filesOutside", "filesPathInvalid", "filesPrivacyDenied", "filesProtected", "filesRootUnknown", "filesTooLarge", "filesTooMany", "filesTooManyUploads", "filesUploadUnknown",
 ];
 
 /// Errors after which the other side ends the session, so the next request opens a new one.
 const ENDS_SESSION: &[&str] = &[
     "appNotRunning", "argumentsInvalid", "badHello", "busy", "commandNotAllowed", "lineTooLong",
-    "notPaired", "remoteUnavailable", "responseTooLong",
+    "notPaired", "remoteUnavailable", "responseTooLong", "userAuthMissing",
 ];
 
 /// The error word as one of ours. A word that we do not know is `remoteFailed`.
@@ -91,6 +97,10 @@ pub struct Pipes {
 pub trait Transport: Send + Sync + 'static {
     /// Starts a link to the device. A connection that fails shows later, as the end of the pipes.
     fn open(&self, device: &Controlled) -> Result<Pipes, &'static str>;
+    /// Ends the shared connection to the device, so the next link logs in again. A device answers
+    /// `userAuthMissing` to a session of a connection that logged in before its SSH protection was
+    /// updated: that connection carries no record of the key, and only a new login has one.
+    fn renew(&self, _device: &Controlled) {}
 }
 
 enum Incoming {
@@ -213,19 +223,17 @@ pub struct Client {
     end: Mutex<Option<Arc<dyn End>>>,
     live: AtomicBool,
     closed: AtomicBool,
-    timeout: Duration,
     backoff: Duration,
 }
 
 impl Client {
-    fn new(transport: Arc<dyn Transport>, timeout: Duration, backoff: Duration) -> Self {
+    fn new(transport: Arc<dyn Transport>, backoff: Duration) -> Self {
         Self {
             transport,
             state: Mutex::default(),
             end: Mutex::new(None),
             live: AtomicBool::new(false),
             closed: AtomicBool::new(false),
-            timeout,
             backoff,
         }
     }
@@ -257,9 +265,9 @@ impl Client {
         }
     }
 
-    /// Sends one request and returns what the device answered. It waits, so call it off the
-    /// main thread. A link that ended is opened again once for the same request.
-    pub fn call(&self, device: &Controlled, request: &Value) -> Result<Value, &'static str> {
+    /// Sends one request and returns what the device answered, waiting up to `timeout` for it. It
+    /// waits, so call it off the main thread. A link that ended is opened again once for the same request.
+    pub fn call_within(&self, device: &Controlled, request: &Value, timeout: Duration) -> Result<Value, &'static str> {
         let line = format!("{}\n", serde_json::json!({ "request": request })).into_bytes();
         if line.len() > MAX_DISPATCH_LINE {
             return Err("lineTooLong");
@@ -298,10 +306,17 @@ impl Client {
             let Some(link) = state.link.as_ref() else {
                 return Err("remoteFailed");
             };
-            match link.exchange(line.clone(), self.timeout) {
+            match link.exchange(line.clone(), timeout) {
                 Ok(answer) => {
                     self.live.store(true, Ordering::Release);
                     match answer {
+                        // The shared connection logged in before the device updated its protection. A new
+                        // login carries the record of the key, so the request goes once more on one.
+                        Err("userAuthMissing") if attempt == 0 => {
+                            self.drop_link(&mut state, &Dead::Ended);
+                            self.transport.renew(device);
+                            continue;
+                        }
                         Err(code) if ENDS_SESSION.contains(&code) => {
                             self.drop_link(&mut state, &Dead::Ended);
                             state.retry = Some((Instant::now() + self.backoff, code));
@@ -361,14 +376,19 @@ impl Clients {
 
     /// Sends a request to a device. It waits, so call it off the main thread.
     pub fn call(&self, device: &Controlled, request: &Value) -> Result<Value, &'static str> {
+        self.call_within(device, request, self.timeout)
+    }
+
+    /// `call` with its own wait for the answer, for a request that may wait for the person there.
+    pub fn call_within(&self, device: &Controlled, request: &Value, timeout: Duration) -> Result<Value, &'static str> {
         let client = self
             .map()
             .entry(device.id.clone())
             .or_insert_with(|| {
-                Arc::new(Client::new(self.transport.clone(), self.timeout, self.backoff))
+                Arc::new(Client::new(self.transport.clone(), self.backoff))
             })
             .clone();
-        client.call(device, request)
+        client.call_within(device, request, timeout)
     }
 
     /// True while the device has an open session.
@@ -396,13 +416,16 @@ impl Clients {
 pub struct SshTransport {
     layout: Layout,
     configured: AtomicBool,
+    /// Chooses the address of each new link. Without it a link goes to the first address.
+    routes: Option<Store>,
 }
 
 impl SshTransport {
-    pub fn new(layout: Layout) -> Self {
+    pub fn new(layout: Layout, routes: Option<Store>) -> Self {
         Self {
             layout,
             configured: AtomicBool::new(false),
+            routes,
         }
     }
 }
@@ -455,41 +478,58 @@ impl Transport for SshTransport {
             ssh::write_config(&self.layout)?;
             self.configured.store(true, Ordering::Release);
         }
-        let destination = device.destination()?;
-        let peer = DeviceId::parse(&device.id)?;
-        let mut child = ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?
-            .spawn()
-            .map_err(|_| "sshFailed")?;
-        let (Some(stdin), Some(stdout), Some(mut stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("sshFailed");
+        let destination = match &self.routes {
+            Some(store) => store.address(device)?,
+            None => device.destination()?,
         };
-        let errors = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let collected = errors.clone();
-        thread::spawn(move || {
-            let mut chunk = [0u8; 1024];
-            while let Ok(read) = stderr.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                if let Ok(mut all) = collected.lock() {
-                    let room = (8 * 1024usize).saturating_sub(all.len());
-                    all.extend_from_slice(&chunk[..read.min(room)]);
-                }
-            }
-        });
-        Ok(Pipes {
-            reader: Box::new(stdout),
-            writer: Box::new(stdin),
-            end: Arc::new(SshEnd {
-                child: Mutex::new(child),
-                errors,
-            }),
-        })
+        let peer = DeviceId::parse(&device.id)?;
+        spawn(ssh::command(&self.layout, &destination, &peer, RemoteCommand::Dispatch)?)
     }
+
+    fn renew(&self, device: &Controlled) {
+        let destination = match &self.routes {
+            Some(store) => store.address(device),
+            None => device.destination(),
+        };
+        if let (Ok(destination), Ok(peer)) = (destination, DeviceId::parse(&device.id)) {
+            let _ = ssh::stop_master(&self.layout, &destination, &peer);
+        }
+    }
+}
+
+/// Starts a call of `ssh` to a device, which sends its first line, and gives its pipes. Its stderr
+/// is kept, capped, for the reason of its end. The host file of a device stays after the call.
+pub(super) fn spawn(mut call: ssh::Call) -> Result<Pipes, &'static str> {
+    let mut child = call.spawn()?;
+    let (Some(stdin), Some(stdout), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("sshFailed");
+    };
+    let errors = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let collected = errors.clone();
+    thread::spawn(move || {
+        let mut chunk = [0u8; 1024];
+        while let Ok(read) = stderr.read(&mut chunk) {
+            if read == 0 {
+                break;
+            }
+            if let Ok(mut all) = collected.lock() {
+                let room = (8 * 1024usize).saturating_sub(all.len());
+                all.extend_from_slice(&chunk[..read.min(room)]);
+            }
+        }
+    });
+    Ok(Pipes {
+        reader: Box::new(stdout),
+        writer: Box::new(stdin),
+        end: Arc::new(SshEnd {
+            child: Mutex::new(child),
+            errors,
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -552,6 +592,8 @@ mod tests {
         answers: Mutex<Vec<Vec<u8>>>,
         opened: Arc<AtomicUsize>,
         hold: bool,
+        /// How long each answer takes.
+        delay: Duration,
     }
 
     impl Script {
@@ -562,6 +604,7 @@ mod tests {
                     answers: Mutex::new(answers.iter().rev().map(|line| line.to_vec()).collect()),
                     opened: opened.clone(),
                     hold: false,
+                    delay: Duration::ZERO,
                 },
                 opened,
             )
@@ -573,7 +616,7 @@ mod tests {
             self.opened.fetch_add(1, Ordering::SeqCst);
             let (ours, theirs) = UnixStream::pair().map_err(|_| "sshFailed")?;
             let answers: Vec<Vec<u8>> = std::mem::take(&mut *self.answers.lock().unwrap());
-            let hold = self.hold;
+            let (hold, delay) = (self.hold, self.delay);
             let mut reader = BufReader::new(theirs.try_clone().unwrap());
             let mut writer = theirs;
             thread::spawn(move || {
@@ -588,6 +631,7 @@ mod tests {
                         return;
                     }
                     let Some(answer) = answers.pop() else { return };
+                    thread::sleep(delay);
                     let _ = writer.write_all(&answer);
                     let _ = writer.write_all(b"\n");
                 }
@@ -653,6 +697,20 @@ mod tests {
         assert_eq!(opened.load(Ordering::SeqCst), 1, "one link serves both");
         clients.close(ID_A);
         assert!(!clients.connected(ID_A));
+    }
+
+    #[test]
+    fn a_request_that_may_wait_for_the_person_there_gets_a_longer_wait() {
+        let slow = || {
+            let (mut script, _) = Script::of(&[b"{\"ok\":\"on\"}"]);
+            script.delay = Duration::from_millis(600);
+            quick(script)
+        };
+        let device = device(ID_A, "Studio");
+        let request = serde_json::json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}});
+        assert_eq!(slow().call(&device, &request), Err("sshTimeout"));
+        assert_eq!(slow().call_within(&device, &request, Duration::from_secs(3)), Ok(serde_json::json!("on")));
+        assert!(PROMPT_TIMEOUT > REQUEST_TIMEOUT);
     }
 
     #[test]
@@ -772,6 +830,56 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         assert_eq!(clients.call(&device, &status()), Ok(serde_json::json!("again")));
         assert_eq!(opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_session_without_the_record_of_the_key_renews_the_connection_once() {
+        // The first link is a session of a connection that logged in before the device updated its
+        // protection. The renewed one answers.
+        struct Stale {
+            opened: Arc<AtomicUsize>,
+            renewed: Arc<AtomicUsize>,
+            always: bool,
+        }
+        impl Transport for Stale {
+            fn open(&self, _: &Controlled) -> Result<Pipes, &'static str> {
+                let stale = self.always || self.renewed.load(Ordering::SeqCst) == 0;
+                self.opened.fetch_add(1, Ordering::SeqCst);
+                let (ours, theirs) = UnixStream::pair().unwrap();
+                let mut reader = BufReader::new(theirs.try_clone().unwrap());
+                let mut writer = theirs;
+                thread::spawn(move || {
+                    while read_line(&mut reader, MAX_DISPATCH_LINE).ok().flatten().is_some() {
+                        let answer = if stale { "{\"error\":\"userAuthMissing\"}\n" } else { "{\"ok\":\"fresh\"}\n" };
+                        let _ = writer.write_all(answer.as_bytes());
+                        if stale {
+                            let _ = writer.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
+                    }
+                });
+                Ok(Pipes {
+                    reader: Box::new(ours.try_clone().unwrap()),
+                    writer: Box::new(ours.try_clone().unwrap()),
+                    end: Arc::new(testing::SocketEnd(ours)),
+                })
+            }
+            fn renew(&self, _: &Controlled) {
+                self.renewed.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let device = device(ID_A, "Studio");
+        let (opened, renewed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: false });
+        assert_eq!(clients.call(&device, &status()), Ok(serde_json::json!("fresh")));
+        assert_eq!((opened.load(Ordering::SeqCst), renewed.load(Ordering::SeqCst)), (2, 1));
+
+        // A device that still refuses after a new login answers the refusal, renewed once, and backs off.
+        let (opened, renewed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let clients = quick(Stale { opened: opened.clone(), renewed: renewed.clone(), always: true });
+        assert_eq!(clients.call(&device, &status()), Err("userAuthMissing"));
+        assert_eq!(clients.call(&device, &status()), Err("userAuthMissing"));
+        assert_eq!((opened.load(Ordering::SeqCst), renewed.load(Ordering::SeqCst)), (2, 1));
     }
 
     #[test]

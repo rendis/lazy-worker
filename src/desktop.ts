@@ -16,49 +16,218 @@ import notesIcon from "./assets/apps/notes.svg";
 import safariIcon from "./assets/apps/safari.svg";
 
 export type Theme = "system" | "light" | "dark";
-export type Duration = "minutes15" | "minutes30" | "hour" | "untilStopped";
+/** How long a tool runs (`RunFor` in `src-tauri/src/run_for.rs`). `seconds` and `pid` stay while another mode is chosen. */
+export type RunMode = "untilStopped" | "timer" | "process" | "schedule";
+export type RunFor = { mode: RunMode; seconds: number; pid: number | null };
 export type CaffeinateFlag = "i" | "d" | "m" | "s" | "u";
-export type CaffeinateSettings = {
-  mode: "untilStopped" | "timer" | "process";
+export type CaffeinateSettings = RunFor & {
+  mode: Exclude<RunMode, "schedule">;
   flags: Record<CaffeinateFlag, boolean>;
-  seconds: number;
-  pid: number | null;
 };
 export type ProxyApp = {
   id: string;
   name: string;
   icon: string;
-  /** `null` keeps the built-in command. `{server}` stands for the server address. */
+  /** `null` keeps the built-in command. A Pass-through reaches it through `HTTPS_PROXY`. */
   command: string | null;
   /** True when the app has its own command. A remote device gets `command: null` and only this flag. */
   custom?: boolean;
   quickStart: boolean;
-  /** The desktop app or the command-line program of a built-in tool. */
-  variant: "app" | "code";
+  /** Who answers and where the requests leave from. Only the person at this device changes it. */
+  route: ClientRoute;
+  /** The models the tool asks the provider for. An empty name keeps the one the server sets. */
+  models: ClientModels;
 };
+/**
+ * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `devicePlan` leaves through the
+ * Pass-through of a paired device, over SSH. `hubPassThrough` and `hubProvider` leave through what a hub shares with this
+ * Mac: the hub controls this Mac, and its connections wait here. With `via`, the hub bridges that service from another
+ * device it controls.
+ */
+export type ClientRoute =
+  | { kind: "plan" }
+  | { kind: "provider"; server: string }
+  | { kind: "devicePlan"; device: string }
+  | { kind: "deviceProvider"; device: string; server: string }
+  | { kind: "hubPassThrough"; hub: string; via?: string }
+  | { kind: "hubProvider"; hub: string; server: string; via?: string };
+/** The line of a client's route. `keyed` says that a copy of it holds a key of its own. */
+export type CommandLine = { line: string; keyed: boolean };
+/** A line copied with a key of its own: the line with its key masked, and the session that Revoke ends. */
+export type CopiedLine = { line: string; session: string | null };
+/** A copied line whose key lives now, with its key masked. `at` is in seconds since the Unix epoch. */
+export type ProxyCopy = { id: string; app: string; at: number; line: string };
+/** A client whose launch from before a restart of the app lost its way out. `reopen` marks a desktop app that Reopen moves to a new port. */
+export type LostLaunch = { client: string; reason: string; reopen: boolean };
+/** The connections that the Pass-through links carry now, by device id: on a hub for each device, on a device for each hub. */
+export type LinkStreams = { limit: number; devices: Record<string, number>; hubs: Record<string, number> };
+export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
+export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
+/**
+ * The built-in tools, in the order the Client view shows them. Each form is a client of its own. Keep the ids, names,
+ * and commands equal to `BuiltIn` in `src-tauri/src/proxy/apps.rs`.
+ */
+export const builtInClients = [
+  { id: "claude-app", name: "Claude App", icon: "sparkles", tool: "claude", app: true, command: "open -a Claude" },
+  { id: "claude-code", name: "Claude Code", icon: "sparkles", tool: "claude", app: false, command: "claude" },
+  { id: "codex-app", name: "Codex App", icon: "terminal", tool: "codex", app: true, command: "open -b com.openai.codex" },
+  { id: "codex-code", name: "Codex Code", icon: "terminal", tool: "codex", app: false, command: "codex" },
+] as const;
+export type BuiltInClient = (typeof builtInClients)[number];
+export function builtInClient(id: string): BuiltInClient | undefined {
+  return builtInClients.find(client => client.id === id);
+}
 export type ProxySettings = {
   role: "server" | "client";
+  /** The loopback port of this Mac's Pass-through. */
   port: number;
-  allowed: string[];
-  server: string;
   apps: ProxyApp[];
+  /** Whether a device with Control over this Mac may turn its Pass-through and provider servers on or off. */
+  remotePower: boolean;
 };
 export type ProxyNetwork = { hostname: string | null; addresses: string[] };
-export type ProxyPeer = { address: string; name: string | null; connections: number; idleSeconds: number };
+/** A computer that used the Pass-through: a paired device by its id and name, or this Mac as `127.0.0.1`. */
+export type ProxyPeer = { address: string; name: string | null; device: boolean; connections: number; idleSeconds: number };
 export type ProxyLogEntry = {
   id: number;
   /** Seconds since the Unix epoch. */
   time: number;
   peer: string;
   target: string;
-  outcome: "ok" | "denied" | "blocked" | "unreachable" | "invalid";
+  outcome: "ok" | "blocked" | "unreachable" | "invalid";
+  /** Why this Mac could not open the way to another device's Pass-through, as a code. */
+  reason?: string;
 };
 export type LidMode = "sleep" | "charger" | "always";
+export type ActivityAwake = "charger" | "always";
 /** `external` means the Mac already stays awake with its lid closed, and the app did not set that. */
 export type LidStatus = { supported: boolean; external: boolean };
 /** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
 export type UpdateStatus = { version: string | null; checked: number | null };
-export type ProxyInstalls = { claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean };
+/** Which built-in tools are on this Mac, and which desktop apps run now. */
+export type ProxyInstalls = {
+  claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;
+  claudeAppRunning: boolean; codexAppRunning: boolean;
+};
+/** How the gateway hands the key to the Anthropic side of a provider. The Responses side always uses Bearer. */
+export type ProviderKeyHeader = "bearer" | "xApiKey";
+export type ProviderModels = {
+  opus: string;
+  sonnet: string;
+  haiku: string;
+  codex: string;
+  /** `null` uses the Codex model. */
+  codexReview: string | null;
+  codexSubagent: string | null;
+};
+/** A provider server as the preferences keep it. It never holds a key: the key is in the Keychain. */
+export type ProviderServer = {
+  /** Empty in a new server. The app gives it an id when it saves it. */
+  id: string;
+  template: string;
+  name: string;
+  icon: string;
+  anthropicUrl: string | null;
+  responsesUrl: string | null;
+  models: ProviderModels;
+  port: number;
+  quickStart: boolean;
+  keyHeader: ProviderKeyHeader;
+  extraHeaders: { name: string; value: string }[];
+  extraEnv: { name: string; value: string }[];
+};
+/** A provider server and its state. A remote device gets only `PublicProviderServer`. */
+/** `elapsedSeconds` is how long its gateway has been on, while it is on. */
+export type ProviderServerState = ProviderServer & { on: boolean; hasKey: boolean; sessions: number; error: string | null; elapsedSeconds: number | null };
+export type PublicProviderServer = Pick<ProviderServer, "id" | "name" | "template" | "icon" | "port"> & { on: boolean; hasKey: boolean };
+/** A provider the app knows. `{workspace}` in an address stands for the workspace id the user types. */
+export type ProviderTemplate = {
+  id: string;
+  name: string;
+  icon: string;
+  anthropicUrl: string | null;
+  responsesUrl: string | null;
+  models: { opus: string; sonnet: string; haiku: string; codex: string };
+  modelList: string[];
+  needsKey: boolean;
+  workspace: boolean;
+  keyHeader: ProviderKeyHeader;
+  extraEnv: [string, string][];
+  /** The chip that groups this template with others of the same provider, such as "Qwen", or nothing. */
+  family: string | null;
+  /** The name of this template within its family, such as "Coding Plan". */
+  plan: string | null;
+};
+export type ProviderStatus = { id: string; on: boolean; port: number | null; sessions: number; error: string | null; elapsedSeconds: number | null };
+/**
+ * What a Test found, with one list per side: Claude Code takes the Anthropic ids, Codex the Responses ids.
+ * A side without an address has an empty list. A side that gave no list, or a failed Test, has the template's list.
+ */
+export type ProviderTest = {
+  ok: boolean;
+  anthropicModels: string[];
+  responsesModels: string[];
+  error: "providerKeyRejected" | "providerUnreachable" | "providerTimeout" | "providerNoList" | null;
+};
+/** One request through a gateway. It never holds a header or a body. */
+export type ProviderLogEntry = {
+  id: number;
+  /** Seconds since the Unix epoch. */
+  time: number;
+  server: string;
+  launch: string | null;
+  /** The paired device whose stream sent it, or the device a launch here relayed it to. */
+  device?: string;
+  method: string;
+  path: string;
+  status: number;
+  bytesIn: number;
+  bytesOut: number;
+};
+/**
+ * A provider server of a paired device. `anthropic` serves Claude Code and `responses` serves Codex. `models` is `null`
+ * unless this Mac has Control there, which lets it use the server. It never holds an address, a header, a variable, or a key.
+ */
+export type SharedProviderServer = {
+  id: string;
+  name: string;
+  template: string;
+  icon: string;
+  on: boolean;
+  hasKey: boolean;
+  anthropic: boolean;
+  responses: boolean;
+  models: ProviderModels | null;
+};
+/**
+ * Every provider server of a paired device, whether its Pass-through runs, and whether this Mac has Control there,
+ * which lets it use those servers and turn them on or off.
+ */
+export type SharedProviders = {
+  servers: SharedProviderServer[]; passThrough: boolean; control: boolean;
+  /** Whether the person there lets a device with Control turn its servers on or off. Missing from an older device: allowed. */
+  remotePower?: boolean;
+};
+/** Who signed the certificate that a host presented. Both come from the network of another device, so they are text only. */
+export type TlsIssuer = { commonName: string | null; organization: string | null };
+/** What one host answered to a TLS handshake through the Pass-through of a device, as the trust store of this Mac sees it. */
+export type TlsHostCheck = { host: string } & (
+  | { state: "verified"; issuer: TlsIssuer }
+  | { state: "untrustedIssuer"; issuer: TlsIssuer }
+  | { state: "unreachable"; code: string });
+export type PassThroughCheck = { hosts: TlsHostCheck[]; checkedAt: number };
+/** What a hub shares with this Mac. The names come from another device, so they are only ever set as text. */
+export type HubShareList = {
+  hub: string;
+  name: string;
+  shares: { passThrough: boolean; passThroughOn: boolean; providers: SharedProviderServer[]; bridged?: BridgedShare[] };
+  /** Keys `passthrough`, `provider:<id>`, and `via:<device>:` before either: whether a standby connection waits now. */
+  ready: Record<string, boolean>;
+};
+/** What a hub bridges from another device it controls: only what is on there. The name comes from that device, so it is text only. */
+export type BridgedShare = { device: string; name: string; passThrough: boolean; providers: SharedProviderServer[] };
+/** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
+export type ProviderModelList = { anthropic: string[]; responses: string[] };
 export type NotificationMode = "off" | "app" | "system";
 export type SoundName = "tink" | "pop" | "glass";
 export type NotificationSettings = { mode: NotificationMode; sound: boolean; soundName: SoundName };
@@ -73,11 +242,14 @@ export type AppNotification = {
   key: string;
   params: Record<string, string>;
   route: string | null;
+  /** True while it states something still true, such as an update that waits. It goes when that ends, not when seen. */
+  live?: boolean;
 };
 export type Preferences = {
   language: Language | "system";
   theme: Theme;
-  duration: Duration;
+  /** How long Activity runs. In Schedule mode `schedule.enabled` is on. */
+  activityRun: RunFor;
   schedule: { enabled: boolean; start: string; end: string };
   quickStart: Record<ToolId, boolean>;
   startToolsOnLaunch: boolean;
@@ -86,10 +258,16 @@ export type Preferences = {
   proxy: ProxySettings;
   /** What the Mac does with its lid closed while Caffeinate is on. */
   lidAwake: LidMode;
+  /** When Activity also keeps the Mac awake while it runs. */
+  activityAwake: ActivityAwake;
   /** The tools pinned to the front of Tools, in the order they were pinned. */
   pinned: ToolId[];
+  /** When each tool was last turned on, in milliseconds since the Unix epoch. The app records it when a tool starts. */
+  lastUsed: Record<ToolId, number | null>;
   /** The version whose changes the user has seen. `null` until the setup or What’s new closes. */
   seenVersion: string | null;
+  /** The provider servers of this Mac. A remote device gets only their id, name, template, icon, and port. */
+  providers: ProviderServer[];
   /** Where the app tells the person about something new. */
   notifications: NotificationSettings;
 };
@@ -123,13 +301,32 @@ export type MailboxItem = {
   done: number;
   missing: boolean;
   place: string | null;
+  /** A secret, such as a key. Its text never reaches the webview: `text` is `null`, and Copy puts it on the pasteboard natively. */
+  secret: boolean;
+  /** When a secret that is still here expires, in seconds since the Unix epoch. */
+  expiresAt: number | null;
 };
 /** The last mailbox check of a device that this one controls: when, and what came back. */
 export type MailboxCheck = { at: number; outcome: "allowed" | "off" | "unreachable"; reason: string | null };
 export type MailboxConversation = { items: MailboxItem[]; folder: string; granted: boolean | null; check: MailboxCheck | null };
 export type MailboxSummary = { party: MailboxParty; unread: number; pending: number; granted: boolean | null; check: MailboxCheck | null };
 
-export type ControllerPermission = "control" | "applications" | "actions" | "screen" | "mailbox" | "shell" | "files";
+/** What a module lets another device do here. Keep it equal to `Capability` in `capabilities.rs`. */
+export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox";
+/** The module that declares a capability, under which the capability window lists it. */
+export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox";
+export type DeclaredCapability = { id: CapabilityId; module: CapabilityModule };
+/**
+ * What a device that controls this one may do here. Full control grants everything, also what a later version adds. Custom
+ * grants its list only. Paired only grants the mailbox.
+ */
+export type AccessLevel = { kind: "full" } | { kind: "custom"; capabilities: CapabilityId[] } | { kind: "paired" };
+/** Whether a level grants a capability, as `Level::allows` decides it. */
+export function levelAllows(level: AccessLevel, capability: CapabilityId): boolean {
+  return level.kind === "full" || (level.kind === "paired" ? capability === "mailbox" : level.capabilities.includes(capability));
+}
+/** What the person here allows apart from the level, and whether the level grants the mailbox. */
+export type ControllerPermission = "screen" | "mailbox" | "shell" | "files";
 /** When a full shell ends: seconds since the Unix epoch, or `"untilOff"` while it lasts until the person turns it off. */
 export type ShellUntil = number | "untilOff";
 /** A full shell that a device granted, or `null` while it is off. */
@@ -142,7 +339,8 @@ export type Controller = {
   lastAccess: number | null;
   /** True while the device has an open connection. */
   connected: boolean;
-  permissions: Record<ControllerPermission, boolean>;
+  /** `custom` is the list that choosing Custom brings back: the last one, or the one a pairing offers. */
+  permissions: Record<ControllerPermission, boolean> & { level: AccessLevel; custom: CapabilityId[] };
   /** The shell that this device granted it. Only the person at this device turns it on. */
   shell: ShellState;
   /** The files that this device shared with it, or `null` while they are off. Only the person at this device turns them on. */
@@ -208,10 +406,31 @@ export type RemoteDevice = {
   added: number;
   /** `null` until the first reachability check ends. */
   online: boolean | null;
+  /** Why a device that is there does not let this Mac in: it removed this Mac, or its remote access is off. */
+  refusal?: "denied" | "remoteOff" | null;
   tools: RemoteTool[];
   /** The bundle identifiers of the apps the user chose to see first. The view reads the list itself. */
   apps: { pinned: string[] };
+  /** What this Mac keeps back from the device as its hub. It shares the rest of what is on. */
+  share: HubShare;
+  /** Idle standby connections that wait on the device now. More than zero means the device can use what is shared. */
+  shareChannels: number;
+  /** The services shared with the device now: what is on here, less what is kept back. Zero when nothing is on. */
+  shareServices: number;
+  /** What this Mac can bridge to the device from the other devices it controls, kept back or not. */
+  shareBridged?: BridgeChoice[];
 };
+/**
+ * A service that this Mac, as the hub, can bridge from another device it controls: its name (`via:<device>:<service>`),
+ * that device's name, and the server's name, or none for its Pass-through. Names come from that device, so they are text.
+ */
+export type BridgeChoice = { name: string; device: string; title: string | null; icon: string };
+/**
+ * What the hub keeps back from a controlled device. Everything that is on at the hub goes to every device it controls,
+ * except these. An empty object keeps nothing back. A provider server added later is shared. `noBridged` holds the names
+ * of services it bridges from other devices it controls.
+ */
+export type HubShare = { noPassThrough?: boolean; noProviders?: string[]; noBridged?: string[] };
 /** How this device lets others in over SSH. `macosMajor` is the major version of macOS. */
 export type RemoteAccess = {
   remoteLogin: "off" | "on";
@@ -219,6 +438,10 @@ export type RemoteAccess = {
   /** `null` when the system gave no answer. */
   userAllowed: boolean | null;
   managedFile: boolean;
+  /** True while that file holds the text of this version. An older text is updated with the same prompt. */
+  managedCurrent: boolean;
+  /** True when every check passed: passwords off, our file current and valid, and the pinned algorithms available. */
+  sshProtected: boolean;
   macosMajor: number | null;
 };
 /** The state of Screen Sharing on a device. `userAllowed` is `null` when the system gave no answer. */
@@ -233,7 +456,8 @@ export type DiscoveredDevice = {
   /** What its open pairing window announced on this network. It is a hint: the code is still needed to pair. */
   pairing: { account: string; id: string } | null;
 };
-export type PairingPermissions = Pick<Controller["permissions"], "control" | "applications" | "actions" | "screen">;
+export type PairingPermissions = { level: AccessLevel; screen: boolean };
+export type ShareCounts = { passThrough: number; providers: Record<string, number> };
 export type DevicesOverview = {
   thisDevice: {
     /** Empty when the system gives no name. */
@@ -246,24 +470,35 @@ export type DevicesOverview = {
     /** The home folder of this user, shown where the person shares it. */
     home: string | null;
     controllers: Controller[];
+    /** What a level can grant, in the order and the modules of the capability window. */
+    capabilities: DeclaredCapability[];
+    /** The level a pairing window offers first. */
+    pairingLevel: AccessLevel;
     /** Whether this device can receive requests, and an error code when it cannot. */
     socket: { listening: boolean; error: string | null };
     warnings: KeysWarning[];
   };
   devices: RemoteDevice[];
+  /** The devices forgotten while out of reach, which this Mac still asks to take its key out. */
+  leaving: { id: string; name: string; kind: DeviceKind }[];
+  /** How many of `devices` get each service of this Mac while it is on: those that do not keep it back. */
+  shared: ShareCounts;
 };
 
 export const defaults: Preferences = {
   language: "system",
   theme: "system",
-  duration: "minutes15",
+  activityRun: { mode: "timer", seconds: 900, pid: null },
   schedule: { enabled: false, start: "09:00", end: "17:00" },
   quickStart: { activity: false, caffeinate: false, proxy: false },
   startToolsOnLaunch: false,
   hideWhileSharing: true,
   lidAwake: "sleep",
+  activityAwake: "charger",
   pinned: [],
+  lastUsed: { activity: null, caffeinate: null, proxy: null },
   seenVersion: null,
+  providers: [],
   notifications: { mode: "system", sound: true, soundName: "pop" },
   caffeinate: {
     mode: "untilStopped",
@@ -274,12 +509,10 @@ export const defaults: Preferences = {
   proxy: {
     role: "server",
     port: 8899,
-    allowed: [],
-    server: "",
-    apps: [
-      { id: "claude", name: "Claude", icon: "sparkles", command: null, quickStart: false, variant: "app" },
-      { id: "codex", name: "Codex", icon: "terminal", command: null, quickStart: false, variant: "app" },
-    ],
+    remotePower: true,
+    apps: builtInClients.map(({ id, name, icon }) => ({
+      id, name, icon, command: null, quickStart: false, route: { kind: "plan" }, models: noClientModels,
+    })),
   },
 };
 
@@ -300,34 +533,57 @@ type PreviewSession = {
 };
 const native = isTauri();
 const previewQuery = new URLSearchParams(location.search);
+/** The launches a preview shows as lost after a restart, until Reopen. */
+let previewLost: LostLaunch[] = previewQuery.get("lost") === "port"
+  ? [{ client: "claude-app", reason: "restartPortTaken", reopen: true }]
+  : previewQuery.get("lost") === "key" ? [{ client: "claude-code", reason: "restartKeyEnded", reopen: false }] : [];
 let previewUpdate: UpdateStatus = { version: null, checked: null };
 const macApp = native && navigator.userAgent.includes("Macintosh");
 const previewKey = "lazy-worker-preview-preferences";
 const previewSessions = new Map<ToolId, PreviewSession>();
 const previewErrors = new Map<ToolId, string>();
-const activityDurations: Record<Duration, number | null> = {
-  minutes15: 900,
-  minutes30: 1800,
-  hour: 3600,
-  untilStopped: null,
-};
 
 function loadPreviewPreferences(): Preferences {
   const stored = localStorage.getItem(previewKey);
   if (!stored) return defaults;
   const saved = JSON.parse(stored) as Omit<Partial<Preferences>, "caffeinate"> & {
+    duration?: "minutes15" | "minutes30" | "hour" | "untilStopped";
     caffeinate?: Omit<Partial<CaffeinateSettings>, "mode"> & { mode?: CaffeinateSettings["mode"] | "command" };
   };
   const { mode, flags, seconds, pid } = saved.caffeinate ?? {};
+  // A preview saved before the route keeps what it chose, as the native migration does. The typed Pass-through
+  // address is gone, so a route through it leaves from this Mac.
+  type OldApp = Omit<ProxyApp, "route"> & {
+    route?: ClientRoute | { kind: "passThrough" }; connection?: "direct" | "proxy"; provider?: string | null; variant?: "app" | "code";
+  };
+  const routeOf = ({ route, provider }: OldApp): ClientRoute => route && route.kind !== "passThrough" ? route
+    : provider && !route ? { kind: "provider", server: provider } : { kind: "plan" };
+  // The address list and the typed server address of before are gone.
+  const { allowed: _allowed, server: _server, ...savedProxy } = (saved.proxy ?? {}) as Partial<ProxySettings> & { allowed?: unknown; server?: unknown };
+  // A preview saved before Run for moves its duration and schedule as the native migration does.
+  const { duration, ...current } = saved;
+  const oldSeconds = { minutes15: 900, minutes30: 1800, hour: 3600, untilStopped: 900 };
+  const activityRun: RunFor = saved.activityRun ?? (duration
+    ? { mode: duration === "untilStopped" ? "untilStopped" : "timer", seconds: oldSeconds[duration], pid: null }
+    : defaults.activityRun);
+  if (!saved.activityRun && saved.schedule?.enabled) activityRun.mode = "schedule";
   return {
     ...defaults,
-    ...saved,
+    ...current,
+    activityRun,
     quickStart: { ...defaults.quickStart, ...saved.quickStart },
+    lastUsed: { ...defaults.lastUsed, ...saved.lastUsed },
     notifications: { ...defaults.notifications, ...saved.notifications },
     proxy: {
       ...defaults.proxy,
-      ...saved.proxy,
-      apps: (saved.proxy?.apps ?? defaults.proxy.apps).map(app => ({ ...app, variant: app.variant ?? "app" })),
+      ...savedProxy,
+      // A built-in Claude or Codex becomes the client of its saved form, as the native migration does, and the other
+      // form starts from its defaults.
+      apps: arrangeClients(((saved.proxy?.apps ?? defaults.proxy.apps) as OldApp[]).map((old: OldApp): ProxyApp => {
+        const { connection, provider, variant, ...app } = old;
+        const id = app.id === "claude" || app.id === "codex" ? `${app.id}-${variant ?? "app"}` : app.id;
+        return { ...app, id, route: routeOf(old), models: { ...noClientModels, ...app.models } };
+      })),
     },
     caffeinate: {
       mode: !mode || mode === "command" ? defaults.caffeinate.mode : mode,
@@ -336,6 +592,15 @@ function loadPreviewPreferences(): Preferences {
       pid: pid ?? null,
     },
   };
+}
+
+/** The built-in tools first, in their order, then the tools of the user's own, as `arrange_built_ins` keeps them. */
+function arrangeClients(apps: ProxyApp[]): ProxyApp[] {
+  const own = builtInClients.map(({ id, name, icon }) => {
+    const saved = apps.find(app => app.id === id);
+    return saved ? { ...saved, name, icon } : { ...defaults.proxy.apps.find(app => app.id === id)! };
+  });
+  return [...own, ...apps.filter(app => !builtInClient(app.id))];
 }
 
 function savePreviewPreferences(preferences: Preferences): void {
@@ -362,6 +627,133 @@ function call<T>(command: string, args?: object): Promise<T> {
   );
 }
 
+/** The templates of `src-tauri/src/providers/templates.rs`, for the browser preview. */
+/** A long list in the shape OpenRouter answers on each side, to try the model search in a preview. */
+function previewOpenRouter(): { anthropic: string[]; responses: string[] } {
+  const makers = ["anthropic", "openai", "google", "meta-llama", "mistralai", "qwen", "deepseek", "x-ai", "upstage", "xiaomi", "moonshotai", "z-ai"];
+  const kinds = ["mini", "flash", "pro", "max", "turbo", "coder", "vision", "instruct", "chat", "reasoner"];
+  const responses: string[] = [];
+  for (const maker of makers) for (const [index, kind] of kinds.entries()) {
+    for (const version of ["3", "4.5"]) responses.push(`${maker}/${maker.split("-")[0]}-${version}-${kind}${index % 3 === 0 ? "-preview" : ""}`);
+  }
+  return { anthropic: responses.map((id, index) => `anthropic/${id}${index % 4 === 0 ? "[1m]" : ""}`), responses };
+}
+const previewTemplates: ProviderTemplate[] = (() => {
+  const none = { opus: "", sonnet: "", haiku: "", codex: "" };
+  const entry = (
+    id: string, name: string, icon: string, anthropicUrl: string | null, responsesUrl: string | null,
+    rest: Partial<ProviderTemplate> = {},
+  ): ProviderTemplate => ({
+    id, name, icon, anthropicUrl, responsesUrl, models: none, modelList: [], needsKey: true, workspace: false, keyHeader: "bearer",
+    extraEnv: [], family: null, plan: null, ...rest,
+  });
+  const aliyun = "ap-southeast-1.maas.aliyuncs.com";
+  return [
+    entry("kimi", "Kimi", "kimi", "https://api.moonshot.ai/anthropic", "https://api.moonshot.ai/v1", {
+      models: { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3.1-pro" },
+      modelList: ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"],
+      extraEnv: [
+        ["ANTHROPIC_DEFAULT_FABLE_MODEL", "kimi-k3[1m]"], ["CLAUDE_CODE_SUBAGENT_MODEL", "kimi-k3[1m]"],
+        ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"], ["CLAUDE_CODE_EFFORT_LEVEL", "max"],
+      ],
+    }),
+    entry("glm", "GLM", "bot", "https://api.z.ai/api/anthropic", "https://api.z.ai/api/v1", {
+      models: { opus: "glm-5.4[1m]", sonnet: "glm-5.4[1m]", haiku: "glm-5.3-flash[1m]", codex: "glm-5.4" }, modelList: ["glm-5.4", "glm-5.3-flash"],
+      extraEnv: [
+        ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"], ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"], ["API_TIMEOUT_MS", "3000000"],
+        ["DISABLE_TELEMETRY", "1"], ["CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", "0"],
+      ],
+    }),
+    entry("deepseek", "DeepSeek", "deepseek", "https://api.deepseek.com/anthropic", "https://api.deepseek.com", {
+      models: { opus: "deepseek-flash[1m]", sonnet: "deepseek-flash[1m]", haiku: "deepseek-flash", codex: "deepseek-flash" },
+      modelList: ["deepseek-flash", "deepseek-v4-pro"],
+      extraEnv: [["CLAUDE_CODE_SUBAGENT_MODEL", "deepseek-flash"], ["CLAUDE_CODE_EFFORT_LEVEL", "max"], ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432"]],
+    }),
+    entry("qwen-token-plan", "Qwen (Token Plan)", "qwen", `https://token-plan.${aliyun}/apps/anthropic`,
+      `https://token-plan.${aliyun}/compatible-mode/v1`, {
+        models: { opus: "qwen4-max", sonnet: "qwen3.8-flash", haiku: "qwen3.6-flash", codex: "auto" },
+        modelList: [
+          "auto", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash", "glm-5.3", "glm-5.2",
+          "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "deepseek-v4-pro", "deepseek-v4-pro-0813", "deepseek-v4-flash-0731",
+        ],
+        extraEnv: [["CLAUDE_CODE_SUBAGENT_MODEL", "auto"], ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "983616"]],
+        family: "Qwen", plan: "Token Plan",
+      }),
+    entry("qwen-pay-as-you-go", "Qwen (Pay-as-you-go)", "qwen", `https://{workspace}.${aliyun}/apps/anthropic`,
+      `https://{workspace}.${aliyun}/compatible-mode/v1`, {
+        models: { opus: "qwen3.7-max", sonnet: "qwen3.7-max", haiku: "qwen3.6-flash", codex: "qwen3.7-max" },
+        modelList: ["qwen3.8-max", "qwen3.7-max", "qwen3.6-flash", "deepseek-v4-pro", "glm-5.2"],
+        extraEnv: [["CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-max"]], workspace: true, family: "Qwen", plan: "Pay-as-you-go",
+      }),
+    entry("qwen-coding-plan", "Qwen (Coding Plan)", "qwen", "https://coding-intl.dashscope.aliyuncs.com/apps/anthropic", null, {
+      models: { opus: "qwen3.7-plus", sonnet: "qwen3.7-plus", haiku: "qwen3.7-plus", codex: "" }, modelList: ["qwen3.7-plus"],
+      extraEnv: [["CLAUDE_CODE_SUBAGENT_MODEL", "qwen3.7-plus"]], family: "Qwen", plan: "Coding Plan",
+    }),
+    entry("minimax", "MiniMax", "minimax", "https://api.minimax.io/anthropic", "https://api.minimax.io/v1", {
+      models: { opus: "MiniMax-M3.1-Flash[1m]", sonnet: "MiniMax-M3.1-Flash[1m]", haiku: "MiniMax-M3.1-Flash[1m]", codex: "MiniMax-M3.1-Flash" },
+      modelList: ["MiniMax-M3.1-Flash", "MiniMax-M3"],
+      extraEnv: [["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288"], ["CLAUDE_CODE_EFFORT_LEVEL", "max"]],
+    }),
+    entry("openrouter", "OpenRouter", "openrouter", "https://openrouter.ai/api", "https://openrouter.ai/api/v1", {
+      models: {
+        opus: "~anthropic/claude-opus-latest[1m]", sonnet: "~anthropic/claude-sonnet-latest[1m]", haiku: "~anthropic/claude-haiku-latest",
+        codex: "~openai/gpt-sol-latest",
+      },
+      extraEnv: [
+        ["ANTHROPIC_DEFAULT_FABLE_MODEL", "~anthropic/claude-fable-latest[1m]"],
+        ["CLAUDE_CODE_SUBAGENT_MODEL", "~anthropic/claude-opus-latest[1m]"],
+      ],
+    }),
+    entry("ollama", "Ollama", "ollama", "http://127.0.0.1:11434", "http://127.0.0.1:11434/v1", {
+      models: { ...none, codex: "gpt-oss:120b" }, needsKey: false,
+    }),
+    entry("lmstudio", "LM Studio", "lmstudio", "http://127.0.0.1:1234", "http://127.0.0.1:1234/v1", {
+      models: { ...none, codex: "openai/gpt-oss-20b" }, needsKey: false, extraEnv: [["CLAUDE_CODE_ATTRIBUTION_HEADER", "0"]],
+    }),
+    entry("vercel", "Vercel AI Gateway", "bot", "https://ai-gateway.vercel.sh/claude-code", "https://ai-gateway.vercel.sh/codex/v1", {
+      models: { ...none, codex: "openai/gpt-6-astra" }, extraEnv: [["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "1"]],
+    }),
+    entry("other", "Other", "server", null, null),
+  ];
+})();
+/** The servers of a preview with a key, and the ones whose gateway runs. A change lasts until the page reloads. */
+const previewProviderKeys = new Set<string>();
+/** The provider servers that are on in a preview, with when each one started. */
+const previewProvidersOn = new Map<string, number>();
+/** `?session-offset=<seconds>` makes every running time of a preview that much longer, to check long times. */
+const previewSessionOffset = Number(previewQuery.get("session-offset")) || 0;
+// `?server-samples` gives this Mac an OpenRouter server that runs and an Ollama server that is off.
+if (previewQuery.has("server-samples") && loadPreviewPreferences().providers.length === 0) {
+  const sample = (id: string, template: string, name: string, base: string, port: number, models: ProviderModels): ProviderServer => ({
+    id, template, name, icon: template, anthropicUrl: base, responsesUrl: `${base}/v1`, models, port, quickStart: false,
+    keyHeader: "bearer", extraHeaders: [], extraEnv: [],
+  });
+  savePreview(current => ({
+    ...current,
+    providers: [
+      sample("p-openrouter", "openrouter", "OpenRouter", "https://openrouter.ai/api", 8900, {
+        opus: "~anthropic/claude-opus-latest[1m]", sonnet: "~anthropic/claude-sonnet-latest[1m]", haiku: "~anthropic/claude-haiku-latest",
+        codex: "~openai/gpt-sol-latest", codexReview: null, codexSubagent: null,
+      }),
+      sample("p-ollama", "ollama", "Ollama", "http://127.0.0.1:11434", 8901, {
+        opus: "", sonnet: "", haiku: "", codex: "gpt-oss:120b", codexReview: null, codexSubagent: null,
+      }),
+    ],
+  }));
+}
+if (previewQuery.has("server-samples")) {
+  previewProviderKeys.add("p-openrouter");
+  previewProvidersOn.set("p-openrouter", performance.now());
+}
+function previewProviderStatuses(): ProviderStatus[] {
+  return loadPreviewPreferences().providers.map(server => {
+    const started = previewProvidersOn.get(server.id);
+    const on = started !== undefined;
+    const elapsedSeconds = on ? Math.floor((performance.now() - started) / 1000) + previewSessionOffset : null;
+    return { id: server.id, on, port: on ? server.port : null, sessions: 0, error: null, elapsedSeconds };
+  });
+}
+
 /** A preview keeps a saved setting in local storage. Caffeinate and the lid choice have their own calls. */
 function savePreview(change: (current: Preferences) => Preferences): void {
   savePreviewPreferences(change(loadPreviewPreferences()));
@@ -376,7 +768,7 @@ function previewStatus(id: ToolId): Status {
       return {
         mode: "manual",
         supported: true,
-        elapsedSeconds: Math.floor(elapsed),
+        elapsedSeconds: Math.floor(elapsed) + previewSessionOffset,
         secondsLeft: session.duration === null ? null : Math.ceil(session.duration - elapsed),
         error,
       };
@@ -390,16 +782,32 @@ function previewStatuses(): Statuses {
   return { activity: previewStatus("activity"), caffeinate: previewStatus("caffeinate"), proxy: previewStatus("proxy") };
 }
 
-function previewCaffeinateError(settings: CaffeinateSettings): string | null {
-  if (!Object.values(settings.flags).some(Boolean)) return "caffeinateNoFlags";
-  const { mode, seconds, pid } = settings;
+/** The check of `RunFor::validate`. */
+function previewRunError({ mode, seconds, pid }: RunFor): string | null {
   if (mode === "timer" && (!Number.isInteger(seconds) || seconds < 1 || seconds > 4_294_967_295)) {
-    return "caffeinateInvalidDuration";
+    return "runForInvalidDuration";
   }
   if (mode === "process" && (pid === null || !Number.isInteger(pid) || pid < 1 || pid > 2_147_483_647)) {
-    return "caffeinateInvalidPid";
+    return "runForInvalidPid";
   }
   return null;
+}
+
+function previewCaffeinateError(settings: CaffeinateSettings): string | null {
+  if (!Object.values(settings.flags).some(Boolean)) return "caffeinateNoFlags";
+  return previewRunError(settings);
+}
+
+/** The seconds a session of `run` lasts in a preview. A process runs until stopped there, and a schedule until its end. */
+function previewRunSeconds(run: RunFor, schedule: Preferences["schedule"]): number | null {
+  if (run.mode === "timer") return run.seconds;
+  if (run.mode !== "schedule") return null;
+  const [hours, minutes] = schedule.end.split(":").map(Number);
+  const now = new Date();
+  const end = new Date(now);
+  end.setHours(hours, minutes, 0, 0);
+  if (end <= now) end.setDate(end.getDate() + 1);
+  return Math.round((end.getTime() - now.getTime()) / 1000);
 }
 
 function setPreviewActive(id: ToolId, active: boolean, preferences: Preferences): void {
@@ -411,15 +819,17 @@ function setPreviewActive(id: ToolId, active: boolean, preferences: Preferences)
   if (previewStatus(id).mode !== "off") return;
 
   const settings = id === "caffeinate" ? preferences.caffeinate : undefined;
-  const error = settings && previewCaffeinateError(settings);
+  const error = settings ? previewCaffeinateError(settings) : id === "activity" ? previewRunError(preferences.activityRun) : null;
   if (error) {
     previewErrors.set(id, error);
     return;
   }
   const duration = settings
-    ? (settings.mode === "timer" ? settings.seconds : null)
-    : activityDurations[preferences.duration];
+    ? previewRunSeconds(settings, preferences.schedule)
+    : id === "activity" ? previewRunSeconds(preferences.activityRun, preferences.schedule) : null;
   previewSessions.set(id, { started: performance.now(), duration, caffeinate: settings });
+  // The app records when a tool starts, as the native side does.
+  savePreview(current => ({ ...current, lastUsed: { ...current.lastUsed, [id]: Date.now() } }));
 }
 
 function updatePreviewCaffeinateSession(settings: CaffeinateSettings): void {
@@ -502,7 +912,7 @@ function settlePreviewPairing(now: number): void {
   if (previewQuery.has("pair-in") && now - previewPairingOpened >= 6) {
     previewControllerList().push({
       id: "mini", name: "Mac mini de la sala", kind: "desktop", lastAccess: null, connected: false,
-      permissions: { control: true, applications: false, actions: false, screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
     });
     Object.assign(previewPairing, { open: false, expires: null, attemptsLeft: 0 });
   } else if (previewPairing.expires !== null && previewPairing.expires <= now) {
@@ -520,7 +930,7 @@ function previewMailboxItems(party: MailboxParty): MailboxItem[] {
   let items = previewMailbox.get(key);
   if (!items) {
     const now = Math.floor(Date.now() / 1000);
-    const base = { text: null, name: null, size: 0, folder: false, error: null, read: true, done: 0, missing: false, place: null };
+    const base = { text: null, name: null, size: 0, folder: false, error: null, read: true, done: 0, missing: false, place: null, secret: false, expiresAt: null };
     items = "device" in party
       ? [
         { ...base, id: "d1", at: now - 130, mine: true, text: "Here is the staging key note and the clips.", status: "delivered" },
@@ -537,6 +947,7 @@ function previewMailboxItems(party: MailboxParty): MailboxItem[] {
         { ...base, id: "p4", at: now - 60, mine: true, text: "Got it, thanks", status: "delivered" },
         { ...base, id: "p5", at: now - 40, mine: true, name: "screenshot.png", size: 320_000, status: "waiting" },
         { ...base, id: "p6", at: now - 3 * 86400, mine: false, name: "old-notes.txt", size: 1_200, status: "saved", missing: true, place: "~/Downloads/Lazy Worker/MacBook Pro" },
+        { ...base, id: "p7", at: now - 80, mine: false, secret: true, status: "received", read: false, expiresAt: now + 520 },
       ];
     if (previewQuery.has("mailbox-empty")) items = [];
     previewMailbox.set(key, items);
@@ -559,7 +970,36 @@ function previewMailboxChanged(party: MailboxParty): void {
 }
 /** Devices that a preview paired with, so the list shows them. */
 const previewDeviceAdditions: RemoteDevice[] = [];
+let previewOldChecked = false;
+/** What this Mac shares with each sample device as its hub, and when it was last changed. A change lasts until the page reloads. */
+const previewHubShares = new Map<string, HubShare>();
+/** The copied lines of the browser preview. */
+const previewCopies: ProxyCopy[] = [];
+const previewHubSharedAt = new Map<string, number>();
+/** A device whose share is on shows its connections as ready some seconds after the change. */
+const previewHubReadyAfter = 1500;
+function previewHubShareOf(id: string, online: boolean | null): Pick<RemoteDevice, "share" | "shareChannels" | "shareServices"> {
+  const share = previewHubShares.get(id) ?? {};
+  // The preview hub has its Pass-through on and its saved provider servers.
+  const servers = loadPreviewPreferences().providers.filter(server => !share.noProviders?.includes(server.id)).length;
+  const services = (share.noPassThrough ? 0 : 1) + servers;
+  const ready = services > 0 && online === true && Date.now() - (previewHubSharedAt.get(id) ?? 0) > previewHubReadyAfter;
+  return { share: { ...share, noProviders: [...share.noProviders ?? []] }, shareChannels: ready ? 2 : 0, shareServices: services };
+}
+/** The provider servers of sample devices whose gateway runs, by device and server id. A change lasts until the page reloads. */
+const previewRemoteProvidersOn = new Set(["studio p-studio-kimi", "lab p-lab-openrouter"]);
 let previewLog: RemoteLogEntry[] | undefined;
+
+/** The registry of the browser preview, as `capabilities::registry` answers it. */
+const previewCapabilities: DeclaredCapability[] = [
+  { id: "tools", module: "tools" }, { id: "awake", module: "awake" }, { id: "passThrough", module: "ai" },
+  { id: "providers", module: "ai" }, { id: "hub", module: "ai" }, { id: "applications", module: "applications" },
+  { id: "actions", module: "actions" }, { id: "mailbox", module: "mailbox" },
+];
+/** What the old Control permission gave, which a pairing window offers first, as `Level::pairing_default`. */
+function previewPairingLevel(): AccessLevel {
+  return { kind: "custom", capabilities: ["tools", "awake", "passThrough", "providers", "hub"] };
+}
 
 function sampleControllers(now: number): Controller[] {
   // `?stress` gives the first controller a 60-letter name and every permission, with a shell that ends today and files that last.
@@ -570,23 +1010,26 @@ function sampleControllers(now: number): Controller[] {
     const far = previewQuery.get("stress") === "far";
     return [{
       id: "studio", name: "Estación de trabajo del estudio de diseño del tercer piso 1B", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
-      permissions: { control: true, applications: true, actions: true, screen: true, mailbox: false, shell: true, files: true },
+      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: true, files: true, custom: ["tools", "awake", "passThrough", "providers", "hub"] },
       shell: { until: far ? Math.floor(tomorrow.getTime() / 1000) : now + 3600 },
       files: { scope: "folders", folders: ["~/Lazy Worker"], mode: "read", until: far ? Math.floor(tomorrow.getTime() / 1000) : "untilOff" },
     }];
   }
+  const office: Controller = {
+    id: "office", name: "MacBook Air de la oficina", kind: "laptop", lastAccess: now - 26 * 3600, connected: false,
+    permissions: { level: previewPairingLevel(), screen: false, mailbox: false, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
+  };
+  // `?controllers=one` is one controller without Screen, so turning Screen Sharing on offers it by name.
+  if (previewQuery.get("controllers") === "one") return [office];
   return [
     {
       id: "studio", name: "iMac del estudio", kind: "desktop", lastAccess: now - 5 * 60, connected: true,
-      permissions: { control: true, applications: true, actions: true, screen: true, mailbox: true, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: { kind: "full" }, screen: true, mailbox: true, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
     },
-    {
-      id: "office", name: "MacBook Air de la oficina", kind: "laptop", lastAccess: now - 26 * 3600, connected: false,
-      permissions: { control: true, applications: false, actions: false, screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
-    },
+    office,
     {
       id: "new", name: "Mac mini", kind: "desktop", lastAccess: null, connected: false,
-      permissions: { control: false, applications: false, actions: false, screen: false, mailbox: false, shell: false, files: false }, shell: null, files: null,
+      permissions: { level: { kind: "paired" }, screen: false, mailbox: true, shell: false, files: false, custom: ["tools", "awake", "passThrough", "providers", "hub"] }, shell: null, files: null,
     },
   ];
 }
@@ -620,12 +1063,13 @@ function previewLogList(): RemoteLogEntry[] {
   return previewLog;
 }
 
-/** A preview shows the remote access state with `?remote=off|password|keys|nouser`. The actions change it until the page reloads. */
+/** A preview shows the remote access state with `?remote=off|password|keys|outdated|nouser`. The actions change it until the page reloads. */
 const previewStates: Record<string, RemoteAccess> = {
-  off: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, macosMajor: 26 },
-  password: { remoteLogin: "on", passwordLogin: "allowed", userAllowed: true, managedFile: false, macosMajor: 26 },
-  keys: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, macosMajor: 26 },
-  nouser: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: false, managedFile: true, macosMajor: 26 },
+  off: { remoteLogin: "off", passwordLogin: "unknown", userAllowed: null, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: 26 },
+  password: { remoteLogin: "on", passwordLogin: "allowed", userAllowed: true, managedFile: false, managedCurrent: false, sshProtected: false, macosMajor: 26 },
+  keys: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, managedCurrent: true, sshProtected: true, macosMajor: 26 },
+  outdated: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, managedCurrent: false, sshProtected: false, macosMajor: 26 },
+  nouser: { remoteLogin: "on", passwordLogin: "blocked", userAllowed: false, managedFile: true, managedCurrent: true, sshProtected: false, macosMajor: 26 },
 };
 const previewAccess: RemoteAccess = { ...(previewStates[previewQuery.get("remote") ?? ""] ?? previewStates.keys) };
 /** `?macos=12` shows the guide of macOS 12, and `?remote-fails` makes turning on fail until the user does it in Sharing. */
@@ -665,12 +1109,15 @@ function previewLinkDown(): boolean {
 function previewPermissions(): Session["permissions"] {
   const level = previewQuery.get("perm");
   // `?no-apps` shows a device that has not allowed applications, and `?no-actions` one that has not allowed actions.
-  return {
-    control: level !== "none", applications: !previewQuery.has("no-apps"),
-    actions: level !== "none" && level !== "control" && !previewQuery.has("no-actions"),
-    // `?no-screen` shows a device that has not allowed its screen.
-    screen: level !== "none" && !previewQuery.has("no-screen"),
-  };
+  const control = level !== "none";
+  const applications = !previewQuery.has("no-apps");
+  const actions = level !== "none" && level !== "control" && !previewQuery.has("no-actions");
+  const capabilities: CapabilityId[] = [
+    ...(control ? ["tools", "awake", "passThrough", "providers", "hub"] as const : []),
+    ...(applications ? ["applications"] as const : []), ...(actions ? ["actions"] as const : []), "mailbox",
+  ];
+  // `?no-screen` shows a device that has not allowed its screen.
+  return { control, applications, actions, screen: level !== "none" && !previewQuery.has("no-screen"), capabilities };
 }
 /** What a window that controls a device finds out before a call, as the device would answer it. */
 function previewGate(command: string, args?: { tool?: string; active?: boolean; enabled?: boolean }): void {
@@ -819,7 +1266,28 @@ function previewActionView(action: SavedAction, remote: boolean): SavedAction {
 function previewDevices(): DevicesOverview {
   const now = Math.floor(Date.now() / 1000);
   settlePreviewPairing(now);
+  const overview = previewDeviceList(now);
+  // `?no-devices` pairs this Mac with nothing, so the Client view can show that no server exists anywhere.
+  if (previewQuery.has("no-devices")) overview.devices = [];
+  // `?denied` and `?remote-off` show the first device as refusing this Mac, as a real check finds it.
+  const refusing = previewQuery.has("denied") ? "denied" : previewQuery.has("remote-off") ? "remoteOff" : null;
+  if (refusing && overview.devices[0]) overview.devices[0] = { ...overview.devices[0], refusal: refusing, online: refusing === "denied" };
+  const providers = loadPreviewPreferences().providers.map(server => server.id);
+  const shares = overview.devices.map(device => device.share);
+  overview.shared = {
+    passThrough: shares.filter(share => !share.noPassThrough).length,
+    providers: Object.fromEntries(providers.map(id => [id, shares.filter(share => !share.noProviders?.includes(id)).length])),
+  };
+  return overview;
+}
+
+/** The devices the preview forgot while they were offline. */
+const previewLeaving: DevicesOverview["leaving"] = [];
+
+function previewDeviceList(now: number): DevicesOverview {
   return {
+    shared: { passThrough: 0, providers: {} },
+    leaving: [...previewLeaving],
     thisDevice: {
       name: "MacBook Pro", kind: "laptop", remoteAccess: { ...previewAccess }, pairing: { ...previewPairing },
       account: "alex",
@@ -832,6 +1300,8 @@ function previewDevices(): DevicesOverview {
         const files = filesEnded ? null : controller.files;
         return { ...controller, shell, files, permissions: { ...controller.permissions, shell: shell !== null, files: files !== null } };
       }),
+      capabilities: previewCapabilities.map(capability => ({ ...capability })),
+      pairingLevel: previewPairingLevel(),
       socket: { listening: true, error: null },
       warnings: previewWarningList().map(warning => ({ ...warning })),
     },
@@ -840,14 +1310,20 @@ function previewDevices(): DevicesOverview {
         id: "studio", name: "iMac del estudio", kind: "desktop", online: true,
         user: "studio", host: "imac-del-estudio.local", port: 22, added: now - 12 * 86400,
         tools: [{ id: "activity", running: true }, { id: "caffeinate", running: false }],
-        apps: { pinned: [...previewPinned] },
+        apps: { pinned: [...previewPinned] }, ...previewHubShareOf("studio", true),
       },
       {
         id: "old", name: "MacBook Air de la oficina con un nombre muy largo para probar el ajuste", kind: "laptop",
         user: "oficina", host: "192.168.1.40", port: 22, added: now - 90 * 86400,
-        online: false, tools: [], apps: { pinned: [] },
+        online: false, tools: [], apps: { pinned: [] }, ...previewHubShareOf("old", false),
       },
-      ...previewDeviceAdditions.map(device => ({ ...device })),
+      // `?route-samples` adds a device that gave this Mac no Control, so its provider servers show without use.
+      ...previewQuery.has("route-samples") ? [{
+        id: "lab", name: "Mac mini del laboratorio", kind: "desktop" as const, online: true,
+        user: "lab", host: "mac-mini.local", port: 22, added: now - 3 * 86400, tools: [], apps: { pinned: [] },
+        ...previewHubShareOf("lab", true),
+      }] : [],
+      ...previewDeviceAdditions.map(device => ({ ...device, ...previewHubShareOf(device.id, device.online) })),
     ],
   };
 }
@@ -868,9 +1344,9 @@ function previewRemoteStatuses(id: string): Statuses {
 /** The bell of a browser preview: a sample of each kind, some read. `?bell-empty` starts it empty. */
 const previewNow = Math.floor(Date.now() / 1000);
 let previewNotifications: AppNotification[] = previewQuery.has("bell-empty") ? [] : [
-  { id: "p1", at: previewNow - 10, kind: "update", key: "notifyUpdate", params: { version: "0.7.1", detail: "restartToUpdate" }, route: "settings" },
-  { id: "p2", at: previewNow - 480, kind: "error", key: "caffeinate", params: { detail: "workerUnavailable" }, route: "caffeinate" },
-  { id: "p4", at: previewNow - 3 * 86400, kind: "error", key: "devices", params: { detail: "remoteChangeFailed" }, route: "devices" },
+  { id: "p1", at: previewNow - 10, kind: "update", key: "notifyUpdate", params: { version: "0.7.1", detail: "restartToUpdate" }, route: "settings", live: true },
+  { id: "p2", at: previewNow - 480, kind: "error", key: "caffeinate", params: { detail: "workerUnavailable" }, route: "caffeinate", live: true },
+  { id: "p4", at: previewNow - 3 * 3600, kind: "info", key: "peerLeft", params: { name: "MacBook Air" }, route: "devices" },
 ];
 const notificationListeners = new Set<() => void>();
 function previewNotificationsChanged(): void {
@@ -924,7 +1400,7 @@ export const desktop = {
     if (native) return call("remoteCall", { id, request: { command: "getSession" } });
     return { ...(await desktop.getSession()), shell: previewShellOf(id), device: { id, name: "", kind: "desktop" } };
   },
-  /** Turns a tool of another device on or off. Starting the proxy server is for the person at that device only. */
+  /** Turns a tool of another device on or off. Control there covers its Pass-through too. */
   async remoteSetToolActive(id: string, tool: ToolId, active: boolean): Promise<Statuses> {
     if (native) return call("remoteCall", { id, request: { command: "setToolActive", args: { tool, active } } });
     if (refusal("setToolActive", { tool, active }, undefined)) throw "localOnly";
@@ -1063,13 +1539,21 @@ export const desktop = {
     if (native) return call("setTheme", { theme });
     savePreview(current => ({ ...current, theme }));
   },
-  async saveDuration(duration: Duration): Promise<void> {
-    if (native) return call("setDuration", { duration });
-    savePreview(current => ({ ...current, duration }));
+  async saveActivityRun(run: RunFor): Promise<void> {
+    if (native) return call("setActivityRun", { run });
+    const error = previewRunError(run);
+    if (error) throw error;
+    savePreview(current => ({ ...current, activityRun: run, schedule: { ...current.schedule, enabled: run.mode === "schedule" } }));
+    const session = previewSessions.get("activity");
+    if (session) previewSessions.set("activity", { started: performance.now(), duration: previewRunSeconds(run, loadPreviewPreferences().schedule) });
+  },
+  async saveActivityAwake(awake: ActivityAwake): Promise<void> {
+    if (native) return call("setActivityAwake", { awake });
+    savePreview(current => ({ ...current, activityAwake: awake }));
   },
   async saveSchedule(schedule: Preferences["schedule"]): Promise<void> {
     if (native) return call("setSchedule", { schedule });
-    savePreview(current => ({ ...current, schedule }));
+    savePreview(current => ({ ...current, schedule: { ...schedule, enabled: current.activityRun.mode === "schedule" } }));
   },
   async saveQuickStart(tool: ToolId, include: boolean): Promise<void> {
     if (native) return call("setQuickStart", { tool, include });
@@ -1144,6 +1628,10 @@ export const desktop = {
     if (native) await listen("notifications-changed", refresh);
     else notificationListeners.add(refresh);
   },
+  /** Calls `refresh` when a hub that controls this Mac tells it what it shares: when its link comes up, and on each change. */
+  async onHubSharesChanged(refresh: () => void): Promise<void> {
+    if (native) await listen("hub-shares-changed", refresh);
+  },
   /** One conversation of the mailbox, newest last. */
   async mailboxList(party: MailboxParty): Promise<MailboxConversation> {
     if (native) return call("mailboxList", { party });
@@ -1169,13 +1657,15 @@ export const desktop = {
   async mailboxCheck(party: MailboxParty): Promise<void> {
     if (native) return call("mailboxCheck", { party });
   },
-  async mailboxSendText(party: MailboxParty, text: string): Promise<void> {
-    if (native) return call("mailboxSendText", { party, text });
+  /** With `secret`, the text stays in memory only on both devices, and expires after 10 minutes. */
+  async mailboxSendText(party: MailboxParty, text: string, secret = false): Promise<void> {
+    if (native) return call("mailboxSendText", { party, text, secret });
     const trimmed = text.trim();
     if (!trimmed) throw "mailboxTextEmpty";
     previewMailboxItems(party).push({
-      id: `t${Date.now()}`, at: Math.floor(Date.now() / 1000), mine: true, text: trimmed, name: null, size: 0, folder: false,
+      id: `t${Date.now()}`, at: Math.floor(Date.now() / 1000), mine: true, text: secret ? null : trimmed, name: null, size: 0, folder: false,
       status: "device" in party ? "delivered" : "waiting", error: null, read: true, done: 0, missing: false, place: null,
+      secret, expiresAt: null,
     });
     previewMailboxChanged(party);
   },
@@ -1187,6 +1677,7 @@ export const desktop = {
       previewMailboxItems(party).push({
         id: `f${Date.now()}${name}`, at: Math.floor(Date.now() / 1000), mine: true, text: null, name, size: 2_000_000, folder: false,
         status: "device" in party ? "sending" : "waiting", error: null, read: true, done: 0, missing: false, place: null,
+        secret: false, expiresAt: null,
       });
     }
     previewMailboxChanged(party);
@@ -1218,6 +1709,10 @@ export const desktop = {
     for (const item of previewMailboxItems(party)) item.read = true;
     previewMailboxChanged(party);
   },
+  /** Puts a secret that arrived on the pasteboard. The app reads it from memory, so it never passes through here. */
+  async mailboxCopySecret(party: MailboxParty, id: string): Promise<void> {
+    if (native) return call("mailboxCopySecret", { party, id });
+  },
   /** Shows a file that arrived in Finder. A preview has no Finder. */
   async mailboxReveal(party: MailboxParty, id: string): Promise<void> {
     if (native) return call("mailboxReveal", { party, id });
@@ -1229,17 +1724,14 @@ export const desktop = {
   async mailboxSetFolder(folder: string | null): Promise<void> {
     if (native) return call("mailboxSetFolder", { folder });
   },
-  /** Turns the mailbox of a device that controls this one on or off. Only the person here decides. */
-  async setPeerMailbox(id: string, on: boolean): Promise<void> {
-    if (native) return call("setPeerMailbox", { id, on });
-    const controller = previewControllerList().find(item => item.id === id);
-    if (!controller) throw "notPaired";
-    controller.permissions = { ...controller.permissions, mailbox: on };
-  },
   /** Calls `changed` with the conversation that changed. */
   async onMailboxChanged(changed: (party: MailboxParty) => void): Promise<void> {
     if (native) await listen<MailboxParty>("mailbox-changed", event => changed(event.payload));
     else mailboxListeners.add(changed);
+  },
+  /** Calls `changed` when a device that controlled this one ended its own access from there. */
+  async onPeersChanged(changed: () => void): Promise<void> {
+    if (native) await listen("peers-changed", () => changed());
   },
   /** Calls `open` with the place that a click on a macOS banner or the menu bar asks for. */
   async onNotificationOpen(open: (route: string) => void): Promise<void> {
@@ -1263,18 +1755,11 @@ export const desktop = {
     previewGate("setProxyPort");
     savePreview(current => ({ ...current, proxy: { ...current.proxy, port } }));
   },
-  async saveProxyServer(server: string): Promise<void> {
-    if (native) return call("setProxyServer", { server });
-    previewGate("setProxyServer");
-    savePreview(current => ({ ...current, proxy: { ...current.proxy, server } }));
+  async saveRemotePower(remotePower: boolean): Promise<void> {
+    if (native) return call("setRemotePower", { allowed: remotePower });
+    previewGate("setRemotePower");
+    savePreview(current => ({ ...current, proxy: { ...current.proxy, remotePower } }));
   },
-  /** The Access list is saved on this Mac only. */
-  async saveProxyAllowed(allowed: string[]): Promise<void> {
-    if (native) return call("saveProxyAllowed", { allowed });
-    previewGate("saveProxyAllowed");
-    savePreview(current => ({ ...current, proxy: { ...current.proxy, allowed } }));
-  },
-  /** The client list holds commands to run, so it is saved on this Mac only. */
   async saveProxyApps(apps: ProxyApp[]): Promise<void> {
     if (native) return call("saveProxyApps", { apps });
     previewGate("saveProxyApps");
@@ -1322,15 +1807,15 @@ export const desktop = {
     if (!session) return [];
     const seconds = Math.floor((performance.now() - session.started) / 1000);
     return [
-      { address: "192.168.1.33", name: "MacBook-work", connections: 2 + seconds % 3, idleSeconds: seconds % 4 },
-      { address: "192.168.1.50", name: null, connections: 0, idleSeconds: 720 + seconds },
+      { address: "0123456789abcdef0123456789abcdef", name: "MacBook-work", device: true, connections: 2 + seconds % 3, idleSeconds: seconds % 4 },
+      { address: "fedcba9876543210fedcba9876543210", name: "Studio", device: true, connections: 0, idleSeconds: 720 + seconds },
     ];
   },
   async getProxyLog(): Promise<ProxyLogEntry[]> {
     if (native) return call("getProxyLog");
     const session = previewSessions.get("proxy");
     if (!session) return [];
-    const targets = ["api.anthropic.com:443", "statsig.anthropic.com:443", "api.openai.com:443", "localhost:8080"];
+    const targets = ["api.anthropic.com:443", "statsig.anthropic.com:443", "api.openai.com:443", "192.168.1.1:443"];
     const count = Math.min(200, Math.floor((performance.now() - session.started) / 2500) + 1);
     const now = Math.floor(Date.now() / 1000);
     return Array.from({ length: count }, (_, index): ProxyLogEntry => {
@@ -1339,23 +1824,24 @@ export const desktop = {
       return {
         id,
         time: now - index * 3,
-        peer: id % 7 === 6 ? "192.168.1.77" : "192.168.1.33",
-        target: id % 7 === 6 ? "" : target,
-        outcome: id % 7 === 6 ? "denied" : target.startsWith("localhost") ? "blocked" : "ok",
+        peer: "MacBook-work",
+        target,
+        outcome: target.startsWith("192.168.") ? "blocked" : "ok",
       };
     });
   },
   async getDevices(): Promise<DevicesOverview> {
     return native ? call("getDevices") : previewDevices();
   },
-  async setPeerPermissions(
-    id: string, permissions: Pick<Controller["permissions"], "control" | "applications" | "actions" | "screen">,
-  ): Promise<void> {
+  /** Sets the level of a device that controls this one, and whether it may open the screen. Only the person here sets them. */
+  async setPeerPermissions(id: string, permissions: PairingPermissions): Promise<void> {
     if (native) return call("setPeerPermissions", { id, ...permissions });
     const controller = previewControllerList().find(item => item.id === id);
     if (!controller) throw "notPaired";
-    controller.permissions = { ...controller.permissions, ...permissions };
+    const custom = permissions.level.kind === "custom" ? permissions.level.capabilities : controller.permissions.custom;
+    controller.permissions = { ...controller.permissions, ...permissions, custom, mailbox: levelAllows(permissions.level, "mailbox") };
   },
+
   /**
    * Allows a full shell for a device that controls this one: `minutes` from 1 to 1440, or `null` until the person turns it off.
    * Only the person at this device can do it, and only here, never from a window that controls it.
@@ -1555,6 +2041,21 @@ export const desktop = {
     await desktop.copyText(`'/bin/zsh' -l -c '${command.replace(/'/g, "'\\''")}'`);
   },
   /**
+   * Calls `place` with where macOS drew the window buttons of this window, in points from its top left: when the page
+   * says it is ready, and again when a resize, a zoom, or leaving full screen moves them. The browser preview has none,
+   * so the title bar keeps its fallbacks there.
+   */
+  async onWindowButtons(place: (buttons: { center: number; end: number }) => void): Promise<void> {
+    if (macApp) await listen<{ center: number; end: number }>("window-buttons", event => place(event.payload));
+  },
+  /**
+   * Says that this window has painted its first view, so the app shows it. It runs on this Mac and says nothing about
+   * the link, so it skips `call`. The browser preview has no window to show.
+   */
+  async windowReady(): Promise<void> {
+    if (native) await invoke("dispatch", { request: { command: "windowReady" } });
+  },
+  /**
    * Copies text on this device. The app writes the pasteboard: the webview loses the user gesture after an awaited call,
    * so `navigator.clipboard` fails there. A remote window copies on the device of the person who sits at it.
    */
@@ -1566,13 +2067,97 @@ export const desktop = {
       throw "copyFailed";
     }
   },
-  /** Checks now whether a device that this one controls answers. */
+  /**
+   * Whether the network of the controlled device `id` inspects encrypted traffic: a TLS handshake through its Pass-through,
+   * checked against the trust store of this Mac. Kept for the session; `again` runs it anew. A preview: `studio` is
+   * verified, and `?inspected` makes its network sign with an authority of its own.
+   */
+  async checkPassThrough(id: string, again: boolean): Promise<PassThroughCheck> {
+    if (native) return call("checkPassThrough", { device: id, again });
+    if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const inspected = previewQuery.has("inspected");
+    const issuer = inspected ? { commonName: "ca.example.goskope.com", organization: "Netskope" } : { commonName: "WE1", organization: "Google Trust Services" };
+    const state = inspected ? "untrustedIssuer" as const : "verified" as const;
+    return {
+      hosts: [
+        { host: "api.anthropic.com", state, issuer },
+        { host: "chatgpt.com", state, issuer },
+      ],
+      checkedAt: Math.floor(Date.now() / 1000),
+    };
+  },
+  /**
+   * Saves what this Mac keeps back from the controlled device `id`. It shares the rest of what is on. Keeping
+   * something back ends its connections at once.
+   */
+  async setHubShare(id: string, share: HubShare): Promise<void> {
+    if (native) return call("setHubShare", { id, share });
+    if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+    if (new Set(share.noProviders).size !== (share.noProviders?.length ?? 0)) throw "badRequest";
+    previewHubShares.set(id, { ...share, noProviders: [...share.noProviders ?? []] });
+    previewHubSharedAt.set(id, Date.now());
+  },
+  /**
+   * What the hubs that control this Mac share with it. A preview: with `?hub-samples` the first controller shares its
+   * Pass-through and two provider servers, and `?hub-off` turns its Pass-through off there.
+   */
+  async getHubShares(): Promise<HubShareList[]> {
+    if (native) return call("getHubShares");
+    if (!previewQuery.has("hub-samples")) return [];
+    const controller = previewControllerList()[0];
+    if (!controller) return [];
+    const kimi: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
+    const deepseek: ProviderModels = { opus: "deepseek-v4-pro", sonnet: "deepseek-v4-pro", haiku: "deepseek-v4-flash", codex: "", codexReview: null, codexSubagent: null };
+    const passThroughOn = !previewQuery.has("hub-off");
+    return [{
+      hub: controller.id, name: controller.name,
+      shares: {
+        passThrough: true, passThroughOn,
+        providers: [
+          { id: "p-hub-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models: kimi },
+          { id: "p-hub-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: true, hasKey: true, anthropic: true, responses: false, models: deepseek },
+        ],
+        // A server of another Mac that the hub controls, which the hub bridges.
+        bridged: [{
+          device: "00000000000000000000000000000b1d", name: "Office iMac", passThrough: false,
+          providers: [{ id: "p-office-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: true, hasKey: true, anthropic: true, responses: true, models: kimi }],
+        }],
+      },
+      ready: {
+        passthrough: true, "provider:p-hub-kimi": true, "provider:p-hub-deepseek": false,
+        "via:00000000000000000000000000000b1d:provider:p-office-kimi": true,
+      },
+    }];
+  },
+  /** The TLS check of the Pass-through that a hub shares with this Mac. The answer has the shape of `checkPassThrough`. */
+  async checkHubPassThrough(hub: string, again: boolean): Promise<PassThroughCheck> {
+    if (native) return call("checkHubPassThrough", { hub, again });
+    const shared = (await desktop.getHubShares()).find(entry => entry.hub === hub);
+    if (!shared?.shares.passThrough) throw "hubNotShared";
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const issuer = { commonName: "WE1", organization: "Google Trust Services" };
+    return {
+      hosts: [
+        { host: "api.anthropic.com", state: "verified", issuer },
+        { host: "chatgpt.com", state: "verified", issuer },
+      ],
+      checkedAt: Math.floor(Date.now() / 1000),
+    };
+  },
+  /** Checks now whether a device that this one controls answers and lets this Mac in. */
   async checkDevice(id: string): Promise<boolean> {
     if (native) return call("checkDevice", { id });
     await new Promise(resolve => setTimeout(resolve, 700));
     const device = previewDevices().devices.find(item => item.id === id);
     if (!device) throw "notPaired";
-    return device.online === true;
+    // `?route-samples`: the offline device answers its first check, so its servers are known when it goes away.
+    if (id === "old" && previewQuery.has("route-samples") && !previewOldChecked) {
+      previewOldChecked = true;
+      return true;
+    }
+    // A device that refuses this Mac (`?denied`, `?remote-off`) cannot be used.
+    return device.online === true && !device.refusal;
   },
   /** Opens a window of ten minutes and returns the code to show. The permissions are those this device grants. */
   async openPairing(permissions: PairingPermissions): Promise<OpenedPairing> {
@@ -1581,6 +2166,10 @@ export const desktop = {
     previewPairingOpened = Math.floor(Date.now() / 1000);
     Object.assign(previewPairing, { open: true, expires, attemptsLeft: 3 });
     return { code: "482913", account: "alex", expires };
+  },
+  /** Changes what the device that pairs next may do, while the pairing window stays open. */
+  async setPairingPermissions(permissions: PairingPermissions): Promise<void> {
+    if (native) return call("setPairingPermissions", { ...permissions });
   },
   async closePairing(): Promise<void> {
     if (native) return call("closePairing");
@@ -1596,17 +2185,34 @@ export const desktop = {
     const device: RemoteDevice = {
       id: Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(""),
       name: host, kind: "desktop", user, host, port: port ?? 22, added: Math.floor(Date.now() / 1000), online: true,
-      tools: [], apps: { pinned: [] },
+      tools: [], apps: { pinned: [] }, share: {}, shareChannels: 0, shareServices: 0,
     };
     previewDeviceAdditions.push(device);
     return device;
   },
   /** `removeOnDevice` is true: this device cannot take its own key out of the other one. */
-  async forgetDevice(id: string): Promise<{ removeOnDevice: boolean }> {
+  async forgetDevice(id: string): Promise<{ removeOnDevice: boolean; pending: boolean }> {
     if (native) return call("forgetDevice", { id });
     const index = previewDeviceAdditions.findIndex(device => device.id === id);
     if (index >= 0) previewDeviceAdditions.splice(index, 1);
-    return { removeOnDevice: true };
+    const known = previewDeviceList(Date.now()).devices.find(device => device.id === id);
+    if (known && known.online !== true) {
+      previewLeaving.push({ id, name: known.name, kind: known.kind });
+      return { removeOnDevice: false, pending: true };
+    }
+    return { removeOnDevice: false, pending: false };
+  },
+  /** Brings back a device forgotten while it was out of reach. */
+  async undoForgetDevice(id: string): Promise<void> {
+    if (native) return call("undoForgetDevice", { id });
+    const index = previewLeaving.findIndex(device => device.id === id);
+    if (index >= 0) previewLeaving.splice(index, 1);
+  },
+  /** Stops asking a device forgotten out of reach to take this Mac's key out. */
+  async dropForgetDevice(id: string): Promise<void> {
+    if (native) return call("dropForgetDevice", { id });
+    const index = previewLeaving.findIndex(device => device.id === id);
+    if (index >= 0) previewLeaving.splice(index, 1);
   },
   async removePeer(id: string): Promise<void> {
     if (native) return call("removePeer", { id });
@@ -1622,12 +2228,13 @@ export const desktop = {
     if (native) return call("enableRemoteAccess");
     await new Promise(resolve => setTimeout(resolve, 900));
     if (previewQuery.has("remote-fails") && previewAccess.remoteLogin === "off") throw "remoteLoginStillOff";
-    Object.assign(previewAccess, { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true });
+    Object.assign(previewAccess, { remoteLogin: "on", passwordLogin: "blocked", userAllowed: true, managedFile: true, managedCurrent: true, sshProtected: true });
     return { ...previewAccess };
   },
-  async allowPasswordLogin(): Promise<RemoteAccess> {
-    if (native) return call("allowPasswordLogin");
-    Object.assign(previewAccess, { passwordLogin: "allowed", managedFile: false });
+  /** Turns Remote Login off. The protection file stays for the next time it is on. */
+  async disableRemoteAccess(): Promise<RemoteAccess> {
+    if (native) return call("disableRemoteAccess");
+    Object.assign(previewAccess, { remoteLogin: "off" });
     return { ...previewAccess };
   },
   async openSharingSettings(): Promise<void> {
@@ -1678,13 +2285,276 @@ export const desktop = {
     return native ? call("getRemoteLog") : previewLogList().map(entry => ({ ...entry }));
   },
   async detectProxyApps(): Promise<ProxyInstalls> {
-    return native ? call("detectProxyApps") : { claudeCode: true, claudeApp: true, codexCode: false, codexApp: true };
+    // A preview shows a running Claude App with `?app-running`, and Codex Code installed with `?codex-code`.
+    return native ? call("detectProxyApps") : {
+      claudeCode: true, claudeApp: true, codexCode: previewQuery.has("codex-code"), codexApp: true,
+      claudeAppRunning: previewQuery.has("app-running"), codexAppRunning: false,
+    };
   },
-  async checkProxyServer(address: string): Promise<boolean> {
-    return native ? call("checkProxyServer", { address }) : !address.startsWith("offline");
-  },
+  /** Opens a proxy client. One that leaves through the Pass-through of a device needs Control there and that Pass-through on. */
   async launchProxyApp(id: string): Promise<void> {
     if (native) return call("launchProxyApp", { id });
+    const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
+    if (app?.route.kind === "hubPassThrough") {
+      const { hub: id, via } = app.route;
+      const hub = (await desktop.getHubShares()).find(entry => entry.hub === id);
+      if (via) {
+        if (!hub?.shares.bridged?.some(entry => entry.device === via && entry.passThrough)) throw "hubNotShared";
+        if (!hub.ready[`via:${via}:passthrough`]) throw "hubChannelUnavailable";
+        return;
+      }
+      if (!hub?.shares.passThrough) throw "hubNotShared";
+      if (!hub.shares.passThroughOn) throw "passThroughOffOn";
+      if (!hub.ready.passthrough) throw "hubChannelUnavailable";
+    }
+    if (app?.route.kind === "devicePlan") {
+      const shared = await desktop.remoteSharedProviders(app.route.device);
+      if (!shared.control) throw "passThroughNeedsControl";
+      if (!shared.passThrough) throw "passThroughOffOn";
+    }
+  },
+  async getProviderTemplates(): Promise<ProviderTemplate[]> {
+    return native ? call("getProviderTemplates") : previewTemplates;
+  },
+  /** On another device, the answer has the public fields only. */
+  async getProviderServers(): Promise<ProviderServerState[]> {
+    if (native) return call("getProviderServers");
+    const statuses = previewProviderStatuses();
+    return loadPreviewPreferences().providers.map((server, index) => ({
+      ...server, on: statuses[index].on, hasKey: previewProviderKeys.has(server.id), sessions: 0, error: null,
+      elapsedSeconds: statuses[index].elapsedSeconds,
+    }));
+  },
+  async suggestProviderPort(): Promise<number | null> {
+    if (native) return call("suggestProviderPort");
+    previewGate("suggestProviderPort");
+    const { providers, proxy } = loadPreviewPreferences();
+    for (let port = 8900; port <= 9100; port++) {
+      if (port !== proxy.port && providers.every(server => server.port !== port)) return port;
+    }
+    return null;
+  },
+  /** Answers the server as saved, with its id. It never carries a key. */
+  async saveProviderServer(server: ProviderServer): Promise<ProviderServer> {
+    if (native) return call("saveProviderServer", { server });
+    previewGate("saveProviderServer");
+    const current = loadPreviewPreferences();
+    if (server.port === current.proxy.port || current.providers.some(other => other.id !== server.id && other.port === server.port)) {
+      throw "providerPortTaken";
+    }
+    const saved = { ...server, id: server.id || `p-${Math.random().toString(16).slice(2, 14).padEnd(12, "0")}` };
+    savePreview(preferences => ({
+      ...preferences,
+      providers: preferences.providers.some(other => other.id === saved.id)
+        ? preferences.providers.map(other => (other.id === saved.id ? saved : other))
+        : [...preferences.providers, saved],
+    }));
+    return saved;
+  },
+  /** Deletes the server with its key. */
+  async deleteProviderServer(id: string): Promise<void> {
+    if (native) return call("deleteProviderServer", { id });
+    previewGate("deleteProviderServer");
+    previewProviderKeys.delete(id);
+    previewProvidersOn.delete(id);
+    savePreview(preferences => ({ ...preferences, providers: preferences.providers.filter(server => server.id !== id) }));
+  },
+  /** Stores the key in the Keychain. No call ever answers a key. */
+  async setProviderKey(id: string, key: string): Promise<void> {
+    if (native) return call("setProviderKey", { id, key });
+    previewGate("setProviderKey");
+    if (!key.trim() || /\s/.test(key.trim())) throw "providerKeyInvalid";
+    previewProviderKeys.add(id);
+  },
+  async hasProviderKey(id: string): Promise<boolean> {
+    if (native) return call("hasProviderKey", { id });
+    previewGate("hasProviderKey");
+    return previewProviderKeys.has(id);
+  },
+  async deleteProviderKey(id: string): Promise<void> {
+    if (native) return call("deleteProviderKey", { id });
+    previewGate("deleteProviderKey");
+    previewProviderKeys.delete(id);
+  },
+  /** With `key` when the user just typed one, else with the saved key. A preview fails with `?provider-test=<error>`. */
+  async testProvider(server: ProviderServer, key: string | null): Promise<ProviderTest> {
+    if (native) return call("testProvider", { server, key });
+    previewGate("testProvider");
+    await new Promise(resolve => setTimeout(resolve, 600));
+    const fallback = previewTemplates.find(template => template.id === server.template)?.modelList ?? [];
+    const side = (url: string | null, models: string[]) => url ? models : [];
+    const error = previewQuery.get("provider-test") as ProviderTest["error"];
+    if (error) return { ok: false, anthropicModels: side(server.anthropicUrl, fallback), responsesModels: side(server.responsesUrl, fallback), error };
+    // OpenRouter names its models differently on each side, and lists hundreds of them.
+    const listed = server.template === "openrouter" ? previewOpenRouter() : { anthropic: [...fallback, "preview-model"], responses: [...fallback, "preview-model"] };
+    return { ok: true, anthropicModels: side(server.anthropicUrl, listed.anthropic), responsesModels: side(server.responsesUrl, listed.responses), error: null };
+  },
+  async setProviderActive(id: string, active: boolean): Promise<ProviderStatus[]> {
+    if (native) return call("setProviderActive", { id, active });
+    previewGate("setProviderActive");
+    if (!active) previewProvidersOn.delete(id);
+    else if (!previewProvidersOn.has(id)) previewProvidersOn.set(id, performance.now());
+    return previewProviderStatuses();
+  },
+  async getProviderLog(): Promise<ProviderLogEntry[]> {
+    if (native) return call("getProviderLog");
+    previewGate("getProviderLog");
+    const now = Math.floor(Date.now() / 1000);
+    return [...previewProvidersOn.keys()].map((server, index): ProviderLogEntry => ({
+      id: index, time: now - index * 40, server, launch: "preview", method: "POST", path: "/anthropic/v1/messages",
+      status: 200, bytesIn: 2048, bytesOut: 18_432,
+    }));
+  },
+  /**
+   * Every provider server of the controlled device `id`, whether its Pass-through runs, and whether this Mac has Control there.
+   * A preview: `studio` gave Control and has a Kimi server for both clients and a DeepSeek server for Claude Code only, and
+   * `?providers-off` gives it none. Its Pass-through runs while its proxy tool runs. With `?route-samples`, `lab` has an
+   * OpenRouter server and gave no Control, and `old` has a Kimi server.
+   */
+  async remoteSharedProviders(id: string): Promise<SharedProviders> {
+    if (native) return call("remoteCall", { id, request: { command: "getSharedProviders" } });
+    if (!previewDevices().devices.some(device => device.id === id)) throw "notPaired";
+    const passThrough = previewRemoteStatuses(id).proxy.mode !== "off";
+    // `?no-remote-power`: the person at `studio` keeps turning its servers on and off to themselves.
+    const remotePower = !(id === "studio" && previewQuery.has("no-remote-power"));
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const on = (server: string) => previewRemoteProvidersOn.has(`${id} ${server}`);
+    const kimi: ProviderModels = { opus: "kimi-k3", sonnet: "kimi-k3", haiku: "kimi-k3", codex: "kimi-k3", codexReview: null, codexSubagent: null };
+    const deepseek: ProviderModels = { opus: "deepseek-v4-pro", sonnet: "deepseek-v4-pro", haiku: "deepseek-v4-flash", codex: "", codexReview: null, codexSubagent: null };
+    if (id === "lab") {
+      return {
+        servers: [{ id: "p-lab-openrouter", name: "OpenRouter", template: "openrouter", icon: "openrouter", on: on("p-lab-openrouter"), hasKey: true, anthropic: true, responses: true, models: null }],
+        passThrough, control: false, remotePower,
+      };
+    }
+    if (id === "old") {
+      return {
+        servers: [{ id: "p-old-kimi", name: "Kimi", template: "kimi", icon: "kimi", on: on("p-old-kimi"), hasKey: true, anthropic: true, responses: true, models: kimi }],
+        passThrough, control: true, remotePower,
+      };
+    }
+    if (id !== "studio" || previewQuery.has("providers-off")) return { servers: [], passThrough, control: true, remotePower };
+    return {
+      servers: [
+        { id: "p-studio-kimi", name: "Kimi team", template: "kimi", icon: "kimi", on: on("p-studio-kimi"), hasKey: true, anthropic: true, responses: true, models: kimi },
+        { id: "p-studio-deepseek", name: "DeepSeek", template: "deepseek", icon: "deepseek", on: on("p-studio-deepseek"), hasKey: true, anthropic: true, responses: false, models: deepseek },
+      ],
+      passThrough, control: true, remotePower,
+    };
+  },
+  /**
+   * Turns the gateway of a provider server of the controlled device `id` on or off. It needs Control there, and it may
+   * wait for the person there, whose Keychain may ask first. A preview waits 5 s with `?remote-wait` and fails with
+   * `?remote-power=<error>`.
+   */
+  async remoteSetProviderActive(id: string, server: string, active: boolean): Promise<void> {
+    if (native) {
+      await call("remoteCall", { id, request: { command: "setProviderActive", args: { id: server, active } } });
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, previewQuery.has("remote-wait") ? 5000 : 600));
+    if (id === "lab") throw "notPermitted";
+    if (id === "studio" && previewQuery.has("no-remote-power")) throw "remotePowerOff";
+    const failure = previewQuery.get("remote-power");
+    if (failure) throw failure;
+    if (active) previewRemoteProvidersOn.add(`${id} ${server}`);
+    else previewRemoteProvidersOn.delete(`${id} ${server}`);
+  },
+  /**
+   * The full model list of a provider server of the controlled device `id`, as it lists them with its own key there. It
+   * needs Control there and a server that is on. A preview fails with `?remote-models=<error>`.
+   */
+  async remoteListProviderModels(id: string, server: string): Promise<ProviderModelList> {
+    if (native) return call("remoteCall", { id, request: { command: "listProviderModels", args: { id: server } } });
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    if (!previewRemoteProvidersOn.has(`${id} ${server}`)) throw "providerOff";
+    const failure = previewQuery.get("remote-models");
+    if (failure) throw failure;
+    const listed = Array.from({ length: 40 }, (_, index) => `preview-${id}-model-${index + 1}`);
+    return { anthropic: ["kimi-k3", "deepseek-v4-pro", ...listed], responses: ["kimi-k3", ...listed] };
+  },
+  /** The line that the route of a proxy client runs, with `•••` for a key and `<port>` for a port of each launch. */
+  async previewProxyCommand(id: string): Promise<CommandLine> {
+    if (native) return call("previewProxyCommand", { id });
+    const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
+    if (!app) throw "proxyLaunchFailed";
+    const tool = app.command ?? builtInClient(app.id)?.command ?? "";
+    const proxy = "http://lw:•••@127.0.0.1:<port>";
+    switch (app.route.kind) {
+      case "plan": return { line: tool, keyed: false };
+      case "devicePlan":
+      case "hubPassThrough": return { line: `HTTPS_PROXY=${proxy} HTTP_PROXY=${proxy} NO_PROXY=localhost,127.0.0.1,::1 ${tool}`, keyed: true };
+      default:
+        return app.id === "codex-code"
+          ? { line: "LAZY_WORKER_TOKEN=••• codex -c 'model_provider=\"lazyworker\"' -c 'model_providers.lazyworker.base_url=\"http://127.0.0.1:<port>/openai/v1\"'", keyed: true }
+          : { line: "ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/anthropic ANTHROPIC_AUTH_TOKEN=••• ANTHROPIC_API_KEY= CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude", keyed: true };
+    }
+  },
+  /** Copies that line. The app writes the pasteboard itself: a line with a key goes there whole, marked concealed, and comes back masked. */
+  async copyProxyCommand(id: string): Promise<CopiedLine> {
+    if (native) return call("copyProxyCommand", { id });
+    const { line, keyed } = await desktop.previewProxyCommand(id);
+    if (!keyed) return { line, session: null };
+    const session = `preview-${previewCopies.length + 1}`;
+    const masked = line.replace("<port>", "52044");
+    previewCopies.push({ id: session, app: id, at: Math.floor(Date.now() / 1000), line: masked });
+    return { line: masked, session };
+  },
+  /** A preview shows a desktop app whose port was taken with `?lost=port`, and a lost Terminal session with `?lost=key`. */
+  async getLostLaunches(): Promise<LostLaunch[]> {
+    if (native) return call("getLostLaunches");
+    return [...previewLost];
+  },
+  /** Quits a desktop app whose port was taken after a restart, and opens it again on a new one. */
+  async reopenProxyApp(id: string): Promise<void> {
+    if (native) return call("reopenProxyApp", { id });
+    if (!previewLost.some(entry => entry.client === id && entry.reopen)) throw "reopenNothing";
+    await new Promise(resolve => window.setTimeout(resolve, 900));
+    previewLost = previewLost.filter(entry => entry.client !== id);
+  },
+  /** A preview fills a link to near its limit with `?streams=near`, to its limit with `?streams=full`, and lists five devices with `?streams=many`. */
+  async getLinkStreams(): Promise<LinkStreams> {
+    if (native) return call("getLinkStreams");
+    const limit = 512;
+    const level = previewQuery.get("streams");
+    const busy = level === "full" ? limit : level === "near" ? 431 : 37;
+    const devices: Record<string, number> = !previewSessions.has("proxy") ? {}
+      : level === "many" ? { studio: 41, old: 12, lab: 8, "0123456789abcdef0123456789abcdef": 3, fedcba9876543210fedcba9876543210: 1 }
+      : { "0123456789abcdef0123456789abcdef": busy, fedcba9876543210fedcba9876543210: 3 };
+    const hub = previewQuery.has("hub-samples") ? previewControllerList()[0]?.id : undefined;
+    return { limit, devices, hubs: hub ? { [hub]: busy } : {} };
+  },
+  async getProxyCopies(): Promise<ProxyCopy[]> {
+    if (native) return call("getProxyCopies");
+    return [...previewCopies];
+  },
+  async revokeProxyCopy(id: string): Promise<void> {
+    if (native) return call("revokeProxyCopy", { id });
+    const at = previewCopies.findIndex(copy => copy.id === id);
+    if (at < 0) throw "copyEnded";
+    previewCopies.splice(at, 1);
+  },
+  /** Opens a proxy client's Code form, or a command of the user's own, with the provider server of its route. */
+  async launchWithProvider(id: string, model: string | null): Promise<void> {
+    if (native) return call("launchWithProvider", { id, model });
+    previewGate("launchWithProvider");
+    const app = loadPreviewPreferences().proxy.apps.find(candidate => candidate.id === id);
+    if (app && builtInClient(app.id)?.app) throw "providerNeedsCode";
+    if (app?.route.kind === "deviceProvider") {
+      const shared = await desktop.remoteSharedProviders(app.route.device);
+      const { server } = app.route;
+      const entry = shared.servers.find(candidate => candidate.id === server);
+      if (!shared.control || !entry) throw "providerNotShared";
+      if (!entry.on) throw "providerOff";
+    }
+    if (app?.route.kind === "hubProvider") {
+      const { hub: id, server, via } = app.route;
+      const hub = (await desktop.getHubShares()).find(entry => entry.hub === id);
+      const servers = via ? hub?.shares.bridged?.find(entry => entry.device === via)?.providers : hub?.shares.providers;
+      if (!servers?.some(entry => entry.id === server)) throw "hubNotShared";
+      if (!hub?.ready[`${via ? `via:${via}:` : ""}provider:${server}`]) throw "hubChannelUnavailable";
+    }
+    if (app?.route.kind === "provider" && !previewProvidersOn.has(app.route.server)) throw "providerOff";
   },
   async getActivityAccessibility(): Promise<ActivityAccessibility> {
     // A preview shows a missing permission with `?accessibility=required`.

@@ -76,6 +76,16 @@ function plist(app, key) {
 }
 
 /** Output of a tool that reports on standard error, such as `codesign -dv`. */
+/** Entitlements that let another process change the app's code, so the app and its helper never carry them. */
+const unsafeEntitlements = [
+  "com.apple.security.cs.allow-jit",
+  "com.apple.security.cs.allow-unsigned-executable-memory",
+  "com.apple.security.cs.allow-dyld-environment-variables",
+  "com.apple.security.cs.disable-library-validation",
+  "com.apple.security.cs.disable-executable-page-protection",
+  "com.apple.security.get-task-allow",
+];
+
 function report(command, ...args) {
   return run("sh", ["-c", 'exec "$@" 2>&1', "sh", command, ...args], { quiet: true, allowFailure: true }) ?? "";
 }
@@ -254,11 +264,14 @@ for (const { arch, triple } of targets) {
     if (run("lipo", ["-archs", binary], { quiet: true }) !== arch) fail(`${name} for ${arch} has another architecture.`);
     if (!details.includes(`Authority=${local.signingIdentity}`)) fail(`${name} for ${arch} lacks the Developer ID signature.`);
     if (!/CodeDirectory.*runtime/.test(details)) fail(`${name} for ${arch} lacks the hardened runtime.`);
+    const entitlements = run("codesign", ["-d", "--entitlements", "-", "--xml", binary], { quiet: true });
+    const loosened = unsafeEntitlements.filter(key => entitlements.includes(key));
+    if (loosened.length) fail(`${name} for ${arch} has entitlements that weaken the hardened runtime: ${loosened.join(", ")}.`);
     if (!/minos 12\.0/.test(run("xcrun", ["vtool", "-show-build", binary], { quiet: true }))) {
       fail(`${name} for ${arch} does not target macOS 12.0.`);
     }
   }
-  console.log(`${arch}: version, identifier, architecture, signature, hardened runtime and macOS 12.0 verified.`);
+  console.log(`${arch}: version, identifier, architecture, signature, hardened runtime, entitlements and macOS 12.0 verified.`);
 
   step(`Notarize ${arch}`);
   const upload = path.join(stage, `notarize-${arch}.zip`);

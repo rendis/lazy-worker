@@ -1,9 +1,9 @@
 use super::{kind_from_power_report, name_from_output, Device};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Runs a system tool with a fixed path and no shell. Its output, or nothing when it fails.
 fn output(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
+    let output = crate::spawn::command(program)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

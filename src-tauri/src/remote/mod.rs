@@ -5,30 +5,41 @@
 
 pub mod access;
 pub mod advert;
+pub mod askpass;
+pub mod attach;
 pub mod authorized_keys;
 pub mod client;
 pub mod controlled;
 pub mod destination;
+pub mod device_key;
 pub mod discovery;
 pub mod files;
 pub mod helper;
+pub mod hub;
+pub mod hub_channels;
 pub mod icons;
 pub mod identity;
 pub mod known_hosts;
+pub mod leaving;
 pub mod log;
 pub mod mailbox;
+pub mod mux;
 pub mod pair_client;
 pub mod pake;
 pub mod pairing;
 pub mod pairing_key;
 pub mod peers;
 pub mod pick;
+pub mod procs;
 pub mod screen;
 pub mod server;
 pub mod service;
 pub mod shell;
 pub mod ssh;
+pub mod stream;
+pub mod terminal;
 pub mod transfers;
+pub mod user_auth;
 pub mod window;
 pub mod wire;
 
@@ -112,6 +123,11 @@ impl Layout {
         self.remote.join("devices.json")
     }
 
+    /// The devices this Mac stopped controlling that it still asks to take its key out.
+    pub fn leaving_file(&self) -> PathBuf {
+        self.remote.join("leaving.json")
+    }
+
     /// The fixed pairing key, written before a pairing because ssh wants a private file.
     pub fn pairing_key_file(&self) -> PathBuf {
         self.remote.join("pairing_key")
@@ -119,6 +135,11 @@ impl Layout {
 
     pub fn pairing_config_file(&self) -> PathBuf {
         self.remote.join("ssh_config_pair")
+    }
+
+    /// The config files of each host alias (`ssh::HostFile`), so no name reaches an argument of ssh.
+    pub fn hosts_dir(&self) -> PathBuf {
+        self.remote.join("hosts")
     }
 
     /// Icons of the applications of other devices, under file names that are hashes.
@@ -139,19 +160,14 @@ impl Layout {
     }
 }
 
-/// The longest socket path: `sun_path` holds 104 bytes with its end mark on macOS.
-pub(crate) const SOCKET_PATH_MAX: usize = 103;
+/// The name of the app socket in the `remote` directory.
+const SOCKET_NAME: &str = "app.sock";
 
 /// Where the app socket is, given the `remote` directory of the app. The helper and the app
 /// both apply this one rule, so they agree without talking. A path that is too long for a
-/// socket moves to `/tmp/lw-<uid>`, a private directory.
+/// socket (`platform::channel_path`) moves to `/tmp/lw-<uid>`, a private directory.
 pub(crate) fn socket_path(remote_dir: &Path, uid: u32) -> PathBuf {
-    let own = remote_dir.join("app.sock");
-    if own.as_os_str().len() <= SOCKET_PATH_MAX {
-        own
-    } else {
-        PathBuf::from(format!("/tmp/lw-{uid}/app.sock"))
-    }
+    crate::platform::channel_path(remote_dir, SOCKET_NAME).unwrap_or_else(|_| PathBuf::from(format!("/tmp/lw-{uid}/{SOCKET_NAME}")))
 }
 
 /// The per-user temp directory first. Its path is too long for a socket on macOS, so a private
@@ -163,35 +179,22 @@ fn control_candidates(temp_dir: &Path, uid: u32) -> Vec<PathBuf> {
     ]
 }
 
-/// `sun_path` holds 104 bytes with its end mark on macOS. ssh binds a temporary name first:
-/// the path, a dot, and 16 random characters. The name is a 32-character device id.
+/// The longest name that ssh binds in the control directory. It binds a temporary name first:
+/// the name, a dot, and 16 random characters. The name is a 32-character device id.
+const CONTROL_NAME_LEN: usize = 32 + 17;
+
 fn socket_fits(directory: &Path) -> bool {
-    directory.as_os_str().len() + 1 + 32 + 17 <= 103
+    crate::platform::channel_path(directory, &"0".repeat(CONTROL_NAME_LEN)).is_ok()
+}
+
+/// Whether the process at the other end of a local channel runs as this user, as the kernel says.
+/// Nothing where the system names no peer, and the caller then refuses the connection.
+pub(crate) fn peer_is_this_user(stream: &std::os::unix::net::UnixStream) -> bool {
+    crate::platform::peer(stream).is_some_and(|peer| peer.user == crate::platform::this_user())
 }
 
 extern "C" {
     fn geteuid() -> u32;
-}
-
-#[cfg(target_os = "macos")]
-extern "C" {
-    fn getpeereid(fd: i32, uid: *mut u32, gid: *mut u32) -> i32;
-}
-
-/// The user id of the process at the other end of a Unix socket. Nothing where the system gives
-/// none, and the caller then refuses the connection.
-#[cfg(target_os = "macos")]
-pub(crate) fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
-    use std::os::fd::AsRawFd;
-    let (mut uid, mut gid) = (0u32, 0u32);
-    // SAFETY: the descriptor is open for the whole call, and both pointers are valid for writes.
-    let result = unsafe { getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
-    (result == 0).then_some(uid)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn peer_uid(_stream: &std::os::unix::net::UnixStream) -> Option<u32> {
-    None
 }
 
 /// Unix seconds now.
@@ -201,7 +204,8 @@ pub(crate) fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// The user id of this process.
+/// The user id of this process, for the owner of a file and a private directory in `/tmp`. Peers
+/// compare users through `peer_is_this_user`.
 pub(crate) fn our_uid() -> u32 {
     // SAFETY: `geteuid` takes no arguments, cannot fail, and touches no memory.
     unsafe { geteuid() }
@@ -345,7 +349,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn socket_length_rule_matches_the_macos_limit() {
+    fn the_control_directory_must_hold_the_names_that_ssh_binds() {
         assert!(socket_fits(Path::new("/tmp/lw-501")));
         // A typical per-user temp directory is 55 characters with our folder.
         assert!(!socket_fits(Path::new(
@@ -357,9 +361,9 @@ mod tests {
     fn the_socket_stays_in_the_app_directory_when_its_path_fits() {
         let remote = Path::new("/Users/me/Library/Application Support/com.rendis.lazyworker/remote");
         assert_eq!(socket_path(remote, 501), remote.join("app.sock"));
-        // 103 bytes is the longest that binds.
-        let edge = format!("/{}/app.sock", "a".repeat(SOCKET_PATH_MAX - "/app.sock".len() - 1));
-        assert_eq!(edge.len(), SOCKET_PATH_MAX);
+        let max = crate::platform::CHANNEL_PATH_MAX;
+        let edge = format!("/{}/app.sock", "a".repeat(max - "/app.sock".len() - 1));
+        assert_eq!(edge.len(), max);
         let edge_dir = Path::new(&edge).parent().unwrap().to_owned();
         assert_eq!(socket_path(&edge_dir, 501), Path::new(&edge));
     }
@@ -367,10 +371,11 @@ mod tests {
     #[test]
     fn a_socket_path_that_is_too_long_moves_to_a_private_directory_for_both_sides() {
         let long = format!("/Users/{}/Library/Application Support/com.rendis.lazyworker/remote", "n".repeat(60));
-        assert!(Path::new(&long).join("app.sock").as_os_str().len() > SOCKET_PATH_MAX);
+        let max = crate::platform::CHANNEL_PATH_MAX;
+        assert!(Path::new(&long).join("app.sock").as_os_str().len() > max);
         assert_eq!(socket_path(Path::new(&long), 501), Path::new("/tmp/lw-501/app.sock"));
         // One byte over the edge moves it too.
-        let over = format!("/{}", "a".repeat(SOCKET_PATH_MAX - "/app.sock".len()));
+        let over = format!("/{}", "a".repeat(max - "/app.sock".len()));
         assert_eq!(socket_path(Path::new(&over), 7), Path::new("/tmp/lw-7/app.sock"));
     }
 

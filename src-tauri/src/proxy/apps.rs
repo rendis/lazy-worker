@@ -1,74 +1,183 @@
-use super::{ProxySettings, Variant};
+use super::{ProxySettings, Route};
 use serde::Serialize;
-use std::{
-    net::{TcpStream, ToSocketAddrs, UdpSocket},
-    time::Duration,
-};
+use std::net::UdpSocket;
 
-const ENVIRONMENT: &str =
-    "HTTPS_PROXY=http://{server} HTTP_PROXY=http://{server} NO_PROXY=localhost,127.0.0.1,::1";
-const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
+/// A built-in tool: Claude or Codex, as its desktop app or as its command-line program. Each one is a
+/// client of its own, with its own id, route, Quick start, and models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltIn {
+    ClaudeApp,
+    ClaudeCode,
+    CodexApp,
+    CodexCode,
+}
 
-const CHROMIUM_PROXY: &str =
-    r#"--args --proxy-server="http://{server}" --proxy-bypass-list="localhost;127.0.0.1;::1""#;
+impl BuiltIn {
+    /// In the order the Client view shows them, before the tools of the user's own.
+    pub const ALL: [Self; 4] = [Self::ClaudeApp, Self::ClaudeCode, Self::CodexApp, Self::CodexCode];
 
-/// The command of an app the user has not edited. Keep it equal to `src/proxy.ts`.
-pub fn built_in(id: &str, variant: Variant) -> Option<String> {
-    match (id, variant) {
-        ("claude", Variant::App) => Some(format!("open -a Claude {CHROMIUM_PROXY}")),
-        ("claude", Variant::Code) => Some(format!("{ENVIRONMENT} claude")),
-        // The Codex app has a Chromium interface and a separate process that reads the environment.
-        ("codex", Variant::App) => Some(format!(
-            "open -b com.openai.codex --env HTTPS_PROXY=http://{{server}} --env HTTP_PROXY=http://{{server}} --env NO_PROXY=localhost,127.0.0.1,::1 {CHROMIUM_PROXY}"
-        )),
-        ("codex", Variant::Code) => Some(format!("{ENVIRONMENT} codex")),
-        _ => None,
+    pub fn of(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|built_in| built_in.id() == id)
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "claude-app",
+            Self::ClaudeCode => "claude-code",
+            Self::CodexApp => "codex-app",
+            Self::CodexCode => "codex-code",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "Claude App",
+            Self::ClaudeCode => "Claude Code",
+            Self::CodexApp => "Codex App",
+            Self::CodexCode => "Codex Code",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::ClaudeApp | Self::ClaudeCode => "sparkles",
+            Self::CodexApp | Self::CodexCode => "terminal",
+        }
+    }
+
+    /// The command it runs. Keep it equal to `src/proxy.ts`.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "open -a Claude",
+            Self::ClaudeCode => "claude",
+            Self::CodexApp => "open -b com.openai.codex",
+            Self::CodexCode => "codex",
+        }
+    }
+
+    /// A desktop app runs once. It cannot read a provider's address, and it cannot use a copied line.
+    pub fn is_app(self) -> bool {
+        matches!(self, Self::ClaudeApp | Self::CodexApp)
+    }
+
+    /// The bundle id of a desktop app, as `detect` finds it.
+    pub fn bundle(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeApp => Some("com.anthropic.claudefordesktop"),
+            Self::CodexApp => Some("com.openai.codex"),
+            Self::ClaudeCode | Self::CodexCode => None,
+        }
     }
 }
 
-/// A server address is a host and a port. It goes into a shell command, so its characters are limited.
-fn valid_server(server: &str) -> bool {
-    let Some((host, port)) = server.rsplit_once(':') else {
-        return false;
-    };
-    !host.is_empty()
-        && server.len() <= 255
-        && port.parse::<u16>().is_ok_and(|port| port != 0)
-        && host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
+/// The command of a built-in tool.
+pub fn built_in(id: &str) -> Option<String> {
+    BuiltIn::of(id).map(|built_in| built_in.command().to_owned())
 }
 
+/// How a desktop app opens through the Pass-through of another device: by its bundle id, with the
+/// address of the keyless listener of its launch for its Chromium interface (`args`) and for the
+/// processes it starts (`env`). `open` passes them only to an app that is not running yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopLaunch {
+    pub bundle: &'static str,
+    /// `NAME=value` items for `open --env`.
+    pub env: Vec<String>,
+    pub args: Vec<String>,
+}
+
+/// The bundle id of the desktop app of a built-in tool, as `detect` finds it.
+pub fn desktop_bundle(id: &str) -> Option<&'static str> {
+    BuiltIn::of(id)?.bundle()
+}
+
+pub fn desktop_launch(id: &str, port: u16) -> Option<DesktopLaunch> {
+    let bundle = desktop_bundle(id)?;
+    let proxy = format!("http://127.0.0.1:{port}");
+    Some(DesktopLaunch {
+        bundle,
+        env: vec![format!("HTTPS_PROXY={proxy}"), format!("HTTP_PROXY={proxy}"), "NO_PROXY=localhost,127.0.0.1,::1".into()],
+        args: vec![format!("--proxy-server={proxy}"), "--proxy-bypass-list=localhost;127.0.0.1;::1".into()],
+    })
+}
+
+/// The line that opens the desktop app of `id` through a Pass-through, as `open_desktop` runs it, with
+/// `<port>` for the port of its listener.
+pub fn desktop_line(id: &str) -> Option<String> {
+    let launch = desktop_launch(id, 0)?;
+    let mut args = vec!["-b".to_owned(), launch.bundle.to_owned()];
+    for item in launch.env {
+        args.extend(["--env".to_owned(), item]);
+    }
+    args.push("--args".to_owned());
+    args.extend(launch.args);
+    let plan = crate::providers::launch::Plan { program: "open".into(), args, env: Vec::new() };
+    Some(crate::providers::launch::shell_line(&plan).replace("127.0.0.1:0", "127.0.0.1:<port>"))
+}
+
+/// Opens desktop apps through the system and finds their processes.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub struct SystemDesktop;
+
+#[cfg(unix)]
+impl crate::providers::Desktop for SystemDesktop {
+    fn pid(&self, bundle: &str) -> Option<i32> {
+        platform::running_pid(bundle)
+    }
+
+    fn open(&self, launch: &DesktopLaunch) -> Result<(), &'static str> {
+        platform::open_desktop(launch)
+    }
+
+    fn quit(&self, bundle: &str, pid: i32) -> Result<(), &'static str> {
+        platform::quit_app(bundle, pid)
+    }
+}
+
+/// The command of a client whose route leaves from this Mac, as it runs.
+pub fn plan_command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
+    command(settings, id)
+}
+
+/// The command of a client whose route leaves from this Mac.
 fn command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     let app = settings
         .apps
         .iter()
         .find(|app| app.id == id)
         .ok_or("proxyLaunchFailed")?;
-    let template = app
+    match &app.route {
+        Route::Plan => {}
+        // A provider spends this device's key, so it opens through `LaunchWithProvider`, which only the person here sends.
+        Route::Provider { .. } | Route::DeviceProvider { .. } | Route::HubProvider { .. } => {
+            return Err("localOnly")
+        }
+        // The Pass-through of a device needs a relay of this launch, which `dispatch` starts.
+        Route::DevicePlan { .. } | Route::HubPassThrough { .. } => return Err("passThroughNeedsLaunch"),
+    }
+    let command = app
         .command
         .clone()
-        .or_else(|| built_in(id, app.variant))
+        .or_else(|| built_in(id))
         .ok_or("proxyLaunchFailed")?;
-    // A command of the user's own runs as written. Only one that names the server needs its address.
-    if !template.contains("{server}") {
-        return Ok(template);
+    // A Pass-through reaches a client through HTTPS_PROXY now, so `{server}` names nothing.
+    if command.contains("{server}") {
+        return Err("proxyNamesServer");
     }
-    if !valid_server(&settings.server) {
-        return Err("proxyServerInvalid");
-    }
-    Ok(template.replace("{server}", &settings.server))
+    Ok(command)
 }
 
 pub fn launch(settings: &ProxySettings, id: &str) -> Result<(), &'static str> {
     platform::launch(id, &command(settings, id)?)
 }
 
-pub fn check_server(address: &str) -> bool {
-    valid_server(address)
-        && address.to_socket_addrs().is_ok_and(|mut addresses| {
-            addresses.any(|address| TcpStream::connect_timeout(&address, CHECK_TIMEOUT).is_ok())
-        })
+/// Runs a command line in Terminal through a `.command` script named `name`.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn open_in_terminal(name: &str, command: &str) -> Result<(), &'static str> {
+    if command.starts_with("open ") {
+        return Err("proxyLaunchFailed");
+    }
+    platform::launch(name, command)
 }
 
 #[derive(Serialize, Default)]
@@ -78,6 +187,9 @@ pub struct Installs {
     pub claude_app: bool,
     pub codex_code: bool,
     pub codex_app: bool,
+    /// The desktop apps that run now. One opens once, so its Open waits until it quits.
+    pub claude_app_running: bool,
+    pub codex_app_running: bool,
 }
 
 pub fn detect() -> Installs {
@@ -114,7 +226,7 @@ mod platform {
         io::Read,
         os::unix::fs::PermissionsExt,
         path::PathBuf,
-        process::{Command, Stdio},
+        process::Stdio,
         sync::OnceLock,
         thread,
         time::{Duration, Instant},
@@ -136,7 +248,7 @@ mod platform {
     }
 
     pub fn hostname() -> Option<String> {
-        let output = Command::new("/usr/sbin/scutil")
+        let output = crate::spawn::command("/usr/sbin/scutil")
             .args(["--get", "LocalHostName"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -149,7 +261,7 @@ mod platform {
 
     /// An app started from Finder has a short PATH. The login shell has the one the user sees in a terminal.
     fn shell_path() -> Vec<PathBuf> {
-        let Ok(mut child) = Command::new(shell())
+        let Ok(mut child) = crate::spawn::command(shell())
             .args(["-ilc", &format!("printf '\\n{PATH_MARKER}%s\\n' \"$PATH\"")])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -198,9 +310,17 @@ mod platform {
     }
 
     fn has_command(name: &str) -> bool {
+        find_command(name).is_some()
+    }
+
+    fn find_command(name: &str) -> Option<PathBuf> {
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
         search_path()
             .iter()
-            .any(|directory| directory.join(name).is_file())
+            .map(|directory| directory.join(name))
+            .find(|path| path.is_absolute() && path.is_file())
     }
 
     /// Finds an app by its bundle identifier, because its file name can differ between releases.
@@ -226,13 +346,55 @@ mod platform {
             claude_app: has_app(&["Claude.app"], "com.anthropic.claudefordesktop"),
             codex_code: has_command("codex"),
             codex_app: has_app(&["ChatGPT.app", "Codex.app"], "com.openai.codex"),
+            claude_app_running: running_pid("com.anthropic.claudefordesktop").is_some(),
+            codex_app_running: running_pid("com.openai.codex").is_some(),
+        }
+    }
+
+    /// The process of an app with this bundle id that runs now.
+    pub fn running_pid(bundle: &str) -> Option<i32> {
+        use objc2_app_kit::NSRunningApplication;
+        use objc2_foundation::NSString;
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle))
+            .iter()
+            .filter(|app| !app.isTerminated())
+            .map(|app| app.processIdentifier())
+            .find(|pid| *pid > 0)
+    }
+
+    /// Asks the app of this process to quit, as its Quit menu does, only when it has this bundle id.
+    /// The app may still ask the person something before it quits.
+    pub fn quit_app(bundle: &str, pid: i32) -> Result<(), &'static str> {
+        use objc2_app_kit::NSRunningApplication;
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid).ok_or("reopenNothing")?;
+        if app.bundleIdentifier().map(|id| id.to_string()).as_deref() != Some(bundle) {
+            return Err("reopenNothing");
+        }
+        if app.terminate() {
+            Ok(())
+        } else {
+            Err("reopenQuitFailed")
+        }
+    }
+
+    /// Opens the app by its bundle id with its environment and arguments, with no shell.
+    pub fn open_desktop(launch: &super::DesktopLaunch) -> Result<(), &'static str> {
+        let mut command = crate::spawn::command("/usr/bin/open");
+        command.arg("-b").arg(launch.bundle);
+        for item in &launch.env {
+            command.arg("--env").arg(item);
+        }
+        command.arg("--args").args(&launch.args);
+        match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+            Ok(status) if status.success() => Ok(()),
+            _ => Err("proxyLaunchFailed"),
         }
     }
 
     pub fn launch(id: &str, command: &str) -> Result<(), &'static str> {
         // `open` starts an app by itself. Any other command needs a terminal to show its interface.
         if command.starts_with("open ") {
-            let mut child = Command::new("/bin/sh")
+            let mut child = crate::spawn::command("/bin/sh")
                 .args(["-c", command])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -256,7 +418,7 @@ mod platform {
         )
             .and_then(|()| fs::set_permissions(&script, fs::Permissions::from_mode(0o700)))
             .map_err(|_| "proxyLaunchFailed")?;
-        let opened = Command::new("/usr/bin/open")
+        let opened = crate::spawn::command("/usr/bin/open")
             .args(["-a", "Terminal"])
             .arg(&script)
             .stdin(Stdio::null())
@@ -283,6 +445,21 @@ mod platform {
     pub fn launch(_id: &str, _command: &str) -> Result<(), &'static str> {
         Err("proxyLaunchUnsupported")
     }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn running_pid(_bundle: &str) -> Option<i32> {
+        None
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn open_desktop(_launch: &super::DesktopLaunch) -> Result<(), &'static str> {
+        Err("proxyLaunchUnsupported")
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn quit_app(_bundle: &str, _pid: i32) -> Result<(), &'static str> {
+        Err("proxyLaunchUnsupported")
+    }
 }
 
 #[cfg(test)]
@@ -290,45 +467,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_server_address_needs_a_host_and_a_port_and_no_shell_syntax() {
-        assert!(valid_server("studio.local:8899"));
-        assert!(valid_server("192.168.1.20:8899"));
-        assert!(valid_server("[fe80::1]:8899"));
-        assert!(!valid_server("studio.local"));
-        assert!(!valid_server(":8899"));
-        assert!(!valid_server("studio.local:0"));
-        assert!(!valid_server("studio.local:8899; rm -rf ~"));
-        assert!(!valid_server("$(whoami):8899"));
+    fn the_plan_from_this_mac_opens_the_built_in_tool_or_the_command_as_written() {
+        let mut settings = ProxySettings::default();
+        assert_eq!(command(&settings, "claude-app").unwrap(), "open -a Claude");
+        assert_eq!(command(&settings, "codex-app").unwrap(), "open -b com.openai.codex");
+        assert_eq!(command(&settings, "claude-code").unwrap(), "claude");
+        assert_eq!(command(&settings, "codex-code").unwrap(), "codex");
+        settings.apps[3].command = Some("codex --fast".into());
+        assert_eq!(command(&settings, "codex-code").unwrap(), "codex --fast");
+        // `{server}` stood for a typed Pass-through address, which no longer exists.
+        settings.apps[3].command = Some("ALL_PROXY=http://{server} codex".into());
+        assert_eq!(command(&settings, "codex-code"), Err("proxyNamesServer"));
+        assert_eq!(command(&settings, "missing"), Err("proxyLaunchFailed"));
     }
 
     #[test]
-    fn commands_come_from_the_saved_app_and_carry_the_server_address() {
-        let mut settings = ProxySettings {
-            server: "studio.local:8899".into(),
-            ..ProxySettings::default()
-        };
+    fn a_desktop_app_through_a_device_opens_by_bundle_id_with_the_loopback_proxy_of_its_launch() {
+        let claude = desktop_launch("claude-app", 49152).unwrap();
+        assert_eq!(claude.bundle, "com.anthropic.claudefordesktop");
+        assert_eq!(claude.args, ["--proxy-server=http://127.0.0.1:49152", "--proxy-bypass-list=localhost;127.0.0.1;::1"]);
         assert_eq!(
-            command(&settings, "claude").unwrap(),
-            r#"open -a Claude --args --proxy-server="http://studio.local:8899" --proxy-bypass-list="localhost;127.0.0.1;::1""#
+            claude.env,
+            ["HTTPS_PROXY=http://127.0.0.1:49152", "HTTP_PROXY=http://127.0.0.1:49152", "NO_PROXY=localhost,127.0.0.1,::1"]
         );
-        settings.apps[0].variant = Variant::Code;
-        assert_eq!(
-            command(&settings, "claude").unwrap(),
-            "HTTPS_PROXY=http://studio.local:8899 HTTP_PROXY=http://studio.local:8899 NO_PROXY=localhost,127.0.0.1,::1 claude"
-        );
-        assert_eq!(
-            command(&settings, "codex").unwrap(),
-            r#"open -b com.openai.codex --env HTTPS_PROXY=http://studio.local:8899 --env HTTP_PROXY=http://studio.local:8899 --env NO_PROXY=localhost,127.0.0.1,::1 --args --proxy-server="http://studio.local:8899" --proxy-bypass-list="localhost;127.0.0.1;::1""#
-        );
-        settings.apps[1].command = Some("ALL_PROXY=http://{server} codex --fast".into());
-        assert_eq!(
-            command(&settings, "codex").unwrap(),
-            "ALL_PROXY=http://studio.local:8899 codex --fast"
-        );
-        assert_eq!(command(&settings, "missing"), Err("proxyLaunchFailed"));
-        settings.server = "studio.local".into();
-        assert_eq!(command(&settings, "claude"), Err("proxyServerInvalid"));
-        settings.apps[1].command = Some("gemini --sandbox".into());
-        assert_eq!(command(&settings, "codex").unwrap(), "gemini --sandbox");
+        assert_eq!(desktop_launch("codex-app", 1).unwrap().bundle, "com.openai.codex");
+        assert_eq!(desktop_launch("codex-code", 1), None);
+        assert_eq!(desktop_launch("custom-a", 1), None);
+        // The bundle ids are the ones `detect` checks.
+        assert_eq!(built_in("codex-app").unwrap(), format!("open -b {}", desktop_bundle("codex-app").unwrap()));
+    }
+
+    #[test]
+    fn a_provider_or_another_device_does_not_open_as_a_plain_command() {
+        let mut settings = ProxySettings::default();
+        settings.apps[1].route = Route::Provider { server: "p-kimi".into() };
+        assert_eq!(command(&settings, "claude-code"), Err("localOnly"));
+        let device = "0123456789abcdef0123456789abcdef".to_owned();
+        settings.apps[1].route = Route::DeviceProvider { device: device.clone(), server: "p-kimi".into() };
+        assert_eq!(command(&settings, "claude-code"), Err("localOnly"));
+        settings.apps[1].route = Route::DevicePlan { device };
+        assert_eq!(command(&settings, "claude-code"), Err("passThroughNeedsLaunch"));
     }
 }

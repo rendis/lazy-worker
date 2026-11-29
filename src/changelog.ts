@@ -1,6 +1,7 @@
 import type { Language, Message } from "./messages";
 import type { ToolId } from "./modules";
 import { formatDay } from "./time";
+import { mountWindow } from "./windows";
 
 // The changes of each release, newest first. A release adds its entry here.
 // Settings lists them, and the panel shows the new ones once after an update.
@@ -9,6 +10,47 @@ type Change = { en: string; es: string; /** The tool a change adds. Its entry li
 export type Release = { version: string; date: string; changes: readonly Change[] };
 
 export const releases: readonly Release[] = [
+  {
+    version: "0.9.0",
+    date: "2026-11-29",
+    changes: [
+      { en: "New AI providers: add a server with your own key and use it from Claude Code, Codex, and their apps. The key stays in the Keychain of this device.",
+        es: "Nuevos proveedores de IA: agrega un servidor con tu propia clave y úsalo desde Claude Code, Codex y sus apps. La clave queda en el Llavero de este dispositivo.",
+        tool: "proxy" },
+      { en: "Each client has its own card. Choose on it where its traffic goes: this device, a provider, or another of your devices.",
+        es: "Cada cliente tiene su propia tarjeta. Elige en ella por dónde va su tráfico: este dispositivo, un proveedor u otro de tus dispositivos." },
+      { en: "The device that controls the others shares with them what it has on. One of your devices can also use what another one shares, through it.",
+        es: "El dispositivo que controla a los demás comparte con ellos lo que tiene encendido. Uno de tus dispositivos también puede usar lo que comparte otro, a través de él." },
+      { en: "Permissions are simpler: choose Full control, Custom, or Paired only for each device.",
+        es: "Los permisos son más simples: elige Control total, Personalizado o Solo emparejado para cada dispositivo." },
+      { en: "Pair a device in fewer steps, and open its screen or its files from its row.",
+        es: "Empareja un dispositivo en menos pasos, y abre su pantalla o sus archivos desde su fila." },
+      { en: "Two buttons at the top of Devices: Allow control, to be controlled from another device, and Connect a device, to control one. Allow control first helps you turn on remote access.",
+        es: "Dos botones arriba en Dispositivos: Permitir control, para que otro dispositivo controle este, y Conectar un dispositivo, para controlar otro. Permitir control primero te ayuda a activar el acceso remoto." },
+      { en: "Forget a device and it is removed on both devices. If the other device is away, it waits as pending until the two meet again, and you can undo it.",
+        es: "Olvida un dispositivo y se quita en los dos dispositivos. Si el otro dispositivo no está, queda pendiente hasta que se vuelvan a encontrar, y puedes deshacerlo." },
+      { en: "A device now says when it removed this device or turned its remote access off, instead of looking offline.",
+        es: "Un dispositivo ahora indica cuando quitó a este dispositivo o apagó su acceso remoto, en vez de verse sin conexión." },
+      { en: "Turn off remote access with one button. While it is off, Permissions says your paired devices cannot connect.",
+        es: "Apaga el acceso remoto con un botón. Mientras está apagado, Permisos indica que tus dispositivos emparejados no pueden conectarse." },
+      { en: "Every change in the panel now fades in and out, from one view to the next.",
+        es: "Cada cambio en el panel ahora aparece y se va de forma suave, de una vista a otra." },
+      { en: "The screen and the terminal of another device now go through Lazy Worker, encrypted end to end.",
+        es: "La pantalla y la terminal de otro dispositivo ahora pasan por Lazy Worker, cifradas de extremo a extremo." },
+      { en: "Stronger protection between devices. If a device shows its SSH protection as outdated, press Update SSH protection there.",
+        es: "Más protección entre dispositivos. Si un dispositivo muestra su protección SSH como desactualizada, presiona Actualizar la protección SSH en él." },
+      { en: "Activity and Caffeinate are together under Awake. Choose how long Activity runs, and whether it keeps the Mac awake.",
+        es: "Actividad y Caffeinate están juntas en Despierto. Elige cuánto tiempo corre Actividad y si mantiene la Mac despierta." },
+      { en: "Make the window larger, fold the sidebar into a rail, and group Tools by category, state, or last use.",
+        es: "Agranda la ventana, pliega la barra lateral y agrupa Herramientas por categoría, estado o último uso." },
+      { en: "The bell shows only what is current: one item for the newest version, which goes once you update, and news that goes once you have seen it.",
+        es: "La campana muestra solo lo actual: un aviso para la versión más nueva, que se va cuando actualizas, y novedades que se van una vez que las ves." },
+      { en: "In the menu bar, the key turns terracotta while a tool runs, and one dot at its top right means something waits for you.",
+        es: "En la barra de menú, la llave se pone terracota mientras una herramienta trabaja, y un punto arriba a la derecha indica que algo te espera." },
+      { en: "Send secrets in the mailbox: they live in memory only and expire.",
+        es: "Envía secretos por el buzón: viven solo en memoria y expiran." },
+    ],
+  },
   {
     version: "0.8.3",
     date: "2026-11-25",
@@ -33,8 +75,8 @@ export const releases: readonly Release[] = [
     version: "0.8.1",
     date: "2026-11-25",
     changes: [
-      { en: "Add device lists first the devices that are ready to pair. Other Macs on the network wait behind a count, for information only.",
-        es: "Agregar dispositivo muestra primero los dispositivos listos para emparejar. Las demás Macs de la red quedan detrás de un contador, solo como información." },
+      { en: "Add device lists first the devices that are ready to pair. Other devices on the network wait behind a count, for information only.",
+        es: "Agregar dispositivo muestra primero los dispositivos listos para emparejar. Los demás dispositivos de la red quedan detrás de un contador, solo como información." },
       { en: "A device ready to pair shows it on the same line, so every row keeps its height.",
         es: "Un dispositivo listo para emparejar lo indica en la misma línea, así todas las filas tienen la misma altura." },
       { en: "The update notice waits until you finish the setup guide.",
@@ -247,7 +289,6 @@ export function mountChangelog({ translate, language, onClose }: {
   const list = document.getElementById("changelog-list")!;
   const close = document.querySelector<HTMLButtonElement>("#changelog-close")!;
   let shown: readonly Release[] = releases;
-  let trigger: HTMLElement | undefined;
 
   function render(): void {
     const locale = language();
@@ -277,25 +318,11 @@ export function mountChangelog({ translate, language, onClose }: {
     }));
   }
 
-  function setOpen(open: boolean): void {
-    if (overlay.hasAttribute("data-open") === open) return;
-    overlay.toggleAttribute("data-open", open);
-    overlay.inert = !open;
-    if (open) close.focus();
-    else {
-      if (trigger?.isConnected) trigger.focus();
-      onClose();
-    }
-  }
-
-  close.addEventListener("click", () => setOpen(false));
-  overlay.addEventListener("click", event => { if (event.target === overlay) setOpen(false); });
-  overlay.addEventListener("keydown", event => { if (event.key === "Escape") setOpen(false); });
+  const dialog = mountWindow(overlay, close, { onClose });
   list.addEventListener("click", event => {
     const tool = (event.target as Element).closest<HTMLElement>("[data-open-tool]")?.dataset.openTool;
     if (!tool) return;
-    trigger = undefined;
-    setOpen(false);
+    dialog.close(false);
     document.querySelector<HTMLButtonElement>(`[data-view="${tool}"]`)?.click();
   });
 
@@ -304,10 +331,9 @@ export function mountChangelog({ translate, language, onClose }: {
     /** Shows the given releases, or every release when none is given. */
     open(only?: readonly Release[], from?: HTMLElement): void {
       shown = only ?? releases;
-      trigger = from;
       render();
       list.scrollTop = 0;
-      setOpen(true);
+      if (!dialog.isOpen()) dialog.open(from, close);
     },
   };
 }

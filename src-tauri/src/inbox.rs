@@ -1,7 +1,10 @@
 //! The notifications of this device: what the bell in the panel lists.
 //!
-//! The bell holds only what is still new. An entry goes when the person opens it, opens the place
-//! it points to, or after `MAX_AGE`. `MAX_ENTRIES` is only a safety limit. The list lives in
+//! The bell is live, never a history. A `live` entry states something that is true now, such as an
+//! update that waits or a problem in a view: it stays while that is true and goes when it ends. An
+//! update has one entry, for the newest version, and it goes once this device runs that version.
+//! Any other entry is news: it goes when the person opens it, opens the place it points to, or
+//! closes the bell after seeing it, or after `MAX_AGE`. `MAX_ENTRIES` is only a safety limit. The list lives in
 //! `<config>/notifications.json`, newest first. Every change is written before the memory copy
 //! changes, so the two never disagree. An entry holds a message key that the webview translates,
 //! never text to show as it is.
@@ -55,6 +58,9 @@ pub struct Entry {
     pub params: BTreeMap<String, String>,
     #[serde(default)]
     pub route: Option<String>,
+    /// True while the entry states something that is still true. It goes when that ends, not when seen.
+    #[serde(default)]
+    pub live: bool,
 }
 
 impl Entry {
@@ -81,6 +87,7 @@ pub struct NewEntry {
     pub key: String,
     pub params: BTreeMap<String, String>,
     pub route: Option<String>,
+    pub live: bool,
 }
 
 /// Whether a notification also sounds and shows a macOS banner, as the preferences allow.
@@ -149,6 +156,22 @@ fn clean_value(text: &str) -> String {
     text.chars().take(MAX_PARAM_VALUE).collect()
 }
 
+/// The most characters of a text from another device that a notification shows. `validate` keeps a name to as many.
+pub const MAX_PREVIEW: usize = 60;
+
+/// The start of a text for a notification: one line, at most `MAX_PREVIEW` characters, and an
+/// ellipsis when it was longer. A longer value would fail `validate`, and the notification with it.
+pub fn preview(text: &str) -> String {
+    // `validate` cleans the result again, with the rules of a name.
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_PREVIEW {
+        return line;
+    }
+    let mut short: String = line.chars().take(MAX_PREVIEW - 1).collect();
+    short.push('…');
+    short
+}
+
 /// Checks a notification at the boundary and cleans its values.
 pub fn validate(entry: NewEntry) -> Result<NewEntry, &'static str> {
     if !is_key(&entry.key)
@@ -190,6 +213,12 @@ pub fn validate_ids(ids: &[String]) -> Result<(), &'static str> {
 impl Inbox {
     /// Reads the list. A missing or unreadable file starts an empty list.
     pub fn open(path: PathBuf) -> Self {
+        // A list that an older version wrote with the default mode becomes private now, not at its next change.
+        #[cfg(unix)]
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
         let store = fs::read(&path)
             .ok()
             .and_then(|data| {
@@ -208,10 +237,24 @@ impl Inbox {
         Self { path, store: Mutex::new(store) }
     }
 
+    /// Writes the list readable by this user only: it holds names and texts from other devices.
+    /// The temporary file is new each time, so a file of an older version never lends it its mode.
     fn write(path: &Path, store: &Store) -> Result<(), &'static str> {
+        use std::io::Write;
         let data = serde_json::to_vec_pretty(store).map_err(|_| "saveFailed")?;
         let temporary = path.with_extension("tmp");
-        fs::write(&temporary, data).map_err(|_| "saveFailed")?;
+        let _ = fs::remove_file(&temporary);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let written = options
+            .open(&temporary)
+            .and_then(|mut file| file.write_all(&data).and_then(|()| file.sync_all()));
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
+            return Err("saveFailed");
+        }
         fs::rename(temporary, path).map_err(|_| "saveFailed")
     }
 
@@ -258,6 +301,7 @@ impl Inbox {
             key: new.key,
             params: new.params,
             route: new.route,
+            live: new.live,
         };
         let added = entry.clone();
         let fingerprint = entry.fingerprint();
@@ -302,9 +346,111 @@ impl Inbox {
         self.dismiss_where(|entry| entry.route.as_deref() == Some(route) && kind.is_none_or(|kind| entry.kind == kind))
     }
 
+    /// Removes the entries of one item of a place, or of every item of it with `None`.
+    pub fn dismiss_item(&self, route: &str, item: Option<&str>) -> Result<bool, &'static str> {
+        self.dismiss_where(|entry| {
+            entry.route.as_deref() == Some(route)
+                && item.is_none_or(|item| entry.params.get(ITEM_PARAM).map(String::as_str) == Some(item))
+        })
+    }
+
     /// Removes every entry. Dismissed updates stay remembered.
     pub fn clear(&self) -> Result<bool, &'static str> {
         self.dismiss_where(|_| true)
+    }
+
+    /// Keeps one update entry, for `version`, or none. An entry of another version goes, and the
+    /// new one is added unless the person dismissed it before. It returns the entry it added.
+    pub fn set_update(&self, version: Option<&str>) -> Result<(bool, Option<Entry>), &'static str> {
+        let at = now();
+        let mut added = None;
+        let changed = self.change(at, |store| {
+            let before = store.entries.len();
+            store.entries.retain(|entry| entry.kind != Kind::Update || entry.params.get(VERSION_PARAM).map(String::as_str) == version);
+            let mut changed = store.entries.len() != before;
+            let Some(version) = version else {
+                return changed;
+            };
+            let entry = update_entry(version, at);
+            let fingerprint = entry.fingerprint();
+            let present = store.entries.iter().any(|old| old.kind == Kind::Update);
+            if !present && !store.dismissed.contains(&fingerprint) {
+                store.entries.insert(0, entry.clone());
+                store.entries.truncate(MAX_ENTRIES);
+                added = Some(entry);
+                changed = true;
+            }
+            changed
+        })?;
+        Ok((changed, added))
+    }
+
+    /// At launch, drops what a past run stated: an update to a version this device already runs,
+    /// and every other live entry, which its source states again while it is still true.
+    pub fn settle(&self, running: &str) -> Result<bool, &'static str> {
+        self.change(now(), |store| {
+            let before = store.entries.len();
+            store.entries.retain(|entry| match entry.kind {
+                Kind::Update => entry.params.get(VERSION_PARAM).is_some_and(|version| newer(version, running)),
+                _ => !entry.live,
+            });
+            store.entries.len() != before
+        })
+    }
+}
+
+/// The param that names the version of an update entry.
+const VERSION_PARAM: &str = "version";
+
+/// The one entry of an update to `version`.
+fn update_entry(version: &str, at: u64) -> Entry {
+    Entry {
+        id: new_id(at),
+        at,
+        kind: Kind::Update,
+        key: "notifyUpdate".into(),
+        params: [(VERSION_PARAM.to_owned(), clean_value(version)), ("detail".to_owned(), "restartToUpdate".to_owned())].into(),
+        route: Some("settings".into()),
+        live: true,
+    }
+}
+
+/// True when version `a` is newer than `b`. Each is dotted numbers; anything after `-` or `+` is ignored.
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |text: &str| -> Vec<u64> {
+        text.split(['-', '+']).next().unwrap_or_default().split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    };
+    let (a, b) = (parts(a), parts(b));
+    let length = a.len().max(b.len());
+    let at = |list: &[u64], index: usize| list.get(index).copied().unwrap_or(0);
+    (0..length).map(|index| at(&a, index).cmp(&at(&b, index))).find(|order| order.is_ne()) == Some(std::cmp::Ordering::Greater)
+}
+
+/// The param that names the item of a conversation that an entry is about. It is never shown.
+pub const ITEM_PARAM: &str = "itemId";
+
+/// Keeps the one update entry for `version`, or none, and sounds for a new one as the preferences allow.
+pub fn set_update(app: &AppHandle, version: Option<&str>) {
+    let Some(inbox) = app.try_state::<Inbox>() else {
+        return;
+    };
+    let Ok((moved, added)) = inbox.set_update(version) else {
+        return;
+    };
+    if moved {
+        changed(app);
+    }
+    if let Some(entry) = added {
+        announce(app, &entry, Alert::Yes);
+    }
+}
+
+/// Removes the entries of a conversation item that was deleted, or of every item of it with `None`.
+pub fn dismiss_item(app: &AppHandle, route: &str, item: Option<&str>) {
+    if let Some(inbox) = app.try_state::<Inbox>() {
+        if inbox.dismiss_item(route, item).unwrap_or(false) {
+            changed(app);
+        }
     }
 }
 
@@ -337,12 +483,17 @@ pub fn record(app: &AppHandle, new: NewEntry, alert: Alert, repeat: Repeat) {
         return;
     };
     changed(app);
+    announce(app, &entry, alert);
+}
+
+/// With `Alert::Yes`, sounds and shows a macOS banner for a new entry, as the preferences allow.
+fn announce(app: &AppHandle, entry: &Entry, alert: Alert) {
     #[cfg(target_os = "macos")]
     if alert == Alert::Yes {
-        crate::notifications::alert(app, &entry);
+        crate::notifications::alert(app, entry);
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (alert, entry);
+    let _ = (app, alert, entry);
 }
 
 #[cfg(test)]
@@ -356,11 +507,11 @@ mod tests {
     }
 
     fn entry(key: &str) -> NewEntry {
-        NewEntry { kind: Kind::Info, key: key.into(), params: BTreeMap::new(), route: None }
+        NewEntry { kind: Kind::Info, key: key.into(), params: BTreeMap::new(), route: None, live: false }
     }
 
     fn routed(kind: Kind, key: &str, route: &str) -> NewEntry {
-        NewEntry { kind, key: key.into(), params: BTreeMap::new(), route: Some(route.into()) }
+        NewEntry { kind, key: key.into(), params: BTreeMap::new(), route: Some(route.into()), live: false }
     }
 
     fn update(version: &str) -> NewEntry {
@@ -395,7 +546,7 @@ mod tests {
         again.clear().unwrap();
         assert!(Inbox::open(path.clone()).list().is_empty());
 
-        let older = vec![Entry { id: "1-2-3".into(), at: now(), kind: Kind::Info, key: "x".into(), params: BTreeMap::new(), route: None }];
+        let older = vec![Entry { id: "1-2-3".into(), at: now(), kind: Kind::Info, key: "x".into(), params: BTreeMap::new(), route: None, live: false }];
         fs::write(&path, serde_json::to_vec(&older).unwrap()).unwrap();
         assert_eq!(Inbox::open(path).count(), 1);
     }
@@ -415,6 +566,26 @@ mod tests {
         assert!(inbox.dismiss_route("caffeinate", Some(Kind::Error)).unwrap());
         assert!(inbox.dismiss_route("settings", Some(Kind::Update)).unwrap());
         assert_eq!(inbox.count(), 0);
+    }
+
+    #[test]
+    fn a_deleted_message_takes_its_entries_along() {
+        let inbox = Inbox::open(folder().join("notifications.json"));
+        let mailbox = "mailbox:peer:0123456789abcdef0123456789abcdef";
+        for item in ["aa", "bb"] {
+            let mut new = routed(Kind::Message, "mailboxText", mailbox);
+            new.params.insert(ITEM_PARAM.into(), item.into());
+            new.params.insert("item".into(), format!("text {item}"));
+            inbox.add(new, Repeat::Allow).unwrap();
+        }
+        inbox.add(routed(Kind::Error, "caffeinate", "caffeinate"), Repeat::Allow).unwrap();
+        assert!(inbox.dismiss_item(mailbox, Some("aa")).unwrap());
+        assert_eq!(inbox.list().iter().filter(|entry| entry.route.as_deref() == Some(mailbox)).count(), 1);
+        assert!(inbox.dismiss_item(mailbox, None).unwrap());
+        assert_eq!(inbox.count(), 1);
+        // Nothing of the texts stays in the file.
+        let file = fs::read_to_string(&inbox.path).unwrap();
+        assert!(!file.contains("text aa") && !file.contains("text bb"));
     }
 
     #[test]
@@ -454,6 +625,36 @@ mod tests {
         again.clear().unwrap();
         assert!(again.add(update("0.7.2"), Repeat::Once).unwrap().is_none());
         assert!(again.list().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_list_is_readable_by_this_user_only_also_over_an_older_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = folder().join("notifications.json");
+        // An older version wrote the list with the default mode.
+        fs::write(&path, b"[]").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(path.with_extension("tmp"), b"").unwrap();
+        fs::set_permissions(path.with_extension("tmp"), fs::Permissions::from_mode(0o644)).unwrap();
+        let inbox = Inbox::open(path.clone());
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        inbox.add(entry("first"), Repeat::Allow).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn a_long_text_still_makes_a_notification_with_its_start() {
+        let text = format!("first line\n{}", "x".repeat(8 * 1024));
+        let mut new = entry("mailboxText");
+        new.params.insert("item".into(), preview(&text));
+        let cleaned = validate(new).unwrap();
+        let item = &cleaned.params["item"];
+        assert_eq!(item.chars().count(), MAX_PREVIEW);
+        assert!(item.starts_with("first line x"));
+        assert!(item.ends_with('…'));
+        assert_eq!(preview("  short\ttext "), "short text");
     }
 
     #[test]
@@ -499,5 +700,56 @@ mod tests {
 
         assert!(validate_ids(&["1a-2b-3".into()]).is_ok());
         assert!(validate_ids(&["../x".into()]).is_err());
+    }
+
+    #[test]
+    fn the_bell_keeps_one_update_entry_for_the_newest_version() {
+        let inbox = Inbox::open(folder().join("notifications.json"));
+        let (_, first) = inbox.set_update(Some("0.8.2")).unwrap();
+        assert!(first.is_some());
+        // The same version again is no news: nothing sounds, and the entry stays as it was.
+        assert_eq!(inbox.set_update(Some("0.8.2")).unwrap(), (false, None));
+        let (_, newest) = inbox.set_update(Some("0.8.3")).unwrap();
+        assert!(newest.is_some());
+        let listed = inbox.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].params.get("version").map(String::as_str), Some("0.8.3"));
+        assert!(listed[0].live);
+        // No update waits any more, so the entry goes.
+        assert_eq!(inbox.set_update(None).unwrap(), (true, None));
+        assert!(inbox.list().is_empty());
+        // A version the person dismissed does not come back.
+        inbox.set_update(Some("0.9.0")).unwrap();
+        let id = inbox.list()[0].id.clone();
+        inbox.dismiss(&[id]).unwrap();
+        assert_eq!(inbox.set_update(Some("0.9.0")).unwrap(), (false, None));
+    }
+
+    #[test]
+    fn a_launch_drops_what_a_past_run_stated() {
+        let path = folder().join("notifications.json");
+        let inbox = Inbox::open(path.clone());
+        inbox.add(update("0.8.2"), Repeat::Allow).unwrap();
+        inbox.add(update("0.9.1"), Repeat::Allow).unwrap();
+        let mut problem = routed(Kind::Error, "proxy", "proxy");
+        problem.live = true;
+        inbox.add(problem, Repeat::Allow).unwrap();
+        inbox.add(entry("news"), Repeat::Allow).unwrap();
+        let again = Inbox::open(path);
+        assert!(again.settle("0.9.0").unwrap());
+        let keys: Vec<(String, Option<String>)> =
+            again.list().into_iter().map(|entry| (entry.key, entry.params.get("version").cloned())).collect();
+        // The update to a newer version and the news stay; the old update and the past problem go.
+        assert_eq!(keys, [("news".to_owned(), None), ("notifyUpdate".to_owned(), Some("0.9.1".to_owned()))]);
+    }
+
+    #[test]
+    fn versions_compare_by_their_numbers() {
+        assert!(newer("0.10.0", "0.9.9"));
+        assert!(newer("1.0", "0.9.9"));
+        assert!(!newer("0.9.0", "0.9.0"));
+        assert!(!newer("0.8.3", "0.9.0"));
+        assert!(!newer("0.9.0-beta", "0.9.0"));
+        assert!(newer("0.9.1", "0.9"));
     }
 }

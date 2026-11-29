@@ -1,6 +1,6 @@
 [package]
 name = "lazy-worker"
-version = "0.8.3"
+version = "0.9.0"
 edition = "2021"
 description = "Small desktop utilities for everyday work"
 license = "MIT"
@@ -12,28 +12,46 @@ tauri-build = { version = "2", features = [] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["protocol-asset"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAppearance", "NSBezierPath", "NSColor", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSString"] }
-objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
-block2 = "0.6"
-plist = "1"
-png = "0.18"
 tauri = { version = "~2.12.7", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-updater = "2.14.1"
-
-[target.'cfg(unix)'.dependencies]
+png = "0.18"
 base64 = "0.22"
-libc = "0.2"
 # The version that spake2 already uses. It checks the points of a PAKE message.
 curve25519-dalek = { version = "4.1.3", default-features = false }
 hkdf = "0.12"
 hmac = "0.12"
-# RustCrypto's spake2 has not had an independent audit.
-spake2 = "0.4.0"
+# RustCrypto's spake2 has not had an independent audit. The exact version is pinned, so a change
+# to the pairing protocol is a reviewed change. CI runs `cargo audit` for its advisories.
+spake2 = "=0.4.0"
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.10"
+# Encrypts the device key in the app, so its passphrase never reaches the arguments of a program.
+ssh-key = { version = "0.6.7", default-features = false, features = ["std", "encryption", "rand_core"] }
+# The version that ssh-key already uses. It wipes the passphrase of the device key from memory.
+zeroize = "1.9"
+# The provider gateways. Both versions are the ones the updater already uses: HTTP/1.1, rustls with ring,
+# and the system's certificate check. The updater turns on `system-proxy`, so every gateway client calls `no_proxy`.
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
+# The version that reqwest already uses. The check of a device's Pass-through asks the trust store of this Mac through it.
+rustls-platform-verifier = "0.7.1"
+# One multiplexed link per device and service (`remote::mux`): yamux of libp2p, whose streams each
+# have a buffer and a window of their own. It runs on tokio, which Tauri already runs, with the
+# features that the app already builds, and reaches yamux through the `compat` traits of tokio-util.
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
+tokio-util = { version = "0.7.20", default-features = false, features = ["compat"] }
+yamux = "0.14.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["libc", "NSAppearance", "NSBezierPath", "NSColor", "NSGraphics", "NSImage", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+block2 = "0.6"
+plist = "1"
+# The version that rustls-platform-verifier already uses. It holds the provider keys in the Keychain.
+security-framework = "3.7.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -6,14 +6,16 @@
 use crate::{
     activity, apps, caffeinate,
     caffeinate::CaffeinateSettings,
+    capabilities::{Capability, Granted, Level},
     devices,
     devices::{FilesMode, FilesScope},
     lid,
     lid::LidMode,
+    run_for::{RunFor, RunMode},
     inbox,
     preferences::{
-        Language, ManualDuration, NotificationMode, NotificationSettings, Preferences, Schedule,
-        SoundName, Theme,
+        ActivityAwake, Language, NotificationMode, NotificationSettings, Preferences,
+        Schedule, SoundName, Theme,
     },
     proxy,
     proxy::{ProxyApp, Role},
@@ -23,15 +25,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+#[cfg(unix)]
+use crate::providers::ProviderServer;
+/// Providers exist only where the gateway runs. Elsewhere their requests parse and answer `unsupported`.
+#[cfg(not(unix))]
+type ProviderServer = Value;
+#[cfg(unix)]
+use crate::remote::{controlled::Share as HubShare, hub_channels::HubShares};
+/// Sharing between a hub and its devices runs over SSH, which only Unix has here.
+#[cfg(not(unix))]
+type HubShare = Value;
+#[cfg(not(unix))]
+type HubShares = Value;
+
 /// What a request needs from its origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
-    /// Reads and settings that cannot run a command or change who may connect.
-    Control,
-    /// Starts a command the user wrote.
-    Actions,
-    /// Lists, draws, and opens the applications of this device.
-    Applications,
+    /// What a module lets a device do here, as its level grants it (`capabilities`).
+    Capability(Capability),
     /// Reads the Screen Sharing state, so the device can open this screen.
     Screen,
     /// Settings that store a command, an address list, or a permission, and system prompts.
@@ -42,25 +53,20 @@ pub enum Access {
     /// Reaches the files that the person at this device shared with the caller. A request that
     /// `write`s also needs the grant to allow writing.
     Files { write: bool },
-    /// Leaves texts and files in the mailbox of this device and picks up what waits for the caller.
-    Mailbox,
 }
 
 /// The version of the request set that two devices speak. A window that controls a device
 /// whose number differs offers to update it.
 pub const PROTOCOL: u32 = 1;
 
-/// What a remote device may do. All off by default.
+/// What a remote device may do. Nothing by default.
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub struct Permissions {
-    pub control: bool,
-    pub applications: bool,
-    pub actions: bool,
+    /// The capabilities that the level of the device grants now.
+    pub granted: Granted,
     /// Whether the device may see the Screen Sharing state and open the screen.
     pub screen: bool,
-    /// Whether the device may use the mailbox of this device.
-    pub mailbox: bool,
     /// What the files grant of the device allows right now, or nothing while it has none.
     pub files: Option<FilesMode>,
     /// The device that sent the request. A request that belongs to one device, such as a run, uses it.
@@ -122,24 +128,16 @@ impl Origin {
         match access {
             // The server looked the peer up before it came here, so any remote origin is paired.
             Access::Paired => Ok(()),
-            Access::Control if permissions.control => Ok(()),
-            Access::Applications if permissions.applications => Ok(()),
-            Access::Actions if permissions.actions => Ok(()),
+            Access::Capability(capability) if permissions.granted.allows(capability) => Ok(()),
             Access::Screen if permissions.screen => Ok(()),
-            Access::Mailbox if permissions.mailbox => Ok(()),
             Access::Files { write } => match permissions.files {
                 Some(FilesMode::ReadWrite) => Ok(()),
                 Some(FilesMode::Read) if !write => Ok(()),
                 _ => Err("notPermitted"),
             },
             Access::LocalOnly => Err("localOnly"),
-            Access::Control | Access::Applications | Access::Actions | Access::Screen | Access::Mailbox => Err("notPermitted"),
+            Access::Capability(_) | Access::Screen => Err("notPermitted"),
         }
-    }
-
-    /// A remote origin may only check the server address that is saved.
-    fn may_check_server(self, saved: &str, address: &str) -> bool {
-        matches!(self, Self::Local) || address == saved
     }
 
     /// Decides whether a lid change opens the administrator prompt.
@@ -185,7 +183,9 @@ pub enum Request {
     RestartToUpdate,
     SetLanguage { language: Language },
     SetTheme { theme: Theme },
-    SetDuration { duration: ManualDuration },
+    /// How long Activity runs. Process mode takes a PID: another device cannot list the programs here, as in Caffeinate.
+    SetActivityRun { run: RunFor },
+    SetActivityAwake { awake: ActivityAwake },
     SetSchedule { schedule: Schedule },
     SetQuickStart { tool: ToolId, include: bool },
     SetStartToolsOnLaunch { enabled: bool },
@@ -195,29 +195,42 @@ pub enum Request {
     SaveCaffeinateSettings { settings: CaffeinateSettings },
     SetProxyRole { role: Role },
     SetProxyPort { port: u16 },
-    SetProxyServer { server: String },
+    /// Whether a device with Control may turn this Mac's Pass-through and provider servers on or off.
+    SetRemotePower { allowed: bool },
     SetToolActive { tool: ToolId, active: bool },
     SetLoginLaunch { enabled: bool },
     SetLidMode { mode: LidMode },
-    CheckProxyServer { address: String },
     LaunchProxyApp { id: String },
+    /// The clients whose launch from before a restart of the app lost its way out.
+    GetLostLaunches,
+    /// How many connections the Pass-through links carry now, and how many one carries.
+    GetLinkStreams,
+    /// Quits a desktop app whose listener could not come back after a restart, and opens it again.
+    /// The person clicked Reopen and confirmed it.
+    ReopenProxyApp { id: String },
     SaveProxyApps { apps: Vec<ProxyApp> },
-    SaveProxyAllowed { allowed: Vec<String> },
     RequestActivityAccessibility,
-    SetPeerPermissions {
-        id: String,
-        control: bool,
-        applications: bool,
-        actions: bool,
-        screen: bool,
-    },
+    /// Sets the level of a device that controls this one, and whether it may open the screen. Only
+    /// the person here sets it. A capability that it takes away ends what used it.
+    SetPeerPermissions { id: String, level: Level, screen: bool },
     RemovePeer { id: String },
-    OpenPairing { control: bool, applications: bool, actions: bool, screen: bool },
+    OpenPairing { level: Level, screen: bool },
+    /// Changes what the device that pairs next may do, while the pairing window is open.
+    SetPairingPermissions { level: Level, screen: bool },
     ClosePairing,
     PairDevice { user: String, host: String, port: Option<u16>, code: String },
     ForgetDevice { id: String },
+    /// Sent by a device that controls this one when the person there removes this device: this
+    /// device takes the key of the sender out, as Remove does here. It names no device: the sender
+    /// is the only one it removes, so it only ever takes access away.
+    LeaveDevice,
+    /// Brings back a device that was forgotten while it was out of reach, before it got the request.
+    UndoForgetDevice { id: String },
+    /// Stops asking a device forgotten out of reach to take this Mac's key out. The person removes it there.
+    DropForgetDevice { id: String },
     CutAllAccess,
-    AllowPasswordLogin,
+    /// Turns Remote Login off. Our protection file stays for the next time it is on.
+    DisableRemoteAccess,
     EnableRemoteAccess,
     OpenSharingSettings,
     /// Whether Screen Sharing is on, and whether it lets this user in. A paired device with Control reads it.
@@ -308,10 +321,84 @@ pub enum Request {
     ActionCommandLine { command: String, #[serde(default)] copy: bool },
     /// Puts text on the pasteboard of the person at this window. The webview cannot after an awaited call.
     CopyText { text: String },
+    /// The page of the window that sends it has painted, so that window may show. It names no
+    /// window: the one that sent it is the only one it shows.
+    WindowReady,
     /// Checks now whether a device that this one controls answers, and answers whether it does.
     CheckDevice { id: String },
+    /// The address of this Mac on its tailnet, so the device that controls it can reach it when
+    /// the two are not on one network. Nothing when this Mac is on no tailnet.
+    GetTailnetAddress,
+    /// Whether the network of a device that this one controls inspects encrypted traffic: a TLS
+    /// handshake through its Pass-through, checked against the trust store of this Mac. It sends no
+    /// request. The answer is kept for the session, and `again` runs the check anew.
+    CheckPassThrough {
+        device: String,
+        #[serde(default)]
+        again: bool,
+    },
     /// Sends one of a few requests to a paired device, for the Devices view.
     RemoteCall { id: String, request: Value },
+    /// What this Mac, as the hub, shares with a device it controls: its Pass-through and provider
+    /// servers. Only the person here sets it, and turning a service off ends its link at once.
+    SetHubShare { id: String, share: HubShare },
+    /// What the device that controls this one shares with it now, as data. Only that device sends
+    /// it, over its own dispatch to this one. Nothing in it runs here.
+    SetHubShares { shares: HubShares },
+    /// What each device that controls this one shares with it, for the route list here.
+    GetHubShares,
+    /// Whether the network of the hub `hub` inspects encrypted traffic, through a stream on the link
+    /// of its Pass-through, checked against the trust store of this Mac. It sends no request.
+    CheckHubPassThrough {
+        hub: String,
+        #[serde(default)]
+        again: bool,
+    },
+    /// The providers the app knows, to start a provider server from.
+    GetProviderTemplates,
+    /// The provider servers with their state. A remote origin gets the id, name, template, icon, port,
+    /// whether it runs, and whether it has a key. Never an address, a header, a variable, or a key.
+    GetProviderServers,
+    /// A free port for a new provider server.
+    SuggestProviderPort,
+    /// Creates a provider server (empty `id`) or changes one. It never carries a key.
+    SaveProviderServer { server: ProviderServer },
+    /// Deletes a provider server with its key.
+    DeleteProviderServer { id: String },
+    /// Stores the key of a provider server in the Keychain. No request ever answers a key.
+    SetProviderKey { id: String, key: String },
+    HasProviderKey { id: String },
+    DeleteProviderKey { id: String },
+    /// Asks the provider for its models, with `key` when the user just typed one, else with the saved key
+    /// and the saved addresses.
+    TestProvider { server: ProviderServer, key: Option<String> },
+    /// Starts or stops the gateway of a provider server on its saved port.
+    SetProviderActive { id: String, active: bool },
+    GetProviderLog,
+    /// Opens the proxy client `id` (its Code form, or a command of the user's own) with the provider
+    /// server of its saved route, through a gateway and a token of its own.
+    LaunchWithProvider {
+        id: String,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    /// Every provider server here, whether the Pass-through of this device runs, and whether the
+    /// asking device has Control, which lets it use them and gives their model names. Never an
+    /// address, a header, a variable, or a key.
+    GetSharedProviders,
+    /// The models of a provider server here, as its provider lists them with the key of this Mac, for
+    /// each side. Names only, kept for the session. A server that is off lists nothing.
+    ListProviderModels { id: String },
+    /// The line that the saved route of the proxy client `id` runs, with `•••` for any key and
+    /// `<port>` for a port that each launch gets.
+    PreviewProxyCommand { id: String },
+    /// Copies that line for any terminal of this Mac. A route that needs a key gets a session of its
+    /// own: a listener and a key, which only the pasteboard gets, marked concealed. The answer shows
+    /// the line with the key masked and names the session for `RevokeProxyCopy`.
+    CopyProxyCommand { id: String },
+    /// The copied lines whose key lives now.
+    GetProxyCopies,
+    RevokeProxyCopy { id: String },
     /// The notifications of the bell, newest first.
     ListNotifications,
     /// Removes the named notifications from the bell.
@@ -335,19 +422,22 @@ pub enum Request {
     RequestNotificationPermission,
     /// Opens the Notifications pane of System Settings at this app.
     OpenNotificationSettings,
-    /// Turns the mailbox of a device that controls this one on or off. Only the person here decides.
-    SetPeerMailbox { id: String, on: bool },
+
     // The mailbox, as a device that controls this one asks it. They run here, for that device.
     /// A text from the caller.
     MailboxPut { id: String, text: String },
+    /// A secret from the caller, such as a key. It stays in memory only, and an older version refuses the request.
+    MailboxPutSecret { id: String, text: String },
     /// The caller begins to send a file of `size` bytes, and gets its upload id.
     MailboxBegin { id: String, name: String, size: u64 },
     /// The next chunk of that file. `offset` must be the bytes written so far, and `data` is base64 text.
     MailboxWrite { upload_id: String, offset: u64, data: String },
     MailboxFinish { upload_id: String },
     MailboxAbort { upload_id: String },
-    /// What waits in the outbox for the caller.
+    /// What waits in the outbox for the caller. Never a secret, so an older version never stores one.
     MailboxPoll,
+    /// The secrets that wait in the outbox for the caller, with their text.
+    MailboxPollSecrets,
     /// A chunk of a file of that outbox.
     MailboxRead { id: String, offset: u64 },
     /// The caller has these items now.
@@ -357,7 +447,15 @@ pub enum Request {
     MailboxSummary,
     /// Asks a device that this one controls for its outbox now.
     MailboxCheck { party: MailboxParty },
-    MailboxSendText { party: MailboxParty, text: String },
+    /// With `secret`, the text is kept in memory only and expires after 10 minutes.
+    MailboxSendText {
+        party: MailboxParty,
+        text: String,
+        #[serde(default)]
+        secret: bool,
+    },
+    /// Puts a secret that arrived on the pasteboard of the person here. The webview never reads it.
+    MailboxCopySecret { party: MailboxParty, id: String },
     /// Sends files and folders that the person chose here. A folder is compressed first.
     MailboxSendPaths { party: MailboxParty, paths: Vec<String> },
     MailboxCancel { party: MailboxParty, id: String },
@@ -395,36 +493,52 @@ impl Request {
             | Self::GetFirstRun
             | Self::GetSystemLanguage
             | Self::GetStatuses
-            | Self::GetLidStatus
             | Self::GetLoginLaunch
             | Self::GetUpdateStatus
-            | Self::GetActivityAccessibility
-            | Self::GetProxyNetwork
-            | Self::DetectProxyApps
-            | Self::ListCaffeinateProcesses
             | Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
-            | Self::SetDuration { .. }
-            | Self::SetSchedule { .. }
             | Self::SetHideWhileSharing { .. }
             | Self::SetSeenVersion { .. }
             | Self::SetPinnedTools { .. }
+            | Self::SetLoginLaunch { enabled: false } => Access::Capability(Capability::Tools),
+            Self::GetLidStatus
+            | Self::GetActivityAccessibility
+            | Self::SetActivityRun { .. }
+            | Self::SetActivityAwake { .. }
+            | Self::SetSchedule { .. }
             | Self::SaveCaffeinateSettings { .. }
-            | Self::SetLoginLaunch { .. }
-            | Self::SetLidMode { .. }
-            | Self::CheckProxyServer { .. } => Access::Control,
+            | Self::SetLidMode { mode: LidMode::Sleep } => Access::Capability(Capability::Awake),
+            Self::GetProxyNetwork | Self::DetectProxyApps => Access::Capability(Capability::PassThrough),
+            Self::GetProviderTemplates
+            | Self::GetProviderServers
+            // A gateway listens on loopback only and spends nothing by itself: a launch or a granted stream does.
+            | Self::SetProviderActive { .. }
+            // Providers lets a device use these servers, so it may see what they offer. Names only.
+            | Self::ListProviderModels { .. } => Access::Capability(Capability::Providers),
+            // A Mac kept awake with its lid closed can overheat in a bag, and a login item starts the
+            // app for every later session. Only the person here turns either on.
+            Self::SetLoginLaunch { enabled: true } | Self::SetLidMode { .. } => Access::LocalOnly,
+            // The programs a person runs are theirs to see. Another device keeps the Mac awake by time.
+            Self::ListCaffeinateProcesses => Access::LocalOnly,
             // Turning it on arms the next launch to open the proxy clients, which run commands. Only the person here does that.
             Self::SetStartToolsOnLaunch { enabled: true } => Access::LocalOnly,
-            Self::SetStartToolsOnLaunch { enabled: false } => Access::Control,
-            // Including the proxy arms Quick start and the next launch to open a LAN listener. Only the person here does that.
+            Self::SetStartToolsOnLaunch { enabled: false } => Access::Capability(Capability::Tools),
+            // Including the proxy arms Quick start and the next launch to open the proxy clients, which run commands.
+            // Only the person here does that.
             Self::SetQuickStart {
                 tool: ToolId::Proxy,
                 include: true,
             } => Access::LocalOnly,
-            Self::SetQuickStart { .. } => Access::Control,
-            Self::GetSession | Self::GetFileShare => Access::Paired,
+            Self::SetQuickStart { .. } => Access::Capability(Capability::Tools),
+            // The list says what each server is, never where it sends or its key, and gives model names only
+            // to a device with Providers. Pairing is enough to ask.
+            Self::GetSession | Self::GetFileShare | Self::GetSharedProviders => Access::Paired,
+            // The controller reaches this Mac over SSH already. It learns one more address of it.
+            Self::GetTailnetAddress => Access::Paired,
+            // A device may always end its own access here, and nothing else.
+            Self::LeaveDevice => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
             Self::GetScreenSharing => Access::Screen,
             Self::ListFiles { .. } | Self::StatFile { .. } | Self::ReadFileChunk { .. } => {
@@ -442,22 +556,32 @@ impl Request {
             | Self::GetActionRun { .. }
             | Self::StopActionRun { .. }
             | Self::ScheduleAction { .. }
-            | Self::ClearSchedule { .. } => Access::Actions,
+            | Self::ClearSchedule { .. } => Access::Capability(Capability::Actions),
             // An action holds a command. Only the device that holds it writes it.
             Self::CreateAction { .. } | Self::UpdateAction { .. } | Self::DeleteAction { .. } => {
                 Access::LocalOnly
             }
             Self::ListApplications | Self::GetAppIcon { .. } | Self::OpenApplication { .. } => {
-                Access::Applications
+                Access::Capability(Capability::Applications)
             }
-            // Starting the proxy server opens a port on this Mac, so only the person here may do it.
-            // Stopping it, and every other tool, stays remote control.
-            Self::SetToolActive { tool, active } => match (tool, active) {
-                (ToolId::Proxy, true) => Access::LocalOnly,
-                (ToolId::Proxy, false) | (ToolId::Activity | ToolId::Caffeinate, _) => {
-                    Access::Control
-                }
-            },
+            // The Pass-through listens on loopback only, and only a device with Pass-through reaches it, over SSH.
+            // It turns it on or off like every other tool, and the change is a security event here.
+            Self::SetToolActive { tool: ToolId::Proxy, .. } => Access::Capability(Capability::PassThrough),
+            Self::SetToolActive { tool: ToolId::Activity | ToolId::Caffeinate, .. } => Access::Capability(Capability::Awake),
+            // Only the device that controls this one, which Hub names. The handler refuses the person here.
+            Self::SetHubShares { .. } => Access::Capability(Capability::Hub),
+            // Leaving through the Pass-through of another device uses this device's capability there.
+            Self::LaunchProxyApp { id }
+                if preferences
+                    .proxy
+                    .apps
+                    .iter()
+                    .any(|app| app.id == *id && matches!(app.route, proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. })) =>
+            {
+                Access::LocalOnly
+            }
+            // The apps a person runs here are theirs to see, and quitting one is theirs to decide.
+            Self::GetLostLaunches | Self::ReopenProxyApp { .. } | Self::GetLinkStreams => Access::LocalOnly,
             Self::LaunchProxyApp { id } => {
                 let own_command = preferences
                     .proxy
@@ -465,9 +589,9 @@ impl Request {
                     .iter()
                     .any(|app| app.id == *id && app.command.is_some());
                 if own_command {
-                    Access::Actions
+                    Access::Capability(Capability::Actions)
                 } else {
-                    Access::Control
+                    Access::Capability(Capability::PassThrough)
                 }
             }
             Self::GetDevices
@@ -477,10 +601,13 @@ impl Request {
             | Self::RemovePeer { .. }
             | Self::OpenPairing { .. }
             | Self::ClosePairing
+            | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::UndoForgetDevice { .. }
+            | Self::DropForgetDevice { .. }
             | Self::CutAllAccess
-            | Self::AllowPasswordLogin
+            | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
@@ -488,10 +615,9 @@ impl Request {
             | Self::OpenFullDiskAccess
             | Self::OpenScreen { .. }
             | Self::SaveProxyApps { .. }
-            | Self::SaveProxyAllowed { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
-            | Self::SetProxyServer { .. }
+            | Self::SetRemotePower { .. }
             | Self::GetProxyPeers
             | Self::GetProxyLog
             | Self::GetViewer
@@ -508,7 +634,15 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
+            // It shows a window of this Mac. No device may do that.
+            | Self::WindowReady
             | Self::CheckDevice { .. }
+            // It uses this Mac's Control on that device and the trust store of this Mac.
+            | Self::CheckPassThrough { .. }
+            // The hub decides alone what it shares, and only the person at a device reads and checks what reaches it.
+            | Self::SetHubShare { .. }
+            | Self::GetHubShares
+            | Self::CheckHubPassThrough { .. }
             // Files that a device reaches are the person's to share, and so are the transfers that start here.
             | Self::GrantFiles { .. }
             | Self::RevokeFiles { .. }
@@ -521,6 +655,21 @@ impl Request {
             | Self::GetTransfers
             | Self::StopTransfer { .. }
             | Self::ClearTransfers
+            // A provider server stores where a key goes, and a launch spends this device's key.
+            | Self::SuggestProviderPort
+            | Self::SaveProviderServer { .. }
+            | Self::DeleteProviderServer { .. }
+            | Self::SetProviderKey { .. }
+            | Self::HasProviderKey { .. }
+            | Self::DeleteProviderKey { .. }
+            | Self::TestProvider { .. }
+            | Self::GetProviderLog
+            | Self::LaunchWithProvider { .. }
+            // A copied line holds a key that spends this device's routes, and the sign-in is the person's own.
+            | Self::PreviewProxyCommand { .. }
+            | Self::CopyProxyCommand { .. }
+            | Self::GetProxyCopies
+            | Self::RevokeProxyCopy { .. }
             // The bell belongs to the person at this device.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -532,7 +681,6 @@ impl Request {
             | Self::GetNotificationPermission
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
-            | Self::SetPeerMailbox { .. }
             | Self::MailboxList { .. }
             | Self::MailboxSummary
             | Self::MailboxCheck { .. }
@@ -546,15 +694,19 @@ impl Request {
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
             | Self::MailboxSetFolder { .. }
+            | Self::MailboxCopySecret { .. }
             | Self::RequestActivityAccessibility => Access::LocalOnly,
             Self::MailboxPut { .. }
+            | Self::MailboxPutSecret { .. }
+            | Self::MailboxPollSecrets
             | Self::MailboxBegin { .. }
             | Self::MailboxWrite { .. }
             | Self::MailboxFinish { .. }
             | Self::MailboxAbort { .. }
             | Self::MailboxPoll
             | Self::MailboxRead { .. }
-            | Self::MailboxAck { .. } => Access::Mailbox,
+            | Self::MailboxAck { .. } => Access::Capability(Capability::Mailbox),
+
         }
     }
 }
@@ -593,13 +745,30 @@ impl Request {
             | Self::StatFile { .. }
             | Self::ReadFileChunk { .. }
             | Self::GetTransfers
+            | Self::GetProviderTemplates
+            | Self::GetProviderServers
+            | Self::SuggestProviderPort
+            | Self::HasProviderKey { .. }
+            | Self::GetProviderLog
+            | Self::GetSharedProviders
+            | Self::GetTailnetAddress
+            | Self::ListProviderModels { .. }
+            | Self::CheckPassThrough { .. }
+            | Self::GetHubShares
+            | Self::CheckHubPassThrough { .. }
+            | Self::PreviewProxyCommand { .. }
+            | Self::GetProxyCopies
+            | Self::GetLostLaunches
+            | Self::GetLinkStreams
             | Self::ListNotifications
             | Self::GetNotificationPermission => true,
+            Self::SetHubShare { .. } | Self::SetHubShares { .. } => false,
             Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
-            | Self::SetDuration { .. }
+            | Self::SetActivityRun { .. }
+            | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetQuickStart { .. }
             | Self::SetStartToolsOnLaunch { .. }
@@ -609,23 +778,26 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
-            | Self::SetProxyServer { .. }
+            | Self::SetRemotePower { .. }
             | Self::SetToolActive { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
-            | Self::CheckProxyServer { .. }
             | Self::LaunchProxyApp { .. }
+            | Self::ReopenProxyApp { .. }
             | Self::SaveProxyApps { .. }
-            | Self::SaveProxyAllowed { .. }
             | Self::RequestActivityAccessibility
             | Self::SetPeerPermissions { .. }
             | Self::RemovePeer { .. }
             | Self::OpenPairing { .. }
             | Self::ClosePairing
+            | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::UndoForgetDevice { .. }
+            | Self::DropForgetDevice { .. }
+            | Self::LeaveDevice
             | Self::CutAllAccess
-            | Self::AllowPasswordLogin
+            | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
             | Self::OpenSharingSettings
             | Self::EnableScreenSharing
@@ -669,6 +841,15 @@ impl Request {
             | Self::StopTransfer { .. }
             | Self::ClearTransfers
             | Self::RemoteCall { .. }
+            | Self::SaveProviderServer { .. }
+            | Self::DeleteProviderServer { .. }
+            | Self::SetProviderKey { .. }
+            | Self::DeleteProviderKey { .. }
+            | Self::TestProvider { .. }
+            | Self::SetProviderActive { .. }
+            | Self::LaunchWithProvider { .. }
+            | Self::CopyProxyCommand { .. }
+            | Self::RevokeProxyCopy { .. }
             | Self::DismissNotifications { .. }
             | Self::DismissNotificationRoute { .. }
             | Self::ClearNotifications
@@ -677,8 +858,9 @@ impl Request {
             | Self::PlayNotificationSound { .. }
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
-            | Self::SetPeerMailbox { .. }
             | Self::MailboxPut { .. }
+            | Self::MailboxPutSecret { .. }
+            | Self::MailboxCopySecret { .. }
             | Self::MailboxBegin { .. }
             | Self::MailboxWrite { .. }
             | Self::MailboxFinish { .. }
@@ -694,8 +876,13 @@ impl Request {
             | Self::MailboxMarkRead { .. }
             | Self::MailboxReveal { .. }
             | Self::MailboxOpen { .. }
-            | Self::MailboxSetFolder { .. } => false,
-            Self::MailboxPoll | Self::MailboxRead { .. } | Self::MailboxList { .. } | Self::MailboxSummary => true,
+            | Self::MailboxSetFolder { .. }
+            | Self::WindowReady => false,
+            Self::MailboxPoll
+            | Self::MailboxPollSecrets
+            | Self::MailboxRead { .. }
+            | Self::MailboxList { .. }
+            | Self::MailboxSummary => true,
         }
     }
 
@@ -712,7 +899,8 @@ impl Request {
     /// arm: a new request must say where it runs.
     pub fn runs_on_viewer(&self) -> bool {
         match self {
-            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } => true,
+            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::WindowReady => true,
+            Self::SetHubShare { .. } | Self::SetHubShares { .. } | Self::GetHubShares | Self::CheckHubPassThrough { .. } => false,
             Self::GetPreferences
             | Self::GetFirstRun
             | Self::GetSession
@@ -738,7 +926,8 @@ impl Request {
             | Self::RestartToUpdate
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
-            | Self::SetDuration { .. }
+            | Self::SetActivityRun { .. }
+            | Self::SetActivityAwake { .. }
             | Self::SetSchedule { .. }
             | Self::SetQuickStart { .. }
             | Self::SetStartToolsOnLaunch { .. }
@@ -748,23 +937,28 @@ impl Request {
             | Self::SaveCaffeinateSettings { .. }
             | Self::SetProxyRole { .. }
             | Self::SetProxyPort { .. }
-            | Self::SetProxyServer { .. }
+            | Self::SetRemotePower { .. }
             | Self::SetToolActive { .. }
             | Self::SetLoginLaunch { .. }
             | Self::SetLidMode { .. }
-            | Self::CheckProxyServer { .. }
             | Self::LaunchProxyApp { .. }
+            | Self::GetLostLaunches
+            | Self::GetLinkStreams
+            | Self::ReopenProxyApp { .. }
             | Self::SaveProxyApps { .. }
-            | Self::SaveProxyAllowed { .. }
             | Self::RequestActivityAccessibility
             | Self::SetPeerPermissions { .. }
             | Self::RemovePeer { .. }
             | Self::OpenPairing { .. }
             | Self::ClosePairing
+            | Self::SetPairingPermissions { .. }
             | Self::PairDevice { .. }
             | Self::ForgetDevice { .. }
+            | Self::UndoForgetDevice { .. }
+            | Self::DropForgetDevice { .. }
+            | Self::LeaveDevice
             | Self::CutAllAccess
-            | Self::AllowPasswordLogin
+            | Self::DisableRemoteAccess
             | Self::EnableRemoteAccess
             | Self::OpenSharingSettings
             | Self::GetScreenSharing
@@ -790,6 +984,7 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CheckDevice { .. }
+            | Self::CheckPassThrough { .. }
             | Self::GetFileShare
             | Self::ListFiles { .. }
             | Self::StatFile { .. }
@@ -813,6 +1008,25 @@ impl Request {
             | Self::StopTransfer { .. }
             | Self::ClearTransfers
             | Self::RemoteCall { .. }
+            | Self::GetProviderTemplates
+            | Self::GetProviderServers
+            | Self::SuggestProviderPort
+            | Self::SaveProviderServer { .. }
+            | Self::DeleteProviderServer { .. }
+            | Self::SetProviderKey { .. }
+            | Self::HasProviderKey { .. }
+            | Self::DeleteProviderKey { .. }
+            | Self::TestProvider { .. }
+            | Self::SetProviderActive { .. }
+            | Self::GetProviderLog
+            | Self::LaunchWithProvider { .. }
+            | Self::GetSharedProviders
+            | Self::GetTailnetAddress
+            | Self::ListProviderModels { .. }
+            | Self::PreviewProxyCommand { .. }
+            | Self::CopyProxyCommand { .. }
+            | Self::GetProxyCopies
+            | Self::RevokeProxyCopy { .. }
             // The bell is hidden in a window that controls a device, and a device never reads another's bell.
             | Self::ListNotifications
             | Self::DismissNotifications { .. }
@@ -824,9 +1038,11 @@ impl Request {
             | Self::GetNotificationPermission
             | Self::RequestNotificationPermission
             | Self::OpenNotificationSettings
-            | Self::SetPeerMailbox { .. }
             // The mailbox of this device, or of a device that this one controls, as the person here uses it.
             | Self::MailboxPut { .. }
+            | Self::MailboxPutSecret { .. }
+            | Self::MailboxPollSecrets
+            | Self::MailboxCopySecret { .. }
             | Self::MailboxBegin { .. }
             | Self::MailboxWrite { .. }
             | Self::MailboxFinish { .. }
@@ -865,6 +1081,10 @@ impl Request {
                 | Self::TestActionCommand { .. }
                 | Self::ActionCommandLine { .. }
                 | Self::CheckDevice { .. }
+                | Self::CheckPassThrough { .. }
+                | Self::SetHubShare { .. }
+                | Self::GetHubShares
+                | Self::CheckHubPassThrough { .. }
                 | Self::PickFiles
                 | Self::PickFolder
                 | Self::PickSaveFile { .. }
@@ -875,8 +1095,10 @@ impl Request {
                 | Self::StopTransfer { .. }
                 | Self::ClearTransfers
                 // A window that controls a device has no mailbox. The app itself sends the device's part.
-                | Self::SetPeerMailbox { .. }
                 | Self::MailboxPut { .. }
+                | Self::MailboxPutSecret { .. }
+                | Self::MailboxPollSecrets
+                | Self::MailboxCopySecret { .. }
                 | Self::MailboxBegin { .. }
                 | Self::MailboxWrite { .. }
                 | Self::MailboxFinish { .. }
@@ -898,6 +1120,18 @@ impl Request {
                 | Self::MailboxOpen { .. }
                 | Self::MailboxSetFolder { .. }
         )
+    }
+
+    /// True for a request that turns the Pass-through or a provider server of this Mac on or off.
+    /// `SetRemotePower` decides whether a device may send one.
+    fn turns_a_server(&self) -> bool {
+        matches!(self, Self::SetProviderActive { .. } | Self::SetToolActive { tool: ToolId::Proxy, .. })
+    }
+
+    /// True for a call to another device that may wait for the person there: a provider server
+    /// reads its key, and the Keychain may ask first. It gets `PROMPT_TIMEOUT` in `remote::client`.
+    fn may_wait_for_person(&self) -> bool {
+        matches!(self, Self::SetProviderActive { .. } | Self::ListProviderModels { .. })
     }
 
     /// The requests that the Devices view may send to a device through `RemoteCall`.
@@ -923,6 +1157,9 @@ impl Request {
                 | Self::MakeFolder { .. }
                 | Self::DeleteEntry { .. }
                 | Self::RenameEntry { .. }
+                | Self::GetSharedProviders
+                | Self::SetProviderActive { .. }
+                | Self::ListProviderModels { .. }
         )
     }
 }
@@ -979,10 +1216,37 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
     let parsed: Request =
         serde_json::from_value(request.clone()).map_err(|_| "badRequest")?;
     match plan(&route, &parsed) {
+        // It needs the window that sent it, which only this call knows.
+        Plan::Here if matches!(parsed, Request::WindowReady) => {
+            // Queued on the main thread before the window shows, so the title bar is in place on its first frame.
+            #[cfg(target_os = "macos")]
+            crate::panel::send_window_buttons(&window, None);
+            crate::reveal::ready(app, window.label());
+            #[cfg(unix)]
+            if window.label() == "main" {
+                warm_provider_keys(app);
+            }
+            Ok(Value::Null)
+        }
         Plan::Here => handle(app, Origin::Local, parsed).await,
-        Plan::Forward(id) => forward(app, &id, request).await,
+        Plan::Forward(id) => forward(app, &id, request, parsed.may_wait_for_person()).await,
         Plan::Refuse => Err("notPermitted"),
     }
+}
+
+/// Once the panel is up, reads each saved provider key once, so a Keychain prompt shows while the
+/// person is at this Mac and not when another device turns a server on. See `Providers::warm_up`.
+#[cfg(unix)]
+fn warm_provider_keys(app: &AppHandle) {
+    let Some(controller) = app.try_state::<Controller>() else { return };
+    let Ok(tools) = controller.lock() else { return };
+    let (providers, servers) = (tools.providers.clone(), tools.activity.preferences().providers);
+    drop(tools);
+    std::thread::spawn(move || {
+        // The panel paints first, so a prompt comes over a window the person sees.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        providers.warm_up(&servers);
+    });
 }
 
 /// True when this device controls the device with this id.
@@ -1009,21 +1273,25 @@ fn answer_line(line: String, copy: bool) -> Result<Value, &'static str> {
     }
 }
 
-/// Sends a request to a device that this one controls and returns its answer as it came.
-async fn forward(app: &AppHandle, id: &str, request: Value) -> Result<Value, &'static str> {
+/// Sends a request to a device that this one controls and returns its answer as it came. `person`
+/// gives a longer wait to a request that may wait for the person there. It waits on a blocking
+/// thread, never on the UI thread.
+async fn forward(app: &AppHandle, id: &str, request: Value, person: bool) -> Result<Value, &'static str> {
     #[cfg(unix)]
     {
+        use crate::remote::client::{PROMPT_TIMEOUT, REQUEST_TIMEOUT};
+        let wait = if person { PROMPT_TIMEOUT } else { REQUEST_TIMEOUT };
         let (app, id) = (app.clone(), id.to_owned());
         return tauri::async_runtime::spawn_blocking(move || {
             app.state::<crate::remote::service::Service>()
-                .forward(&id, &request)
+                .forward_within(&id, &request, wait)
         })
         .await
         .map_err(|_| "workerUnavailable")?;
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, id, request);
+        let _ = (app, id, request, person);
         Err("unsupported")
     }
 }
@@ -1034,7 +1302,12 @@ pub fn authorize(
     request: &Request,
     preferences: &Preferences,
 ) -> Result<(), &'static str> {
-    origin.permits(request.access(preferences))
+    origin.permits(request.access(preferences))?;
+    // A device with Control turns the servers of this Mac on or off only while the person here allows it.
+    if matches!(origin, Origin::Remote(_)) && request.turns_a_server() && !preferences.proxy.remote_power {
+        return Err("remotePowerOff");
+    }
+    Ok(())
 }
 
 /// Runs one request for an origin. The webview and every remote device share this path.
@@ -1071,6 +1344,16 @@ fn preferences_view(preferences: &Preferences, origin: Origin) -> Result<Value, 
             app.insert("command".into(), Value::Null);
         }
     }
+    // A provider server names where its key goes and holds headers. Another device reads what it is only.
+    if let (Origin::Remote(_), Some(servers)) = (origin, value.get_mut("providers").and_then(Value::as_array_mut)) {
+        for server in servers {
+            let public: serde_json::Map<String, Value> = ["id", "name", "template", "icon", "port"]
+                .into_iter()
+                .filter_map(|field| Some((field.to_owned(), server.get(field)?.clone())))
+                .collect();
+            *server = Value::Object(public);
+        }
+    }
     Ok(value)
 }
 
@@ -1089,6 +1372,12 @@ fn update(
     let hide_while_sharing = preferences.hide_while_sharing;
     change(&mut preferences);
     preferences.proxy.sanitize();
+    #[cfg(unix)]
+    {
+        crate::providers::sanitize(&mut preferences.providers);
+        let providers = &preferences.providers;
+        preferences.proxy.keep_providers(|id| providers.iter().any(|server| server.id == id));
+    }
     let proxy = preferences.proxy.clone();
     let presentation_changed = preferences.hide_while_sharing != hide_while_sharing;
     tools.activity.save_preferences(preferences)?;
@@ -1487,6 +1776,8 @@ async fn run(
             }
         }
         Request::CopyText { text } => crate::clipboard::write(&text).map(|()| Value::Null),
+        // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
+        Request::WindowReady => Err("notPermitted"),
         Request::ListNotifications => json(app.state::<inbox::Inbox>().list()),
         Request::DismissNotifications { ids } => {
             inbox::validate_ids(&ids)?;
@@ -1515,6 +1806,8 @@ async fn run(
                 key,
                 params,
                 route,
+                // A problem that a view shows stays while the view shows it, and that view takes it away.
+                live: matches!(kind, WebNotificationKind::Error),
             })?;
             // The panel already shows it, so it neither sounds nor shows a banner.
             inbox::record(app, entry, inbox::Alert::No, inbox::Repeat::Allow);
@@ -1523,8 +1816,10 @@ async fn run(
         Request::SetNotificationPreferences { mode, sound, sound_name } => update(app, controller, |p| {
             p.notifications = NotificationSettings { mode, sound, sound_name };
         }),
-        request @ (Request::SetPeerMailbox { .. }
-        | Request::MailboxPut { .. }
+        request @ (Request::MailboxPut { .. }
+        | Request::MailboxPutSecret { .. }
+        | Request::MailboxPollSecrets
+        | Request::MailboxCopySecret { .. }
         | Request::MailboxBegin { .. }
         | Request::MailboxWrite { .. }
         | Request::MailboxFinish { .. }
@@ -1594,6 +1889,12 @@ async fn run(
                 Err("unsupported")
             }
         }
+        Request::GetTailnetAddress => {
+            #[cfg(unix)]
+            return json(crate::remote::authorized_keys::tailnet_address(&crate::proxy::own_interfaces()).map(|address| address.to_string()));
+            #[cfg(not(unix))]
+            json(None::<String>)
+        }
         Request::CheckDevice { id } => {
             #[cfg(unix)]
             return tauri::async_runtime::spawn_blocking({
@@ -1615,7 +1916,7 @@ async fn run(
             if !parsed.may_be_called_remotely() {
                 return Err("notPermitted");
             }
-            forward(app, &id, request).await
+            forward(app, &id, request, parsed.may_wait_for_person()).await
         }
         Request::ListApplications => json(
             tauri::async_runtime::spawn_blocking(apps::list)
@@ -1668,6 +1969,95 @@ async fn run(
                 Err("unsupported")
             }
         }
+        Request::SetHubShare { id, share } => {
+            #[cfg(unix)]
+            {
+                let app = app.clone();
+                return tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<crate::remote::service::Service>().set_hub_share(&id, &share).map(|()| Value::Null)
+                })
+                .await
+                .map_err(|_| "workerUnavailable")?;
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (id, share);
+                Err("unsupported")
+            }
+        }
+        Request::SetHubShares { shares } => {
+            #[cfg(unix)]
+            {
+                // Only the device that controls this one sends it, never the person here.
+                let hub = origin.peer().ok_or("notPermitted")?.to_owned();
+                let service = app.state::<crate::remote::service::Service>();
+                let outcome = service.set_hub_shares(&hub, shares);
+                let entry = crate::remote::log::Entry::new(Some(&hub), None, "hubSharesSet", outcome.as_ref().err().copied().unwrap_or("ok"));
+                service.record(entry);
+                if outcome.is_ok() {
+                    // The route lists show the group of the hub at once, with no refresh.
+                    let _ = tauri::Emitter::emit_to(app, "main", crate::remote::hub_channels::CHANGED_EVENT, ());
+                }
+                return outcome.map(|_| Value::Null);
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = shares;
+                Err("unsupported")
+            }
+        }
+        Request::GetHubShares => {
+            #[cfg(unix)]
+            {
+                use crate::remote::stream::Service as Shared;
+                let service = app.state::<crate::remote::service::Service>();
+                let list: Vec<Value> = service
+                    .hub_shares()
+                    .into_iter()
+                    .map(|(hub, name, shares)| {
+                        // Whether the hub serves each service now, so the list can say "not ready".
+                        let ready: serde_json::Map<String, Value> = std::iter::once(Shared::PassThrough)
+                            .filter(|_| shares.pass_through)
+                            .chain(shares.providers.iter().map(|server| Shared::Provider(server.id.clone())))
+                            // A service the hub bridges from another device it controls, by its name `via:<device>:<service>`.
+                            .chain(shares.bridged.iter().flat_map(|bridged| {
+                                let device = bridged.device.clone();
+                                std::iter::once(Shared::bridged(&device, Shared::PassThrough))
+                                    .filter(|_| bridged.pass_through)
+                                    .chain(bridged.providers.iter().map(move |server| Shared::bridged(&device, Shared::Provider(server.id.clone()))))
+                                    .collect::<Vec<_>>()
+                            }))
+                            .map(|shared| (shared.argument(), Value::Bool(service.hub_ready(&hub, &shared))))
+                            .collect();
+                        serde_json::json!({ "hub": hub, "name": name, "shares": shares, "ready": ready })
+                    })
+                    .collect();
+                return Ok(Value::Array(list));
+            }
+            #[cfg(not(unix))]
+            Err("unsupported")
+        }
+        Request::CheckHubPassThrough { hub, again } => {
+            #[cfg(unix)]
+            {
+                let providers = locked("workerUnavailable")?.providers.clone();
+                let app = app.clone();
+                return tauri::async_runtime::spawn_blocking(move || {
+                    let service = app.state::<crate::remote::service::Service>();
+                    if !service.hub_share(&hub).is_some_and(|shares| shares.pass_through) {
+                        return Err("hubNotShared");
+                    }
+                    json(providers.check_hub_pass_through(&hub, again, service.hub_streams()?)?)
+                })
+                .await
+                .map_err(|_| "workerUnavailable")?;
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (hub, again);
+                Err("unsupported")
+            }
+        }
         Request::SetPinnedApps { id, bundle_ids } => {
             #[cfg(unix)]
             return app
@@ -1705,8 +2095,20 @@ async fn run(
                 .map_err(|_| "workerUnavailable")?,
         ),
         Request::GetProxyPeers => json(locked("workerUnavailable")?.proxy.peers()),
-        Request::GetProxyLog => json(locked("workerUnavailable")?.proxy.log()),
+        Request::GetProxyLog => {
+            let tools = locked("workerUnavailable")?;
+            #[allow(unused_mut)]
+            let mut log = tools.proxy.log();
+            // The connections of desktop apps that leave through another device's Pass-through, while they run.
+            #[cfg(unix)]
+            {
+                log.extend(tools.providers.connections());
+                log.sort_by(|a, b| b.time.cmp(&a.time));
+            }
+            json(log)
+        }
         Request::GetDevices => {
+            let provider_ids = locked("workerUnavailable")?.activity.preferences().providers.into_iter().map(|server| server.id).collect();
             #[cfg(unix)]
             let stores = {
                 let service = app.state::<crate::remote::service::Service>();
@@ -1715,8 +2117,10 @@ async fn run(
                     socket: service.socket(),
                     pairing: service.pairing_state(),
                     devices: service.remote_devices(),
+                    leaving: service.leaving_devices(),
                     warnings: service.warnings(),
                     home: service.home(),
+                    providers: provider_ids,
                 }
             };
             #[cfg(not(unix))]
@@ -1725,8 +2129,10 @@ async fn run(
                 socket: devices::Socket::unavailable("unsupported"),
                 pairing: devices::Pairing::closed(),
                 devices: Vec::new(),
+                leaving: Vec::new(),
                 warnings: Vec::new(),
                 home: None,
+                providers: provider_ids,
             };
             json(
                 tauri::async_runtime::spawn_blocking(move || {
@@ -1740,10 +2146,10 @@ async fn run(
                 .map_err(|_| "workerUnavailable")?,
             )
         }
-        Request::AllowPasswordLogin => {
+        Request::DisableRemoteAccess => {
             #[cfg(unix)]
             return json(
-                tauri::async_runtime::spawn_blocking(crate::remote::access::allow_password_login)
+                tauri::async_runtime::spawn_blocking(crate::remote::access::disable_remote_access)
                     .await
                     .map_err(|_| "remoteAccessChangeFailed")??,
             );
@@ -1785,62 +2191,104 @@ async fn run(
             #[cfg(not(unix))]
             Err("unsupported")
         }
-        Request::SetPeerPermissions { id, control, applications, actions, screen } => {
+        Request::SetPeerPermissions { id, level, screen } => {
             #[cfg(unix)]
             {
                 let lost = app
                     .state::<crate::remote::service::Service>()
-                    .set_permissions(&id, control, applications, actions, screen)?;
+                    .set_permissions(&id, level, screen)?;
                 // A device that lost Actions keeps no schedule and no run.
-                if lost {
+                if lost.contains(&Capability::Actions) {
                     crate::actions::forget_peer(app, Some(&id));
+                }
+                // A device that lost the mailbox finds nothing waiting for it any more.
+                if lost.contains(&Capability::Mailbox) {
+                    if let Some(mailbox) = app.try_state::<crate::remote::mailbox::Shared>() {
+                        mailbox.revoke_peer(&id);
+                    }
                 }
                 return Ok(Value::Null);
             }
             #[cfg(not(unix))]
             {
-                let _ = (id, control, applications, actions, screen);
+                let _ = (id, level, screen);
                 Err("unsupported")
             }
         }
-        Request::RemovePeer { id } => {
+        // A device removed here, or a device that controlled this one and ends its own access from there.
+        request @ (Request::RemovePeer { .. } | Request::LeaveDevice) => {
             #[cfg(unix)]
-            return tauri::async_runtime::spawn_blocking({
+            {
+                let leaving = matches!(request, Request::LeaveDevice);
+                let id = match request {
+                    Request::RemovePeer { id } => id,
+                    _ => origin.peer().ok_or("notPermitted")?.to_owned(),
+                };
                 let app = app.clone();
-                move || {
+                let remove = move || {
+                    let name = app.state::<crate::remote::service::Service>().peer_name(&id);
                     let removed = app.state::<crate::remote::service::Service>().remove_peer(&id);
+                    // A device that ended its own access says so once in the bell. Its name came from that device.
+                    if let (true, Ok(()), Some(name)) = (leaving, &removed, name) {
+                        inbox::record(
+                            &app,
+                            inbox::NewEntry {
+                                kind: inbox::Kind::Info,
+                                key: "peerLeft".into(),
+                                params: [("name".to_owned(), inbox::preview(&name))].into(),
+                                route: Some("devices".into()),
+                                live: false,
+                            },
+                            inbox::Alert::No,
+                            inbox::Repeat::Allow,
+                        );
+                    }
                     // The schedules of a device go with its access, even when its line could not be removed.
                     crate::actions::forget_peer(&app, Some(&id));
                     // So does its mailbox.
                     crate::remote::mailbox::forget(&app, &crate::remote::mailbox::Party::Peer(id.clone()));
+                    if leaving {
+                        let _ = tauri::Emitter::emit_to(&app, "main", "peers-changed", ());
+                    }
                     removed
+                };
+                if leaving {
+                    // The answer goes first: removing the device ends the session that carries it.
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        let _ = remove();
+                    });
+                    return Ok(Value::Null);
                 }
-            })
-            .await
-            .map_err(|_| "workerUnavailable")?
-            .map(|()| Value::Null);
+                return tauri::async_runtime::spawn_blocking(remove).await.map_err(|_| "workerUnavailable")?.map(|()| Value::Null);
+            }
             #[cfg(not(unix))]
             {
-                let _ = id;
+                let _ = request;
                 Err("unsupported")
             }
         }
-        Request::OpenPairing { control, applications, actions, screen } => {
+        // Opening a window and changing what it grants share one arm: both reach the pairing of the service.
+        request @ (Request::OpenPairing { .. } | Request::SetPairingPermissions { .. }) => {
             #[cfg(unix)]
-            return json(
-                tauri::async_runtime::spawn_blocking({
-                    let app = app.clone();
-                    move || {
-                        app.state::<crate::remote::service::Service>()
-                            .open_pairing(control, applications, actions, screen)
+            return tauri::async_runtime::spawn_blocking({
+                let app = app.clone();
+                move || {
+                    let service = app.state::<crate::remote::service::Service>();
+                    match request {
+                        Request::OpenPairing { level, screen } => json(service.open_pairing(level, screen)?),
+                        Request::SetPairingPermissions { level, screen } => {
+                            service.set_pairing_permissions(level, screen).map(|()| Value::Null)
+                        }
+                        _ => Err("workerUnavailable"),
                     }
-                })
-                .await
-                .map_err(|_| "workerUnavailable")??,
-            );
+                }
+            })
+            .await
+            .map_err(|_| "workerUnavailable")?;
             #[cfg(not(unix))]
             {
-                let _ = (control, applications, actions, screen);
+                let _ = request;
                 Err("unsupported")
             }
         }
@@ -1875,21 +2323,27 @@ async fn run(
                 Err("unsupported")
             }
         }
-        Request::ForgetDevice { id } => {
+        // Forgetting a device, and bringing back or dropping one forgotten while it was out of reach.
+        request @ (Request::ForgetDevice { .. } | Request::UndoForgetDevice { .. } | Request::DropForgetDevice { .. }) => {
             #[cfg(unix)]
             return json(
                 tauri::async_runtime::spawn_blocking({
                     let app = app.clone();
                     move || {
-                        let forgotten = app
-                            .state::<crate::remote::service::Service>()
-                            .forget_device(&id);
+                        let service = app.state::<crate::remote::service::Service>();
+                        let id = match request {
+                            Request::UndoForgetDevice { id } => return service.undo_forget(&id).map(|()| None),
+                            Request::DropForgetDevice { id } => return service.drop_forget(&id).map(|()| None),
+                            Request::ForgetDevice { id } => id,
+                            _ => return Err("workerUnavailable"),
+                        };
+                        let forgotten = service.forget_device(&id);
                         // The window of a device that is forgotten has nothing left to talk to.
                         crate::remote::window::close(&app, &id);
                         // So are the transfers that were on their way to it, and its mailbox.
                         crate::remote::mailbox::forget(&app, &crate::remote::mailbox::Party::Device(id.clone()));
                         app.state::<crate::remote::transfers::Transfers>().stop_device(&id);
-                        forgotten
+                        forgotten.map(Some)
                     }
                 })
                 .await
@@ -1897,7 +2351,7 @@ async fn run(
             );
             #[cfg(not(unix))]
             {
-                let _ = id;
+                let _ = request;
                 Err("unsupported")
             }
         }
@@ -1945,7 +2399,11 @@ async fn run(
         }
         Request::SetLanguage { language } => update(app, controller, |p| p.language = language),
         Request::SetTheme { theme } => update(app, controller, |p| p.theme = theme),
-        Request::SetDuration { duration } => update(app, controller, |p| p.duration = duration),
+        Request::SetActivityRun { run } => {
+            run.validate(&RunMode::ALL)?;
+            update(app, controller, |p| p.activity_run = run)
+        }
+        Request::SetActivityAwake { awake } => update(app, controller, |p| p.activity_awake = awake),
         Request::SetSchedule { schedule } => update(app, controller, |p| p.schedule = schedule),
         Request::SetQuickStart { tool, include } => update(app, controller, |p| match tool {
             ToolId::Activity => p.quick_start.activity = include,
@@ -1981,12 +2439,27 @@ async fn run(
             json(locked("saveFailed")?.save_caffeinate_settings(settings)?)
         }
         Request::SetProxyRole { role } => update(app, controller, |p| p.proxy.role = role),
-        Request::SetProxyPort { port } => update(app, controller, |p| p.proxy.port = port),
-        Request::SetProxyServer { server } => update(app, controller, |p| p.proxy.server = server),
+        Request::SetProxyPort { port } => {
+            #[cfg(unix)]
+            if locked("saveFailed")?.activity.preferences().providers.iter().any(|server| server.port == port) {
+                return Err("providerPortTaken");
+            }
+            update(app, controller, |p| p.proxy.port = port)
+        }
+        Request::SetRemotePower { allowed } => update(app, controller, |p| p.proxy.remote_power = allowed),
         Request::SetToolActive { tool, active } => {
             let mut tools = locked("workerUnavailable")?;
             tools.set_active(tool, active);
-            json(tools.statuses())
+            let statuses = tools.statuses();
+            drop(tools);
+            // A device that turns the Pass-through of this Mac on or off leaves a security event.
+            #[cfg(unix)]
+            if let (ToolId::Proxy, Some(peer)) = (tool, origin.peer()) {
+                let outcome = if active { statuses.proxy.error.unwrap_or("ok") } else { "ok" };
+                let event = if active { "passThroughOn" } else { "passThroughOff" };
+                app.state::<crate::remote::service::Service>().record(crate::remote::log::Entry::new(Some(peer), None, event, outcome));
+            }
+            json(statuses)
         }
         Request::SetLoginLaunch { enabled } => {
             #[cfg(target_os = "macos")]
@@ -1998,39 +2471,704 @@ async fn run(
             }
         }
         Request::SetLidMode { mode } => set_lid_mode(origin, controller, mode).await,
-        Request::CheckProxyServer { address } => {
-            let saved = locked("workerUnavailable")?
-                .activity
-                .preferences()
-                .proxy
-                .server;
-            if !origin.may_check_server(&saved, &address) {
-                return Err("notPermitted");
-            }
-            json(
-                tauri::async_runtime::spawn_blocking(move || proxy::check_server(&address))
-                    .await
-                    .unwrap_or(false),
-            )
-        }
         Request::LaunchProxyApp { id } => {
             let settings = locked("proxyLaunchFailed")?.activity.preferences().proxy;
+            #[cfg(unix)]
+            match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
+                Some(proxy::Route::DevicePlan { device }) => {
+                    return pass_through_route(app, controller, &settings, &id, Through::Device(device), Mode::Open).await.map(|_| Value::Null)
+                }
+                Some(proxy::Route::HubPassThrough { hub, via }) => {
+                    return pass_through_route(app, controller, &settings, &id, Through::Hub(hub, via), Mode::Open).await.map(|_| Value::Null)
+                }
+                _ => {}
+            }
             json(
                 tauri::async_runtime::spawn_blocking(move || proxy::launch(&settings, &id))
                     .await
                     .map_err(|_| "proxyLaunchFailed")??,
             )
         }
-        Request::SaveProxyApps { apps } => update(app, controller, |p| p.proxy.apps = apps),
-        Request::SaveProxyAllowed { allowed } => {
-            update(app, controller, |p| p.proxy.allowed = allowed)
+        Request::GetLostLaunches => {
+            #[cfg(unix)]
+            return json(locked("workerUnavailable")?.providers.lost());
+            #[cfg(not(unix))]
+            json(Vec::<()>::new())
         }
+        Request::GetLinkStreams => {
+            #[cfg(unix)]
+            return json(app.state::<crate::remote::service::Service>().link_streams());
+            #[cfg(not(unix))]
+            Err("unsupported")
+        }
+        Request::ReopenProxyApp { id } => {
+            #[cfg(unix)]
+            {
+                let (settings, providers) = {
+                    let tools = locked("proxyLaunchFailed")?;
+                    (tools.activity.preferences().proxy, tools.providers.clone())
+                };
+                // Only a desktop app whose saved route leaves through another device, and only the launch that lost its port.
+                let through = match settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()) {
+                    Some(proxy::Route::DevicePlan { device }) => Through::Device(device),
+                    Some(proxy::Route::HubPassThrough { hub, via }) => Through::Hub(hub, via),
+                    _ => return Err("reopenNothing"),
+                };
+                let client = id.clone();
+                tauri::async_runtime::spawn_blocking(move || providers.quit_lost(&client, &proxy::SystemDesktop))
+                    .await
+                    .map_err(|_| "proxyLaunchFailed")??;
+                return pass_through_route(app, controller, &settings, &id, through, Mode::Open).await.map(|_| Value::Null);
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = id;
+                Err("unsupported")
+            }
+        }
+        Request::SaveProxyApps { apps } => update(app, controller, |p| p.proxy.apps = apps),
         Request::RequestActivityAccessibility => json(
             tauri::async_runtime::spawn_blocking(activity::request_accessibility)
                 .await
                 .map_err(|_| "accessibilityRequestFailed")??,
         ),
+        request @ (Request::GetProviderTemplates
+        | Request::GetProviderServers
+        | Request::SuggestProviderPort
+        | Request::SaveProviderServer { .. }
+        | Request::DeleteProviderServer { .. }
+        | Request::SetProviderKey { .. }
+        | Request::HasProviderKey { .. }
+        | Request::DeleteProviderKey { .. }
+        | Request::TestProvider { .. }
+        | Request::SetProviderActive { .. }
+        | Request::GetProviderLog
+        | Request::LaunchWithProvider { .. }
+        | Request::GetSharedProviders
+        | Request::ListProviderModels { .. }
+        | Request::CheckPassThrough { .. }
+        | Request::PreviewProxyCommand { .. }
+        | Request::CopyProxyCommand { .. }
+        | Request::GetProxyCopies
+        | Request::RevokeProxyCopy { .. }) => {
+            #[cfg(unix)]
+            return providers_request(request, origin, app, controller).await;
+            #[cfg(not(unix))]
+            {
+                let _ = request;
+                Err("unsupported")
+            }
+        }
     }
+}
+
+/// Runs a provider request. Keys go to the Keychain and come back as `hasKey` only.
+#[cfg(unix)]
+async fn providers_request(request: Request, origin: Origin, app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
+    use crate::providers;
+    use crate::remote::service::Service;
+    let (preferences, providers) = {
+        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        (tools.activity.preferences(), tools.providers.clone())
+    };
+    let find = |id: &str| {
+        preferences
+            .providers
+            .iter()
+            .find(|server| server.id == id)
+            .cloned()
+            .ok_or("providerInvalid")
+    };
+    let blocking = |work: Box<dyn FnOnce() -> Result<Value, &'static str> + Send>| async move {
+        tauri::async_runtime::spawn_blocking(work)
+            .await
+            .map_err(|_| "workerUnavailable")?
+    };
+    match request {
+        Request::GetProviderTemplates => json(providers::TEMPLATES),
+        Request::GetProviderServers => {
+            let servers = preferences.providers;
+            blocking(Box::new(move || {
+                if matches!(origin, Origin::Remote(_)) {
+                    return json(providers.public(&servers));
+                }
+                let statuses = providers.statuses(&servers);
+                let mut list = Vec::new();
+                for (server, status) in servers.iter().zip(statuses) {
+                    let mut value = json(server)?;
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("on".into(), Value::Bool(status.on));
+                        object.insert("hasKey".into(), Value::Bool(providers.has_key(&server.id).unwrap_or(false)));
+                        object.insert("sessions".into(), json(status.sessions)?);
+                        object.insert("error".into(), json(status.error)?);
+                        object.insert("elapsedSeconds".into(), json(status.elapsed_seconds)?);
+                    }
+                    list.push(value);
+                }
+                Ok(Value::Array(list))
+            }))
+            .await
+        }
+        Request::SuggestProviderPort => {
+            let (servers, proxy_port) = (preferences.providers, preferences.proxy.port);
+            blocking(Box::new(move || json(providers::suggest_port(&servers, proxy_port)))).await
+        }
+        Request::SaveProviderServer { server } => {
+            let (saved, list) = {
+                let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+                let mut preferences = tools.activity.preferences();
+                let proxy_port = preferences.proxy.port;
+                let saved = providers::save(&mut preferences.providers, server, proxy_port)?;
+                let list = preferences.providers.clone();
+                tools.activity.save_preferences(preferences)?;
+                (saved, list)
+            };
+            providers.apply(&list);
+            app.state::<Service>().hub_changed();
+            json(saved)
+        }
+        Request::DeleteProviderServer { id } => {
+            {
+                let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+                let mut preferences = tools.activity.preferences();
+                let before = preferences.providers.len();
+                preferences.providers.retain(|server| server.id != id);
+                if preferences.providers.len() == before {
+                    return Err("providerInvalid");
+                }
+                // A client that used it falls back to its own plan.
+                preferences.proxy.keep_providers(|provider| provider != id);
+                tools.activity.save_preferences(preferences)?;
+            }
+            app.state::<Service>().hub_changed();
+            blocking(Box::new(move || providers.delete_server(&id).map(|()| Value::Null))).await
+        }
+        Request::SetProviderKey { id, key } => {
+            find(&id)?;
+            blocking(Box::new(move || providers.set_key(&id, &key).map(|()| Value::Null))).await
+        }
+        Request::HasProviderKey { id } => {
+            find(&id)?;
+            blocking(Box::new(move || providers.has_key(&id).map(Value::Bool))).await
+        }
+        Request::DeleteProviderKey { id } => {
+            find(&id)?;
+            blocking(Box::new(move || providers.delete_key(&id).map(|()| Value::Null))).await
+        }
+        Request::TestProvider { server, key } => {
+            // The draft is checked like a saved server, except for its port, which a Test does not use.
+            let mut draft = server.clone();
+            draft.id = String::new();
+            draft.port = providers::FIRST_PORT;
+            let draft = draft.validated(&[], &[])?;
+            let saved = preferences.providers.iter().find(|saved| saved.id == server.id).cloned();
+            blocking(Box::new(move || json(providers.test(&draft, saved.as_ref(), key.as_deref())?))).await
+        }
+        Request::SetProviderActive { id, active } => {
+            let server = find(&id)?;
+            let servers = preferences.providers.clone();
+            let peer = origin.peer().map(str::to_owned);
+            let app = app.clone();
+            blocking(Box::new(move || {
+                let outcome = if active { providers.start(&server) } else { Ok(providers.stop(&server.id)) };
+                // A device that turns a gateway of this Mac on or off leaves a security event.
+                if let Some(peer) = peer {
+                    app.state::<Service>().record(gateway_event(&peer, &server.id, active, outcome.err().unwrap_or("ok")));
+                }
+                outcome?;
+                json(providers.statuses(&servers))
+            }))
+            .await
+        }
+        Request::GetProviderLog => json(providers.log()),
+        Request::LaunchWithProvider { id, model } => {
+            provider_route(app, &preferences, providers, &id, model, Mode::Open).await.map(|_| Value::Null)
+        }
+        Request::PreviewProxyCommand { id } => {
+            let line = route_line(app, controller, &preferences, providers, &id, Mode::Preview).await?;
+            json(serde_json::json!({ "line": line.shown, "keyed": line.keyed }))
+        }
+        Request::CopyProxyCommand { id } => {
+            let line = route_line(app, controller, &preferences, providers, &id, Mode::Copy).await?;
+            // The full line goes to the pasteboard only, marked so that clipboard managers keep no copy.
+            // The answer shows it with its key masked.
+            let shown = line.shown.clone();
+            let session = line.session.clone();
+            blocking(Box::new(move || {
+                match line.secret.as_ref().and_then(crate::providers::Secret::as_str) {
+                    Some(full) => crate::clipboard::write_concealed(full)?,
+                    None => crate::clipboard::write(&line.shown)?,
+                }
+                Ok(Value::Null)
+            }))
+            .await?;
+            json(serde_json::json!({ "line": shown, "session": session }))
+        }
+        Request::GetProxyCopies => json(providers.copies()),
+        Request::RevokeProxyCopy { id } => providers.revoke_copy(&id).map(|()| Value::Null),
+        Request::GetSharedProviders => {
+            // Providers covers the provider servers here, and Pass-through its Pass-through. The origin
+            // comes from the peers store on each request.
+            let (control, use_pass_through) = match origin {
+                Origin::Local => (true, true),
+                Origin::Remote(permissions) => (
+                    permissions.granted.allows(Capability::Providers),
+                    permissions.granted.allows(Capability::PassThrough),
+                ),
+            };
+            let servers = preferences.providers;
+            let pass_through = controller.lock().map_err(|_| "workerUnavailable")?.proxy.status().mode != "off";
+            blocking(Box::new(move || {
+                let remote_power = preferences.proxy.remote_power;
+            json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control, use_pass_through: Some(use_pass_through), remote_power })
+            }))
+            .await
+        }
+        Request::ListProviderModels { id } => {
+            let server = find(&id)?;
+            blocking(Box::new(move || json(providers.list_models(&server)?))).await
+        }
+        Request::CheckPassThrough { device, again } => {
+            let app = app.clone();
+            blocking(Box::new(move || {
+                let service = app.state::<Service>();
+                // Only a device that this Mac controls, so the kept checks stay bounded.
+                service.device(&device).ok_or("notPaired")?;
+                json(providers.check_pass_through(&device, again, service.device_streams()?)?)
+            }))
+            .await
+        }
+        _ => Err("badRequest"),
+    }
+}
+
+/// What a route's line is for: opening the client in Terminal, copying it for any terminal, or showing it.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Open,
+    Copy,
+    Preview,
+}
+
+#[cfg(unix)]
+impl Mode {
+    /// The delivery of a launch. A copy holds a token of its own, for `app`, while `scope` lasts. An
+    /// opened one is written down with the saved `route` of `app`, so a restart can say it lost its way out.
+    fn delivery(self, app: &str, scope: crate::providers::Scope, route: &proxy::Route) -> crate::providers::Delivery<'static> {
+        use crate::providers::{Copied, Delivery, Owner};
+        match self {
+            Self::Open => Delivery::Open(&proxy::open_in_terminal, Some(Owner { client: app.to_owned(), route: route.clone() })),
+            Self::Copy => Delivery::Copy(Copied::new(app, scope)),
+            Self::Preview => Delivery::Preview,
+        }
+    }
+}
+
+/// The line of a client's route. `keyed` says that it holds a key of its own when copied.
+#[cfg(unix)]
+struct RouteLine {
+    shown: String,
+    secret: Option<crate::providers::Secret>,
+    session: Option<String>,
+    keyed: bool,
+}
+
+#[cfg(unix)]
+impl From<crate::providers::Line> for RouteLine {
+    fn from(line: crate::providers::Line) -> Self {
+        Self { shown: line.shown, secret: line.secret, session: line.session, keyed: true }
+    }
+}
+
+/// The line that the saved route of the client `id` runs, to show or to copy. The plan from this Mac
+/// is the command itself. Every other route needs a listener of its own and a key, which a copy gets.
+#[cfg(unix)]
+async fn route_line(
+    app: &AppHandle,
+    controller: &Controller,
+    preferences: &Preferences,
+    providers: crate::providers::Providers,
+    id: &str,
+    mode: Mode,
+) -> Result<RouteLine, &'static str> {
+    let settings = &preferences.proxy;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let line = match client_app.route.clone() {
+        proxy::Route::Plan => {
+            let command = proxy::plan_command(settings, id)?;
+            RouteLine { shown: command, secret: None, session: None, keyed: false }
+        }
+        proxy::Route::DevicePlan { device } => pass_through_route(app, controller, settings, id, Through::Device(device), mode).await?.ok_or("proxyLaunchFailed")?,
+        proxy::Route::HubPassThrough { hub, via } => pass_through_route(app, controller, settings, id, Through::Hub(hub, via), mode).await?.ok_or("proxyLaunchFailed")?,
+        proxy::Route::Provider { .. } | proxy::Route::DeviceProvider { .. } | proxy::Route::HubProvider { .. } => {
+            provider_route(app, preferences, providers, id, None, mode).await?.ok_or("proxyLaunchFailed")?.into()
+        }
+    };
+    Ok(line)
+}
+
+/// Opens, copies, or shows the client `id` with the provider server of its saved route, through a gateway and a token of its own.
+#[cfg(unix)]
+async fn provider_route(
+    app: &AppHandle,
+    preferences: &Preferences,
+    providers: crate::providers::Providers,
+    id: &str,
+    model: Option<String>,
+    mode: Mode,
+) -> Result<Option<crate::providers::Line>, &'static str> {
+    use crate::providers::{launch::Client, Scope};
+    use crate::remote::service::Service;
+    let blocking = |work: Box<dyn FnOnce() -> Result<Option<crate::providers::Line>, &'static str> + Send>| async move {
+        tauri::async_runtime::spawn_blocking(work).await.map_err(|_| "workerUnavailable")?
+    };
+    let client_app = preferences.proxy.apps.iter().find(|app| app.id == id).ok_or("proxyLaunchFailed")?;
+    let id = id.to_owned();
+    let client = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
+        // The desktop apps may not read a per-process environment, so a provider needs a command-line tool.
+        (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => return Err("providerNeedsCode"),
+        (Some(proxy::BuiltIn::ClaudeCode), _) => Client::ClaudeCode,
+        (Some(proxy::BuiltIn::CodexCode), _) => Client::Codex,
+        // A provider leaves from this Mac, so nothing fills in a Pass-through address.
+        (None, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (None, Some(command)) => Client::Other(command.clone()),
+        (None, None) => return Err("proxyLaunchFailed"),
+    };
+    let chosen = client_app.models.clone();
+    let saved_route = client_app.route.clone();
+    let find = |server: &str| preferences.providers.iter().find(|saved| saved.id == server).cloned().ok_or("providerInvalid");
+    match client_app.route.clone() {
+        proxy::Route::Provider { server } => {
+            let mut server = find(&server)?;
+            let model = with_client_models(&mut server, &chosen, &client, model)?;
+            blocking(Box::new(move || {
+                let shell = crate::actions::login_shell();
+                providers.launch(&server, &client, model.as_deref(), None, &shell.to_string_lossy(), mode.delivery(&id, Scope::Here, &saved_route))
+            }))
+            .await
+        }
+        // The device says whether this Mac has Control there now, which lets it use its servers. Its key stays there.
+        proxy::Route::DeviceProvider { device, server } => {
+            let app = app.clone();
+            blocking(Box::new(move || {
+                let service = app.state::<Service>();
+                let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
+                let shared: SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+                if !shared.control {
+                    return Err("providerNotShared");
+                }
+                let mut stand_in = shared
+                    .servers
+                    .iter()
+                    .find(|shared| shared.id == server)
+                    .ok_or("providerNotShared")?
+                    .stand_in()?;
+                let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
+                let streams = service.device_streams()?;
+                let shell = crate::actions::login_shell();
+                let delivery = mode.delivery(&id, Scope::Device(device.clone()), &saved_route);
+                providers.launch_device(&device, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, streams)
+            }))
+            .await
+        }
+        // The hub said what it shares, with the model names. Its key stays there, or at the device `via`
+        // that serves it, which the hub bridges.
+        proxy::Route::HubProvider { hub, server, via } => {
+            let app = app.clone();
+            blocking(Box::new(move || {
+                use crate::remote::stream::Service as Shared;
+                let service = app.state::<Service>();
+                let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
+                let servers = match &via {
+                    None => &shared.providers,
+                    Some(via) => &shared.bridged_from(via).ok_or("hubNotShared")?.providers,
+                };
+                let mut stand_in = servers.iter().find(|shared| shared.id == server).ok_or("hubNotShared")?.stand_in()?;
+                let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
+                let shell = crate::actions::login_shell();
+                let shared_service = match &via {
+                    None => Shared::Provider(server.clone()),
+                    Some(via) => Shared::bridged(via, Shared::Provider(server.clone())),
+                };
+                let scope = Scope::Hub { hub: hub.clone(), service: shared_service.argument() };
+                let delivery = mode.delivery(&id, scope, &saved_route);
+                providers.launch_device(&hub, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, service.hub_streams_via(via)?)
+            }))
+            .await
+        }
+        proxy::Route::Plan | proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. } => {
+            Err("providerInvalid")
+        }
+    }
+}
+
+/// How a client leaves through a Pass-through over SSH: the Code form or a command of the user's own
+/// takes the proxy key of its launch. A desktop app cannot.
+#[cfg(unix)]
+enum PassThroughForm {
+    Keyed(crate::providers::launch::Client),
+    Desktop,
+}
+
+/// The form and the name of the client `id` for a launch through a Pass-through over SSH.
+#[cfg(unix)]
+fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassThroughForm, String), &'static str> {
+    use crate::providers::launch::Client;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let form = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
+        // `open` gives the proxy to the app itself.
+        (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => PassThroughForm::Desktop,
+        (Some(proxy::BuiltIn::ClaudeCode), _) => PassThroughForm::Keyed(Client::ClaudeCode),
+        (Some(proxy::BuiltIn::CodexCode), _) => PassThroughForm::Keyed(Client::Codex),
+        (None, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (None, Some(command)) => PassThroughForm::Keyed(Client::Other(command.clone())),
+        (None, None) => return Err("proxyLaunchFailed"),
+    };
+    Ok((form, client_app.name.clone()))
+}
+
+/// Where a client's own plan leaves through a Pass-through over SSH.
+#[cfg(unix)]
+enum Through {
+    /// A paired device that this Mac controls.
+    Device(String),
+    /// The hub that controls this device, over the links it opened here: this device never
+    /// connects to the hub. With a second id, the Pass-through of that other device, which the hub
+    /// bridges.
+    Hub(String, Option<String>),
+}
+
+/// Opens, copies, or shows a client whose plan leaves through the Pass-through of a device or of the
+/// hub. A device says whether this Mac has Control there and whether its Pass-through is on, and a
+/// hub said what it shares. A desktop app cannot pass the proxy key of a launch, so it gets the
+/// keyless listener, which only opening gives. A preview asks nobody.
+#[cfg(unix)]
+async fn pass_through_route(
+    app: &AppHandle,
+    controller: &Controller,
+    settings: &proxy::ProxySettings,
+    id: &str,
+    through: Through,
+    mode: Mode,
+) -> Result<Option<RouteLine>, &'static str> {
+    use crate::providers::Scope;
+    use crate::remote::service::Service;
+    let (form, name) = pass_through_form(settings, id)?;
+    let saved_route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()).ok_or("proxyLaunchFailed")?;
+    let id = id.to_owned();
+    let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        let (place, streams, scope) = match through {
+            Through::Hub(hub, via) => {
+                use crate::remote::stream::Service as Shared;
+                if mode != Mode::Preview {
+                    let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
+                    match &via {
+                        // The hub bridges only a Pass-through that is on there.
+                        Some(via) => {
+                            if !shared.bridged_from(via).is_some_and(|bridged| bridged.pass_through) {
+                                return Err("hubNotShared");
+                            }
+                        }
+                        None if !shared.pass_through => return Err("hubNotShared"),
+                        None if !shared.pass_through_on => return Err("passThroughOffOn"),
+                        None => {}
+                    }
+                }
+                let shared_service = via.as_deref().map_or(Shared::PassThrough, |via| Shared::bridged(via, Shared::PassThrough));
+                let scope = Scope::Hub { hub: hub.clone(), service: shared_service.argument() };
+                (hub, service.hub_streams_via(via)?, scope)
+            }
+            Through::Device(device) => {
+                if mode != Mode::Preview {
+                    let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
+                    let shared: SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+                    if !shared.use_pass_through.unwrap_or(shared.control) {
+                        return Err("passThroughNeedsControl");
+                    }
+                    if !shared.pass_through {
+                        return Err("passThroughOffOn");
+                    }
+                }
+                let scope = Scope::Device(device.clone());
+                (device, service.device_streams()?, scope)
+            }
+        };
+        match (form, mode) {
+            (PassThroughForm::Keyed(client), _) => {
+                let shell = crate::actions::login_shell();
+                let line = providers.launch_pass_through(&place, &client, &shell.to_string_lossy(), mode.delivery(&id, scope, &saved_route), streams)?;
+                Ok(line.map(RouteLine::from))
+            }
+            (PassThroughForm::Desktop, Mode::Open) => providers
+                .launch_pass_through_app(
+                    &place,
+                    crate::providers::Owner { client: id.clone(), route: saved_route },
+                    &name,
+                    std::sync::Arc::new(proxy::SystemDesktop),
+                    streams,
+                )
+                .map(|()| None),
+            (PassThroughForm::Desktop, Mode::Preview) => {
+                let shown = proxy::desktop_line(&id).ok_or("proxyLaunchFailed")?;
+                Ok(Some(RouteLine { shown, secret: None, session: None, keyed: false }))
+            }
+            // The keyless listener of a desktop app lives with that app's process, so a line cannot hold it.
+            (PassThroughForm::Desktop, Mode::Copy) => Err("copyNeedsCode"),
+        }
+    })
+    .await
+    .map_err(|_| "proxyLaunchFailed")?
+}
+
+/// Where a launch from before a restart leaves through, as a new launch reaches it: a device that
+/// this Mac still controls, or a hub that still has Control here. The device or the hub checks
+/// Control and its share again on each connection.
+#[cfg(unix)]
+pub(crate) fn restore_place(
+    service: &crate::remote::service::Service,
+    route: &proxy::Route,
+) -> Result<(String, std::sync::Arc<dyn crate::providers::DeviceStreams>), &'static str> {
+    match route {
+        proxy::Route::DevicePlan { device } => {
+            service.device(device).ok_or("restartRouteGone")?;
+            Ok((device.clone(), service.device_streams()?))
+        }
+        proxy::Route::HubPassThrough { hub, via } => {
+            if !service.hub_controls(hub) {
+                return Err("restartRouteGone");
+            }
+            Ok((hub.clone(), service.hub_streams_via(via.clone())?))
+        }
+        _ => Err("restartRouteChanged"),
+    }
+}
+
+/// How long startup Quick start waits for the hub to say what it shares.
+#[cfg(unix)]
+const HUB_SHARE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Waits without holding a thread of the runtime.
+#[cfg(unix)]
+async fn tokio_sleep(duration: std::time::Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
+}
+
+/// Startup Quick start for the clients that leave through the Pass-through of a paired device. It
+/// opens each as Start selected does, and puts a failure, such as a device that is offline, in the bell.
+#[cfg(unix)]
+pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(String, String)>) {
+    use crate::remote::service::Service;
+    let controller = app.state::<Controller>().inner().clone();
+    for (id, device) in clients {
+        let Ok(settings) = controller.lock().map(|tools| tools.activity.preferences().proxy) else {
+            return;
+        };
+        let through_hub = settings.apps.iter().find(|entry| entry.id == id).and_then(|entry| match &entry.route {
+            proxy::Route::HubPassThrough { via, .. } => Some(via.clone()),
+            _ => None,
+        });
+        let outcome = if let Some(via) = through_hub {
+            // The hub tells this device what it shares once it reaches it, a moment after launch.
+            let deadline = std::time::Instant::now() + HUB_SHARE_WAIT;
+            while app.state::<Service>().hub_share(&device).is_none() && std::time::Instant::now() < deadline {
+                tokio_sleep(std::time::Duration::from_millis(500)).await;
+            }
+            pass_through_route(&app, &controller, &settings, &id, Through::Hub(device.clone(), via), Mode::Open).await
+        } else {
+            pass_through_route(&app, &controller, &settings, &id, Through::Device(device.clone()), Mode::Open).await
+        };
+        let Err(code) = outcome else {
+            continue;
+        };
+        let name = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()).unwrap_or(id);
+        let device_name = app
+            .state::<Service>()
+            .device(&device)
+            .map(|found| found.name)
+            .or_else(|| app.state::<Service>().peer_name(&device))
+            .unwrap_or(device);
+        inbox::record(&app, startup_failure(&name, &device_name, code), inbox::Alert::No, inbox::Repeat::Allow);
+    }
+}
+
+/// The bell entry of a client that startup Quick start could not open: its name, and why as the detail.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn startup_failure(name: &str, device: &str, code: &str) -> inbox::NewEntry {
+    inbox::NewEntry {
+        kind: inbox::Kind::Error,
+        key: "proxyStartupFailed".into(),
+        params: [("name".to_owned(), name.to_owned()), ("device".to_owned(), device.to_owned()), ("detail".to_owned(), code.to_owned())].into(),
+        route: Some("proxy".into()),
+        live: false,
+    }
+}
+
+/// What a paired device reads of the provider servers of this one: every server, and whether it has
+/// Control here, which lets it use them and turn their gateways on or off.
+#[cfg(unix)]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedProviders {
+    servers: Vec<crate::providers::SharedServer>,
+    pass_through: bool,
+    /// Whether the asking device may use the provider servers there (Providers). A device that
+    /// answers without this field says nothing about it.
+    #[serde(default)]
+    control: bool,
+    /// Whether the asking device may use the Pass-through there. An older device answers without it,
+    /// and then its Control covers both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    use_pass_through: Option<bool>,
+
+    /// Whether the person there lets a device with Control turn its servers on or off. A device that
+    /// answers without this field allows it, as it did before the switch.
+    #[serde(default = "allowed")]
+    remote_power: bool,
+}
+
+#[cfg(unix)]
+fn allowed() -> bool {
+    true
+}
+
+/// The security event of a device that turned a gateway of this Mac on or off, with the server id.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn gateway_event(peer: &str, server: &str, active: bool, outcome: &str) -> crate::remote::log::Entry {
+    crate::remote::log::Entry::new(Some(peer), None, if active { "providerGatewayOn" } else { "providerGatewayOff" }, outcome)
+        .with_detail(server)
+}
+
+/// Puts the models a client chose over the ones its provider server sets. An empty name keeps the
+/// server's. Answers the model of a command of the user's own: the one the request names, else the saved one.
+#[cfg(unix)]
+fn with_client_models(
+    server: &mut ProviderServer,
+    chosen: &proxy::ClientModels,
+    client: &crate::providers::launch::Client,
+    model: Option<String>,
+) -> Result<Option<String>, &'static str> {
+    use crate::providers::launch::Client;
+    let pairs: Vec<(&mut String, &String)> = match client {
+        Client::ClaudeCode => vec![
+            (&mut server.models.opus, &chosen.opus),
+            (&mut server.models.sonnet, &chosen.sonnet),
+            (&mut server.models.haiku, &chosen.haiku),
+        ],
+        Client::Codex => vec![(&mut server.models.codex, &chosen.model)],
+        Client::Other(_) => Vec::new(),
+    };
+    for (model, chosen) in pairs {
+        if !chosen.is_empty() {
+            crate::providers::check_model(chosen)?;
+            model.clone_from(chosen);
+        }
+    }
+    let model = model.filter(|model| !model.is_empty()).or_else(|| Some(chosen.model.clone()).filter(|model| !model.is_empty()));
+    Ok(if matches!(client, Client::Other(_)) { model } else { None })
 }
 
 /// Who answers, what the caller may do here, and the version. It runs commands that name this
@@ -2039,11 +3177,8 @@ async fn run(
 async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str> {
     let permissions = match origin {
         Origin::Local => Permissions {
-            control: true,
-            applications: true,
-            actions: true,
+            granted: Level::Full.granted(),
             screen: true,
-            mailbox: true,
             files: None,
             peer: None,
         },
@@ -2062,12 +3197,16 @@ async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str>
         .map_err(|_| "workerUnavailable")??;
     json(serde_json::json!({
         "device": { "id": own.id.as_str(), "name": own.name, "kind": own.kind },
+        // `capabilities` names what the level grants. The four switches stay for an older device
+        // that controls this one: `control` is the Tools capability.
         "permissions": {
-            "control": permissions.control,
-            "applications": permissions.applications,
-            "actions": permissions.actions,
+            "control": permissions.granted.allows(Capability::Tools),
+            "applications": permissions.granted.allows(Capability::Applications),
+            "actions": permissions.granted.allows(Capability::Actions),
             "screen": permissions.screen,
+            "capabilities": Capability::ALL.into_iter().filter(|capability| permissions.granted.allows(*capability)).collect::<Vec<_>>(),
         },
+
         "shell": shell,
         "version": version,
         "protocol": PROTOCOL,
@@ -2107,61 +3246,45 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const NONE: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
-    const CONTROL: Origin = Origin::Remote(Permissions {
-        control: true,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
-    const APPLICATIONS: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: true,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
-    const ACTIONS: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: true,
-        screen: false,
-        mailbox: false,
-        files: None,
-        peer: None,
-    });
+    #[cfg(unix)]
+    #[test]
+    fn a_client_choice_of_models_goes_over_the_servers_own() {
+        use crate::providers::launch::Client;
+        let mut server: ProviderServer = serde_json::from_value(json!({
+            "id": "p-0a1b2c3d4e5f", "template": "kimi", "name": "Kimi", "icon": "kimi", "port": 8900,
+            "anthropicUrl": "https://api.moonshot.ai/anthropic", "responsesUrl": "https://api.moonshot.ai/v1",
+            "models": {"opus": "kimi-k3", "sonnet": "kimi-k3", "haiku": "kimi-k3", "codex": "kimi-k3"}
+        }))
+        .unwrap();
+        let chosen = proxy::ClientModels { opus: "kimi-k3.1-pro".into(), sonnet: String::new(), haiku: String::new(), model: "kimi-mini".into() };
+        let mut claude = server.clone();
+        assert_eq!(with_client_models(&mut claude, &chosen, &Client::ClaudeCode, None), Ok(None));
+        assert_eq!((claude.models.opus.as_str(), claude.models.sonnet.as_str()), ("kimi-k3.1-pro", "kimi-k3"));
+        let mut codex = server.clone();
+        assert_eq!(with_client_models(&mut codex, &chosen, &Client::Codex, None), Ok(None));
+        assert_eq!(codex.models.codex, "kimi-mini");
+        // A command of the user's own takes the model of the request, else the saved one.
+        let other = Client::Other("aider".into());
+        assert_eq!(with_client_models(&mut server, &chosen, &other, Some("typed".into())), Ok(Some("typed".into())));
+        assert_eq!(with_client_models(&mut server, &chosen, &other, None), Ok(Some("kimi-mini".into())));
+        let bad = proxy::ClientModels { opus: "bad model".into(), ..chosen };
+        assert_eq!(with_client_models(&mut server, &bad, &Client::ClaudeCode, None), Err("providerModelInvalid"));
+    }
 
-    const FILES_READ: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: Some(FilesMode::Read),
-        peer: None,
-    });
-    const FILES_WRITE: Origin = Origin::Remote(Permissions {
-        control: false,
-        applications: false,
-        actions: false,
-        screen: false,
-        mailbox: false,
-        files: Some(FilesMode::ReadWrite),
-        peer: None,
-    });
+    /// A remote origin whose level grants exactly `capabilities`.
+    const fn granting(capabilities: &[Capability]) -> Origin {
+        Origin::Remote(Permissions { granted: Granted::of(capabilities), screen: false, files: None, peer: None })
+    }
+
+    const NONE: Origin = granting(&[]);
+    /// What the old Control permission gave.
+    const CONTROL: Origin = granting(&crate::capabilities::CONTROL);
+    const APPLICATIONS: Origin = granting(&[Capability::Applications]);
+    const ACTIONS: Origin = granting(&[Capability::Actions]);
+
+    const FILES_READ: Origin = Origin::Remote(Permissions { granted: Granted::of(&[]), screen: false, files: Some(FilesMode::Read), peer: None });
+    const FILES_WRITE: Origin = Origin::Remote(Permissions { granted: Granted::of(&[]), screen: false, files: Some(FilesMode::ReadWrite), peer: None });
+
 
     fn request(value: Value) -> Request {
         serde_json::from_value(value).unwrap()
@@ -2182,26 +3305,51 @@ mod tests {
     }
 
     #[test]
+    fn remote_power_lets_control_turn_servers_until_the_person_here_turns_it_off() {
+        let mut preferences = Preferences::default();
+        let provider = request(json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}}));
+        let pass_through = request(json!({"command": "setToolActive", "args": {"tool": "proxy", "active": false}}));
+        let caffeinate = request(json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}));
+        // On by default.
+        for turn in [&provider, &pass_through, &caffeinate] {
+            assert_eq!(authorize(CONTROL, turn, &preferences), Ok(()));
+        }
+        preferences.proxy.remote_power = false;
+        assert_eq!(authorize(CONTROL, &provider, &preferences), Err("remotePowerOff"));
+        assert_eq!(authorize(CONTROL, &pass_through, &preferences), Err("remotePowerOff"));
+        // It covers the servers only, and never the person here.
+        assert_eq!(authorize(CONTROL, &caffeinate, &preferences), Ok(()));
+        assert_eq!(authorize(Origin::Local, &provider, &preferences), Ok(()));
+        // Without Control the old refusal comes first.
+        assert_eq!(authorize(NONE, &provider, &preferences), Err("notPermitted"));
+        // Only the person here changes it.
+        for value in [json!({"command": "setRemotePower", "args": {"allowed": true}})] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+            assert!(!parsed.is_read() && !parsed.runs_on_viewer(), "{value}");
+        }
+    }
+
+    #[test]
     fn a_remote_origin_without_permissions_is_refused_at_every_level() {
         let preferences = Preferences::default();
         let control = request(json!({"command": "getStatuses"}));
-        let actions = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let actions = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         let local_only = request(json!({"command": "requestActivityAccessibility"}));
         let own = own_command_preferences();
         assert_eq!(allowed(NONE, &control, &preferences), Err("notPermitted"));
         assert_eq!(allowed(NONE, &actions, &preferences), Err("notPermitted"));
-        let own_launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let own_launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         assert_eq!(allowed(NONE, &own_launch, &own), Err("notPermitted"));
         assert_eq!(allowed(NONE, &local_only, &preferences), Err("localOnly"));
         assert_eq!(allowed(Origin::Local, &local_only, &preferences), Ok(()));
     }
 
     #[test]
-    fn remote_control_cannot_save_commands_address_lists_or_ask_for_accessibility() {
+    fn remote_control_cannot_save_commands_or_ask_for_accessibility() {
         let preferences = Preferences::default();
         for value in [
             json!({"command": "saveProxyApps", "args": {"apps": []}}),
-            json!({"command": "saveProxyAllowed", "args": {"allowed": ["10.0.0.1"]}}),
             json!({"command": "requestActivityAccessibility"}),
         ] {
             assert_eq!(
@@ -2212,8 +3360,27 @@ mod tests {
     }
 
     #[test]
+    fn a_client_that_startup_quick_start_could_not_open_through_a_device_goes_to_the_bell() {
+        let entry = startup_failure("Claude", "Studio", "passThroughOffOn");
+        assert_eq!((entry.kind, entry.key.as_str(), entry.route.as_deref()), (inbox::Kind::Error, "proxyStartupFailed", Some("proxy")));
+        assert_eq!(entry.params.get("name").map(String::as_str), Some("Claude"));
+        assert_eq!(entry.params.get("device").map(String::as_str), Some("Studio"));
+        assert_eq!(entry.params.get("detail").map(String::as_str), Some("passThroughOffOn"));
+    }
+
+    #[test]
+    fn only_the_person_here_opens_a_client_through_the_pass_through_of_another_device() {
+        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
+        let mut preferences = Preferences::default();
+        preferences.proxy.apps[0].route = proxy::Route::DevicePlan { device: "0123456789abcdef0123456789abcdef".into() };
+        let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: None, peer: None });
+        assert_eq!(allowed(all, &launch, &preferences), Err("localOnly"));
+        assert_eq!(allowed(Origin::Local, &launch, &preferences), Ok(()));
+    }
+
+    #[test]
     fn a_proxy_client_with_its_own_command_needs_actions() {
-        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude"}}));
+        let launch = request(json!({"command": "launchProxyApp", "args": {"id": "claude-app"}}));
         let built_in = Preferences::default();
         assert_eq!(allowed(CONTROL, &launch, &built_in), Ok(()));
         let own = own_command_preferences();
@@ -2221,7 +3388,7 @@ mod tests {
         assert_eq!(allowed(ACTIONS, &launch, &own), Ok(()));
         // An id that does not exist falls to the launcher's own error.
         let unknown = request(json!({"command": "launchProxyApp", "args": {"id": "nope"}}));
-        assert_eq!(unknown.access(&own), Access::Control);
+        assert_eq!(unknown.access(&own), Access::Capability(Capability::PassThrough));
     }
 
     #[test]
@@ -2236,11 +3403,26 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_origin_checks_only_the_saved_server() {
-        assert!(CONTROL.may_check_server("host:8899", "host:8899"));
-        assert!(!CONTROL.may_check_server("host:8899", "other:22"));
-        assert!(!CONTROL.may_check_server("", "other:22"));
-        assert!(Origin::Local.may_check_server("host:8899", "other:22"));
+    fn the_running_processes_are_listed_only_for_the_person_here() {
+        let preferences = Preferences::default();
+        let list = request(json!({"command": "listCaffeinateProcesses"}));
+        assert_eq!(allowed(CONTROL, &list, &preferences), Err("localOnly"));
+        assert_eq!(allowed(Origin::Local, &list, &preferences), Ok(()));
+    }
+
+    #[test]
+    fn only_the_person_here_keeps_the_mac_awake_with_the_lid_closed_or_opens_it_at_login() {
+        let preferences = Preferences::default();
+        for (value, expected) in [
+            (json!({"command": "setLidMode", "args": {"mode": "charger"}}), Err("localOnly")),
+            (json!({"command": "setLidMode", "args": {"mode": "always"}}), Err("localOnly")),
+            (json!({"command": "setLidMode", "args": {"mode": "sleep"}}), Ok(())),
+            (json!({"command": "setLoginLaunch", "args": {"enabled": true}}), Err("localOnly")),
+            (json!({"command": "setLoginLaunch", "args": {"enabled": false}}), Ok(())),
+        ] {
+            assert_eq!(allowed(CONTROL, &request(value.clone()), &preferences), expected, "{value}");
+            assert_eq!(allowed(Origin::Local, &request(value), &preferences), Ok(()));
+        }
     }
 
     #[test]
@@ -2264,20 +3446,73 @@ mod tests {
         assert_eq!(allowed(Origin::Local, &devices, &preferences), Ok(()));
     }
 
+    /// One request for each capability, and the capability it needs.
+    fn capability_requests() -> Vec<(Value, Capability)> {
+        vec![
+            (json!({"command": "getStatuses"}), Capability::Tools),
+            (json!({"command": "setTheme", "args": {"theme": "dark"}}), Capability::Tools),
+            (json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}), Capability::Awake),
+            (json!({"command": "setActivityAwake", "args": {"awake": "always"}}), Capability::Awake),
+            (json!({"command": "setToolActive", "args": {"tool": "proxy", "active": true}}), Capability::PassThrough),
+            (json!({"command": "getProxyNetwork"}), Capability::PassThrough),
+            (json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}}), Capability::Providers),
+            (json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "passThroughOn": true, "providers": []}}}), Capability::Hub),
+            (json!({"command": "listApplications"}), Capability::Applications),
+            (json!({"command": "runAction", "args": {"id": "a"}}), Capability::Actions),
+            (json!({"command": "mailboxPoll"}), Capability::Mailbox),
+        ]
+    }
+
+    #[test]
+    fn every_registered_capability_is_needed_by_a_request_and_each_level_authorizes_its_own() {
+        let preferences = Preferences::default();
+        let requests = capability_requests();
+        // The registry has no capability that no request names, so the window lists nothing idle.
+        for capability in Capability::ALL {
+            assert!(requests.iter().any(|(_, needed)| *needed == capability), "{capability:?} is needed by nothing");
+        }
+        let origin = |level: Level| Origin::Remote(Permissions { granted: level.granted(), screen: false, files: None, peer: None });
+        for (value, capability) in requests {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::Capability(capability), "{value}");
+            assert_eq!(authorize(origin(Level::Full), &parsed, &preferences), Ok(()), "{value}");
+            assert_eq!(authorize(origin(Level::custom([capability])), &parsed, &preferences), Ok(()), "{value}");
+            let others = Level::custom(Capability::ALL.into_iter().filter(|other| *other != capability));
+            assert_eq!(authorize(origin(others), &parsed, &preferences), Err("notPermitted"), "{value}");
+            let paired = authorize(origin(Level::Paired), &parsed, &preferences);
+            assert_eq!(paired.is_ok(), capability == Capability::Mailbox, "{value}");
+        }
+        // What any paired device may ask, whatever its level, an empty Custom too: who answers, its tailnet
+        // address, and the end of its own access.
+        for value in [
+            json!({"command": "getSession"}),
+            json!({"command": "getTailnetAddress"}),
+            json!({"command": "getSharedProviders"}),
+            json!({"command": "leaveDevice"}),
+        ] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::Paired, "{value}");
+            for level in [Level::Paired, Level::custom([])] {
+                assert_eq!(authorize(origin(level), &parsed, &preferences), Ok(()), "{value}");
+            }
+        }
+        // No level reaches a Local-only request, the setting of a level among them.
+        let set = request(json!({"command": "setPeerPermissions", "args": {"id": DEVICE, "level": {"kind": "full"}, "screen": true}}));
+        assert_eq!(authorize(origin(Level::Full), &set, &preferences), Err("localOnly"));
+        assert_eq!(authorize(Origin::Local, &set, &preferences), Ok(()));
+        // The level never covers the screen, the shell, or files: the person here grants those apart.
+        let screen = request(json!({"command": "getScreenSharing"}));
+        assert_eq!(authorize(origin(Level::Full), &screen, &preferences), Err("notPermitted"));
+        let files = request(json!({"command": "listFiles", "args": {"root": "r", "path": ""}}));
+        assert_eq!(authorize(origin(Level::Full), &files, &preferences), Err("notPermitted"));
+    }
+
     #[test]
     fn the_mailbox_needs_its_own_permission_and_its_local_side_stays_local() {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
-        let mailbox = Origin::Remote(Permissions {
-            control: false,
-            applications: false,
-            actions: false,
-            screen: false,
-            mailbox: true,
-            files: None,
-            peer: PeerId::parse(id),
-        });
-        assert!(!crate::remote::peers::PeerPermissions::default().mailbox);
+        let mailbox = Origin::Remote(Permissions { granted: Granted::of(&[Capability::Mailbox]), screen: false, files: None, peer: PeerId::parse(id) });
+        assert!(!crate::remote::peers::PeerPermissions::default().allows(Capability::Mailbox));
         let device = || json!({ "device": id });
         let remote = [
             (json!({"command": "mailboxPut", "args": {"id": id, "text": "hi"}}), false),
@@ -2286,12 +3521,14 @@ mod tests {
             (json!({"command": "mailboxFinish", "args": {"uploadId": id}}), false),
             (json!({"command": "mailboxAbort", "args": {"uploadId": id}}), false),
             (json!({"command": "mailboxPoll"}), true),
+            (json!({"command": "mailboxPutSecret", "args": {"id": id, "text": "sk-1"}}), false),
+            (json!({"command": "mailboxPollSecrets"}), true),
             (json!({"command": "mailboxRead", "args": {"id": id, "offset": 0}}), true),
             (json!({"command": "mailboxAck", "args": {"ids": [id]}}), false),
         ];
         for (value, read) in remote {
             let parsed = request(value.clone());
-            assert_eq!(parsed.access(&preferences), Access::Mailbox, "{value}");
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Mailbox), "{value}");
             for origin in [NONE, CONTROL, ACTIONS, FILES_WRITE] {
                 assert_eq!(allowed(origin, &parsed, &preferences), Err("notPermitted"), "{value}");
             }
@@ -2302,11 +3539,12 @@ mod tests {
             assert!(parsed.is_controller_side());
         }
         let local = [
-            (json!({"command": "setPeerMailbox", "args": {"id": id, "on": true}}), false),
             (json!({"command": "mailboxList", "args": {"party": device()}}), true),
             (json!({"command": "mailboxSummary"}), true),
             (json!({"command": "mailboxCheck", "args": {"party": device()}}), false),
             (json!({"command": "mailboxSendText", "args": {"party": {"peer": id}, "text": "hi"}}), false),
+            (json!({"command": "mailboxSendText", "args": {"party": device(), "text": "sk-1", "secret": true}}), false),
+            (json!({"command": "mailboxCopySecret", "args": {"party": {"peer": id}, "id": id}}), false),
             (json!({"command": "mailboxSendPaths", "args": {"party": device(), "paths": ["/tmp/x"]}}), false),
             (json!({"command": "mailboxCancel", "args": {"party": device(), "id": id}}), false),
             (json!({"command": "mailboxRetry", "args": {"party": device(), "id": id}}), false),
@@ -2373,15 +3611,15 @@ mod tests {
         for value in [
             json!({"command": "getDevices"}),
             json!({"command": "getRemoteLog"}),
-            json!({"command": "setPeerPermissions", "args": {"id": id, "control": true, "applications": true, "actions": true, "screen": true}}),
+            json!({"command": "setPeerPermissions", "args": {"id": id, "level": {"kind": "full"}, "screen": true}}),
             json!({"command": "removePeer", "args": {"id": id}}),
-            json!({"command": "openPairing", "args": {"control": true, "applications": true, "actions": true, "screen": true}}),
+            json!({"command": "openPairing", "args": {"level": {"kind": "custom", "capabilities": ["tools"]}, "screen": true}}),
             json!({"command": "closePairing"}),
             json!({"command": "pairDevice", "args": {"user": "me", "host": "studio.local", "port": 22, "code": "123456"}}),
             json!({"command": "pairDevice", "args": {"user": "me", "host": "studio.local", "code": "123456"}}),
             json!({"command": "forgetDevice", "args": {"id": id}}),
             json!({"command": "cutAllAccess"}),
-            json!({"command": "allowPasswordLogin"}),
+            json!({"command": "disableRemoteAccess"}),
             json!({"command": "enableRemoteAccess"}),
             json!({"command": "openSharingSettings"}),
             json!({"command": "enableScreenSharing"}),
@@ -2389,7 +3627,7 @@ mod tests {
             json!({"command": "openScreen", "args": {"id": id}}),
         ] {
             let parsed = request(value);
-            for origin in [NONE, CONTROL, ACTIONS, Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None })] {
+            for origin in [NONE, CONTROL, ACTIONS, Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None })] {
                 assert_eq!(allowed(origin, &parsed, &preferences), Err("localOnly"));
             }
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
@@ -2397,18 +3635,16 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_origin_cannot_start_the_proxy_or_change_where_it_listens() {
+    fn a_remote_origin_cannot_change_where_the_proxy_listens_or_read_its_requests() {
         let preferences = Preferences::default();
         for value in [
-            json!({"command": "setToolActive", "args": {"tool": "proxy", "active": true}}),
             json!({"command": "setProxyRole", "args": {"role": "server"}}),
             json!({"command": "setProxyPort", "args": {"port": 9000}}),
-            json!({"command": "setProxyServer", "args": {"server": "10.0.0.2:8899"}}),
             json!({"command": "getProxyPeers"}),
             json!({"command": "getProxyLog"}),
         ] {
             let parsed = request(value);
-            let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+            let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
             assert_eq!(allowed(CONTROL, &parsed, &preferences), Err("localOnly"));
             assert_eq!(allowed(both, &parsed, &preferences), Err("localOnly"));
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
@@ -2416,9 +3652,10 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_origin_can_stop_the_proxy_and_control_other_tools() {
+    fn control_turns_the_pass_through_and_the_other_tools_on_or_off() {
         let preferences = Preferences::default();
         for value in [
+            json!({"command": "setToolActive", "args": {"tool": "proxy", "active": true}}),
             json!({"command": "setToolActive", "args": {"tool": "proxy", "active": false}}),
             json!({"command": "setToolActive", "args": {"tool": "activity", "active": true}}),
             json!({"command": "setToolActive", "args": {"tool": "caffeinate", "active": true}}),
@@ -2570,6 +3807,7 @@ mod tests {
             json!({"command": "getSystemLanguage"}),
             json!({"command": "getViewer"}),
             json!({"command": "copyText", "args": {"text": "x"}}),
+            json!({"command": "windowReady"}),
         ];
         for value in viewer {
             assert!(request(value).runs_on_viewer());
@@ -2587,9 +3825,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_window_that_painted_shows_and_no_device_can_show_one() {
+        let preferences = Preferences::default();
+        let ready = request(json!({"command": "windowReady"}));
+        assert!(!ready.is_read());
+        let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+        for origin in [NONE, CONTROL, ACTIONS, all] {
+            assert_eq!(allowed(origin, &ready, &preferences), Err("localOnly"));
+        }
+        // The panel and a window that controls a device both show themselves on this Mac.
+        assert_eq!(plan(&Route::Local, &ready), Plan::Here);
+        assert_eq!(plan(&Route::Device(DEVICE.into()), &ready), Plan::Here);
+        // It takes no window from its data.
+        assert!(serde_json::from_value::<Request>(json!({"command": "windowReady", "args": {"label": "main"}})).is_err());
+    }
+
+    #[test]
     fn copying_is_local_only_runs_on_the_viewer_and_has_a_size_cap() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         let id = "0123456789abcdef0123456789abcdef";
         for value in [
             json!({"command": "copyText", "args": {"text": "hello"}}),
@@ -2615,6 +3869,33 @@ mod tests {
     }
 
     #[test]
+    fn copied_lines_are_the_person_here_only() {
+        let preferences = Preferences::default();
+        for (value, read) in [
+            (json!({"command": "previewProxyCommand", "args": {"id": "claude-code"}}), true),
+            (json!({"command": "copyProxyCommand", "args": {"id": "claude-code"}}), false),
+            (json!({"command": "getProxyCopies"}), true),
+            (json!({"command": "revokeProxyCopy", "args": {"id": "0123abcd"}}), false),
+        ] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+            assert_eq!(parsed.is_read(), read, "{value}");
+            assert!(!parsed.runs_on_viewer(), "{value}");
+            for origin in [NONE, CONTROL, ACTIONS, FILES_WRITE] {
+                assert_eq!(allowed(origin, &parsed, &preferences), Err("localOnly"), "{value}");
+            }
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()), "{value}");
+        }
+        // What is kept back is data of the hub. The old form of a share is refused from the webview.
+        let share = request(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"noPassThrough": true}}}));
+        assert!(matches!(share, Request::SetHubShare { share, .. } if share.no_pass_through));
+        assert!(serde_json::from_value::<Request>(json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"passThrough": true}}})).is_err());
+        let told = request(json!({"command": "setHubShares", "args": {"shares": {"passThrough": true}}}));
+        assert!(matches!(told, Request::SetHubShares { shares } if shares.pass_through));
+        assert!(serde_json::from_value::<Request>(json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "token": "x"}}})).is_err());
+    }
+
+    #[test]
     fn checking_a_device_is_local_only_and_never_sent_by_a_device_window() {
         let preferences = Preferences::default();
         let check = request(json!({"command": "checkDevice", "args": {"id": DEVICE}}));
@@ -2626,9 +3907,63 @@ mod tests {
     }
 
     #[test]
+    fn only_the_hub_chooses_what_it_shares_and_only_the_device_it_controls_hears_it() {
+        let preferences = Preferences::default();
+        // What this Mac shares, and the reads and checks of what reaches this device, are the person's here.
+        for value in [
+            json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"noPassThrough": true, "noProviders": ["p-kimi"]}}}),
+            json!({"command": "getHubShares"}),
+            json!({"command": "checkHubPassThrough", "args": {"hub": DEVICE}}),
+        ] {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+            assert!(!parsed.runs_on_viewer(), "{value}");
+            for origin in [NONE, CONTROL, ACTIONS, FILES_WRITE] {
+                assert_eq!(allowed(origin, &parsed, &preferences), Err("localOnly"), "{value}");
+            }
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+            assert_eq!(plan(&Route::Device(DEVICE.into()), &parsed), Plan::Refuse, "{value}");
+        }
+        // What the hub tells a device it controls needs Control there, and changes nothing but that data.
+        let told = request(json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "passThroughOn": true, "providers": []}}}));
+        assert_eq!(told.access(&preferences), Access::Capability(Capability::Hub));
+        assert!(!told.is_read() && !told.runs_on_viewer());
+        assert_eq!(allowed(NONE, &told, &preferences), Err("notPermitted"));
+        assert_eq!(allowed(CONTROL, &told, &preferences), Ok(()));
+        assert!(!told.may_be_called_remotely(), "a window never sends it through RemoteCall");
+        // Unknown fields and a share list that is not text are refused at parsing.
+        for bad in [
+            json!({"command": "setHubShares", "args": {"shares": {"passThrough": true, "command": "rm"}}}),
+            json!({"command": "setHubShare", "args": {"id": DEVICE, "share": {"passThrough": true, "port": 22}}}),
+        ] {
+            assert!(serde_json::from_value::<Request>(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn checking_a_pass_through_is_a_local_read_that_a_device_window_never_sends() {
+        let preferences = Preferences::default();
+        for (value, again) in [
+            (json!({"command": "checkPassThrough", "args": {"device": DEVICE}}), false),
+            (json!({"command": "checkPassThrough", "args": {"device": DEVICE, "again": true}}), true),
+        ] {
+            let check = request(value);
+            assert!(matches!(&check, Request::CheckPassThrough { device, again: asked } if device == DEVICE && *asked == again));
+            assert!(check.is_read() && !check.runs_on_viewer());
+            assert_eq!(check.access(&preferences), Access::LocalOnly);
+            for origin in [NONE, CONTROL, ACTIONS, FILES_WRITE] {
+                assert_eq!(allowed(origin, &check, &preferences), Err("localOnly"));
+            }
+            assert_eq!(allowed(Origin::Local, &check, &preferences), Ok(()));
+            assert_eq!(plan(&Route::Device(DEVICE.into()), &check), Plan::Refuse);
+            assert_eq!(plan(&Route::Local, &check), Plan::Here);
+        }
+    }
+
+    #[test]
     fn the_viewer_and_the_windows_are_not_something_a_remote_device_may_ask() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for value in [
             json!({"command": "getViewer"}),
             json!({"command": "openRemoteWindow", "args": {"id": DEVICE}}),
@@ -2666,10 +4001,10 @@ mod tests {
     #[test]
     fn applications_need_their_own_permission_and_control_alone_is_refused() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for value in application_requests() {
             let parsed = request(value);
-            assert_eq!(parsed.access(&preferences), Access::Applications);
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Applications));
             assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
             assert_eq!(allowed(CONTROL, &parsed, &preferences), Err("notPermitted"));
             assert_eq!(allowed(ACTIONS, &parsed, &preferences), Err("notPermitted"));
@@ -2766,7 +4101,7 @@ mod tests {
     #[test]
     fn remote_control_is_refused_for_every_action_request() {
         let preferences = Preferences::default();
-        let all = Origin::Remote(Permissions { control: true, applications: true, actions: false, screen: false, mailbox: false, files: None, peer: None });
+        let all = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, false, false).granted(), screen: false, files: None, peer: None });
         for value in actions_requests().into_iter().chain(writing_requests()) {
             let parsed = request(value.clone());
             for origin in [NONE, CONTROL, APPLICATIONS, all] {
@@ -2781,14 +4116,14 @@ mod tests {
         let preferences = Preferences::default();
         for value in actions_requests() {
             let parsed = request(value.clone());
-            assert_eq!(parsed.access(&preferences), Access::Actions, "{value}");
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Actions), "{value}");
             assert_eq!(allowed(ACTIONS, &parsed, &preferences), Ok(()), "{value}");
             assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"), "{value}");
         }
         for value in writing_requests() {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
-            let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+            let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
             for origin in [NONE, CONTROL, ACTIONS, both] {
                 assert_eq!(allowed(origin, &parsed, &preferences), Err("localOnly"), "{value}");
             }
@@ -2826,7 +4161,7 @@ mod tests {
         let preferences = Preferences::default();
         let on = request(json!({"command": "setStartToolsOnLaunch", "args": {"enabled": true}}));
         let off = request(json!({"command": "setStartToolsOnLaunch", "args": {"enabled": false}}));
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for origin in [NONE, CONTROL, ACTIONS, both] {
             assert_eq!(allowed(origin, &on, &preferences), Err("localOnly"));
         }
@@ -2874,7 +4209,7 @@ mod tests {
     fn no_shell_request_is_accepted_from_any_remote_origin() {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
-        let all = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: PeerId::parse(id) });
+        let all = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: PeerId::parse(id) });
         for value in [
             json!({"command": "grantShell", "args": {"id": id, "minutes": 60}}),
             json!({"command": "grantShell", "args": {"id": id, "minutes": null}}),
@@ -2901,7 +4236,7 @@ mod tests {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
         let read = request(json!({"command": "getScreenSharing"}));
-        let screen = Origin::Remote(Permissions { control: false, applications: false, actions: false, screen: true, mailbox: false, files: None, peer: None });
+        let screen = Origin::Remote(Permissions { granted: Granted::of(&[]), screen: true, files: None, peer: None });
         assert_eq!(read.access(&preferences), Access::Screen);
         assert_eq!(allowed(screen, &read, &preferences), Ok(()));
         // Control alone does not show the screen.
@@ -2975,7 +4310,7 @@ mod tests {
     #[test]
     fn each_files_request_declares_its_access_and_only_a_matching_grant_passes() {
         let preferences = Preferences::default();
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: None, peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: None, peer: None });
         for (value, access) in files_requests() {
             let parsed = request(value.clone());
             assert_eq!(parsed.access(&preferences), access, "{value}");
@@ -3008,7 +4343,7 @@ mod tests {
     fn granting_files_and_the_helpers_of_the_person_are_local_only_and_never_sent_to_a_device() {
         let preferences = Preferences::default();
         let id = "0123456789abcdef0123456789abcdef";
-        let both = Origin::Remote(Permissions { control: true, applications: true, actions: true, screen: false, mailbox: false, files: Some(FilesMode::ReadWrite), peer: None });
+        let both = Origin::Remote(Permissions { granted: Level::from_legacy(true, true, true, false).granted(), screen: false, files: Some(FilesMode::ReadWrite), peer: None });
         let local_only = [
             json!({"command": "grantFiles", "args": {"id": id, "scope": "folders", "folders": ["~/Lazy Worker"], "mode": "read", "minutes": 60}}),
             json!({"command": "grantFiles", "args": {"id": id, "scope": "disk", "folders": [], "mode": "readWrite", "minutes": null}}),
@@ -3056,4 +4391,153 @@ mod tests {
         assert_eq!(chunks, ["readFileChunk", "writeFileChunk"]);
     }
 
+
+    fn provider_server() -> Value {
+        json!({
+            "id": "p-kimi", "template": "kimi", "name": "Kimi", "icon": "kimi",
+            "anthropicUrl": "https://api.moonshot.ai/anthropic", "responsesUrl": "https://api.moonshot.ai/v1",
+            "models": {"opus": "kimi-k3", "sonnet": "kimi-k3", "haiku": "kimi-k3", "codex": "kimi-k3"},
+            "port": 8901, "quickStart": false, "keyHeader": "bearer",
+            "extraHeaders": [{"name": "X-Workspace", "value": "ws-secret"}],
+            "extraEnv": [{"name": "API_TIMEOUT_MS", "value": "600000"}],
+        })
+    }
+
+    /// Every provider request with the access it needs and whether it only reads.
+    fn provider_requests() -> Vec<(Value, Access, bool)> {
+        vec![
+            (json!({"command": "getProviderTemplates"}), Access::Capability(Capability::Providers), true),
+            (json!({"command": "getProviderServers"}), Access::Capability(Capability::Providers), true),
+            (json!({"command": "suggestProviderPort"}), Access::LocalOnly, true),
+            (json!({"command": "saveProviderServer", "args": {"server": provider_server()}}), Access::LocalOnly, false),
+            (json!({"command": "deleteProviderServer", "args": {"id": "p-kimi"}}), Access::LocalOnly, false),
+            (json!({"command": "setProviderKey", "args": {"id": "p-kimi", "key": "sk-1"}}), Access::LocalOnly, false),
+            (json!({"command": "hasProviderKey", "args": {"id": "p-kimi"}}), Access::LocalOnly, true),
+            (json!({"command": "deleteProviderKey", "args": {"id": "p-kimi"}}), Access::LocalOnly, false),
+            (json!({"command": "testProvider", "args": {"server": provider_server(), "key": "sk-1"}}), Access::LocalOnly, false),
+            (json!({"command": "testProvider", "args": {"server": provider_server()}}), Access::LocalOnly, false),
+            (json!({"command": "getProviderLog"}), Access::LocalOnly, true),
+            (json!({"command": "launchWithProvider", "args": {"id": "claude-code"}}), Access::LocalOnly, false),
+            (json!({"command": "launchWithProvider", "args": {"id": "codex-code", "model": "kimi-k3"}}), Access::LocalOnly, false),
+        ]
+    }
+
+    #[test]
+    fn every_provider_request_declares_its_access_and_only_reads_of_what_exists_are_remote() {
+        let preferences = Preferences::default();
+        let everything = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+        for (value, access, read) in provider_requests() {
+            let parsed = request(value.clone());
+            assert_eq!(parsed.access(&preferences), access, "{value}");
+            assert_eq!(parsed.is_read(), read, "{value}");
+            assert!(!parsed.runs_on_viewer(), "{value}");
+            assert!(!parsed.may_be_called_remotely(), "{value}");
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+            let remote = allowed(everything, &parsed, &preferences);
+            match access {
+                Access::LocalOnly => assert_eq!(remote, Err("localOnly"), "{value}"),
+                _ => {
+                    assert_eq!(remote, Ok(()), "{value}");
+                    assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"), "{value}");
+                }
+            }
+            // A window that controls a device sends it there, where the device checks it.
+            assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
+        }
+    }
+
+    #[test]
+    fn any_paired_device_may_ask_which_provider_servers_a_device_has() {
+        let preferences = Preferences::default();
+        // The answer says what each server is and gives models only for what the grant covers, so pairing is enough to ask.
+        let shared = request(json!({"command": "getSharedProviders"}));
+        assert_eq!(shared.access(&preferences), Access::Paired);
+        assert!(shared.is_read() && !shared.runs_on_viewer() && shared.may_be_called_remotely());
+        assert_eq!(allowed(NONE, &shared, &preferences), Ok(()));
+        assert_eq!(plan(&Route::Device("d".into()), &shared), Plan::Forward("d".into()));
+    }
+
+    #[test]
+    fn a_paired_device_may_ask_for_the_tailnet_address_and_the_devices_view_never_does() {
+        let preferences = Preferences::default();
+        // The controller asks it natively, never through `RemoteCall`, and it changes nothing.
+        let asked = request(json!({"command": "getTailnetAddress"}));
+        assert_eq!(asked.access(&preferences), Access::Paired);
+        assert!(asked.is_read() && !asked.runs_on_viewer() && !asked.may_be_called_remotely());
+        assert_eq!(allowed(NONE, &asked, &preferences), Ok(()));
+    }
+
+    #[test]
+    fn only_a_device_with_control_lists_the_models_of_a_server() {
+        let preferences = Preferences::default();
+        let parsed = request(json!({"command": "listProviderModels", "args": {"id": "p-kimi"}}));
+        assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Providers));
+        assert!(parsed.is_read() && !parsed.runs_on_viewer() && parsed.may_be_called_remotely());
+        assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+        assert_eq!(allowed(CONTROL, &parsed, &preferences), Ok(()));
+        assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
+        assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
+    }
+
+    #[test]
+    fn a_provider_request_that_reads_a_key_there_waits_longer_for_the_person_there() {
+        // The device may read its key first, and the Keychain may ask the person there.
+        assert!(request(json!({"command": "listProviderModels", "args": {"id": "p-kimi"}})).may_wait_for_person());
+        assert!(request(json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}})).may_wait_for_person());
+        assert!(!request(json!({"command": "getSharedProviders"})).may_wait_for_person());
+    }
+
+    #[test]
+    fn a_device_with_control_turns_a_gateway_on_or_off_and_leaves_a_security_event() {
+        let preferences = Preferences::default();
+        for active in [true, false] {
+            let parsed = request(json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": active}}));
+            assert_eq!(parsed.access(&preferences), Access::Capability(Capability::Providers));
+            assert!(!parsed.is_read() && !parsed.runs_on_viewer() && parsed.may_be_called_remotely());
+            assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()));
+            assert_eq!(allowed(CONTROL, &parsed, &preferences), Ok(()));
+            // Pairing alone, or every other permission, is not enough.
+            assert_eq!(allowed(NONE, &parsed, &preferences), Err("notPermitted"));
+            let others = Origin::Remote(Permissions { granted: Granted::of(&[Capability::Applications, Capability::Actions, Capability::Mailbox]), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+            assert_eq!(allowed(others, &parsed, &preferences), Err("notPermitted"));
+            assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
+        }
+        // The event goes to the security file, with the server and the outcome, and a flood of it is counted.
+        let dir = std::env::temp_dir().join(format!("lw-gateway-event-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::remote::log::Log::open(dir.join("log.jsonl")).unwrap();
+        log.append(&gateway_event("peer-a", "p-kimi", true, "ok")).unwrap();
+        log.append(&gateway_event("peer-a", "p-kimi", false, "ok")).unwrap();
+        log.append(&gateway_event("peer-a", "p-kimi", true, "providerPortTaken")).unwrap();
+        for _ in 0..500 {
+            log.append(&gateway_event("peer-a", "p-kimi", true, "ok")).unwrap();
+        }
+        let entries = log.read();
+        let events: Vec<_> = entries.iter().filter(|entry| entry.request.starts_with("providerGateway")).collect();
+        assert!(events.iter().all(|entry| entry.peer.as_deref() == Some("peer-a") && entry.detail.as_deref() == Some("p-kimi")));
+        assert!(events.iter().any(|entry| entry.request == "providerGatewayOff" && entry.outcome == "ok"));
+        assert!(events.iter().any(|entry| entry.request == "providerGatewayOn" && entry.outcome == "providerPortTaken"));
+        assert!(events.iter().any(|entry| entry.request == "providerGatewayOn" && entry.outcome == "ok" && entry.count == 501));
+        let security = std::fs::read_to_string(dir.join("log.security.jsonl")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(security.contains("providerGatewayOff") && security.contains("providerPortTaken"), "{security}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_read_of_the_preferences_shows_what_a_provider_server_is_and_nothing_it_holds() {
+        let mut preferences = Preferences::default();
+        preferences.providers = vec![serde_json::from_value(provider_server()).unwrap()];
+        let remote = preferences_view(&preferences, CONTROL).unwrap();
+        assert_eq!(
+            remote["providers"],
+            json!([{"id": "p-kimi", "name": "Kimi", "template": "kimi", "icon": "kimi", "port": 8901}])
+        );
+        for hidden in ["moonshot", "ws-secret", "X-Workspace", "API_TIMEOUT_MS", "kimi-k3"] {
+            assert!(!remote.to_string().contains(hidden), "{hidden}");
+        }
+        let local = preferences_view(&preferences, Origin::Local).unwrap();
+        assert_eq!(local["providers"][0]["extraHeaders"][0]["value"], "ws-secret");
+    }
 }
