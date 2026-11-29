@@ -2068,6 +2068,13 @@ export const desktop = {
     }
   },
   /**
+   * Opens a web link of a mailbox message in the default browser of the person at this window. The app checks the
+   * address again. The browser preview opens nothing.
+   */
+  async openLink(url: string): Promise<void> {
+    if (native) return call("openLink", { url });
+  },
+  /**
    * Whether the network of the controlled device `id` inspects encrypted traffic: a TLS handshake through its Pass-through,
    * checked against the trust store of this Mac. Kept for the session; `again` runs it anew. A preview: `studio` is
    * verified, and `?inspected` makes its network sign with an authority of its own.

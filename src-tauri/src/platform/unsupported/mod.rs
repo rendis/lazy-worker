@@ -33,6 +33,7 @@ pub fn system() -> System {
         login_item: login_item(),
         settings: settings(),
         install: install(),
+        links: links(),
         capabilities: Capabilities::none(),
     }
 }
@@ -86,6 +87,9 @@ pub fn settings() -> Arc<dyn SystemSettings> {
     Arc::new(Unsupported)
 }
 pub fn install() -> Arc<dyn Install> {
+    Arc::new(Unsupported)
+}
+pub fn links() -> Arc<dyn Links> {
     Arc::new(Unsupported)
 }
 
@@ -325,6 +329,12 @@ impl Notifier for Unsupported {
 
 impl Clipboard for Unsupported {
     fn write(&self, _: &str, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Links for Unsupported {
+    fn open(&self, _: &str) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
 }

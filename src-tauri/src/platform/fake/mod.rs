@@ -9,6 +9,7 @@ mod discovery;
 mod documents;
 mod install;
 mod jobs;
+mod links;
 mod login_item;
 mod notifier;
 mod power;
@@ -27,6 +28,7 @@ pub use discovery::Discovery;
 pub use documents::{Document, Documents};
 pub use install::Install;
 pub use jobs::Jobs;
+pub use links::Links;
 pub use login_item::LoginItem;
 pub use notifier::{Notifier, Posted};
 pub use power::Power;
@@ -61,6 +63,7 @@ pub fn system() -> System {
         login_item: Arc::new(LoginItem::default()),
         settings: Arc::new(SystemSettings::default()),
         install: Arc::new(Install::default()),
+        links: Arc::new(Links::default()),
         capabilities: Capabilities {
             processes: true,
             jobs: true,
@@ -77,6 +80,7 @@ pub fn system() -> System {
             clipboard: true,
             login_item: true,
             settings: true,
+            links: true,
         },
     }
 }
