@@ -1,0 +1,13 @@
+{
+  "request": "Real screenshot of Lazy Worker. Same dimmed background and same dialog frame as the first image, but the dialog now shows the step after 'Agregar proveedor': a back chevron and the title 'Agregar proveedor', gray explanation 'Elige uno. Su clave queda en tu Llavero y también aparece en Proxy.' Then a wrap of provider chips copied exactly from the 'Add a server' chips of the second image (rounded outlined chips with the brand mark, the name and a plus): 'Gemini', 'Anthropic', 'OpenAI', 'Kimi', 'GLM', 'DeepSeek', 'Qwen', 'MiniMax', 'OpenRouter', 'Ollama', 'LM Studio', 'Vercel AI Gateway', and 'Otro' with a plus-circle icon. Above the chips, a small group label 'CON TU PLAN' with two chips: 'ChatGPT' (OpenAI mark) and 'Copilot' (GitHub Copilot mark), each with a sign-in icon instead of a plus. All text in Spanish exactly as quoted.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/12-engine-picker.png",
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ref-module.png"
+  ],
+  "size": "1700x1050",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T18:57:27"
+}
