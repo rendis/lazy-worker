@@ -304,7 +304,7 @@ export type MeetingsState = {
   supported: boolean;
   reason: "processor" | "systemVersion" | "system" | null;
   detecting: boolean;
-  recording: { id: string; seconds: number; paused: boolean } | null;
+  recording: { id: string; seconds: number; paused: boolean; warning: string | null } | null;
   models: { transcription: MeetingsModelState; local: MeetingsModelState };
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists. */
   vault: { exists: boolean; locked: boolean; recovery: boolean };
@@ -828,6 +828,8 @@ function previewStatus(id: ToolId): Status {
 
 /** Whether the preview made a recovery phrase. It lasts until the page reloads. */
 let previewRecovery = false;
+/** When the preview started a recording, if one runs. It lasts until the page reloads. */
+let previewRecording: number | undefined;
 
 /** `?meetings=processor` or `?meetings=system-version` shows a device that cannot follow meetings. */
 function previewMeetingReason(): MeetingsState["reason"] {
@@ -1835,7 +1837,8 @@ export const desktop = {
     const reason = previewMeetingReason();
     const ready = previewQuery.get("meetings") === "models-ready";
     return {
-      supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off", recording: null,
+      supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
+      recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
       vault: { exists: false, locked: false, recovery: previewRecovery },
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
@@ -1844,11 +1847,17 @@ export const desktop = {
       },
     };
   },
-  /** Starts a recording at once, with detection on or off. The capture arrives in a later stage, so it answers `meetingsNotYet`. */
+  /** Starts a recording at once, with detection on or off. Only the person at this device may. */
   async startMeetingRecording(): Promise<void> {
     if (native) return call("startMeetingRecording");
     previewGate("startMeetingRecording");
-    throw "meetingsNotYet";
+    previewRecording = Date.now();
+  },
+  /** Stops the recording and saves the meeting. */
+  async stopMeetingRecording(): Promise<void> {
+    if (native) return call("stopMeetingRecording");
+    previewGate("stopMeetingRecording");
+    previewRecording = undefined;
   },
   async downloadMeetingModel(model: "transcription" | "local"): Promise<void> {
     if (native) return call("downloadMeetingModel", { model });

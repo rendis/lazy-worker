@@ -6,7 +6,8 @@
 
 use crate::{
     inbox::{self, Entry, Inbox},
-    panel,
+    meetings::{detect::KnownApp, recorder::Host},
+    panel, platform::Code,
     preferences::{speaks_spanish, NotificationMode, SoundName},
     Controller,
 };
@@ -16,13 +17,14 @@ use objc2::{
     MainThreadMarker,
 };
 use objc2_app_kit::NSSound;
-use objc2_foundation::{NSDictionary, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSObject, NSObjectProtocol, NSSet, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
+    UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
     UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use std::{ptr::NonNull, sync::mpsc, time::Duration};
+use std::{ptr::NonNull, sync::{mpsc, Arc}, time::Duration};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The event that the main window receives with the route to open.
@@ -30,6 +32,13 @@ pub const OPEN_EVENT: &str = "notification-open";
 /// The event that tells the main window to read the macOS permission again.
 pub const PERMISSION_EVENT: &str = "notification-permission-changed";
 const ROUTE_KEY: &str = "route";
+/// The question that a detected meeting asks, and the two buttons that answer it.
+const PROMPT_ID: &str = "meeting-prompt";
+const PROMPT_CATEGORY: &str = "lazyworker.meeting.prompt";
+const RECORD_ACTION: &str = "lazyworker.meeting.record";
+const DECLINE_ACTION: &str = "lazyworker.meeting.decline";
+/// One banner for the latest thing that keeps a recording from hearing, so a repeat replaces the one before.
+const WARNING_ID: &str = "meeting-warning";
 
 pub struct Ivars {
     app: AppHandle,
@@ -66,6 +75,19 @@ define_class!(
         ) {
             let request = response.notification().request();
             let id = request.identifier().to_string();
+            // The buttons of the meeting question answer it. They show nothing and open nothing.
+            if id == PROMPT_ID {
+                match response.actionIdentifier().to_string().as_str() {
+                    RECORD_ACTION => answer_prompt(&self.ivars().app, true),
+                    DECLINE_ACTION => answer_prompt(&self.ivars().app, false),
+                    _ => {
+                        let _ = panel::show(&self.ivars().app);
+                        let _ = self.ivars().app.emit_to("main", OPEN_EVENT, "meetings");
+                    }
+                }
+                completion.call(());
+                return;
+            }
             let route = request
                 .content()
                 .userInfo()
@@ -99,6 +121,12 @@ pub fn install(app: &AppHandle) {
         // SAFETY: NSObject's init takes no arguments.
         unsafe { msg_send![super(this), init] }
     };
+    // The recorder asks the person through banners from here on.
+    if let Some(controller) = app.try_state::<Controller>() {
+        if let Ok(tools) = controller.lock() {
+            tools.meetings.recorder().set_host(Arc::new(MeetingHost(app.clone())));
+        }
+    }
     let center = UNUserNotificationCenter::currentNotificationCenter();
     center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     // The center keeps a weak reference, so the delegate lives as long as the app.
@@ -241,6 +269,97 @@ pub fn alert(app: &AppHandle, entry: &Entry) {
             post(&entry.id, &title, &body, entry.route.as_deref().unwrap_or("bell"));
         }
     }
+}
+
+/// The person answered the question of a detected meeting from its banner.
+fn answer_prompt(app: &AppHandle, record: bool) {
+    let recorder = app.try_state::<Controller>().and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.recorder()));
+    if let Some(recorder) = recorder {
+        recorder.answer(record);
+    }
+}
+
+fn spanish(app: &AppHandle) -> bool {
+    app.try_state::<Controller>()
+        .and_then(|controller| controller.lock().ok().map(|tools| speaks_spanish(tools.activity.preferences().language)))
+        .unwrap_or(false)
+}
+
+/// What the recorder needs of the app: a banner with two buttons for the question, banners for what stops the
+/// recording from hearing, and a fresh menu bar. None of them shows anything that was said in a meeting.
+pub struct MeetingHost(pub AppHandle);
+
+/// The words of the question for a program: title and body.
+fn prompt_text(app: &KnownApp, spanish: bool) -> (String, String) {
+    let browser = app.browser;
+    match (spanish, browser) {
+        (true, false) => (format!("{} está usando el micrófono", app.name), "¿Grabar esta reunión?".into()),
+        (true, true) => (format!("{} está usando el micrófono", app.name), format!("¿Grabar esta reunión? Se escuchará todo el audio de {}.", app.name)),
+        (false, false) => (format!("{} is using the microphone", app.name), "Record this meeting?".into()),
+        (false, true) => (format!("{} is using the microphone", app.name), format!("Record this meeting? All of {}'s audio will be heard.", app.name)),
+    }
+}
+
+/// The words of a banner about a recording that cannot hear. A code with no words gets the general ones.
+fn warning_text(code: &str, spanish: bool) -> (&'static str, &'static str) {
+    match (code, spanish) {
+        ("meetingsMicrophoneCut", true) => ("Tu micrófono está apagado", "La tapa está cerrada, así que tu voz no entrará en la transcripción."),
+        ("meetingsMicrophoneCut", false) => ("Your microphone is off", "The lid is closed, so your voice will not be in the transcript."),
+        ("meetingsMicrophoneDenied", true) => ("Falta el permiso del micrófono", "Permite a Lazy Worker usarlo en Ajustes del Sistema."),
+        ("meetingsMicrophoneDenied", false) => ("Microphone permission is missing", "Allow Lazy Worker to use it in System Settings."),
+        ("meetingsMicrophoneUnavailable", true) => ("No se oye el micrófono", "Revisa que haya un micrófono conectado."),
+        ("meetingsMicrophoneUnavailable", false) => ("The microphone cannot be heard", "Check that a microphone is connected."),
+        ("meetingAudioFailed", true) => ("No se oye la reunión", "Lazy Worker no pudo escuchar el audio de la reunión."),
+        ("meetingAudioFailed", false) => ("The meeting cannot be heard", "Lazy Worker could not listen to the meeting audio."),
+        (_, true) => ("No se pudo grabar la reunión", "Abre Reuniones para ver qué pasó."),
+        (_, false) => ("The meeting could not be recorded", "Open Meetings to see what happened."),
+    }
+}
+
+impl Host for MeetingHost {
+    fn ask(&self, app: &KnownApp) {
+        let spanish = spanish(&self.0);
+        let (title, body) = prompt_text(app, spanish);
+        let (record, decline) = if spanish { ("● Grabar", "Ahora no") } else { ("● Record", "Not now") };
+        post_prompt(&title, &body, record, decline);
+    }
+
+    fn withdraw(&self) {
+        let ids = NSArray::from_retained_slice(&[NSString::from_str(PROMPT_ID)]);
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        center.removeDeliveredNotificationsWithIdentifiers(&ids);
+        center.removePendingNotificationRequestsWithIdentifiers(&ids);
+    }
+
+    fn warn(&self, code: Code) {
+        let (title, body) = warning_text(code, spanish(&self.0));
+        post(WARNING_ID, title, body, "meetings");
+    }
+
+    fn changed(&self) {
+        crate::tray::refresh(&self.0);
+    }
+}
+
+/// Shows the question with its two buttons. The category names the buttons in the language of the app, so it is set
+/// again each time.
+fn post_prompt(title: &str, body: &str, record: &str, decline: &str) {
+    let action = |id: &str, label: &str| UNNotificationAction::actionWithIdentifier_title_options(&NSString::from_str(id), &NSString::from_str(label), UNNotificationActionOptions::empty());
+    let actions = NSArray::from_retained_slice(&[action(RECORD_ACTION, record), action(DECLINE_ACTION, decline)]);
+    let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+        &NSString::from_str(PROMPT_CATEGORY),
+        &actions,
+        &NSArray::new(),
+        UNNotificationCategoryOptions::empty(),
+    );
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    center.setNotificationCategories(&NSSet::from_retained_slice(&[category]));
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(title));
+    content.setBody(&NSString::from_str(body));
+    content.setCategoryIdentifier(&NSString::from_str(PROMPT_CATEGORY));
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(PROMPT_ID), &content, None);
+    center.addNotificationRequest_withCompletionHandler(&request, None);
 }
 
 #[cfg(test)]

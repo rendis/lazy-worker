@@ -137,3 +137,59 @@ Webview: `desktop.ts` (`MeetingsState.vault`, `createMeetingRecoveryPhrase(): Pr
 - TODO(S2, S3): a recording holds `vault.recording()` and writes through `create_meeting` and `append_segment`. A recording that starts while the vault is locked must unlock it first (`unlockMeetings`).
 - The vault grows by 4 KiB per record until a delete or keep-only rewrites it. A size limit or an idle rewrite is not built.
 - The recovery phrase can be replaced but not removed.
+
+## S2. Capture
+
+Commits: `feat: capture meeting audio` (helper, platform trait and adapters, pipeline), `feat: detect meetings and record them` (detection, recorder, prompt, menu bar, webview).
+
+### Built
+
+Helper (`src-tauri/native/capture/main.swift`, `Info.plist`): its own binary `meeting-capture-helper`, built in `build.rs` with a macOS 14.2 target (the app and the activity helper keep 12.0), bundled as a sidecar (`tauri.macos.conf.json`). It watches Core Audio processes every second (pid, bundle id, input, output) and the route (headphones, lid closed, built-in microphone), and on `capture` starts:
+- the process tap of the meeting program (`CATapDescription` of all its processes, so a browser's helpers too), or of every program but ours for a call nothing detected; a private aggregate device with the default output as main sub-device and the tap with drift compensation (Apple's sample); rebuilt on a change of the default output device, on a change of the set of processes, and by a watchdog when no audio came for a second (`rebuilt` event);
+- the microphone through `AVAudioEngine` on the default input set explicitly, restarted on `AVAudioEngineConfigurationChange` and on a change of the default input, with a retry every 2 s when it cannot start.
+Both give 16 kHz mono floats with the host time (nanoseconds) of their first sample. Frames over stdin and stdout (`[kind u8][length u32 le][payload]`, at most 1 MiB; commands `capture`, `stop`, `quit`; audio and events as described at the top of the file). A reader that falls behind loses audio (4 MiB queue), never memory. Closing stdin ends it.
+
+Rust:
+- `platform/meeting_audio.rs`: trait `MeetingAudio::open()` giving an `AudioSession` (`send(Command)`, `receive(wait) -> Option<Message>`), with `Channel`, `AudioProcess`, `Route`, `Source`, `Event`, `Message`. `platform/macos/meeting_audio.rs` starts the helper through `spawn::command` and parses frames (`read_message`, tested); `unsupported/` answers `UNSUPPORTED`; `fake/meeting_audio.rs` replays scripted messages or two recordings (`replay`), with `wav` and `wav_samples` so a test builds its WAV in memory. `System::meeting_audio`.
+- `meetings/detect.rs`: the known programs (Zoom, Teams, Webex, Slack, Discord, FaceTime, Skype; Chrome, Safari, Firefox, Edge, Brave, Arc, Opera, Vivaldi), `meeting_in(processes)` (a known program with input open; output alone never counts), and `Detector` (ask once per call, "Ahora no" stays quiet until the program stops listening, the question closes as "Ahora no" after `PROMPT` = 20 s, automatic recording, no question during a recording).
+- `meetings/capture/pipeline.rs` and `echo.rs`: the stream for S3 (below). AEC3 through `webrtc-audio-processing` 2.1 (`bundled`), `EchoCanceller::Full` with AEC3's own delay estimate and the high-pass filter, as `p2-echo` recommended; noise suppression and gain control off. With headphones the canceller is skipped (the route says it).
+- `meetings/recorder.rs`: `Recorder` (one thread owns the audio session while detection is on or a recording runs; `start`, `stop`, `pause`, `answer`, `set_detecting`, `stop_and_wait`), `Host` (ask, withdraw, warn, changed), `Consumer` (where S3 plugs in). A start unlocks the vault (Touch ID per settings), holds `vault.recording()`, and creates the meeting at once with the title `<program> <date time>` and `app` = the program key. A recording started by detection ends 30 s after its program stops listening. Pause stops the capture itself and keeps the meeting open.
+- `notifications.rs`: `MeetingHost` shows the question as a banner with the buttons "● Grabar" and "Ahora no" (category `lazyworker.meeting.prompt`, set again each time for the language), no content in it, and the browser sentence; it withdraws the banner; banners for a closed lid with the built-in microphone, a missing microphone permission, no microphone, and meeting audio that cannot be heard. Clicking the banner body opens Meetings and answers nothing.
+- `tray.rs`: item "Record Meeting / Stop Recording" (Grabar reunión / Detener grabación); a recording counts as a running tool (the key turns terracotta) even with detection off. `meetings::Status.recording`.
+- Requests now real: `startMeetingRecording`, `stopMeetingRecording`, `pauseMeetingRecording`, `answerMeetingPrompt` (all Local-only as before); `markMeetingMoment` still `meetingsNotYet` (S4). `State.recording` carries `warning`.
+- Webview: the header button is "Record" and becomes "Stop" while one runs; new strings in English and Spanish.
+- `.cargo/config.toml`, `docs/development.md`, the check workflow (meson and ninja), `Info.plist` (microphone and audio capture usage texts), `Cargo.toml` (`webrtc-audio-processing`, objc2 features).
+
+### The stream for S3 (`meetings::capture`, doc at the top of `capture/mod.rs`)
+
+`Recorder::set_consumer(Arc<dyn Fn(&str) -> Sink>)` gives the `SyncSender<Signal>` of each recording (called with the meeting id when its capture begins). `Signal` is `Audio(Frame)`, `Gap { speaker, start_ms, ms }`, `Paused { at_ms }`, `Resumed { at_ms }`, `Ended { at_ms }`. `Frame { speaker: You | Others, start_ms, samples }`: 16 kHz mono `f32`, 10 to 100 ms, `You` = microphone with the meeting's echo removed, `Others` = the meeting. The meeting clock counts ms from the first sample and goes on through a pause. The frames of a speaker are contiguous (a hole of less than 5 s is filled with silence, and a `Gap` says so when it is 200 ms or more), so the transcriber needs no clock of its own. The queue holds `QUEUE` = 1024 signals; a signal that does not fit is dropped. Until S3 sets a consumer, nobody reads the stream.
+
+### Sources followed
+
+- Apple, "Capturing system audio with Core Audio taps" (tap, aggregate device, I/O block), as `p2-capture` ran it; `AVAudioEngine` with explicit input device and configuration-change restart (p2 finding 5).
+- `p2-echo` for AEC3 (crate `webrtc-audio-processing` 2.1 `bundled`; the crate's `examples/simple.rs` for the calls) and its packaging notes: abseil is linked statically by an empty pkg-config and the 12.0 target is set in `.cargo/config.toml`.
+- `UNNotificationCategory` and `UNNotificationAction` for the two buttons (objc2-user-notifications), in the style of the existing delegate.
+
+### Verified by
+
+- `cargo test --manifest-path src-tauri/Cargo.toml`: 808 passed, 0 failed (new: frame parser of the helper protocol (audio, clamping, events, skipped frames, limits, commands); detection rules on fake process lists (output-only video, browser helpers, a near name is not the program, program before browser, ask once, "Ahora no", 20 s timeout, automatic start, call ends); pipeline (two channels on one clock with a late start, echo reduced by more than 15 dB through AEC3, headphones leave the microphone as it came, a hole announced and filled, jitter is not a hole, pause jumps the clock, a channel that never starts); recorder with the fake audio (a WAV replay through the canceller into the stream with the meeting kept, the question and "Ahora no", "Grabar" captures the right program, automatic recording, helper that ends, busy and pause, audio that cannot open leaves no empty meeting)).
+- `npm run build` green. `npm run check:platform` exit 0 (no count raised: `notifications.rs` and `tray.rs` are macOS modules and add no `cfg`; the platform code is under `platform/`).
+- `otool -L` of the debug binary names no `absl` or `webrtc` library (statically linked); the library objects have `minos 12.0`.
+- The built helper, run by hand with no capture command (no privacy prompt), sent `ready`, `processes` and `route` frames that a script parsed, and ended on `quit` with exit code 0.
+- Browser preview (Chromium, port 1531): Meetings opens, Record becomes Stop, no console errors.
+
+### Not verified
+
+- Everything that needs the devices: a real call with and without headphones, the process tap on Zoom, Meet and Teams (the bundle ids of Teams, Webex and Safari's WebKit GPU process are from memory), the permission prompts (microphone, audio capture) and their wording, a headset that connects mid-call (the test owed from p2: the rebuild paths exist but nothing ran them), a closed lid, the banner buttons (macOS shows them on hover or in the Alerts style), the menu bar key during a recording, Touch ID during an automatic start, and AEC3 on a live stream (only synthetic noise ran).
+- The hardened runtime: the helper reads the microphone, which a hardened app needs `com.apple.security.device.audio-input` for. The release has no entitlements file, and `scripts/release.mjs` refuses entitlements that loosen the runtime; audio-input is not one of them, but nobody has added or signed it yet. Without it a notarized build may be refused the microphone silently.
+- The Intel bundle compiles the helper for x86_64 at 14.2; it never starts there (`MeetingSupport`).
+- Windows and Linux `cargo check` (the crate builds on Linux with meson and ninja; Windows is a baseline that may fail).
+
+### Open items
+
+- TODO(S3): set the consumer (`Recorder::set_consumer`) and turn frames into segments (`vault.append_segment`).
+- TODO(S4): "Marcar", the floating window, and where `Recording.warning` shows. A recording started with detection off cannot be stopped from the power button (the button stops detection); use Stop or the menu.
+- The microphone needs the audio-input entitlement in the signed build (see above). Decide before the release.
+- Echo: the suppressor still cuts about half of a near-end voice during double talk (`p2-echo`). Tuning needs the crate's `experimental-aec3-config` feature, which activates private headers; not done. The text-level fallback (drop microphone text that repeats meeting text from the same seconds) belongs to S3.
+- A denial of the audio capture permission is not detectable: the tap then gives silence. The first run on a device will show how macOS words it.
+- A recording from the button taps every program but ours (music included); detection taps only the program that asked.

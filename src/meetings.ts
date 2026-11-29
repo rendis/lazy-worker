@@ -405,8 +405,21 @@ export function mountMeetings(host: Host) {
   body.append(shown, unsupportedBox);
   host.refreshIcons();
 
+  const recordText = record.querySelector<HTMLElement>("[data-text]")!;
+  const recordTip = record.closest<HTMLElement>("[data-tip-text]")!;
+
+  /** The button starts a recording, and stops the one that runs. */
+  function showRecording(): void {
+    const on = !!state?.recording;
+    recordText.dataset.text = on ? "meetingsStop" : "meetingsRecord";
+    recordTip.dataset.tipText = on ? "meetingsStopTip" : "meetingsRecordTip";
+    setText(recordText, t(on ? "meetingsStop" : "meetingsRecord"));
+    setAttribute(record, "aria-pressed", String(on));
+  }
+
   record.addEventListener("click", () => {
-    desktop.startMeetingRecording().catch((error: unknown) => host.fail(error));
+    const act = state?.recording ? desktop.stopMeetingRecording() : desktop.startMeetingRecording();
+    act.then(() => api.refresh()).catch((error: unknown) => host.fail(error));
   });
 
   // --- What the view shows -------------------------------------------------------------------------------------------
@@ -419,7 +432,7 @@ export function mountMeetings(host: Host) {
     setText(unsupportedReason, t(reason === "processor" ? "meetingsReasonProcessor" : reason === "systemVersion" ? "meetingsReasonSystemVersion" : "meetingsReasonSystem"));
   }
 
-  return {
+  const api = {
     /**
      * Shows the saved settings. `available` is false while the app loads or the worker is not there, and `supports` is
      * `undefined` until the statuses are known.
@@ -437,6 +450,7 @@ export function mountMeetings(host: Host) {
     /** Sets every word again after a change of language. */
     retranslate(): void {
       retranslate();
+      showRecording();
       settingsTabs.retranslate();
       tabs.retranslate();
       for (const apply of renders) apply();
@@ -455,6 +469,8 @@ export function mountMeetings(host: Host) {
       devices = (overview?.devices ?? []).map(({ id, name }) => ({ id, name }));
       for (const apply of renders) apply();
       showSupport();
+      showRecording();
     },
   };
+  return api;
 }
