@@ -1,0 +1,12 @@
+{
+  "request": "Mockup for a design proposal of the app Lazy Worker: the Meetings panel (list of meetings). Main area header: title 'Reuniones', a small switch at the right labeled 'Detectar reuniones' (on), a search field 'Buscar en reuniones', a filter chip row 'Todas', 'Producto', 'Clientes', 'Equipo', '+ Etiqueta', and a slate blue button 'Grabar ahora'. At the top of the list, a highlighted card with a red recording dot: 'Reunión en curso · Zoom · 12:41' with buttons 'Abrir' and 'Detener'. Then rows grouped under small headings 'Hoy', 'Ayer', 'Esta semana'. Each row: title, time and duration, small initials circles for participants, tag chips, and sometimes a status badge. Rows: 'Revisión del plan Q1' · '10:00 · 45 min' · tags 'Producto' 'Q1'; 'Llamada con Andes Logística' · '16:30 · 30 min' · tag 'Clientes' · badge '2 voces sin nombre'; 'Daily del equipo' · '09:15 · 15 min' · tag 'Equipo'; 'Retro de noviembre' · '17:00 · 60 min' · tag 'Equipo' · badge 'Solo resumen'. Use the attached image as the exact style reference: same macOS window, same warm cream palette, same left sidebar with exactly four items Herramientas, Reuniones (selected, terracotta), Dispositivos, Ajustes, no logo. Slate blue primary buttons, terracotta selected choices, thin borders, SF Pro font. All interface text in Spanish exactly as quoted, spelled correctly. All people are fictional.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/02-meeting.png"
+  ],
+  "size": "1600x1000",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T16:46:09"
+}

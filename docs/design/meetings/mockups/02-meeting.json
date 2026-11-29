@@ -1,10 +1,10 @@
 {
-  "request": "Mockup for a design proposal: the Meetings view of the app Lazy Worker, a macOS window with a narrow left sidebar (items: 'Herramientas', 'Reuniones' selected, 'Dispositivos', 'Ajustes'). Header: 'Revisión del plan Q1' with date '28 nov 2026 · 45 min · 4 personas' and tags 'Producto' 'Q1'. Two columns. Left column titled 'Transcripción': segments with speaker name, time and text, e.g. 'Laura Méndez · 12:39 — Sí, el 15 de enero, y Pedro revisa los precios antes.' and 'Tú · 12:41 — Perfecto, lo dejo anotado.', plus a small thumbnail of a slide 'Plan Q1' beside one segment. Two segments are highlighted in soft terracotta. Right column titled 'Extracto' with sections 'Decisiones', 'Pendientes', 'Preguntas abiertas'. Under 'Decisiones': 'Lanzamiento el 15 de enero' with a small link chip '2 fragmentos' — the mouse cursor hovers this item and it is highlighted, matching the two highlighted transcript segments, with a faint connecting line. Under 'Pendientes': 'Pedro revisa los precios · antes del 10 ene' and 'Persona 2 prepara la demo'. Style: a realistic macOS desktop app UI mockup, flat and clean, light theme. Warm cream panel background #f3efe4, title bar #eae6de, navy text #122538, secondary text #556675, slate blue primary buttons #395067 with white text, terracotta selected choices #9a5946, thin line borders, rounded corners, SF Pro system font, generous spacing, no emoji. All interface text in Spanish exactly as quoted, spelled correctly. All people and companies are fictional.",
-  "edit": null,
+  "request": "Change only one word: the selected tab 'Extracto' in the right column becomes 'Resumen'. Keep everything else exactly as it is.",
+  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/02-meeting.png",
   "select": null,
   "references": [],
-  "size": "1600x1000",
+  "size": null,
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T16:33:59"
+  "generated": "2026-11-29T16:49:21"
 }
