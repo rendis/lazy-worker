@@ -1,0 +1,40 @@
+{
+ "method": "hand check of the middle frame at full size: Meet marks the speaker with a blue tile border and a blue sound-wave icon",
+ "notes": {
+  "47": "two other tiles also show the wave icon; border on S3",
+  "48": "border on S3, wave icon on S2",
+  "87": "border on a third person, wave icon on S1"
+ },
+ "turns": {
+  "0": "S2",
+  "12": "S1",
+  "18": "S2",
+  "20": "S2",
+  "26": "S2",
+  "28": "S1",
+  "29": "S3",
+  "30": "S3",
+  "31": "S3",
+  "32": "S3",
+  "35": "S2",
+  "36": "S2",
+  "37": "S3",
+  "39": "S3",
+  "41": "S2",
+  "44": "S3",
+  "46": "S2",
+  "47": "S3",
+  "48": "S3",
+  "51": "S1",
+  "65": "S1",
+  "67": "S1",
+  "71": "S2",
+  "74": "S2",
+  "78": "S2",
+  "80": "S2",
+  "83": "S2",
+  "84": "S2",
+  "85": "S1",
+  "87": "?"
+ }
+}

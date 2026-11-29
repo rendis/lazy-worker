@@ -66,7 +66,7 @@ The owner chose the simplest version that keeps the best quality, for their own 
 - **Two views of one meeting:**
   - **Transcript:** clean and corrected, who said what, with times and pictures.
   - **Extract:** what matters (decisions, pending items with owner and date, open questions, key points), without the small talk. Every item links to the transcript segments it comes from. Hovering or clicking an item highlights those segments; one item can cite several moments of the meeting.
-- **Speaker names:** a diarization model splits the voices; the app reads the highlighted speaker's name on the meeting window and proposes "Person 1 is <name>?". A name is set only when the user confirms (test P8 running).
+- **Speaker names:** a diarization model splits the voices; the app reads the highlighted speaker's name on the meeting window and proposes "Person 1 is <name>?". A name is set only when the user confirms. P8 (public calls): on Zoom and Google Meet in gallery view it named 92% of the speech time rightly with no wrong proposal (threshold 60%, at least 3 votes; a hint naming how the app marks the speaker; 1120 image tokens; an extra frame every 8 s in long turns). On Microsoft Teams the local model saw no name (its only mark is a purple label): not offered there in version 1; a color check on the label, or the hosted model, are untested options. Voices the user confirms with the same name are merged, because diarization splits one person into several voices. Stop reading frames for a voice once named.
 
 ### User story and mockups
 

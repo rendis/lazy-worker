@@ -1,0 +1,8 @@
+{
+  "comment": "Public YouTube recordings of calls, each published by the meeting's own organization. Downloaded only for this local test with yt-dlp, at 720p, into ~/.cache/lazy-worker-poc/data/calls, and deleted after the run. `start` and `end` are the section used, in seconds of the video.",
+  "videos": [
+    {"name": "zoom", "platform": "Zoom", "language": "en", "url": "https://www.youtube.com/watch?v=z2X02fir07Q", "title": "Infrastructure Group Conversation (Public Stream)", "channel": "GitLab Unfiltered", "uploaded": "2022-09-29", "start": 0, "end": 697},
+    {"name": "meet", "platform": "Google Meet", "language": "es", "url": "https://www.youtube.com/watch?v=6M21_F75pvE", "title": "Sesión Extra Ordinaria de Concejo N° 08   2023", "channel": "Comunicaciones Municipalidad de Laguna Blanca", "uploaded": "2023-05-25", "start": 180, "end": 900},
+    {"name": "teams", "platform": "Microsoft Teams", "language": "en", "url": "https://www.youtube.com/watch?v=SjJOi1CJxIc", "title": "Integrated Care Board Meeting in Public  via MS Teams - 15 June 2023- Meeting Recording", "channel": "Staffordshire and Stoke-on-Trent ICS", "uploaded": "2023-06-29", "start": 1200, "end": 1920}
+  ]
+}
