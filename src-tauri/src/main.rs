@@ -287,6 +287,7 @@ fn main() {
                 meetings: meetings::Meetings::new(
                     system.meeting_support.clone(),
                     Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone())),
+                    system.meeting_audio.clone(),
                 ),
                 lid: lid::Lid::new(directory.clone()),
                 #[cfg(unix)]
@@ -321,6 +322,13 @@ fn main() {
             let restoring = tools.providers.clone();
             let controller = Arc::new(Mutex::new(tools));
             let clock = Arc::downgrade(&controller);
+            // The recorder reads the settings from the app when it needs them, and never under its own locks.
+            if let Ok(tools) = controller.lock() {
+                let settings = Arc::downgrade(&controller);
+                tools.meetings.recorder().set_settings(Arc::new(move || {
+                    settings.upgrade().and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().meetings)).unwrap_or_default()
+                }));
+            }
             app.manage(controller);
             // The panel is made hidden and shows once its page has painted.
             if let Some(panel) = app.get_webview_window("main") {
@@ -456,6 +464,11 @@ fn main() {
                 service.stop();
             }
             let controller = app.state::<Controller>();
+            // A meeting that runs keeps the length it had, and the capture helper ends with its pipes.
+            let recorder = controller.lock().ok().map(|tools| tools.meetings.recorder());
+            if let Some(recorder) = recorder {
+                recorder.stop_and_wait(Duration::from_secs(2));
+            }
             if let Ok(mut tools) = controller.lock() {
                 tools.set_active(ToolId::Activity, false);
                 tools.set_active(ToolId::Caffeinate, false);

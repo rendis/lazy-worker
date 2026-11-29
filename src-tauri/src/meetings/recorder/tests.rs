@@ -1,0 +1,254 @@
+//! The recorder with the fake audio of the platform: a replay of two recordings through the canceller into the
+//! stream, the question of the detector, the automatic start, the closed lid, and a helper that ends.
+
+use super::*;
+use crate::meetings::{capture::Speaker, model::Filter};
+use crate::platform::{
+    fake::{self, wav, wav_samples},
+    AudioProcess, SAMPLE_RATE,
+};
+use std::{path::PathBuf, sync::mpsc::Receiver};
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct TestHost {
+    asked: Mutex<Vec<String>>,
+    withdrawn: Mutex<usize>,
+    warnings: Mutex<Vec<Code>>,
+}
+
+impl Host for TestHost {
+    fn ask(&self, app: &KnownApp) {
+        self.asked.lock().unwrap().push(app.name.to_owned());
+    }
+    fn withdraw(&self) {
+        *self.withdrawn.lock().unwrap() += 1;
+    }
+    fn warn(&self, code: Code) {
+        self.warnings.lock().unwrap().push(code);
+    }
+}
+
+struct Fixture {
+    recorder: Arc<Recorder>,
+    host: Arc<TestHost>,
+    vault: Arc<Vault>,
+    audio: Arc<fake::MeetingAudio>,
+    stream: Stream,
+    _folder: Folder,
+}
+
+fn fixture(audio: fake::MeetingAudio, settings: Settings) -> Fixture {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let folder = Folder(std::env::temp_dir().join(format!("lw-recorder-{}-{nanos}", std::process::id())));
+    let system = fake::system();
+    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
+    let audio = Arc::new(audio);
+    let recorder = Recorder::new(audio.clone(), vault.clone());
+    let host = Arc::new(TestHost::default());
+    recorder.set_host(host.clone());
+    recorder.set_settings(Arc::new(move || settings.clone()));
+    let (sink, frames) = sync_channel(capture::QUEUE);
+    recorder.set_consumer(Arc::new(move |_| sink.clone()));
+    Fixture { recorder, host, vault, audio, stream: Stream { frames, ..Stream::default() }, _folder: folder }
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn process(app: &str, input: bool) -> AudioProcess {
+    AudioProcess { pid: 7, app: app.into(), input, output: true }
+}
+
+/// Noise with a slow envelope: something an echo canceller can learn from.
+fn voice(seconds: usize, seed: u32) -> Vec<f32> {
+    let mut state = seed;
+    (0..seconds * SAMPLE_RATE as usize)
+        .map(|i| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (state >> 8) as f32 / 8_388_608.0 - 1.0;
+            noise * (0.5 + 0.5 * (i as f32 / SAMPLE_RATE as f32 * 3.0).sin().abs()) * 0.3
+        })
+        .collect()
+}
+
+fn energy(samples: &[f32]) -> f32 {
+    samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len().max(1) as f32
+}
+
+/// What the stream gave so far, by speaker, with every other signal in order.
+struct Stream {
+    frames: Receiver<Signal>,
+    you: Vec<f32>,
+    others: Vec<f32>,
+    others_ms: u64,
+    rest: Vec<Signal>,
+    ended: bool,
+}
+
+impl Default for Stream {
+    fn default() -> Self {
+        Self { frames: sync_channel(1).1, you: Vec::new(), others: Vec::new(), others_ms: 0, rest: Vec::new(), ended: false }
+    }
+}
+
+impl Stream {
+    /// Reads signals until `done` is true, or until the stream ends.
+    fn pump(&mut self, done: impl Fn(&Stream) -> bool) {
+        while !self.ended && !done(self) {
+            match self.frames.recv_timeout(Duration::from_secs(10)).expect("the stream goes on") {
+                Signal::Audio(frame) if frame.speaker == Speaker::You => self.you.extend(frame.samples),
+                Signal::Audio(frame) => {
+                    self.others_ms = frame.start_ms + frame.samples.len() as u64 * 1000 / u64::from(SAMPLE_RATE);
+                    self.others.extend(frame.samples);
+                }
+                signal => {
+                    self.ended |= matches!(signal, Signal::Ended { .. });
+                    self.rest.push(signal);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_replayed_call_comes_out_aligned_without_the_echo_and_the_meeting_is_kept() {
+    // The recordings come as WAV files in memory, through the fake replay.
+    let meeting = wav_samples(&wav(&voice(8, 5)));
+    let delay = (SAMPLE_RATE / 8) as usize;
+    let microphone: Vec<f32> = (0..meeting.len()).map(|i| if i >= delay { meeting[i - delay] * 0.5 } else { 0.0 }).collect();
+    let route = Route { headphones: false, lid_closed: false, built_in_microphone: true };
+    let mut fixture = fixture(fake::MeetingAudio::replay(&microphone, &meeting, route, 20, 1_000_000_000), Settings::default());
+
+    let recording = fixture.recorder.start(Source::Everything, None).unwrap();
+    assert!(fixture.recorder.recording().is_some_and(|current| current.id == recording.id));
+    // The meeting exists in the vault from the first moment.
+    assert_eq!(fixture.vault.list(&Filter::default()).unwrap().meetings.len(), 1);
+
+    fixture.stream.pump(|stream| stream.others_ms >= 7_800);
+    fixture.recorder.stop();
+    fixture.stream.pump(|_| false);
+    let stream = &fixture.stream;
+    assert!(matches!(stream.rest.last(), Some(Signal::Ended { .. })));
+    // Both channels are in step and as long as the replay.
+    assert_eq!(stream.you.len(), stream.others.len());
+    // The stop came after 7.8 s of 8 s were through.
+    assert!(stream.others.len() >= 7 * SAMPLE_RATE as usize, "{} of {}", stream.others.len(), meeting.len());
+    // The meeting is as it came. The microphone lost its echo.
+    assert_eq!(&stream.others[..16_000], &meeting[..16_000]);
+    let from = 4 * SAMPLE_RATE as usize;
+    let reduction = 10.0 * (energy(&microphone[from..stream.you.len()]) / energy(&stream.you[from..]).max(1e-12)).log10();
+    assert!(reduction > 15.0, "echo reduced by {reduction:.1} dB");
+
+    wait_for("the recording to end", || fixture.recorder.recording().is_none());
+    let commands = fixture.audio.commands.all();
+    assert_eq!(commands.first(), Some(&Command::Capture(Source::Everything)));
+    assert_eq!(commands.last(), Some(&Command::Stop));
+    let items = fixture.vault.list(&Filter::default()).unwrap().meetings;
+    assert_eq!((items.len(), items[0].id.as_str()), (1, recording.id.as_str()));
+    assert!(fixture.host.warnings.lock().unwrap().is_empty());
+}
+
+#[test]
+fn detection_asks_once_for_a_program_that_listens_and_never_for_a_video() {
+    let audio = fake::MeetingAudio::scripted(vec![
+        // A video in Chrome only plays. Nobody asks.
+        Message::Event(Event::Processes(vec![process("com.google.Chrome", false)])),
+        Message::Event(Event::Processes(vec![process("com.google.Chrome", false), process("us.zoom.xos", true)])),
+        Message::Event(Event::Processes(vec![process("us.zoom.xos", true)])),
+    ]);
+    let fixture = fixture(audio, Settings::default());
+    fixture.recorder.set_detecting(true);
+    wait_for("the question", || !fixture.host.asked.lock().unwrap().is_empty());
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(*fixture.host.asked.lock().unwrap(), vec!["Zoom".to_owned()]);
+    assert!(fixture.recorder.recording().is_none(), "nothing records before the answer");
+
+    // "Ahora no" records nothing and takes the question away.
+    fixture.recorder.answer(false);
+    wait_for("the question to go", || *fixture.host.withdrawn.lock().unwrap() > 0);
+    assert!(fixture.recorder.recording().is_none());
+    assert!(fixture.audio.commands.all().is_empty());
+}
+
+#[test]
+fn grabar_starts_the_recording_of_the_program_that_asked() {
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.google.Chrome.helper", true)]))]);
+    let fixture = fixture(audio, Settings::default());
+    fixture.recorder.set_detecting(true);
+    wait_for("the question", || !fixture.host.asked.lock().unwrap().is_empty());
+    assert_eq!(*fixture.host.asked.lock().unwrap(), vec!["Chrome".to_owned()]);
+    fixture.recorder.answer(true);
+    wait_for("the recording", || fixture.recorder.recording().is_some());
+    wait_for("the capture", || !fixture.audio.commands.all().is_empty());
+    let chrome = detect::KNOWN.iter().find(|known| known.key == "chrome").unwrap();
+    assert_eq!(fixture.audio.commands.all(), vec![Command::Capture(Source::Apps(chrome.ids()))]);
+    let item = fixture.vault.list(&Filter::default()).unwrap().meetings.remove(0);
+    assert_eq!(item.app.as_deref(), Some("chrome"));
+}
+
+#[test]
+fn grabar_automaticamente_records_without_asking() {
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
+    let settings = Settings { on_start: OnStart::Record, ..Settings::default() };
+    let fixture = fixture(audio, settings);
+    fixture.recorder.set_detecting(true);
+    wait_for("the recording", || fixture.recorder.recording().is_some());
+    assert!(fixture.host.asked.lock().unwrap().is_empty());
+    wait_for("the capture", || !fixture.audio.commands.all().is_empty());
+}
+
+#[test]
+fn a_recording_starts_with_detection_off_and_ends_when_the_helper_ends() {
+    let route = Route { headphones: false, lid_closed: true, built_in_microphone: true };
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Route(route)), Message::Ended]);
+    let mut fixture = fixture(audio, Settings::default());
+    assert!(!fixture.recorder.detecting());
+    fixture.recorder.start(Source::Everything, None).unwrap();
+    fixture.stream.pump(|_| false);
+    assert!(matches!(fixture.stream.rest.last(), Some(Signal::Ended { .. })));
+    wait_for("the recording to end", || fixture.recorder.recording().is_none());
+    assert_eq!(fixture.recorder.error(), Some("meetingAudioFailed"));
+    // The lid was closed with the built-in microphone: the person was told.
+    assert!(fixture.host.warnings.lock().unwrap().contains(&WARN_MICROPHONE_CUT));
+    // The thread is gone, so a new recording starts a new session.
+    wait_for("the thread to go", || fixture.recorder.control.lock().unwrap().is_none());
+}
+
+#[test]
+fn a_second_recording_is_refused_and_a_pause_keeps_the_meeting_open() {
+    let fixture = fixture(fake::MeetingAudio::default(), Settings::default());
+    fixture.recorder.start(Source::Everything, None).unwrap();
+    assert_eq!(fixture.recorder.start(Source::Everything, None).unwrap_err(), BUSY);
+    fixture.recorder.pause(true).unwrap();
+    wait_for("the pause", || fixture.recorder.recording().is_some_and(|recording| recording.paused));
+    fixture.recorder.pause(false).unwrap();
+    wait_for("the resume", || fixture.recorder.recording().is_some_and(|recording| !recording.paused));
+    fixture.recorder.stop();
+    wait_for("the end", || fixture.recorder.recording().is_none());
+    assert_eq!(fixture.audio.commands.all(), vec![Command::Capture(Source::Everything), Command::Stop, Command::Capture(Source::Everything), Command::Stop]);
+}
+
+#[test]
+fn a_device_that_cannot_open_audio_ends_the_recording_and_keeps_no_empty_meeting() {
+    // `fake::MeetingAudio` opens once. The second open fails, as a missing helper does.
+    let audio = fake::MeetingAudio::default();
+    drop(audio.open());
+    let fixture = fixture(audio, Settings::default());
+    fixture.recorder.start(Source::Everything, None).unwrap();
+    wait_for("the failure", || fixture.recorder.recording().is_none());
+    assert_eq!(fixture.recorder.error(), Some("meetingAudioFailed"));
+    assert!(fixture.vault.list(&Filter::default()).unwrap().meetings.is_empty());
+}

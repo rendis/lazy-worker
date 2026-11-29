@@ -1,0 +1,582 @@
+//! The recorder: watches for meetings while detection is on, and captures a meeting while one is recorded.
+//!
+//! One thread owns the audio session of the platform. It runs only while detection is on or a recording runs, and
+//! it ends the helper behind the session when neither does. The thread:
+//! - turns the list of audio programs into a question for the person (`detect`), through the `Host`;
+//! - starts a recording the person asked for (the button, the menu, "Grabar", or "Grabar automáticamente");
+//! - cleans the two channels (`capture::Pipeline`) and gives the frames to the sink of the recording, which the
+//!   transcriber of stage S3 reads (see `capture` for the contract);
+//! - ends a recording on "Detener", when the helper ends, or when the program that started it stops listening.
+//!
+//! A recording holds `Vault::recording()`, so the vault stays open for it, and it creates its meeting at once: a
+//! kill leaves the meeting, with the properties it had. Nothing of the audio is written anywhere.
+
+use super::{
+    capture::{
+        self,
+        echo::{Aec3, EchoCanceller, Passthrough},
+        Pipeline, Signal, Sink,
+    },
+    detect::{self, Detector, KnownApp, Step},
+    settings::{OnStart, Settings},
+    vault::{Meta, RecordingGuard, Vault},
+    Recording,
+};
+use crate::platform::{AudioSession, Channel, Code, Command, Event, MeetingAudio, Message, Route, Source};
+use std::{
+    sync::{
+        mpsc::{channel, sync_channel, Receiver, Sender, TrySendError},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// A recording that a detected program started ends when that program has not listened for this long.
+const END_GRACE: Duration = Duration::from_secs(30);
+/// How often the thread looks at its controls and its timers when the helper says nothing.
+const TICK: Duration = Duration::from_millis(100);
+
+pub const BUSY: Code = "meetingRecordingBusy";
+pub const WARN_MICROPHONE_CUT: Code = "meetingsMicrophoneCut";
+
+/// What the recorder needs from the app around it. The words and the windows are the app's.
+pub trait Host: Send + Sync {
+    /// Asks the person whether to record. The question shows no content of the meeting.
+    fn ask(&self, app: &KnownApp);
+    /// Takes the question away.
+    fn withdraw(&self) {}
+    /// Tells the person something that stops the recording from hearing them or the meeting (a message key).
+    fn warn(&self, _code: Code) {}
+    /// The recording or detection state changed, so the menu bar and the view read it again.
+    fn changed(&self) {}
+}
+
+/// The host of a device that has no windows or notifications to show.
+pub struct Quiet;
+
+impl Host for Quiet {
+    fn ask(&self, _app: &KnownApp) {}
+}
+
+/// Gives the sink of a recording. Stage S3 sets the one that its transcriber reads. It gets the id of the meeting.
+pub type Consumer = Arc<dyn Fn(&str) -> Sink + Send + Sync>;
+
+fn settings_default() -> Settings {
+    Settings::default()
+}
+
+struct Active {
+    id: String,
+    meta: Meta,
+    started: Instant,
+    paused: Option<Instant>,
+    paused_before: Duration,
+    /// The program that started it, so the recording ends with its call.
+    app: Option<&'static KnownApp>,
+    warning: Option<Code>,
+    /// Holds the vault open.
+    _guard: RecordingGuard,
+}
+
+impl Active {
+    fn seconds(&self) -> u64 {
+        let paused = self.paused_before + self.paused.map_or(Duration::ZERO, |since| since.elapsed());
+        self.started.elapsed().saturating_sub(paused).as_secs()
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    detecting: bool,
+    recording: Option<Active>,
+    error: Option<Code>,
+}
+
+enum Control {
+    Detecting(bool),
+    Capture(Source),
+    Stop,
+    Pause(bool),
+    Answer(bool),
+}
+
+pub struct Recorder {
+    audio: Arc<dyn MeetingAudio>,
+    vault: Arc<Vault>,
+    consumer: Mutex<Consumer>,
+    host: Mutex<Arc<dyn Host>>,
+    settings: Mutex<Arc<dyn Fn() -> Settings + Send + Sync>>,
+    shared: Mutex<Shared>,
+    control: Mutex<Option<Sender<Control>>>,
+}
+
+impl Recorder {
+    pub fn new(audio: Arc<dyn MeetingAudio>, vault: Arc<Vault>) -> Arc<Self> {
+        Arc::new(Self {
+            audio,
+            vault,
+            // Until the transcriber exists, the frames of a recording go nowhere.
+            consumer: Mutex::new(Arc::new(|_| sync_channel(capture::QUEUE).0)),
+            host: Mutex::new(Arc::new(Quiet)),
+            settings: Mutex::new(Arc::new(settings_default)),
+            shared: Mutex::default(),
+            control: Mutex::default(),
+        })
+    }
+
+    pub fn set_host(&self, host: Arc<dyn Host>) {
+        *self.host.lock().unwrap() = host;
+    }
+
+    pub fn set_settings(&self, settings: Arc<dyn Fn() -> Settings + Send + Sync>) {
+        *self.settings.lock().unwrap() = settings;
+    }
+
+    #[allow(dead_code)] // Stage S3 sets the consumer that its transcriber reads.
+    pub fn set_consumer(&self, consumer: Consumer) {
+        *self.consumer.lock().unwrap() = consumer;
+    }
+
+    /// Tells the person that something went wrong, the way the recorder tells what it finds.
+    pub fn warn(&self, code: Code) {
+        self.host().warn(code);
+    }
+
+    fn host(&self) -> Arc<dyn Host> {
+        self.host.lock().unwrap().clone()
+    }
+
+    fn settings(&self) -> Settings {
+        (self.settings.lock().unwrap().clone())()
+    }
+
+    pub fn recording(&self) -> Option<Recording> {
+        let shared = self.shared.lock().unwrap();
+        shared.recording.as_ref().map(|active| Recording {
+            id: active.id.clone(),
+            seconds: active.seconds(),
+            paused: active.paused.is_some(),
+            warning: active.warning,
+        })
+    }
+
+    pub fn detecting(&self) -> bool {
+        self.shared.lock().unwrap().detecting
+    }
+
+    /// Why detection or the last recording failed, as a message key.
+    pub fn error(&self) -> Option<Code> {
+        self.shared.lock().unwrap().error
+    }
+
+    /// Turns detection on or off.
+    pub fn set_detecting(self: &Arc<Self>, on: bool) {
+        {
+            let mut shared = self.shared.lock().unwrap();
+            if shared.detecting == on {
+                return;
+            }
+            shared.detecting = on;
+            shared.error = None;
+        }
+        if on || self.control.lock().unwrap().is_some() {
+            self.send(Control::Detecting(on));
+        }
+    }
+
+    /// Starts a recording of the meeting that `source` names. Only the person at this device may ask: the caller
+    /// checks that (`Access::LocalOnly`). The vault opens first, which may ask for Touch ID.
+    pub fn start(self: &Arc<Self>, source: Source, app: Option<&'static KnownApp>) -> Result<Recording, Code> {
+        self.prepare(app)?;
+        self.send(Control::Capture(source));
+        self.recording().ok_or(BUSY)
+    }
+
+    pub fn stop(self: &Arc<Self>) {
+        if self.recording().is_some() {
+            self.send(Control::Stop);
+        }
+    }
+
+    /// Stops the recording and waits until its meeting has its length, for the moment before the app quits.
+    pub fn stop_and_wait(self: &Arc<Self>, wait: Duration) {
+        self.stop();
+        let until = Instant::now() + wait;
+        while self.recording().is_some() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn pause(self: &Arc<Self>, paused: bool) -> Result<(), Code> {
+        self.recording().ok_or("meetingNoRecording")?;
+        self.send(Control::Pause(paused));
+        Ok(())
+    }
+
+    /// The answer to the question of the detector.
+    pub fn answer(self: &Arc<Self>, record: bool) {
+        self.send(Control::Answer(record));
+    }
+
+    /// Opens the vault, creates the meeting, and makes it the recording. Nothing is captured yet.
+    fn prepare(&self, app: Option<&'static KnownApp>) -> Result<(), Code> {
+        if self.shared.lock().unwrap().recording.is_some() {
+            return Err(BUSY);
+        }
+        let settings = self.settings();
+        // A prompt for Touch ID can take a while, so no lock is held here.
+        self.vault.unlock(settings.require_touch_id)?;
+        let guard = self.vault.recording();
+        let now = chrono::Local::now();
+        let title = match app {
+            Some(app) => format!("{} {}", app.name, now.format("%Y-%m-%d %H:%M")),
+            None => now.format("%Y-%m-%d %H:%M").to_string(),
+        };
+        let meta = Meta {
+            title,
+            started_at: u64::try_from(now.timestamp()).unwrap_or(0),
+            seconds: 0,
+            app: app.map(|app| app.key.to_owned()),
+            folder: None,
+            tags: Vec::new(),
+            people: Vec::new(),
+            waiting: false,
+            summary_only: false,
+        };
+        let id = self.vault.create_meeting(meta.clone())?;
+        let mut shared = self.shared.lock().unwrap();
+        if shared.recording.is_some() {
+            // Another start won the race. This meeting never began, so it goes.
+            drop(shared);
+            let _ = self.vault.delete(&id);
+            return Err(BUSY);
+        }
+        shared.error = None;
+        shared.recording = Some(Active { id, meta, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, _guard: guard });
+        drop(shared);
+        self.host().changed();
+        Ok(())
+    }
+
+    /// Sends a control to the thread, starting the thread when it is not there.
+    fn send(self: &Arc<Self>, mut control: Control) {
+        let mut slot = self.control.lock().unwrap();
+        if let Some(sender) = slot.as_ref() {
+            match sender.send(control) {
+                Ok(()) => return,
+                Err(failed) => control = failed.0,
+            }
+        }
+        let (sender, receiver) = channel();
+        let _ = sender.send(control);
+        *slot = Some(sender);
+        let this = self.clone();
+        thread::spawn(move || Engine::run(this, receiver));
+    }
+}
+
+/// What the thread holds for the recording that runs.
+struct Live {
+    pipeline: Pipeline,
+    sink: Sink,
+    /// A chunk after a pause says where the clock is, once.
+    resuming: bool,
+    quiet_since: Option<Instant>,
+}
+
+struct Engine {
+    recorder: Arc<Recorder>,
+    session: Box<dyn AudioSession>,
+    detector: Detector,
+    processes: Vec<crate::platform::AudioProcess>,
+    route: Route,
+    live: Option<Live>,
+}
+
+impl Engine {
+    fn run(recorder: Arc<Recorder>, controls: Receiver<Control>) {
+        let session = match recorder.audio.open() {
+            Ok(session) => session,
+            Err(code) => return Self::failed(&recorder, code, &controls),
+        };
+        let mut engine = Engine { recorder, session, detector: Detector::default(), processes: Vec::new(), route: Route::default(), live: None };
+        loop {
+            while let Ok(control) = controls.try_recv() {
+                engine.control(control);
+            }
+            let message = engine.session.receive(TICK);
+            let ended = matches!(message, Some(Message::Ended));
+            if let Some(message) = message {
+                engine.message(message);
+            }
+            engine.timers();
+            if ended {
+                engine.fail("meetingAudioFailed");
+                break;
+            }
+            if engine.idle() {
+                // Leave only when no control waits: the sender is taken while it is held, so none comes after.
+                let mut slot = engine.recorder.control.lock().unwrap();
+                if let Ok(control) = controls.try_recv() {
+                    drop(slot);
+                    engine.control(control);
+                } else {
+                    *slot = None;
+                    break;
+                }
+            }
+        }
+        // Dropping the session ends the helper and every device it opened.
+    }
+
+    /// The session did not open: the recording that waits for it ends, and the tool says why.
+    fn failed(recorder: &Arc<Recorder>, code: Code, controls: &Receiver<Control>) {
+        let abandoned = {
+            let mut shared = recorder.shared.lock().unwrap();
+            shared.error = Some(code);
+            shared.detecting = false;
+            shared.recording.take()
+        };
+        // A meeting that never heard anything is not kept.
+        if let Some(active) = abandoned {
+            let _ = recorder.vault.delete(&active.id);
+        }
+        *recorder.control.lock().unwrap() = None;
+        while controls.try_recv().is_ok() {}
+        recorder.host().warn(code);
+        recorder.host().changed();
+    }
+
+    fn idle(&self) -> bool {
+        let shared = self.recorder.shared.lock().unwrap();
+        !shared.detecting && shared.recording.is_none()
+    }
+
+    fn fail(&mut self, code: Code) {
+        {
+            let mut shared = self.recorder.shared.lock().unwrap();
+            shared.error = Some(code);
+            shared.detecting = false;
+        }
+        self.end();
+        *self.recorder.control.lock().unwrap() = None;
+        self.recorder.host().warn(code);
+        self.recorder.host().changed();
+    }
+
+    fn control(&mut self, control: Control) {
+        match control {
+            Control::Detecting(on) => {
+                if !on {
+                    self.detector = Detector::default();
+                    self.recorder.host().withdraw();
+                }
+            }
+            Control::Capture(source) => self.capture(source),
+            Control::Stop => self.end(),
+            Control::Pause(paused) => self.pause(paused),
+            Control::Answer(record) => {
+                if let Some(app) = self.detector.answer(record) {
+                    self.recorder.host().withdraw();
+                    self.record(app);
+                } else {
+                    self.recorder.host().withdraw();
+                }
+            }
+        }
+    }
+
+    /// Begins the capture of a recording that `prepare` made.
+    fn capture(&mut self, source: Source) {
+        let id = match self.recorder.shared.lock().unwrap().recording.as_ref() {
+            Some(active) => active.id.clone(),
+            None => return,
+        };
+        let canceller: Box<dyn EchoCanceller> = match Aec3::new() {
+            Ok(canceller) => Box::new(canceller),
+            // A device where the engine cannot start still records. A little echo is better than no recording.
+            Err(_) => Box::new(Passthrough),
+        };
+        let mut pipeline = Pipeline::new(canceller);
+        pipeline.set_route(self.route);
+        let sink = (self.recorder.consumer.lock().unwrap().clone())(&id);
+        if self.session.send(Command::Capture(source)).is_err() {
+            return self.fail("meetingAudioFailed");
+        }
+        self.live = Some(Live { pipeline, sink, resuming: false, quiet_since: None });
+        if self.route.microphone_is_cut() {
+            self.warn(WARN_MICROPHONE_CUT);
+        }
+    }
+
+    /// Starts a recording for the program that the detector found.
+    fn record(&mut self, app: &'static KnownApp) {
+        match self.recorder.prepare(Some(app)) {
+            Ok(()) => self.capture(Source::Apps(app.ids())),
+            Err(code) => self.recorder.host().warn(code),
+        }
+    }
+
+    fn pause(&mut self, paused: bool) {
+        let Some(live) = self.live.as_mut() else { return };
+        {
+            let mut shared = self.recorder.shared.lock().unwrap();
+            let Some(active) = shared.recording.as_mut() else { return };
+            match (paused, active.paused) {
+                (true, None) => active.paused = Some(Instant::now()),
+                (false, Some(since)) => {
+                    active.paused_before += since.elapsed();
+                    active.paused = None;
+                }
+                _ => return,
+            }
+        }
+        if paused {
+            let at_ms = live.pipeline.heard_ms();
+            let mut signals = live.pipeline.restart();
+            signals.push(Signal::Paused { at_ms });
+            Self::emit(&live.sink, signals);
+            let _ = self.session.send(Command::Stop);
+        } else {
+            live.resuming = true;
+            // The capture starts again. The clock of the first chunk says where the meeting is.
+            let source = self.source();
+            let _ = self.session.send(Command::Capture(source));
+        }
+        self.recorder.host().changed();
+    }
+
+    /// The source of the recording that runs, kept in the program that started it or the whole device.
+    fn source(&self) -> Source {
+        let app = self.recorder.shared.lock().unwrap().recording.as_ref().and_then(|active| active.app);
+        app.map_or(Source::Everything, |app| Source::Apps(app.ids()))
+    }
+
+    fn message(&mut self, message: Message) {
+        match message {
+            Message::Audio { channel, at_ns, samples } => {
+                let Some(live) = self.live.as_mut() else { return };
+                if self.recorder.shared.lock().unwrap().recording.as_ref().is_some_and(|active| active.paused.is_some()) {
+                    return;
+                }
+                let mut signals = Vec::new();
+                if std::mem::take(&mut live.resuming) {
+                    signals.push(Signal::Resumed { at_ms: live.pipeline.clock_ms(at_ns) });
+                }
+                signals.extend(live.pipeline.push(channel, at_ns, &samples));
+                Self::emit(&live.sink, signals);
+            }
+            Message::Event(event) => self.event(event),
+            Message::Ended => {}
+        }
+    }
+
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Processes(list) => {
+                self.processes = list;
+                self.detect();
+            }
+            Event::Route(route) => {
+                self.route = route;
+                if let Some(live) = self.live.as_mut() {
+                    live.pipeline.set_route(route);
+                    if route.microphone_is_cut() {
+                        self.warn(WARN_MICROPHONE_CUT);
+                    }
+                }
+            }
+            Event::Failed(channel, code) => {
+                if self.live.is_some() {
+                    self.warn(code);
+                } else if channel == Channel::Microphone {
+                    self.recorder.shared.lock().unwrap().error = Some(code);
+                }
+            }
+            Event::Ready | Event::Started | Event::Rebuilt(_) => {}
+        }
+    }
+
+    /// The detector sees the list again, and the recording that a program started sees whether it still listens.
+    fn detect(&mut self) {
+        let found = detect::meeting_in(&self.processes);
+        // The settings come from the app, which holds its own lock: never ask for them under ours.
+        let auto = self.recorder.settings().on_start == OnStart::Record;
+        let (detecting, recording, started_by) = {
+            let shared = self.recorder.shared.lock().unwrap();
+            (shared.detecting, shared.recording.is_some(), shared.recording.as_ref().and_then(|active| active.app))
+        };
+        if let Some(live) = self.live.as_mut() {
+            if let Some(app) = started_by {
+                match (found == Some(app), live.quiet_since) {
+                    (true, _) => live.quiet_since = None,
+                    (false, None) => live.quiet_since = Some(Instant::now()),
+                    (false, Some(_)) => {}
+                }
+            }
+        }
+        if !detecting {
+            return;
+        }
+        match self.detector.observe(Instant::now(), found, auto, recording) {
+            Some(Step::Ask(app)) => self.recorder.host().ask(app),
+            Some(Step::Withdraw) => self.recorder.host().withdraw(),
+            Some(Step::Record(app)) => self.record(app),
+            None => {}
+        }
+    }
+
+    fn timers(&mut self) {
+        if self.detector.expire(Instant::now()) {
+            self.recorder.host().withdraw();
+        }
+        if self.live.as_ref().and_then(|live| live.quiet_since).is_some_and(|since| since.elapsed() >= END_GRACE) {
+            self.end();
+        }
+    }
+
+    fn warn(&mut self, code: Code) {
+        if let Some(active) = self.recorder.shared.lock().unwrap().recording.as_mut() {
+            if active.warning == Some(code) {
+                return;
+            }
+            active.warning = Some(code);
+        }
+        self.recorder.host().warn(code);
+    }
+
+    /// Ends the recording that runs: the last frames go out, the meeting keeps its length, and the capture stops.
+    fn end(&mut self) {
+        let Some(mut live) = self.live.take() else {
+            // A recording that never started its capture heard nothing, so its meeting is not kept.
+            let abandoned = self.recorder.shared.lock().unwrap().recording.take();
+            if let Some(active) = abandoned {
+                let _ = self.recorder.vault.delete(&active.id);
+                self.recorder.host().changed();
+            }
+            return;
+        };
+        let mut signals = live.pipeline.finish();
+        signals.push(Signal::Ended { at_ms: live.pipeline.heard_ms() });
+        Self::emit(&live.sink, signals);
+        let _ = self.session.send(Command::Stop);
+        let finished = self.recorder.shared.lock().unwrap().recording.take();
+        if let Some(mut active) = finished {
+            active.meta.seconds = active.seconds();
+            // The meeting keeps what it has even when this fails.
+            let _ = self.recorder.vault.put_meta(&active.id, active.meta.clone());
+        }
+        self.recorder.host().changed();
+    }
+
+    /// A signal that the reader cannot take now is lost: the reader is behind, and memory must not grow.
+    fn emit(sink: &Sink, signals: Vec<Signal>) {
+        for signal in signals {
+            if let Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) = sink.try_send(signal) {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

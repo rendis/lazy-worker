@@ -26,6 +26,7 @@ const ACTIVITY: &str = "tray-activity";
 const CAFFEINATE: &str = "tray-caffeinate";
 const PROXY: &str = "tray-proxy";
 const MEETINGS: &str = "tray-meetings";
+const RECORD: &str = "tray-record";
 const QUIT: &str = "tray-quit";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -48,6 +49,8 @@ struct MenuState {
     caffeinate: ToolState,
     proxy: ToolState,
     meetings: ToolState,
+    /// A meeting is being recorded. It shows as a running tool, even while detection is off.
+    recording: bool,
 }
 
 impl MenuState {
@@ -95,11 +98,12 @@ impl MenuState {
             caffeinate,
             proxy,
             meetings,
+            recording: statuses.meetings.recording,
         })
     }
 
     fn has_active_tool(&self) -> bool {
-        self.activity.active || self.caffeinate.active || self.proxy.active || self.meetings.active
+        self.activity.active || self.caffeinate.active || self.proxy.active || self.meetings.active || self.recording
     }
 
     fn labels(&self) -> Labels {
@@ -115,6 +119,8 @@ impl MenuState {
             stop_proxy,
             start_meetings,
             stop_meetings,
+            start_recording,
+            stop_recording,
         ) = if self.spanish {
             (
                 "Abrir panel",
@@ -128,6 +134,8 @@ impl MenuState {
                 "Detener servidor proxy",
                 "Detectar reuniones",
                 "Dejar de detectar reuniones",
+                "Grabar reunión",
+                "Detener grabación",
             )
         } else {
             (
@@ -142,6 +150,8 @@ impl MenuState {
                 "Stop Proxy Server",
                 "Detect Meetings",
                 "Stop Detecting Meetings",
+                "Record Meeting",
+                "Stop Recording",
             )
         };
         let tool_label = |tool: ToolState, start: &str, stop: &str| {
@@ -177,6 +187,7 @@ impl MenuState {
             caffeinate: tool_label(self.caffeinate, start_caffeinate, stop_caffeinate),
             proxy: tool_label(self.proxy, start_proxy, stop_proxy),
             meetings: tool_label(self.meetings, start_meetings, stop_meetings),
+            record: if self.recording { stop_recording } else { start_recording },
         }
     }
 }
@@ -191,6 +202,7 @@ struct Labels {
     caffeinate: String,
     proxy: String,
     meetings: String,
+    record: &'static str,
 }
 
 struct Controls {
@@ -206,6 +218,7 @@ struct Controls {
     caffeinate: MenuItem<tauri::Wry>,
     proxy: MenuItem<tauri::Wry>,
     meetings: MenuItem<tauri::Wry>,
+    record: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
     rendered: Mutex<MenuState>,
 }
@@ -265,6 +278,8 @@ impl Controls {
         self.proxy.set_enabled(state.proxy.supported)?;
         self.meetings.set_text(labels.meetings)?;
         self.meetings.set_enabled(state.meetings.supported)?;
+        self.record.set_text(labels.record)?;
+        self.record.set_enabled(state.meetings.supported)?;
         if rendered.has_active_tool() != state.has_active_tool() {
             let tray = app
                 .tray_by_id(TRAY_ID)
@@ -296,6 +311,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         caffeinate: item(CAFFEINATE, &labels.caffeinate, state.caffeinate.supported)?,
         proxy: item(PROXY, &labels.proxy, state.proxy.supported)?,
         meetings: item(MEETINGS, &labels.meetings, state.meetings.supported)?,
+        record: item(RECORD, labels.record, state.meetings.supported)?,
         quit: item(QUIT, labels.quit, true)?,
         rendered: Mutex::new(state.clone()),
     };
@@ -315,6 +331,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         &controls.caffeinate,
         &controls.proxy,
         &controls.meetings,
+        &controls.record,
         &PredefinedMenuItem::separator(app)?,
         &controls.quit,
     ])?;
@@ -361,6 +378,7 @@ pub fn refresh(app: &AppHandle) {
 }
 
 enum Action {
+    Record(bool),
     StartSelected,
     SetActive(ToolId, bool),
 }
@@ -382,6 +400,7 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             return;
         }
         START_SELECTED => Action::StartSelected,
+        RECORD => Action::Record(!app.state::<Controls>().rendered.lock().unwrap().recording),
         ACTIVITY | CAFFEINATE | PROXY | MEETINGS => {
             let controls = app.state::<Controls>();
             let rendered = controls.rendered.lock().unwrap().clone();
@@ -397,8 +416,23 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
 
     let app = app.clone();
     async_runtime::spawn_blocking(move || {
+        // Starting a recording can wait for Touch ID, so it runs with no lock of the app held.
+        if let Action::Record(start) = action {
+            let recorder = app.state::<Controller>().lock().ok().map(|tools| tools.meetings.recorder());
+            if let Some(recorder) = recorder {
+                if start {
+                    if let Err(code) = recorder.start(crate::platform::Source::Everything, None) {
+                        recorder.warn(code);
+                    }
+                } else {
+                    recorder.stop();
+                }
+            }
+            return refresh(&app);
+        }
         if let Ok(mut tools) = app.state::<Controller>().lock() {
             match action {
+                Action::Record(_) => {}
                 Action::StartSelected => {
                     tools.start_selected();
                 }

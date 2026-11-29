@@ -4,6 +4,7 @@
 //! - `settings`: the rows of the Ajustes tab, saved in the preferences file.
 //! - `model`: the shapes of the library that the vault stores and the library view (S6) shows.
 //! - `vault`: the encrypted file where every meeting lives (S1), behind Touch ID and the Keychain.
+//! - `capture`, `detect`, `recorder`: what this device hears of a meeting, how it notices one, and the recording (S2).
 //! - this file: the tool (`Meetings`, its status for the header) and `run`, which answers every `Meetings*` request
 //!   of `dispatch::Request`. A request whose stage is not built answers `NOT_YET`.
 //!
@@ -11,7 +12,10 @@
 //! transcribed, only the person at this device starts a recording (`Access::LocalOnly`), and no log, title or
 //! notification holds the content of a meeting: ids only.
 
+pub mod capture;
+pub mod detect;
 pub mod model;
+pub mod recorder;
 pub mod settings;
 pub mod vault;
 
@@ -20,6 +24,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{sync::Arc, time::Instant};
 
+pub use recorder::Recorder;
 pub use settings::Settings;
 pub use vault::Vault;
 
@@ -40,6 +45,8 @@ pub struct Status {
     pub seconds_left: Option<u64>,
     pub elapsed_seconds: Option<u64>,
     pub error: Option<&'static str>,
+    /// A recording runs. The tool can be off while one does: detection and recording are separate.
+    pub recording: bool,
 }
 
 /// A recording that runs now.
@@ -49,6 +56,8 @@ pub struct Recording {
     pub id: String,
     pub seconds: u64,
     pub paused: bool,
+    /// Something that stops the recording from hearing the person or the meeting, as a message key.
+    pub warning: Option<&'static str>,
 }
 
 /// What the Meetings view reads about this device: whether it supports meetings and why not, whether detection is
@@ -68,13 +77,25 @@ pub struct State {
 pub struct Meetings {
     support: Arc<dyn platform::MeetingSupport>,
     vault: Arc<Vault>,
-    /// When detection turned on. Detection itself is built in S2.
+    recorder: Arc<Recorder>,
+    /// When detection turned on.
     detecting: Option<Instant>,
 }
 
 impl Meetings {
-    pub fn new(support: Arc<dyn platform::MeetingSupport>, vault: Arc<Vault>) -> Self {
-        Self { support, vault, detecting: None }
+    pub fn new(support: Arc<dyn platform::MeetingSupport>, vault: Arc<Vault>, audio: Arc<dyn platform::MeetingAudio>) -> Self {
+        let recorder = Recorder::new(audio, vault.clone());
+        Self { support, vault, recorder, detecting: None }
+    }
+
+    /// The recorder. A caller clones it and works with no lock of the app held: starting waits for the vault.
+    pub fn recorder(&self) -> Arc<Recorder> {
+        self.recorder.clone()
+    }
+
+    /// Since when detection runs. It stops by itself when the audio cannot open.
+    fn detecting_since(&self) -> Option<Instant> {
+        self.detecting.filter(|_| self.recorder.detecting())
     }
 
     /// The vault. A caller clones it and works with no lock of the app held: a prompt for Touch ID can take a while.
@@ -84,26 +105,28 @@ impl Meetings {
 
     pub fn status(&self) -> Status {
         Status {
-            mode: if self.detecting.is_some() { "manual" } else { "off" },
+            mode: if self.detecting_since().is_some() { "manual" } else { "off" },
             supported: self.support.support().is_supported(),
             seconds_left: None,
-            elapsed_seconds: self.detecting.map(|since| since.elapsed().as_secs()),
-            error: None,
+            elapsed_seconds: self.detecting_since().map(|since| since.elapsed().as_secs()),
+            error: self.recorder.error(),
+            recording: self.recorder.recording().is_some(),
         }
     }
 
     /// Turns meeting detection on or off. A device that does not support meetings stays off.
     pub fn set_active(&mut self, active: bool) {
-        self.detecting = match (active, self.detecting) {
+        self.detecting = match (active, self.detecting_since()) {
             (true, None) if self.support.support().is_supported() => Some(Instant::now()),
             (true, current) => current,
             (false, _) => None,
         };
+        self.recorder.set_detecting(self.detecting.is_some());
     }
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting.is_some(), recording: None, models: model::Models::default(), vault: self.vault.state() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: model::Models::default(), vault: self.vault.state() }
     }
 }
 
@@ -135,12 +158,26 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
             engine.validate()?;
             save(controller, |current| current.engine = engine)
         }
-        // S2: capture and detection.
+        // Capture and detection. The recorder works with no lock of the app held: starting waits for the vault.
         StartMeetingRecording => {
-            if controller.lock().map_err(|_| "workerUnavailable")?.meetings.state().supported { Err(NOT_YET) } else { Err(UNSUPPORTED) }
+            let recorder = recorder_of(controller)?;
+            // Everything the device plays, and the microphone: a call that nothing detected, or a meeting in a room.
+            json(recorder.start(platform::Source::Everything, None)?)
         }
-        StopMeetingRecording | MarkMeetingMoment => Err(NOT_YET),
-        PauseMeetingRecording { paused: _paused } | AnswerMeetingPrompt { record: _paused } => Err(NOT_YET),
+        StopMeetingRecording => {
+            recorder_of(controller)?.stop();
+            Ok(Value::Null)
+        }
+        PauseMeetingRecording { paused } => {
+            recorder_of(controller)?.pause(paused)?;
+            Ok(Value::Null)
+        }
+        AnswerMeetingPrompt { record } => {
+            recorder_of(controller)?.answer(record);
+            Ok(Value::Null)
+        }
+        // S4: the mark.
+        MarkMeetingMoment => Err(NOT_YET),
         // S5: engines and local models.
         TestMeetingEngine => Err(NOT_YET),
         DownloadMeetingModel { model: _model } => Err(NOT_YET),
@@ -214,6 +251,15 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
     }
 }
 
+/// The recorder of a device that supports meetings.
+fn recorder_of(controller: &Controller) -> Result<Arc<Recorder>, &'static str> {
+    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    if !tools.meetings.state().supported {
+        return Err(UNSUPPORTED);
+    }
+    Ok(tools.meetings.recorder())
+}
+
 /// The vault and the settings, read under the lock of the app, which is released before the caller works.
 fn vault_of(controller: &Controller) -> Result<(Arc<Vault>, Settings), &'static str> {
     let tools = controller.lock().map_err(|_| "workerUnavailable")?;
@@ -247,7 +293,7 @@ mod tests {
     fn meetings(support: Support) -> Meetings {
         let system = fake::system();
         let vault = Vault::new(std::env::temp_dir().join("lw-meetings-unused"), system.secrets, system.verification, system.session_activity);
-        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault))
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio)
     }
 
     #[test]
