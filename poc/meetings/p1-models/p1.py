@@ -4,13 +4,14 @@
 # dependencies = [
 #   "numpy>=1.26",
 #   "sherpa-onnx==2.0.3",
+#   "num2words==0.5.14",
 # ]
 # ///
 """P1 harness for the Meetings tool: compare transcription models on one audio file.
 
 Commands:
   fetch [candidate ...]           download the pinned models in models.lock and check them
-  run <audio.wav> <reference.txt> [--only a,b] [--name NAME]
+  run <audio.wav> <reference.txt> [--only a,b] [--name NAME] [--lang en|es|mix] [--cpu]
                                   run every candidate whose models are present, write results/<name>.md
   smoke                           make two synthetic clips with `say` and run them
 
@@ -71,6 +72,13 @@ CANDIDATES = [
     {"name": "whisper-large-v3-turbo", "runtime": "whisper.cpp", "files": ["ggml-large-v3-turbo.bin"]},
     {"name": "parakeet-tdt-0.6b-v3", "runtime": "sherpa-onnx",
      "files": ["sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"]},
+    # Variants for checks, run only when named in --only. Their models are the ones of the base candidate.
+    {"name": "parakeet-tdt-0.6b-v3-whole", "runtime": "sherpa-onnx", "base": "parakeet-tdt-0.6b-v3",
+     "files": ["sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"], "whole": True, "extra": True},
+    {"name": "whisper-large-v3-chunks", "runtime": "whisper.cpp", "base": "whisper-large-v3",
+     "files": ["ggml-large-v3.bin"], "chunks": True, "extra": True},
+    {"name": "whisper-large-v3-turbo-chunks", "runtime": "whisper.cpp", "base": "whisper-large-v3-turbo",
+     "files": ["ggml-large-v3-turbo.bin"], "chunks": True, "extra": True},
     {"name": "gemma-4-e2b", "runtime": "llama.cpp",
      "files": ["gemma-4-E2B-it-Q8_0.gguf", "mmproj-gemma-4-E2B-it-Q8_0.gguf"],
      "system": None, "prompt": GEMMA_PROMPT},
@@ -153,7 +161,7 @@ def extract(entry: dict, archive: Path) -> bool:
 
 
 def candidate_paths(c: dict) -> list[Path] | None:
-    folder = models_root() / c["name"]
+    folder = models_root() / c.get("base", c["name"])
     paths = [folder / f for f in c["files"]]
     return paths if all(p.exists() for p in paths) else None
 
@@ -207,14 +215,60 @@ def chunks_at_pauses(samples: np.ndarray) -> list[tuple[int, int]]:
 
 # ---------------------------------------------------------------- word error rate
 
-def normalize(text: str) -> list[str]:
+# Hesitations only. Spanish "este", "pues" and "bueno" are real words too, so they stay.
+FILLERS = {"uh", "um", "umm", "hmm", "hm", "mm", "mmm", "mhm", "huh", "er", "erm", "ah", "eh", "ehm", "em"}
+ES_HINT = {"el", "la", "los", "las", "de", "del", "que", "y", "en", "por", "para", "con", "una", "un", "es",
+           "se", "lo", "al", "más", "millones", "euros", "año", "años", "señor", "señora"}
+EN_HINT = {"the", "and", "of", "to", "is", "that", "it", "we", "you", "in", "for", "this", "on", "be", "are",
+           "million", "euros", "year", "years", "percent"}
+
+
+def number_words(tok: str, lang: str) -> str:
+    from num2words import num2words
+
+    m = re.fullmatch(r"(\d+)(st|nd|rd|th)", tok)
+    if m and lang == "en":
+        return num2words(int(m.group(1)), lang="en", to="ordinal")
+    m = re.fullmatch(r"(\d+)[.,](\d+)", tok)
+    if m:  # a decimal; thousands separators are gone already
+        point = "point" if lang == "en" else "coma"
+        return f"{num2words(int(m.group(1)), lang=lang)} {point} " + \
+            " ".join(num2words(int(d), lang=lang) for d in m.group(2))
+    if tok.isdigit():
+        return num2words(int(tok), lang=lang)
+    return tok
+
+
+def normalize(text: str, lang: str = "en", fillers: bool = True) -> list[str]:
+    """Lowercase, no punctuation, no tags, numbers as words in the language of the reference.
+
+    `lang` is "en", "es" or "mix"; for "mix", each number takes the language of the words around it.
+    """
     text = unicodedata.normalize("NFC", text.lower())
-    text = "".join(ch if unicodedata.category(ch)[0] in "LN" else " " for ch in text)
-    return text.split()
+    text = re.sub(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|<[^>]*>", " ", text)  # [blank_audio], (laughs), {vocalsound}
+    text = re.sub(r"[\u2019\u2018'`]", "", text)  # it's -> its on both sides
+    text = re.sub(r"(?<=\d)[,.](?=\d{3}\b)", "", text)  # 1,000 / 1.000 -> 1000
+    text = re.sub(r"(?<=\d)\s*%", " %", text)
+    text = re.sub(r"(?<=\d)(?=[a-z])", " ", text) if lang != "en" else text  # 20h -> 20 h
+    toks = re.findall(r"\d+(?:[.,]\d+)?(?:st|nd|rd|th)?|%|[^\W\d_]+|\d+", text)
+    out = []
+    for i, tok in enumerate(toks):
+        lg = lang
+        if lang == "mix" and (tok[0].isdigit() or tok == "%"):
+            near = toks[max(0, i - 4):i + 5]
+            lg = "es" if sum(t in ES_HINT for t in near) > sum(t in EN_HINT for t in near) else "en"
+        if tok == "%":
+            out += ["percent"] if lg == "en" else ["por", "ciento"]
+        elif tok[0].isdigit():
+            words = number_words(tok, lg)
+            out += "".join(ch if unicodedata.category(ch)[0] == "L" else " " for ch in words).split()
+        else:
+            out.append(tok)
+    return out if fillers else [w for w in out if w not in FILLERS]
 
 
-def wer(reference: str, hypothesis: str) -> float:
-    ref, hyp = normalize(reference), normalize(hypothesis)
+def wer(reference: str, hypothesis: str, lang: str = "en", fillers: bool = True) -> float:
+    ref, hyp = normalize(reference, lang, fillers), normalize(hypothesis, lang, fillers)
     prev = list(range(len(hyp) + 1))
     for i, r in enumerate(ref, 1):
         cur = [i] + [0] * len(hyp)
@@ -242,11 +296,28 @@ class Failed(Exception):
     pass
 
 
+OPTS = {"cpu": False}  # --cpu: no GPU in whisper.cpp and llama.cpp (sherpa-onnx runs on the CPU anyway)
+
+
 def run_whisper(c: dict, paths: list[Path], audio: Path, work: Path) -> dict:
+    """The whole file, language detected once. The -chunks variant passes the pause chunks as files to one
+    process, so the model loads once and each chunk detects its own language."""
     out = work / c["name"]
     cmd = ["/usr/bin/time", "-l", shutil.which("whisper-cli") or "whisper-cli",
-           "-m", str(paths[0]), "-f", str(audio), "-l", "auto", "-nt", "-otxt", "-of", str(out),
-           "-t", str(min(8, os.cpu_count() or 4))]
+           "-m", str(paths[0]), "-l", "auto", "-nt", "-otxt",
+           "-t", str(min(8, os.cpu_count() or 4))] + (["-ng"] if OPTS["cpu"] else [])
+    chunk_dir = None
+    if c.get("chunks"):
+        chunk_dir = Path(tempfile.mkdtemp(prefix="p1-chunks-", dir=work))
+        samples = read_wav(audio)
+        files = []
+        for i, (a, b) in enumerate(chunks_at_pauses(samples)):
+            f = chunk_dir / f"{i:05d}.wav"
+            f.write_bytes(wav_bytes(samples[a:b]))
+            files += ["-f", str(f)]
+        cmd += files
+    else:
+        cmd += ["-f", str(audio), "-of", str(out)]
     t0 = time.monotonic()
     p = subprocess.run(cmd, capture_output=True, text=True)
     wall = time.monotonic() - t0
@@ -254,22 +325,32 @@ def run_whisper(c: dict, paths: list[Path], audio: Path, work: Path) -> dict:
         raise Failed(tail(p.stderr))
     load = re.search(r"load time =\s*([\d.]+) ms", p.stderr)
     load_s = float(load.group(1)) / 1000 if load else 0.0
+    if chunk_dir:
+        texts = [f.with_name(f.name + ".txt").read_text().strip() for f in sorted(chunk_dir.glob("*.wav"))]
+        langs = re.findall(r"auto-detected language: (\w+)", p.stderr)
+        for f in chunk_dir.iterdir():
+            f.unlink()
+        chunk_dir.rmdir()
+        return {"text": " ".join(texts), "load": load_s, "work": wall - load_s, **parse_time_l(p.stderr),
+                "note": "languages " + ",".join(f"{l}:{langs.count(l)}" for l in sorted(set(langs)))}
+    langs = re.findall(r"auto-detected language: (\w+)", p.stderr)
     return {"text": out.with_suffix(".txt").read_text(), "load": load_s, "work": wall - load_s,
-            **parse_time_l(p.stderr)}
+            **parse_time_l(p.stderr), **({"note": f"language {langs[0]}"} if langs else {})}
 
 
 def run_sherpa(c: dict, paths: list[Path], audio: Path, work: Path) -> dict:
     out = work / f"{c['name']}.json"
     cmd = ["/usr/bin/time", "-l", sys.executable, "-I", str(Path(__file__)), "_sherpa",
-           str(paths[0]), str(audio), str(out)]
+           str(paths[0]), str(audio), str(out), "whole" if c.get("whole") else "chunks"]
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
-        raise Failed(tail(p.stderr))
+        errors = [l for l in p.stderr.splitlines() if "Error" in l]  # the usage lines of `time` come last
+        raise Failed(errors[-1].strip() if errors else tail(p.stderr))
     res = json.loads(out.read_text())
     return {**res, **parse_time_l(p.stderr)}
 
 
-def sherpa_worker(model_dir: str, audio: str, out: str) -> None:
+def sherpa_worker(model_dir: str, audio: str, out: str, mode: str = "chunks") -> None:
     import sherpa_onnx
 
     d = Path(model_dir)
@@ -282,7 +363,7 @@ def sherpa_worker(model_dir: str, audio: str, out: str) -> None:
     samples = read_wav(Path(audio))
     t0 = time.monotonic()
     texts = []
-    for a, b in chunks_at_pauses(samples):
+    for a, b in chunks_at_pauses(samples) if mode == "chunks" else [(0, len(samples))]:
         s = rec.create_stream()
         s.accept_waveform(SAMPLE_RATE, samples[a:b].astype(np.float32) / 32768.0)
         rec.decode_stream(s)
@@ -319,6 +400,8 @@ def run_llama(c: dict, paths: list[Path], audio: Path, work: Path) -> dict:
     cmd = ["/usr/bin/time", "-l", shutil.which("llama-server") or "llama-server",
            "-m", str(paths[0]), "--mmproj", str(paths[1]), "--host", sock, "--offline", "--no-webui",
            "-c", "8192", "-np", "1", "--reasoning", "off"]  # Gemma 4 E4B thinks by default and runs out of tokens.
+    if OPTS["cpu"]:
+        cmd += ["--device", "none", "-ngl", "0", "--no-mmproj-offload"]
     with log.open("w") as logf:
         proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT)
     t0 = time.monotonic()
@@ -411,7 +494,9 @@ def machine() -> str:
     return f"{sysctl('machdep.cpu.brand_string')}, {mem:.0f} GiB, macOS {platform.mac_ver()[0]}, {platform.machine()}"
 
 
-def run(audio: Path, reference: Path, only: list[str], name: str | None) -> Path:
+def run(audio: Path, reference: Path, only: list[str], name: str | None, lang: str = "en") -> Path:
+    """Rows of candidates that this call does not run are kept from the last call with the same name,
+    in results/<name>/rows.json, so one candidate can be run again alone."""
     samples = read_wav(audio)
     duration = len(samples) / SAMPLE_RATE
     ref_text = reference.read_text()
@@ -419,46 +504,64 @@ def run(audio: Path, reference: Path, only: list[str], name: str | None) -> Path
     RESULTS.mkdir(exist_ok=True)
     work = RESULTS / name  # transcripts and logs, ignored by git
     work.mkdir(exist_ok=True)
-    rows = []
+    store = work / "rows.json"
+    saved = json.loads(store.read_text()) if store.exists() else {}
     for c in CANDIDATES:
-        if only and c["name"] not in only:
+        if (only and c["name"] not in only) or (not only and c.get("extra")):
             continue
         paths = candidate_paths(c)
-        row = {"c": c}
+        row = {"device": "CPU only" if OPTS["cpu"] else "default (Metal GPU for whisper.cpp and llama.cpp)"}
         if not paths:
             row["status"] = "models missing (run `./p1.py fetch`)"
         else:
             row["size"] = disk_size(paths)
             print(f"run {c['name']} ...", flush=True)
+            load_before = os.getloadavg()[0]
             try:
                 res = RUNNERS[c["runtime"]](c, paths, audio, work)
                 (work / f"{c['name']}.txt").write_text(res["text"] + "\n")
-                row.update(res, status="ok" + (f" ({res['note']})" if "note" in res else ""), wer=wer(ref_text, res["text"]), rtf=res["work"] / duration)
+                row.update(res, status="ok" + (f" ({res['note']})" if "note" in res else ""),
+                           wer=wer(ref_text, res["text"], lang), wer_nf=wer(ref_text, res["text"], lang, False),
+                           rtf=res["work"] / duration)
+                row.pop("text")
             except Failed as e:
                 row["status"] = f"failed: {e}"[:300]
+            row["loadavg"] = [round(load_before, 1), round(os.getloadavg()[0], 1)]
+            row["date"] = dt.datetime.now().isoformat(timespec="minutes")
         print(f"  {row['status']}" + (f"  WER {row['wer']:.1%}  RTF {row['rtf']:.3f}" if "wer" in row else ""))
-        rows.append(row)
+        saved[c["name"]] = row
+    store.write_text(json.dumps(saved, indent=1) + "\n")
 
+    ref_words = len(normalize(ref_text, lang))
     lines = [f"# P1 results: {name}", "",
              f"- Audio: `{audio.name}`, {duration:.1f} s, {len(chunks_at_pauses(samples))} chunks at pauses "
-             f"(max {CHUNK_MAX_S:.0f} s; whisper.cpp takes the whole file)",
+             f"(max {CHUNK_MAX_S:.0f} s; whisper.cpp takes the whole file unless the name ends in -chunks)",
+             f"- Reference: `{reference.name}`, {ref_words} words after normalization ({lang})",
              f"- Machine: {machine()}",
-             f"- Date: {dt.datetime.now().isoformat(timespec='minutes')}",
              f"- Runtimes: {versions()}", "",
-             "WER: words, lowercase, no punctuation. RTF: transcription time / audio length, model load "
-             "excluded (shown apart). Memory: `/usr/bin/time -l` of the runtime process.", "",
-             "| Candidate | Runtime | WER | RTF | Load | Peak RSS | Peak footprint | Size on disk | Intel Mac | Status |",
-             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"]
-    for r in rows:
-        c = r["c"]
+             "WER: lowercase, no punctuation, no tags such as `[BLANK_AUDIO]` or `{vocalsound}`, apostrophes "
+             "dropped (it's = its), digits written as words in the reference language (num2words). "
+             "WER-nf: the same without hesitations (" + ", ".join(sorted(FILLERS)) + ") on both sides. "
+             "RTF: transcription time / audio length, model load excluded (shown apart). "
+             "Memory: `/usr/bin/time -l` of the runtime process. Load avg: 1-minute load before and after "
+             "the run (other work can share the machine).", "",
+             "| Candidate | Runtime | Device | WER | WER-nf | RTF | Load | Peak RSS | Peak footprint | Size on disk "
+             "| Load avg | Date | Status |",
+             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |"]
+    for c in CANDIDATES:
+        r = saved.get(c["name"])
+        if not r:
+            continue
         ok = r["status"].startswith("ok")
         lines.append("| " + " | ".join([
-            c["name"], c["runtime"],
-            f"{r['wer']:.1%}" if ok else "-", f"{r['rtf']:.3f}" if ok else "-",
+            c["name"], c["runtime"], "CPU" if r["device"] == "CPU only" else "default",
+            f"{r['wer']:.1%}" if ok else "-", f"{r['wer_nf']:.1%}" if ok else "-", f"{r['rtf']:.3f}" if ok else "-",
             f"{r['load']:.1f} s" if ok else "-", gb(r.get("rss")), gb(r.get("footprint")), gb(r.get("size")),
-            INTEL_NOTE[c["runtime"]], r["status"].replace("|", "/")]) + " |")
+            " / ".join(map(str, r.get("loadavg", []))) or "-", r.get("date", "-"),
+            r["status"].replace("|", "/")]) + " |")
+    lines += ["", "Intel Mac: " + "; ".join(f"{k}: {v}" for k, v in INTEL_NOTE.items()) + "."]
     for n, why in SKIPPED:
-        lines.append(f"| {n} | - | - | - | - | - | - | - | - | skipped: {why} |")
+        lines.append(f"Skipped: {n}: {why}")
     out = RESULTS / f"{name}.md"
     out.write_text("\n".join(lines) + "\n")
     print(f"wrote {out}")
@@ -496,12 +599,12 @@ def smoke() -> None:
         [read_wav(audio_dir / "smoke-es.wav"), pause, read_wav(audio_dir / "smoke-en.wav")])))
     (audio_dir / "smoke-mix.txt").write_text(SMOKE["smoke-es"][1] + " " + SMOKE["smoke-en"][1] + "\n")
     for name in (*SMOKE, "smoke-mix"):
-        run(audio_dir / f"{name}.wav", audio_dir / f"{name}.txt", [], name)
+        run(audio_dir / f"{name}.wav", audio_dir / f"{name}.txt", [], name, {"smoke-es": "es", "smoke-en": "en"}.get(name, "mix"))
 
 
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "_sherpa":
-        sherpa_worker(*sys.argv[2:5])
+        sherpa_worker(*sys.argv[2:6])
         return
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -512,12 +615,15 @@ def main() -> None:
     r.add_argument("reference", type=Path)
     r.add_argument("--only", default="", help="comma-separated candidate names")
     r.add_argument("--name", help="results/<name>.md (default: audio file name)")
+    r.add_argument("--lang", default="en", choices=["en", "es", "mix"], help="language of the reference, for numbers")
+    r.add_argument("--cpu", action="store_true", help="no GPU in whisper.cpp and llama.cpp")
     sub.add_parser("smoke")
     a = ap.parse_args()
     if a.cmd == "fetch":
         fetch(a.candidates)
     elif a.cmd == "run":
-        run(a.audio, a.reference, [x for x in a.only.split(",") if x], a.name)
+        OPTS["cpu"] = a.cpu
+        run(a.audio, a.reference, [x for x in a.only.split(",") if x], a.name, a.lang)
     else:
         smoke()
 
