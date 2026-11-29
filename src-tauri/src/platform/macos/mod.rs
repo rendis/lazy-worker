@@ -10,6 +10,7 @@ mod install;
 mod jobs;
 pub mod local;
 mod login_item;
+mod meeting_audio;
 mod meetings;
 mod notifier;
 mod power;
@@ -46,6 +47,7 @@ pub fn system() -> System {
         login_item: login_item::adapter(),
         settings: settings::adapter(),
         meeting_support,
+        meeting_audio: meeting_audio::adapter(),
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),
         install: install::adapter(),

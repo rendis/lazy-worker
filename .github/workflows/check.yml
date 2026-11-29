@@ -26,6 +26,8 @@ jobs:
           workspaces: |
             src-tauri
             scripts/release-verifier
+      # The echo canceller of Meetings builds WebRTC from its own sources.
+      - run: brew install meson ninja
       - run: npm ci
       # System-specific code stays under src-tauri/src/platform/. The allowlist only shrinks.
       - run: npm run check:platform
@@ -68,7 +70,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev pkg-config meson ninja-build
       - run: npm ci
       - run: npm run build
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --all-targets
