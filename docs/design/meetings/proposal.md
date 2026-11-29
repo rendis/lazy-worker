@@ -52,6 +52,36 @@ Accepted limits, stated to the user in plain words:
 - "Keep only the summary" removes the full transcript and its pictures. It cannot be undone, so the app asks first, in that place.
 - Models come in named tiers (Light, Balanced, Best quality). The app recommends one for the machine. At most three, all tested.
 
+## Version 1, decided on 2026-11-29
+
+The owner chose the simplest version that keeps the best quality, for their own use first and the team later.
+
+- **Platform:** Apple silicon, macOS 14.2 or later. No Intel, no macOS 12 or 13, no model tiers. First Mac: the owner's M3 with 16 GB.
+- **Transcription stays on the Mac, always.** Whisper large-v3-turbo, cut at pauses (2 GB, about 2 points of error above the best model in P1). Audio never leaves the Mac and is never stored.
+- **The text work runs where the user chooses:**
+  - "On this Mac": Gemma 4 E4B, fully local.
+  - "My AI account": the user's subscription through its official command-line tool (`codex exec` with a ChatGPT plan, `claude -p`, `gemini -p`), or an API key (OpenRouter, OpenAI, Anthropic) kept in the Keychain by the existing providers module. No unofficial use of subscription tokens. Copilot only if it has an official path (to check).
+  - In "My AI account" mode the transcript text and the meeting pictures go to that provider. The app says so plainly before the user turns it on. Local is the default.
+- **Route:** the provider call leaves directly, or through a paired Mac with the existing relay and Pass-through (the key stays on that Mac; TLS goes end to end). Same rules and same disclaimer as the rest of Lazy Worker.
+- **Two views of one meeting:**
+  - **Transcript:** clean and corrected, who said what, with times and pictures.
+  - **Extract:** what matters (decisions, pending items with owner and date, open questions, key points), without the small talk. Every item links to the transcript segments it comes from. Hovering or clicking an item highlights those segments; one item can cite several moments of the meeting.
+- **Speaker names:** a diarization model splits the voices; the app reads the highlighted speaker's name on the meeting window and proposes "Person 1 is <name>?". A name is set only when the user confirms (test P8 running).
+
+### How the model is used
+
+Each transcript segment gets a stable id (meeting, time, speaker). The model never sees more than it needs:
+
+1. **Live, per chunk:** clean the new text (punctuation, joins, lists). Input: the new segments plus a short tail of the document. Output: only the new part.
+2. **At the end:** extract from the whole clean transcript (an hour is about 15,000 tokens, small and cheap for a hosted model). Output: structured items, each with the segment ids it rests on.
+3. **Check before showing:** every cited id must exist, and each item shows the quoted lines it cites. An item with no valid source is dropped. Model output is shown as text only.
+
+### Version 2 (not now)
+
+- A running extract during the meeting (points and agreements so far), using the same items and links.
+- Telling the user when someone asks them something, with the context.
+- Sharing meetings with paired Macs and the team.
+
 ## Pipeline
 
 1. **Detect.** Core Audio reports that another process uses the microphone (the ECOS watcher did this with `IsRunningSomewhere`, and names the process on macOS 14+).
