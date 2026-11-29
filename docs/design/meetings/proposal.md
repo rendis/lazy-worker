@@ -79,7 +79,19 @@ Candidates, all kept until the test decides:
 | Format, pictures, summary | Gemma 4 E2B or E4B, an LFM2 text model | speed on Intel |
 | Search | an embedding model | a change of model forces a new index |
 
-Starting pick: Parakeet v3 to transcribe plus Gemma 4 for the text work. If Gemma 4 E4B transcribes Spanish almost as well as Parakeet, use one model for both.
+Decided after P1 (real speech: an AMI meeting, VoxPopuli Spanish, a mix) and P6 (live formatting):
+
+| Tier | Transcribe | Format | Why |
+| --- | --- | --- | --- |
+| Best quality (Apple silicon, 16 GB or more) | Gemma 4 E4B | Gemma 4 E4B, live | Lowest error on the meeting (22.8%) and the mix (12.5%), 9.4% on Spanish; the only model that formats well live; one model and one runtime for both roles |
+| Balanced (Apple silicon, 8 GB) | Whisper large-v3-turbo, cut at pauses | Gemma 4 E4B after the meeting, if memory allows | About 2 points above E4B on each file, 2 GB, fast |
+| Light (Intel, CPU only) | Parakeet v3, cut at pauses | after the meeting | The only model fast enough without a GPU (0.037 of real time on CPU); best on Spanish (7.7%), but drops short replies and overlapping speech in meetings (34.3%) |
+
+Rules found on the way:
+- Always cut audio at pauses into chunks under 30 s. Whisper on a whole file repeats phrases and detects the language once (79 to 88% error); Parakeet's ONNX export fails on files over about 6.6 minutes.
+- LFM2.5-Audio is out: it translates real Spanish speech into English.
+- Gemma 4 runs with reasoning off, or it spends its tokens thinking.
+- Not verified: a real Intel Mac and a base Apple silicon chip (estimates only), live latency of a chunk (up to 28 s to close), language switches inside one sentence.
 
 Before a model enters a tier, read its license for redistribution and commercial use. (New in this review.)
 
