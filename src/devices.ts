@@ -1154,9 +1154,14 @@ export function mountDevices(host: Host) {
     const logCount = h("span", { class: "setting-note" });
     const logList = h("ol", { class: "proxy-log device-log-list", "data-mode": "log" });
     const logBody = tabBody(logList, bind(h("p", { class: "setting-note" }), "remoteLogNote"));
-    // With remote access off, the paired Macs stay, but none of them can connect: a line says so, and their rows dim.
-    const pausedNote = note();
-    const controllersBody = tabBody(pausedNote.root, controllerRows);
+    // With remote access off, the paired Macs stay, but none of them can connect: a warning says so and leads to the
+    // place that turns it on, and their rows dim and take no input, so nothing reads as active.
+    const pausedText = bind(h("span", {}), "controllersPaused");
+    const pausedLabel = bind(h("span", {}), "controllersPausedGo");
+    const pausedGo = h("button", { type: "button", class: "access-action" }, icon("power"), pausedLabel);
+    pausedGo.addEventListener("click", () => revealAccess?.());
+    const pausedBox = collapse(h("div", { class: "controllers-paused" }, icon("lock-keyhole"), pausedText, pausedGo));
+    const controllersBody = tabBody(pausedBox.root, controllerRows);
     let logDrawn = -1;
 
     const cutLabel = h("span", { class: "setting-label" }, t("cutAll"));
@@ -1295,8 +1300,9 @@ export function mountDevices(host: Host) {
         controllerList.sync(data.controllers);
         controllersBody.say(data.controllers.length === 0 ? t("noControllers") : "");
         const paused = data.remoteAccess.remoteLogin === "off" && data.controllers.length > 0;
-        pausedNote.set(paused ? t("controllersPaused") : "");
+        pausedBox.set(paused);
         controllerRows.toggleAttribute("data-paused", paused);
+        controllerRows.inert = paused;
         const reason = data.socket.error;
         socketNote.set(data.socket.listening ? "" : fill(t("socketUnavailable"), {
           reason: reason && Object.prototype.hasOwnProperty.call(messages.en, reason) ? t(reason as Message) : reason ?? "",
@@ -2589,12 +2595,11 @@ export function mountDevices(host: Host) {
   async function checkReach(id: string): Promise<boolean | undefined> {
     reaching.add(id);
     try {
+      // The answer says whether the device can be used: it answers, and it lets this Mac in. A change reads the list
+      // again, which says why, so a device that removed this Mac or turned its remote access off says so at once.
       const online = await desktop.checkDevice(id);
       const device = overview?.devices.find(item => item.id === id);
-      if (device && device.online !== online) {
-        device.online = online;
-        render();
-      }
+      if (device && (device.online === true && !device.refusal) !== online) void refresh();
       return online;
     } catch {
       return undefined;
@@ -3379,7 +3384,7 @@ export function mountDevices(host: Host) {
       !item.self && mailbox.root, !item.self && forget.root, !item.self && confirm, chevron());
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
     const body = h("div", { class: "collapse" }, content.root);
-    deviceDisclosure(item.id, head, name, body, item.self);
+    const toggle = deviceDisclosure(item.id, head, name, body, item.self);
     const root = h("div", { class: "device" }, head, body);
     return {
       root,
@@ -3391,18 +3396,27 @@ export function mountDevices(host: Host) {
         const device = current.data as RemoteDevice;
         latestRemote = device;
         const asking = confirming === `forget:${device.id}`;
-        if (!asking) setText(confirmText, t(device.online === true ? "forgetConfirm" : "forgetConfirmOffline"));
+        if (!asking) setText(confirmText, t(device.refusal === "denied" ? "forgetConfirmDenied"
+          : device.online === true ? "forgetConfirm" : "forgetConfirmOffline"));
         // The mailbox is always there. Until that device allows it for this one, it is off and says where to turn it on.
         const box = mailboxOf({ device: device.id });
         const normal = [state, refreshButton.root, open.root, screen.root, files.root, mailbox.root, forget.root];
         only([...normal, confirm], asking ? [confirm] : normal);
         // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
-        // A device that allows it but was not reached keeps the button on, so what came before stays readable.
-        mailbox.set(box?.unread ?? 0, box?.granted === true ? undefined
-          : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name }));
         const checking = refreshing.has(device.id);
         const refusal = device.refusal ?? undefined;
+        const why = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
+        // A device that allows it but was not reached keeps the button on, so what came before stays readable. A
+        // device that refuses this Mac takes no message either.
+        mailbox.set(box?.unread ?? 0, why ?? (box?.granted === true ? undefined
+          : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name })));
+        // A device that refuses this Mac has nothing to open: it closes, and only Check again and Forget stay, until
+        // it lets this Mac in again. The person decides whether to forget it.
+        const locked = why !== undefined;
+        if (locked && isOpen(`r:${device.id}`)) setOpen(`r:${device.id}`, false);
+        toggle.disabled = locked;
+        head.toggleAttribute("data-locked", locked);
         // A device that refuses this Mac is not one to use, even when it answers on the network.
         const usable = device.online === true && refusal === undefined;
         state.toggleAttribute("data-on", usable && !checking);
@@ -3410,7 +3424,6 @@ export function mountDevices(host: Host) {
         fadeText(state, checking ? t("deviceChecking")
           : refusal === "denied" ? t("deviceDenied") : refusal === "remoteOff" ? t("deviceRemoteOff")
             : t(device.online === true ? "deviceOnline" : "deviceOffline"));
-        const why = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
         if (why) setTip(state, why);
         else state.removeAttribute("data-tip");
         state.tabIndex = why ? 0 : -1;

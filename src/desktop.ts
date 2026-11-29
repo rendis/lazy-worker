@@ -2143,7 +2143,7 @@ export const desktop = {
       checkedAt: Math.floor(Date.now() / 1000),
     };
   },
-  /** Checks now whether a device that this one controls answers. */
+  /** Checks now whether a device that this one controls answers and lets this Mac in. */
   async checkDevice(id: string): Promise<boolean> {
     if (native) return call("checkDevice", { id });
     await new Promise(resolve => setTimeout(resolve, 700));
@@ -2154,7 +2154,8 @@ export const desktop = {
       previewOldChecked = true;
       return true;
     }
-    return device.online === true;
+    // A device that refuses this Mac (`?denied`, `?remote-off`) cannot be used.
+    return device.online === true && !device.refusal;
   },
   /** Opens a window of ten minutes and returns the code to show. The permissions are those this device grants. */
   async openPairing(permissions: PairingPermissions): Promise<OpenedPairing> {

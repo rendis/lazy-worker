@@ -92,6 +92,11 @@
 .device[data-leaving] .option-info[data-tip]::after { left: auto; right: -4px; }
 .device-chevron.lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
 .device-head[data-open] .device-chevron { transform: rotate(90deg); }
+/* A device that refuses this Mac has nothing to open: no hover, a dim name and chevron, and only its own buttons work. */
+.device-head[data-locked]:hover { background: transparent; }
+.device-head > :is(.device-kind, .device-name, .device-chevron) { transition: opacity var(--motion-fast) ease; }
+.device-head[data-locked] > :is(.device-kind, .device-name, .device-chevron) { opacity: .5; }
+.device-head[data-locked] .device-toggle { cursor: default; }
 
 .device-body { margin-inline-start: 13px; }
 .pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
@@ -119,9 +124,18 @@
    words: the chips show icons first, then the level too, where Custom keeps its count. Each button keeps its words in
    its tip. `fit` in `src/devices.ts` picks the stage from widths measured on a copy of the row (`.row-probe`). */
 .controller-row .device-row-text { flex: 1 1 0; min-width: 0; }
-/* With remote access off, a paired Mac cannot connect: its name and state dim, and its controls stay as they are. */
-.controller-row > :is(.device-kind, .device-row-text) { transition: opacity var(--motion-fast) ease; }
-.device-rows[data-paused] .controller-row > :is(.device-kind, .device-row-text) { opacity: .5; }
+/* With remote access off, a paired Mac cannot connect: a warning says so above the rows, and the rows dim and take no
+   input (`inert`), so no control reads as active. */
+.controller-row { transition: opacity var(--motion-fast) ease; }
+.device-rows[data-paused] .controller-row { opacity: .4; }
+.controllers-paused {
+  display: flex; align-items: center; gap: 12px; margin-block: 8px 6px; padding: 10px 12px 10px 14px;
+  border: 1px solid var(--warning-border); border-radius: 10px; background: var(--warning-panel);
+  color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.4;
+}
+.controllers-paused > .lucide { flex: none; width: 20px; height: 20px; color: var(--warning); }
+.controllers-paused > span { flex: 1; min-width: 0; }
+.controllers-paused > .access-action { flex: none; }
 .controller-row:is([data-compact="chips"], [data-compact="all"]) .chip-label, .permission-chip[data-long] .chip-label,
 .controller-row[data-compact="all"] .level-word { display: none; }
 .controller-row:is([data-compact="chips"], [data-compact="all"]) .permission-chip { padding-inline: 8px; }
@@ -155,8 +169,10 @@
 .app-icon img { display: block; width: 100%; height: 100%; }
 .app-icon .lucide { width: 20px; height: 20px; color: var(--secondary); }
 
-.permission-chips { display: grid; flex: none; grid-template-columns: repeat(3, auto); gap: 6px; justify-items: stretch; }
-.permission-chips > .tip { display: grid; min-width: 0; }
+/* Flex, not a grid of auto columns: WebKit of macOS 12 keeps the width of a column after its label hides, until a hover
+   lays it out again. */
+.permission-chips { display: flex; flex: none; gap: 6px; }
+.permission-chips > .tip { display: flex; flex: none; min-width: 0; }
 /* A tip is as tall as its hint, and a hidden tip still counts for the scroll area. From the third controller on, tips open upward, so
    they stay inside the panel instead of making it scroll or being cut at its bottom edge. */
 .device-rows > .collapse:nth-child(n+3) > div > .controller-row .tip[data-tip]::after { top: auto; bottom: calc(100% + 8px); }
@@ -273,7 +289,7 @@
 .device-access { align-items: start; }
 /* A question in a row of Access takes no more room than a button there: its words wrap, so the state beside it
    keeps its own lines. */
-.device-access .device-confirm { max-width: 236px; }
+.device-access .device-confirm { max-width: 320px; }
 .device-access .device-confirm .setting-note { min-width: 0; white-space: normal; }
 .device-access > .lucide { margin-block-start: 2px; }
 .guide-window { grid-template-rows: auto minmax(0, 1fr) auto; }

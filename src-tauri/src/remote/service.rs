@@ -364,6 +364,11 @@ fn leave_unsupported(code: &str) -> bool {
     matches!(code, "badRequest" | "argumentsInvalid")
 }
 
+/// True when the device refuses this Mac's key: it already took it out, so nothing is left to ask there.
+fn already_left(code: &str) -> bool {
+    code == "sshDenied"
+}
+
 /// True when a device was not asked for its tailnet address within `TAILNET_EVERY`.
 fn tailnet_due(asked: Option<Instant>, now: Instant) -> bool {
     asked.is_none_or(|asked| now.saturating_duration_since(asked) >= TAILNET_EVERY)
@@ -605,8 +610,8 @@ impl Service {
         }
     }
 
-    /// Checks now whether a device that this one controls answers. A working session counts as
-    /// an answer. It can wait a few seconds, so call it off the main thread.
+    /// Checks now whether a device that this one controls answers and lets this Mac in. A working
+    /// session counts as an answer. It can wait a few seconds, so call it off the main thread.
     pub fn check_device(&self, id: &str) -> Result<bool, &'static str> {
         let Ok(Running {
             controlled: Ok(store),
@@ -617,6 +622,11 @@ impl Service {
         };
         let device = store.get(id).ok_or("notPaired")?;
         let reachable = store.check_now(&device);
+        // A device that is there but refuses this Mac is not one to use: its session goes, so nothing reads it on.
+        if store.refusal(id).is_some() {
+            self.running()?.clients.close(id);
+            return Ok(false);
+        }
         Ok(reachable || self.running()?.clients.connected(id))
     }
 
@@ -1559,6 +1569,7 @@ impl Service {
         let stopped = device.destination().and_then(|destination| ssh::stop_master(&running.layout, &destination, &device_id));
         let (detail, forgotten) = match asked {
             Ok(()) => ("left", Forgotten { remove_on_device: false, pending: false }),
+            Err(code) if already_left(code) => ("alreadyLeft", Forgotten { remove_on_device: false, pending: false }),
             Err(code) if leave_unsupported(code) => ("removeThere", Forgotten { remove_on_device: true, pending: false }),
             // The pinned host key stays, so only this device can take the request later.
             Err(_) => match running.leaving.as_ref().map_err(|code| *code).and_then(|leaving| leaving.add(device.clone())) {
@@ -1668,13 +1679,14 @@ impl Service {
             for destination in device.destinations().unwrap_or_default() {
                 let at = Controlled { host: destination.host().to_owned(), ..device.clone() };
                 answer = running.leave_clients.call_within(&at, &serde_json::json!({ "command": "leaveDevice" }), LEAVE_WAIT).map(|_| ());
-                if answer.is_ok() || answer.is_err_and(leave_unsupported) {
+                if answer.is_ok() || answer.is_err_and(|code| leave_unsupported(code) || already_left(code)) {
                     break;
                 }
             }
             running.leave_clients.close(&device.id);
             let detail = match answer {
                 Ok(()) => "left",
+                Err(code) if already_left(code) => "alreadyLeft",
                 Err(code) if leave_unsupported(code) => "removeThere",
                 Err(_) => continue,
             };
