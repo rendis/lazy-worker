@@ -37,8 +37,6 @@ export const releases: readonly Release[] = [
         es: "Cada cambio en el panel ahora aparece y se va de forma suave, de una vista a otra." },
       { en: "The screen and the terminal of another device now go through Lazy Worker, encrypted end to end.",
         es: "La pantalla y la terminal de otro dispositivo ahora pasan por Lazy Worker, cifradas de extremo a extremo." },
-      { en: "Your devices find each other on Tailscale too, when they are on different networks.",
-        es: "Tus dispositivos también se encuentran por Tailscale cuando están en redes distintas." },
       { en: "Stronger protection between devices. If a device shows its SSH protection as outdated, press Update SSH protection there.",
         es: "Más protección entre dispositivos. Si un dispositivo muestra su protección SSH como desactualizada, presiona Actualizar la protección SSH en él." },
       { en: "Activity and Caffeinate are together under Awake. Choose how long Activity runs, and whether it keeps the Mac awake.",
