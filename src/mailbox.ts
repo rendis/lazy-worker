@@ -4,6 +4,7 @@ import { messages, type Language, type Message } from "./messages";
 import { age, formatCountdown, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
 import { fill } from "./dom";
+import { splitLinks } from "./links";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -157,6 +158,25 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     work.then(() => refresh()).catch(code => showError(code));
   }
 
+  /** Sets a message as text nodes, with its web links as links that open in the browser through the app. */
+  function renderText(node: HTMLElement, text: string): void {
+    node.replaceChildren(...splitLinks(text).map(({ text: part, url }) => {
+      if (!url) return document.createTextNode(part);
+      const link = document.createElement("a");
+      link.className = "mailbox-link";
+      link.href = url;
+      link.rel = "noopener noreferrer";
+      link.title = url;
+      link.textContent = part;
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        error.hidden = true;
+        desktop.openLink(url).catch(code => showError(code));
+      });
+      return link;
+    }));
+  }
+
   function build(item: MailboxItem): Row {
     const root = document.createElement("li");
     const bubble = document.createElement("div");
@@ -242,7 +262,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     row.root.toggleAttribute("data-failed", item.status === "failed");
     row.text.hidden = !isText;
     row.file.hidden = isText;
-    if (isText && row.text.textContent !== item.text) row.text.textContent = item.text;
+    if (isText && row.text.textContent !== item.text) renderText(row.text, item.text ?? "");
     let iconChanged: string | undefined;
     row.root.toggleAttribute("data-secret", item.secret);
     if (!isText) {

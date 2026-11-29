@@ -22,6 +22,7 @@ mod discovery;
 mod documents;
 mod install;
 mod jobs;
+mod links;
 mod login_item;
 mod notifier;
 mod power;
@@ -76,6 +77,7 @@ pub use discovery::{Announced, Announcement, Discovery, ServiceKind};
 pub use documents::{BackupExclusion, Documents};
 pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
+pub use links::Links;
 pub use login_item::LoginItem;
 pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
 pub use power::{AwakeHold, KeepAwake, Power};
@@ -131,6 +133,7 @@ pub struct Capabilities {
     pub clipboard: bool,
     pub login_item: bool,
     pub settings: bool,
+    pub links: bool,
 }
 
 impl Capabilities {
@@ -161,6 +164,7 @@ pub struct System {
     pub login_item: Arc<dyn LoginItem>,
     pub settings: Arc<dyn SystemSettings>,
     pub install: Arc<dyn Install>,
+    pub links: Arc<dyn Links>,
     pub capabilities: Capabilities,
 }
 
@@ -185,6 +189,7 @@ mod tests {
         assert_eq!(system.capabilities(), Capabilities::none());
         assert_eq!(system.secrets.get(SecretName { service: "s", account: "a" }).ok(), Some(None));
         assert_eq!(system.clipboard.write("text", true), Err(UNSUPPORTED));
+        assert_eq!(system.links.open("https://example.com/"), Err(UNSUPPORTED));
         assert!(system.processes.list_own().is_empty());
         assert!(!system.power.on_charger());
     }

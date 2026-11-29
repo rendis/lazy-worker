@@ -11,6 +11,18 @@ export type Release = { version: string; date: string; changes: readonly Change[
 
 export const releases: readonly Release[] = [
   {
+    version: "0.9.1",
+    date: "2026-11-29",
+    changes: [
+      { en: "Links in mailbox messages open in your browser when you select them.",
+        es: "Los enlaces de los mensajes del buzón se abren en tu navegador al seleccionarlos." },
+      { en: "Your devices find each other on Tailscale too, when they are on different networks.",
+        es: "Tus dispositivos también se encuentran por Tailscale cuando están en redes distintas." },
+      { en: "The mailbox texts in Spanish say Buzón everywhere.",
+        es: "Los textos del buzón dicen Buzón en todas partes." },
+    ],
+  },
+  {
     version: "0.9.0",
     date: "2026-11-29",
     changes: [

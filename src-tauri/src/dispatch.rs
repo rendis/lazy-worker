@@ -321,6 +321,9 @@ pub enum Request {
     ActionCommandLine { command: String, #[serde(default)] copy: bool },
     /// Puts text on the pasteboard of the person at this window. The webview cannot after an awaited call.
     CopyText { text: String },
+    /// Opens a web link from a mailbox message in the default browser of the person at this window.
+    /// The address came from another device, so `links::validate` checks it again.
+    OpenLink { url: String },
     /// The page of the window that sends it has painted, so that window may show. It names no
     /// window: the one that sent it is the only one it shows.
     WindowReady,
@@ -634,6 +637,8 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
+            // Only the person at this device opens a link, in the browser of this Mac.
+            | Self::OpenLink { .. }
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
             | Self::CheckDevice { .. }
@@ -822,6 +827,7 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
+            | Self::OpenLink { .. }
             | Self::CheckDevice { .. }
             | Self::BeginUpload { .. }
             | Self::WriteFileChunk { .. }
@@ -899,7 +905,7 @@ impl Request {
     /// arm: a new request must say where it runs.
     pub fn runs_on_viewer(&self) -> bool {
         match self {
-            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::WindowReady => true,
+            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::OpenLink { .. } | Self::WindowReady => true,
             Self::SetHubShare { .. } | Self::SetHubShares { .. } | Self::GetHubShares | Self::CheckHubPassThrough { .. } => false,
             Self::GetPreferences
             | Self::GetFirstRun
@@ -1776,6 +1782,10 @@ async fn run(
             }
         }
         Request::CopyText { text } => crate::clipboard::write(&text).map(|()| Value::Null),
+        Request::OpenLink { url } => {
+            crate::links::validate(&url)?;
+            app.state::<crate::platform::System>().links.open(&url).map(|()| Value::Null)
+        }
         // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
         Request::WindowReady => Err("notPermitted"),
         Request::ListNotifications => json(app.state::<inbox::Inbox>().list()),
@@ -3807,6 +3817,7 @@ mod tests {
             json!({"command": "getSystemLanguage"}),
             json!({"command": "getViewer"}),
             json!({"command": "copyText", "args": {"text": "x"}}),
+            json!({"command": "openLink", "args": {"url": "https://example.com/"}}),
             json!({"command": "windowReady"}),
         ];
         for value in viewer {
@@ -3866,6 +3877,20 @@ mod tests {
             Request::ShellCommand { copy: false, .. }
         ));
         assert!(crate::clipboard::write(&"a".repeat(crate::clipboard::MAX_TEXT + 1)).is_err());
+    }
+
+    #[test]
+    fn only_the_person_here_opens_a_link() {
+        let preferences = Preferences::default();
+        let open = request(json!({"command": "openLink", "args": {"url": "https://example.com/"}}));
+        assert!(!open.is_read());
+        let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+        for origin in [NONE, CONTROL, ACTIONS, all] {
+            assert_eq!(allowed(origin, &open, &preferences), Err("localOnly"));
+        }
+        assert_eq!(allowed(Origin::Local, &open, &preferences), Ok(()));
+        // A window that controls a device opens the link in the browser of the person who sits at it.
+        assert_eq!(plan(&Route::Device(DEVICE.into()), &open), Plan::Here);
     }
 
     #[test]
