@@ -1,0 +1,10 @@
+{
+  "request": "Mockup for a design proposal of the Meetings tool of the app Lazy Worker. A macOS desktop: a generic video call window fills most of the screen (a grid of four fictional participants, one tile highlighted with a green border labeled 'Laura Méndez', a shared slide titled 'Plan Q1'). In the top right corner, a small floating panel of Lazy Worker, about 360 px wide, semi-opaque cream, titled 'Reunión en curso' with a small red recording dot and a timer '12:41'. It shows the live transcript, newest at the bottom: 'Tú · 12:38 — Entonces cerramos la fecha del lanzamiento.' / 'Laura Méndez · 12:39 — Sí, el 15 de enero, y Pedro revisa los precios.' / 'Persona 2 · 12:40 — Yo puedo ayudar con la demo.' Below, two small buttons: 'Ocultar' and 'Detener'. The panel is small and unobtrusive. Style: a realistic macOS desktop app UI mockup, flat and clean, light theme. Warm cream panel background #f3efe4, title bar #eae6de, navy text #122538, secondary text #556675, slate blue primary buttons #395067 with white text, terracotta selected choices #9a5946, thin line borders, rounded corners, SF Pro system font, generous spacing, no emoji. All interface text in Spanish exactly as quoted, spelled correctly. All people and companies are fictional.",
+  "edit": null,
+  "select": null,
+  "references": [],
+  "size": "1600x1000",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T16:34:04"
+}
