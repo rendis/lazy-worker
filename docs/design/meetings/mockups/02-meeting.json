@@ -1,10 +1,12 @@
 {
-  "request": "Change only one word: the selected tab 'Extracto' in the right column becomes 'Resumen'. Keep everything else exactly as it is.",
-  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/02-meeting.png",
+  "request": "Screenshot of a past meeting in the Meetings tool of Lazy Worker. This must look like a real screenshot of the shipped app, not a wireframe or mockup. Copy the attached screenshot exactly for everything outside the main content: the same title bar with the app mark and \"Lazy Worker\" in the center and the bell at the right, the same dark navy gradient sidebar, the same cream gradient main area, the same fonts, sizes, spacing, card style, segmented controls, switches and power button. Sidebar items in Spanish, in this order: \"Herramientas\", \"Despierto\", \"IA\", \"Reuniones\" (selected, terracotta, with a calendar icon), \"Dispositivos\", and \"Ajustes\" at the bottom. All text in Spanish exactly as quoted, spelled correctly. People are fictional. No connecting lines, no arrows, no annotations. Main content: a back chevron and 'Reuniones' at the top left, and a '…' icon button at the top right. Big bold title 'Revisión del plan Q1'. Under it in gray: '28 nov 2026 · 45 min · Carlos, Laura, Pedro y tú'. A row of chips: 'Proyecto: Lanzamiento Q1' with a chevron, 'Producto', 'Q1', '+ Etiqueta'. A slim notice row with a terracotta dot: '1 voz sin nombre' and a link 'Nombrar'. A segmented control like 'Server | Client' with icons: 'Resumen' (selected) | 'Transcripción' | 'Notas'. Content of Resumen in one wide card: groups with small uppercase gray labels. 'DECISIONES': 'Lanzamiento el 15 de enero' with a small gray chip at the right '2 momentos'. 'PENDIENTES': a row with an empty checkbox 'Pedro revisa los precios' and at the right 'Pedro · 10 ene'; a row with a checked checkbox 'Enviar acta al equipo'. 'PREGUNTAS ABIERTAS': '¿Quién presenta la demo?'. 'PUNTOS CLAVE': 'El precio actual deja poco margen en el plan básico'. Calm, spacious.",
+  "edit": null,
   "select": null,
-  "references": [],
-  "size": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ref-module.png"
+  ],
+  "size": "1600x1050",
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T16:49:21"
+  "generated": "2026-11-29T17:06:46"
 }

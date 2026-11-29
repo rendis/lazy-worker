@@ -6,14 +6,14 @@ Change from the earlier plan: the running summary during the meeting moves into 
 
 ## Mockups
 
-Generated images for discussion, not final design (prompts in the `.json` next to each image):
+Generated images for discussion, built on screenshots of the real app (prompts in the `.json` next to each image). They are not final design.
 
 1. [The Meetings panel](mockups/05-list.png)
-2. [The floating window over a call](mockups/01-live.png) and [its three sizes and modes](mockups/06-floating-modes.png)
+2. [The floating window over a call, compact](mockups/01-live.png) and [its modes and sizes: split Ambos, Compacto, Mínimo](mockups/06-floating-modes.png)
 3. [A live meeting in the app](mockups/07-live-in-app.png)
-4. [A past meeting, with tags and the linked summary](mockups/02-meeting.png)
-5. [Confirming a speaker name](mockups/03-name-voice.png)
-6. [Settings](mockups/04-settings.png)
+4. [A past meeting: summary, tags, project](mockups/02-meeting.png)
+5. [Confirming a speaker name](mockups/03-name-voice.png) (older style, to redo)
+6. Settings: [General](mockups/09-settings-general.png), [Modelos](mockups/04-settings.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
 
 ## Places
 
@@ -57,7 +57,7 @@ It opens when recording starts, in the size and corner the user left last time. 
 | --- | --- | --- |
 | Texto | the live transcript, newest at the bottom | following who says what |
 | Resumen | the running summary: points, agreements, pending items | knowing where the meeting stands without reading |
-| Ambos | summary on top, the last lines of the transcript below | the default |
+| Ambos | a split panel: transcript on the left, summary on the right | the default |
 
 The summary updates every one or two minutes. A new item glows for a moment, so the eye catches it without reading everything again.
 
@@ -65,11 +65,13 @@ The summary updates every one or two minutes. A new item glows for a moment, so 
 
 | Size | Looks like | Why |
 | --- | --- | --- |
-| Expandido | a tall panel with the chosen mode | reading |
-| Compacto | one line: the last thing said | keeping an eye on it while presenting or taking notes |
-| Mínimo | a pill: red dot and timer | only knowing it is recording |
+| Expandido | the chosen mode at full size (split in Ambos) | reading |
+| Compacto | the last five transcript lines; new lines push the old ones up; the user can scroll back, and the list follows again when they stop touching it | keeping an eye on it while presenting or taking notes |
+| Mínimo | a pill: red dot, timer, a small live waveform | only knowing it is recording |
 
 Click the pill or the expand icon to grow it. Drag it anywhere; it snaps to a corner.
+
+Look: Apple's Liquid Glass (macOS 26): translucent, blurred, minimal, with the red dot as the only strong color. The controls appear when the pointer is over the window, so at rest it shows only text. On macOS versions before 26 it falls back to the system's blurred material.
 
 ### Buttons
 
@@ -97,14 +99,16 @@ One view, the same for a live and a past meeting. There are no modes here: the a
 - Live only: Marcar momento, Pausar, Detener, the same as in the floating window.
 - Past only: the "…" menu (below).
 
-**Left: Transcripción**
+Live, the transcript and the summary sit side by side. For a past meeting the panel shows one at a time with a switch "Resumen · Transcripción · Notas", because the panel has a fixed size and the summary is what the user opens a past meeting for.
+
+**Transcripción**
 - Who said what, with the time, and the pictures of the meeting window beside the moment they were taken. Click a picture to enlarge it.
 - Search inside the meeting.
 - Click "Persona 1" to give that voice a name. When the app has seen the name on the meeting screen, it proposes it ("¿Persona 1 es Laura Méndez?"); the name is set only when the user confirms. A banner "2 voces sin nombre · Nombrar" lists the ones left.
 
-**Right: Resumen / Notas**
+**Resumen / Notas**
 - **Resumen** (live: "Resumen en vivo"; after the meeting, the final one): Decisiones, Pendientes, Preguntas abiertas, Puntos clave.
-  - Each item shows "2 fragmentos": hover highlights those lines in the transcript; click scrolls to them. An item can come from several moments.
+  - Each item shows "2 momentos". Live, hovering highlights those lines in the transcript beside it. In a past meeting, a click opens the quoted lines in a small popover with "Ver en la transcripción", which switches to the transcript and highlights them. An item can come from several moments.
   - Pending items have a checkbox, owner and date, so the user can follow them up.
   - Edit or delete an item: the summary is the user's document in the end.
   - "Rehacer el resumen" after naming voices or fixing text.
@@ -143,7 +147,26 @@ What the user sees when they click "Reuniones".
 
 ## 6. Settings (inside the tool)
 
-Rows as in every tool: Transcripción (on this device, fixed), Ordenar y resumir (on this device or my AI account), Cuenta, Salida (direct or through another device), Al detectar una reunión (ask or always record), Imágenes de la reunión (on/off), Ocultar si capturan la pantalla (on/off), Voces conocidas (list, rename, delete).
+The tool has two tabs at the top, "Reuniones" and "Ajustes", like the Proxy tool. Ajustes uses the same card and tab bar as the app's Settings, with four tabs. Every row has an icon, a label, one line on what it does, and the control at the end.
+
+| Tab | Row | Control | Why |
+| --- | --- | --- | --- |
+| General | Al detectar una reunión | Preguntar · Grabar siempre | the user decides calmly, once |
+| General | Ventana flotante | Texto · Resumen · Ambos | the mode it opens in |
+| General | Imágenes de la reunión | switch | some users do not want pictures |
+| General | Idioma | Español e inglés (detected per sentence) | the transcription model needs no choice; this only sets the summary language |
+| General | Voces conocidas | Administrar | rename or delete voices; they stay on this device |
+| Modelos | Transcripción | status and "Comprobar" | always on this device; shows the model and its size |
+| Modelos | Ordenar y resumir | Este dispositivo · Mi cuenta de IA | the only real model choice |
+| Modelos | Cuenta | list: Codex (ChatGPT plan), Claude, Gemini, OpenRouter, other API keys | uses what the user already pays for |
+| Modelos | Modelo local | Descargar / Eliminar, with size | only for "Este dispositivo" |
+| Conexión | Salida | Directa · A través de otro dispositivo (pick the device) | the user's own network rules |
+| Conexión | Probar | button | shows that the account answers before a meeting needs it |
+| Privacidad | Ocultar si graban la pantalla | switch | protects content when another app captures the screen |
+| Privacidad | Bloquear reuniones | after screen lock or N minutes | the vault closes when the user is away |
+| Privacidad | Desbloquear con Touch ID | switch | quick and safe |
+| Privacidad | Frase de recuperación | Crear frase | without it, a lost device loses the meetings |
+| Privacidad | Guardar transcripciones | Siempre · 30 días · 7 días | after that only the summary stays |
 
 ## What is not in version 1
 
