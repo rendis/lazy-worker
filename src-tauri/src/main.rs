@@ -48,7 +48,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -288,6 +288,8 @@ fn main() {
                     system.meeting_support.clone(),
                     Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone())),
                     system.meeting_audio.clone(),
+                    system.transcriber.clone(),
+                    directory.join("models"),
                 ),
                 lid: lid::Lid::new(directory.clone()),
                 #[cfg(unix)]
@@ -325,9 +327,21 @@ fn main() {
             // The recorder reads the settings from the app when it needs them, and never under its own locks.
             if let Ok(tools) = controller.lock() {
                 let settings = Arc::downgrade(&controller);
-                tools.meetings.recorder().set_settings(Arc::new(move || {
+                let read: Arc<dyn Fn() -> meetings::Settings + Send + Sync> = Arc::new(move || {
                     settings.upgrade().and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().meetings)).unwrap_or_default()
+                });
+                tools.meetings.recorder().set_settings(read.clone());
+                tools.meetings.transcription().set_settings(read);
+            }
+            // The live view hears each new segment as it is written, and the person hears why a recording cannot be written.
+            if let Ok(tools) = controller.lock() {
+                let handle = app.handle().clone();
+                let transcription = tools.meetings.transcription();
+                transcription.set_events(Arc::new(move |event| {
+                    let _ = handle.emit_to("main", "meeting-transcript", event);
                 }));
+                let recorder = tools.meetings.recorder();
+                transcription.set_warning(Arc::new(move |code| recorder.host().warn(code)));
             }
             app.manage(controller);
             // The panel is made hidden and shows once its page has painted.

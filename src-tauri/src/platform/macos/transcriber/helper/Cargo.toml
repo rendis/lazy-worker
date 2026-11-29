@@ -1,0 +1,25 @@
+[package]
+name = "meetings-models"
+version = "0.1.0"
+edition = "2021"
+description = "The model helper of Meetings: Whisper and the voice models, in a sandbox with no network"
+license = "MIT"
+
+# The helper builds on its own: the app's build script runs cargo here and signs the result with the sandbox.
+[workspace]
+
+[dependencies]
+meetings-wire = { path = "../../../../../helpers/wire" }
+# whisper.cpp with Metal, linked statically (`GGML_METAL_EMBED_LIBRARY`: the helper loads no file after it starts).
+whisper-rs = { version = "0.16", features = ["metal"] }
+# sherpa-onnx with onnxruntime, linked statically (its build script downloads the official static archive of the
+# release that the crate names; `SHERPA_ONNX_ARCHIVE_DIR` points it at a local copy).
+sherpa-onnx = "2.0.3"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "debuginfo"
+codegen-units = 4
+panic = "abort"

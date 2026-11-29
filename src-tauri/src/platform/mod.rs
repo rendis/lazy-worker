@@ -34,6 +34,7 @@ mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
+mod transcriber;
 mod user_session;
 mod verification;
 
@@ -96,6 +97,8 @@ pub use session_activity::SessionActivity;
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::Terminal;
+#[allow(unused_imports)]
+pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, Transcriber, Voice};
 pub use user_session::UserSession;
 pub use verification::{UserVerification, VERIFY_DENIED, VERIFY_UNAVAILABLE};
 // What the vault of Meetings needs to keep a secret off the disk and out of swap (see `unix/secure.rs`).
@@ -179,6 +182,7 @@ pub struct System {
     pub settings: Arc<dyn SystemSettings>,
     pub meeting_support: Arc<dyn MeetingSupport>,
     pub meeting_audio: Arc<dyn MeetingAudio>,
+    pub transcriber: Arc<dyn Transcriber>,
     pub verification: Arc<dyn UserVerification>,
     pub session_activity: Arc<dyn SessionActivity>,
     pub install: Arc<dyn Install>,

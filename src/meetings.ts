@@ -50,6 +50,7 @@ export function mountMeetings(host: Host) {
   const renders: (() => void)[] = [];
   let counter = 0;
   const uid = () => `meetings-label-${++counter}`;
+  let pollTimer = 0;
 
   const change = (apply: (current: MeetingsSettings) => MeetingsSettings) => host.update(apply);
 
@@ -147,6 +148,11 @@ export function mountMeetings(host: Host) {
     const names = row("id-card", "meetingsVoiceNames", "meetingsVoiceNamesNote", undefined, "label");
     names.root.append(toggle(names.label, () => settings.proposeNames, proposeNames => change(current => ({ ...current, proposeNames }))));
 
+    const spoken = row("languages", "meetingsSpokenLanguage", "meetingsSpokenLanguageNote");
+    spoken.root.append(select(spoken.label, [
+      ["auto", "meetingsSpokenAuto"], ["es", "meetingsLanguageEs"], ["en", "meetingsLanguageEn"], ["mixed", "meetingsSpokenMixed"],
+    ] as const, () => settings.spokenLanguage, spokenLanguage => change(current => ({ ...current, spokenLanguage }))));
+
     const language = row("globe", "meetingsSummaryLanguage", "meetingsSummaryLanguageNote");
     language.root.append(select(language.label, [
       ["asSpoken", "meetingsLanguageAsSpoken"], ["es", "meetingsLanguageEs"], ["en", "meetingsLanguageEn"],
@@ -159,7 +165,7 @@ export function mountMeetings(host: Host) {
     manage.disabled = true;
     const manageTip = bind(h("span", { class: "tip" }, manage), "meetingsLater", "data-tip");
     known.root.append(manageTip);
-    general.append(start.root, floating.root, live.root, screens.root, names.root, language.root, known.root);
+    general.append(start.root, floating.root, live.root, screens.root, names.root, spoken.root, language.root, known.root);
   }
 
   // --- Intelligence --------------------------------------------------------------------------------------------------
@@ -173,14 +179,23 @@ export function mountMeetings(host: Host) {
     const transcription = row("mic", "meetingsTranscription", "meetingsTranscriptionNote");
     dynamicNote(transcription.note!, "meetingsTranscriptionNote", () => ({ size: size(state?.models.transcription.bytes ?? 0) }));
     const status = h("span", { class: "meetings-model-status" });
-    const download = action("download", "meetingsDownload", () => desktop.downloadMeetingModel("transcription"));
+    const download = action("download", "meetingsDownload", async () => {
+      await desktop.downloadMeetingModel("transcription");
+      await api.refresh();
+    });
     transcription.root.append(h("span", { class: "meetings-end" }, download, status));
     renders.push(() => {
-      const model = state?.models.transcription.status ?? "missing";
+      const current = state?.models.transcription;
+      const model = current?.status ?? "missing";
       status.dataset.status = model;
-      status.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"),
-        h("span", {}, t(model === "ready" ? "meetingsModelReady" : model === "downloading" ? "meetingsModelDownloading" : "meetingsModelMissing")));
+      // A download that failed says why, until the next one starts.
+      const words = model === "ready" ? t("meetingsModelReady")
+        : model === "downloading" ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * (current?.done ?? 0) / Math.max(1, current?.bytes ?? 1)) })
+        : t(current?.error ? (current.error as Message) : "meetingsModelMissing");
+      status.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"), h("span", {}, words));
       download.hidden = model !== "missing";
+      // The bar of the download is its percent in words; the view reads the state again until the download ends.
+      status.setAttribute("aria-live", "polite");
       download.disabled = !enabled;
       host.refreshIcons();
     });
@@ -470,6 +485,9 @@ export function mountMeetings(host: Host) {
       for (const apply of renders) apply();
       showSupport();
       showRecording();
+      // A download shows its progress, so the state is read again while one runs.
+      window.clearTimeout(pollTimer);
+      if (state.models.transcription.status === "downloading") pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
     },
   };
   return api;

@@ -1,0 +1,229 @@
+//! What the app and a model helper (`src/platform/macos/transcriber/helper`) say to each other. Both sides link this crate, so the
+//! bytes cannot drift apart. Later helpers (the local engine of S5) reuse the frames.
+//!
+//! The helper has no network, no socket and no file name it may open. It reads requests from its standard input and
+//! writes answers to its standard output, and the model files arrive as open descriptors (`FIRST_MODEL_FD` and up).
+//!
+//! A frame is `[kind: u8][length: u32 little endian][payload]`, at most `MAX_FRAME` bytes. The length is checked
+//! before anything is allocated, so a broken peer cannot make either side take memory.
+//! - Kind `REQUEST`, to the helper: `[json length: u32][json of Request][f32 little endian samples]`.
+//! - Kind `ANSWER`, from the helper: the JSON of `Answer`.
+//!
+//! A frame of another kind, or one that does not parse, ends the session: the stream cannot be trusted past it.
+
+use serde::{Deserialize, Serialize};
+use std::io::{self, Read, Write};
+
+pub const SAMPLE_RATE: u32 = 16_000;
+/// The longest chunk of audio a request may hold. Whisper reads 30 s windows; longer audio breaks it.
+pub const MAX_CHUNK_SECONDS: usize = 30;
+pub const MAX_SAMPLES: usize = MAX_CHUNK_SECONDS * SAMPLE_RATE as usize;
+/// 30 s of `f32` is 1.9 MB. The answer of a long chunk is far smaller.
+pub const MAX_FRAME: usize = 4 << 20;
+/// The most phrases and voices one answer may hold.
+pub const MAX_PHRASES: usize = 512;
+pub const MAX_VOICES: usize = 16;
+/// The size of a speaker embedding. The helper checks the model against it.
+pub const MAX_EMBEDDING: usize = 1024;
+
+pub const REQUEST: u8 = 1;
+pub const ANSWER: u8 = 2;
+
+/// The first descriptor with a model file. The files, in this order, are the Whisper model, the voice segmentation
+/// model and the voice embedding model: descriptors 3, 4 and 5.
+pub const FIRST_MODEL_FD: i32 = 3;
+pub const MODEL_FILES: usize = 3;
+
+/// The language that Whisper listens for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    /// The model decides for each chunk.
+    #[default]
+    Auto,
+    Es,
+    En,
+    /// Spanish and English switch inside the meeting: each chunk is Spanish or English, whichever fits more.
+    Mixed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum Request {
+    /// Writes down one chunk of 16 kHz mono audio (the samples follow the JSON). With `voices`, the helper also
+    /// separates the speakers of the chunk.
+    Transcribe { language: Language, voices: bool },
+    /// The helper ends.
+    Quit,
+}
+
+/// One thing that was said, with times counted from the start of the chunk.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Phrase {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+    /// The language that the model heard (`es`, `en`), when it says.
+    pub language: Option<String>,
+    /// The voice of the chunk that says it (`Voice::id`). None when the chunk has no voices.
+    pub voice: Option<u32>,
+}
+
+/// One voice of a chunk and how it sounds, as the numbers of a speaker embedding.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Voice {
+    /// A number for this chunk only. The same person has another one in the next chunk.
+    pub id: u32,
+    /// How long the voice speaks in the chunk.
+    pub speech_ms: u64,
+    /// Empty when the voice speaks too little to be measured.
+    pub embedding: Vec<f32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Heard {
+    pub phrases: Vec<Phrase>,
+    pub voices: Vec<Voice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "camelCase")]
+pub enum Answer {
+    /// The models are loaded. `sandboxed` says that the helper tried to open a network socket and the system refused.
+    Ready { sandboxed: bool },
+    Heard(Heard),
+    /// A request failed. `code` is a message key of the webview.
+    Failed { code: String },
+}
+
+pub fn write_frame(writer: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
+    if payload.len() > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "frame too long"));
+    }
+    let mut header = [kind, 0, 0, 0, 0];
+    header[1..].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    writer.write_all(&header)?;
+    writer.write_all(payload)?;
+    writer.flush()
+}
+
+/// Reads one frame. `Ok(None)` at the end of the input. A length over `MAX_FRAME` is an error.
+pub fn read_frame(reader: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
+    let mut header = [0u8; 5];
+    match reader.read_exact(&mut header) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let length = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
+    if length > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too long"));
+    }
+    let mut payload = vec![0u8; length];
+    reader.read_exact(&mut payload)?;
+    Ok(Some((header[0], payload)))
+}
+
+fn bad(why: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why)
+}
+
+pub fn encode_request(request: &Request, samples: &[f32]) -> io::Result<Vec<u8>> {
+    if samples.len() > MAX_SAMPLES {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "chunk too long"));
+    }
+    let json = serde_json::to_vec(request).map_err(|_| bad("request"))?;
+    let mut bytes = Vec::with_capacity(4 + json.len() + samples.len() * 4);
+    bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&json);
+    for sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
+    let length = payload.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(|| bad("request"))?;
+    let json = payload.get(4..).and_then(|rest| rest.get(..length)).ok_or_else(|| bad("request"))?;
+    let request = serde_json::from_slice(json).map_err(|_| bad("request"))?;
+    let audio = &payload[4 + length..];
+    if audio.len() % 4 != 0 || audio.len() / 4 > MAX_SAMPLES {
+        return Err(bad("audio"));
+    }
+    let samples = audio.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    Ok((request, samples))
+}
+
+pub fn write_answer(writer: &mut impl Write, answer: &Answer) -> io::Result<()> {
+    write_frame(writer, ANSWER, &serde_json::to_vec(answer).map_err(|_| bad("answer"))?)
+}
+
+/// Parses an answer frame and checks its limits.
+pub fn read_answer(payload: &[u8]) -> io::Result<Answer> {
+    let answer: Answer = serde_json::from_slice(payload).map_err(|_| bad("answer"))?;
+    check_answer(&answer)?;
+    Ok(answer)
+}
+
+/// Checks the limits of an answer that came from the helper, so the app never keeps more than it expects.
+pub fn check_answer(answer: &Answer) -> io::Result<()> {
+    if let Answer::Heard(heard) = answer {
+        let ok = heard.phrases.len() <= MAX_PHRASES
+            && heard.voices.len() <= MAX_VOICES
+            && heard.voices.iter().all(|voice| voice.embedding.len() <= MAX_EMBEDDING)
+            && heard.phrases.iter().all(|phrase| phrase.text.len() <= 16 * 1024);
+        if !ok {
+            return Err(bad("answer"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_round_trips_with_its_audio() {
+        let request = Request::Transcribe { language: Language::Mixed, voices: true };
+        let bytes = encode_request(&request, &[0.0, 0.5, -1.0]).unwrap();
+        assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.0, 0.5, -1.0]));
+    }
+
+    #[test]
+    fn a_frame_round_trips_and_a_long_one_is_refused_before_it_is_read() {
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, ANSWER, b"{}").unwrap();
+        assert_eq!(read_frame(&mut bytes.as_slice()).unwrap(), Some((ANSWER, b"{}".to_vec())));
+        assert_eq!(read_frame(&mut [].as_slice()).unwrap(), None);
+        // The header alone says 4 GiB. No body follows, and nothing is allocated for it.
+        let huge = [REQUEST, 0xff, 0xff, 0xff, 0xff];
+        assert!(read_frame(&mut huge.as_slice()).is_err());
+        assert!(write_frame(&mut Vec::new(), ANSWER, &vec![0; MAX_FRAME + 1]).is_err());
+        // A cut body is an error, not an end.
+        let cut = [ANSWER, 4, 0, 0, 0, 1, 2];
+        assert!(read_frame(&mut cut.as_slice()).is_err());
+    }
+
+    #[test]
+    fn a_request_that_breaks_the_rules_is_refused() {
+        assert!(decode_request(&[]).is_err());
+        assert!(decode_request(&[9, 0, 0, 0, b'{']).is_err());
+        let mut bytes = encode_request(&Request::Quit, &[]).unwrap();
+        bytes.push(0);
+        assert!(decode_request(&bytes).is_err(), "audio is whole samples");
+        assert!(encode_request(&Request::Quit, &vec![0.0; MAX_SAMPLES + 1]).is_err());
+    }
+
+    #[test]
+    fn an_answer_over_the_limits_is_refused() {
+        let voice = |embedding: usize| Voice { id: 0, speech_ms: 1, embedding: vec![0.0; embedding] };
+        let heard = |voices: Vec<Voice>| Answer::Heard(Heard { phrases: vec![], voices });
+        assert!(check_answer(&heard(vec![voice(192)])).is_ok());
+        assert!(check_answer(&heard(vec![voice(MAX_EMBEDDING + 1)])).is_err());
+        assert!(check_answer(&heard((0..=MAX_VOICES as u32).map(|_| voice(1)).collect())).is_err());
+    }
+}

@@ -1,0 +1,179 @@
+//! The real helper, with the real models, on the public test clips of `poc/meetings/p1-models/audio` (synthetic voices of
+//! the system, so a person never speaks in the repository). It runs when the models are in the cache of the proofs of
+//! concept (`~/.cache/lazy-worker-poc/models`) and skips itself, with a line on standard error, when they are not.
+//! Run it with `cargo test --manifest-path src-tauri/Cargo.toml real_tests -- --nocapture` to read the numbers.
+
+use super::{
+    tests::{meeting, Folder},
+    *,
+};
+use crate::{
+    meetings::{
+        models::{Item, ModelStore, SPEECH, VOICE_EMBEDDING, VOICE_SEGMENTATION},
+        settings::SpokenLanguage,
+    },
+    platform::{fake, SAMPLE_RATE},
+};
+use std::{os::unix::fs::symlink, path::Path, path::PathBuf, time::Duration, time::Instant};
+
+const CACHE: [(&Item, &str); 3] = [
+    (&SPEECH, "whisper-large-v3-turbo/ggml-large-v3-turbo.bin"),
+    (&VOICE_SEGMENTATION, "p8/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
+    (&VOICE_EMBEDDING, "p8/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx"),
+];
+
+/// A models folder that links to the cached files, or none when one is missing.
+fn models(folder: &Path) -> Option<Arc<ModelStore>> {
+    let cache = PathBuf::from(std::env::var_os("HOME")?).join(".cache/lazy-worker-poc/models");
+    for (item, cached) in CACHE {
+        let from = cache.join(cached);
+        if !from.is_file() {
+            eprintln!("skipped: {} is not in the cache of the proofs of concept", from.display());
+            return None;
+        }
+        let to = folder.join(item.file);
+        std::fs::create_dir_all(to.parent()?).ok()?;
+        symlink(from, to).ok()?;
+    }
+    Some(ModelStore::new(folder.to_owned()))
+}
+
+fn clip(name: &str) -> (Vec<f32>, String) {
+    let audio = Path::new(env!("CARGO_MANIFEST_DIR")).join("../poc/meetings/p1-models/audio");
+    (fake::wav_samples(&std::fs::read(audio.join(format!("{name}.wav"))).unwrap()), std::fs::read_to_string(audio.join(format!("{name}.txt"))).unwrap())
+}
+
+fn words(text: &str) -> Vec<String> {
+    let kept: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' }).collect();
+    kept.split_whitespace().map(str::to_owned).collect()
+}
+
+/// Word error rate: the edit distance of the words over the words of the reference.
+fn wer(reference: &str, heard: &str) -> f64 {
+    let (r, h) = (words(reference), words(heard));
+    let mut row: Vec<usize> = (0..=h.len()).collect();
+    for i in 1..=r.len() {
+        let mut diagonal = row[0];
+        row[0] = i;
+        for j in 1..=h.len() {
+            let up = row[j];
+            row[j] = (row[j] + 1).min(row[j - 1] + 1).min(diagonal + usize::from(r[i - 1] != h[j - 1]));
+            diagonal = up;
+        }
+    }
+    row[h.len()] as f64 / r.len() as f64
+}
+
+#[test]
+fn the_wer_counts_what_it_should() {
+    assert_eq!(wer("Hola, mundo feliz", "hola mundo feliz"), 0.0);
+    assert!((wer("uno dos tres cuatro", "uno tres cuatro cinco") - 0.5).abs() < 1e-9);
+}
+
+fn silence(seconds: f32) -> Vec<f32> {
+    vec![0.0; (seconds * SAMPLE_RATE as f32) as usize]
+}
+
+struct Played {
+    segments: Vec<Segment>,
+    /// The time the helper took, over the length of the audio, from "ready" to "done".
+    rtf: f64,
+    events: Vec<Event>,
+}
+
+/// Plays the clips on the two channels at once, as one recording, through the whole path: chunker, real helper, voices, vault.
+fn record(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others: &[f32]) -> Played {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let folder = Folder(std::env::temp_dir().join(format!("lw-transcribe-real-{}-{nanos}", std::process::id())));
+    let system = crate::platform::system();
+    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
+    vault.unlock(false).unwrap();
+    let files = store.clone();
+    let transcription = Transcription::new(system.transcriber, vault.clone(), Arc::new(move || files.open()));
+    transcription.set_settings(Arc::new(move || Settings { spoken_language: language, ..Settings::default() }));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    transcription.set_events(Arc::new(move |event| sink.lock().unwrap().push((Instant::now(), event))));
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let log = warnings.clone();
+    transcription.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
+    let id = meeting(&vault);
+    let stream = (transcription.consumer())(&id);
+    let step = SAMPLE_RATE as usize / 50;
+    let frames = you.len().max(others.len()).div_ceil(step);
+    for i in 0..frames {
+        for (speaker, audio) in [(Speaker::You, you), (Speaker::Others, others)] {
+            let part = audio.get(i * step..((i + 1) * step).min(audio.len())).unwrap_or(&[]);
+            if !part.is_empty() {
+                stream.send(Signal::Audio(Frame { speaker, start_ms: i as u64 * 20, samples: part.to_vec() })).unwrap();
+            }
+        }
+    }
+    stream.send(Signal::Ended { at_ms: frames as u64 * 20 }).unwrap();
+    let waited = Instant::now();
+    while !events.lock().unwrap().iter().any(|(_, event)| matches!(event, Event::State { state: "done", .. })) {
+        assert!(waited.elapsed() < Duration::from_secs(600), "the transcription did not end");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(warnings.lock().unwrap().is_empty(), "warnings: {:?}", warnings.lock().unwrap());
+    let events = events.lock().unwrap().clone();
+    let at = |wanted: &str| events.iter().find_map(|(at, event)| matches!(event, Event::State { state, .. } if *state == wanted).then_some(*at)).unwrap();
+    let seconds = you.len().max(others.len()) as f64 / SAMPLE_RATE as f64;
+    let rtf = at("done").duration_since(at("ready")).as_secs_f64() / seconds;
+    Played { segments: vault.read(&id).unwrap().segments, rtf, events: events.into_iter().map(|(_, event)| event).collect() }
+}
+
+fn text(segments: &[Segment]) -> String {
+    segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_real_helper_writes_down_a_mixed_clip_and_tells_two_voices_apart() {
+    let folder = Folder(std::env::temp_dir().join(format!("lw-models-real-{}", std::process::id())));
+    let Some(store) = models(&folder.0) else { return };
+    // The first open checks the hash of the 1.6 GB model through its descriptor.
+    let started = Instant::now();
+    store.open().expect("the cached models pass the pinned hashes");
+    eprintln!("hash check of the three model files: {:.1} s", started.elapsed().as_secs_f64());
+
+    // 1. The microphone: Spanish then English in one clip, with Whisper choosing for each chunk.
+    let (mix, mix_text) = clip("smoke-mix");
+    let played = record(&store, SpokenLanguage::Auto, &[silence(1.0), mix.clone(), silence(2.0)].concat(), &[]);
+    let error = wer(&mix_text, &text(&played.segments));
+    eprintln!("MIX (microphone, auto): {} s of audio, {} segments, WER {:.1} %, RTF {:.3}\n  {}", mix.len() / 16_000, played.segments.len(), error * 100.0, played.rtf, text(&played.segments));
+    assert!(error < 0.2, "WER {error}");
+    assert!(played.segments.iter().all(|s| s.speaker.as_deref() == Some(YOU)));
+    assert!(played.segments.windows(2).all(|pair| pair[0].start_ms <= pair[1].start_ms && pair[0].id < pair[1].id));
+
+    // 2. The meeting: an English voice, then a Spanish one, in the mixed setting, with the voices told apart.
+    let ((english, english_text), (spanish, spanish_text)) = (clip("smoke-en"), clip("smoke-es"));
+    let others = [silence(1.0), english.clone(), silence(2.5), spanish, silence(2.0)].concat();
+    let played = record(&store, SpokenLanguage::Mixed, &[], &others);
+    let error = wer(&format!("{english_text} {spanish_text}"), &text(&played.segments));
+    let speakers: Vec<&str> = played.segments.iter().map(|s| s.speaker.as_deref().unwrap_or("none")).collect();
+    eprintln!(
+        "MEETING (two voices, mixed): {} s of audio, {} segments, WER {:.1} %, RTF {:.3}\n  speakers {speakers:?}\n  {}",
+        others.len() / 16_000,
+        played.segments.len(),
+        error * 100.0,
+        played.rtf,
+        text(&played.segments)
+    );
+    for segment in &played.segments {
+        eprintln!("  #{} {}-{} ms {:?}: {}", segment.id, segment.start_ms, segment.end_ms, segment.speaker, segment.text.chars().take(40).collect::<String>());
+    }
+    assert!(error < 0.2, "WER {error}");
+    // The English half and the Spanish half have different voices.
+    let boundary = 1000 + english.len() as u64 * 1000 / 16_000 + 1000;
+    let name = |first: bool| {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for segment in played.segments.iter().filter(|s| (s.start_ms < boundary) == first) {
+            *counts.entry(segment.speaker.as_deref().unwrap_or("none")).or_default() += 1;
+        }
+        counts.into_iter().max_by_key(|(_, n)| *n).map(|(who, _)| who.to_owned()).unwrap()
+    };
+    let (first, second) = (name(true), name(false));
+    assert_ne!(first, second, "two voices, {speakers:?}");
+    assert!(first.starts_with('v') && second.starts_with('v'));
+    assert!(played.events.iter().any(|event| matches!(event, Event::Segments { .. })));
+}

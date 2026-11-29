@@ -21,6 +21,7 @@ mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
+mod transcriber;
 mod user_session;
 mod verification;
 
@@ -43,6 +44,7 @@ pub use session_activity::SessionActivity;
 pub use settings::SystemSettings;
 pub use ssh_server::SshServer;
 pub use terminal::Terminal;
+pub use transcriber::Transcriber;
 pub use verification::Verification;
 pub use user_session::UserSession;
 
@@ -70,6 +72,7 @@ pub fn system() -> System {
         settings: Arc::new(SystemSettings::default()),
         meeting_support: Arc::new(MeetingSupport::default()),
         meeting_audio: Arc::new(MeetingAudio::default()),
+        transcriber: Arc::new(Transcriber::default()),
         verification: Arc::new(Verification::default()),
         session_activity: Arc::new(SessionActivity::default()),
         install: Arc::new(Install::default()),

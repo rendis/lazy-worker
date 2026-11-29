@@ -290,6 +290,8 @@ export type MeetingsSettings = {
   sharedScreens: boolean;
   proposeNames: boolean;
   summaryLanguage: "asSpoken" | "es" | "en";
+  /** What people speak in the meetings: the transcription listens for it. `mixed` is Spanish and English switching. */
+  spokenLanguage: "auto" | "es" | "en" | "mixed";
   engine: MeetingEngine;
   fallbackLocal: boolean;
   output: { kind: "direct" } | { kind: "device"; device: string };
@@ -298,7 +300,8 @@ export type MeetingsSettings = {
   relock: "screenLock" | "idle10";
   keepTranscripts: "always" | "days30" | "days7";
 };
-export type MeetingsModelState = { status: "missing" | "downloading" | "ready"; bytes: number };
+/** `bytes` is the size of the download and `done` how much has arrived. `error` is the message key of the last download that failed. */
+export type MeetingsModelState = { status: "missing" | "downloading" | "ready"; bytes: number; done: number; error: string | null };
 /** What the Meetings view reads about this device (`meetings::State`). `reason` says why a device cannot follow meetings. */
 export type MeetingsState = {
   supported: boolean;
@@ -545,6 +548,7 @@ export const defaults: Preferences = {
     sharedScreens: true,
     proposeNames: true,
     summaryLanguage: "asSpoken",
+    spokenLanguage: "auto",
     engine: { kind: "local" },
     fallbackLocal: false,
     output: { kind: "direct" },
@@ -1842,8 +1846,8 @@ export const desktop = {
       vault: { exists: false, locked: false, recovery: previewRecovery },
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
-        transcription: { status: "ready", bytes: 1_624_555_275 },
-        local: { status: ready ? "ready" : "missing", bytes: 8_031_237_344 },
+        transcription: { status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },
+        local: { status: ready ? "ready" : "missing", bytes: 8_031_237_344, done: 0, error: null },
       },
     };
   },

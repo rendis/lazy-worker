@@ -34,6 +34,7 @@ pub fn system() -> System {
         settings: settings(),
         meeting_support: meeting_support(),
         meeting_audio: meeting_audio(),
+        transcriber: transcriber(),
         verification: verification(),
         session_activity: session_activity(),
         install: install(),
@@ -87,6 +88,9 @@ pub fn meeting_support() -> Arc<dyn MeetingSupport> {
     Arc::new(Unsupported)
 }
 pub fn meeting_audio() -> Arc<dyn MeetingAudio> {
+    Arc::new(Unsupported)
+}
+pub fn transcriber() -> Arc<dyn Transcriber> {
     Arc::new(Unsupported)
 }
 pub fn verification() -> Arc<dyn UserVerification> {
@@ -353,6 +357,12 @@ impl MeetingSupport for Unsupported {
 
 impl MeetingAudio for Unsupported {
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Transcriber for Unsupported {
+    fn open(&self, _: ModelFiles) -> Result<Box<dyn Listening>, Code> {
         Err(UNSUPPORTED)
     }
 }

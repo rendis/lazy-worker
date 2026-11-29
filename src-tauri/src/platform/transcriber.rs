@@ -1,0 +1,32 @@
+//! Understanding speech: turns a chunk of audio into text and tells the voices of the chunk apart. The adapter runs
+//! the models wherever the system keeps them safe (on macOS a sandboxed program with no network, which gets the model
+//! files as open descriptors). It answers in these domain terms. Nothing here names a helper, a pipe, or a framework.
+//!
+//! The audio is 16 kHz mono, at most 30 s per chunk, and lives in memory for the call only. A session keeps the models
+//! loaded, so open one for a whole meeting.
+
+use super::Code;
+use std::fs::File;
+
+pub use meetings_wire::{Heard, Language, Phrase, Voice};
+
+/// The model files, already opened and checked by the caller. The adapter hands them on and never opens a file by name.
+pub struct ModelFiles {
+    /// The speech model.
+    pub speech: File,
+    /// The model that finds where each voice speaks.
+    pub voice_segmentation: File,
+    /// The model that measures how a voice sounds.
+    pub voice_embedding: File,
+}
+
+pub trait Transcriber: Send + Sync {
+    /// Loads the models. It waits for them, so it takes seconds.
+    fn open(&self, files: ModelFiles) -> Result<Box<dyn Listening>, Code>;
+}
+
+pub trait Listening: Send {
+    /// Writes down one chunk. With `voices`, it also separates the speakers of the chunk. Times in the answer count
+    /// from the start of the chunk.
+    fn hear(&mut self, samples: &[f32], language: Language, voices: bool) -> Result<Heard, Code>;
+}

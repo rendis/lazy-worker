@@ -11,7 +11,8 @@
   "bundle": {
     "externalBin": [
       "binaries/activity-helper",
-      "binaries/meeting-capture-helper"
+      "binaries/meeting-capture-helper",
+      "binaries/meetings-models"
     ],
     "macOS": {
       "minimumSystemVersion": "12.0",
