@@ -461,6 +461,8 @@ pub enum Request {
     MailboxCopySecret { party: MailboxParty, id: String },
     /// Sends files and folders that the person chose here. A folder is compressed first.
     MailboxSendPaths { party: MailboxParty, paths: Vec<String> },
+    /// Sends the files or the picture on the pasteboard of the person here, read natively.
+    MailboxPaste { party: MailboxParty },
     MailboxCancel { party: MailboxParty, id: String },
     MailboxRetry { party: MailboxParty, id: String },
     MailboxRemove { party: MailboxParty, id: String },
@@ -691,6 +693,7 @@ impl Request {
             | Self::MailboxCheck { .. }
             | Self::MailboxSendText { .. }
             | Self::MailboxSendPaths { .. }
+            | Self::MailboxPaste { .. }
             | Self::MailboxCancel { .. }
             | Self::MailboxRetry { .. }
             | Self::MailboxRemove { .. }
@@ -875,6 +878,7 @@ impl Request {
             | Self::MailboxCheck { .. }
             | Self::MailboxSendText { .. }
             | Self::MailboxSendPaths { .. }
+            | Self::MailboxPaste { .. }
             | Self::MailboxCancel { .. }
             | Self::MailboxRetry { .. }
             | Self::MailboxRemove { .. }
@@ -1061,6 +1065,7 @@ impl Request {
             | Self::MailboxCheck { .. }
             | Self::MailboxSendText { .. }
             | Self::MailboxSendPaths { .. }
+            | Self::MailboxPaste { .. }
             | Self::MailboxCancel { .. }
             | Self::MailboxRetry { .. }
             | Self::MailboxRemove { .. }
@@ -1117,6 +1122,7 @@ impl Request {
                 | Self::MailboxCheck { .. }
                 | Self::MailboxSendText { .. }
                 | Self::MailboxSendPaths { .. }
+                | Self::MailboxPaste { .. }
                 | Self::MailboxCancel { .. }
                 | Self::MailboxRetry { .. }
                 | Self::MailboxRemove { .. }
@@ -1842,6 +1848,7 @@ async fn run(
         | Request::MailboxCheck { .. }
         | Request::MailboxSendText { .. }
         | Request::MailboxSendPaths { .. }
+        | Request::MailboxPaste { .. }
         | Request::MailboxCancel { .. }
         | Request::MailboxRetry { .. }
         | Request::MailboxRemove { .. }
@@ -3556,6 +3563,7 @@ mod tests {
             (json!({"command": "mailboxSendText", "args": {"party": device(), "text": "sk-1", "secret": true}}), false),
             (json!({"command": "mailboxCopySecret", "args": {"party": {"peer": id}, "id": id}}), false),
             (json!({"command": "mailboxSendPaths", "args": {"party": device(), "paths": ["/tmp/x"]}}), false),
+            (json!({"command": "mailboxPaste", "args": {"party": device()}}), false),
             (json!({"command": "mailboxCancel", "args": {"party": device(), "id": id}}), false),
             (json!({"command": "mailboxRetry", "args": {"party": device(), "id": id}}), false),
             (json!({"command": "mailboxRemove", "args": {"party": device(), "id": id}}), false),

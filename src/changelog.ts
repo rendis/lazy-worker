@@ -16,6 +16,10 @@ export const releases: readonly Release[] = [
     changes: [
       { en: "Links in mailbox messages open in your browser when you select them.",
         es: "Los enlaces de los mensajes del buzón se abren en tu navegador al seleccionarlos." },
+      { en: "Paste files, folders, or an image into the mailbox to send them.",
+        es: "Pega archivos, carpetas o una imagen en el buzón para enviarlos." },
+      { en: "When the network changes, tools that go through another of your devices wait for it to reconnect instead of failing, and the card says Reconnecting.",
+        es: "Cuando cambia la red, las herramientas que pasan por otro de tus dispositivos esperan a que se reconecte en vez de fallar, y la tarjeta dice Reconectando." },
       { en: "Your devices find each other on Tailscale too, when they are on different networks.",
         es: "Tus dispositivos también se encuentran por Tailscale cuando están en redes distintas." },
       { en: "The mailbox texts in Spanish say Buzón everywhere.",

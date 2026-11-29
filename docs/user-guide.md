@@ -310,7 +310,7 @@ To open a mailbox:
 - On the device that controls, select the envelope button on the row of the other device. The button is off until the other device turns on **Mailbox**, and its tip says how.
 - On the device that is controlled, select the envelope button on the row of that device in **Permissions**.
 
-The window shows your messages on the right and the other device's on the left. Write in the field and press **Enter** to send. **Shift+Enter** starts a new line. Use **Files** or **Folder**, or drop files and folders on the window, to send them. A folder is always compressed to a `.zip` first.
+The window shows your messages on the right and the other device's on the left. Write in the field and press **Enter** to send. **Shift+Enter** starts a new line. Use **Files** or **Folder**, or drop files and folders on the window, to send them. A folder is always compressed to a `.zip` first. You can also paste in the field: files and folders copied in Finder go as files, and a copied picture, such as a screenshot, goes as a PNG file. A secret takes text only.
 
 What you send goes at once from the device that controls. What the controlled device sends waits in its outbox until the other device picks it up. The device that controls asks every minute, and every 10 seconds while its mailbox window is open. Each item says where it is: **Compressing**, **Waiting to send**, **Sending** with a bar under the file, **Waiting for … to pick it up**, **Delivered**, or **Not sent** with the reason and **Try again**. A file that is still arriving shows faded with its bar, and becomes available when it is complete.
 

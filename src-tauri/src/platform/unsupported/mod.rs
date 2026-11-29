@@ -331,6 +331,12 @@ impl Clipboard for Unsupported {
     fn write(&self, _: &str, _: bool) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
+    fn pasted_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn pasted_image_png(&self) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 impl Links for Unsupported {

@@ -378,6 +378,11 @@ pub fn clean_text(text: &str) -> Result<String, &'static str> {
 
 /// A file name from anywhere: one name, with no control or invisible characters, at most 255
 /// bytes, and never `.` or `..`. Nothing usable becomes `file`.
+/// The name that a pasted picture gets, as a screenshot of macOS is named: the local time it was pasted.
+pub fn picture_name(at: chrono::NaiveDateTime) -> String {
+    format!("Image {}.png", at.format("%Y-%m-%d %H.%M.%S"))
+}
+
 pub fn clean_file_name(name: &str) -> String {
     let kept: String = name
         .chars()
@@ -977,6 +982,68 @@ impl Mailbox {
                 self.ready(party.clone(), id, path, false);
             }
         }
+        Ok(())
+    }
+
+    /// Sends what the person pasted here, read from the clipboard and never from the webview:
+    /// the files and folders copied, as `send_paths` sends them, or else a picture as a PNG file.
+    /// It answers what went, so a paste of text alone can go into the field.
+    pub fn paste(self: &Arc<Self>, party: &Party, clipboard: &dyn crate::platform::Clipboard, at: chrono::NaiveDateTime) -> Result<Value, &'static str> {
+        if !self.host.allowed(party) {
+            return Err("notPermitted");
+        }
+        let files = clipboard.pasted_files();
+        if !files.is_empty() {
+            let paths: Vec<String> = files.iter().map(|path| path.to_str().map(str::to_owned).ok_or("filesPathInvalid")).collect::<Result<_, _>>()?;
+            self.send_paths(party, &paths)?;
+            return Ok(json!({ "sent": "files", "count": paths.len() }));
+        }
+        match clipboard.pasted_image_png() {
+            Some(png) => {
+                self.send_picture(party, &picture_name(at), &png)?;
+                Ok(json!({ "sent": "image", "count": 1 }))
+            }
+            None => Ok(json!({ "sent": "none", "count": 0 })),
+        }
+    }
+
+    /// Sends a pasted picture. Its file is the mailbox's own, as a zip is: it goes when the item
+    /// is delivered, removed, or cleared, and with the `zips` folder at launch.
+    fn send_picture(self: &Arc<Self>, party: &Party, name: &str, png: &[u8]) -> Result<(), &'static str> {
+        if png.len() as u64 > MAX_FILE_SIZE {
+            return Err("filesTooLarge");
+        }
+        if let Party::Peer(_) = party {
+            self.check_room(party)?;
+        }
+        let mut item = Item::new(true, Status::Queued);
+        let zips = self.dir.join("zips");
+        let dir = zips.join(&item.id);
+        ensure_private_dir(&zips)?;
+        ensure_private_dir(&dir)?;
+        let path = dir.join(name);
+        let written = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .and_then(|mut file| file.write_all(png));
+        if written.is_err() {
+            let _ = fs::remove_dir_all(&dir);
+            return Err("mailboxCopyFailed");
+        }
+        item.name = Some(name.to_owned());
+        item.size = png.len() as u64;
+        let id = item.id.clone();
+        if let Some(code) = self.blocked(party) {
+            item.path = Some(path);
+            item.owned = true;
+            self.add(party, item);
+            self.failed(party, &id, code);
+            return Ok(());
+        }
+        self.add(party, item);
+        self.ready(party.clone(), id, path, true);
         Ok(())
     }
 
@@ -1903,6 +1970,11 @@ pub fn run(app: &tauri::AppHandle, origin: crate::dispatch::Origin, request: cra
             crate::clipboard::write_concealed(&text).map(|()| Value::Null)
         }
         Request::MailboxSendPaths { party, paths } => mailbox.send_paths(&party_of(party)?, &paths).map(|()| Value::Null),
+        Request::MailboxPaste { party } => {
+            let party = party_of(party)?;
+            let clipboard = app.state::<crate::platform::System>().clipboard.clone();
+            mailbox.paste(&party, &*clipboard, chrono::Local::now().naive_local())
+        }
         Request::MailboxCancel { party, id } => mailbox.cancel(&party_of(party)?, &id).map(|()| Value::Null),
         Request::MailboxRetry { party, id } => mailbox.retry(&party_of(party)?, &id).map(|()| Value::Null),
         Request::MailboxRemove { party, id } => mailbox.remove(&party_of(party)?, &id).map(|()| Value::Null),
@@ -2477,6 +2549,48 @@ mod tests {
         assert_eq!(fs::read(arrived.path.unwrap()).unwrap().len(), 1000);
         wait(|| pair.b.items(&Party::Peer(A.into()))[2].status == Status::Delivered);
         assert!(!copy.exists());
+    }
+
+    #[test]
+    fn a_pasted_picture_is_named_by_the_time() {
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap().and_hms_opt(18, 40, 2).unwrap();
+        assert_eq!(picture_name(at), "Image 2026-11-29 18.40.02.png");
+        assert_eq!(clean_file_name(&picture_name(at)), picture_name(at));
+    }
+
+    #[test]
+    fn a_paste_sends_files_first_then_a_picture_and_its_file_goes_after() {
+        let pair = pair();
+        let party = Party::Device(B.into());
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap().and_hms_opt(18, 40, 2).unwrap();
+        let clipboard = crate::platform::fake::Clipboard::default();
+        assert_eq!(pair.a.paste(&party, &clipboard, at).unwrap(), json!({ "sent": "none", "count": 0 }));
+
+        let source = file(&pair.root, "copied.txt", 10);
+        *clipboard.files.lock().unwrap() = vec![source];
+        *clipboard.image.lock().unwrap() = Some(b"\x89PNG picture".to_vec());
+        assert_eq!(pair.a.paste(&party, &clipboard, at).unwrap(), json!({ "sent": "files", "count": 1 }));
+        wait(|| pair.a.items(&party).first().is_some_and(|item| item.status == Status::Delivered));
+
+        clipboard.files.lock().unwrap().clear();
+        assert_eq!(pair.a.paste(&party, &clipboard, at).unwrap(), json!({ "sent": "image", "count": 1 }));
+        wait(|| pair.a.items(&party).get(1).is_some_and(|item| item.status == Status::Delivered));
+        let got = pair.b.items(&Party::Peer(A.into()))[1].clone();
+        assert_eq!(got.name.as_deref(), Some("Image 2026-11-29 18.40.02.png"));
+        assert_eq!(fs::read(got.path.unwrap()).unwrap(), b"\x89PNG picture");
+        // The picture's own file is gone once it went.
+        assert_eq!(fs::read_dir(pair.root.join("a/zips")).map(Iterator::count).unwrap_or(0), 0);
+        assert_eq!(pair.a.items(&party)[1].path, None);
+
+        // A picture to a peer waits in the outbox, and its file moved there.
+        assert_eq!(pair.b.paste(&Party::Peer(A.into()), &clipboard, at).unwrap()["sent"], "image");
+        let waiting = pair.b.items(&Party::Peer(A.into())).last().cloned().unwrap();
+        assert_eq!(waiting.status, Status::Waiting);
+        assert!(waiting.path.unwrap().starts_with(pair.root.join("b/outbox").join(A)));
+        assert_eq!(fs::read_dir(pair.root.join("b/zips")).map(Iterator::count).unwrap_or(0), 0);
+
+        pair.b_allowed.store(false, Ordering::Relaxed);
+        assert_eq!(pair.b.paste(&Party::Peer(A.into()), &clipboard, at), Err("notPermitted"));
     }
 
     #[test]
