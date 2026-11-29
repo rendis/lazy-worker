@@ -1,10 +1,10 @@
 use crate::{panel, preferences::speaks_spanish, Controller, ToolId};
-use objc2::{define_class, msg_send, rc::Retained, MainThreadMarker};
+use objc2::{define_class, msg_send, rc::Retained, AnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-    NSAutoresizingMaskOptions, NSBezierPath, NSColor, NSView,
+    NSAutoresizingMaskOptions, NSBezierPath, NSColor, NSCompositingOperation, NSImage, NSRectFillUsingOperation, NSView,
 };
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize};
 use std::{
     io::{self, Cursor},
     sync::Mutex,
@@ -402,9 +402,11 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     });
 }
 
+/// The template of the menu bar glyph: a winding key on a 32×18pt canvas, with room right of it for the badge.
+const WINDUP: &[u8] = include_bytes!("../icons/tray@2x.png");
+
 fn windup_icon() -> tauri::Result<Image<'static>> {
-    let bytes = include_bytes!("../icons/tray@2x.png");
-    let mut reader = png::Decoder::new(Cursor::new(bytes))
+    let mut reader = png::Decoder::new(Cursor::new(WINDUP))
         .read_info()
         .map_err(io::Error::other)?;
     let size = reader
@@ -432,46 +434,75 @@ pub fn set_visible(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     })?
 }
 
+/// While a tool runs, the winding key turns terracotta, as if it were wound up. `ActivityKey` draws it, and the
+/// template image goes blank meanwhile, so no edge of the plain glyph shows around it.
 fn set_activity_dot(tray: &TrayIcon, active: bool) -> tauri::Result<()> {
+    let icon = if active {
+        let (width, height) = windup_icon().map(|image| (image.width(), image.height()))?;
+        Image::new_owned(vec![0; (width * height * 4) as usize], width, height)
+    } else {
+        windup_icon()?
+    };
+    tray.set_icon(Some(icon))?;
+    tray.set_icon_as_template(true)?;
     tray.with_inner_tray_icon(move |tray| {
         let mtm = MainThreadMarker::new().expect("Status item update must run on the main thread");
         let button = tray
             .ns_status_item()
             .and_then(|item| item.button(mtm))
             .ok_or_else(|| io::Error::other("Missing status item button"))?;
-        if let Some(dot) = button
-            .subviews()
-            .iter()
-            .find_map(|view| view.downcast::<ActivityDot>().ok())
-        {
-            dot.setHidden(!active);
+        let subviews = button.subviews();
+        if let Some(key) = subviews.iter().find_map(|view| view.downcast::<ActivityKey>().ok()) {
+            key.setHidden(!active);
         } else {
-            let dot = ActivityDot::new(mtm, button.bounds());
-            dot.setHidden(!active);
-            button.addSubview(&dot);
+            let key = ActivityKey::new(mtm, button.bounds());
+            key.setHidden(!active);
+            button.addSubview(&key);
+        }
+        // The badge takes the color of the menu bar text while the key is terracotta.
+        for view in button.subviews().iter() {
+            if let Ok(dot) = view.downcast::<UnreadDot>() {
+                dot.setNeedsDisplay(true);
+            }
         }
         Ok(())
     })?
 }
 
+/// The 32×18pt canvas of the glyph, centered in a view of the status item button.
+fn glyph_canvas(view: &NSView) -> NSRect {
+    let size = view.bounds().size;
+    NSRect::new(NSPoint::new(size.width / 2.0 - 16.0, size.height / 2.0 - 9.0), NSSize::new(32.0, 18.0))
+}
+
+/// True while the key shows that a tool runs.
+fn key_is_terracotta(view: &NSView) -> bool {
+    // SAFETY: AppKit calls `drawRect:` on the main thread, and the superview is only read.
+    unsafe { view.superview() }.is_some_and(|button| {
+        button
+            .subviews()
+            .iter()
+            .any(|sibling| sibling.downcast::<ActivityKey>().is_ok_and(|key| !key.isHidden()))
+    })
+}
+
 define_class!(
     // SAFETY: The view uses AppKit's main-thread model and draws inside its bounds.
     #[unsafe(super(NSView))]
-    #[name = "LazyWorkerActivityDot"]
-    struct ActivityDot;
+    #[name = "LazyWorkerActivityKey"]
+    struct ActivityKey;
 
-    impl ActivityDot {
-        /// A tool runs: a small dot under the glyph, in the color of the menu bar text, as the Dock marks an open
-        /// app. The terracotta dot stays for what waits for the person, so the two never read as one.
+    impl ActivityKey {
+        /// A tool runs: the winding key in terracotta, drawn from the same template so it keeps its exact shape.
         #[unsafe(method(drawRect:))]
-        fn draw_dot(&self, _dirty_rect: NSRect) {
-            NSColor::labelColor().setFill();
-            let center = self.bounds().size;
-            // The 32×18pt canvas is centered in the button. The glyph spans its left 19.5pt and ends 2pt above
-            // its bottom, so its middle is 6.25pt left of the button's middle.
-            let size = 3.0;
-            let origin = NSPoint::new(center.width / 2.0 - 6.25 - size / 2.0, center.height / 2.0 - 7.5 - size);
-            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(origin, NSSize::new(size, size))).fill();
+        fn draw_key(&self, _dirty_rect: NSRect) {
+            let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(WINDUP)) else {
+                return;
+            };
+            let canvas = glyph_canvas(self);
+            image.drawInRect(canvas);
+            set_badge_fill(self);
+            NSRectFillUsingOperation(canvas, NSCompositingOperation::SourceAtop);
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
@@ -545,7 +576,12 @@ define_class!(
         /// template reserves, as a badge on an app icon.
         #[unsafe(method(drawRect:))]
         fn draw_dot(&self, _dirty_rect: NSRect) {
-            set_badge_fill(self);
+            // Beside a terracotta key, the badge takes the color of the menu bar text, so the two stay apart.
+            if key_is_terracotta(self) {
+                NSColor::labelColor().setFill();
+            } else {
+                set_badge_fill(self);
+            }
             let center = self.bounds().size;
             let size = 6.0;
             let origin = NSPoint::new(center.width / 2.0 + 5.0, center.height / 2.0 + 2.0);
@@ -579,7 +615,7 @@ impl UnreadDot {
     }
 }
 
-impl ActivityDot {
+impl ActivityKey {
     fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         // SAFETY: Initialize the view on the main thread with the status button's bounds.
         let view: Retained<Self> =
