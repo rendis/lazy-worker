@@ -69,6 +69,43 @@ pub struct Change {
     pub notes: Option<String>,
 }
 
+/// The size of each model download, from the hashes pinned in `poc/meetings/p1-models/models.lock`. The webview shows
+/// them next to its download button, and the stage that downloads the model checks the file against its hash.
+pub const TRANSCRIPTION_BYTES: u64 = 1_624_555_275;
+pub const LOCAL_BYTES: u64 = 8_031_237_344;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+// The download stages (S3 and S5) set the other two.
+#[allow(dead_code)]
+pub enum ModelStatus {
+    Missing,
+    Downloading,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct ModelState {
+    pub status: ModelStatus,
+    pub bytes: u64,
+}
+
+/// Whether each model that Meetings uses is on this device.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Models {
+    pub transcription: ModelState,
+    pub local: ModelState,
+}
+
+impl Default for Models {
+    fn default() -> Self {
+        Self {
+            transcription: ModelState { status: ModelStatus::Missing, bytes: TRANSCRIPTION_BYTES },
+            local: ModelState { status: ModelStatus::Missing, bytes: LOCAL_BYTES },
+        }
+    }
+}
+
 /// What a model download is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

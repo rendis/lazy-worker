@@ -1,11 +1,11 @@
 import "./style.css";
 import {
-  Activity, AppWindow, ArrowLeft, ArrowRight, Bell, BellOff, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleMinus,
-  CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, File as FileIcon, FileArchive, FileImage, FileText, Folder,
-  FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, Hourglass, House, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Laptop, LaptopMinimal,
-  Layers, LayoutGrid, Link, List, ListPlus, LoaderCircle, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
-  PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
-  SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Volume2, X, Zap,
+  Activity, AlignLeft, AppWindow, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellOff, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp, CircleMinus,
+  CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, File as FileIcon, FileArchive, FileImage, FileText, Folder,
+  FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Laptop, LaptopMinimal,
+  Layers, LayoutGrid, Link, List, ListChecks, ListPlus, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Mic, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
+  PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
+  SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Users, Volume2, X, Zap,
   createIcons,
 } from "lucide";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
@@ -26,6 +26,7 @@ import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId,
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
 import { mountOnboarding } from "./onboarding";
+import { mountMeetings } from "./meetings";
 import { mountPassThroughCard, mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
 import { tabset } from "./tabs";
@@ -66,13 +67,13 @@ mountPassThroughCard();
 function renderIcons(): void {
   createIcons({
     icons: {
-      Activity, AppWindow, ArrowLeft, ArrowRight, Bell, BellOff, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp,
-      CircleMinus, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, File: FileIcon, FileArchive, FileImage, FileText,
-      Folder, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, Hourglass, House, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Laptop,
-      LaptopMinimal, Layers, LayoutGrid, Link, List, ListPlus, LoaderCircle, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Monitor, MonitorSmartphone, MonitorUp, Moon,
-      MousePointer2, Network, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
+      Activity, AlignLeft, AppWindow, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellOff, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp,
+      CircleMinus, CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, File: FileIcon, FileArchive, FileImage, FileText,
+      Folder, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Laptop,
+      LaptopMinimal, Layers, LayoutGrid, Link, List, ListChecks, ListPlus, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, Mail, Maximize2, Megaphone, MessageSquare, Mic, Monitor, MonitorSmartphone, MonitorUp, Moon,
+      MousePointer2, Network, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
       Shield, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus,
-      UserRound, Volume2, X, Zap,
+      UserRound, Users, Volume2, X, Zap,
     },
     attrs: { "aria-hidden": "true", "stroke-width": 1.75 },
   });
@@ -193,12 +194,12 @@ type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
 type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
 type PreferenceChange = {
-  key: PreferenceChoice | ToolId | "proxySettings" | "pinned" | "activityRun" | "schedule";
+  key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "pinned" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
 };
 /** The notices that report no failure: a saved change, and a request that another device keeps for itself. */
 const calmMessages = new Set<Message>([
-  "saved", "forgetRemoveThere", "localOnly", "notPermitted", "lidNeedsLocalPermission", "remoteLost",
+  "saved", "forgetRemoveThere", "localOnly", "notPermitted", "lidNeedsLocalPermission", "remoteLost", "meetingsNotYet",
 ]);
 const accessibilityLabels: Record<ActivityAccessibility, Message> = {
   granted: "accessibilityGranted",
@@ -214,12 +215,12 @@ let systemLanguage: Language = "en";
 let renderedLanguage: Language | undefined;
 const pendingPreferences: PreferenceChange[] = [];
 let queue = Promise.resolve();
-let statuses: Statuses = { activity: offStatus, caffeinate: offStatus, proxy: offStatus };
+let statuses: Statuses = { activity: offStatus, caffeinate: offStatus, proxy: offStatus, meetings: offStatus };
 const startFailures: Record<ToolId, Message> = {
-  activity: "workerUnavailable", caffeinate: "caffeinateStartFailed", proxy: "proxyStartFailed",
+  activity: "workerUnavailable", caffeinate: "caffeinateStartFailed", proxy: "proxyStartFailed", meetings: "workerUnavailable",
 };
 const unsupportedTools: Record<ToolId, Message> = {
-  activity: "unsupported", caffeinate: "caffeinateUnsupported", proxy: "proxyUnsupported",
+  activity: "unsupported", caffeinate: "caffeinateUnsupported", proxy: "proxyUnsupported", meetings: "meetingsUnsupported",
 };
 let workerAction: { target: FeedbackTarget; running: boolean; keepQuickStartLayout: boolean } | undefined;
 let ready = false;
@@ -430,6 +431,24 @@ const proxy = mountProxy({
   lockTip: () => remote ? translate(refusal("setProxyRole", undefined, session?.permissions) ?? "localOnly") : undefined,
   // Provider servers hold this device's keys, so only the person there changes or starts them.
   providerLockTip: () => remote ? translate(refusal("saveProviderServer", undefined, session?.permissions) ?? "localOnly") : undefined,
+});
+
+const meetings = mountMeetings({
+  translate,
+  language: preferredLanguage,
+  refreshIcons: renderIcons,
+  remote: !!remote,
+  update: apply => updatePreference("meetings", {
+    key: "meetingsSettings",
+    apply: current => ({ ...current, meetings: apply(current.meetings) }),
+  }),
+  fail: error => {
+    feedback.meetings = errorMessage(error, "meetingsNotYet");
+    delete dismissedFeedback.meetings;
+    renderFeedback();
+  },
+  providerName: id => preferences.providers.find(server => server.id === id)?.name,
+  providers: () => preferences.providers.map(({ id, name }) => ({ id, name })),
 });
 
 const devices = mountDevices({
@@ -687,6 +706,7 @@ function renderControls(): void {
   for (const hint of quickStartHints) setAttribute(hint, "data-quick-start-hint", quickStartHint());
   proxy.render(preferences.proxy, preferences.quickStart.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
+  meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
   updateToolOrder(translate, preferences.pinned, toolState());
   if (!workerAction?.keepQuickStartLayout) {
     const canStartSelected = !unavailable &&
@@ -793,6 +813,7 @@ function renderPreferences(previous?: Preferences): void {
     bell?.render();
     renderNotificationPermission();
     renderLid();
+    meetings.retranslate();
     renderStatus();
   } else {
     renderControls();
@@ -818,13 +839,14 @@ function setStatuses(current: Statuses, activityAttempted = false): void {
     }
   }
   statusesKnown = true;
-  statuses = current;
+  // A device on an older version sends no status for a tool that it does not have, which then shows as unsupported.
+  statuses = Object.fromEntries(tools.map(({ id }) => [id, current[id] ?? offStatus])) as Statuses;
 }
 
 /** What Tools groups and filters by, once the statuses are known. */
 function toolState(): ToolState | undefined {
   if (!ready) return undefined;
-  const on = { activity: false, caffeinate: false, proxy: false };
+  const on = { activity: false, caffeinate: false, proxy: false, meetings: false };
   const lastUsed = { ...defaults.lastUsed };
   for (const { id } of tools) {
     on[id] = statuses[id].mode !== "off";
@@ -974,6 +996,11 @@ async function save(next: Preferences): Promise<void> {
     choice("startToolsOnLaunch", desktop.saveStartToolsOnLaunch),
     choice("hideWhileSharing", desktop.saveHideWhileSharing),
     choice("pinned", desktop.savePinnedTools),
+    {
+      changed: differs(preferences => preferences.meetings),
+      send: () => desktop.saveMeetingsSettings(next.meetings),
+      done: saved => ({ ...saved, meetings: next.meetings }),
+    },
     choice("seenVersion", desktop.saveSeenVersion),
     choice("notifications", desktop.saveNotifications),
     proxyPart("role", desktop.saveProxyRole),
@@ -1408,6 +1435,7 @@ document.addEventListener("contextmenu", event => {
 window.addEventListener("languagechange", () => { void refreshSystemLanguage(); });
 desktop.onFocus(() => {
   proxy.refresh();
+  void meetings.refresh().catch(() => {});
   if (!remote && activeView().dataset.moduleView === "devices") void devices.refresh();
   refreshPermissions();
   void refreshLid();
@@ -1532,6 +1560,8 @@ async function initialize(): Promise<void> {
     feedback.tools = "saveFailed";
   }
   renderPreferences();
+  // The state of this device is read before the panel shows, so a device that cannot follow meetings never flashes its tabs.
+  await meetings.refresh().catch(() => {});
   void refreshLid();
   // The setup guide, What’s new, and the update notice belong to this app, so a window of a device shows none of them.
   if (!remote) {

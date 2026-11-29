@@ -31,9 +31,10 @@ const capabilityText: Record<CapabilityId, { icon: string; label: Message }> = {
   applications: { icon: "app-window", label: "capApplications" },
   actions: { icon: "play", label: "capActions" },
   mailbox: { icon: "mail", label: "capMailbox" },
+  meetings: { icon: "mic", label: "capMeetings" },
 };
 const moduleNames: Record<CapabilityModule, Message> = {
-  tools: "tools", awake: "awake", ai: "ai", applications: "sectionApplications", actions: "sectionActions", mailbox: "mailbox",
+  tools: "tools", awake: "awake", ai: "ai", applications: "sectionApplications", actions: "sectionActions", mailbox: "mailbox", meetings: "meetings",
 };
 
 /**

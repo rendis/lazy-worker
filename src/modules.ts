@@ -13,7 +13,7 @@ import { closeWindows } from "./windows";
 import { sessionTimer } from "./session-timer";
 import { durations, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
 
-export type ToolId = "activity" | "caffeinate" | "proxy";
+export type ToolId = "activity" | "caffeinate" | "proxy" | "meetings";
 
 type Tool = {
   id: ToolId;
@@ -49,6 +49,11 @@ export const tools: readonly Tool[] = [
     section: { id: "ai", title: "ai", icon: "sparkles" },
     row: { title: "aiProxy" },
     serverTimers: true,
+  },
+  {
+    // TODO(S8): the help clip and its poster come from the clay workshop (`npm run export -- meetings`).
+    id: "meetings", title: "meetings", description: "meetingsDescription", icon: "calendar-days",
+    help: { text: "meetingsExplanation" },
   },
 ];
 
@@ -248,6 +253,8 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
   mountStatus(status, tool.id);
   if (tool.serverTimers) timer.remove();
   else timer.dataset.toolTimer = tool.id;
+  // Recording works with detection off, so the button sits beside the power button that turns detection on.
+  if (tool.id === "meetings") header.querySelector(".module-actions")!.prepend(recordButton());
   if (tool.id === "activity") {
     power.id = "power";
     status.id = "status";
@@ -255,6 +262,13 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
     header.querySelector("[data-permission-warning]")?.remove();
   }
   return row;
+}
+
+/** The Record button of the Meetings header. `mountMeetings` gives it its action. */
+function recordButton(): HTMLElement {
+  const button = h("button", { class: "access-action record-button", type: "button", "data-meetings-record": "" },
+    icon("circle"), h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord));
+  return h("span", { class: "tip", "data-tip-text": "meetingsRecordTip" }, button);
 }
 
 type ViewHeader = {

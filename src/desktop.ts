@@ -256,6 +256,7 @@ export type Preferences = {
   caffeinate: CaffeinateSettings;
   hideWhileSharing: boolean;
   proxy: ProxySettings;
+  meetings: MeetingsSettings;
   /** What the Mac does with its lid closed while Caffeinate is on. */
   lidAwake: LidMode;
   /** When Activity also keeps the Mac awake while it runs. */
@@ -279,6 +280,35 @@ export type Status = {
   error: string | null;
 };
 export type Statuses = Record<ToolId, Status>;
+
+/** The settings of Meetings, as `meetings::Settings` keeps them in the preferences. Only the person at the device changes them. */
+export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: "chatgpt" | "copilot" } | { kind: "provider"; server: string; model: string };
+export type MeetingsSettings = {
+  onStart: "ask" | "record";
+  floatingMode: "text" | "summary" | "both";
+  liveSummary: "every5" | "every10" | "atEnd" | "onDemand";
+  sharedScreens: boolean;
+  proposeNames: boolean;
+  summaryLanguage: "asSpoken" | "es" | "en";
+  engine: MeetingEngine;
+  fallbackLocal: boolean;
+  output: { kind: "direct" } | { kind: "device"; device: string };
+  hideOnCapture: boolean;
+  requireTouchId: boolean;
+  relock: "screenLock" | "idle10";
+  keepTranscripts: "always" | "days30" | "days7";
+};
+export type MeetingsModelState = { status: "missing" | "downloading" | "ready"; bytes: number };
+/** What the Meetings view reads about this device (`meetings::State`). `reason` says why a device cannot follow meetings. */
+export type MeetingsState = {
+  supported: boolean;
+  reason: "processor" | "systemVersion" | "system" | null;
+  detecting: boolean;
+  recording: { id: string; seconds: number; paused: boolean } | null;
+  models: { transcription: MeetingsModelState; local: MeetingsModelState };
+};
+/** A voice that this device knows. Its name came from the person or from a meeting, so it is shown as text only. */
+export type MeetingVoice = { id: string; name: string };
 export type ActivityAccessibility = "granted" | "required" | "unsupported" | "unavailable";
 
 export type DeviceKind = "laptop" | "desktop";
@@ -312,9 +342,9 @@ export type MailboxConversation = { items: MailboxItem[]; folder: string; grante
 export type MailboxSummary = { party: MailboxParty; unread: number; pending: number; granted: boolean | null; check: MailboxCheck | null };
 
 /** What a module lets another device do here. Keep it equal to `Capability` in `capabilities.rs`. */
-export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox";
+export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox" | "meetings";
 /** The module that declares a capability, under which the capability window lists it. */
-export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox";
+export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox" | "meetings";
 export type DeclaredCapability = { id: CapabilityId; module: CapabilityModule };
 /**
  * What a device that controls this one may do here. Full control grants everything, also what a later version adds. Custom
@@ -490,13 +520,13 @@ export const defaults: Preferences = {
   theme: "system",
   activityRun: { mode: "timer", seconds: 900, pid: null },
   schedule: { enabled: false, start: "09:00", end: "17:00" },
-  quickStart: { activity: false, caffeinate: false, proxy: false },
+  quickStart: { activity: false, caffeinate: false, proxy: false, meetings: false },
   startToolsOnLaunch: false,
   hideWhileSharing: true,
   lidAwake: "sleep",
   activityAwake: "charger",
   pinned: [],
-  lastUsed: { activity: null, caffeinate: null, proxy: null },
+  lastUsed: { activity: null, caffeinate: null, proxy: null, meetings: null },
   seenVersion: null,
   providers: [],
   notifications: { mode: "system", sound: true, soundName: "pop" },
@@ -505,6 +535,21 @@ export const defaults: Preferences = {
     flags: { i: false, d: false, m: false, s: true, u: false },
     seconds: 1800,
     pid: null,
+  },
+  meetings: {
+    onStart: "ask",
+    floatingMode: "both",
+    liveSummary: "every10",
+    sharedScreens: true,
+    proposeNames: true,
+    summaryLanguage: "asSpoken",
+    engine: { kind: "local" },
+    fallbackLocal: false,
+    output: { kind: "direct" },
+    hideOnCapture: true,
+    requireTouchId: true,
+    relock: "idle10",
+    keepTranscripts: "always",
   },
   proxy: {
     role: "server",
@@ -574,6 +619,7 @@ function loadPreviewPreferences(): Preferences {
     quickStart: { ...defaults.quickStart, ...saved.quickStart },
     lastUsed: { ...defaults.lastUsed, ...saved.lastUsed },
     notifications: { ...defaults.notifications, ...saved.notifications },
+    meetings: { ...defaults.meetings, ...saved.meetings },
     proxy: {
       ...defaults.proxy,
       ...savedProxy,
@@ -767,7 +813,7 @@ function previewStatus(id: ToolId): Status {
     if (session.duration === null || elapsed < session.duration) {
       return {
         mode: "manual",
-        supported: true,
+        supported: previewSupports(id),
         elapsedSeconds: Math.floor(elapsed) + previewSessionOffset,
         secondsLeft: session.duration === null ? null : Math.ceil(session.duration - elapsed),
         error,
@@ -775,11 +821,23 @@ function previewStatus(id: ToolId): Status {
     }
     previewSessions.delete(id);
   }
-  return { ...offStatus, supported: true, error };
+  return { ...offStatus, supported: previewSupports(id), error };
+}
+
+/** `?meetings=processor` or `?meetings=system-version` shows a device that cannot follow meetings. */
+function previewMeetingReason(): MeetingsState["reason"] {
+  const asked = previewQuery.get("meetings");
+  return asked === "processor" ? "processor" : asked === "system-version" ? "systemVersion" : null;
+}
+function previewSupports(id: ToolId): boolean {
+  return id !== "meetings" || previewMeetingReason() === null;
 }
 
 function previewStatuses(): Statuses {
-  return { activity: previewStatus("activity"), caffeinate: previewStatus("caffeinate"), proxy: previewStatus("proxy") };
+  return {
+    activity: previewStatus("activity"), caffeinate: previewStatus("caffeinate"), proxy: previewStatus("proxy"),
+    meetings: previewStatus("meetings"),
+  };
 }
 
 /** The check of `RunFor::validate`. */
@@ -816,7 +874,7 @@ function setPreviewActive(id: ToolId, active: boolean, preferences: Preferences)
     previewSessions.delete(id);
     return;
   }
-  if (previewStatus(id).mode !== "off") return;
+  if (previewStatus(id).mode !== "off" || !previewSupports(id)) return;
 
   const settings = id === "caffeinate" ? preferences.caffeinate : undefined;
   const error = settings ? previewCaffeinateError(settings) : id === "activity" ? previewRunError(preferences.activityRun) : null;
@@ -994,7 +1052,7 @@ let previewLog: RemoteLogEntry[] | undefined;
 const previewCapabilities: DeclaredCapability[] = [
   { id: "tools", module: "tools" }, { id: "awake", module: "awake" }, { id: "passThrough", module: "ai" },
   { id: "providers", module: "ai" }, { id: "hub", module: "ai" }, { id: "applications", module: "applications" },
-  { id: "actions", module: "actions" }, { id: "mailbox", module: "mailbox" },
+  { id: "actions", module: "actions" }, { id: "mailbox", module: "mailbox" }, { id: "meetings", module: "meetings" },
 ];
 /** What the old Control permission gave, which a pairing window offers first, as `Level::pairing_default`. */
 function previewPairingLevel(): AccessLevel {
@@ -1120,7 +1178,7 @@ function previewPermissions(): Session["permissions"] {
   return { control, applications, actions, screen: level !== "none" && !previewQuery.has("no-screen"), capabilities };
 }
 /** What a window that controls a device finds out before a call, as the device would answer it. */
-function previewGate(command: string, args?: { tool?: string; active?: boolean; enabled?: boolean }): void {
+function previewGate(command: string, args?: { tool?: string; active?: boolean; enabled?: boolean; include?: boolean }): void {
   if (remoteId === null) return;
   if (previewLinkDown()) {
     reportLink("sshUnreachable");
@@ -1338,7 +1396,7 @@ function previewRemoteStatuses(id: string): Statuses {
     ...offStatus, supported: true, mode: running.has(tool) ? "manual" : "off",
     elapsedSeconds: running.has(tool) ? 600 : null,
   });
-  return { activity: status("activity"), caffeinate: status("caffeinate"), proxy: status("proxy") };
+  return { activity: status("activity"), caffeinate: status("caffeinate"), proxy: status("proxy"), meetings: status("meetings") };
 }
 
 /** The bell of a browser preview: a sample of each kind, some read. `?bell-empty` starts it empty. */
@@ -1557,6 +1615,7 @@ export const desktop = {
   },
   async saveQuickStart(tool: ToolId, include: boolean): Promise<void> {
     if (native) return call("setQuickStart", { tool, include });
+    if (tool === "meetings") previewGate("setQuickStart", { tool, include });
     savePreview(current => ({ ...current, quickStart: { ...current.quickStart, [tool]: include } }));
   },
   async saveStartToolsOnLaunch(enabled: boolean): Promise<void> {
@@ -1760,6 +1819,50 @@ export const desktop = {
     previewGate("setRemotePower");
     savePreview(current => ({ ...current, proxy: { ...current.proxy, remotePower } }));
   },
+  /** Saves the settings of Meetings. Only the person at this device does. */
+  async saveMeetingsSettings(settings: MeetingsSettings): Promise<void> {
+    if (native) return call("saveMeetingsSettings", { settings });
+    previewGate("saveMeetingsSettings");
+    savePreview(current => ({ ...current, meetings: settings }));
+  },
+  async getMeetingsState(): Promise<MeetingsState> {
+    if (native) return call("getMeetingsState");
+    const reason = previewMeetingReason();
+    const ready = previewQuery.get("meetings") === "models-ready";
+    return {
+      supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off", recording: null,
+      // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
+      models: {
+        transcription: { status: "ready", bytes: 1_624_555_275 },
+        local: { status: ready ? "ready" : "missing", bytes: 8_031_237_344 },
+      },
+    };
+  },
+  /** Starts a recording at once, with detection on or off. The capture arrives in a later stage, so it answers `meetingsNotYet`. */
+  async startMeetingRecording(): Promise<void> {
+    if (native) return call("startMeetingRecording");
+    previewGate("startMeetingRecording");
+    throw "meetingsNotYet";
+  },
+  async downloadMeetingModel(model: "transcription" | "local"): Promise<void> {
+    if (native) return call("downloadMeetingModel", { model });
+    previewGate("downloadMeetingModel");
+    throw "meetingsNotYet";
+  },
+  async testMeetingEngine(): Promise<void> {
+    if (native) return call("testMeetingEngine");
+    previewGate("testMeetingEngine");
+    throw "meetingsNotYet";
+  },
+  async createMeetingRecoveryPhrase(): Promise<void> {
+    if (native) return call("createMeetingRecoveryPhrase");
+    previewGate("createMeetingRecoveryPhrase");
+    throw "meetingsNotYet";
+  },
+  async listMeetingVoices(): Promise<MeetingVoice[]> {
+    if (native) return call("listMeetingVoices");
+    return ["Laura Méndez", "Andrés", "Marta", "Joaquín"].map((name, at) => ({ id: `v${at + 1}`, name }));
+  },
   async saveProxyApps(apps: ProxyApp[]): Promise<void> {
     if (native) return call("saveProxyApps", { apps });
     previewGate("saveProxyApps");
@@ -1773,7 +1876,7 @@ export const desktop = {
   },
   startPreviewTools(preferences: Preferences): void {
     if (native || !preferences.startToolsOnLaunch) return;
-    for (const id of ["activity", "caffeinate", "proxy"] as const) {
+    for (const id of ["activity", "caffeinate", "proxy", "meetings"] as const) {
       if (preferences.quickStart[id]) setPreviewActive(id, true, preferences);
     }
   },
