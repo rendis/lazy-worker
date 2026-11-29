@@ -4,7 +4,7 @@ This harness answers P1 in the [Meetings proposal](../../../docs/design/meetings
 
 For each candidate it writes one row to `results/<name>.md`:
 
-- word error rate (WER): lowercase, no punctuation, Unicode letters and digits only,
+- word error rate (WER): lowercase, no punctuation, no tags such as `[BLANK_AUDIO]` or `{vocalsound}`, apostrophes dropped, digits as words in the reference language; also WER-nf, the same without hesitations (uh, um, eh, ...),
 - real-time factor (RTF): transcription time divided by audio length; model load is shown in its own column,
 - peak resident size and peak memory footprint, from `/usr/bin/time -l` of the runtime process,
 - size of the model files on disk,
@@ -79,9 +79,32 @@ Not tested yet. What should work:
 - llama.cpp and whisper.cpp run on the CPU there. Expect a much higher RTF. The large Whisper and Gemma E4B models may not reach real time.
 - Copy `~/.cache/lazy-worker-poc/models` from another Mac to skip the downloads. `fetch` checks the hashes again.
 
+### Real speech from open corpora
+
+`data.py` builds three test files from open corpora with human transcripts, into `~/.cache/lazy-worker-poc/data` (set `P1_DATA` for another folder). `data.lock` pins the sources, their licenses and the SHA-256 of every downloaded and built file.
+
+```sh
+./data.py fetch    # AMI ES2004a (CC BY 4.0) and the VoxPopuli es test split (CC0)
+./data.py build    # en-ami, es-voxpopuli, mix: .wav, .txt and the turns, segments or pieces as JSON
+D=~/.cache/lazy-worker-poc/data
+./run.sh $D/en-ami.wav $D/en-ami.txt --name real-en-ami --lang en
+./run.sh $D/es-voxpopuli.wav $D/es-voxpopuli.txt --name real-es-voxpopuli --lang es
+./run.sh $D/mix.wav $D/mix.txt --name real-mix --lang mix
+./run.sh $D/mix.wav $D/mix.txt --name real-mix-cpu --lang mix --cpu   # no GPU, to judge an Intel Mac
+```
+
+- `--lang` sets the language in which digits become words, as in the references. For `mix`, a number takes the language of the words around it.
+- `--cpu` turns the GPU off in whisper.cpp (`-ng`) and llama.cpp (`--device none -ngl 0 --no-mmproj-offload`). sherpa-onnx runs on the CPU in every case.
+- `--only parakeet-tdt-0.6b-v3-whole,whisper-large-v3-turbo-chunks` runs two checks: Parakeet on the whole file without chunks, and Whisper turbo on the pause chunks, where each chunk detects its own language.
+- A run keeps the rows of the candidates it does not run, so one candidate can run again alone.
+
+See [RESULTS.md](RESULTS.md) for the outcome.
+
 ## Files
 
 - `p1.py`: the harness (`fetch`, `run`, `smoke`), a uv script.
+- `data.py`, `data.lock`: the real-speech test files and their pinned sources.
+- `RESULTS.md`: the ranking and the recommendation.
 - `run.sh`: `p1.py run` with uv.
 - `models.lock`: pinned model files.
 - `results/<name>.md`: the tables. `results/<name>/`: transcripts and logs, ignored by git.

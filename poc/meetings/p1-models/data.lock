@@ -1,0 +1,96 @@
+{
+  "root": "~/.cache/lazy-worker-poc/data",
+  "sources": [
+    {
+      "corpus": "AMI Meeting Corpus, meeting ES2004a (University of Edinburgh)",
+      "license": "CC BY 4.0",
+      "license_url": "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml",
+      "license_checked": "2026-11-28: the license page and LICENCE.txt inside the annotation zip both say CC BY 4.0 for the corpus and its annotations",
+      "attribution": "AMI Meeting Corpus, AMI Consortium; Carletta et al., 2005",
+      "download_page": "https://groups.inf.ed.ac.uk/ami/download/",
+      "files": [
+        {
+          "file": "ami/download/ES2004a.Mix-Headset.wav",
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2004a/audio/ES2004a.Mix-Headset.wav",
+          "sha256": "3e2560b19bee6952c7c7ce041b0f1ea8a7ea9468044c4eea79d2a2c67e24ab0f",
+          "size": 33579394
+        },
+        {
+          "file": "ami/download/ami_public_manual_1.6.2.zip",
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip",
+          "sha256": "b56e5babb2496b8795deeeda7e71178d7fbc9963f94276cf2a3f4b56ebbc9f9d",
+          "size": 22887865
+        }
+      ]
+    },
+    {
+      "corpus": "VoxPopuli, Spanish transcribed data, test split (Meta)",
+      "license": "CC0 1.0",
+      "license_url": "https://github.com/facebookresearch/voxpopuli#license",
+      "license_checked": "2026-11-28: the GitHub README and the Hugging Face dataset card both say CC0 for the data; the raw European Parliament recordings also fall under https://www.europarl.europa.eu/legal-notice/en/",
+      "attribution": "Wang et al., VoxPopuli, ACL 2021",
+      "revision": "huggingface.co/datasets/facebook/voxpopuli@42f01879c780b4a2e90ec0b4f616c2ece526e4f1",
+      "files": [
+        {
+          "file": "voxpopuli/download/test-00000-of-00001.parquet",
+          "url": "https://huggingface.co/datasets/facebook/voxpopuli/resolve/42f01879c780b4a2e90ec0b4f616c2ece526e4f1/es/test-00000-of-00001.parquet",
+          "sha256": "cabf405c29580e945f8448e4dac34effcbcf7001c7a24ebf1b7c9b77c3e6caf0",
+          "size": 994061064
+        }
+      ]
+    }
+  ],
+  "built": [
+    {
+      "file": "en-ami.wav",
+      "sha256": "3e2560b19bee6952c7c7ce041b0f1ea8a7ea9468044c4eea79d2a2c67e24ab0f",
+      "size": 33579394,
+      "duration_s": 1049.35,
+      "content": "ES2004a Mix-Headset, 260 speaker turns, 4 speakers"
+    },
+    {
+      "file": "en-ami.txt",
+      "sha256": "de17699062723cf0cd8502c3f9031ab423f637179ea451f3e56d04df27db0019",
+      "size": 13215
+    },
+    {
+      "file": "en-ami.turns.json",
+      "sha256": "828dd0e36d7a3087f4af09cf4c8f3a15a996d17d1f9e2de0b5250a5302e722c7",
+      "size": 157564
+    },
+    {
+      "file": "es-voxpopuli.wav",
+      "sha256": "176f9227c8f570f7388cb80fab2216c8a49582389bdc93aa65aa8a626946b60f",
+      "size": 29932194,
+      "duration_s": 935.38,
+      "content": "first 67 gold segments of the es test split, 44 speakers"
+    },
+    {
+      "file": "es-voxpopuli.txt",
+      "sha256": "7a5a46216ecdfc47514faa1ea48a5bce870ccff8f9d0e050447ea905004f76f3",
+      "size": 15176
+    },
+    {
+      "file": "es-voxpopuli.segments.json",
+      "sha256": "86c0ca5aa9ec794a25265b70b78d36c379b68148d7d93516dd6207ffb48a1c60",
+      "size": 24390
+    },
+    {
+      "file": "mix.wav",
+      "sha256": "34d8f5bd5773f8b3ee35968c34737d19dbbd08f9af2583257d2548bb370b59a9",
+      "size": 20254988,
+      "duration_s": 632.97,
+      "content": "3 English and 3 Spanish pieces of about 100 s, alternated, 0.5 s apart"
+    },
+    {
+      "file": "mix.txt",
+      "sha256": "cbb2b62d34d482c0a521b534fdacada9c04bc0216973076c4d059efcb935ffa3",
+      "size": 9029
+    },
+    {
+      "file": "mix.pieces.json",
+      "sha256": "4a40feac2fb30d3db2e0684bd7be985d4b06d8c8af548986faa8bd7061d73c22",
+      "size": 928
+    }
+  ]
+}
