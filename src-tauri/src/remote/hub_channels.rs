@@ -12,9 +12,10 @@
 //! this device reaches a shared service through a listener of its launch on `127.0.0.1`
 //! (`providers::pass_through` or `providers::relay`), which opens a stream through `HubChannels` as
 //! `DeviceStreams`. This device opens the stream, and the hub answers it with one status line,
-//! `{"ok":"stream"}` or `{"error":"<code>"}`, and then serves its bytes. Without a link up, a
-//! connection fails at once with `hubChannelUnavailable`, and past `mux::MAX_STREAMS` streams with
-//! `hubStreamsFull`. Both are logged.
+//! `{"ok":"stream"}` or `{"error":"<code>"}`, and then serves its bytes. Without a link up, a new
+//! connection waits up to `RECONNECT_WAIT` for the hub to open it again, as it does after a network
+//! change, so a short cut goes unseen; then it fails with `hubChannelUnavailable`. Past
+//! `mux::MAX_STREAMS` streams it fails with `hubStreamsFull`. Both are logged.
 //!
 //! The hub also sends what it shares, as data only (`setHubShares`), which the route list shows.
 //! Nothing it sends runs here.
@@ -43,6 +44,11 @@ use std::{
 /// How long the hub has to answer a new stream. A bridged one waits for the device that serves it, a
 /// new SSH connection to it included (`hub::BRIDGE_ANSWER`).
 pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
+/// How long a new connection waits for the link of the hub to come back. The hub notices a dead
+/// link within about 15 s (`ServerAliveInterval` in `ssh.rs`) and opens it again within its backoff.
+pub const RECONNECT_WAIT: Duration = Duration::from_secs(20);
+/// How often a waiting connection looks for the link again.
+const RECONNECT_POLL: Duration = Duration::from_millis(250);
 /// The longest status line of the hub.
 const MAX_ANSWER: usize = 256;
 /// Tells the main window that a hub sent what it shares: when its link comes up, and on each change.
@@ -160,6 +166,8 @@ pub struct HubChannels {
     inner: Mutex<Inner>,
     /// How long the hub has to answer a new stream. A test uses a shorter one.
     answer: Duration,
+    /// How long a new connection waits for a link that is down. A test uses a shorter one.
+    reconnect: Duration,
     log: Option<Arc<Log>>,
 }
 
@@ -169,7 +177,23 @@ impl HubChannels {
     }
 
     pub fn with(log: Option<Arc<Log>>, answer: Duration) -> Self {
-        Self { inner: Mutex::default(), answer, log }
+        Self { inner: Mutex::default(), answer, reconnect: RECONNECT_WAIT.min(answer), log }
+    }
+
+    /// The link of a hub for a service while it is up, waiting up to `reconnect` for one that is down.
+    fn link_up(&self, hub: &str, service: &Service) -> Option<Arc<mux::Link>> {
+        let key = (hub.to_owned(), service.clone());
+        let deadline = Instant::now() + self.reconnect;
+        loop {
+            if let Some(link) = self.lock().links.get(&key).filter(|link| link.is_up()).cloned() {
+                return Some(link);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            std::thread::sleep(RECONNECT_POLL.min(left));
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -210,7 +234,7 @@ impl HubChannels {
 
     /// Opens one stream on the link of a hub for a service, and reads the status line of the hub.
     fn open(&self, hub: &str, service: &Service) -> Result<DeviceStream, &'static str> {
-        let link = self.lock().links.get(&(hub.to_owned(), service.clone())).filter(|link| link.is_up()).cloned();
+        let link = self.link_up(hub, service);
         let refuse = |code: &'static str| {
             self.record(hub, "hubChannelUnavailable", code, service);
             Err(code)
@@ -443,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_link_a_connection_fails_at_once_and_is_logged() {
+    fn without_a_link_a_connection_waits_for_it_then_fails_and_is_logged() {
         let root = scratch("hub-none");
         let log = Arc::new(Log::open(root.join("log.jsonl")).unwrap());
         let channels = Arc::new(HubChannels::with(Some(log.clone()), Duration::from_secs(2)));
@@ -453,10 +477,22 @@ mod tests {
         channels.set_shares(HUB, shares());
         let started = Instant::now();
         assert_eq!(streams.open(HUB, StreamTarget::PassThrough).err(), Some("hubChannelUnavailable"));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        // It waited for the hub to open the link again, here the test's 2 s, then gave up.
+        assert!(started.elapsed() >= Duration::from_millis(1900) && started.elapsed() < Duration::from_secs(4));
         let entries = log.read();
         assert!(entries.iter().any(|entry| entry.request == "hubChannelUnavailable" && entry.outcome == "hubNotShared"));
         assert!(entries.iter().any(|entry| entry.request == "hubChannelUnavailable" && entry.outcome == "hubChannelUnavailable"));
+    }
+
+    #[test]
+    fn a_connection_made_while_the_link_is_down_goes_through_once_the_hub_opens_it_again() {
+        let channels = Arc::new(HubChannels::with(None, Duration::from_secs(5)));
+        channels.set_shares(HUB, shares());
+        let streams = HubStreams(channels.clone());
+        let waiting = thread::spawn(move || streams.open(HUB, StreamTarget::PassThrough).map(|stream| stream.end.close()));
+        thread::sleep(Duration::from_millis(600));
+        let (_hub, _held) = link(&channels, "{\"ok\":\"stream\"}\n");
+        assert!(waiting.join().unwrap().is_ok(), "the connection waited for the new link instead of failing");
     }
 
     #[test]
