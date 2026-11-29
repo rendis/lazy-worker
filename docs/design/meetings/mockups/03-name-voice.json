@@ -1,10 +1,12 @@
 {
-  "request": "Change only one thing: in the dimmed transcript on the left, the speaker label 'Laura' at '12:52' becomes 'Persona 1'. Keep everything else exactly as it is.",
-  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/03-name-voice.png",
+  "request": "Real screenshot of Lazy Worker. Copy the attached image exactly: same frame, sidebar, top row, same document 'Revisión del plan Q1' with the same properties (Fecha, Personas, Carpeta 'Lanzamiento Q1', Etiquetas) and the same summary text and style, no popover on the summary. Change only this: the transcript side panel is open at the right (about 460 px, separated by a hairline, no border box), with a header 'Transcripción' and search and close icons. Turns in the speaker style: colored dot and name in small semibold on its own line, gray time at the right, words below: 'Carlos Vega' 12:36 '¿Confirmamos la fecha de lanzamiento?'; then a turn whose speaker label reads 'Persona 1' inside a dashed outline, 12:39, 'Sí, el 15 de enero, si los precios están listos.'; 'Pedro Ruiz' 12:40 'Reviso los precios antes del 10.'. Anchored under the 'Persona 1' label, a small popover (soft shadow, rounded, cream, no images): a person icon and 'Persona 1', the question '¿Es Laura Méndez?', a gray line 'Zoom mostró este nombre resaltado 7 de las 8 veces que habló.', 'Lo que dijo' with two quoted gray lines '«Sí, el 15 de enero, si los precios están listos.»' and '«Yo preparo la demo del jueves.»', buttons: terracotta pill with a check 'Sí, es Laura', outlined with an x 'No', text button with a pencil 'Otro nombre', and a tiny gray line with a lock icon 'No se guardan imágenes. La voz queda solo en este dispositivo.' Because the panel is open, the document column is narrower. All text in Spanish exactly as quoted.",
+  "edit": null,
   "select": null,
-  "references": [],
-  "size": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/02-meeting.png"
+  ],
+  "size": "1700x1050",
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T17:12:07"
+  "generated": "2026-11-29T18:13:06"
 }

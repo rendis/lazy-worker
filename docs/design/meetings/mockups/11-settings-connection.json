@@ -1,13 +1,10 @@
 {
-  "request": "Screenshot of the Meetings settings in Lazy Worker. This must look like a real screenshot of the shipped app, not a wireframe. Use the first attached image (the Meetings list) for everything outside the card: same title bar, same navy sidebar with \"Herramientas\", \"Despierto\", \"IA\", \"Reuniones\" (selected, terracotta), \"Dispositivos\" and \"Ajustes\" at the bottom NOT highlighted, and the same small tab bar at the top of the content with \"Reuniones\" and \"Ajustes\", here with \"Ajustes\" selected (terracotta underline) — same size, font and position as in the first image. Under it, the big bold title \"Reuniones\" with the help icon and, at the right, the same quick start switch and round power button as in the first image. Use the second attached image (the app Settings) for the card: the same large rounded card with the same full-width tab bar inside. Setting rows: icon, bold label, gray explanation under it, control at the right end, thin rules between rows. All text in Spanish exactly as quoted, spelled correctly. Card tabs: 'General', 'Modelos', 'Conexión' (selected, terracotta), 'Privacidad'. Rows: 1) arrow-up-right icon, 'Salida', 'Por dónde sale la conexión a tu cuenta de IA.', segmented with icons 'Directa' | 'Otro dispositivo' (selected). 2) laptop icon, 'Dispositivo', 'Tu clave y tu salida a internet quedan en ese dispositivo.', dropdown 'MacBook Pro Personal' with a small green dot. 3) pulse icon, 'Probar conexión', 'Última prueba: hace 2 min · respondió en 0,4 s', outlined button 'Probar'. Below the rows, an info line with an info icon: 'Usa esta opción solo donde tengas permiso. Eres responsable de cumplir las reglas de tu red y tu organización.'",
-  "edit": null,
+  "request": "Change only the left navy sidebar: the selected item 'Reuniones' must use a calendar icon (not a monitor icon), and the bottom item 'Ajustes' must not be highlighted (no box or background behind it, same as the other unselected items). Keep everything else exactly as it is.",
+  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/11-settings-connection.png",
   "select": null,
-  "references": [
-    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/05-list.png",
-    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ref-settings.png"
-  ],
-  "size": "1600x1050",
+  "references": [],
+  "size": null,
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T17:08:45"
+  "generated": "2026-11-29T18:15:17"
 }

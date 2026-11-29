@@ -1,6 +1,6 @@
 # Meetings: proposal
 
-Status: proposal, 2026-11-28. Nothing is built. The proofs of concept in the last section come first, and their results can change this design.
+Status: proposal, 2026-11-28; revised 2026-11-29 (see "Version 1, decided" and the [user story](storytelling.md), which win where older sections differ). Nothing is built. The proofs of concept in the last section come first, and their results can change this design.
 
 Origin: the ECOS project (a local meeting recorder, six Rust proofs of concept, no product). This proposal brings that idea into Lazy Worker as one tool.
 
@@ -9,9 +9,8 @@ Origin: the ECOS project (a local meeting recorder, six Rust proofs of concept, 
 A tool that follows a meeting on the user's device and leaves a private record of it:
 
 - who said what, with the time, in real time;
-- a picture of the meeting window each time it changes, beside the text of that moment;
 - a formatted transcript and, at the end, a summary with agreements and pending items;
-- notes, tags and projects around the meetings, with search;
+- notes, folders and tags around the meetings, with search by meaning;
 - sharing with a paired device, on demand.
 
 Everything runs on the Mac. No meeting content goes to a server.
@@ -54,6 +53,8 @@ Accepted limits, stated to the user in plain words:
 
 ## Version 1, decided on 2026-11-29
 
+Second round (owner, same day): no images kept or shown; the Meetings section works like Obsidian (folders, tags, dashboard, one search box by meaning); one AI engine at a time with an optional local fallback; a Record button that works with detection off. Details in [storytelling.md](storytelling.md).
+
 The owner chose the simplest version that keeps the best quality, for their own use first and the team later.
 
 - **Platform:** Apple silicon, macOS 14.2 or later. No Intel, no macOS 12 or 13, no model tiers. First Mac: the owner's M3 with 16 GB.
@@ -61,10 +62,10 @@ The owner chose the simplest version that keeps the best quality, for their own 
 - **The text work runs where the user chooses:**
   - "On this device": Gemma 4 E4B, fully local.
   - "My AI account": the user's subscription through its official command-line tool (`codex exec` with a ChatGPT plan, `claude -p`, `gemini -p`), or an API key (OpenRouter, OpenAI, Anthropic) kept in the Keychain by the existing providers module. No unofficial use of subscription tokens. Copilot only if it has an official path (to check).
-  - In "My AI account" mode the transcript text and the meeting pictures go to that provider. The app says so plainly before the user turns it on. Local is the default.
+  - In "My AI account" mode the transcript text goes to that provider (no audio, no images). The app says so plainly before the user turns it on. Local is the default.
 - **Route:** the provider call leaves directly, or through a paired device with the existing relay and Pass-through (the key stays on that device; TLS goes end to end). Same rules and same disclaimer as the rest of Lazy Worker.
 - **Two views of one meeting:**
-  - **Transcript:** clean and corrected, who said what, with times and pictures.
+  - **Transcript:** clean and corrected, who said what, with times.
   - **Extract:** what matters (decisions, pending items with owner and date, open questions, key points), without the small talk. Every item links to the transcript segments it comes from. Hovering or clicking an item highlights those segments; one item can cite several moments of the meeting.
 - **Speaker names:** a diarization model splits the voices; the app reads the highlighted speaker's name on the meeting window and proposes "Person 1 is <name>?". A name is set only when the user confirms. P8 (public calls): on Zoom and Google Meet in gallery view it named 92% of the speech time rightly with no wrong proposal (threshold 60%, at least 3 votes; a hint naming how the app marks the speaker; 1120 image tokens; an extra frame every 8 s in long turns). On Microsoft Teams the local model saw no name (its only mark is a purple label): not offered there in version 1; a color check on the label, or the hosted model, are untested options. Voices the user confirms with the same name are merged, because diarization splits one person into several voices. Stop reading frames for a voice once named.
 
@@ -92,12 +93,12 @@ Each transcript segment gets a stable id (meeting, time, speaker). The model nev
 3. **Clean and cut.** Voice activity detection cuts at pauses, never at a fixed length. Without headphones the microphone also hears the speakers, so the same words arrive on both channels: remove the echo, or drop microphone text that repeats the other channel. (New in this review.)
 4. **Speakers.** A fixed, small voiceprint model labels the voices of the meeting channel. It also labels the microphone channel when several people share one room.
 5. **Transcribe.** One transcription model per tier. The raw transcript is always kept as the source.
-6. **Pictures.** Capture the meeting window only, by window id, and only when it changes. A capture by window id cannot contain our floating window.
-7. **Format.** A language model gets the document so far, the new text and the current picture. It writes only the new part. It fixes punctuation at the joins and makes lists.
+6. **Speaker names (frames in memory only).** Capture the meeting window by window id at speaker turns, read the highlighted name, and drop the frame at once. No image is ever stored or shown (owner decision, 2026-11-29).
+7. **Format.** A language model gets a short tail of the document and the new text (no picture; P6 showed pictures make it invent). It writes only the new part. It fixes punctuation at the joins and makes lists.
 8. **Summarize** at the end.
-9. **Index** for search.
+9. **Index** for search: a small embedding model on this device (EmbeddingGemma class, a few hundred MB), text only; the index lives in the vault and never goes to the AI engine. Search combines words and meaning.
 
-One meeting clock orders the two channels and the pictures.
+One meeting clock orders the two channels.
 
 ### Models
 
