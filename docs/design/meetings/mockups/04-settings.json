@@ -1,0 +1,10 @@
+{
+  "request": "Mockup for a design proposal: the Meetings settings of the app Lazy Worker, a macOS window with a left sidebar ('Reuniones' selected). Rows, each with an icon on the left, a label and the control at the right end. Row 'Transcripción': text 'En este dispositivo · Whisper' with a small lock icon and note 'El audio nunca sale de este dispositivo y no se guarda.' Row 'Ordenar y resumir': a two-option segmented control 'En este dispositivo' and 'Mi cuenta de IA' (the second selected in terracotta). Row 'Cuenta': a dropdown showing 'Codex · plan de ChatGPT' with other options hinted ('Claude', 'Gemini', 'OpenRouter'). Row 'Salida': a segmented control 'Directa' and 'A través de MacBook Pro Personal' (the second selected). Row 'Al detectar una reunión': segmented 'Preguntar' (selected) and 'Grabar siempre'. A notice box at the bottom with an info icon: 'Con tu cuenta de IA, el texto de la reunión y las imágenes se envían a ese proveedor. El audio no.' Style: a realistic macOS desktop app UI mockup, flat and clean, light theme. Warm cream panel background #f3efe4, title bar #eae6de, navy text #122538, secondary text #556675, slate blue primary buttons #395067 with white text, terracotta selected choices #9a5946, thin line borders, rounded corners, SF Pro system font, generous spacing, no emoji. All interface text in Spanish exactly as quoted, spelled correctly. All people and companies are fictional.",
+  "edit": null,
+  "select": null,
+  "references": [],
+  "size": "1600x1000",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T16:34:00"
+}

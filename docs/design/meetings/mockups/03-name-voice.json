@@ -1,0 +1,10 @@
+{
+  "request": "Change only one thing: in the dimmed transcript on the left, the speaker label 'Laura Méndez · 12:39' becomes 'Persona 1 · 12:39', because the voice has no name yet. Keep everything else exactly as it is, including the card, its text, the thumbnails and the buttons.",
+  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/03-name-voice.png",
+  "select": null,
+  "references": [],
+  "size": null,
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T16:36:59"
+}
