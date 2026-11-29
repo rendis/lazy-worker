@@ -12,7 +12,7 @@ Generated images for discussion, built on screenshots of the real app (prompts i
 2. [The floating window over a call, compact](mockups/01-live.png) and [its modes and sizes: split Ambos, Compacto, Mínimo](mockups/06-floating-modes.png)
 3. [A live meeting in the app](mockups/07-live-in-app.png)
 4. [A past meeting: summary, tags, project](mockups/02-meeting.png)
-5. [Confirming a speaker name](mockups/03-name-voice.png) (older style, to redo)
+5. [Confirming a speaker name](mockups/03-name-voice.png)
 6. Settings: [General](mockups/09-settings-general.png), [Modelos](mockups/04-settings.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
 
 ## Places
