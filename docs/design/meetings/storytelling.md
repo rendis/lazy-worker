@@ -104,7 +104,7 @@ Live, the transcript and the summary sit side by side. For a past meeting the pa
 **Transcripción**
 - Who said what, with the time, and the pictures of the meeting window beside the moment they were taken. Click a picture to enlarge it.
 - Search inside the meeting.
-- Click "Persona 1" to give that voice a name. When the app has seen the name on the meeting screen, it proposes it ("¿Persona 1 es Laura Méndez?"); the name is set only when the user confirms. A banner "2 voces sin nombre · Nombrar" lists the ones left.
+- Click "Persona 1" to give that voice a name. When the app has seen the name on the meeting screen, it proposes it ("¿Persona 1 es Laura Méndez?"); the name is set only when the user confirms. This works on Zoom and Google Meet; on Teams the user names voices by hand for now. If two voices get the same name, they become one. A banner "2 voces sin nombre · Nombrar" lists the ones left.
 
 **Resumen / Notas**
 - **Resumen** (live: "Resumen en vivo"; after the meeting, the final one): Decisiones, Pendientes, Preguntas abiertas, Puntos clave.

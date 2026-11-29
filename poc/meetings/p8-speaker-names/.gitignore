@@ -1,0 +1,7 @@
+# No media, frames, names or model lands in git.
+build/
+*.mp4
+*.wav
+*.jpg
+*.png
+__pycache__/

@@ -1,0 +1,39 @@
+{
+ "method": "hand check of the platform highlight at 25, 50 and 75 percent of each sampled turn; majority of the three frames",
+ "notes": {
+  "51": "1.5 s turn; highlight moves S3 -> S2 -> S2",
+  "52": "highlight moves S2 -> S3 -> S3"
+ },
+ "turns": {
+  "2": "S1",
+  "6": "S2",
+  "13": "S1",
+  "14": "S3",
+  "18": "S3",
+  "20": "S3",
+  "24": "S1",
+  "28": "S4",
+  "30": "S1",
+  "31": "S4",
+  "35": "S1",
+  "40": "S1",
+  "42": "S2",
+  "43": "S2",
+  "46": "S2",
+  "47": "S2",
+  "49": "S3",
+  "51": "S2",
+  "52": "S3",
+  "56": "S5",
+  "57": "S6",
+  "58": "S6",
+  "59": "S6",
+  "60": "S6",
+  "61": "S6",
+  "62": "S5",
+  "63": "S6",
+  "64": "S6",
+  "67": "S1",
+  "71": "S1"
+ }
+}

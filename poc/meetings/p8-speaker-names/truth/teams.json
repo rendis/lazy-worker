@@ -1,0 +1,38 @@
+{
+ "method": "hand check of the middle frame at full size: Teams marks the speaker only by a purple name label (no tile border); 3-frame sheets for context",
+ "notes": {
+  "24": "1.6 s turn overlapping the next one; label tint unclear"
+ },
+ "turns": {
+  "2": "S1",
+  "4": "S2",
+  "7": "S2",
+  "10": "S3",
+  "11": "S3",
+  "12": "S3",
+  "13": "S3",
+  "14": "S3",
+  "16": "S3",
+  "17": "S3",
+  "19": "S3",
+  "20": "S3",
+  "21": "S3",
+  "24": "?",
+  "25": "S2",
+  "27": "S2",
+  "28": "S4",
+  "29": "S4",
+  "31": "S2",
+  "33": "S5",
+  "35": "S2",
+  "37": "S2",
+  "38": "S1",
+  "39": "S1",
+  "40": "S2",
+  "43": "S5",
+  "44": "S5",
+  "45": "S5",
+  "46": "S5",
+  "49": "S5"
+ }
+}
