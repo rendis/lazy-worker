@@ -201,6 +201,7 @@ pub struct QuickStart {
     pub activity: bool,
     pub caffeinate: bool,
     pub proxy: bool,
+    pub meetings: bool,
 }
 
 /// When each tool was last turned on, in milliseconds since the Unix epoch. A tool never turned on has none.
@@ -210,6 +211,7 @@ pub struct LastUsed {
     pub activity: Option<u64>,
     pub caffeinate: Option<u64>,
     pub proxy: Option<u64>,
+    pub meetings: Option<u64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -230,6 +232,8 @@ pub struct Preferences {
     pub caffeinate: CaffeinateSettings,
     pub hide_while_sharing: bool,
     pub proxy: ProxySettings,
+    /// The settings of Meetings. Only the person at this device changes them.
+    pub meetings: crate::meetings::Settings,
     /// What the Mac does with its lid closed while Caffeinate is on.
     pub lid_awake: crate::lid::LidMode,
     /// The tools pinned to the front of Tools, in the order they were pinned.
@@ -259,6 +263,7 @@ impl Default for Preferences {
             caffeinate: CaffeinateSettings::default(),
             hide_while_sharing: true,
             proxy: ProxySettings::default(),
+            meetings: crate::meetings::Settings::default(),
             lid_awake: crate::lid::LidMode::default(),
             pinned: Vec::new(),
             last_used: LastUsed::default(),
@@ -362,7 +367,7 @@ mod tests {
         let old: Preferences = serde_json::from_str(r#"{"pinned":["proxy"]}"#).unwrap();
         assert_eq!(old.last_used, LastUsed::default());
         let saved = serde_json::to_value(Preferences { last_used: LastUsed { proxy: Some(5), ..LastUsed::default() }, ..Preferences::default() }).unwrap();
-        assert_eq!(saved["lastUsed"], serde_json::json!({"activity": null, "caffeinate": null, "proxy": 5}));
+        assert_eq!(saved["lastUsed"], serde_json::json!({"activity": null, "caffeinate": null, "proxy": 5, "meetings": null}));
     }
 
     #[test]
@@ -435,6 +440,8 @@ mod tests {
         assert!(!preferences.quick_start.activity);
         assert!(!preferences.quick_start.caffeinate);
         assert!(!preferences.quick_start.proxy);
+        assert!(!preferences.quick_start.meetings);
+        assert_eq!(preferences.meetings, crate::meetings::Settings::default());
         assert!(!preferences.start_tools_on_launch);
         assert_eq!(preferences.caffeinate.run.seconds, 1800);
     }

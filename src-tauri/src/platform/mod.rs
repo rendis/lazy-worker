@@ -23,6 +23,7 @@ mod documents;
 mod install;
 mod jobs;
 mod login_item;
+mod meetings;
 mod notifier;
 mod power;
 mod processes;
@@ -77,6 +78,7 @@ pub use documents::{BackupExclusion, Documents};
 pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
 pub use login_item::LoginItem;
+pub use meetings::{MeetingSupport, Reason, Support};
 pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
 pub use power::{AwakeHold, KeepAwake, Power};
 pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
@@ -131,6 +133,7 @@ pub struct Capabilities {
     pub clipboard: bool,
     pub login_item: bool,
     pub settings: bool,
+    pub meetings: bool,
 }
 
 impl Capabilities {
@@ -160,6 +163,7 @@ pub struct System {
     pub clipboard: Arc<dyn Clipboard>,
     pub login_item: Arc<dyn LoginItem>,
     pub settings: Arc<dyn SystemSettings>,
+    pub meeting_support: Arc<dyn MeetingSupport>,
     pub install: Arc<dyn Install>,
     pub capabilities: Capabilities,
 }

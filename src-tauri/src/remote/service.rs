@@ -2304,7 +2304,7 @@ mod tests {
         let with_actions = |actions| Level::from_legacy(true, false, actions, false);
         service.set_permissions(ID_A, Level::Full, false).unwrap();
         assert!(service.peer_may_run_actions(ID_A) && service.peer_may_use_mailbox(ID_A));
-        assert_eq!(service.set_permissions(ID_A, with_actions(true), false), Ok(vec![Capability::Applications, Capability::Mailbox]));
+        assert_eq!(service.set_permissions(ID_A, with_actions(true), false), Ok(vec![Capability::Applications, Capability::Mailbox, Capability::Meetings]));
         assert!(service.peer_may_run_actions(ID_A) && !service.peer_may_use_mailbox(ID_A));
         assert_eq!(service.set_permissions(ID_A, with_actions(false), false), Ok(vec![Capability::Actions]));
         assert!(!service.peer_may_run_actions(ID_A));

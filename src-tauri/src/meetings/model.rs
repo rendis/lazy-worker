@@ -1,0 +1,93 @@
+//! What the library of meetings sends to the webview and takes from it. These are the shapes that the stages after
+//! the skeleton fill: the vault (S1) stores them, the library view (S6) shows them. A text in them came from a
+//! meeting, so the webview shows it as text only, and no log, title or notification ever holds one: ids only.
+
+use serde::{Deserialize, Serialize};
+
+/// A bound on every id the webview names, so a request never carries a long line.
+pub const ID_MAX: usize = 64;
+
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= ID_MAX && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// One meeting as a line of the library.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    pub title: String,
+    /// Seconds since the Unix epoch.
+    pub started_at: u64,
+    pub seconds: u64,
+    /// The program of the meeting, such as `zoom`.
+    pub app: Option<String>,
+    pub folder: Option<String>,
+    pub tags: Vec<String>,
+    pub people: Vec<String>,
+    /// Something waits for the person, such as voices without a name.
+    pub waiting: bool,
+}
+
+/// A folder of the user's own tree. `parent` is the id of another folder, or none at the top.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    pub parent: Option<String>,
+}
+
+/// What the library column and the dashboard show: the meetings and the tree around them.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Library {
+    pub meetings: Vec<Item>,
+    pub folders: Vec<Folder>,
+    pub tags: Vec<String>,
+}
+
+/// The filters behind the funnel icon. Every field narrows the list.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Filter {
+    pub folder: Option<String>,
+    pub tag: Option<String>,
+    pub person: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub from: Option<u64>,
+    pub to: Option<u64>,
+}
+
+/// A change to the properties of a meeting. A field that is left out stays. An empty `folder` takes it out of its folder.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Change {
+    pub title: Option<String>,
+    pub folder: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub notes: Option<String>,
+}
+
+/// What a model download is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelKind {
+    /// Whisper large-v3-turbo: the transcription, always on this device.
+    Transcription,
+    /// Gemma 4 E4B: the engine on this device, or the fallback.
+    Local,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_is_one_bounded_word() {
+        assert!(valid_id("m-2026_01"));
+        assert!(!valid_id(""));
+        assert!(!valid_id("../x"));
+        assert!(!valid_id(&"a".repeat(ID_MAX + 1)));
+    }
+}

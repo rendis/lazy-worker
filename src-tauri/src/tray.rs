@@ -25,6 +25,7 @@ const START_SELECTED: &str = "tray-start-selected";
 const ACTIVITY: &str = "tray-activity";
 const CAFFEINATE: &str = "tray-caffeinate";
 const PROXY: &str = "tray-proxy";
+const MEETINGS: &str = "tray-meetings";
 const QUIT: &str = "tray-quit";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -46,6 +47,7 @@ struct MenuState {
     activity: ToolState,
     caffeinate: ToolState,
     proxy: ToolState,
+    meetings: ToolState,
 }
 
 impl MenuState {
@@ -69,6 +71,11 @@ impl MenuState {
             active: statuses.proxy.mode != "off",
             failed: statuses.proxy.error.is_some(),
         };
+        let meetings = ToolState {
+            supported: statuses.meetings.supported,
+            active: statuses.meetings.mode != "off",
+            failed: statuses.meetings.error.is_some(),
+        };
         Some(Self {
             spanish: speaks_spanish(preferences.language),
             unread: app
@@ -80,17 +87,19 @@ impl MenuState {
                 || (preferences.quick_start.caffeinate
                     && caffeinate.supported
                     && !caffeinate.active)
-                || (preferences.quick_start.proxy && proxy.supported && !proxy.active),
+                || (preferences.quick_start.proxy && proxy.supported && !proxy.active)
+                || (preferences.quick_start.meetings && meetings.supported && !meetings.active),
             update_available: crate::updates::has_update(app),
             controlled_by: controlled_by(app),
             activity,
             caffeinate,
             proxy,
+            meetings,
         })
     }
 
     fn has_active_tool(&self) -> bool {
-        self.activity.active || self.caffeinate.active || self.proxy.active
+        self.activity.active || self.caffeinate.active || self.proxy.active || self.meetings.active
     }
 
     fn labels(&self) -> Labels {
@@ -104,6 +113,8 @@ impl MenuState {
             stop_caffeinate,
             start_proxy,
             stop_proxy,
+            start_meetings,
+            stop_meetings,
         ) = if self.spanish {
             (
                 "Abrir panel",
@@ -115,6 +126,8 @@ impl MenuState {
                 "Detener Caffeinate",
                 "Iniciar servidor proxy",
                 "Detener servidor proxy",
+                "Detectar reuniones",
+                "Dejar de detectar reuniones",
             )
         } else {
             (
@@ -127,6 +140,8 @@ impl MenuState {
                 "Stop Caffeinate",
                 "Start Proxy Server",
                 "Stop Proxy Server",
+                "Detect Meetings",
+                "Stop Detecting Meetings",
             )
         };
         let tool_label = |tool: ToolState, start: &str, stop: &str| {
@@ -161,6 +176,7 @@ impl MenuState {
             activity: tool_label(self.activity, start_activity, stop_activity),
             caffeinate: tool_label(self.caffeinate, start_caffeinate, stop_caffeinate),
             proxy: tool_label(self.proxy, start_proxy, stop_proxy),
+            meetings: tool_label(self.meetings, start_meetings, stop_meetings),
         }
     }
 }
@@ -174,6 +190,7 @@ struct Labels {
     activity: String,
     caffeinate: String,
     proxy: String,
+    meetings: String,
 }
 
 struct Controls {
@@ -188,6 +205,7 @@ struct Controls {
     activity: MenuItem<tauri::Wry>,
     caffeinate: MenuItem<tauri::Wry>,
     proxy: MenuItem<tauri::Wry>,
+    meetings: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
     rendered: Mutex<MenuState>,
 }
@@ -245,6 +263,8 @@ impl Controls {
         self.caffeinate.set_enabled(state.caffeinate.supported)?;
         self.proxy.set_text(labels.proxy)?;
         self.proxy.set_enabled(state.proxy.supported)?;
+        self.meetings.set_text(labels.meetings)?;
+        self.meetings.set_enabled(state.meetings.supported)?;
         if rendered.has_active_tool() != state.has_active_tool() {
             let tray = app
                 .tray_by_id(TRAY_ID)
@@ -275,6 +295,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         activity: item(ACTIVITY, &labels.activity, state.activity.supported)?,
         caffeinate: item(CAFFEINATE, &labels.caffeinate, state.caffeinate.supported)?,
         proxy: item(PROXY, &labels.proxy, state.proxy.supported)?,
+        meetings: item(MEETINGS, &labels.meetings, state.meetings.supported)?,
         quit: item(QUIT, labels.quit, true)?,
         rendered: Mutex::new(state.clone()),
     };
@@ -293,6 +314,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         &controls.activity,
         &controls.caffeinate,
         &controls.proxy,
+        &controls.meetings,
         &PredefinedMenuItem::separator(app)?,
         &controls.quit,
     ])?;
@@ -360,13 +382,14 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             return;
         }
         START_SELECTED => Action::StartSelected,
-        ACTIVITY | CAFFEINATE | PROXY => {
+        ACTIVITY | CAFFEINATE | PROXY | MEETINGS => {
             let controls = app.state::<Controls>();
             let rendered = controls.rendered.lock().unwrap().clone();
             match event.id.as_ref() {
                 ACTIVITY => Action::SetActive(ToolId::Activity, !rendered.activity.active),
                 CAFFEINATE => Action::SetActive(ToolId::Caffeinate, !rendered.caffeinate.active),
-                _ => Action::SetActive(ToolId::Proxy, !rendered.proxy.active),
+                PROXY => Action::SetActive(ToolId::Proxy, !rendered.proxy.active),
+                _ => Action::SetActive(ToolId::Meetings, !rendered.meetings.active),
             }
         }
         _ => return,
@@ -390,6 +413,9 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
                             current.caffeinate.mode != "off",
                         ),
                         ToolId::Proxy => (current.proxy.supported, current.proxy.mode != "off"),
+                        ToolId::Meetings => {
+                            (current.meetings.supported, current.meetings.mode != "off")
+                        }
                     };
                     // The tool can finish while AppKit is tracking the menu selection.
                     if supported && is_active != active {
