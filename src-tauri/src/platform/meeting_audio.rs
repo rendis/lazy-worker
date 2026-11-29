@@ -1,0 +1,100 @@
+//! What this device hears of a meeting: the microphone, the audio of the meeting program, and which programs use
+//! audio now. The adapter runs whatever the system needs for it (on macOS a helper program with a Core Audio process
+//! tap) and answers in these domain terms. Nothing here names a helper, a pipe, or a system framework.
+//!
+//! The audio is 16 kHz mono and lives in memory only. Both channels share one clock (`at_ns`, nanoseconds), so the
+//! caller can line them up.
+
+use super::Code;
+use std::time::Duration;
+
+/// The sample rate of every sample in this intent.
+pub const SAMPLE_RATE: u32 = 16_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Channel {
+    /// The person at this device.
+    Microphone,
+    /// The meeting: what the programs of the meeting play.
+    Meeting,
+}
+
+/// A program that has audio open: the id of its application, and whether it listens or plays now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioProcess {
+    pub pid: u32,
+    /// The application id (a bundle identifier on macOS). Never longer than 255 characters.
+    pub app: String,
+    pub input: bool,
+    pub output: bool,
+}
+
+/// How this device is set up to hear and play audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Route {
+    /// The output goes to headphones, so the microphone does not hear the meeting.
+    pub headphones: bool,
+    /// The lid is closed. A laptop cuts its own microphone then.
+    pub lid_closed: bool,
+    /// The microphone in use is the one built into this device.
+    pub built_in_microphone: bool,
+}
+
+impl Route {
+    /// The microphone is the one that the closed lid cut: the person will not be heard.
+    pub fn microphone_is_cut(&self) -> bool {
+        self.lid_closed && self.built_in_microphone
+    }
+}
+
+/// Which audio is the meeting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The audio of these applications, with every process of each (a browser has many).
+    Apps(Vec<String>),
+    /// Everything the device plays, except this program.
+    Everything,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Starts hearing the microphone and the meeting. It replaces a capture that runs.
+    Capture(Source),
+    /// Stops hearing. The session still reports which programs use audio.
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Ready,
+    /// The programs that have audio open now. It comes when the list changes.
+    Processes(Vec<AudioProcess>),
+    Route(Route),
+    /// The capture runs.
+    Started,
+    /// The adapter set a channel up again, for example because a headset joined. Some audio may be missing.
+    Rebuilt(Channel),
+    /// A channel cannot be heard. `Code` is a message key of the webview.
+    Failed(Channel, Code),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    /// Samples that start at `at_ns` on the shared clock.
+    Audio { channel: Channel, at_ns: u64, samples: Vec<f32> },
+    Event(Event),
+    /// The session is over: the adapter stopped, or the system took it away.
+    Ended,
+}
+
+/// One session with the system's audio. Dropping it ends it and frees everything it opened.
+pub trait AudioSession: Send + Sync {
+    fn send(&self, command: Command) -> Result<(), Code>;
+    /// The next message, waiting at most `wait`. `None` when nothing came.
+    fn receive(&self, wait: Duration) -> Option<Message>;
+}
+
+pub trait MeetingAudio: Send + Sync {
+    /// Opens a session. It starts by watching which programs use audio; `Command::Capture` starts the capture.
+    fn open(&self) -> Result<Box<dyn AudioSession>, Code>;
+}

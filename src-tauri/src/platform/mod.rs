@@ -23,6 +23,7 @@ mod documents;
 mod install;
 mod jobs;
 mod login_item;
+mod meeting_audio;
 mod meetings;
 mod notifier;
 mod power;
@@ -84,6 +85,7 @@ pub use documents::{BackupExclusion, Documents};
 pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
 pub use login_item::LoginItem;
+pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, Route, Source, SAMPLE_RATE};
 pub use meetings::{MeetingSupport, Reason, Support};
 pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
 pub use power::{AwakeHold, KeepAwake, Power};
@@ -176,6 +178,7 @@ pub struct System {
     pub login_item: Arc<dyn LoginItem>,
     pub settings: Arc<dyn SystemSettings>,
     pub meeting_support: Arc<dyn MeetingSupport>,
+    pub meeting_audio: Arc<dyn MeetingAudio>,
     pub verification: Arc<dyn UserVerification>,
     pub session_activity: Arc<dyn SessionActivity>,
     pub install: Arc<dyn Install>,

@@ -33,6 +33,7 @@ pub fn system() -> System {
         login_item: login_item(),
         settings: settings(),
         meeting_support: meeting_support(),
+        meeting_audio: meeting_audio(),
         verification: verification(),
         session_activity: session_activity(),
         install: install(),
@@ -83,6 +84,9 @@ pub fn clipboard() -> Arc<dyn Clipboard> {
     Arc::new(Unsupported)
 }
 pub fn meeting_support() -> Arc<dyn MeetingSupport> {
+    Arc::new(Unsupported)
+}
+pub fn meeting_audio() -> Arc<dyn MeetingAudio> {
     Arc::new(Unsupported)
 }
 pub fn verification() -> Arc<dyn UserVerification> {
@@ -344,6 +348,12 @@ impl Clipboard for Unsupported {
 impl MeetingSupport for Unsupported {
     fn support(&self) -> Support {
         Support::Unsupported(Reason::System)
+    }
+}
+
+impl MeetingAudio for Unsupported {
+    fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
+        Err(UNSUPPORTED)
     }
 }
 

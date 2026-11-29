@@ -1,0 +1,6 @@
+# The echo canceller of Meetings (`webrtc-audio-processing`, built from its own sources by meson) must link abseil
+# statically and target macOS 12 like the app. An empty pkg-config makes meson build its own abseil instead of the
+# dynamic one of Homebrew, which another device does not have.
+[env]
+PKG_CONFIG_LIBDIR = { value = "/var/empty", force = false }
+MACOSX_DEPLOYMENT_TARGET = { value = "12.0", force = false }

@@ -47,11 +47,16 @@ chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 # The recovery phrase of the vault: 24 words of 256 bits of entropy, the standard list and checksum.
 bip39 = { version = "2", default-features = false, features = ["std", "zeroize"] }
 
+# Echo cancellation of the meeting audio (`meetings::capture::echo`): WebRTC's AEC3. `bundled` builds it from the crate's own
+# sources with meson and ninja and links it statically (see AGENTS.md for the abseil setting).
+webrtc-audio-processing = { version = "~2.1", features = ["bundled"] }
+webrtc-audio-processing-config = "~2.1"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["libc", "NSAppearance", "NSBezierPath", "NSColor", "NSGraphics", "NSImage", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSString"] }
-objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSSet", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 block2 = "0.6"
 plist = "1"
 # The version that rustls-platform-verifier already uses. It holds the provider keys in the Keychain.

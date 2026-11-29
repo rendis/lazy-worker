@@ -10,6 +10,7 @@ mod documents;
 mod install;
 mod jobs;
 mod login_item;
+mod meeting_audio;
 mod meetings;
 mod notifier;
 mod power;
@@ -31,6 +32,7 @@ pub use documents::{Document, Documents};
 pub use install::Install;
 pub use jobs::Jobs;
 pub use login_item::LoginItem;
+pub use meeting_audio::{wav, wav_samples, MeetingAudio};
 pub use meetings::MeetingSupport;
 pub use notifier::{Notifier, Posted};
 pub use power::Power;
@@ -67,6 +69,7 @@ pub fn system() -> System {
         login_item: Arc::new(LoginItem::default()),
         settings: Arc::new(SystemSettings::default()),
         meeting_support: Arc::new(MeetingSupport::default()),
+        meeting_audio: Arc::new(MeetingAudio::default()),
         verification: Arc::new(Verification::default()),
         session_activity: Arc::new(SessionActivity::default()),
         install: Arc::new(Install::default()),

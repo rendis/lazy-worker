@@ -1,0 +1,113 @@
+use super::Calls;
+use crate::platform::{
+    meeting_audio::{AudioSession, Channel, Command, Event, MeetingAudio as Intent, Message, Route},
+    Code, SAMPLE_RATE,
+};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// Audio that a test plays: the messages of a session in order, then silence. Every command the domain sends is kept.
+pub struct MeetingAudio {
+    script: Mutex<Option<VecDeque<Message>>>,
+    pub commands: Arc<Calls<Command>>,
+}
+
+impl Default for MeetingAudio {
+    fn default() -> Self {
+        Self::scripted(Vec::new())
+    }
+}
+
+impl MeetingAudio {
+    pub fn scripted(messages: Vec<Message>) -> Self {
+        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default() }
+    }
+
+    /// Replays two recordings as one session: `chunk_ms` of each channel in turn, on one clock that starts at
+    /// `start_ns`, after a route event. The samples are 16 kHz mono.
+    pub fn replay(microphone: &[f32], meeting: &[f32], route: Route, chunk_ms: usize, start_ns: u64) -> Self {
+        let step = SAMPLE_RATE as usize * chunk_ms / 1000;
+        let mut messages = vec![Message::Event(Event::Ready), Message::Event(Event::Route(route)), Message::Event(Event::Started)];
+        let longest = microphone.len().max(meeting.len());
+        for from in (0..longest).step_by(step) {
+            let at_ns = start_ns + (from as u64) * 1_000_000_000 / u64::from(SAMPLE_RATE);
+            for (channel, source) in [(Channel::Microphone, microphone), (Channel::Meeting, meeting)] {
+                let part = source.get(from..(from + step).min(source.len())).unwrap_or(&[]);
+                if !part.is_empty() {
+                    messages.push(Message::Audio { channel, at_ns, samples: part.to_vec() });
+                }
+            }
+        }
+        Self::scripted(messages)
+    }
+}
+
+impl Intent for MeetingAudio {
+    fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
+        let script = self.script.lock().unwrap().take().ok_or("meetingAudioFailed")?;
+        Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone() }))
+    }
+}
+
+struct Session {
+    script: Mutex<VecDeque<Message>>,
+    commands: Arc<Calls<Command>>,
+}
+
+impl AudioSession for Session {
+    fn send(&self, command: Command) -> Result<(), Code> {
+        self.commands.push(command);
+        Ok(())
+    }
+
+    fn receive(&self, wait: Duration) -> Option<Message> {
+        let next = self.script.lock().unwrap().pop_front();
+        if next.is_none() {
+            std::thread::sleep(wait.min(Duration::from_millis(5)));
+        }
+        next
+    }
+}
+
+/// The samples of a WAV file held in memory: 16-bit or 32-bit float PCM, the first channel, at 16 kHz. A test builds
+/// its WAV with `wav` below, so no audio file is needed on the disk.
+pub fn wav_samples(bytes: &[u8]) -> Vec<f32> {
+    assert!(bytes.len() > 44 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "not a WAV file");
+    let format = u16::from_le_bytes([bytes[20], bytes[21]]);
+    let channels = usize::from(u16::from_le_bytes([bytes[22], bytes[23]]));
+    let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+    let bits = u16::from_le_bytes([bytes[34], bytes[35]]);
+    assert_eq!(rate, SAMPLE_RATE, "the replay wants 16 kHz");
+    let width = usize::from(bits / 8);
+    bytes[44..]
+        .chunks_exact(width * channels)
+        .map(|frame| match (format, bits) {
+            (1, 16) => f32::from(i16::from_le_bytes([frame[0], frame[1]])) / 32768.0,
+            (3, 32) => f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]),
+            _ => panic!("unsupported WAV format"),
+        })
+        .collect()
+}
+
+/// A mono 16-bit 16 kHz WAV of the samples.
+pub fn wav(samples: &[f32]) -> Vec<u8> {
+    let data: Vec<u8> = samples.iter().flat_map(|sample| ((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+    let mut bytes = Vec::with_capacity(44 + data.len());
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    bytes.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&data);
+    bytes
+}

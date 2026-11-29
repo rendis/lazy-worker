@@ -6,6 +6,10 @@
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Lazy Worker looks for your other devices on this network so you can pair them.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Lazy Worker listens to your microphone while you record a meeting, so your words are in the transcript. The audio is never saved.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Lazy Worker listens to the audio of the meeting app while you record, so the other people are in the transcript. The audio is never saved.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_ssh._tcp</string>
