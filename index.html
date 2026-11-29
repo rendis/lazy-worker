@@ -316,6 +316,11 @@
           </section>
         </div>
 
+        <div data-module-view="meetings" hidden>
+          <!-- The tabs, the library, and the settings card are built by `mountMeetings` in src/meetings.ts. -->
+          <section class="module-body meetings" id="meetings-body" aria-labelledby="meetings-heading"></section>
+        </div>
+
         <div data-module-view="devices" hidden>
           <span class="devices-actions" id="devices-actions">
             <span class="tip" id="allow-control-tip">
@@ -874,6 +879,16 @@
             <button type="button" class="icon-button" id="capability-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
           </header>
           <form class="action-body" id="capability-body" novalidate></form>
+        </section>
+      </div>
+      <div class="log-overlay" id="meetings-engine-window" inert>
+        <section class="log-window meetings-engine-window" role="dialog" aria-labelledby="meetings-engine-title">
+          <header>
+            <i data-lucide="sparkles"></i>
+            <h2 id="meetings-engine-title" data-text="meetingsEnginePick">Choose the AI engine</h2>
+            <button type="button" class="icon-button" id="meetings-engine-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <div class="meetings-engine-body" id="meetings-engine-body"></div>
         </section>
       </div>
       <div class="log-overlay" id="files-explorer-window" inert>

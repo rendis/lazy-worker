@@ -43,6 +43,11 @@ const localOnly = new Set([
   "getTransfers", "stopTransfer", "clearTransfers", "listCaffeinateProcesses",
   "suggestProviderPort", "saveProviderServer", "deleteProviderServer", "setProviderKey", "hasProviderKey",
   "deleteProviderKey", "testProvider", "getProviderLog", "launchWithProvider",
+  // Recording, the vault, the settings, and every change to a meeting belong to the person at the device.
+  "getMeetingsState", "startMeetingRecording", "stopMeetingRecording", "pauseMeetingRecording", "markMeetingMoment",
+  "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "testMeetingEngine", "downloadMeetingModel",
+  "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary",
+  "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker",
 ]);
 /**
  * The capability that a request needs. Only the requests that a control of this window sends. Keep it equal to
@@ -53,6 +58,7 @@ const needs: Record<string, CapabilityId> = {
   setActivityRun: "awake", setActivityAwake: "awake", setSchedule: "awake", saveCaffeinateSettings: "awake", setLidMode: "awake",
   setProviderActive: "providers",
   listApplications: "applications", getAppIcon: "applications", openApplication: "applications",
+  listMeetings: "meetings", getMeeting: "meetings", searchMeetings: "meetings",
   listActions: "actions", runAction: "actions", getActionRun: "actions", stopActionRun: "actions", scheduleAction: "actions", clearSchedule: "actions",
 };
 
@@ -74,9 +80,11 @@ function grants(permissions: Session["permissions"], capability: CapabilityId): 
 
 /** Why the device will refuse a request, when the window can know it before it asks. */
 export function refusal(
-  command: string, args: { tool?: string; active?: boolean; enabled?: boolean; mode?: string } | undefined, permissions: Session["permissions"] | undefined,
+  command: string, args: { tool?: string; active?: boolean; enabled?: boolean; mode?: string; include?: boolean } | undefined, permissions: Session["permissions"] | undefined,
 ): Reason | undefined {
   if (localOnly.has(command)) return "localOnly";
+  // Detection can start a recording by itself, so only the person at the device turns it on or arms it for Quick start.
+  if (args?.tool === "meetings" && (command === "setToolActive" || (command === "setQuickStart" && args.include))) return "localOnly";
   // Keeping the Mac awake with the lid closed, and opening the app at login, only the person there turns on.
   if (command === "setLoginLaunch" && args?.enabled) return "localOnly";
   if (command === "setLidMode" && args?.mode !== undefined && args.mode !== "sleep") return "localOnly";

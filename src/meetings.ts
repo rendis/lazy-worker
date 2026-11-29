@@ -1,0 +1,438 @@
+import "./meetings.css";
+import { desktop, defaults, type MeetingEngine, type MeetingsSettings, type MeetingsState } from "./desktop";
+import { fill, h, icon, labels, setAttribute, setText } from "./dom";
+import { formatBytes } from "./files";
+import type { Language, Message } from "./messages";
+import { setHidden } from "./motion";
+import { tabset } from "./tabs";
+import { mountWindow } from "./windows";
+
+/**
+ * The Meetings view: the library tab (a placeholder until S6) and the settings card with its four tabs. Everything
+ * here is text the person chose or the app wrote; a name that came from a meeting is only ever set as text.
+ *
+ * `render` shows the saved settings. A control asks the host to change them, and the host saves them with the rest of
+ * the preferences. `refresh` reads what only this device knows: whether it supports meetings, the models, the
+ * voices, and the devices it controls.
+ */
+type Host = {
+  translate(key: Message): string;
+  language(): Language;
+  refreshIcons(): void;
+  /** Changes the settings of Meetings. They are saved with the preferences, in order. */
+  update(change: (settings: MeetingsSettings) => MeetingsSettings): void;
+  /** Shows the notice of a request that failed. */
+  fail(error: unknown): void;
+  /** The name of a provider server of this device, for the engine button. */
+  providerName(id: string): string | undefined;
+  /** The provider servers of this device, for the engine window. */
+  providers(): { id: string; name: string }[];
+  /** True in a window that controls another device: the settings, recording, and the vault belong to the person there. */
+  remote: boolean;
+};
+
+type Device = { id: string; name: string };
+
+export function mountMeetings(host: Host) {
+  const t = host.translate;
+  const { bind, track, retranslate } = labels(t);
+  const body = document.getElementById("meetings-body")!;
+  const record = document.querySelector<HTMLButtonElement>("[data-meetings-record]")!;
+
+  let settings: MeetingsSettings = defaults.meetings;
+  let enabled = false;
+  /** Whether this device supports meetings. Unknown until the statuses are read. */
+  let supported: boolean | undefined;
+  let state: MeetingsState | undefined;
+  let voices = 0;
+  let devices: Device[] = [];
+  /** What `render` shows again after a change: the controls and the texts that depend on a value. */
+  const renders: (() => void)[] = [];
+  let counter = 0;
+  const uid = () => `meetings-label-${++counter}`;
+
+  const change = (apply: (current: MeetingsSettings) => MeetingsSettings) => host.update(apply);
+
+  // --- Pieces of a row -----------------------------------------------------------------------------------------------
+
+  /** A line of the settings card: an icon, its name with a note under it, and its control at the end. */
+  function row(glyph: string, title: Message, noteKey: Message | undefined, control?: HTMLElement | false, tag: "div" | "label" = "div") {
+    const label = bind(h("span", { class: "setting-label", id: uid() }), title);
+    const note = noteKey ? bind(h("span", { class: "setting-note" }), noteKey) : undefined;
+    const root = h(tag, { class: "setting-row meetings-row" }, icon(glyph), h("span", { class: "option-text" }, label, note), control || undefined);
+    return { root, label, note };
+  }
+
+  /** An exclusive choice with an icon and a word for each option, as `.segments` draws it. */
+  function choice<T extends string>(
+    label: HTMLElement, options: readonly (readonly [T, Message, string])[], read: () => T, write: (value: T) => void,
+  ) {
+    const buttons = options.map(([value, key, glyph]) => {
+      const button = h("button", { type: "button", "aria-pressed": "false" }, icon(glyph), bind(h("span"), key));
+      button.addEventListener("click", () => write(value));
+      return [value, button] as const;
+    });
+    const root = h("div", { class: "segments segment-icons meetings-choice", role: "group", "aria-labelledby": label.id, "data-fit": true },
+      ...buttons.map(([, button]) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+    renders.push(() => {
+      for (const [value, button] of buttons) {
+        setAttribute(button, "aria-pressed", String(read() === value));
+        button.disabled = !enabled;
+      }
+    });
+    return { root, buttons: new Map(buttons) };
+  }
+
+  /** An on/off option, as `.switch` draws it. */
+  function toggle(label: HTMLElement, read: () => boolean, write: (value: boolean) => void, unavailable: () => boolean = () => false) {
+    const input = h("input", { type: "checkbox", role: "switch", "aria-labelledby": label.id });
+    input.addEventListener("change", () => write(input.checked));
+    renders.push(() => {
+      if (input.checked !== read()) input.checked = read();
+      input.disabled = !enabled || unavailable();
+    });
+    return h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" }));
+  }
+
+  /** A choice from a list, as the Group by select of Tools draws it. */
+  function select<T extends string>(label: HTMLElement, options: readonly (readonly [T, Message])[], read: () => T, write: (value: T) => void) {
+    const control = h("select", { "aria-labelledby": label.id },
+      ...options.map(([value, key]) => bind(h("option", { value }), key)));
+    control.addEventListener("change", () => write(control.value as T));
+    renders.push(() => {
+      if (control.value !== read() && document.activeElement !== control) control.value = read();
+      control.disabled = !enabled;
+    });
+    return h("span", { class: "group-by-control" }, control, icon("chevron-down"));
+  }
+
+  /** A button with an icon and a word, as the outlined actions of Devices draw it. */
+  function action(glyph: string, key: Message, run: () => void | Promise<void>) {
+    const button = h("button", { type: "button", class: "access-action outline" }, icon(glyph), bind(h("span"), key));
+    button.addEventListener("click", () => {
+      Promise.resolve(run()).catch((error: unknown) => host.fail(error));
+    });
+    return button;
+  }
+
+  /** A note that sets its text from a value and keeps its place while it has none. */
+  function dynamicNote(node: HTMLElement, key: Message, values: () => Record<string, string | number>) {
+    track(() => setText(node, fill(t(key), values())), false);
+    renders.push(() => setText(node, fill(t(key), values())));
+  }
+
+  const size = (bytes: number) => formatBytes(bytes, host.language());
+
+  // --- General -------------------------------------------------------------------------------------------------------
+
+  const general = h("div", { class: "meetings-panel" });
+  {
+    const start = row("circle-play", "meetingsOnStart", "meetingsOnStartNote");
+    start.root.append(choice(start.label, [["ask", "meetingsOnStartAsk", "circle-help"], ["record", "meetingsOnStartRecord", "circle-dot"]] as const,
+      () => settings.onStart, onStart => change(current => ({ ...current, onStart }))).root);
+
+    const floating = row("picture-in-picture-2", "meetingsFloating", "meetingsFloatingNote");
+    floating.root.append(choice(floating.label,
+      [["text", "meetingsModeText", "align-left"], ["summary", "meetingsModeSummary", "list-checks"], ["both", "meetingsModeBoth", "columns-2"]] as const,
+      () => settings.floatingMode, floatingMode => change(current => ({ ...current, floatingMode }))).root);
+
+    const live = row("history", "meetingsLiveSummary", "meetingsLiveSummaryNote");
+    live.root.append(choice(live.label, [
+      ["every5", "meetingsEvery5", "clock"], ["every10", "meetingsEvery10", "clock"], ["atEnd", "meetingsAtEnd", "check"], ["onDemand", "meetingsOnDemand", "hand"],
+    ] as const, () => settings.liveSummary, liveSummary => change(current => ({ ...current, liveSummary }))).root);
+
+    const screens = row("monitor", "meetingsSharedScreens", "meetingsSharedScreensNote", undefined, "label");
+    screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens }))));
+
+    const names = row("id-card", "meetingsVoiceNames", "meetingsVoiceNamesNote", undefined, "label");
+    names.root.append(toggle(names.label, () => settings.proposeNames, proposeNames => change(current => ({ ...current, proposeNames }))));
+
+    const language = row("globe", "meetingsSummaryLanguage", "meetingsSummaryLanguageNote");
+    language.root.append(select(language.label, [
+      ["asSpoken", "meetingsLanguageAsSpoken"], ["es", "meetingsLanguageEs"], ["en", "meetingsLanguageEn"],
+    ] as const, () => settings.summaryLanguage, summaryLanguage => change(current => ({ ...current, summaryLanguage }))));
+
+    const known = row("users", "meetingsKnownVoices", "meetingsKnownVoicesNote");
+    dynamicNote(known.note!, "meetingsKnownVoicesNote", () => ({ n: voices }));
+    // The voices are managed in S7.
+    const manage = action("settings", "meetingsManage", () => {});
+    manage.disabled = true;
+    const manageTip = bind(h("span", { class: "tip" }, manage), "meetingsLater", "data-tip");
+    known.root.append(manageTip);
+    general.append(start.root, floating.root, live.root, screens.root, names.root, language.root, known.root);
+  }
+
+  // --- Intelligence --------------------------------------------------------------------------------------------------
+
+  const intelligence = h("div", { class: "meetings-panel" });
+  const engineButton = h("button", { type: "button", class: "access-action outline meetings-engine-button", "aria-haspopup": "dialog" });
+  const engineIcon = icon("laptop");
+  const engineName = h("span", { class: "meetings-engine-name" });
+  const cloudNote = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), bind(h("span"), "meetingsCloudNote"));
+  {
+    const transcription = row("mic", "meetingsTranscription", "meetingsTranscriptionNote");
+    dynamicNote(transcription.note!, "meetingsTranscriptionNote", () => ({ size: size(state?.models.transcription.bytes ?? 0) }));
+    const status = h("span", { class: "meetings-model-status" });
+    const download = action("download", "meetingsDownload", () => desktop.downloadMeetingModel("transcription"));
+    transcription.root.append(h("span", { class: "meetings-end" }, download, status));
+    renders.push(() => {
+      const model = state?.models.transcription.status ?? "missing";
+      status.dataset.status = model;
+      status.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"),
+        h("span", {}, t(model === "ready" ? "meetingsModelReady" : model === "downloading" ? "meetingsModelDownloading" : "meetingsModelMissing")));
+      download.hidden = model !== "missing";
+      download.disabled = !enabled;
+      host.refreshIcons();
+    });
+
+    const engine = row("sparkles", "meetingsEngine", "meetingsEngineNote");
+    engineButton.append(engineIcon, engineName, icon("chevron-down"));
+    engineButton.setAttribute("aria-labelledby", engine.label.id);
+    engine.root.append(engineButton);
+    renders.push(() => {
+      const [glyph, name] = engineLabel(settings.engine);
+      engineIcon.dataset.lucide = glyph;
+      setText(engineName, name);
+      engineButton.disabled = !enabled;
+      host.refreshIcons();
+    });
+
+    const fallback = row("shield-check", "meetingsFallback", "meetingsFallbackNote");
+    dynamicNote(fallback.note!, "meetingsFallbackNote", () => ({ size: size(state?.models.local.bytes ?? 0) }));
+    const localReady = () => state?.models.local.status === "ready";
+    const downloadLocal = action("download", "meetingsDownload", () => desktop.downloadMeetingModel("local"));
+    renders.push(() => {
+      downloadLocal.hidden = localReady();
+      downloadLocal.disabled = !enabled;
+    });
+    fallback.root.append(h("span", { class: "meetings-end" }, downloadLocal,
+      toggle(fallback.label, () => settings.fallbackLocal, fallbackLocal => change(current => ({ ...current, fallbackLocal })), () => !localReady())));
+
+    // With a cloud engine, the text of the meeting goes to that provider. It opens only then.
+    const cloud = h("div", { class: "collapse", inert: true }, h("div", {}, cloudNote));
+    renders.push(() => {
+      const open = settings.engine.kind !== "local";
+      cloud.toggleAttribute("data-open", open);
+      cloud.inert = !open;
+    });
+    intelligence.append(transcription.root, engine.root, fallback.root, cloud);
+  }
+
+  // --- Connection ----------------------------------------------------------------------------------------------------
+
+  const connection = h("div", { class: "meetings-panel" });
+  {
+    const output = row("arrow-up-right", "meetingsOutput", "meetingsOutputNote");
+    const outputChoice = choice(output.label, [["direct", "meetingsOutputDirect", "globe"], ["device", "meetingsOutputDevice", "laptop"]] as const,
+      () => settings.output.kind, kind => change(current => ({
+        ...current,
+        // The device is the one chosen before, or the first that this device controls.
+        output: kind === "direct" ? { kind } : { kind, device: settings.output.kind === "device" ? settings.output.device : devices[0]?.id ?? "" },
+      })));
+    output.root.append(outputChoice.root);
+    // Another device needs one that this device controls.
+    renders.push(() => {
+      const button = outputChoice.buttons.get("device")!;
+      if (devices.length === 0 && settings.output.kind !== "device") button.disabled = true;
+    });
+
+    const device = row("laptop", "meetingsDevice", "meetingsDeviceNote");
+    const deviceSelect = h("select", { "aria-labelledby": device.label.id });
+    deviceSelect.addEventListener("change", () => change(current => ({ ...current, output: { kind: "device", device: deviceSelect.value } })));
+    device.root.append(h("span", { class: "group-by-control" }, deviceSelect, icon("chevron-down")));
+    const deviceBox = h("div", { class: "collapse", inert: true }, h("div", {}, device.root));
+    const warning = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), bind(h("span"), "meetingsOutputWarning"));
+    const warningBox = h("div", { class: "collapse", inert: true }, h("div", {}, warning));
+    renders.push(() => {
+      const chosen = settings.output.kind === "device" ? settings.output.device : undefined;
+      const options = devices.map(item => h("option", { value: item.id }, item.name));
+      // A device that is gone shows as unavailable, and nothing is chosen for the person.
+      if (chosen !== undefined && !devices.some(item => item.id === chosen)) {
+        options.unshift(h("option", { value: chosen, disabled: true }, t("meetingsDeviceNone")));
+      }
+      if (options.length === 0) options.push(h("option", { value: "", disabled: true }, t("meetingsDeviceNone")));
+      deviceSelect.replaceChildren(...options);
+      deviceSelect.value = chosen ?? options[0].value;
+      deviceSelect.disabled = !enabled;
+      const open = settings.output.kind === "device";
+      for (const box of [deviceBox, warningBox]) {
+        box.toggleAttribute("data-open", open);
+        box.inert = !open;
+      }
+    });
+
+    const test = row("activity", "meetingsTest", "meetingsTestNote");
+    const testButton = action("zap", "meetingsTestAction", () => desktop.testMeetingEngine());
+    test.root.append(testButton);
+    renders.push(() => { testButton.disabled = !enabled; });
+    connection.append(output.root, deviceBox, test.root, warningBox);
+  }
+
+  // --- Privacy -------------------------------------------------------------------------------------------------------
+
+  const privacy = h("div", { class: "meetings-panel" });
+  {
+    const hide = row("eye-off", "meetingsHideOnCapture", "meetingsHideOnCaptureNote", undefined, "label");
+    hide.root.append(toggle(hide.label, () => settings.hideOnCapture, hideOnCapture => change(current => ({ ...current, hideOnCapture }))));
+
+    const touch = row("fingerprint", "meetingsTouchId", "meetingsTouchIdNote", undefined, "label");
+    touch.root.append(toggle(touch.label, () => settings.requireTouchId, requireTouchId => change(current => ({ ...current, requireTouchId }))));
+    const relock = row("lock", "meetingsRelock", undefined);
+    relock.root.classList.add("meetings-sub-row");
+    relock.root.append(choice(relock.label, [["screenLock", "meetingsRelockScreenLock", "lock"], ["idle10", "meetingsRelockIdle", "clock"]] as const,
+      () => settings.relock, value => change(current => ({ ...current, relock: value }))).root);
+    const relockBox = h("div", { class: "collapse", inert: true }, h("div", {}, relock.root));
+    renders.push(() => {
+      relockBox.toggleAttribute("data-open", settings.requireTouchId);
+      relockBox.inert = !settings.requireTouchId;
+    });
+
+    const recovery = row("key-round", "meetingsRecovery", "meetingsRecoveryNote");
+    const create = action("plus", "meetingsRecoveryCreate", () => desktop.createMeetingRecoveryPhrase());
+    renders.push(() => { create.disabled = !enabled; });
+    recovery.root.append(create);
+
+    const retention = row("history", "meetingsRetention", "meetingsRetentionNote");
+    retention.root.append(select(retention.label, [
+      ["always", "meetingsRetentionAlways"], ["days30", "meetingsRetention30"], ["days7", "meetingsRetention7"],
+    ] as const, () => settings.keepTranscripts, keepTranscripts => change(current => ({ ...current, keepTranscripts }))));
+    privacy.append(hide.root, touch.root, relockBox, recovery.root, retention.root);
+  }
+
+  // --- The engine window (the picker is S5's) ------------------------------------------------------------------------
+
+  const engineWindow = document.getElementById("meetings-engine-window")!;
+  const engineList = document.getElementById("meetings-engine-body")!;
+  const engineDialog = mountWindow(engineWindow, document.getElementById("meetings-engine-close") ?? undefined);
+
+  function engineLabel(engine: MeetingEngine): [string, string] {
+    switch (engine.kind) {
+      case "local": return ["laptop", t("meetingsEngineLocal")];
+      case "plan": return engine.plan === "chatgpt" ? ["message-square", t("meetingsEngineChatgpt")] : ["bot", t("meetingsEngineCopilot")];
+      case "provider": return ["server", fill(t("meetingsEngineProvider"), { name: host.providerName(engine.server) ?? engine.server, model: engine.model })];
+    }
+  }
+
+  /**
+   * TODO(S5): the real picker: plans that sign in inside the app, the keys of the shared providers list, and a custom
+   * provider (mockups 12 to 15). Until then only this device can be chosen, and the other options show as coming.
+   */
+  function buildEngineList(): void {
+    const item = (glyph: string, name: string, noteText: string | undefined, selected: boolean, soon: boolean, pick?: () => void) => {
+      const button = h("button", { type: "button", class: "meetings-engine-item", "aria-pressed": String(selected) },
+        icon(glyph), h("span", { class: "option-text" }, h("span", { class: "setting-label" }, name), noteText && h("span", { class: "setting-note" }, noteText)),
+        soon ? h("span", { class: "meetings-soon" }, t("meetingsEngineSoon")) : icon("check"));
+      button.disabled = soon;
+      if (pick) button.addEventListener("click", pick);
+      return button;
+    };
+    const group = (title: Message, ...items: HTMLElement[]) =>
+      h("section", { class: "meetings-engine-group" }, h("h3", { class: "section-label" }, t(title)), ...items);
+    const local = settings.engine.kind === "local";
+    engineList.replaceChildren(
+      group("meetingsEnginePlans",
+        item("message-square", t("meetingsEngineChatgpt"), undefined, false, true),
+        item("bot", t("meetingsEngineCopilot"), undefined, false, true)),
+      group("meetingsEngineKeys",
+        ...host.providers().map(server => item("server", server.name, undefined, false, true)),
+        item("plus", t("meetingsEngineCustom"), undefined, false, true)),
+      group("meetingsEngineOnDevice",
+        item("laptop", t("meetingsEngineLocal"), t("meetingsEngineLocalNote"), local, false, () => {
+          change(current => ({ ...current, engine: { kind: "local" } }));
+          engineDialog.close();
+        })),
+    );
+    host.refreshIcons();
+  }
+  engineButton.addEventListener("click", () => {
+    buildEngineList();
+    engineDialog.open(engineButton, engineList.querySelector<HTMLElement>("button:not(:disabled)") ?? undefined);
+  });
+
+  // --- Tabs ----------------------------------------------------------------------------------------------------------
+
+  const settingsCard = h("div", { class: "settings-preferences meetings-card" });
+  const settingsTabs = tabset({
+    id: "meetings-settings", label: t("meetingsTabSettings"), translate: t, natural: true,
+    tabs: [
+      { id: "general", title: "settingsGeneral", panel: general, icon: "settings" },
+      { id: "intelligence", title: "meetingsTabIntelligence", panel: intelligence, icon: "sparkles" },
+      { id: "connection", title: "meetingsTabConnection", panel: connection, icon: "link" },
+      { id: "privacy", title: "settingsPrivacy", panel: privacy, icon: "shield" },
+    ],
+  });
+  settingsCard.append(settingsTabs.bar, settingsTabs.panels);
+
+  const library = h("div", { class: "meetings-empty" },
+    icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"));
+  const settingsPanel = h("div", { class: "meetings-settings" }, settingsCard);
+  // The settings belong to the person at this device, so a window that controls another one has no tab for them.
+  settingsPanel.hidden = host.remote;
+  const tabs = tabset({
+    id: "meetings", label: t("meetings"), translate: t, natural: true,
+    tabs: [
+      { id: "library", title: "meetingsTabLibrary", panel: library, icon: "calendar-days" },
+      { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },
+    ],
+  });
+
+  const unsupportedReason = h("p", { class: "setting-note" });
+  const unsupportedBox = h("div", { class: "meetings-state", hidden: true }, icon("triangle-alert"),
+    bind(h("h2"), "meetingsNotSupported"), unsupportedReason);
+  const shown = h("div", { class: "meetings-shown" }, tabs.bar, tabs.panels);
+  body.append(shown, unsupportedBox);
+  host.refreshIcons();
+
+  record.addEventListener("click", () => {
+    desktop.startMeetingRecording().catch((error: unknown) => host.fail(error));
+  });
+
+  // --- What the view shows -------------------------------------------------------------------------------------------
+
+  function showSupport(): void {
+    const unsupported = supported === false;
+    setHidden(shown, unsupported);
+    setHidden(unsupportedBox, !unsupported);
+    const reason = state?.reason ?? "system";
+    setText(unsupportedReason, t(reason === "processor" ? "meetingsReasonProcessor" : reason === "systemVersion" ? "meetingsReasonSystemVersion" : "meetingsReasonSystem"));
+  }
+
+  return {
+    /**
+     * Shows the saved settings. `available` is false while the app loads or the worker is not there, and `supports` is
+     * `undefined` until the statuses are known.
+     */
+    render(next: MeetingsSettings, available: boolean, supports: boolean | undefined): void {
+      settings = next;
+      enabled = available && !host.remote;
+      const changed = supports !== supported;
+      supported = supports;
+      for (const apply of renders) apply();
+      record.disabled = !available || supports === false;
+      setAttribute(record, "aria-disabled", String(record.disabled));
+      if (changed) showSupport();
+    },
+    /** Sets every word again after a change of language. */
+    retranslate(): void {
+      retranslate();
+      settingsTabs.retranslate();
+      tabs.retranslate();
+      for (const apply of renders) apply();
+      showSupport();
+    },
+    /** Reads what only this device knows. A window that controls another device reads none of it. */
+    async refresh(): Promise<void> {
+      if (host.remote) return;
+      const [nextState, nextVoices, overview] = await Promise.all([
+        desktop.getMeetingsState(),
+        desktop.listMeetingVoices().catch(() => []),
+        desktop.getDevices().catch(() => undefined),
+      ]);
+      state = nextState;
+      voices = nextVoices.length;
+      devices = (overview?.devices ?? []).map(({ id, name }) => ({ id, name }));
+      for (const apply of renders) apply();
+      showSupport();
+    },
+  };
+}

@@ -49,7 +49,7 @@ pub struct Recording {
 }
 
 /// What the Meetings view reads about this device: whether it supports meetings and why not, whether detection is
-/// on, and the recording. Later stages add the vault state and the models.
+/// on, the recording, and the models. Later stages add the vault state.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
@@ -57,6 +57,7 @@ pub struct State {
     pub reason: Option<platform::Reason>,
     pub detecting: bool,
     pub recording: Option<Recording>,
+    pub models: model::Models,
 }
 
 pub struct Meetings {
@@ -91,7 +92,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting.is_some(), recording: None }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting.is_some(), recording: None, models: model::Models::default() }
     }
 }
 

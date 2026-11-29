@@ -1,0 +1,73 @@
+/* The Meetings view, built by `mountMeetings` in src/meetings.ts. It uses the app's tab bar, card, rows, choices and
+   windows; only what they do not have is here. */
+
+/* The Record button of the header: the red dot is the only color, as on the recording indicator. */
+.record-button .lucide { fill: var(--warning); color: var(--warning); }
+.record-button:disabled .lucide { fill: currentColor; color: inherit; }
+
+.meetings-shown { display: grid; gap: var(--space-s); }
+.meetings-card { --tab-panel-height: 0px; padding: 14px 20px 8px; }
+.meetings-panel { padding-top: 2px; }
+
+/* A row with its note under its name, as in the mockups. */
+.meetings-row { min-height: 60px; }
+.option-text { display: grid; gap: 2px; min-width: 0; }
+.option-text .setting-label, .option-text .setting-note { min-width: 0; }
+.meetings-sub-row { padding-inline-start: 32px; }
+.meetings-end { display: flex; align-items: center; gap: 12px; }
+.meetings-choice .lucide { flex: none; width: 15px; height: 15px; }
+.meetings-row .access-action[hidden] { display: none; }
+
+.meetings-model-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-s); font-weight: 650; color: var(--secondary); }
+.meetings-model-status[data-status="ready"] { color: var(--online); }
+.meetings-model-status .lucide { width: 16px; height: 16px; }
+
+/* A long device name never widens the row: the list keeps one width and cuts the name. */
+.meetings-row .group-by-control { max-width: 320px; }
+.meetings-row .group-by-control select { max-width: 100%; text-overflow: ellipsis; }
+
+.meetings-engine-button { max-width: 280px; }
+.meetings-engine-button .lucide { flex: none; }
+.meetings-engine-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.meetings-cloud-note { display: flex; align-items: flex-start; gap: 8px; padding: 14px 2px 6px; }
+.meetings-cloud-note .lucide { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+
+/* The library placeholder and the state of a device that cannot follow meetings: one icon, one line, one note. */
+.meetings-empty, .meetings-state {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 56px 16px;
+  text-align: center;
+  color: var(--secondary);
+}
+.meetings-empty .lucide, .meetings-state .lucide { width: 30px; height: 30px; }
+.meetings-empty h2, .meetings-state h2 { color: var(--text); font-size: var(--text-l); font-weight: 700; }
+.meetings-empty .setting-note, .meetings-state .setting-note { max-width: 52ch; }
+.meetings-state[hidden], .meetings-shown[hidden] { display: none; }
+
+/* The window that picks the engine. Its picker is built in S5. */
+.meetings-engine-window { grid-template-rows: auto minmax(0, 1fr); width: min(520px, 100%); height: auto; max-height: 100%; }
+.meetings-engine-body { display: grid; align-content: start; gap: 4px; min-height: 0; overflow: hidden auto; }
+.meetings-engine-group { display: grid; }
+.meetings-engine-group .section-label { margin: 10px 2px 2px; }
+.meetings-engine-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.meetings-engine-item:hover:enabled { background: var(--glass); }
+.meetings-engine-item > .lucide { width: 18px; height: 18px; color: var(--secondary); }
+.meetings-engine-item > .lucide:last-child { color: var(--choice); }
+.meetings-engine-item[aria-pressed="false"] > .lucide:last-child { visibility: hidden; }
+.meetings-soon { color: var(--secondary); font-size: var(--text-s); font-weight: 650; }
