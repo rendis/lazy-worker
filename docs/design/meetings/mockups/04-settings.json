@@ -1,10 +1,10 @@
 {
-  "request": "Change only the card content below the 'Transcripción' row, keep the header, tabs, sidebar and the 'Transcripción' row exactly as they are. Replace the 'MOTOR DE IA' list with one setting row in the same row style: a sparkle icon, bold label 'Motor de IA', gray explanation 'Ordena el texto, arma el resumen y propone nombres.', and at the right end a menu button showing the Claude mark, 'Claude Code · tu plan' and a chevron. Next row: shield-arrow icon, 'Si el motor no responde, usar este dispositivo', gray 'Necesita el modelo local (Gemma 4 E4B · 8,6 GB).', at the right a small button with a download icon 'Descargar' and a switch off. Keep the bottom info line, with this text: 'Con un motor en la nube, el texto de la reunión se envía a ese proveedor. El audio y las imágenes no.'",
+  "request": "Change only the menu button at the right end of the 'Motor de IA' row: it shows the OpenAI mark and the text 'ChatGPT · tu plan' with the chevron. Keep everything else exactly as it is.",
   "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/04-settings.png",
   "select": null,
   "references": [],
   "size": null,
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T18:27:36"
+  "generated": "2026-11-29T18:54:21"
 }

@@ -19,7 +19,7 @@ Generated images for discussion, built on screenshots of the real app (prompts i
 3. [A live meeting in the app](mockups/07-live-in-app.png)
 4. [A past meeting as a document](mockups/02-meeting.png)
 5. [Confirming a speaker name, without pictures](mockups/03-name-voice.png)
-6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [the engine picker](mockups/12-engine-picker.png), a custom engine [before the key](mockups/13-custom-engine.png) and [after it](mockups/14-custom-engine-ready.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
+6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [the engine picker](mockups/12-engine-picker.png), a custom engine [before the key](mockups/13-custom-engine.png) and [after it](mockups/14-custom-engine-ready.png), [adding a provider](mockups/15-engine-add.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
 
 ## 1. First use
 
@@ -27,7 +27,7 @@ The user opens "Reuniones" for the first time. A short setup, built on the same 
 
 | Step | What the user does | Why |
 | --- | --- | --- |
-| AI engine | pick one: an account they already have (Codex with a ChatGPT plan, Claude, Gemini, OpenRouter...) or "Este dispositivo" | the only real choice; transcription is always local |
+| AI engine | pick one: a plan they already have (ChatGPT, Copilot), a key (OpenRouter, Anthropic, OpenAI, a company service) or "Este dispositivo" | the only real choice; transcription is always local |
 | Microphone and meeting audio | macOS asks once for each | without them there is nothing to transcribe |
 | Screen of the meeting | optional; asks for Screen Recording | keeps shared screens and reads speaker names; never keeps people |
 | Hide when the screen is captured | optional; uses Accessibility | protects meeting content when another app records the screen |
@@ -35,7 +35,7 @@ The user opens "Reuniones" for the first time. A short setup, built on the same 
 
 ## 2. A meeting starts
 
-**With detection on** (the power button in the header), when Zoom, Meet or Teams opens the microphone:
+**With detection on** (the power button in the header), when Zoom, Meet or Teams opens the microphone (a video that only plays sound, such as YouTube, never asks, because it does not open the microphone):
 
 > **Zoom está usando el micrófono.** ¿Grabar esta reunión?
 > [● Grabar] [Ahora no]
@@ -44,6 +44,7 @@ The user opens "Reuniones" for the first time. A short setup, built on the same 
 - **Ahora no** records nothing. The prompt closes by itself after 20 seconds as "Ahora no", so a missed prompt never records.
 - The prompt shows no meeting content, so it is safe on a shared screen.
 - "Grabar automáticamente" is a setting, chosen calmly, not a button here.
+- For a meeting in a browser, the prompt adds: "Se escuchará todo el audio de Chrome", because macOS gives the browser's audio as a whole.
 
 **With detection off**, nothing asks. The **● Grabar** button next to the power button, and the same item in the menu bar icon, start a recording at any time: a call the app did not detect, or an in-person meeting.
 
@@ -106,7 +107,7 @@ What is kept and what is not:
 - **Kept:** the shared content only, cut to its area (the participant strip around it is left out), and only when it changes.
 - **Never kept:** camera tiles, the speaker view, the gallery, and a share that shows the meeting app itself.
 - How the app tells them apart, on the device and with macOS's own tools: the meeting app's share layout, face detection (a frame that is mostly faces is dropped) and text detection (slides and documents are mostly text). A frame in doubt is dropped.
-- Pictures are encrypted in the vault like the text, are never sent to the AI engine, and go with the meeting when it is deleted or reduced to its summary.
+- Pictures are stored as WebP (a standard format every platform and webview reads), encrypted in the vault like the text, are never sent to the AI engine, and go with the meeting when it is deleted or reduced to its summary.
 
 ## 6. A live meeting in the app
 
@@ -136,12 +137,13 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 | --- | --- | --- | --- |
 | General | Cuando empieza una reunión | Preguntar · Grabar automáticamente | decided calmly, once |
 | General | Ventana flotante | three mode icons | the mode it opens in |
+| General | Resumen en vivo | Cada 5 min · Cada 10 min · Solo al final · A pedido | the user weighs plan or key use against freshness |
 | General | Pantallas compartidas | switch | keep pictures of shared screens; never people |
 | General | Proponer nombres de voces | switch | reads the highlighted name; that frame is dropped |
 | General | Idioma del resumen | Como se habló · Español · Inglés | transcription detects the language by itself |
 | General | Voces conocidas | Administrar | rename or delete voices on this device |
 | Inteligencia | Transcripción | status | always on this device; nothing to choose |
-| Inteligencia | Motor de IA | a button with the current engine; it opens a dialog like the Proxy client's server picker: Tus planes (Claude Code, Copilot), Con clave (OpenRouter, custom ones), En este dispositivo (Gemma 4 E4B), and "Agregar uno personalizado" | one engine does the summary, so there is no doubt which one works; the list grows without filling the settings |
+| Inteligencia | Motor de IA | a button with the current engine; it opens a dialog like the Proxy client's server picker: Con tu plan (ChatGPT, Copilot), Con clave (OpenRouter, Anthropic, OpenAI, custom ones), En este dispositivo (Gemma 4 E4B), and "Agregar uno personalizado" | one engine does the summary, so there is no doubt which one works; the list grows without filling the settings |
 | Inteligencia | Si el motor no responde, usar este dispositivo | switch, needs the local model (with Descargar) | the meeting is never left without a summary when the provider fails |
 | Conexión | Salida | Directa · Otro dispositivo (pick it) | the user's own network rules; disclaimer under it |
 | Conexión | Probar conexión | button with icon | shows the engine answers before a meeting needs it |
@@ -152,11 +154,16 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 
 ### Engines in version 1
 
-- **Claude Code**, with the user's Claude plan, through the official `claude` command line (signed in once).
-- **Copilot**, with the user's plan, through its official command line, if it has one for this use (to check before building).
-- **OpenRouter**, with a key in the Keychain.
-- **Personalizado**: any service that speaks the OpenAI API, for example a company's own GLM. The form follows the Proxy "New server" form: Nombre, Dirección, Clave. The key is checked by itself when pasted (or with "Probar") and goes to the Keychain. **Modelo stays disabled until the key is checked**, then its list loads from the service. Guardar stays disabled until a model is chosen.
-- **Este dispositivo**: Gemma 4 E4B, downloaded on demand.
+- **Con tu plan:** ChatGPT (Codex) and Copilot. The user signs in once inside the app: a device code for ChatGPT, GitHub sign-in for Copilot. No program to install. The token is kept in the Keychain and renewed by itself.
+- **Tus proveedores: the same list as Proxy.** Meetings and Proxy share one list of providers in the providers module: a provider added in one appears in the other, with one key in the Keychain. "Agregar proveedor" shows the same catalog as Proxy's "Add a server" (Kimi, GLM, DeepSeek, Qwen, MiniMax, OpenRouter, Ollama, LM Studio, Vercel AI Gateway, Otro), plus Gemini, Anthropic and OpenAI, which this tool adds to that catalog. Among them, **Personalizado** (any service that speaks the OpenAI API, for example a company's own GLM). The form follows the Proxy "New server" form: Nombre, Dirección, Clave. The key is checked by itself when pasted (or with "Probar") and goes to the Keychain. **Modelo stays disabled until the key is checked**, then its list loads from the service. Guardar stays disabled until a model is chosen.
+- **En este dispositivo:** Gemma 4 E4B, downloaded on demand.
+- Every call goes over HTTPS from the app itself, through the existing providers module, directly or through another device. Nothing of the meeting is written to disk by any engine.
+- A plan's token is not an official API; the provider can change or block it. The app says so next to "Con tu plan", with the same responsibility disclaimer as the Pass-through.
+- Not in version 1: Claude through a Claude plan (only with an Anthropic key or OpenRouter).
+
+### The running summary
+
+A setting decides when the summary updates: **Cada 5 min · Cada 10 min · Solo al final · A pedido**. With any of them, an "Actualizar resumen" icon in the floating window and in the live view updates it now. The user weighs how much of their plan or key it uses.
 
 ## What is not in version 1
 
