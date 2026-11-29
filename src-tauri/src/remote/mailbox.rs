@@ -2004,7 +2004,7 @@ impl Host for AppHost {
         params.insert(crate::inbox::ITEM_PARAM.to_owned(), item.id.clone());
         crate::inbox::record(
             &self.0,
-            crate::inbox::NewEntry { kind: crate::inbox::Kind::Message, key: key.to_owned(), params, route: Some(party.route()) },
+            crate::inbox::NewEntry { kind: crate::inbox::Kind::Message, key: key.to_owned(), params, route: Some(party.route()), live: false },
             crate::inbox::Alert::Yes,
             crate::inbox::Repeat::Allow,
         );
@@ -2036,6 +2036,7 @@ impl Host for AppHost {
                 key: if item.secret { "mailboxSecretSendFailed" } else { "mailboxSendFailed" }.to_owned(),
                 params,
                 route: Some(party.route()),
+                live: false,
             },
             crate::inbox::Alert::No,
             crate::inbox::Repeat::Allow,

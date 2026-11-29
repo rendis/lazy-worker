@@ -309,7 +309,10 @@ fn main() {
                 let _ = panel.set_background_color(Some(reveal::background(app.handle(), panel.theme().ok())));
                 reveal::created(app.handle(), "main");
             }
-            app.manage(inbox::Inbox::open(directory.join("notifications.json")));
+            let notifications = inbox::Inbox::open(directory.join("notifications.json"));
+            // What a past run stated is stated again while it is still true.
+            let _ = notifications.settle(&app.package_info().version.to_string());
+            app.manage(notifications);
             if moved {
                 inbox::record(
                     app.handle(),
@@ -318,6 +321,7 @@ fn main() {
                         key: "passThroughMoved".into(),
                         params: [("detail".to_owned(), "passThroughMovedDetail".to_owned())].into(),
                         route: Some("proxy".into()),
+                        live: false,
                     },
                     inbox::Alert::No,
                     inbox::Repeat::Once,

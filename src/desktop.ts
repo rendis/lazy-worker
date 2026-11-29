@@ -242,6 +242,8 @@ export type AppNotification = {
   key: string;
   params: Record<string, string>;
   route: string | null;
+  /** True while it states something still true, such as an update that waits. It goes when that ends, not when seen. */
+  live?: boolean;
 };
 export type Preferences = {
   language: Language | "system";
@@ -1342,9 +1344,9 @@ function previewRemoteStatuses(id: string): Statuses {
 /** The bell of a browser preview: a sample of each kind, some read. `?bell-empty` starts it empty. */
 const previewNow = Math.floor(Date.now() / 1000);
 let previewNotifications: AppNotification[] = previewQuery.has("bell-empty") ? [] : [
-  { id: "p1", at: previewNow - 10, kind: "update", key: "notifyUpdate", params: { version: "0.7.1", detail: "restartToUpdate" }, route: "settings" },
-  { id: "p2", at: previewNow - 480, kind: "error", key: "caffeinate", params: { detail: "workerUnavailable" }, route: "caffeinate" },
-  { id: "p4", at: previewNow - 3 * 86400, kind: "error", key: "devices", params: { detail: "remoteChangeFailed" }, route: "devices" },
+  { id: "p1", at: previewNow - 10, kind: "update", key: "notifyUpdate", params: { version: "0.7.1", detail: "restartToUpdate" }, route: "settings", live: true },
+  { id: "p2", at: previewNow - 480, kind: "error", key: "caffeinate", params: { detail: "workerUnavailable" }, route: "caffeinate", live: true },
+  { id: "p4", at: previewNow - 3 * 3600, kind: "info", key: "peerLeft", params: { name: "MacBook Air" }, route: "devices" },
 ];
 const notificationListeners = new Set<() => void>();
 function previewNotificationsChanged(): void {

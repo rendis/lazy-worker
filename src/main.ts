@@ -1378,9 +1378,8 @@ settingsAccessibility.addEventListener("click", () => { void openAccessibility("
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
   button.addEventListener("click", () => {
     renderFeedback();
-    // Opening a place answers what the bell said about it.
+    // Opening a place answers what the bell said about it. A waiting update stays until it installs.
     if (!remote && button.dataset.view) void desktop.dismissNotificationRoute(button.dataset.view, "error").catch(() => {});
-    if (!remote && button.dataset.view === "settings") void desktop.dismissNotificationRoute("settings", "update").catch(() => {});
     if (button.dataset.view === "settings") {
       refreshPermissions();
       void updateLoginLaunch();

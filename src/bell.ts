@@ -19,7 +19,11 @@ function isMessage(key: string): key is Message {
 
 type Row = { root: HTMLLIElement; title: HTMLElement; detail: HTMLElement; time: HTMLElement; entry: AppNotification };
 
-/** The bell in the title bar and its window. It lists only what is still new. Text that a device sent is set as text only. */
+/**
+ * The bell in the title bar and its window. It is live, not a history: an entry that states something still true
+ * (`live`) stays until that ends, and news goes once the person has seen it, when the window closes. Text that a
+ * device sent is set as text only.
+ */
 export function mountBell({ translate, language, refreshIcons, navigate }: {
   translate: (message: Message) => string;
   language: () => Language;
@@ -81,8 +85,8 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     rowButton.append(kind, text, time);
     rowButton.addEventListener("click", () => {
       const current = rows.get(entry.id)?.entry ?? entry;
-      // Opened, it is no longer new.
-      void desktop.dismissNotifications([current.id]).catch(() => {});
+      // Opened, news is no longer new. A live entry stays until what it states ends.
+      if (!current.live) void desktop.dismissNotifications([current.id]).catch(() => {});
       dialog.close();
       if (current.route && current.route !== "bell") navigate(current.route);
     });
@@ -140,6 +144,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
       if (current !== revision) return;
       entries = next;
       render();
+      if (dialog.isOpen()) markSeen();
     } catch {
       // The bell keeps what it showed. The next change reads it again.
     }
@@ -151,7 +156,19 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     (open ? clearCancel : clear).focus();
   }
 
-  const dialog = mountWindow(overlay, close, { onClose: () => button.setAttribute("aria-expanded", "false") });
+  /** The news that the open window showed. It goes when the window closes. */
+  const seen = new Set<string>();
+  function markSeen(): void {
+    for (const entry of entries) if (!entry.live) seen.add(entry.id);
+  }
+  const dialog = mountWindow(overlay, close, {
+    onClose: () => {
+      button.setAttribute("aria-expanded", "false");
+      const ids = [...seen].filter(id => entries.some(entry => entry.id === id));
+      seen.clear();
+      if (ids.length) void desktop.dismissNotifications(ids).catch(() => {});
+    },
+  });
   function setOpen(): void {
     if (dialog.isOpen()) return;
     button.setAttribute("aria-expanded", "true");
@@ -161,6 +178,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     for (const row of rows.values()) row.time.textContent = elapsed(row.entry.at);
     list.scrollTop = 0;
     dialog.open(button, close);
+    markSeen();
   }
 
   button.addEventListener("click", () => {
