@@ -29,7 +29,7 @@ Use the wind-up key in the menu bar to open the panel, start the selected tools,
 
 ## Quick start
 
-Enable **Quick start** from a module header or its card in Tools. Both views share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Tools shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. Tools shows each tool as a card, with its category under its name, such as **Awake** or **AI**. Pin a card to keep it at the front. The AI Proxy Server card shows the server; open it to reach the AI tools. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the Mac restarts.
+Enable **Quick start** from a module header or its card in Tools. Both views share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Tools shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. Tools shows each tool as a card, with its category under its name, such as **Awake** or **AI**. Pin a card to keep it at the front. The AI Proxy Server card shows the server; open it to reach the AI tools. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
 
 On the **Quick start** line, **Group by** sorts the cards. **Category** puts them under a heading for each category. **State** puts the tools that are on first, then the tools that are off. **Last used** puts the tool you turned on most recently first, and a tool you never turned on last. **None** keeps the usual order. In every group, pinned cards come first. Turn on **Only on** to hide the tools that are off. A pinned tool that is off still shows, under **Pinned**. Tools remembers both choices.
 
@@ -74,7 +74,7 @@ If your Mac already stays awake with the lid closed, because of a setting you ma
 
 ### Proxy
 
-<img src="images/proxy.gif" width="560" alt="Without Proxy, the Inspector blocks every request this Mac sends to its AI services. With Proxy, Miga throws a network cable to the other Mac, the requests reach the AI services through it, and the answers come back.">
+<img src="images/proxy.gif" width="560" alt="Without Proxy, the Inspector blocks every request this device sends to its AI services. With Proxy, Miga throws a network cable to the other device, the requests reach the AI services through it, and the answers come back.">
 
 Use Proxy when one computer cannot reach an AI service and another computer of yours can. The second computer shares its connection through its Pass-through, and the AI tool on the first one sends its traffic through it, over SSH.
 
@@ -90,43 +90,43 @@ On the computer that shares its connection:
 On the computer that uses the connection:
 
 1. Open **AI** and choose **Client**.
-2. On the card of a tool, select the chip under its name. A list opens: **Normal · no proxy** first, then **This Mac** with its servers, then a group for each paired computer, with its Pass-through first.
+2. On the card of a tool, select the chip under its name. A list opens: **Normal · no proxy** first, then **This device** with its servers, then a group for each paired computer, with its Pass-through first.
 3. Choose the Pass-through of that computer, and select **Open**.
 
 - The card keeps your choice. The line under the chip says where the tool leaves from, such as **Leaves from iMac**. When the choice cannot work now, the line turns amber and says why, such as **MacBook Air is offline**, and **Open** stays off until it can.
-- With no server anywhere, neither on this Mac nor on a paired computer, a banner offers **Add a server** and **Pair a device**.
+- With no server anywhere, neither on this device nor on a paired computer, a banner offers **Add a server** and **Pair a device**.
 
 - The Pass-through listens on its own computer only. Another computer reaches it only over SSH, and only when its access level there allows the Pass-through. When the person there takes that away, or turns the Pass-through off, the open connections end at once.
 - The Pass-through reaches the public internet only, on ports 443 (HTTPS) and 80 (HTTP). It never connects to its own computer or to its local network.
 - The list shows every server. Only one that is on can be chosen. A choice that cannot be used now is dimmed, and its words say why: **Needs Control**, **Off on** a computer, or **Offline**. **Off · turn it on** has a power button beside it, which turns that server on from here, when the access level there allows the AI servers. A computer whose person turned **Remote on and off** off shows no power button.
-- Some networks, often at work, inspect encrypted traffic: a security product there signs each site with its own certificate, which that computer trusts and this Mac does not. Lazy Worker checks this when a Pass-through is on. It opens a secure connection to `api.anthropic.com` and `chatgpt.com` through it, sends nothing, and checks the certificate as this Mac would. A shield means the connection is verified. A warning means apps on this Mac will reject that connection, and that network can read what leaves through it. The choice stays available, and its note and the tip of **Open** name who signed. **Test again** runs the check anew. Lazy Worker only detects and explains this. It never goes around the controls of that network.
+- Some networks, often at work, inspect encrypted traffic: a security product there signs each site with its own certificate, which that computer trusts and this device does not. Lazy Worker checks this when a Pass-through is on. It opens a secure connection to `api.anthropic.com` and `chatgpt.com` through it, sends nothing, and checks the certificate as this device would. A shield means the connection is verified. A warning means apps on this device will reject that connection, and that network can read what leaves through it. The choice stays available, and its note and the tip of **Open** name who signed. **Test again** runs the check anew. Lazy Worker only detects and explains this. It never goes around the controls of that network.
 - A command-line tool, such as **Claude Code**, or a command of your own, gets its own proxy key for each launch, which only that tool has. It ends when the tool exits.
-- A desktop app cannot send a key. Its proxy takes connections from this Mac without one, lists each one under **Requests** (time, target, and result, never the content), and closes when the app quits. Quit the app before you open it from Lazy Worker: an app that is already open cannot take the proxy.
+- A desktop app cannot send a key. Its proxy takes connections from this device without one, lists each one under **Requests** (time, target, and result, never the content), and closes when the app quits. Quit the app before you open it from Lazy Worker: an app that is already open cannot take the proxy.
 - A computer never lists its own Pass-through. It shows in the group of that computer on your other computers.
 - The Pass-through card counts the computers that use it now, or the connections they keep open, such as **40 in use**. Its tip says both. The link to each computer carries up to 512 connections at once. When one gets near that, the count turns amber and its tip names the computer. Past it, new connections of that computer fail until some close. In the Pass-through window, **Connections in use** lists the busiest computers. **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its button to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
-- The built-in tools have one card each: **Claude App**, **Claude Code**, **Codex App**, and **Codex Code**. Each card has its own route, Quick start, and models. Select the card to see its models and its **Command** row. The models show while the route uses a provider server. A tool that is not on this Mac shows **Not installed**, muted, and its tip says so. Its **Open** stays off.
-- A desktop app opens directly, and once. While it is open, its **Open** is off, and its tip says to quit the app first. A desktop app takes your own plan, from this Mac or through a Pass-through. A provider needs a command-line tool.
+- The built-in tools have one card each: **Claude App**, **Claude Code**, **Codex App**, and **Codex Code**. Each card has its own route, Quick start, and models. Select the card to see its models and its **Command** row. The models show while the route uses a provider server. A tool that is not on this device shows **Not installed**, muted, and its tip says so. Its **Open** stays off.
+- A desktop app opens directly, and once. While it is open, its **Open** is off, and its tip says to quit the app first. A desktop app takes your own plan, from this device or through a Pass-through. A provider needs a command-line tool.
 - A desktop app that leaves through another computer keeps working when Lazy Worker restarts, for an update or a reinstall. Lazy Worker remembers each app it opened and, when it starts again, brings its proxy back on the same port. If another program took that port, the card says **Port taken: reopen it** and its button becomes **Reopen**. Select it, then confirm: Lazy Worker quits the app and opens it again on a new port. It never quits an app without that click.
 - A command-line tool or a copied line holds a key that lives only while Lazy Worker runs, so a restart ends its way out. Its card says **Lost its key at restart** while that session still runs. Close the session and open the tool again. A copied line disappears from the list: copy it again.
 - A command-line tool needs a terminal for its interface, so it opens in Terminal, in your home folder. Each **Open** starts a new Terminal session, so you can open it as many times as you like.
 - The **Command** row of a tool shows the exact line that its route runs. `•••` stands for a key, and `<port>` for a port that each launch gets. The built-in tools run as they ship, so their line cannot be edited. A command of your own can.
-- The copy button, on the card of a command-line tool and in its **Command** row, copies that line, to run in any terminal. When the route leaves from this Mac with your own plan, it copies the plain command. Any other route needs a key: the copy gets a listener and a key of its own, and only the clipboard gets the full line, marked so that clipboard managers skip it. The **Command** row then lists it under the line, with the time, the line with its key hidden, and **Revoke**. Treat it like an API key: anyone with the line can use this route from this Mac until you revoke it, nothing uses it for 30 minutes, the route stops being shared or the computer is removed, or Lazy Worker quits. A desktop app cannot use a copied line.
+- The copy button, on the card of a command-line tool and in its **Command** row, copies that line, to run in any terminal. When the route leaves from this device with your own plan, it copies the plain command. Any other route needs a key: the copy gets a listener and a key of its own, and only the clipboard gets the full line, marked so that clipboard managers skip it. The **Command** row then lists it under the line, with the time, the line with its key hidden, and **Revoke**. Treat it like an API key: anyone with the line can use this route from this device until you revoke it, nothing uses it for 30 minutes, the route stops being shared or the computer is removed, or Lazy Worker quits. A desktop app cannot use a copied line.
 - **Other command** adds a tool of your own. Enter a name and the command that starts it. The command runs as you write it. Through a Pass-through, it gets the proxy in `HTTPS_PROXY`. **Delete** asks before it removes the command.
 - The Quick start switch works on the server and on each client. **Start selected** starts a marked server and opens each marked client. A desktop app that is open already stays as it is. **Stop selected** stops the server and leaves the clients open.
-- Before this version, a client could use a Pass-through by its typed address. That address is gone. Such a client now leaves from this Mac, and the bell says so once.
+- Before this version, a client could use a Pass-through by its typed address. That address is gone. Such a client now leaves from this device, and the bell says so once.
 
 #### Share with the computers you control
 
 The computer that controls others is the hub. What you turn on at the hub, its Pass-through and each provider server, goes to every computer it controls. There is nothing else to turn on. The other computer never connects back to the hub, and the hub needs no Remote Login for this. The hub opens the connections itself, over SSH, and keeps a few ready.
 
 1. On the hub, turn it on: the Pass-through in **AI**, under **Server**, or a provider server in its list.
-2. On the other computer, pick it: open **AI**, choose **Client**, and select the chip on the card of a tool. A group named after the hub says **shares with this Mac**. It shows by itself once the hub's connections are up. Choose the Pass-through or a provider server there, and select **Open**. **Not ready** means no free connection waits for this Mac yet. Try again in a moment.
+2. On the other computer, pick it: open **AI**, choose **Client**, and select the chip on the card of a tool. A group named after the hub says **shares with this device**. It shows by itself once the hub's connections are up. Choose the Pass-through or a provider server there, and select **Open**. **Not ready** means no free connection waits for this device yet. Try again in a moment.
 
 On the other computer, the window of a tool that leaves through the hub's Pass-through shows **Connections in use**, such as **37 of 512**. Near the limit its card says so in amber, and at the limit it says **All 512 connections in use**: close some tabs or windows of the app, and new connections work again.
 
-Each card under **Server** says how many computers get it, such as **Shared with your 3 Macs**. In the Pass-through window, **Internet access** turns the Pass-through on or off for every computer the hub controls.
+Each card under **Server** says how many computers get it, such as **Shared with your 3 devices**. In the Pass-through window, **Internet access** turns the Pass-through on or off for every computer the hub controls.
 
-**Remote on and off**, in the Pass-through window, lets a computer whose access level here allows them turn this Mac's Pass-through and provider servers on or off. It is on by default. Turn it off to keep that to yourself: such a request is refused and logged, and the other computer shows no power button. A computer the hub controls never turns the hub's services on or off.
+**Remote on and off**, in the Pass-through window, lets a computer whose access level here allows them turn this device's Pass-through and provider servers on or off. It is on by default. Turn it off to keep that to yourself: such a request is refused and logged, and the other computer shows no power button. A computer the hub controls never turns the hub's services on or off.
 
 To keep something from one computer, open **Devices** on the hub, open the computer, and select the **Share** tab. It says **Shares everything that is on**. Select **Customize** and turn off what this computer must not use. The tab shows **Ready** as a green dot when the connections wait. **Connecting…** means the hub is still opening them. **Nothing on here** means the hub has nothing on for this computer.
 
@@ -144,8 +144,8 @@ The hub also passes on what the other computers it controls have on. For example
 
 - The hub opens every connection, to the laptop and to the iMac. Neither of them connects to the hub or to the other one.
 - The provider key stays on the iMac. The model names come from the iMac.
-- The hub needs **Control** on both computers. When the iMac turns **Control** off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another Mac ended**.
-- To keep it from one computer, open its **Share** tab on the hub and select **Customize**. Each server of another computer shows there with **From iMac, through this Mac**.
+- The hub needs **Control** on both computers. When the iMac turns **Control** off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another device ended**.
+- To keep it from one computer, open its **Share** tab on the hub and select **Customize**. Each server of another computer shows there with **From iMac, through this device**.
 - A computer never gets its own servers back through the hub.
 
 ## Devices
@@ -154,7 +154,7 @@ Devices lets you control one device from another. It is not a tool, so it has no
 
 Open **Devices** in the sidebar. **This device** comes first. The devices you control from here follow it. One device is open at a time. Select a device to open it.
 
-Each open device has tabs on one line. **This device** has **Access** (remote access, pairing, and **Cut all access**), **Permissions**, **Actions**, and **Log**. In **Permissions**, each device has one line: its access level (**Full control**, **Custom**, or **Paired only**), then **Screen**, **Files**, and **Shell**. See [What a device may do](#what-a-device-may-do). A provider server that is off is used by nobody, here or on another device, until someone turns it on. The tab holds five rows before it scrolls. Hover a level or a chip to read what it allows. A device that you control has **Tools**, **Applications**, **Actions**, **Connect**, and **Share**. In **Share**, you see that this Mac shares everything that is on with the device, and under **Customize** you can keep something from it, as described under [Proxy](#share-with-the-computers-you-control). A small badge after the name of a tab shows its state, for example **1/3** tools on, the number of applications that are open, the number of actions, or a green dot when a way into the device is on. Every tab of a device has the same height: the tabs of a device that you control hold four rows. A tab with more rows than fit scrolls inside. The title of the view, **Allow control**, and **Connect a Mac** stay at the top while the devices scroll. **Applications** lists your pinned applications first, then the ones you opened last from here, and a count that opens the rest. **Actions** has a search field. **Connect** lists the ways into the device: a terminal, the screen, and files. Use the arrow keys, **Home**, and **End** to move between tabs. Each device remembers its last tab.
+Each open device has tabs on one line. **This device** has **Access** (remote access, pairing, and **Cut all access**), **Permissions**, **Actions**, and **Log**. In **Permissions**, each device has one line: its access level (**Full control**, **Custom**, or **Paired only**), then **Screen**, **Files**, and **Shell**. See [What a device may do](#what-a-device-may-do). A provider server that is off is used by nobody, here or on another device, until someone turns it on. The tab holds five rows before it scrolls. Hover a level or a chip to read what it allows. A device that you control has **Tools**, **Applications**, **Actions**, **Connect**, and **Share**. In **Share**, you see that this device shares everything that is on with the device, and under **Customize** you can keep something from it, as described under [Proxy](#share-with-the-computers-you-control). A small badge after the name of a tab shows its state, for example **1/3** tools on, the number of applications that are open, the number of actions, or a green dot when a way into the device is on. Every tab of a device has the same height: the tabs of a device that you control hold four rows. A tab with more rows than fit scrolls inside. The title of the view, **Allow control**, and **Connect a device** stay at the top while the devices scroll. **Applications** lists your pinned applications first, then the ones you opened last from here, and a count that opens the rest. **Actions** has a search field. **Connect** lists the ways into the device: a terminal, the screen, and files. Use the arrow keys, **Home**, and **End** to move between tabs. Each device remembers its last tab.
 
 Each device you control shows if it is online. Lazy Worker checks every few seconds while Devices is open, and when you come back to the window. Select **Check this device now** (the circular arrow) to check at once and read its state again.
 
@@ -169,7 +169,7 @@ This turns on Remote Login for your user and limits it to keys. Nobody can log i
 
 If macOS does not let Lazy Worker turn it on, a guide opens. Follow its steps: select **Open Sharing settings**, turn on **Remote Login**, and make sure your user is allowed. Lazy Worker checks again by itself when you close the window.
 
-To turn it off, select **Turn off remote access** and confirm in the row. macOS asks for your administrator password again, because only an administrator can change the system's remote login, in either direction. The Macs that control this one cannot connect until you turn it on again. Permissions says so, with a button to turn it on, and its rows stay locked until then. Lazy Worker keeps its key-only setting, so remote login is protected again whenever it is back on.
+To turn it off, select **Turn off remote access** and confirm in the row. macOS asks for your administrator password again, because only an administrator can change the system's remote login, in either direction. The devices that control this one cannot connect until you turn it on again. Permissions says so, with a button to turn it on, and its rows stay locked until then. Lazy Worker keeps its key-only setting, so remote login is protected again whenever it is back on.
 
 If you select **Allow control** before remote access is on, Lazy Worker takes you to **Access** and puts the focus on **Turn on remote access**. Once it is on, the pairing window opens by itself.
 
@@ -179,26 +179,26 @@ Pairing links two devices with a code that works once. Start on the device you w
 
 1. On that device, open **Devices** and select **Allow control** at the top. **Access** of this device shows how many devices are paired. The pairing window opens at once for 10 minutes. **Access** then says **Waiting for a device** with the time left, and **Allow control** becomes **Show code**. The device shows a 6-digit code, the user name to enter, and the address to reach it.
 2. Under the code, you see what the new device may do: an access level, and **Screen**. The level starts at **Custom**, with what the tools need: see and set the tools, Awake, the Pass-through, the AI servers, and the hub. **Screen** starts off. You can change both while the code waits. The device that pairs gets your last choice. Shell and files are never part of pairing. You turn them on later, at this device.
-3. On the other device, open **Devices** and select **Connect a Mac** at the top.
-4. Choose the device in the list. The list shows the devices with an open pairing window first. Other Macs on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
+3. On the other device, open **Devices** and select **Connect a device** at the top.
+4. Choose the device in the list. The list shows the devices with an open pairing window first. Other devices on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
 5. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
 
-The code is not sent over the network. Three wrong codes close the window, and a code works once. When the pairing is done, both devices show the two Macs connect, and the window closes after 8 seconds, or at once with **Done**. Close the pairing window with **Close pairing** if you change your mind.
+The code is not sent over the network. Three wrong codes close the window, and a code works once. When the pairing is done, both devices show the two devices connect, and the window closes after 8 seconds, or at once with **Done**. Close the pairing window with **Close pairing** if you change your mind.
 
 ### What a device may do
 
 Each device that can control this one has one access level in the **Permissions** tab. Only you, at this device, choose it. Change it at any time.
 
-- **Full control**: everything this Mac offers, also what a later version of Lazy Worker adds.
+- **Full control**: everything this device offers, also what a later version of Lazy Worker adds.
 - **Custom (3 of 8)**: only what you choose. Select **Custom** to open a window that lists what each part of the app can let the device do, one line each. Something a later version adds stays off until you turn it on there.
-- **Paired only**: the two Macs see each other and use the mailbox. Nothing else.
+- **Paired only**: the two devices see each other and use the mailbox. Nothing else.
 
 What a level can allow, as the Custom window lists it:
 
 - **Tools**: see the tools and their state, and change their settings.
 - **Awake**: turn Activity and Caffeinate on or off, and choose how long they run.
-- **AI**: use the Pass-through of this Mac; use its AI servers, see their models, and turn them on or off (the key stays here); and share the device's own Pass-through and AI servers with this Mac, as a hub.
-- **Applications**: see the apps on this Mac and open them, Terminal too. It cannot type into them.
+- **AI**: use the Pass-through of this device; use its AI servers, see their models, and turn them on or off (the key stays here); and share the device's own Pass-through and AI servers with this device, as a hub.
+- **Applications**: see the apps on this device and open them, Terminal too. It cannot type into them.
 - **Actions**: run and schedule the actions saved here, and see what they print. It cannot change them.
 - **Mailbox**: leave texts, files, and folders here, and pick up what you send it. It cannot see your folders.
 
@@ -297,7 +297,7 @@ To share a screen, do this on the device that is shared:
 
 The row then says **Open to your network, protected by this account's password**. It also offers the next step. With one device that controls this one, select **Allow <name> to open it** to turn on its **Screen** permission. With more, select **Choose who may open it** to see them in **Permissions**, and turn on **Screen** for each one you want. If macOS does not let Lazy Worker turn it on, a guide opens with the steps: select **Open Sharing settings**, turn on **Screen Sharing**, and make sure your user is allowed. macOS may ask for your password there. The guide has no picture yet.
 
-To open the screen of a device you control, once it allowed **Screen**, select the screen button on its row in **Devices**, or **Open screen** on the **Screen** row of its **Connect** tab. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own Mac (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
+To open the screen of a device you control, once it allowed **Screen**, select the screen button on its row in **Devices**, or **Open screen** on the **Screen** row of its **Connect** tab. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own device (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
 
 ### Mailbox
 
@@ -337,7 +337,7 @@ The log keeps security events apart from the rest: pairing, removing a device, s
 
 - To stop a device from controlling this one, select **Remove access** next to it. The next request from that device is refused, also on a connection that is open.
 - **Cut all access** removes every device at once and closes any open pairing window. Lazy Worker asks you to confirm first. It does not turn off Remote Login. The **Remote access** row then says that Remote Login is still on, with keys only. If you do not need it, turn it off in Sharing settings.
-- To stop controlling a device, select **Forget this device** on the controller. When the device is online, it removes your access there too. When it is offline, it shows **Removal pending** and removes your access the next time both Macs are connected, on the same network or through Tailscale. Until then, **Undo** controls it again as before, and **Remove now** stops waiting: then remove this Mac by hand on the other device. An older version of Lazy Worker on the other device keeps your key until you remove the access there, and Lazy Worker reminds you.
+- To stop controlling a device, select **Forget this device** on the controller. When the device is online, it removes your access there too. When it is offline, it shows **Removal pending** and removes your access the next time both devices are connected, on the same network or through Tailscale. Until then, **Undo** controls it again as before, and **Remove now** stops waiting: then remove this device by hand on the other device. An older version of Lazy Worker on the other device keeps your key until you remove the access there, and Lazy Worker reminds you.
 
 ### Troubleshooting
 
@@ -345,10 +345,10 @@ The log keeps security events apart from the rest: pairing, removing a device, s
 - **“<name> no longer accepts this device.”** The other device removed your access, or its pairing data changed. Pair the two devices again.
 - **“That device has a different identity than before.”** Stop. Lazy Worker saved the identity of the device when you paired. A different one can mean another device is pretending. Check the address. Check that the device was not reset. Do not continue until you are sure. Then forget the device and pair again.
 - **macOS asks to find devices on the local network.** Allow it. Lazy Worker needs it to list the devices on this network. Without it, use **Enter an address**.
-- **Cannot reach the device.** Check that the device is on and awake. Check that your firewall and your VPN let port 22 through. Lazy Worker accepts connections only from private networks, link-local addresses, and the Tailscale range. When both Macs use Tailscale, Lazy Worker learns the Tailscale address of the device while it reaches the device, and tries that address when the two Macs are on different networks.
-- **A device says “Removed this Mac”.** Someone removed this Mac on that device. The device closes and cannot open. Forget it here, which is done at once, or pair again.
-- **A device says “Remote access off there”.** That Mac is on the network, but its remote access is off. The device closes until it is on again. Turn it on there.
-- **That Mac shows no code now.** On it, select **Allow control**, and try again within 10 minutes.
+- **Cannot reach the device.** Check that the device is on and awake. Check that your firewall and your VPN let port 22 through. Lazy Worker accepts connections only from private networks, link-local addresses, and the Tailscale range. When both devices use Tailscale, Lazy Worker learns the Tailscale address of the device while it reaches the device, and tries that address when the two devices are on different networks.
+- **A device says “Removed this device”.** Someone removed this device on that device. The device closes and cannot open. Forget it here, which is done at once, or pair again.
+- **A device says “Remote access off there”.** That device is on the network, but its remote access is off. The device closes until it is on again. Turn it on there.
+- **That device shows no code now.** On it, select **Allow control**, and try again within 10 minutes.
 
 ## Security
 
@@ -374,7 +374,7 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 - Allowing a **Shell** gives the other device the same power as you. Allow it only for a time you choose, and only to a device you trust.
 - **Files** with **Read and write** lets the other device change and delete files in the shared folders. **Whole disk** shares everything this account can open. macOS still decides what Lazy Worker may read, so some folders, such as Mail, can ask for permission or stay closed. Lazy Worker asks macOS for Desktop, Documents, Downloads, iCloud Drive, and the drives when you share, while you are at the device.
 - Using your AI servers (in **Full control**, or **Custom** with it on) spends your provider account.
- The key never leaves this Mac, and each use goes in the Log.
+ The key never leaves this device, and each use goes in the Log.
 - **Allow full disk access for remote users** in Sharing is not needed and is safer off. If it is on, a shell can read all files, including Mail and Messages.
 
 ### Risks that remain
@@ -389,9 +389,9 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 
 ## Notifications
 
-The bell at the right of the title bar shows what is new: messages and files from the mailbox, problems that a view reported, and a new version. Its badge counts them. The menu bar icon shows a small dot, and its menu has a line that opens the bell.
+The bell at the right of the title bar shows what is new or waiting for you: messages and files from the mailbox, problems that a view reports, a device that stopped controlling this one, and a new version. Its badge counts them. The menu bar icon shows a terracotta dot at its top right, and its menu has a line that opens the bell. A small dot under the icon means a tool is running.
 
-The bell is not a history. An item goes away when you select it, when you open its place in another way (for example the mailbox of that device, or **Settings** for a new version), when its problem is gone, or after 7 days. **Clear all** empties the bell after you confirm. A version that you have seen does not come back.
+The bell is not a history: it shows how things are now, and you never need to clear it. News goes away once you have seen it, when you close the bell, or when you open its place (for example the mailbox of that device). Something that is still true stays until it ends: a problem goes when it is fixed, and a new version has one item, for the newest version, which goes once you update. **Clear all** empties the bell after you confirm.
 
 Choose how Lazy Worker tells you in **Settings → Notifications**:
 
