@@ -73,8 +73,8 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 **Activity**
 
 - Moves the pointer briefly after 45 seconds without input, and at most once every 45 seconds. It waits while you use the Mac.
-- Keeps the Mac from idle sleep while it runs.
-- Runs for 15 minutes, 30 minutes, one hour, or until you stop it.
+- Keeps the Mac awake while it runs: on the charger only, or always, on battery too.
+- Runs until you stop it, for a time you set, or while a process you choose stays open. Choose the process from a list or enter its PID.
 - Runs on a daily schedule with a start and an end time. A schedule can span midnight.
 - Shows the time left or the time elapsed in its header.
 - Needs the Accessibility permission. It records no keystrokes.
@@ -90,40 +90,52 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 
 **AI Proxy**
 
-- Works in one of two roles. A **Server** shares its connection. A **Client** opens AI tools through a server.
-- Server: runs an HTTP and HTTPS forward proxy inside the app, on a port you choose. It needs no other software.
-- Server: shows its addresses to copy, as an IP address and as a `.local` name.
-- Server: accepts only computers on your local network, or only the IP addresses you list under **Access**. It never connects to services on its own computer.
-- Server: lists the computers that use it, with their open connections and the time since their last activity.
-- Server: shows each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
-- Client: checks that the server answers at the address you enter.
-- Client: opens Claude or Codex through the server, as the desktop app or as the command-line tool. It detects which ones are installed.
+- Works in one of two roles. A **Server** shares its connection. A **Client** opens AI tools through another computer of yours.
+- Server: runs the Pass-through, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this device only.
+- Server: serves only the paired computers whose access level allows the Pass-through, over SSH. It reaches the public internet only, on ports 443 and 80, never this device or its network.
+- Server: shows how many computers use it now, and each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
+- Server: says on each card how many of your computers get it.
+- Server: lets the person here decide whether a paired computer whose access level allows it may turn its Pass-through and provider servers on or off.
+- Client: gives each tool a card with a route chip that lists every server, on this device and on each paired computer, and turns one that is off on from here.
+- Client: keeps the chosen route, and says on the card where the tool leaves from, or why it cannot open now.
+- Client: opens Claude Code or Codex through the Pass-through of another computer, with a proxy key that only that launch has. It detects which tools are installed.
+- Client: opens Claude or Codex straight from this device, as the desktop app or as the command-line tool.
 - Client: shows the command behind each tool. You can copy it, edit it, or restore it.
-- Client: runs commands of your own for other tools, each with a name and an icon. `{server}` stands for the server address.
+- Client: runs commands of your own for other tools, each with a name and an icon. Through a Pass-through, a command gets the proxy in `HTTPS_PROXY`.
+- Hub: shares what it has on, its Pass-through and provider servers, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
+- Hub bridge: passes on what another computer it controls has on, so one controlled computer can use a provider server or Pass-through of another. The hub opens every connection, and the key stays on the computer that serves it.
+
+> Lazy Worker lets one of your devices reach the internet through another device you own (Pass-through). Use it only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
 
 **Devices**
 
 See the [user guide](docs/user-guide.md#devices) for the steps.
 
-- Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that.
-- Pairs two devices with a 6-digit code that works once. The code is never sent over the network.
-- Gives each device its own permissions: Control, Applications, Actions, Mailbox, Files, Shell, and Screen. A new device gets Control only.
+- Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that. Turning it off keeps the paired devices, which cannot connect until it is on again.
+- Pairs two devices with a 6-digit code that works once. The code is never sent over the network. Allow control lets another device control this one, and Connect a device controls another one.
+- Gives each device one access level: Full control, Custom (a list you choose, by part of the app), or Paired only. Screen, Files, and Shell stay apart, turned on only at the device.
 - Opens a window for another device. Every request runs there, and that device checks it.
-- Shows whether each device is online, checks again every few seconds, and has a button to check one now.
+- Shows whether each device is online, checks again every few seconds, and has a button to check one now. It says when a device removed this one or turned its remote access off.
+- Forgets a device on both sides. A device that is away waits as pending until the two meet again, and you can undo it.
 - Lists the applications of another device, and opens them.
 - Runs saved actions on another device, and schedules them once, daily, or weekly.
 - Allows a full shell for a limited time, and only at the device that is shared. Pairing never turns it on.
-- Shares files with another device, in the folders you choose or on the whole disk, read only or read and write, for a time you set. It sends and saves files over the same SSH connection, with progress and a Stop button. Only the device itself turns it on.
+- Shares files with another device. It starts with the folder `~/Lazy Worker`, read only, for one hour, and you can choose other folders or the whole disk, read and write, or another time. It sends and saves files over the same SSH connection, with progress and a Stop button. Only the device itself turns it on.
 - Sends texts, files, and folders to another device, and receives its replies, in a mailbox. Only the device itself turns it on. Folders are compressed first, and received files go to your Downloads folder.
-- Opens the screen of another device with macOS Screen Sharing. Only the device itself turns it on, and macOS asks for the account password.
+- Sends a secret, such as an API key, through the mailbox. It stays in memory only, shows masked with a copy button, and expires after 10 minutes.
+- Opens the screen or the files of another device from a button on its row. The screen uses macOS Screen Sharing, carried over the encrypted SSH link between the two devices. Only the device itself turns it on, offers right away to let the device that controls it open it, and macOS asks for the account password.
 - Keeps a log of what other devices asked, and cuts all access at once.
 
 **Every tool**
+
+- Lists in the bell only what is current: the newest version, a problem that is still there, and news you have not seen. Nothing needs to be cleared by hand.
 
 - Starts and stops from the panel or from the menu bar, and keeps running with the panel closed.
 - Joins Quick start, which starts your selected tools together, by hand or when Lazy Worker opens.
 - Shows a timer for its session and a short help clip.
 - Has a card in Tools with its status, Quick start and power button. Pin a card to keep it at the front.
+- Shows in the menu bar while it runs: the key of the icon turns terracotta.
+- Shows its category on its card in Tools. Tools groups the cards by category, by state, or by last use, and can show only the tools that are on. Pinned cards always show.
 
 <br>
 
@@ -165,7 +177,7 @@ Every tool gets the same support from the toolbox.
   </tr>
   <tr>
     <td valign="top"><strong>Notifications</strong><br>A bell shows what is new, with a soft sound and a macOS notification if you want them.</td>
-    <td valign="top"></td>
+    <td valign="top"><strong>A panel your size</strong><br>Make the panel larger, widen the sidebar, or fold it into icons. Lazy Worker remembers it.</td>
     <td valign="top"></td>
   </tr>
 </table>
@@ -213,7 +225,7 @@ Lazy Worker runs on macOS 12 or later. Activity and Hide while sharing need the 
 
 - **No account.** Your settings stay on your Mac.
 - **No keystrokes.** Activity reads how long your Mac has been idle. It records nothing you type.
-- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it. By default, it serves only computers on your local network.
+- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it, and only for the paired computers whose access level allows it, over SSH.
 
 <br>
 

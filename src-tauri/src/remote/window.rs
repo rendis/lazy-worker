@@ -35,11 +35,14 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
         .ok_or("notPermitted")?;
     let label = label(id);
     if let Some(window) = app.get_webview_window(&label) {
-        let _ = window.show();
-        return window.set_focus().map_err(|_| "remoteWindowFailed");
+        return crate::reveal::show(&window).map_err(|_| "remoteWindowFailed");
     }
-    // The size and the title bar are those of `main` in `tauri.conf.json`.
+    // The smallest size of `main` in `tauri.conf.json`, and its title bar. `panel::adopt` does the rest: it
+    // resizes and zooms as the panel does, and the devices share one saved size.
     let size = LogicalSize::new(1040.0, 640.0);
+    let background = crate::reveal::background(app, app.get_webview_window("main").and_then(|main| main.theme().ok()));
+    // The window is made hidden and shows once its page has painted.
+    crate::reveal::created(app, &label);
     let window = WebviewWindowBuilder::new(
         app,
         &label,
@@ -48,17 +51,17 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     .title(format!("{} — Lazy Worker", device.name))
     .inner_size(size.width, size.height)
     .min_inner_size(size.width, size.height)
-    .max_inner_size(size.width, size.height)
-    .resizable(false)
-    .maximizable(false)
-    .minimizable(false)
     .title_bar_style(TitleBarStyle::Overlay)
     .hidden_title(true)
-    .traffic_light_position(LogicalPosition::new(14.0, 26.0))
-    .center()
+    .traffic_light_position(LogicalPosition::new(14.0, 23.0))
+    .visible(false)
+    .background_color(background)
     .build()
     .map_err(|_| "remoteWindowFailed")?;
-    window.set_focus().map_err(|_| "remoteWindowFailed")
+    crate::panel::adopt(&window, crate::panel::size_path(app, "device-window.json"), false)
+        .map_err(|_| "remoteWindowFailed")?;
+    // After the saved size, so the window is centered at its own size.
+    window.center().map_err(|_| "remoteWindowFailed")
 }
 
 #[cfg(not(target_os = "macos"))]

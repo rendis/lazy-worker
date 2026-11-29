@@ -5,19 +5,23 @@
 //! connection. The socket answers only our own user.
 
 use super::{
+    askpass,
+    device_key::Secret,
     identity::DeviceId,
     log::{Entry, Log},
     our_uid,
     pake::SESSION_TIMEOUT,
     pairing::Pairing,
-    peer_uid,
+    peer_is_this_user,
     peers::Peers,
     wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_REQUEST_LINE},
-    SOCKET_PATH_MAX,
 };
+use crate::capabilities::Capability;
+use crate::platform::Processes;
 use crate::dispatch::{Origin, PeerId, Permissions, Request};
 use serde::Deserialize;
 use serde_json::Value;
+use zeroize::Zeroizing;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -35,11 +39,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const MAX_CONNECTIONS: usize = 16;
+/// Every connection of the app socket at once. A device may hold dozens of Pass-through tunnels too.
+pub const MAX_CONNECTIONS: usize = 160;
 /// Open connections that one paired device may have.
 const MAX_PER_PEER: usize = 4;
 /// Open shell sessions that one paired device may have. They count apart from the connections above.
 const MAX_SHELLS_PER_PEER: usize = 2;
+/// Open links that one paired device may have: one for each service it reaches here, or that its hub
+/// shares (`stream::StreamName`). They count apart too. Each link carries at most `mux::MAX_STREAMS`
+/// requests or tunnels at once.
+pub const MAX_STREAMS_PER_PEER: usize = 64;
+/// Terminal shells that this device may have open at once on one device that it controls.
+const MAX_TERMINALS_PER_DEVICE: usize = 8;
+/// Open screen links that one paired device may have: its one link, and a new one that replaces it.
+const MAX_SCREENS_PER_PEER: usize = 2;
+/// For every write to a stream. An answer that streams waits on the client of the other device.
+const STREAM_WRITE: Duration = Duration::from_secs(60);
 /// Pairing connections at once. The pairing session takes one slot too.
 const MAX_PAIRING: usize = 1;
 
@@ -77,7 +92,54 @@ pub trait Handler: Send + Sync + 'static {
     /// A shell session of a peer began, or ended. The default does nothing.
     fn shell_started(&self, _peer: &str) {}
     fn shell_ended(&self, _peer: &str) {}
+
+    /// Opens a terminal shell on the device `peer`, which this one controls, for a valid token, and
+    /// answers what relays it to the program of the terminal. See `attach`. The default refuses.
+    fn attach(&self, _peer: &str, _token: &str) -> Result<StreamServe, &'static str> {
+        Err("shellUnavailable")
+    }
+
+    /// The passphrase of the device key for an `ssh` of this app, or why it is refused. See
+    /// `askpass::answer`. The default refuses.
+    fn askpass(&self, _caller: Option<&askpass::Caller>, _prompt: &str) -> Result<Secret, &'static str> {
+        Err("askpassNoKey")
+    }
+
+    /// Readies a stream of a peer to the provider server `server` here, whose grant the socket
+    /// checked, and answers what serves it. The default refuses.
+    fn provider_stream(&self, _peer: &str, _server: &str) -> Result<StreamServe, &'static str> {
+        Err("providerInvalid")
+    }
+
+    /// Readies a stream of a peer to the Pass-through here, which serves it while it is on. The
+    /// default refuses.
+    fn pass_through_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+        Err("passThroughOff")
+    }
+
+    /// Readies the link that the hub `peer`, which controls this device, opened for its `service`:
+    /// what holds it while apps here open streams in it (`super::hub_channels`). The default refuses.
+    fn hub_link(&self, _peer: &str, _service: &super::stream::Service) -> Result<StreamServe, &'static str> {
+        Err("hubUnavailable")
+    }
+
+    /// Readies a stream of a peer to Screen Sharing here, which serves it while macOS listens. The
+    /// default refuses.
+    fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+        Err("screenOff")
+    }
+
+    /// Whether the kernel confirms what the process at the other end of the socket (`caller`)
+    /// claims to be (`askpass::verify`), and sshd the key of its line (`askpass::confirm`), or the
+    /// code of the refusal. A test that runs the helper in its own process, or under an sshd of its
+    /// own, says so.
+    fn confirms(&self, caller: Option<&askpass::Caller>, claim: askpass::Claim) -> Result<(), &'static str> {
+        askpass::check(caller, claim)
+    }
 }
+
+/// Serves one stream on its app socket connection until the answer ends.
+pub type StreamServe = Box<dyn FnOnce(UnixStream) + Send>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,13 +148,26 @@ struct Hello {
 }
 
 /// A paired device names itself with `peer`. A device that is pairing says `pair: true`. A peer
-/// that wants a shell adds `shell: true`.
+/// that wants a shell adds `shell: true`, and one that opens a stream names it in `stream`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HelloBody {
     peer: Option<String>,
     pair: Option<bool>,
     shell: Option<bool>,
+    /// The prompt of an `ssh` of this app that needs the passphrase of the device key.
+    askpass: Option<String>,
+    /// A terminal shell that the person here started, with its token.
+    attach: Option<AttachBody>,
+    /// A stream to a service here, such as `provider:<id>`. See `super::stream`.
+    stream: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachBody {
+    peer: String,
+    token: String,
 }
 
 /// The registered name of a pairing connection. It is not a device id, so it never matches a peer.
@@ -164,11 +239,24 @@ struct Envelope {
     request: Value,
 }
 
-/// One listed connection. A shell session is listed too, so that revoking, cutting, or removing ends it.
+/// What a listed connection is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Requests,
+    Shell,
+    Stream,
+    /// A screen link, which losing Screen ends on its own.
+    Screen,
+    /// A terminal shell of this app on a device that it controls, named by that device.
+    Terminal,
+}
+
+/// One listed connection. A shell session and a stream are listed too, so that revoking, cutting,
+/// or removing ends them.
 struct Open {
     peer: String,
     stream: UnixStream,
-    shell: bool,
+    kind: Use,
 }
 
 #[derive(Default)]
@@ -182,6 +270,8 @@ struct Shared {
     log: Arc<Log>,
     pairing: Arc<Pairing>,
     handler: Box<dyn Handler>,
+    /// Names the process at the other end of a connection.
+    processes: Arc<dyn Processes>,
     limits: Limits,
     connections: Mutex<Connections>,
     live: AtomicUsize,
@@ -235,8 +325,9 @@ impl Server {
         log: Arc<Log>,
         pairing: Arc<Pairing>,
         handler: impl Handler,
+        processes: Arc<dyn Processes>,
     ) -> Result<Self, &'static str> {
-        Self::start_with(path, peers, log, pairing, handler, LIMITS)
+        Self::start_with(path, peers, log, pairing, handler, processes, LIMITS)
     }
 
     fn start_with(
@@ -245,12 +336,12 @@ impl Server {
         log: Arc<Log>,
         pairing: Arc<Pairing>,
         handler: impl Handler,
+        processes: Arc<dyn Processes>,
         limits: Limits,
     ) -> Result<Self, &'static str> {
-        if path.as_os_str().len() > SOCKET_PATH_MAX {
-            return Err("socketPathTooLong");
-        }
         let directory = path.parent().ok_or("remoteIo")?;
+        let name = path.file_name().and_then(|name| name.to_str()).ok_or("remoteIo")?;
+        crate::platform::channel_path(directory, name)?;
         let meta = fs::symlink_metadata(directory).map_err(|_| "remoteIo")?;
         if !meta.is_dir() || meta.uid() != our_uid() || meta.mode() & 0o077 != 0 {
             return Err("remoteDirInvalid");
@@ -270,6 +361,7 @@ impl Server {
             log,
             pairing,
             handler: Box::new(handler),
+            processes,
             limits,
             connections: Mutex::new(Connections::default()),
             live: AtomicUsize::new(0),
@@ -294,8 +386,28 @@ impl Server {
 
     /// Ends the shell sessions of one peer and leaves its other connections open.
     pub fn close_shell(&self, id: &str) {
+        self.close_kind(id, Use::Shell);
+    }
+
+    /// Ends the terminal shells that this app opened on a device it controls, when it is removed.
+    pub fn close_terminals(&self, id: &str) {
+        self.close_kind(id, Use::Terminal);
+    }
+
+    /// Ends the screen links of one peer, when it loses Screen.
+    pub fn close_screens(&self, id: &str) {
+        self.close_kind(id, Use::Screen);
+    }
+
+    /// Ends the links of one peer to the services here and of its hub, when it loses a capability
+    /// that they use. The screen has its own permission.
+    pub fn close_links(&self, id: &str) {
+        self.close_kind(id, Use::Stream);
+    }
+
+    fn close_kind(&self, id: &str, kind: Use) {
         for open in self.shared.lock().open.values() {
-            if open.shell && open.peer == id {
+            if open.kind == kind && open.peer == id {
                 let _ = open.stream.shutdown(std::net::Shutdown::Both);
             }
         }
@@ -313,7 +425,7 @@ impl Server {
             .lock()
             .open
             .values()
-            .filter(|open| !open.shell)
+            .filter(|open| open.kind == Use::Requests)
             .map(|open| open.peer.clone())
             .collect()
     }
@@ -362,10 +474,10 @@ fn register(
     name: &str,
     max: usize,
     stream: UnixStream,
-    shell: bool,
+    kind: Use,
 ) -> Result<(), ()> {
     let mut open = shared.lock();
-    let same = |open: &&Open| open.peer == name && open.shell == shell;
+    let same = |open: &&Open| open.peer == name && open.kind == kind;
     if open.open.values().filter(same).count() >= max {
         return Err(());
     }
@@ -376,7 +488,7 @@ fn register(
         Open {
             peer: name.to_owned(),
             stream,
-            shell,
+            kind,
         },
     );
     slot.id = Some(key);
@@ -422,7 +534,7 @@ fn serve_shell(
         let _ = writer.write_all(error_line("notPermitted").as_bytes());
         return;
     };
-    if register(shared, slot, id, MAX_SHELLS_PER_PEER, registered, true).is_err() {
+    if register(shared, slot, id, MAX_SHELLS_PER_PEER, registered, Use::Shell).is_err() {
         record(Some(&peer.name), "shellStart", "busy");
         let _ = writer.write_all(error_line("busy").as_bytes());
         return;
@@ -449,9 +561,212 @@ fn serve_shell(
     record(Some(&name), "shellEnd", "ok");
 }
 
+/// Serves one link of a peer: to a provider server or the Pass-through of this device, or the link
+/// of the hub that controls this device. It answers `ok` only while this peer has Control, and only
+/// to this app's own program. The link to a service here carries one stream for each request or
+/// tunnel of the peer (`super::mux`), and each is checked again and served on its own. The app ends
+/// the link, and every stream in it, when its capability goes, when the peer is removed, when all access is
+/// cut, or when it quits. Every refusal is a security event, and every stream an activity event,
+/// with the server id and nothing else.
+fn serve_stream(
+    reader: BufReader<Dripped>,
+    mut writer: UnixStream,
+    registered: UnixStream,
+    slot: &mut Slot,
+    shared: &Arc<Shared>,
+    id: &str,
+    name: &str,
+) {
+    use super::stream::{Service, StreamName};
+    let name = StreamName::parse(name);
+    let (used, refused) = match name {
+        Some(StreamName::Link(Service::PassThrough)) => ("passThroughStream", "passThroughStreamRefused"),
+        Some(StreamName::Link(Service::Screen)) => ("screenStream", "screenStreamRefused"),
+        Some(StreamName::HubLink(_)) => ("", "hubChannelRefused"),
+        _ => ("providerStream", "providerStreamRefused"),
+    };
+    let server = match &name {
+        Some(StreamName::Link(Service::Provider(server))) => server.clone(),
+        Some(StreamName::HubLink(service)) => service.argument(),
+        _ => String::new(),
+    };
+    let refuse = |writer: &mut UnixStream, code: &str| refuse_stream(shared, writer, id, refused, &server, code);
+    let Some(name) = name else {
+        return refuse(&mut writer, "streamInvalid");
+    };
+    // The helper sends nothing before it hears `ok`.
+    if !reader.buffer().is_empty() {
+        return refuse(&mut writer, "badHello");
+    }
+    let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
+    match confirms(&*shared, &registered, askpass::Claim::Peer { id, key: &key }) {
+        Ok(()) => {}
+        Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
+        Err(code) => return refuse(&mut writer, code),
+    }
+    // Providers covers the provider servers of this device, Pass-through its Pass-through, and
+    // Screen its screen. The link of a hub comes only from a device whose level here grants Hub.
+    let (linked, hub) = match &name {
+        StreamName::Link(service) => (service.clone(), false),
+        StreamName::HubLink(service) => (service.clone(), true),
+    };
+    if let Err(code) = granted_for(shared, id, &linked, hub) {
+        return refuse(&mut writer, code);
+    }
+    let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "remoteUnavailable") };
+    let (max, kind) = if linked == Service::Screen { (MAX_SCREENS_PER_PEER, Use::Screen) } else { (MAX_STREAMS_PER_PEER, Use::Stream) };
+    if register(shared, slot, id, max, listed, kind).is_err() {
+        return refuse(&mut writer, "busy");
+    }
+    // Access that went between the check and the listing would have missed the call that closes
+    // the streams. It is read again now that the link is listed.
+    if let Err(code) = granted_for(shared, id, &linked, hub) {
+        return refuse(&mut writer, code);
+    }
+    let service = match name {
+        StreamName::Link(service) => service,
+        StreamName::HubLink(service) => {
+            let serve = match shared.handler.hub_link(id, &service) {
+                Ok(serve) => serve,
+                Err(code) => return refuse(&mut writer, code),
+            };
+            if writer.write_all(b"{\"ok\":\"stream\"}\n").is_ok() {
+                // The link of a hub carries many connections, and the hub logs each one it serves.
+                serve(reader.into_inner().stream);
+            }
+            return;
+        }
+    };
+    if writer.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
+        return;
+    }
+    let (owner, served) = (shared.clone(), id.to_owned());
+    let accept: super::mux::Accept = Arc::new(move |stream| serve_link_stream(&owner, &served, &service, stream, used, refused));
+    if let Ok(link) = super::mux::Link::start(reader.into_inner().stream, Some(accept)) {
+        link.wait();
+    }
+}
+
+/// The capability that a link needs, as the level of the peer grants it now, or for the screen
+/// Screen, which only the person here sets. `hub` is the link of a hub to this device.
+fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service, hub: bool) -> Result<(), &'static str> {
+    use super::stream::Service;
+    let peer = shared.peers.get(id).ok_or("notPermitted")?;
+    let capability = match service {
+        _ if hub => Capability::Hub,
+        Service::PassThrough => Capability::PassThrough,
+        Service::Provider(_) => Capability::Providers,
+        Service::Screen if peer.permissions.screen => return Ok(()),
+        Service::Screen => return Err("screenNotAllowed"),
+        // A bridged service reaches a device only on the link of its hub, which Hub covers above.
+        Service::Bridged { .. } => return Err("notPermitted"),
+    };
+    if peer.permissions.allows(capability) { Ok(()) } else { Err("notPermitted") }
+}
+
+/// Refuses a link or a stream: its error line, and a security event with the server id only.
+fn refuse_stream(shared: &Shared, writer: &mut UnixStream, id: &str, refused: &str, server: &str, code: &str) {
+    let name = shared.peers.get(id).map(|peer| peer.name);
+    let entry = Entry::new(Some(id), name.as_deref(), refused, code);
+    let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(server) });
+    let _ = writer.write_all(error_line(code).as_bytes());
+}
+
+/// Serves one stream on the link of a peer to a service here: its capability again, the service on, one
+/// status line, and then the request and its answer, or one tunnel.
+fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service, mut stream: UnixStream, used: &str, refused: &str) {
+    use super::stream::Service;
+    let server = match service {
+        Service::Provider(server) => server.as_str(),
+        Service::PassThrough | Service::Screen | Service::Bridged { .. } => "",
+    };
+    if let Err(code) = granted_for(shared, id, service, false) {
+        return refuse_stream(shared, &mut stream, id, refused, server, code);
+    }
+    let serve = match service {
+        Service::Provider(server) => shared.handler.provider_stream(id, server),
+        Service::PassThrough => shared.handler.pass_through_stream(id),
+        Service::Screen => shared.handler.screen_stream(id),
+        // A bridged service is a name of a hub link only, which `StreamName::parse` keeps.
+        Service::Bridged { .. } => Err("streamInvalid"),
+    };
+    let serve = match serve {
+        Ok(serve) => serve,
+        Err(code) => return refuse_stream(shared, &mut stream, id, refused, server, code),
+    };
+    let _ = stream.set_write_timeout(Some(STREAM_WRITE));
+    if stream.write_all(b"{\"ok\":\"stream\"}\n").is_err() {
+        return;
+    }
+    let name = shared.peers.get(id).map(|peer| peer.name);
+    let entry = Entry::new(Some(id), name.as_deref(), used, "ok");
+    let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(server) });
+    serve(stream);
+}
+
+/// Answers the passphrase of the device key, only to a caller that the kernel names as our own
+/// program under our own ssh. A refusal is a security event.
+fn serve_askpass(writer: &mut UnixStream, shared: &Shared, prompt: &str) {
+    let caller = askpass::caller(&*shared.processes, writer);
+    match shared.handler.askpass(caller.as_ref(), prompt) {
+        Ok(passphrase) => {
+            let line = Zeroizing::new(format!("{}\n", serde_json::json!({ "ok": passphrase.as_str() })));
+            let _ = writer.write_all(line.as_bytes());
+        }
+        Err(code) => {
+            let _ = shared.log.append(&Entry::new(None, None, "askpassRefused", code));
+            let _ = writer.write_all(error_line(code).as_bytes());
+        }
+    }
+}
+
+/// Opens a terminal shell for this app's own program with a valid token, and relays it until the
+/// program or the shell ends. It is listed under its device, so removing the device or stopping
+/// the app ends it. A refusal is a security event.
+fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: UnixStream, slot: &mut Slot, shared: &Shared, attach: &AttachBody) {
+    let refuse = |writer: &mut UnixStream, code: &str| {
+        let _ = shared.log.append(&Entry::new(None, None, "shellAttachRefused", code));
+        let _ = writer.write_all(error_line(code).as_bytes());
+    };
+    // The program sends nothing before it hears `ok`.
+    if !reader.buffer().is_empty() {
+        return refuse(&mut writer, "badHello");
+    }
+    if confirms(&*shared, &writer, askpass::Claim::Attach).is_err() {
+        return refuse(&mut writer, "shellCaller");
+    }
+    let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "shellUnavailable") };
+    if DeviceId::parse(&attach.peer).is_err() {
+        return refuse(&mut writer, "shellTokenInvalid");
+    }
+    if register(shared, slot, &attach.peer, MAX_TERMINALS_PER_DEVICE, listed, Use::Terminal).is_err() {
+        return refuse(&mut writer, "busy");
+    }
+    let serve = match shared.handler.attach(&attach.peer, &attach.token) {
+        Ok(serve) => serve,
+        Err(code) => return refuse(&mut writer, code),
+    };
+    if writer.write_all(format!("{}\n", super::attach::OPENED).as_bytes()).is_ok() {
+        serve(reader.into_inner().stream);
+    }
+}
+
+/// What the handler says of the process at the other end of `stream`, which the kernel names.
+fn confirms(shared: &Shared, stream: &UnixStream, claim: askpass::Claim) -> Result<(), &'static str> {
+    let caller = askpass::caller(&*shared.processes, stream);
+    shared.handler.confirms(caller.as_ref(), claim)
+}
+
+/// Refuses a caller that is not the helper of the line it names, or whose session sshd accepted
+/// with another key, as a security event of no device: `code` says which check did not confirm it.
+fn refuse_caller(shared: &Shared, writer: &mut UnixStream, code: &str) {
+    let _ = shared.log.append(&Entry::new(None, None, "appSocketRefused", code));
+    let _ = writer.write_all(error_line(code).as_bytes());
+}
+
 fn connection(stream: UnixStream, mut slot: Slot) {
     // Only our own user may talk to the app. The socket mode already says so, and this checks it.
-    if peer_uid(&stream) != Some(our_uid()) {
+    if !peer_is_this_user(&stream) {
         return;
     }
     let shared = slot.shared.clone();
@@ -479,28 +794,60 @@ fn connection(stream: UnixStream, mut slot: Slot) {
         _ => return,
     };
     let Ok(Hello {
-        hello: HelloBody { peer, pair, shell },
+        hello: HelloBody { peer, pair, shell, askpass, attach, stream },
     }) = serde_json::from_slice(&hello)
     else {
         return reply(&mut writer, "badHello");
     };
+    if let Some(attach) = attach {
+        if peer.is_some() || pair.is_some() || shell.is_some() || askpass.is_some() || stream.is_some() {
+            return reply(&mut writer, "badHello");
+        }
+        return serve_attach(reader, writer, registered, &mut slot, &shared, &attach);
+    }
+    if let Some(prompt) = askpass {
+        if peer.is_some() || pair.is_some() || shell.is_some() || stream.is_some() || prompt.len() > askpass::MAX_PROMPT {
+            return reply(&mut writer, "badHello");
+        }
+        return serve_askpass(&mut writer, &shared, &prompt);
+    }
     let id = match (peer, pair, shell) {
         (Some(peer), None, _) => match DeviceId::parse(&peer) {
             Ok(id) if shared.peers.get(id.as_str()).is_some() => id.as_str().to_owned(),
-            _ => return reply(&mut writer, "notPaired"),
+            _ => {
+                if let Some(name) = &stream {
+                    let refused = if name == "passthrough" { "passThroughStreamRefused" } else { "providerStreamRefused" };
+                    let _ = shared.log.append(&Entry::new(None, None, refused, "notPaired"));
+                }
+                return reply(&mut writer, "notPaired");
+            }
         },
-        (None, Some(true), None) => {
-            if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, false).is_err() {
+        (None, Some(true), None) if stream.is_none() => {
+            if let Err(code) = confirms(&*shared, &registered, askpass::Claim::Pair) {
+                return refuse_caller(&shared, &mut writer, code);
+            }
+            if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, Use::Requests).is_err() {
                 return reply(&mut writer, "pairingBusy");
             }
             return serve_pairing(reader, writer, &shared);
         }
         _ => return reply(&mut writer, "badHello"),
     };
+    if let Some(name) = stream {
+        if shell.is_some() {
+            return reply(&mut writer, "badHello");
+        }
+        return serve_stream(reader, writer, registered, &mut slot, &shared, &id, &name);
+    }
+    // A stream answers its own refusal above, as a refused stream.
+    let key = shared.peers.get(&id).map(|peer| peer.public_key).unwrap_or_default();
+    if let Err(code) = confirms(&*shared, &registered, askpass::Claim::Peer { id: &id, key: &key }) {
+        return refuse_caller(&shared, &mut writer, code);
+    }
     if shell == Some(true) {
         return serve_shell(reader, writer, registered, &mut slot, &shared, &id);
     }
-    if register(&shared, &mut slot, &id, MAX_PER_PEER, registered, false).is_err() {
+    if register(&shared, &mut slot, &id, MAX_PER_PEER, registered, Use::Requests).is_err() {
         return reply(&mut writer, "busy");
     }
     {
@@ -533,11 +880,9 @@ fn connection(stream: UnixStream, mut slot: Slot) {
                 // A chunk of a file is one of hundreds, so it never fills the log. Uploads and deletes are logged as events.
                 read = request.is_read() || request.is_file_chunk();
                 let origin = Origin::Remote(Permissions {
-                    control: peer.permissions.control,
-                    applications: peer.permissions.applications,
-                    actions: peer.permissions.actions,
+                    granted: peer.permissions.level.granted(),
                     screen: peer.permissions.screen,
-                    mailbox: peer.permissions.mailbox,
+
                     files: peer
                         .files_grant
                         .as_ref()
@@ -596,12 +941,91 @@ mod tests {
     };
 
     /// A handler that runs the dispatcher's own permission check, then answers without an app.
-    struct Fake;
+    /// Each server has its own switches, so no test sees what another one turns off.
+    #[derive(Clone, Default)]
+    struct Fake {
+        /// True while the Pass-through of the fake device is off.
+        pass_through_off: Arc<AtomicBool>,
+        /// True while Screen Sharing of the fake device is off.
+        screen_off: Arc<AtomicBool>,
+    }
 
     impl Handler for Fake {
         fn handle(&self, origin: Origin, request: Request) -> Result<Value, &'static str> {
             authorize(origin, &request, &Preferences::default())?;
             Ok(serde_json::json!("done"))
+        }
+
+        /// The helper runs in this test process, not as the app's program.
+        fn confirms(&self, _: Option<&askpass::Caller>, _: askpass::Claim) -> Result<(), &'static str> {
+            Ok(())
+        }
+
+        /// A gateway stand-in: `/slow` streams a chunk every 50 ms until the stream is cut, and any
+        /// other path answers `ok` at once.
+        fn provider_stream(&self, _peer: &str, server: &str) -> Result<StreamServe, &'static str> {
+            if server == "p-missing" {
+                return Err("providerInvalid");
+            }
+            if server == "p-off" {
+                return Err("providerOff");
+            }
+            Ok(Box::new(|mut stream: UnixStream| {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                }
+                if head.starts_with(b"GET /slow ") {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+                    for _ in 0..200 {
+                        if stream.write_all(b"data: tick\n\n").is_err() {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                } else {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                }
+            }))
+        }
+
+        /// A Screen Sharing stand-in: it greets as a VNC server does, then sends a frame every 50 ms
+        /// until it is cut.
+        fn screen_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+            if self.screen_off.load(Ordering::SeqCst) {
+                return Err("screenOff");
+            }
+            Ok(Box::new(|mut stream: UnixStream| {
+                let _ = stream.write_all(b"RFB 003.008\n");
+                for _ in 0..200 {
+                    if stream.write_all(b"frame ").is_err() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }))
+        }
+
+        /// A Pass-through stand-in: a tunnel that sends a tick every 50 ms until it is cut.
+        fn pass_through_stream(&self, _peer: &str) -> Result<StreamServe, &'static str> {
+            if self.pass_through_off.load(Ordering::SeqCst) {
+                return Err("passThroughOff");
+            }
+            Ok(Box::new(|mut stream: UnixStream| {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
+                for _ in 0..200 {
+                    if stream.write_all(b"tick ").is_err() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }))
         }
     }
 
@@ -611,6 +1035,7 @@ mod tests {
         peers: Arc<Peers>,
         log: Arc<Log>,
         pairing: Arc<Pairing>,
+        fake: Fake,
         server: Server,
     }
 
@@ -627,6 +1052,20 @@ mod tests {
     }
 
     fn setup_with(limits: Limits) -> Setup {
+        let fake = Fake::default();
+        setup_handler(limits, fake.clone(), fake)
+    }
+
+    /// A handler with the app's own check of the caller.
+    struct Checked;
+
+    impl Handler for Checked {
+        fn handle(&self, _: Origin, _: Request) -> Result<Value, &'static str> {
+            Ok(serde_json::json!("done"))
+        }
+    }
+
+    fn setup_handler(limits: Limits, handler: impl Handler, fake: Fake) -> Setup {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let dir = PathBuf::from(format!(
             "/tmp/lw-t-{}-{}",
@@ -661,7 +1100,8 @@ mod tests {
             peers.clone(),
             log.clone(),
             pairing.clone(),
-            Fake,
+            handler,
+            crate::platform::system().processes,
             limits,
         )
         .unwrap();
@@ -671,6 +1111,7 @@ mod tests {
             peers,
             log,
             pairing,
+            fake,
             server,
         }
     }
@@ -690,7 +1131,7 @@ mod tests {
         fn pair(&self, id: &str, control: bool, actions: bool) {
             self.peers.insert(peer(id, "Studio")).unwrap();
             self.peers
-                .set_permissions(id, control, false, actions, false)
+                .set_permissions(id, crate::capabilities::Level::from_legacy(control, false, actions, false), false)
                 .unwrap();
         }
     }
@@ -709,6 +1150,357 @@ mod tests {
 
     fn status() -> Value {
         serde_json::json!({"command": "getStatuses"})
+    }
+
+    /// A link opened through the real helper's stream mode in this process, as ssh carries it: the
+    /// first line of the app, the link when that line said `ok`, and the exit code of the helper.
+    struct Linked {
+        line: String,
+        link: Option<Arc<crate::remote::mux::Link>>,
+        code: std::sync::mpsc::Receiver<i32>,
+    }
+
+    fn link_to(setup: &Setup, id: &str, name: crate::remote::stream::StreamName) -> Linked {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let output = helper::Output::new(theirs.try_clone().unwrap());
+        let (socket, peer) = (setup.socket.clone(), DeviceId::parse(id).unwrap());
+        let (done, code) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(helper::stream_session(&socket, &peer, &name, theirs, &output));
+        });
+        ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while (&ours).read(&mut byte).is_ok_and(|read| read == 1) {
+            line.push(byte[0]);
+            if byte[0] == b'\n' {
+                break;
+            }
+        }
+        let line = String::from_utf8(line).unwrap();
+        let link = (line == "{\"ok\":\"stream\"}\n").then(|| crate::remote::mux::Link::start(ours, None).unwrap());
+        Linked { line, link, code }
+    }
+
+    fn provider_link(setup: &Setup, id: &str, server: &str) -> Linked {
+        link_to(setup, id, crate::remote::stream::StreamName::parse(&format!("mux:provider:{server}")).unwrap())
+    }
+
+    /// One stream on a link: it sends `request`, and a thread keeps what comes back.
+    fn on_link(link: &crate::remote::mux::Link, request: &[u8]) -> (Sink, UnixStream) {
+        let mut stream = link.open().unwrap();
+        stream.write_all(request).unwrap();
+        let sink = Sink::default();
+        let (mut kept, mut reader) = (sink.clone(), stream.try_clone().unwrap());
+        thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = reader.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                let _ = kept.write_all(&chunk[..read]);
+            }
+        });
+        (sink, stream)
+    }
+
+    /// The whole answer of one stream, which the app ends.
+    fn answer(link: &crate::remote::mux::Link, request: &[u8]) -> String {
+        let mut stream = link.open().unwrap();
+        stream.write_all(request).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut text = String::new();
+        let _ = stream.read_to_string(&mut text);
+        text
+    }
+
+    fn wait_for(sink: &Sink, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sink.text().contains(text) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn set_control(setup: &Setup, id: &str, control: bool) {
+        setup.peers.set_permissions(id, crate::capabilities::Level::from_legacy(control, false, false, false), false).unwrap();
+    }
+
+    fn refusals(setup: &Setup) -> Vec<(String, Option<String>)> {
+        setup
+            .log
+            .read()
+            .into_iter()
+            .filter(|entry| entry.request == "providerStreamRefused")
+            .map(|entry| (entry.outcome, entry.detail))
+            .collect()
+    }
+
+    /// This test process is no helper of any line: every hello that names a paired peer, or the
+    /// pairing, is refused before it reaches the dispatcher, and each refusal is a security event.
+    #[test]
+    fn a_forged_hello_from_a_local_process_is_refused() {
+        let setup = setup_handler(LIMITS, Checked, Fake::default());
+        setup.pair(ID_A, true, true);
+        let said = |hello: Value| {
+            let mut stream = UnixStream::connect(&setup.socket).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            writeln!(stream, "{hello}").unwrap();
+            // A request right after the hello gets no answer of its own. The helper of a stream
+            // sends nothing before it hears `ok`.
+            if hello["hello"].get("stream").is_none() {
+                writeln!(stream, "{}", serde_json::json!({"request": status()})).unwrap();
+            }
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            line
+        };
+        let peer = "{\"error\":\"peerCaller\"}\n";
+        assert_eq!(said(serde_json::json!({"hello": {"peer": ID_A}})), peer);
+        assert_eq!(said(serde_json::json!({"hello": {"peer": ID_A, "shell": true}})), peer);
+        assert_eq!(said(serde_json::json!({"hello": {"pair": true}})), peer);
+        assert!(said(serde_json::json!({"hello": {"peer": ID_A, "stream": "mux:passthrough"}})).contains("streamCaller"));
+        let logged: Vec<String> = setup.log.read().into_iter().filter(|entry| entry.request == "appSocketRefused").map(|entry| entry.outcome).collect();
+        assert!(!logged.is_empty() && logged.iter().all(|outcome| outcome == "peerCaller"), "{logged:?}");
+        assert!(setup.log.read().iter().all(|entry| entry.request != "appSocketRefused" || entry.peer.is_none()));
+    }
+
+    #[test]
+    fn a_stream_needs_control_now_and_a_server_that_exists_and_is_on() {
+        let setup = setup("stream-grant");
+        setup.pair(ID_A, false, true);
+        let request = b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n";
+        let refused = |server: &str| {
+            let linked = provider_link(&setup, ID_A, server);
+            (linked.code.recv_timeout(Duration::from_secs(5)).unwrap(), linked.line)
+        };
+        // Pairing, and Actions, are not Control.
+        assert_eq!(refused("p-kimi"), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
+        assert_eq!(refused("p-kimi").1, "{\"error\":\"notPermitted\"}\n");
+        set_control(&setup, ID_A, true);
+        let linked = provider_link(&setup, ID_A, "p-kimi");
+        let link = linked.link.expect("the link opens with Control");
+        assert_eq!(answer(&link, request), "{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        assert_eq!(answer(&link, request), "{\"ok\":\"stream\"}\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        // Control is checked again on every stream of the link.
+        set_control(&setup, ID_A, false);
+        assert_eq!(answer(&link, request), "{\"error\":\"notPermitted\"}\n");
+        set_control(&setup, ID_A, true);
+        // A server that this device does not have.
+        let missing = provider_link(&setup, ID_A, "p-missing").link.unwrap();
+        assert_eq!(answer(&missing, request), "{\"error\":\"providerInvalid\"}\n");
+        // A server whose gateway is off here serves nobody.
+        let off = provider_link(&setup, ID_A, "p-off").link.unwrap();
+        assert_eq!(answer(&off, request), "{\"error\":\"providerOff\"}\n");
+        assert!(off.is_up(), "a refused stream leaves its link up");
+        // An unknown device gets nothing either.
+        assert_eq!(refused_for(&setup, ID_B), "{\"error\":\"notPaired\"}\n");
+        let logged = refusals(&setup);
+        // Repeats within a minute are one line with a count, so a device cannot flood the security file.
+        let counted: Vec<u32> = setup.log.read().into_iter().filter(|entry| entry.outcome == "notPermitted").map(|entry| entry.count).collect();
+        assert_eq!(counted, [4], "{logged:?}");
+        assert!(logged.contains(&("notPermitted".into(), Some("p-kimi".into()))));
+        assert!(logged.contains(&("providerInvalid".into(), Some("p-missing".into()))));
+        assert!(logged.contains(&("providerOff".into(), Some("p-off".into()))));
+        assert!(logged.contains(&("notPaired".into(), None)));
+        // Each stream served is an activity event.
+        let started: u32 = setup.log.read().into_iter().filter(|entry| entry.request == "providerStream").map(|entry| entry.count).sum();
+        assert_eq!(started, 2);
+        assert!(!setup.log.read().iter().any(|entry| entry.request == "passThroughStream"));
+    }
+
+    #[test]
+    fn a_hub_link_comes_only_from_the_device_that_controls_this_one() {
+        use crate::remote::stream::{Service, StreamName};
+        let setup = setup("stream-hub");
+        setup.pair(ID_A, false, true);
+        let refused = |id: &str| {
+            let linked = link_to(&setup, id, StreamName::HubLink(Service::PassThrough));
+            (linked.code.recv_timeout(Duration::from_secs(5)).unwrap(), linked.line)
+        };
+        // Pairing, and Actions, are not Control, and an unknown device gets nothing.
+        assert_eq!(refused(ID_A), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        assert_eq!(refused(ID_B).1, "{\"error\":\"notPaired\"}\n");
+        // With Control, the app decides; this one holds no links.
+        set_control(&setup, ID_A, true);
+        assert_eq!(refused(ID_A).1, "{\"error\":\"hubUnavailable\"}\n");
+        let logged: Vec<(String, Option<String>)> = setup
+            .log
+            .read()
+            .into_iter()
+            .filter(|entry| entry.request == "hubChannelRefused")
+            .map(|entry| (entry.outcome, entry.detail))
+            .collect();
+        assert!(logged.contains(&("notPermitted".into(), Some("passthrough".into()))), "{logged:?}");
+        assert!(logged.contains(&("hubUnavailable".into(), Some("passthrough".into()))), "{logged:?}");
+        assert!(!setup.log.read().iter().any(|entry| entry.request == "passThroughStream" || entry.request == "providerStream"));
+    }
+
+    #[test]
+    fn a_pass_through_stream_needs_control_and_the_pass_through_on_and_losing_control_cuts_it() {
+        use crate::remote::stream::{Service, StreamName};
+        let setup = setup("stream-pass");
+        setup.pair(ID_A, false, true);
+        let request = b"CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n";
+        let pass_through = || link_to(&setup, ID_A, StreamName::Link(Service::PassThrough));
+        // Pairing, and Actions, are not Control.
+        let refused = pass_through();
+        assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+        set_control(&setup, ID_A, true);
+        let linked = pass_through();
+        let link = linked.link.unwrap();
+        // Off means off for everyone.
+        setup.fake.pass_through_off.store(true, Ordering::SeqCst);
+        assert_eq!(answer(&link, request), "{\"error\":\"passThroughOff\"}\n");
+        setup.fake.pass_through_off.store(false, Ordering::SeqCst);
+        let (mut requests, mut answers) = setup.connect(ID_A);
+        let (sink, _stream) = on_link(&link, request);
+        wait_for(&sink, "tick");
+        assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 Connection Established\r\n\r\ntick"), "{}", sink.text());
+        // Losing Control cuts the link and its open tunnel, and the other requests of the device go on.
+        set_control(&setup, ID_A, false);
+        setup.server.close_links(ID_A);
+        assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+        // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
+        link.close();
+        assert_eq!(ask(&mut requests, &mut answers, serde_json::json!({"command": "getSession"})), serde_json::json!({"ok": "done"}));
+        let log = setup.log.read();
+        let refused: Vec<_> = log.iter().filter(|entry| entry.request == "passThroughStreamRefused").map(|entry| entry.outcome.as_str()).collect();
+        assert!(refused.contains(&"notPermitted") && refused.contains(&"passThroughOff"), "{refused:?}");
+        assert_eq!(log.iter().filter(|entry| entry.request == "passThroughStream").count(), 1);
+        assert!(log.iter().all(|entry| entry.detail.is_none()), "a Pass-through stream logs no target");
+    }
+
+    #[test]
+    fn a_screen_link_needs_screen_on_every_stream_whatever_the_level_and_losing_screen_cuts_it() {
+        use crate::remote::stream::{Service, StreamName};
+        let setup = setup("stream-screen");
+        setup.pair(ID_A, false, true);
+        let permit = |control: bool, screen: bool| setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(control, false, false, false), screen).unwrap();
+        let screen = || link_to(&setup, ID_A, StreamName::Link(Service::Screen));
+        // Pairing is not Screen, and neither is a level that grants every capability: only the
+        // person here turns Screen on.
+        let refused = screen();
+        assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"screenNotAllowed\"}\n".into()));
+        setup.peers.set_permissions(ID_A, crate::capabilities::Level::Full, false).unwrap();
+        assert_eq!(screen().line, "{\"error\":\"screenNotAllowed\"}\n");
+        permit(false, true);
+        let linked = screen();
+        let link = linked.link.expect("the link opens with Screen");
+        // Screen Sharing off there is refused on the stream.
+        setup.fake.screen_off.store(true, Ordering::SeqCst);
+        assert_eq!(answer(&link, b""), "{\"error\":\"screenOff\"}\n");
+        setup.fake.screen_off.store(false, Ordering::SeqCst);
+        let (sink, _stream) = on_link(&link, b"");
+        wait_for(&sink, "frame");
+        assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nRFB 003.008\nframe"), "{}", sink.text());
+        // Screen is checked again on every stream.
+        permit(true, false);
+        assert_eq!(answer(&link, b""), "{\"error\":\"screenNotAllowed\"}\n");
+        setup.peers.remove(ID_A).unwrap();
+        assert_eq!(answer(&link, b""), "{\"error\":\"notPermitted\"}\n");
+        setup.pair(ID_A, false, true);
+        permit(true, true);
+
+        // Losing Screen ends the screen link and its open stream. A provider link of the device stays.
+        let provider = provider_link(&setup, ID_A, "p-kimi").link.unwrap();
+        permit(true, false);
+        setup.server.close_screens(ID_A);
+        assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+        // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
+        link.close();
+        assert!(answer(&provider, b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n").ends_with("ok"));
+        let log = setup.log.read();
+        let refused: Vec<_> = log.iter().filter(|entry| entry.request == "screenStreamRefused").map(|entry| entry.outcome.as_str()).collect();
+        for code in ["notPermitted", "screenNotAllowed", "screenOff"] {
+            assert!(refused.contains(&code), "{code} {refused:?}");
+        }
+        assert_eq!(log.iter().filter(|entry| entry.request == "screenStream").map(|entry| entry.count).sum::<u32>(), 1);
+        assert!(log.iter().filter(|entry| entry.request.starts_with("screen")).all(|entry| entry.detail.is_none()), "a screen logs nothing of what it carries");
+    }
+
+    fn refused_for(setup: &Setup, id: &str) -> String {
+        let linked = provider_link(setup, id, "p-kimi");
+        linked.code.recv_timeout(Duration::from_secs(5)).unwrap();
+        linked.line
+    }
+
+    #[test]
+    fn a_bad_stream_hello_is_refused_and_logged_without_content() {
+        let setup = setup("stream-hello");
+        setup.pair(ID_A, true, true);
+        let hello = |body: Value| {
+            let mut stream = UnixStream::connect(&setup.socket).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            writeln!(stream, "{}", serde_json::json!({ "hello": body })).unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            line
+        };
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "mux:provider:../../key"})).contains("streamInvalid"));
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "shell"})).contains("streamInvalid"));
+        // A single stream is no name now: one link carries them all.
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "provider:p-kimi"})).contains("streamInvalid"));
+        assert!(hello(serde_json::json!({"peer": ID_A, "stream": "mux:provider:p-kimi", "shell": true})).contains("badHello"));
+        assert!(hello(serde_json::json!({"pair": true, "stream": "mux:provider:p-kimi"})).contains("badHello"));
+        // Bytes before the answer are refused: the helper waits for `ok`.
+        let mut early = UnixStream::connect(&setup.socket).unwrap();
+        early.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let line = format!("{}\nPOST / HTTP/1.1\r\n\r\n", serde_json::json!({"hello": {"peer": ID_A, "stream": "mux:provider:p-kimi"}}));
+        early.write_all(line.as_bytes()).unwrap();
+        let mut answer = String::new();
+        BufReader::new(early).read_line(&mut answer).unwrap();
+        assert!(answer.contains("badHello") || answer.contains("notPermitted"), "{answer}");
+        let text = serde_json::to_string(&setup.log.read()).unwrap();
+        assert!(!text.contains("../../key") && !text.contains("POST"), "{text}");
+    }
+
+    #[test]
+    fn losing_control_cuts_an_open_stream_and_leaves_the_rest_of_the_device_open() {
+        let setup = setup("stream-cut");
+        setup.pair(ID_A, true, true);
+        let (mut requests, mut answers) = setup.connect(ID_A);
+        let linked = provider_link(&setup, ID_A, "p-kimi");
+        let link = linked.link.unwrap();
+        let (sink, _stream) = on_link(&link, b"GET /slow HTTP/1.1\r\n\r\n");
+        wait_for(&sink, "data: tick");
+        assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
+        set_control(&setup, ID_A, false);
+        setup.server.close_links(ID_A);
+        assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+        // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
+        link.close();
+        thread::sleep(Duration::from_millis(100));
+        let ticks = sink.text().matches("data: tick").count();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(sink.text().matches("data: tick").count(), ticks, "nothing comes after the cut");
+        // The requests of the device that pairing allows go on.
+        assert_eq!(ask(&mut requests, &mut answers, serde_json::json!({"command": "getSession"})), serde_json::json!({"ok": "done"}));
+    }
+
+    #[test]
+    fn a_device_holds_only_a_few_links_at_once_and_many_streams_on_one() {
+        let setup = setup("stream-busy");
+        setup.pair(ID_A, true, true);
+        let mut open: Vec<Linked> = (0..MAX_STREAMS_PER_PEER).map(|_| provider_link(&setup, ID_A, "p-kimi")).collect();
+        assert!(open.iter().all(|linked| linked.link.is_some()));
+        let refused = provider_link(&setup, ID_A, "p-kimi");
+        assert_eq!(refused.code.recv_timeout(Duration::from_secs(5)), Ok(helper::EXIT_REFUSED));
+        assert_eq!(refused.line, "{\"error\":\"busy\"}\n");
+        // One link carries many more streams than that.
+        let link = open[0].link.clone().unwrap();
+        let streams: Vec<(Sink, UnixStream)> = (0..2 * MAX_STREAMS_PER_PEER).map(|_| on_link(&link, b"GET /slow HTTP/1.1\r\n\r\n")).collect();
+        for (sink, _) in &streams {
+            wait_for(sink, "data: tick");
+            assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
+        }
+        // Removing the device ends every link it has, and every stream in them.
+        setup.peers.remove(ID_A).unwrap();
+        setup.server.close_peer(ID_A);
+        for linked in open.drain(..) {
+            assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0));
+        }
+        link.close();
     }
 
     #[test]
@@ -732,7 +1524,7 @@ mod tests {
             );
         }
         // Actions are off for this peer.
-        let launch = serde_json::json!({"command": "launchProxyApp", "args": {"id": "claude"}});
+        let launch = serde_json::json!({"command": "launchProxyApp", "args": {"id": "claude-app"}});
         assert_eq!(
             ask(&mut stream, &mut reader, launch),
             serde_json::json!({"ok": "done"})
@@ -740,7 +1532,7 @@ mod tests {
 
         setup
             .peers
-            .set_permissions(ID_A, false, false, false, false)
+            .set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false), false)
             .unwrap();
         assert_eq!(
             ask(&mut stream, &mut reader, status()),
@@ -748,7 +1540,7 @@ mod tests {
         );
         setup
             .peers
-            .set_permissions(ID_A, true, false, false, false)
+            .set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false)
             .unwrap();
         assert_eq!(
             ask(&mut stream, &mut reader, status()),
@@ -784,11 +1576,11 @@ mod tests {
         // Control alone is refused.
         assert_eq!(ask(&mut stream, &mut reader, list.clone()), serde_json::json!({"error": "notPermitted"}));
         // Applications alone is enough, and it is read from the saved peer on the next request.
-        setup.peers.set_permissions(ID_A, false, true, false, false).unwrap();
+        setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, true, false, false), false).unwrap();
         assert_eq!(ask(&mut stream, &mut reader, list.clone()), serde_json::json!({"ok": "done"}));
         assert_eq!(ask(&mut stream, &mut reader, open), serde_json::json!({"ok": "done"}));
         assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"error": "notPermitted"}));
-        setup.peers.set_permissions(ID_A, true, false, true, false).unwrap();
+        setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, true, false), false).unwrap();
         assert_eq!(ask(&mut stream, &mut reader, list), serde_json::json!({"error": "notPermitted"}));
         // A refused read is logged. A read that worked is not, and opening an application always is.
         let outcomes: Vec<_> = setup.log.read().iter().map(|e| (e.request.clone(), e.outcome.clone())).collect();
@@ -969,7 +1761,8 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
+            crate::platform::system().processes,
         );
         assert!(again.is_ok(), "the old socket file is replaced");
         again.unwrap().stop();
@@ -981,7 +1774,8 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
+            crate::platform::system().processes,
         );
         assert_eq!(busy.err(), Some("socketPathBusy"));
         assert_eq!(fs::read_to_string(other).unwrap(), "x");
@@ -996,7 +1790,8 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
+            crate::platform::system().processes,
         );
         assert_eq!(result.err(), Some("socketPathTooLong"));
     }
@@ -1012,23 +1807,35 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
+            crate::platform::system().processes,
         );
         assert_eq!(result.err(), Some("remoteDirInvalid"));
     }
 
     #[test]
     fn connections_past_the_cap_are_turned_away() {
-        let setup = setup("cap");
-        // Connections that have not said hello yet count too.
+        // The held connections never say hello. A long hello limit keeps a slow machine from closing them first.
+        let setup = setup_with(Limits { hello: Duration::from_secs(10 * 60), ..LIMITS });
+        // Connections that have not said hello yet count too. Each one waits until the server counted it:
+        // the listen backlog can be shorter than the cap, so a slow accept thread can refuse a later connect.
+        let deadline = Instant::now() + Duration::from_secs(30);
         let held: Vec<_> = (0..MAX_CONNECTIONS)
-            .map(|_| UnixStream::connect(&setup.socket).unwrap())
+            .map(|count| {
+                let stream = UnixStream::connect(&setup.socket).unwrap();
+                while setup.server.shared.live.load(Ordering::SeqCst) <= count {
+                    assert!(Instant::now() < deadline, "the server did not count the held connections");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                stream
+            })
             .collect();
-        thread::sleep(Duration::from_millis(200));
-        let mut over = UnixStream::connect(&setup.socket).unwrap();
-        over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut reader = BufReader::new(over.try_clone().unwrap());
-        let _ = writeln!(over, "{{}}");
+        let over = UnixStream::connect(&setup.socket).unwrap();
+        // The test sends nothing. The server never reads, and a close with unread input can reset the
+        // connection on macOS before the answer is read. A busy machine can also make the server close
+        // first, and then socket options fail with EINVAL, so only the timeout is skipped.
+        let _ = over.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut reader = BufReader::new(over);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         assert_eq!(line.trim(), r#"{"error":"busy"}"#);
@@ -1359,7 +2166,8 @@ mod tests {
             setup.peers.clone(),
             setup.log.clone(),
             setup.pairing.clone(),
-            Fake,
+            Fake::default(),
+            crate::platform::system().processes,
         )
         .unwrap();
         thread::sleep(Duration::from_millis(200));
@@ -1380,39 +2188,178 @@ mod tests {
     }
 
     // The shell sessions: a real helper function, the real server, and `sh` in place of the login shell.
+    // The helper opens its own terminal for it.
 
     fn grant_shell(setup: &Setup, id: &str, until: crate::devices::ShellUntil) {
         setup.pair(id, true, false);
         setup.peers.set_shell(id, Some(until)).unwrap();
     }
 
-    /// Runs the helper's shell session on a thread. The stand-in shell writes the id of its `sleep` to the file.
-    fn start_shell(setup: &Setup, id: &str, pids: &PathBuf) -> (Sink, std::sync::mpsc::Receiver<i32>) {
-        let (socket, peer, pids) = (setup.socket.clone(), DeviceId::parse(id).unwrap(), pids.clone());
+    /// A shell session of the helper on a thread: what it printed, its exit code when it ends, and
+    /// the input of the other device, which stays open while the test holds it.
+    struct ShellRun {
+        sink: Sink,
+        result: std::sync::mpsc::Receiver<i32>,
+        input: UnixStream,
+    }
+
+    fn run_shell(setup: &Setup, id: &str, build: impl FnOnce(&std::path::Path) -> std::process::Command + Send + 'static) -> ShellRun {
+        let (socket, peer) = (setup.socket.clone(), DeviceId::parse(id).unwrap());
         let sink = Sink::default();
         let (done, result) = std::sync::mpsc::channel();
+        let (input, theirs) = UnixStream::pair().unwrap();
         let output = sink.clone();
         thread::spawn(move || {
-            use std::os::unix::process::CommandExt;
             let code = helper::shell_session_with(
                 &socket,
                 &peer,
-                true,
+                theirs,
                 Some(PathBuf::from("/bin/sh")),
                 &helper::Output::new(output),
+                &*crate::platform::system().processes,
                 Duration::from_millis(500),
-                move |_| {
-                    let mut command = std::process::Command::new("/bin/sh");
-                    command
-                        .args(["-c", &format!("sleep 60 & echo $! > '{}'; wait", pids.display())])
-                        .stdin(std::process::Stdio::null())
-                        .process_group(0);
-                    command
-                },
+                build,
             );
             let _ = done.send(code);
         });
-        (sink, result)
+        ShellRun { sink, result, input }
+    }
+
+    /// The stand-in shell writes the id of its `sleep` to the file.
+    fn start_shell(setup: &Setup, id: &str, pids: &PathBuf) -> ShellRun {
+        let pids = pids.clone();
+        run_shell(setup, id, move |_| {
+            let mut command = crate::spawn::command("/bin/sh");
+            command.args(["-c", &format!("sleep 60 & echo $! > '{}'; wait", pids.display())]);
+            command
+        })
+    }
+
+    /// The frames that the helper sent after its first line, and that line.
+    fn frames_of(sink: &Sink) -> (String, Vec<crate::remote::terminal::Frame>) {
+        let bytes = sink.0.lock().unwrap().clone();
+        let Some(end) = bytes.iter().position(|&byte| byte == b'\n') else { return (String::new(), Vec::new()) };
+        let mut rest = std::io::Cursor::new(bytes[end + 1..].to_vec());
+        let mut frames = Vec::new();
+        while let Ok(Some(frame)) = crate::remote::terminal::Frame::read(&mut rest) {
+            frames.push(frame);
+        }
+        (String::from_utf8_lossy(&bytes[..=end]).into_owned(), frames)
+    }
+
+    /// What the shell printed so far.
+    fn screen(sink: &Sink) -> String {
+        let bytes: Vec<u8> = frames_of(sink).1.into_iter().flat_map(|frame| match frame {
+            crate::remote::terminal::Frame::Data(bytes) => bytes,
+            _ => Vec::new(),
+        }).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn wait_for_screen(sink: &Sink, text: &str) {
+        let until = Instant::now() + Duration::from_secs(15);
+        while !screen(sink).contains(text) {
+            assert!(Instant::now() < until, "{text:?} never came: {:?}", screen(sink));
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn type_keys(input: &mut UnixStream, text: &[u8]) {
+        for chunk in text.chunks(crate::remote::terminal::MAX_KEYS) {
+            input.write_all(&crate::remote::terminal::Frame::Keys(chunk.to_vec()).encode()).unwrap();
+        }
+    }
+
+    /// The process id after `marker=` on the screen. The echo of the typed line shows `$!` there.
+    fn number_after(sink: &Sink, marker: &str) -> i32 {
+        wait_for_screen(sink, marker);
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let text = screen(sink);
+            let found = text.match_indices(marker).find_map(|(at, _)| {
+                let digits: String = text[at + marker.len()..].chars().take_while(char::is_ascii_digit).collect();
+                digits.parse().ok()
+            });
+            if let Some(pid) = found {
+                return pid;
+            }
+            assert!(Instant::now() < until, "no number after {marker}: {text:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `ps` says `+` for a process in the foreground group of its terminal.
+    fn in_foreground(pid: i32) -> bool {
+        let out = crate::spawn::command("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains('+')
+    }
+
+    /// A shell with job control and no startup files of the user.
+    fn bash(_: &std::path::Path) -> std::process::Command {
+        let mut command = crate::spawn::command("/bin/bash");
+        command.args(["--noprofile", "--norc", "-i"]).env("PS1", "$ ").env_remove("PROMPT_COMMAND");
+        command
+    }
+
+    #[test]
+    fn the_helper_runs_the_shell_in_a_terminal_of_its_own_with_job_control_signals_and_size() {
+        use crate::{devices::ShellUntil, remote::terminal::Frame};
+        let setup = setup("shell-pty");
+        grant_shell(&setup, ID_A, ShellUntil::OFF);
+        let mut shell = run_shell(&setup, ID_A, bash);
+        wait_for_screen(&shell.sink, "$ ");
+        assert_eq!(frames_of(&shell.sink).0, "{\"ok\":\"shell\"}\n");
+        // It is a terminal, with the type that the helper sets and the size that a resize sends.
+        shell.input.write_all(&Frame::Resize { rows: 41, cols: 132 }.encode()).unwrap();
+        type_keys(&mut shell.input, b"tty -s && echo is-$TERM-$(stty size | tr ' ' x)\n");
+        wait_for_screen(&shell.sink, "is-xterm-256color-41x132");
+        // A fake key changes nothing and gets one small answer.
+        shell.input.write_all(&Frame::Keys(Vec::new()).encode()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !frames_of(&shell.sink).1.contains(&Frame::Chaff) {
+            assert!(Instant::now() < until, "no answer to a fake key");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Job control: a job in the background comes to the foreground, and Ctrl-C reaches it.
+        type_keys(&mut shell.input, b"sleep 60 & echo job=$!\n");
+        let job = number_after(&shell.sink, "job=");
+        assert!(!in_foreground(job), "a background job is not in the foreground");
+        type_keys(&mut shell.input, b"fg\n");
+        let until = Instant::now() + Duration::from_secs(15);
+        while !in_foreground(job) {
+            assert!(Instant::now() < until, "fg did not bring the job forward");
+            thread::sleep(Duration::from_millis(10));
+        }
+        type_keys(&mut shell.input, b"\x03");
+        assert!(process_gone(job), "Ctrl-C did not reach the foreground job");
+        type_keys(&mut shell.input, b"echo after-$?\n");
+        wait_for_screen(&shell.sink, "after-130");
+        // Its exit code comes back as the last frame.
+        type_keys(&mut shell.input, b"exit 7\n");
+        assert_eq!(shell.result.recv_timeout(Duration::from_secs(10)).unwrap(), 7);
+        assert_eq!(frames_of(&shell.sink).1.last(), Some(&Frame::Exit(7)));
+    }
+
+    #[test]
+    fn a_frame_that_breaks_a_rule_or_the_end_of_the_input_ends_the_shell() {
+        use crate::{devices::ShellUntil, remote::terminal::Frame};
+        for ending in ["data", "exit", "garbage", "close"] {
+            let setup = setup("shell-bad");
+            grant_shell(&setup, ID_A, ShellUntil::OFF);
+            let pids = setup.dir.join("pids");
+            let mut shell = start_shell(&setup, ID_A, &pids);
+            let sleeping = sleeper(&pids);
+            match ending {
+                // Only paced input comes from the other device.
+                "data" => shell.input.write_all(&Frame::Data(b"id\n".to_vec()).encode()).unwrap(),
+                "exit" => shell.input.write_all(&Frame::Exit(0).encode()).unwrap(),
+                "garbage" => shell.input.write_all(&[9, 0, 1, 0]).unwrap(),
+                _ => shell.input.shutdown(std::net::Shutdown::Both).unwrap(),
+            }
+            let code = shell.result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
+            assert_eq!(code, 128 + libc::SIGHUP, "{ending}");
+            assert!(process_gone(sleeping), "{ending}: the shell group is still running");
+        }
     }
 
     fn sleeper(pids: &PathBuf) -> i32 {
@@ -1437,7 +2384,7 @@ mod tests {
     }
 
     fn shell_open(setup: &Setup) -> bool {
-        setup.server.shared.lock().open.values().any(|open| open.shell)
+        setup.server.shared.lock().open.values().any(|open| open.kind == Use::Shell)
     }
 
     #[test]
@@ -1451,14 +2398,15 @@ mod tests {
             let code = helper::shell_session_with(
                 &setup.socket,
                 &DeviceId::parse(ID_A).unwrap(),
-                true,
+                std::io::empty(),
                 Some(PathBuf::from("/bin/sh")),
                 &helper::Output::new(sink.clone()),
+                &crate::platform::fake::Processes::default(),
                 Duration::from_secs(1),
                 |_| panic!("no shell may start"),
             );
             assert_eq!(code, helper::EXIT_REFUSED);
-            assert_eq!(sink.text(), "Full shell is off on this device.\r\n");
+            assert_eq!(sink.text(), "{\"error\":\"notPermitted\"}\n");
         }
         assert!(!shell_open(&setup));
         let log = setup.log.read();
@@ -1468,8 +2416,8 @@ mod tests {
         let stranger = DeviceId::parse(ID_B).unwrap();
         let sink = Sink::default();
         let code = helper::shell_session_with(
-            &setup.socket, &stranger, true, Some(PathBuf::from("/bin/sh")), &helper::Output::new(sink.clone()),
-            Duration::from_secs(1), |_| panic!("no shell may start"),
+            &setup.socket, &stranger, std::io::empty(), Some(PathBuf::from("/bin/sh")), &helper::Output::new(sink.clone()),
+            &crate::platform::fake::Processes::default(), Duration::from_secs(1), |_| panic!("no shell may start"),
         );
         assert_eq!(code, helper::EXIT_REFUSED);
     }
@@ -1499,7 +2447,7 @@ mod tests {
             let setup = setup("shell-ends");
             grant_shell(&setup, ID_A, ShellUntil::OFF);
             let pids = setup.dir.join("pids");
-            let (_sink, result) = start_shell(&setup, ID_A, &pids);
+            let shell = start_shell(&setup, ID_A, &pids);
             let sleeping = sleeper(&pids);
             assert!(shell_open(&setup), "{ending}");
             // A shell is not a connection that makes the device show as connected.
@@ -1519,8 +2467,10 @@ mod tests {
                 }
                 _ => setup.server.stop(),
             }
-            result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
+            shell.result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
             assert!(process_gone(sleeping), "{ending}: the shell group is still running");
+            // The shell's code goes to the other device as the last frame.
+            assert_eq!(frames_of(&shell.sink).1.last(), Some(&crate::remote::terminal::Frame::Exit(128 + libc::SIGHUP)), "{ending}");
             for _ in 0..100 {
                 if setup.log.read().iter().any(|entry| entry.request == "shellEnd") {
                     break;
@@ -1544,10 +2494,10 @@ mod tests {
         let (mut stream, mut reader) = setup.connect(ID_A);
         assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"ok": "done"}));
         let pids = setup.dir.join("pids");
-        let (_sink, result) = start_shell(&setup, ID_A, &pids);
+        let shell = start_shell(&setup, ID_A, &pids);
         let sleeping = sleeper(&pids);
         setup.server.close_shell(ID_A);
-        result.recv_timeout(Duration::from_secs(10)).unwrap();
+        shell.result.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(process_gone(sleeping));
         assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"ok": "done"}));
     }

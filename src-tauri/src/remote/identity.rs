@@ -1,13 +1,13 @@
 //! The identity of this device: a random id and an ed25519 key pair.
 //!
-//! The key has no passphrase. A key protected by the Keychain is a later option.
+//! The private key file is encrypted, and its passphrase is in the Keychain. See `device_key`.
 
 use super::{check_private_file, known_hosts, read_small, write_atomic, write_new, Layout};
 use std::{
     fs::{self, File},
     io::Read,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 /// 16 random bytes in lowercase hex. It names a device for good.
@@ -91,10 +91,17 @@ fn load_or_create_key(layout: &Layout, id: &DeviceId) -> Result<String, &'static
         generate_key(&private, &public, id)?;
     }
     check_private_file(&private).map_err(|_| "identityKeyUnsafe")?;
+    // A key of an earlier version is plain. It is encrypted once, in place, with the same public
+    // key. When the Keychain refuses, the key keeps working as it was and the next launch tries again.
+    let _ = super::device_key::seal(&private, id.as_str(), super::device_key::store());
     let line = match read_small(&public)? {
         Some(line) => line,
         None => {
-            let line = keygen(&["-y", "-f", path_str(&private)?])?;
+            // The key file keeps its public half in clear, so no passphrase is needed for it.
+            let text = fs::read_to_string(&private).map_err(|_| "identityKeyInvalid")?;
+            let key = ssh_key::PrivateKey::from_openssh(text).map_err(|_| "identityKeyInvalid")?;
+            let body = parse_public_key(&key.public_key().to_openssh().map_err(|_| "identityKeyInvalid")?)?;
+            let line = format!("{body} lazy-worker:{}\n", id.as_str());
             write_atomic(&public, line.as_bytes())?;
             line
         }
@@ -126,6 +133,8 @@ fn generate_key(private: &Path, public: &Path, id: &DeviceId) -> Result<(), &'st
     ]);
     let result = made.and_then(|_| {
         check_private_file(&temp).map_err(|_| "identityKeyUnsafe")?;
+        // Encrypted before it takes its name, so the key never stands plain where ssh reads it.
+        super::device_key::seal(&temp, id.as_str(), super::device_key::store())?;
         fs::hard_link(&temp, private).map_err(|_| "identityKeyExists")?;
         // The public half is derived again when it is missing, so a failure here is not fatal.
         let _ = fs::hard_link(&temp_public, public);
@@ -141,7 +150,7 @@ fn path_str(path: &Path) -> Result<&str, &'static str> {
 
 /// Runs `ssh-keygen` with a fixed path, no shell, and no input.
 fn keygen(args: &[&str]) -> Result<String, &'static str> {
-    let output = Command::new("/usr/bin/ssh-keygen")
+    let output = crate::spawn::command("/usr/bin/ssh-keygen")
         .args(args)
         .env_clear()
         .stdin(Stdio::null())
@@ -167,7 +176,7 @@ pub fn parse_public_key(line: &str) -> Result<String, &'static str> {
 }
 
 /// The extended attribute that marks a sticky Time Machine exclusion.
-const EXCLUDE_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
+pub(super) const EXCLUDE_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
 
 /// Sets the sticky Time Machine exclusion, which needs no root. `tmutil` can take ten seconds,
 /// so a folder that already has the mark is not sent to it again. A failure is only a status.
@@ -270,16 +279,22 @@ mod tests {
             "{names:?}"
         );
 
+        // The key is encrypted, and its passphrase is in the store.
+        assert!(crate::remote::device_key::is_sealed(&layout.private_key()).unwrap());
+        assert!(crate::remote::device_key::store().get(first.device_id.as_str()).unwrap().is_some());
+
         let second = load_or_create(&layout).unwrap();
         assert_eq!(first.device_id, second.device_id);
         assert_eq!(first.public_key, second.public_key);
 
-        // A lost public half is derived again from the private key.
+        // A lost public half is derived again from the private key, comment included.
         fs::remove_file(layout.private_key().with_extension("pub")).unwrap();
         assert_eq!(
             load_or_create(&layout).unwrap().public_key,
             first.public_key
         );
+        let again = fs::read_to_string(layout.private_key().with_extension("pub")).unwrap();
+        assert!(again.trim_end().ends_with(&format!("lazy-worker:{}", first.device_id.as_str())), "{again}");
 
         // Loose key permissions and a malformed id are refused, not repaired.
         fs::set_permissions(layout.private_key(), fs::Permissions::from_mode(0o644)).unwrap();
@@ -287,6 +302,42 @@ mod tests {
         fs::set_permissions(layout.private_key(), fs::Permissions::from_mode(0o600)).unwrap();
         fs::write(layout.device_id_file(), "nope\n").unwrap();
         assert_eq!(load_or_create(&layout).unwrap_err(), "deviceIdInvalid");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_plain_key_of_an_earlier_version_is_encrypted_once_with_the_same_public_key() {
+        if !Path::new("/usr/bin/ssh-keygen").exists() {
+            return;
+        }
+        let base = scratch("identity-migrate");
+        let remote = base.join("remote");
+        ensure_private_dir(&remote).unwrap();
+        let layout = Layout::for_paths(remote, None);
+        let id = "fedcba9876543210fedcba9876543210";
+        fs::write(layout.device_id_file(), format!("{id}\n")).unwrap();
+        fs::set_permissions(layout.device_id_file(), fs::Permissions::from_mode(0o600)).unwrap();
+        // What an earlier version made: a plain key with no passphrase.
+        let made = crate::spawn::command("/usr/bin/ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", &format!("lazy-worker:{id}"), "-f"])
+            .arg(layout.private_key())
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let before = parse_public_key(&fs::read_to_string(layout.private_key().with_extension("pub")).unwrap()).unwrap();
+        assert!(!crate::remote::device_key::is_sealed(&layout.private_key()).unwrap());
+        let identity = load_or_create(&layout).unwrap();
+        assert_eq!(identity.public_key, before, "paired devices keep the same key");
+        assert!(crate::remote::device_key::is_sealed(&layout.private_key()).unwrap());
+        assert_eq!(fs::metadata(layout.private_key()).unwrap().mode() & 0o777, 0o600);
+        // ssh-keygen cannot open it without the passphrase.
+        let opened = crate::spawn::command("/usr/bin/ssh-keygen")
+            .args(["-y", "-P", "", "-f"])
+            .arg(layout.private_key())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!opened.status.success());
         fs::remove_dir_all(base).unwrap();
     }
 }

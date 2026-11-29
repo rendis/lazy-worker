@@ -3,10 +3,11 @@ import {
   formatBytes, joinPath, pathParts, type FileEntry, type FileShare, type SharedRoot, type Transfer,
 } from "./files";
 import { messages, type Language, type Message } from "./messages";
-import { fadeText, only } from "./motion";
-import { h, icon } from "./proxy";
+import { fadeText, only, reducedMotion } from "./motion";
+import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { isLinkError } from "./remote";
 import { formatModified } from "./time";
+import { mountWindow } from "./windows";
 
 // The window that opens the files that a device shares with this one: its folders, a list, and the transfers.
 // Every name here comes from another device, so it is only ever set as text. The file data never reaches this window:
@@ -34,16 +35,16 @@ const idlePoll = 1500;
 /** How long the end of a transfer shows in the bar, in milliseconds. */
 const resultShown = 4000;
 const closeDelay = 300;
-const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 const imageTypes = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "bmp", "tiff"]);
 const textTypes = new Set(["txt", "md", "pdf", "doc", "docx", "xls", "xlsx", "csv", "json", "ts", "js", "rs", "html", "css", "pages", "numbers", "key"]);
 
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
+/** The invisible format characters that `is_format` in `remote/peers.rs` names. They can reorder or hide text. */
+const formatCharacters = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
 
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
+/** A name from the other device as people read it: each invisible format character shows as a mark,
+ * so `invoice\u202Efdp.app` cannot pass for a PDF. The name itself stays as it is for requests. */
+function visibleName(name: string): string {
+  return name.replace(formatCharacters, "\uFFFD");
 }
 
 /** The icon of an entry: a folder, or a file by its kind. */
@@ -55,17 +56,7 @@ function entryIcon(entry: FileEntry): string {
 
 export function mountFilesExplorer(host: Host) {
   const t = host.translate;
-  const labelled: (() => void)[] = [];
-
-  function bind<T extends HTMLElement>(node: T, key: Message, attribute?: string): T {
-    const apply = (): void => {
-      if (attribute) node.setAttribute(attribute, t(key));
-      else setText(node, t(key));
-    };
-    apply();
-    labelled.push(apply);
-    return node;
-  }
+  const { bind, track, retranslate } = labels(t);
 
   /** An icon-only button with its name as a tip. The wrapper carries the tip, so a disabled button can still give a reason. */
   function iconButton(key: Message, name: string, extra = "", tipKey: Message = key) {
@@ -77,8 +68,7 @@ export function mountFilesExplorer(host: Host) {
       root.setAttribute("data-tip", reason ?? t(tipKey));
       button.setAttribute("aria-label", label);
     };
-    apply();
-    labelled.push(apply);
+    track(apply);
     return {
       root,
       button,
@@ -92,25 +82,12 @@ export function mountFilesExplorer(host: Host) {
     };
   }
 
-  /** Content that opens and closes over a short time, and cannot be reached while closed. */
-  function collapse(...children: HTMLElement[]) {
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, ...children));
-    return {
-      root,
-      set(open: boolean): void {
-        root.toggleAttribute("data-open", open);
-        root.toggleAttribute("inert", !open);
-      },
-    };
-  }
-
   const overlay = document.getElementById("files-explorer-window")!;
   const title = document.getElementById("files-explorer-title")!;
   const content = document.getElementById("files-explorer-body")!;
   const close = document.getElementById("files-explorer-close") as HTMLButtonElement;
 
   let device: DeviceRef | undefined;
-  let trigger: HTMLElement | undefined;
   let share: FileShare | undefined;
   let rootId: string | undefined;
   let path = "";
@@ -230,13 +207,12 @@ export function mountFilesExplorer(host: Host) {
   function buildRow(entry: FileEntry): Row {
     const size = h("span", { class: "files-size" });
     const modified = h("span", { class: "files-modified" });
-    const label = h("span", { class: "files-name-text" }, entry.name);
+    const label = h("span", { class: "files-name-text" }, visibleName(entry.name));
     // The field of a rename takes the place of the name, in the row.
     const nameInput = h("input", {
       class: "field files-rename-field", type: "text", maxlength: "255", autocomplete: "off", spellcheck: "false", hidden: true,
     });
-    nameInput.setAttribute("aria-label", t("filesRenameName"));
-    labelled.push(() => nameInput.setAttribute("aria-label", t("filesRenameName")));
+    bind(nameInput, "filesRenameName", "aria-label");
     const root = h("li", { class: "files-row", role: "option", "aria-selected": "false", "data-kind": entry.kind },
       h("span", { class: "files-name" }, icon(entryIcon(entry)), label, nameInput),
       size, modified);
@@ -269,7 +245,7 @@ export function mountFilesExplorer(host: Host) {
     const scope = JSON.stringify([rootId, path, host.language()]);
     const swapped = rendered !== scope;
     rendered = scope;
-    const animate = !swapped && !reduced.matches && rowsList.isConnected && !overlay.hasAttribute("inert");
+    const animate = !swapped && !reducedMotion.matches && rowsList.isConnected && !overlay.hasAttribute("inert");
     if (swapped) {
       rows.clear();
       rowsList.replaceChildren();
@@ -835,7 +811,7 @@ export function mountFilesExplorer(host: Host) {
 
   // ---- Files dragged from the Finder ----
   void desktop.onFileDrag(event => {
-    if (!device || !overlay.hasAttribute("data-open")) return;
+    if (!device || !dialog.isOpen()) return;
     if (event.kind === "over") dragging = true;
     else if (event.kind === "leave") dragging = false;
     else {
@@ -846,9 +822,29 @@ export function mountFilesExplorer(host: Host) {
   });
 
   // ---- Opening and closing ----
+  const dialog = mountWindow(overlay, close, {
+    onClose: () => {
+      window.clearInterval(sharePoller);
+      window.clearTimeout(transferPoller);
+      sharePoller = undefined;
+      transferPoller = undefined;
+      device = undefined;
+      dragging = false;
+    },
+    // The first press of Escape leaves what is open inside the window, such as a question or a new folder.
+    escape: () => {
+      if (!confirmingDelete && !creating && replacing === undefined && renaming === undefined) return false;
+      confirmingDelete = false;
+      creating = false;
+      replacing = undefined;
+      renaming = undefined;
+      render();
+      return true;
+    },
+  });
+
   function open(next: DeviceRef, from: HTMLElement): void {
     device = next;
-    trigger = from;
     share = undefined;
     rootId = undefined;
     path = "";
@@ -876,8 +872,7 @@ export function mountFilesExplorer(host: Host) {
       void readTransfers();
     }, () => void readTransfers());
     render();
-    overlay.setAttribute("data-open", "");
-    overlay.inert = false;
+    dialog.open(from);
     window.clearInterval(sharePoller);
     sharePoller = window.setInterval(() => void readShare(), sharePoll);
     void readShare();
@@ -885,47 +880,14 @@ export function mountFilesExplorer(host: Host) {
     rowsList.focus();
   }
 
-  function closeWindow(restoreFocus = true): void {
-    if (!overlay.hasAttribute("data-open")) return;
-    overlay.removeAttribute("data-open");
-    overlay.inert = true;
-    window.clearInterval(sharePoller);
-    window.clearTimeout(transferPoller);
-    sharePoller = undefined;
-    transferPoller = undefined;
-    device = undefined;
-    dragging = false;
-    if (restoreFocus && trigger?.isConnected) trigger.focus();
-  }
-
-  close.addEventListener("click", () => closeWindow());
-  overlay.addEventListener("pointerdown", event => {
-    if (event.target === overlay) closeWindow();
-  });
-
   return {
     open,
-    /** Closes the window when it is open. It returns true when it was. */
-    closeTop(): boolean {
-      if (!overlay.hasAttribute("data-open")) return false;
-      // The first press of Escape leaves what is open inside the window, such as a question or a new folder.
-      if (confirmingDelete || creating || replacing || renaming !== undefined) {
-        confirmingDelete = false;
-        creating = false;
-        replacing = undefined;
-        renaming = undefined;
-        render();
-        return true;
-      }
-      closeWindow();
-      return true;
-    },
     closeAll(): void {
-      closeWindow(false);
+      dialog.close(false);
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {
-      for (const apply of labelled) apply();
+      retranslate();
       delete crumbs.dataset.signature;
       delete rootList.dataset.signature;
       render();

@@ -14,18 +14,20 @@ function whole(seconds: number): number {
 }
 
 /**
- * A running or remaining session: `00:14:43` under a day, `28d 04:12` from one day on.
- * Reserve `SESSION_WIDTH` characters for it.
+ * A running or remaining session: `00:14:43` under a day, `8d 04:12` from one day on (5 weeks are `35d 02:00`, 3 months
+ * `91d 06:30`), and whole days from 100 days on (`412d`), when the hour no longer matters. Its longest text has 9
+ * characters (`99d 23:59`): reserve `SESSION_WIDTH`. The `d` reads as days in English and Spanish.
  */
 export function formatSession(seconds: number): string {
   const total = whole(seconds);
   const days = Math.floor(total / DAY);
   const hours = Math.floor(total / HOUR) % 24;
   const minutes = Math.floor(total / MINUTE) % 60;
+  if (days >= 100) return `${days}d`;
   return days > 0 ? `${days}d ${pad(hours)}:${pad(minutes)}` : `${pad(hours)}:${pad(minutes)}:${pad(total % 60)}`;
 }
 
-/** Characters to reserve for `formatSession`. It holds a session of up to 99 days. */
+/** Characters to reserve for `formatSession`. */
 export const SESSION_WIDTH = 9;
 
 /** The time left of a window that lasts minutes, such as pairing: `08:42`. Its longest text has 5 characters (`10:00`). */

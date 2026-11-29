@@ -1,9 +1,10 @@
 import { desktop } from "./desktop";
 import type { FilesMode, FilesScope, PrivacyCheck, PrivacyTouch } from "./files";
 import type { Language, Message } from "./messages";
-import { h, icon } from "./proxy";
+import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { fadeText } from "./motion";
 import { formatClock, isToday } from "./time";
+import { mountWindow } from "./windows";
 
 // The window that asks which files another device may use on this one, and for how long.
 // Only the person at this device sees it. The device name comes from the other device, and the folder names from the
@@ -64,27 +65,9 @@ const modes: { id: FilesMode; label: Message; icon: string }[] = [
   { id: "readWrite", label: "filesModeWrite", icon: "pencil" },
 ];
 
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);
-}
-
 export function mountFilesGrantWindow(host: Host) {
   const t = host.translate;
-  const labelled: (() => void)[] = [];
-
-  function bind<T extends HTMLElement>(node: T, key: Message, attribute?: string): T {
-    const apply = (): void => {
-      if (attribute) node.setAttribute(attribute, t(key));
-      else setText(node, t(key));
-    };
-    apply();
-    labelled.push(apply);
-    return node;
-  }
+  const { bind, track, retranslate } = labels(t);
 
   /** The info icon of an option: a few plain words, shown on hover or keyboard focus. */
   function info(key: Message): HTMLElement {
@@ -93,8 +76,7 @@ export function mountFilesGrantWindow(host: Host) {
       node.setAttribute("data-tip", t(key));
       node.setAttribute("aria-label", t(key));
     };
-    apply();
-    labelled.push(apply);
+    track(apply);
     return node;
   }
 
@@ -105,7 +87,7 @@ export function mountFilesGrantWindow(host: Host) {
       button.addEventListener("click", () => onPick(id));
       return { id, button };
     });
-    const group = h("div", { class: "segments segment-icons files-choice", role: "group", style: `--segment-count: ${items.length}` },
+    const group = h("div", { class: "segments segment-icons files-choice", role: "group" },
       ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
     bind(group, label, "aria-label");
     return {
@@ -116,25 +98,12 @@ export function mountFilesGrantWindow(host: Host) {
     };
   }
 
-  /** Content that opens and closes over a short time, and cannot be reached while closed. */
-  function collapse(...children: HTMLElement[]) {
-    const root = h("div", { class: "collapse", inert: true }, h("div", {}, ...children));
-    return {
-      root,
-      set(open: boolean): void {
-        root.toggleAttribute("data-open", open);
-        root.toggleAttribute("inert", !open);
-      },
-    };
-  }
-
   const shell = document.getElementById("files-grant-window")!;
   const title = document.getElementById("files-grant-title")!;
   const body = document.getElementById("files-grant-body") as HTMLFormElement;
   const close = document.getElementById("files-grant-close") as HTMLButtonElement;
 
   let device: { id: string; name: string } | undefined;
-  let trigger: HTMLElement | undefined;
   let scope: FilesScope = "folders";
   let mode: FilesMode = "read";
   let duration: Choice = "hour";
@@ -341,9 +310,16 @@ export function mountFilesGrantWindow(host: Host) {
     }
   }
 
+  const dialog = mountWindow(shell, close, { onClose: () => {
+    window.clearInterval(ticker);
+    ticker = undefined;
+    device = undefined;
+    saving = false;
+    session += 1;
+  } });
+
   function open(next: { id: string; name: string }, from: HTMLElement): void {
     device = next;
-    trigger = from;
     saving = false;
     session += 1;
     step = "form";
@@ -358,24 +334,11 @@ export function mountFilesGrantWindow(host: Host) {
     render();
     // The window always opens at its top, whatever the last one showed.
     body.scrollTop = 0;
-    shell.setAttribute("data-open", "");
-    shell.inert = false;
+    dialog.open(from);
     window.clearInterval(ticker);
     ticker = window.setInterval(render, clockTick);
     host.refreshIcons();
     allow.focus({ preventScroll: true });
-  }
-
-  function closeWindow(restoreFocus = true): void {
-    if (!shell.hasAttribute("data-open")) return;
-    shell.removeAttribute("data-open");
-    shell.inert = true;
-    window.clearInterval(ticker);
-    ticker = undefined;
-    device = undefined;
-    saving = false;
-    session += 1;
-    if (restoreFocus && trigger?.isConnected) trigger.focus();
   }
 
   add.addEventListener("click", () => {
@@ -398,11 +361,7 @@ export function mountFilesGrantWindow(host: Host) {
       render();
     });
   }
-  close.addEventListener("click", () => closeWindow());
-  cancel.addEventListener("click", () => closeWindow());
-  shell.addEventListener("pointerdown", event => {
-    if (event.target === shell) closeWindow();
-  });
+  cancel.addEventListener("click", () => dialog.close());
   body.addEventListener("submit", event => {
     event.preventDefault();
     const minutes = chosen();
@@ -425,7 +384,7 @@ export function mountFilesGrantWindow(host: Host) {
       if (mine !== session) return;
       saving = false;
       if (granted.privacy.length === 0) {
-        closeWindow(false);
+        dialog.close(false);
         return;
       }
       saved = chosenScope;
@@ -443,23 +402,17 @@ export function mountFilesGrantWindow(host: Host) {
       host.fail(error);
     });
   });
-  done.addEventListener("click", () => closeWindow());
+  done.addEventListener("click", () => dialog.close());
   fdaButton.addEventListener("click", () => { void desktop.openFullDiskAccess().catch((error: unknown) => host.fail(error)); });
 
   return {
     open,
-    /** Closes the window when it is open. It returns true when it was. */
-    closeTop(): boolean {
-      if (!shell.hasAttribute("data-open")) return false;
-      closeWindow();
-      return true;
-    },
     closeAll(): void {
-      closeWindow(false);
+      dialog.close(false);
     },
     /** Puts the words of the window in the language of the interface. */
     retranslate(): void {
-      for (const apply of labelled) apply();
+      retranslate();
       render();
     },
   };

@@ -6,8 +6,32 @@
   color-scheme: light;
   --content-inset: 28px;
   --scrollbar: 9px;
-  --selection-duration: .24s;
+  /* The motion of the interface. src/motion.ts holds the same values for animations made in TypeScript. */
   --selection-easing: cubic-bezier(.22, .7, .36, 1);
+  --motion-fade-out: .11s;
+  --motion-fade-in: .18s;
+  --motion-move: .24s;
+  --motion-glide: .32s;
+  /* A small change of state, such as a hover or a color. */
+  --motion-fast: .16s;
+  --selection-duration: var(--motion-move);
+  /* The scales of the shared components (views, tabs, choices, popovers, windows, cards). A new component takes its
+     corners, text sizes, room, and shadows from here. */
+  --radius-s: 6px;
+  --radius-m: 8px;
+  --radius-l: 11px;
+  --radius-xl: 14px;
+  --text-xs: 12px;
+  --text-s: 13px;
+  --text-m: 14px;
+  --text-l: 15px;
+  --text-title: clamp(32px, 4.4vw, 44px);
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --shadow-pop: 0 7px 20px var(--shadow);
+  --shadow-window: 0 18px 44px var(--shadow), 0 2px 8px var(--shadow);
 }
 
 :root[data-theme-transition] {
@@ -48,10 +72,15 @@ button:enabled:not([aria-disabled="true"]):active,
 :root .sidebar button:enabled:not([aria-disabled="true"]):active {
   box-shadow: var(--pressed-shadow);
 }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
+/* The one focus ring of every control and every focusable list or panel: thin and close to its edge. An element whose
+   ring a scroll area would clip sets `--focus-offset` while focused, to draw it inside. A bordered field shows focus on its own border
+   instead. A control that draws its look on another element puts `--focus-ring` there. */
+:root { --focus-ring: 1.5px solid var(--focus); }
+:where(button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset, 1px);
 }
+.group-by-control select:focus-visible, .select-control select:focus-visible { outline: none; border-color: var(--choice); }
 p, h1, h2 { margin: 0; }
 /* A thin scroll bar that stays visible without drawing attention. */
 ::-webkit-scrollbar { width: var(--scrollbar); height: var(--scrollbar); }
@@ -92,14 +121,24 @@ p, h1, h2 { margin: 0; }
 }
 .window-titlebar > * { pointer-events: none; }
 
+/* One width for the sidebar, which the person can widen or fold into a rail (`src/sidebar.ts`). */
 .workspace {
+  --sidebar-width: var(--sidebar-user-width, 180px);
+  --rail-width: 68px;
+  --sidebar-motion: .26s var(--selection-easing);
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   position: relative;
   flex: 1;
   min-height: 0;
 }
+.workspace[data-sidebar="collapsed"] { --sidebar-width: var(--rail-width); }
+/* A drag follows the pointer at once. */
+.workspace[data-resizing] { transition: none; cursor: col-resize; -webkit-user-select: none; user-select: none; }
+.workspace[data-resizing] .log-overlay { transition: none; }
 .sidebar {
+  position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   padding: 27px 12px 20px;
@@ -110,6 +149,7 @@ p, h1, h2 { margin: 0; }
   backdrop-filter: blur(12px);
 }
 .sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.sidebar { overflow-x: clip; }
 .nav-button {
   display: flex;
   align-items: center;
@@ -125,6 +165,81 @@ p, h1, h2 { margin: 0; }
   transition: background-color .16s ease, border-color .16s ease, color .16s ease;
 }
 .nav-button:hover { background: var(--glass); }
+.nav-button { position: relative; }
+.nav-button > span:not([class]), .nav-button > [data-text] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity .16s ease;
+}
+/* One column the width of the sidebar: the faded names of the rail still take room, and must not widen it. */
+.sidebar-footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: auto; }
+.sidebar-toggle .lucide { width: 17px; height: 17px; }
+/* The title bar follows the window buttons where macOS drew them (`panel::WindowButtons`); the browser preview has none. */
+.window-titlebar > .sidebar-toggle-tip {
+  position: absolute;
+  top: var(--window-buttons-center, 50%);
+  left: calc(var(--window-buttons-end, 68px) + 16px);
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+.sidebar-toggle-tip[data-tip]::after { right: auto; left: -4px; }
+.sidebar-toggle[aria-expanded="true"] .lucide:last-child,
+.sidebar-toggle[aria-expanded="false"] .lucide:first-child { display: none; }
+/* The rail keeps every icon where it was and fades the names, so nothing jumps while it folds. */
+.workspace[data-sidebar="collapsed"] .nav-button > span:not([class]),
+.workspace[data-sidebar="collapsed"] .nav-button > [data-text] { opacity: 0; }
+.workspace[data-sidebar="collapsed"] .tool-nav-button::after,
+.workspace[data-sidebar="collapsed"] .settings-permission-dot {
+  position: absolute;
+  top: 7px;
+  left: 30px;
+  margin: 0;
+}
+.sidebar-resizer {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  right: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--focus);
+  opacity: 0;
+  transition: opacity .16s ease;
+}
+.sidebar-resizer:hover::after, .workspace[data-resizing] .sidebar-resizer::after { opacity: .5; transition-delay: .15s; }
+.sidebar-resizer:focus-visible { outline: none; }
+.sidebar-resizer:focus-visible::after { opacity: 1; }
+.rail-tip {
+  position: absolute;
+  z-index: 7;
+  width: max-content;
+  max-width: 220px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 1.3;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-4px, -50%);
+  transition: opacity .14s ease, transform .14s ease, visibility 0s linear .14s;
+}
+.rail-tip[data-visible] { opacity: 1; visibility: visible; transform: translate(0, -50%); transition-delay: .3s, .3s, 0s; }
 .nav-button[aria-current="page"] {
   color: var(--selected-ink);
   background: var(--selected);
@@ -132,7 +247,6 @@ p, h1, h2 { margin: 0; }
   font-weight: 680;
   box-shadow: inset 0 1px 0 var(--light-edge);
 }
-.settings-button { margin-top: auto; }
 .settings-permission-dot,
 .tool-nav-button::after {
   flex: none;
@@ -159,14 +273,33 @@ p, h1, h2 { margin: 0; }
   transform: scale(1);
 }
 
-main { min-width: 0; padding: 33px var(--content-inset) 26px; }
-[data-module-view]:not([hidden]) { animation: view-enter .18s ease-out; }
-@keyframes view-enter {
-  from { opacity: .88; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+/* `--main-pad-top` is the room above every view. The section tabs and the sticky Devices header are placed from it. */
+main {
+  --card-width: 260px;
+  --view-width: 1120px;
+  --main-pad-top: 33px;
+  /* The room between a view header and the body of the view. */
+  --view-gap: 18px;
+  min-width: 0;
+  padding: var(--main-pad-top) var(--content-inset) 26px;
 }
-h1 { font-size: clamp(35px, 4.75vw, 47px); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
+/* A larger window gives the views room up to a width that still reads in one glance, centered so the space left over
+   is shared on both sides. A row of settings keeps its label near its control. Views of cards take a wider column and
+   more cards to a row. */
+/* Every view uses one frame: the same width and the same left edge, so a change of view never moves the page sideways. */
+main > [data-module-view] { max-width: var(--view-width); margin-left: var(--center-shift, 0px); }
+/* `src/glide.ts` sets the shift. It glides only after a resize ends, so content never moves while the panel changes size. */
+main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-glide) var(--selection-easing); }
+[data-module-view]:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
+/* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
+[data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
+[data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
+/* A view and the content of a tab come in the same way: a short fade in place, with no slide. */
+@keyframes view-in { from { opacity: 0; } }
+
+h1 { font-size: var(--text-title); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
 h1:focus { outline: none; }
+/* The header of every view, built by `mountViewHeader` in src/modules.ts. */
 .module-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -180,17 +313,16 @@ h1:focus { outline: none; }
   gap: 10px;
 }
 .module-heading { min-width: 0; }
-.module-heading h1 { font-size: clamp(32px, 4.4vw, 44px); }
 .module-status { gap: 8px; }
 .module-actions { gap: 14px; }
 .module-description { grid-column: 1 / -1; }
-.module-description, .section-description { color: var(--secondary); line-height: 1.4; font-size: 15px; }
+.module-description, .section-description { color: var(--secondary); line-height: 1.4; font-size: var(--text-l); }
 .status {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 670;
   white-space: nowrap;
 }
@@ -201,6 +333,10 @@ h1:focus { outline: none; }
   box-shadow: 0 0 0 3px var(--pending-icon);
   opacity: 1;
 }
+/* The status of a module header is its dot alone, so it is not read as the label of the Quick start switch.
+   Its word stays for screen readers and shows as a tip. */
+.status.status-dot { gap: 0; padding: 4px; border-radius: 50%; }
+.status.status-dot .tool-status-content { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .session-timer {
   /* `src/time.ts` sets the width its longest session text needs. */
   inline-size: var(--session-width, 9ch);
@@ -219,7 +355,7 @@ h1:focus { outline: none; }
   visibility: visible;
   transition-delay: 0s;
 }
-.module-body { margin-top: 14px; }
+.module-body { margin-top: var(--view-gap); }
 .module-help { position: relative; display: flex; }
 .help-button {
   display: inline-flex;
@@ -244,40 +380,48 @@ h1:focus { outline: none; }
 }
 .module-help .help-button:hover, .module-help .help-button[aria-expanded="true"] { background: var(--selected); }
 .module-help .lucide { width: 18px; height: 18px; }
-.help-panel {
+/* A popover opens under its control, or above it with `data-above`, while it has `data-open`. A closed popover has no
+   height: a hidden one with its full height would still make its view scroll. `--popover-height` caps an open one. */
+.popover {
   position: absolute;
   z-index: 3;
-  top: calc(100% + 6px);
-  left: 0;
-  width: min(360px, 100%);
-  padding: 9px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-l);
   background: var(--panel);
-  box-shadow: 0 7px 20px var(--shadow);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: var(--secondary);
-  font-size: 13px;
-  line-height: 1.45;
+  box-shadow: var(--shadow-pop);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transform: translateY(-4px);
-  /* A closed panel has no height. A hidden panel with its full height would still make the view scroll. */
   max-height: 0;
   overflow: hidden;
-  transition: opacity .16s ease, transform .16s ease, visibility 0s linear .16s, max-height 0s linear .16s;
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--selection-easing),
+    visibility 0s linear var(--motion-fast), max-height 0s linear var(--motion-fast),
+    padding 0s linear var(--motion-fast), border-width 0s linear var(--motion-fast);
 }
-.help-panel[data-open] {
+/* The class twice outranks the padding of each kind of popover, so a closed one keeps no height at all. */
+.popover.popover:not([data-open]) { padding-block: 0; border-block-width: 0; }
+.popover[data-above] { transform: translateY(4px); }
+.popover[data-open] {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: translateY(0);
-  max-height: 640px;
-  overflow: visible;
+  transform: none;
+  max-height: var(--popover-height, none);
   transition-delay: 0s;
 }
+.help-panel {
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(360px, 100%);
+  padding: 9px 12px;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--secondary);
+  font-size: var(--text-s);
+  line-height: 1.45;
+}
+.help-panel[data-open] { overflow: visible; }
 .module-help .help-panel {
   left: -6px;
   display: grid;
@@ -313,8 +457,8 @@ h1:focus { outline: none; }
   color: #f7f4ed;
 }
 .control-label { color: var(--text); font-size: 13px; font-weight: 680; margin: 0 0 7px; }
+/* src/segments.ts sets `--segment-count` and `--segment-position` of every choice from its options. */
 .segments {
-  --segment-count: 2;
   --segment-gap: 2px;
   --segment-inset: 3px;
   position: relative;
@@ -324,12 +468,10 @@ h1:focus { outline: none; }
   grid-auto-columns: 1fr;
   gap: var(--segment-gap);
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-l);
   padding: var(--segment-inset);
   background: var(--track);
 }
-.plain-segments { border-color: transparent; background: transparent; }
-.duration-segments { --segment-count: 4; }
 .segment-indicator {
   position: absolute;
   z-index: 0;
@@ -340,17 +482,14 @@ h1:focus { outline: none; }
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
-  width: calc((100% + var(--segment-gap)) / var(--segment-count) - var(--segment-gap));
-  border-radius: 8px;
+  width: calc((100% + var(--segment-gap)) / var(--segment-count, 2) - var(--segment-gap));
+  border-radius: var(--radius-m);
   background: var(--choice);
   box-shadow: 0 1px 4px var(--shadow);
   transform: translateX(calc(var(--segment-position, 0) * (100% + var(--segment-gap))));
   transition: transform var(--selection-duration) var(--selection-easing),
     background-color var(--theme-motion, 0s), box-shadow var(--theme-motion, 0s);
 }
-.segments button[aria-pressed="true"]:nth-child(2) ~ .segment-indicator { --segment-position: 1; }
-.segments button[aria-pressed="true"]:nth-child(3) ~ .segment-indicator { --segment-position: 2; }
-.segments button[aria-pressed="true"]:nth-child(4) ~ .segment-indicator { --segment-position: 3; }
 .segments button {
   position: relative;
   z-index: 1;
@@ -362,27 +501,26 @@ h1:focus { outline: none; }
   min-height: 30px;
   padding: 4px 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: transparent;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 650;
   line-height: 1.2;
   text-align: center;
   white-space: nowrap;
-  transition: color var(--theme-ink-motion, .16s ease);
+  transition: color var(--theme-ink-motion, var(--motion-fast) ease);
 }
 .segments button[aria-pressed="false"]:hover:enabled { color: var(--text); }
 .segments button[aria-pressed="true"] { color: var(--choice-ink); }
+/* A group with `data-fit` (src/segments.ts) sizes each option to its words and shares the room left. */
+.segments[data-fit] { grid-auto-columns: auto; }
+.segments[data-fit] .segment-indicator::before { width: var(--segment-width, 0); transform: translateX(var(--segment-left, 0)); }
+/* A group isolates its layers, so its tips sit over what follows it only while they can show: on hover or keyboard
+   focus, as the tips do. It rises below every window (`.log-overlay`, 4) and the sticky headers (3), because WebKit of
+   macOS 12 keeps the hover after a click opens a window until the pointer moves. */
+.segments:is(:hover, :has(:focus-visible)) { z-index: 2; }
 .segments button:enabled:not([aria-disabled="true"]):active { box-shadow: none; }
-.save-button {
-  background: var(--choice);
-  border: 0;
-  color: var(--choice-ink);
-  font-weight: 650;
-  box-shadow: 0 2px 5px var(--shadow);
-}
-.save-button:hover:enabled { background: var(--choice-hover); }
 
 .power {
   --power-size: 44px;
@@ -451,7 +589,7 @@ h1:focus { outline: none; }
 .switch > span::after { content: ""; display: block; width: 19px; height: 19px; margin: 2px; border-radius: 50%; box-shadow: 0 1px 4px var(--shadow); transition: transform var(--selection-duration) var(--selection-easing); }
 .switch input:checked + span { border-color: transparent; background: var(--choice); }
 .switch input:checked + span::after { transform: translateX(19px); }
-.switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 3px; }
+.switch input:focus-visible + span { outline: var(--focus-ring); outline-offset: 2px; }
 .switch input:disabled + span { opacity: .55; }
 /* The bolt marks Quick start wherever its switch appears. */
 .switch input:is([data-tool-include], [data-quick-start]) + span {
@@ -474,6 +612,10 @@ h1:focus { outline: none; }
   width: max-content;
   max-width: 260px;
   padding: 5px 9px;
+  /* A tip inside a control that keeps its words on one line still wraps its own text inside its box. */
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: start;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--panel);
@@ -510,6 +652,27 @@ h1:focus { outline: none; }
 .collapse > * { min-width: 0; }
 .collapse[data-open] > * { overflow: visible; opacity: 1; }
 
+/* A disclosure: a trigger with its chevron, and the `.collapse` it opens (`disclosure` in `src/dom.ts`). */
+.disclosure-chevron.lucide { flex: none; width: 14px; height: 14px; transition: transform var(--selection-duration) var(--selection-easing); }
+.disclosure[aria-expanded="true"] > .disclosure-chevron { transform: rotate(90deg); }
+.disclosure-row {
+  display: grid;
+  grid-template-columns: 20px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.disclosure-row > .disclosure-chevron { justify-self: center; color: var(--secondary); }
+.disclosure-row .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disclosure-link { display: inline-flex; align-items: center; gap: 2px; text-decoration: none; }
+
 .setting-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
@@ -538,48 +701,10 @@ h1:focus { outline: none; }
 .field:hover:enabled { border-bottom-color: var(--secondary); }
 .field:focus-visible { outline: none; border-bottom-color: var(--choice); box-shadow: 0 1px 0 var(--choice); }
 
-.activity-mode-panels { display: grid; grid-template-columns: minmax(0, 1fr); }
-.activity-mode-panel {
-  grid-area: 1 / 1;
-  align-self: start;
-  min-width: 0;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-3px);
-  transition: opacity .1s ease, transform .17s var(--selection-easing), visibility 0s linear .1s;
-}
-.activity-mode-panel[data-active] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-  transition: opacity .18s ease .09s, transform var(--selection-duration) var(--selection-easing), visibility 0s;
-}
-.schedule-description { margin-top: 8px; padding-inline: 2px; color: var(--secondary); font-size: 13px; line-height: 1.4; }
-.schedule-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; margin-top: 12px; padding-inline: 2px; }
-.schedule-state { color: var(--secondary); font-size: 13px; font-weight: 640; }
-.schedule-state[data-enabled] { color: var(--text); }
-.schedule-disable {
-  padding: 6px 12px;
-  min-height: 34px;
-  border: 1px solid var(--line);
-  border-radius: 17px;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 650;
-}
-.schedule-disable[aria-hidden="true"] { visibility: hidden; }
-.schedule-disable:hover:enabled { background: var(--glass); }
-.save-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 14px; border-radius: 17px; font-size: 13px; transition: background-color .16s ease; }
-.save-button .lucide { width: 16px; height: 16px; }
+.schedule-description { margin: 0; padding: 10px 2px 12px; border-bottom: 1px solid var(--hairline); color: var(--secondary); font-size: 13px; line-height: 1.4; }
+.schedule-state { color: var(--text); font-weight: 640; }
 
-.caffeinate-modes { --segment-count: 3; }
-.activity-modes[data-selection="schedule"],
-.caffeinate-modes[data-selection="timer"],
-.radio-segments:is([data-selection="client"], [data-selection="code"]) { --segment-position: 1; }
-.caffeinate-modes[data-selection="process"] { --segment-position: 2; }
-:is(.activity-modes, .caffeinate-modes, .radio-segments) label {
+:is(.run-for-modes, .radio-segments) label {
   position: relative;
   z-index: 1;
   display: flex;
@@ -588,16 +713,16 @@ h1:focus { outline: none; }
   min-width: 0;
   min-height: 30px;
   padding: 4px 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 650;
   text-align: center;
   white-space: nowrap;
-  transition: color var(--theme-ink-motion, .16s ease);
+  transition: color var(--theme-ink-motion, var(--motion-fast) ease);
 }
-:is(.activity-modes, .caffeinate-modes, .radio-segments) label:hover { color: var(--text); }
-:is(.activity-modes, .caffeinate-modes, .radio-segments) input {
+:is(.run-for-modes, .radio-segments) label:hover { color: var(--text); }
+:is(.run-for-modes, .radio-segments) input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -606,24 +731,24 @@ h1:focus { outline: none; }
   opacity: 0;
   cursor: pointer;
 }
-:is(.activity-modes, .caffeinate-modes, .radio-segments) input:disabled { cursor: default; }
-:is(.activity-modes, .caffeinate-modes, .radio-segments) input:disabled + span { opacity: .55; }
-:is(.activity-modes, .caffeinate-modes, .radio-segments) input:checked + span { color: var(--choice-ink); }
-:is(.activity-modes, .caffeinate-modes, .radio-segments) input:focus-visible + span::after {
+:is(.run-for-modes, .radio-segments) input:disabled { cursor: default; }
+:is(.run-for-modes, .radio-segments) input:disabled + span { opacity: .55; }
+:is(.run-for-modes, .radio-segments) input:checked + span { color: var(--choice-ink); }
+:is(.run-for-modes, .radio-segments) input:focus-visible + span::after {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 8px;
-  outline: 2px solid var(--focus);
+  border-radius: var(--radius-m);
+  outline: var(--focus-ring);
   outline-offset: 1px;
   pointer-events: none;
 }
-.caffeinate-mode-fields {
+.run-for-fields {
   position: relative;
   height: 0;
   transition: height var(--selection-duration) var(--selection-easing);
 }
-.caffeinate-fields {
+.run-for-field {
   position: absolute;
   inset: 0 0 auto;
   opacity: 0;
@@ -632,7 +757,7 @@ h1:focus { outline: none; }
   transform: translateY(-3px);
   transition: opacity .1s ease, transform .17s var(--selection-easing), visibility 0s linear .1s;
 }
-.caffeinate-fields[data-active] {
+.run-for-field[data-active] {
   z-index: 1;
   opacity: 1;
   visibility: visible;
@@ -640,11 +765,11 @@ h1:focus { outline: none; }
   transform: translateY(0);
   transition: opacity .18s ease .06s, transform var(--selection-duration) var(--selection-easing), visibility 0s;
 }
-.caffeinate-timer-control, .caffeinate-process-entry { display: flex; align-items: center; gap: 10px; }
-#caffeinate-duration { width: 76px; text-align: end; }
-#caffeinate-pid { width: 88px; }
-.caffeinate-unit-control { position: relative; }
-.caffeinate-unit-control select {
+.run-for-timer, .run-for-process-entry { display: flex; align-items: center; gap: 10px; }
+.run-for-duration { width: 76px; text-align: end; }
+.run-for-pid { width: 88px; }
+.run-for-unit { position: relative; }
+.run-for-unit select {
   display: block;
   -webkit-appearance: none;
   appearance: none;
@@ -659,7 +784,7 @@ h1:focus { outline: none; }
   font-weight: 620;
   cursor: pointer;
 }
-.caffeinate-unit-control .lucide, .caffeinate-process-control .lucide {
+.run-for-unit .lucide, .run-for-process-control .lucide {
   position: absolute;
   top: calc(50% - 7px);
   right: 4px;
@@ -669,11 +794,11 @@ h1:focus { outline: none; }
   transform: rotate(90deg);
   pointer-events: none;
 }
-.caffeinate-process-picker { position: relative; width: 250px; }
-.caffeinate-process-control { position: relative; }
-.caffeinate-process-control input { width: 100%; padding-right: 24px; text-overflow: ellipsis; }
-.caffeinate-process-control input[aria-expanded="true"] + span + .lucide { transform: rotate(-90deg); }
-.caffeinate-process-placeholder {
+.run-for-process-picker { position: relative; width: 250px; }
+.run-for-process-control { position: relative; }
+.run-for-process-control input { width: 100%; padding-right: 24px; text-overflow: ellipsis; }
+.run-for-process-control input[aria-expanded="true"] + span + .lucide { transform: rotate(-90deg); }
+.run-for-process-placeholder {
   display: none;
   position: absolute;
   top: 0;
@@ -687,37 +812,17 @@ h1:focus { outline: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.caffeinate-process-control input:placeholder-shown + span { display: block; }
-.caffeinate-process-popup {
-  position: absolute;
+.run-for-process-control input:placeholder-shown + span { display: block; }
+.run-for-process-popup {
   z-index: 2;
   display: flex;
   flex-direction: column;
   inset: calc(100% + 6px) auto auto 0;
   width: 330px;
   padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--panel);
-  box-shadow: 0 7px 20px var(--shadow);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: opacity .15s ease, transform .18s var(--selection-easing), visibility 0s linear .15s;
 }
-.caffeinate-process-popup[data-above] {
-  inset: auto auto calc(100% + 6px) 0;
-  transform: translateY(4px);
-}
-.caffeinate-process-popup[data-open] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-  transition-delay: 0s;
-}
-.caffeinate-process-toolbar {
+.run-for-process-popup[data-above] { inset: auto auto calc(100% + 6px) 0; }
+.run-for-process-toolbar {
   display: flex;
   flex: 0 0 auto;
   justify-content: space-between;
@@ -727,8 +832,8 @@ h1:focus { outline: none; }
   padding: 0 2px 4px 7px;
   border-bottom: 1px solid var(--line);
 }
-.caffeinate-process-feedback { color: var(--secondary); font-size: 12px; }
-.caffeinate-process-toolbar button {
+.run-for-process-feedback { color: var(--secondary); font-size: 12px; }
+.run-for-process-toolbar button {
   padding: 3px 7px;
   min-height: 26px;
   border: 1px solid var(--line);
@@ -737,9 +842,9 @@ h1:focus { outline: none; }
   font-size: 12px;
   font-weight: 650;
 }
-.caffeinate-process-toolbar button:hover { background: var(--selected); }
-.caffeinate-process-toolbar button[aria-disabled="true"] { cursor: default; opacity: .55; }
-.caffeinate-process-list {
+.run-for-process-toolbar button:hover { background: var(--selected); }
+.run-for-process-toolbar button[aria-disabled="true"] { cursor: default; opacity: .55; }
+.run-for-process-list {
   position: relative;
   min-height: 0;
   max-height: 188px;
@@ -748,7 +853,7 @@ h1:focus { outline: none; }
   overflow: hidden auto;
   list-style: none;
 }
-.caffeinate-process-list li {
+.run-for-process-list li {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -759,45 +864,19 @@ h1:focus { outline: none; }
   font-size: 13px;
   cursor: pointer;
 }
-.caffeinate-process-list li:hover, .caffeinate-process-list li[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
-.caffeinate-process-list li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.caffeinate-process-list li span:last-child { flex: none; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.run-for-process-list li:hover, .run-for-process-list li[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
+.run-for-process-list li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-for-process-list li span:last-child { flex: none; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .option-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .option-info { flex: none; border-radius: 50%; color: var(--secondary); cursor: help; transition: color .16s ease; }
 .option-info:is(:hover, :focus-visible) { color: var(--text); }
 .option-info .lucide { width: 15px; height: 15px; }
 /* The tip opens to the right, because the icon sits near the left edge of the view. */
 .option-info[data-tip]::after { right: auto; left: -4px; }
-.command-preview { margin: 14px 2px 0; }
-.command-preview summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 4px;
-  color: var(--secondary);
-  font-size: 13px;
-  font-weight: 650;
-  list-style: none;
-  cursor: pointer;
-}
-.command-preview summary::-webkit-details-marker { display: none; }
-.command-preview summary:hover { color: var(--text); }
-.command-preview summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.command-preview summary .lucide { width: 14px; height: 14px; transition: transform .16s ease; }
-.command-preview[open] summary .lucide { transform: rotate(90deg); }
-.command-preview code {
-  display: block;
-  margin-top: 6px;
-  font-size: 13px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
 /* Settings is one card with a tab bar on its first line. On the desktop the card fills the view down to the bottom.
    Its panels never get shorter than the fullest one: Notifications while it shows its permission note, 240px in English and Spanish. */
 .settings-preferences {
   --tab-panel-height: 240px;
-  margin-top: 22px;
   padding: 14px 20px 20px;
 }
 .settings-panel {
@@ -809,7 +888,7 @@ h1:focus { outline: none; }
 }
 .settings-group .lucide { width: 16px; height: 16px; }
 .settings-group .control-label { display: flex; align-items: center; gap: 7px; transition: color var(--theme-ink-motion, 0s); }
-.settings-group .segments { --segment-count: 3; display: grid; color: var(--text); }
+.settings-group .segments { display: grid; color: var(--text); }
 .settings-group .segments button { gap: 4px; padding-inline: 5px; }
 .settings-preferences, .settings-group .segments, .settings-permissions, .permission-symbol, .notice-symbol {
   transition: background-color var(--theme-motion, 0s), border-color var(--theme-motion, 0s),
@@ -1125,8 +1204,7 @@ h1:focus { outline: none; }
 }
 .permission-notice .notice-dismiss { margin-top: -3px; }
 
-.tools-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
-.quick-start { --catalog-power-size: 34px; margin-top: 20px; }
+.quick-start { --catalog-power-size: 34px; }
 .quick-start h2 { font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
 .section-description { margin-top: 3px; font-size: 14px; }
 .quick-start-actions {
@@ -1234,26 +1312,17 @@ h1:focus { outline: none; }
 }
 /* Tools stand as compact cards, three to a row, so the list grows sideways before it grows down. */
 .tool-catalog {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
-}
-.tool-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) max-content var(--catalog-power-size) 16px;
-  align-items: center;
-  gap: 14px;
-  min-height: 54px;
-  /* Room inside the row, so its last control and its hover never touch the row's edge. */
-  padding: 0 12px 0 8px;
-  border-bottom: 1px solid var(--hairline);
+  /* Every card keeps one width, so a resize only changes how many fit in a row and no card stretches or snaps. */
+  grid-template-columns: repeat(auto-fill, minmax(0, var(--card-width)));
+  justify-content: start;
+  gap: var(--space-m);
+  margin-top: var(--space-l);
 }
-.tool-row:hover { background: var(--glass); }
 .tool-row-link { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
-.tool-row-link:focus-visible { outline-offset: -3px; }
-.tool-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; }
+.tool-row-link:focus-visible { --focus-offset: -3px; }
+.tool-name { display: flex; align-items: center; gap: var(--space-s); min-width: 0; font-size: var(--text-l); }
 .tool-name .tool-icon { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name strong { min-width: 0; overflow-wrap: anywhere; }
 .catalog-switch { z-index: 2; }
@@ -1282,7 +1351,8 @@ h1:focus { outline: none; }
 .round-action .lucide { width: 15px; height: 15px; }
 .round-action:disabled { background: var(--track); color: var(--secondary); box-shadow: none; }
 
-.section-tabs { display: flex; gap: 22px; margin: -14px 0 18px; border-bottom: 1px solid var(--hairline); }
+/* The tab bar sits 19px under the top of the panel, above the view header. */
+.section-tabs { display: flex; gap: 22px; margin: calc(19px - var(--main-pad-top)) 0 18px; border-bottom: 1px solid var(--hairline); }
 .section-tab {
   position: relative;
   padding: 0 2px 9px;
@@ -1290,15 +1360,17 @@ h1:focus { outline: none; }
   font-size: 15px;
   font-weight: 680;
 }
-.section-tab[aria-current="true"] { color: var(--text); }
-.section-tab[aria-current="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--choice);
-}
+.section-tab { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; font-family: inherit; cursor: pointer; transition: color var(--motion-fast) ease; }
+.section-tab:hover { color: var(--text); }
+.section-tab[aria-current="true"] { color: var(--text); cursor: default; }
+/* A module that runs, seen from another tab of its section. */
+.section-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--control-accent); opacity: 0; transform: scale(.6); transition: opacity .18s ease, transform .18s var(--selection-easing); }
+.section-tab[data-running] .section-tab-dot { opacity: 1; transform: none; }
+.section-tab:not([data-running]) .section-tab-dot { width: 0; margin-inline-start: -6px; }
+
+/* The underline of the open tab. It is an element, so a tab change can slide it. */
+.section-tab-line { position: absolute; inset: auto 0 -1px; height: 2px; border-radius: 2px; background: var(--choice); transform-origin: left; }
+.section-tab:not([aria-current="true"]) .section-tab-line { display: none; }
 /* The power, status, and timer belong to the server role. */
 [data-module-view="proxy"][data-role="client"] .module-actions,
 [data-module-view="proxy"][data-role="client"] .module-actions * { visibility: hidden; }
@@ -1306,11 +1378,12 @@ h1:focus { outline: none; }
 /* A choice with an icon and a word keeps the two on one line. */
 .segment-icons label > span { display: inline-flex; align-items: center; gap: 6px; }
 .segment-icons .lucide { width: 15px; height: 15px; }
-.icon-segments label { min-height: 36px; padding-inline: 18px; }
-.icon-segments label > span { display: inline-flex; align-items: center; gap: 8px; }
+/* The Server and Client tabs of AI: a choice with a larger icon beside each word, as wide as its words. */
+.proxy-role .tab-segments { display: inline-grid; width: auto; margin-block-end: 0; }
+.proxy-role .icon-segments button { min-height: 36px; gap: 8px; padding-inline: 18px; }
 .icon-segments .lucide { width: 17px; height: 17px; }
-.mini-segments { --segment-inset: 2px; border-radius: 9px; }
-.mini-segments label { display: flex; min-height: 26px; padding: 2px 11px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.mini-segments { --segment-inset: 2px; border-radius: var(--radius-m); }
+.mini-segments label { display: flex; min-height: 26px; padding: 2px 11px; border-radius: var(--radius-s); font-size: var(--text-xs); cursor: pointer; }
 .mini-segments label > span { display: grid; place-items: center; }
 .mini-segments .lucide { width: 15px; height: 15px; }
 /* A hint that names an icon waits a little, so it does not flash while the pointer passes. */
@@ -1318,8 +1391,8 @@ h1:focus { outline: none; }
 .mini-segments .tip[data-tip]:is(:hover, :has(:focus-visible))::after { transition-delay: .6s, 0s; }
 /* The hint drops over the next row, so its selector rises above that row's controls. */
 .mini-segments:is(:hover, :focus-within) { z-index: 3; }
-.mini-segments .segment-indicator::before { border-radius: 6px; }
-.setting-note { color: var(--secondary); font-size: 13px; line-height: 1.4; }
+.mini-segments .segment-indicator::before { border-radius: var(--radius-s); }
+.setting-note { color: var(--secondary); font-size: var(--text-s); line-height: 1.4; }
 .setting-note[data-warning] { color: var(--pending-color); }
 .icon-button {
   display: grid;
@@ -1353,40 +1426,22 @@ h1:focus { outline: none; }
   white-space: nowrap;
 }
 .text-link:hover:enabled { color: var(--text); }
-.text-link:enabled:active, .icon-button:enabled:active, .proxy-add-button:enabled:active { box-shadow: none; }
+.text-link:enabled:active, .icon-button:enabled:active { box-shadow: none; }
 .danger-link { color: var(--pending-color); }
-.proxy-addresses { display: grid; justify-items: end; gap: 2px; }
-.proxy-address { display: flex; align-items: center; gap: 4px; }
-.proxy-address code, .proxy-app-detail code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+/* A note that opens another place: its own text, an arrow, and an underline on hover. */
+.paired-link { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 3px; text-underline-offset: 3px; transition: color .16s ease; }
+.paired-link .lucide { width: 13px; height: 13px; transition: opacity .16s ease, transform .16s ease; }
+.paired-link:hover:enabled, .paired-link:focus-visible { color: var(--text); text-decoration: underline; }
+.paired-link:hover:enabled .lucide { transform: translateX(2px); }
+.paired-link:disabled { cursor: default; }
+.paired-link:disabled .lucide { opacity: 0; }
+.proxy-command-main code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 #proxy-port { width: 76px; text-align: end; }
-.proxy-access { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; }
-.proxy-access form { display: flex; align-items: center; gap: 2px; }
-#proxy-allow { width: 128px; }
-.chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; margin: 0; padding: 0; list-style: none; }
-.chips li {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 3px 2px 9px;
-  border: 1px solid var(--hairline);
-  border-radius: 20px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.chips button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
-.chips button:hover { background: var(--glass); color: var(--text); }
-.chips .lucide { width: 11px; height: 11px; }
-.proxy-peers { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
-.proxy-peer { display: flex; align-items: center; justify-content: flex-end; gap: 9px; font-size: 13px; }
-.proxy-peer::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--secondary); opacity: .5; }
-.proxy-peer[data-active]::before { background: var(--online); opacity: 1; }
-.proxy-peer-name { font-weight: 640; }
-.proxy-peer-activity { min-width: 7.5em; text-align: end; font-variant-numeric: tabular-nums; }
 .proxy-log-summary { display: flex; align-items: center; gap: 6px; }
 .log-overlay {
   position: absolute;
   z-index: 4;
-  inset: 0 0 0 180px;
+  inset: 0 0 0 var(--sidebar-width);
   display: grid;
   /* One row of the overlay's own height. A row sized by its content would grow past the panel with a long list. */
   grid-template-rows: minmax(0, 1fr);
@@ -1396,7 +1451,7 @@ h1:focus { outline: none; }
   background: rgba(10, 18, 26, .32);
   opacity: 0;
   visibility: hidden;
-  transition: opacity .18s ease, visibility 0s linear .18s;
+  transition: opacity var(--motion-fade-in) ease, visibility 0s linear var(--motion-fade-in), left var(--sidebar-motion);
 }
 .log-overlay[data-open] { opacity: 1; visibility: visible; transition-delay: 0s; }
 .log-window {
@@ -1407,17 +1462,20 @@ h1:focus { outline: none; }
   height: min(430px, 100%);
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--panel);
-  box-shadow: 0 18px 44px var(--shadow), 0 2px 8px var(--shadow);
+  box-shadow: var(--shadow-window);
   transform: translateY(6px) scale(.985);
   transition: transform var(--selection-duration) var(--selection-easing);
 }
 .log-overlay[data-open] .log-window { transform: none; }
 .log-window header { display: flex; align-items: center; gap: 9px; }
 .log-window header > .lucide { width: 17px; height: 17px; color: var(--secondary); }
-.log-window h2 { font-size: 15px; font-weight: 700; }
+.log-window h2 { font-size: var(--text-l); font-weight: 700; }
 .log-window header .icon-button { margin-inline-start: auto; }
+/* A second action of a window's header stands before its close button. */
+.log-window header .log-copy-tip { margin-inline-start: auto; }
+.log-window header .log-copy-tip .icon-button, .log-window header .log-copy-tip + .icon-button { margin-inline-start: 0; }
 .proxy-log {
   display: block;
   min-height: 0;
@@ -1429,29 +1487,7 @@ h1:focus { outline: none; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
 }
-.proxy-log:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.proxy-log:not([data-mode="log"]) { font-family: inherit; font-size: 13px; }
-.proxy-log[data-mode="access"] li:not(.setting-note), .proxy-log[data-mode="peers"] .proxy-peer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
-  min-height: 38px;
-  padding: 3px 4px 3px 0;
-  border-bottom: 1px solid var(--hairline);
-  font-variant-numeric: tabular-nums;
-}
-.proxy-log[data-mode="access"] li > span { flex: 1; }
-.proxy-log[data-mode="access"] button {
-  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
-  background: transparent; color: var(--secondary);
-}
-.proxy-log[data-mode="access"] button:hover { background: var(--glass); color: var(--text); }
-.proxy-log[data-mode="access"] .lucide { width: 14px; height: 14px; }
-.proxy-log[data-mode="peers"] .proxy-peer-activity { margin-inline-start: auto; }
-.list-more { border: 0 !important; padding: 0 !important; }
 .field[aria-invalid="true"] { border-bottom-color: var(--pending-color); box-shadow: 0 1px 0 var(--pending-color); }
-.proxy-peer .icon-button { width: 26px; height: 26px; }
 .proxy-log .setting-note { padding: 10px 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .proxy-log-entry {
   display: grid;
@@ -1464,6 +1500,8 @@ h1:focus { outline: none; }
   font-variant-numeric: tabular-nums;
 }
 .proxy-log time { color: var(--secondary); }
+.proxy-links .proxy-log-entry { grid-template-columns: minmax(0, 1fr) auto; }
+.proxy-streams-more { margin-inline-start: 4px; }
 .proxy-log-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proxy-log-outcome {
   display: inline-flex;
@@ -1475,13 +1513,6 @@ h1:focus { outline: none; }
 .proxy-log-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--online); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome { color: var(--pending-color); }
 .proxy-log-entry:not([data-outcome="ok"]) .proxy-log-outcome::before { background: var(--control-accent); }
-.proxy-server-entry { display: flex; align-items: center; gap: 14px; }
-#proxy-server-address { width: 230px; }
-.proxy-state { display: inline-flex; align-items: center; gap: 7px; color: var(--secondary); font-size: 13px; font-weight: 640; white-space: nowrap; }
-.proxy-state:not([data-tone="idle"])::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--online); }
-.proxy-state[data-tone="error"]::before { background: var(--control-accent); }
-.proxy-state[data-tone="error"] { color: var(--pending-color); }
-#proxy-server:not([hidden]), #proxy-client:not([hidden]), .proxy-add-form:not([hidden]) { animation: view-enter .18s ease-out; }
 .brand-icon {
   display: block;
   flex: none;
@@ -1493,12 +1524,6 @@ h1:focus { outline: none; }
 }
 .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name .brand-icon { width: 19px; height: 19px; }
-.proxy-app { border-bottom: 1px solid var(--hairline); }
-.proxy-app-row { grid-template-columns: 20px auto minmax(0, 1fr) auto auto auto auto; border-bottom: 0; }
-.proxy-app-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.proxy-app-state { display: inline-flex; align-items: center; gap: 4px; color: var(--secondary); font-size: 13px; }
-.proxy-app-state .lucide { width: 14px; height: 14px; color: var(--online); }
-.proxy-app[data-missing] :is(.proxy-app-row > .lucide, .proxy-app-row > .brand-icon, .setting-label, .proxy-app-state) { opacity: .55; }
 .open-button {
   display: inline-flex;
   align-items: center;
@@ -1517,26 +1542,16 @@ h1:focus { outline: none; }
 .open-button:hover:enabled { background: var(--choice-hover); }
 .open-button .lucide { width: 14px; height: 14px; }
 .open-button:disabled { background: var(--track); color: var(--secondary); box-shadow: none; }
-.disclosure .lucide { transition: transform .16s ease; }
-.disclosure[aria-expanded="true"] .lucide { transform: rotate(90deg); }
-.proxy-app-detail {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 12px;
-  padding: 0 2px 12px 34px;
-}
-.proxy-app-detail code { overflow-wrap: anywhere; }
+/* An app that is open already: a calm outlined state, apart from a button that cannot open. */
+.open-button[data-running]:disabled { background: transparent; color: var(--online); box-shadow: inset 0 0 0 1px var(--line); }
 .proxy-app-links { display: flex; align-items: center; gap: 2px; }
 .proxy-delete-confirm .setting-note { margin-inline-end: 6px; color: var(--pending-color); white-space: nowrap; }
-.proxy-command-hint { grid-column: 2 / -1; }
-.proxy-add-button { width: 100%; border-width: 0 0 1px; background: transparent; color: var(--secondary); text-align: start; }
-.proxy-add-button:hover:enabled { color: var(--text); }
-.proxy-add-form .setting-row { grid-template-columns: 30px minmax(0, 1fr) auto; border-bottom: 0; padding-bottom: 2px; }
-.proxy-add-form { padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
-.proxy-add-form > .setting-note { padding-inline-start: 44px; }
+.proxy-add-form .setting-row { grid-template-columns: 30px minmax(0, 1fr); }
+/* The add form is short, so its icon picker may open past the modal's edge instead of being clipped by its scroll area. */
+.proxy-modal-body:has(> .proxy-add-form:not([hidden])) { overflow: visible; }
+.proxy-add-form .proxy-icons { inset: calc(100% + 6px) auto auto 0; }
+.proxy-add-hint { padding: 8px 2px 0 44px; }
 .proxy-add-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
-.proxy-add-actions { display: flex; gap: 4px; }
 .proxy-icon-picker { position: relative; }
 .proxy-icon-picker > .icon-button { border: 1px solid var(--hairline); color: var(--text); }
 .proxy-icons {
@@ -1569,15 +1584,16 @@ h1:focus { outline: none; }
 }
 @media (max-width: 770px) {
   :root { --content-inset: 15px; }
-  .workspace { grid-template-columns: 149px minmax(0, 1fr); }
-  .log-overlay { inset-inline-start: 149px; }
+  .workspace { --sidebar-width: 149px; }
   .sidebar { padding: 21px 8px 14px; }
   .nav-button { gap: 8px; padding-inline: 8px; }
-  main { padding: 26px var(--content-inset) 19px; }
+  main { --main-pad-top: 26px; padding-bottom: 19px; }
   .segments button { font-size: 12px; padding: 4px 9px; }
 }
 @media (max-width: 580px) {
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .sidebar-toggle, .sidebar-resizer { display: none; }
+  .sidebar-footer { display: contents; }
   .log-overlay { inset: 0; }
   .sidebar { flex-direction: row; align-items: center; gap: 5px; padding: 6px; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); }
   /* Keep the row breaks stable across languages. */
@@ -1590,26 +1606,14 @@ h1:focus { outline: none; }
   .module-header { grid-template-columns: minmax(0, 1fr); }
   .module-actions { grid-row: 3; justify-self: start; }
   .quick-start { --catalog-power-size: 30px; }
-  .tool-row { padding: 0 2px; gap: 6px; }
-  .tools-heading { flex-direction: column; align-items: flex-start; }
   .setting-row { grid-template-columns: 20px minmax(0, 1fr); }
   .setting-row > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
   .tool-name { gap: 4px; font-size: 14px; }
   .tool-name .tool-icon { width: 16px; height: 16px; }
   .status { font-size: 12px; }
-  .duration-segments button { white-space: normal; }
-  .schedule-state { grid-column: 1 / -1; }
-  .schedule-disable { grid-column: 2; }
 }
 @media (max-width: 385px) {
-  .tool-row { grid-template-columns: minmax(0, 1fr) max-content var(--catalog-power-size); }
-  .tool-row {
-    grid-template-areas: "name include power" "status include power";
-    row-gap: 3px;
-    padding-block: 6px;
-  }
   .tool-name { grid-area: name; }
-  .tool-row .status { grid-area: status; justify-self: start; }
   .catalog-switch { grid-area: include; }
   .catalog-power { grid-area: power; }
   .tool-arrow.lucide { display: none; }
@@ -1621,11 +1625,47 @@ h1:focus { outline: none; }
 @media (min-width: 581px) and (max-width: 770px) {
   main { padding-inline-end: calc(var(--content-inset) - var(--scrollbar)); }
 }
+/* Reduced motion stops every transition and keyframe animation here. A rule below that names reduced motion only
+   gives a still look in place of a moving one. Animations made in TypeScript check `reducedMotion` in src/motion.ts. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
   .power::before, .power .lucide { transform: none; }
-  [data-module-view]:not([hidden]), #proxy-server, #proxy-client, .proxy-add-form { animation: none !important; }
 }
+/* A result (`resultPanel` in src/success.ts): its picture, one line, its actions, and the countdown of a panel that
+   closes by itself. Every end state is the base style, so reduced motion shows it at once. */
+.result-panel { position: relative; display: grid; justify-items: center; align-content: center; gap: 16px; min-height: 100%; padding-bottom: 20px; text-align: center; }
+.result-text { max-width: 36ch; margin: 0; font-size: 17px; font-weight: 680; overflow-wrap: anywhere; }
+.result-panel .guide-actions { padding-top: 2px; }
+/* Two devices that connect (`connectVisual`). */
+.connect-visual { position: relative; display: grid; grid-template-columns: auto 96px auto; align-items: center; gap: 12px; }
+.connect-device { display: grid; place-items: center; width: 68px; height: 68px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--track); color: var(--text); }
+.connect-device .lucide { width: 34px; height: 34px; }
+.connect-link { display: flex; align-items: center; justify-content: space-between; }
+.connect-link i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.connect-visual[data-play] .connect-link i { background: var(--choice); }
+.connect-check { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--online); color: var(--panel); box-shadow: var(--shadow-window); translate: -50% -50%; scale: 0; }
+.connect-visual[data-play] .connect-check { scale: 1; }
+.connect-check .lucide { width: 20px; height: 20px; stroke-width: 2.6; }
+.connect-visual[data-play] .connect-left { animation: connect-left .5s var(--selection-easing) both; }
+.connect-visual[data-play] .connect-right { animation: connect-right .5s var(--selection-easing) both; }
+.connect-visual[data-play] .connect-link i { animation: connect-dot .5s ease-out .35s both, connect-flow 1.6s ease-in-out 1.4s infinite; }
+.connect-visual[data-play] .connect-link i:nth-child(2) { animation-delay: .5s, 1.6s; }
+.connect-visual[data-play] .connect-link i:nth-child(3) { animation-delay: .65s, 1.8s; }
+.connect-visual[data-play] .connect-check { animation: connect-check .45s cubic-bezier(.34, 1.56, .64, 1) .95s both; }
+@keyframes connect-left { from { opacity: 0; translate: -18px 0; } }
+@keyframes connect-right { from { opacity: 0; translate: 18px 0; } }
+@keyframes connect-dot { from { background: var(--line); scale: .6; } 60% { scale: 1.4; } }
+@keyframes connect-flow { 50% { opacity: .35; } }
+@keyframes connect-check { from { scale: 0; } }
+/* The time left before a panel closes by itself (`countdown`), at one pace. */
+.countdown { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; overflow: hidden; border-radius: 2px; background: var(--track); opacity: 0; transition: opacity var(--motion-fast) ease; }
+.countdown[data-run] { opacity: 1; }
+.countdown-fill { display: block; height: 100%; background: var(--choice); transform-origin: left; }
+.countdown[data-run] .countdown-fill { animation: countdown var(--countdown) linear both; }
+@keyframes countdown { to { transform: scaleX(0); } }
+/* One turn for every spinner and one pulse for every wait. `--pulse-dim` is the faintest point of a pulse. */
+@keyframes spin { to { rotate: 360deg; } }
+@keyframes pulse { 50% { opacity: var(--pulse-dim, .4); } }
 
 /* The first-run setup covers the panel. The canvas stays visible, so the theme crossfades under it. */
 .workspace[data-onboarding] > :not(.onboarding, .notification-stack) { display: none; }
@@ -1636,7 +1676,7 @@ h1:focus { outline: none; }
   display: grid;
   place-items: center;
   padding: 24px;
-  animation: view-enter .24s ease-out;
+  animation: view-in var(--motion-fade-in) var(--selection-easing);
 }
 .onboarding[hidden] { display: none; }
 /* A column with the footer pinned to the bottom, so the buttons stay in place on every step. */
@@ -1657,8 +1697,7 @@ h1:focus { outline: none; }
 .onboarding-lead { margin: 10px 0 22px; color: var(--secondary); font-size: 15px; line-height: 1.45; }
 .onboarding .setting-row { min-height: 58px; }
 .onboarding label.setting-row { cursor: pointer; }
-.onboarding .setting-row .segments { --segment-count: 3; width: 300px; }
-.onboarding .setting-row .duration-segments { --segment-count: 4; width: 400px; }
+.onboarding .setting-row .segments { width: 300px; }
 .onboarding .setting-row .segments button { gap: 5px; }
 .onboarding .setting-row .segments .lucide { width: 15px; height: 15px; }
 .onboarding-option { display: grid; gap: 2px; min-width: 0; }
@@ -1690,9 +1729,6 @@ h1:focus { outline: none; }
 .onboarding-button.primary { border-color: transparent; background: var(--choice); color: var(--choice-ink); }
 .onboarding-button.primary:hover { background: var(--choice-hover); }
 .onboarding-button .lucide { width: 16px; height: 16px; }
-@media (prefers-reduced-motion: reduce) {
-  .onboarding, .onboarding-step:not([hidden]) { animation: none; }
-}
 
 .onboarding .setting-row > .onboarding-button { height: 32px; padding: 0 12px; font-size: 13px; }
 #onboarding-permission-state[data-granted] { color: var(--online); }
@@ -1725,9 +1761,6 @@ h1:focus { outline: none; }
 .changelog li { margin-top: 4px; font-size: 13.5px; line-height: 1.45; }
 .changelog li::marker { color: var(--choice); }
 
-.caffeinate-lid-modes { --segment-count: 3; }
-.caffeinate-lid-modes[data-selection="charger"] { --segment-position: 1; }
-.caffeinate-lid-modes[data-selection="always"] { --segment-position: 2; }
 .caffeinate-lid .setting-row { border-bottom: 0; }
 .caffeinate-lid { padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
 .choice-note {
@@ -1759,7 +1792,7 @@ h1:focus { outline: none; }
 .caffeinate-lid .setting-label { white-space: nowrap; }
 
 /* The panel fades in once the app knows its language and whether the setup guide opens. */
-.workspace { transition: opacity .22s ease; }
+.workspace { transition: opacity .22s ease, grid-template-columns var(--sidebar-motion); }
 .workspace[data-booting] { opacity: 0; pointer-events: none; transition: none; }
 
 /* A small moving picture of the macOS Accessibility list: the pointer turns Lazy Worker on. */
@@ -1834,7 +1867,6 @@ h1:focus { outline: none; }
   100% { transform: translateX(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .permission-demo-switch[data-target], .permission-demo-switch[data-target]::after, .permission-demo > .lucide { animation: none; }
   .permission-demo-switch[data-target] { background: var(--online); }
   .permission-demo-switch[data-target]::after { transform: translateX(11px); }
 }
@@ -1859,13 +1891,8 @@ h1:focus { outline: none; }
   70%, 100% { box-shadow: 0 0 0 9px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .onboarding-button[data-attention] { animation: none; box-shadow: 0 0 0 3px var(--attention); }
+  .onboarding-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
-
-.caffeinate-power-modes { --segment-count: 2; }
-.caffeinate-power-modes[data-selection="always"] { --segment-position: 1; }
-.command-preview .setting-row code { color: var(--secondary); font-size: 12px; text-align: end; overflow-wrap: anywhere; }
-.command-preview[open] summary { margin-bottom: 4px; }
 
 .command-copy { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .command-copy code { color: var(--secondary); font-size: 12px; overflow-wrap: anywhere; text-align: end; }
@@ -1914,36 +1941,38 @@ h1:focus { outline: none; }
 .remote-banner-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--online); transition: background-color .2s ease; }
 .remote-banner[data-state="lost"] { border-color: var(--pending-border); background: var(--pending-panel); }
 .remote-banner[data-state="lost"] .remote-banner-link { color: var(--pending-color); }
-.remote-banner[data-state="lost"] .remote-banner-dot { background: var(--pending-color); animation: remote-pulse 1.4s ease-in-out infinite; }
+.remote-banner[data-state="lost"] .remote-banner-dot { --pulse-dim: .35; background: var(--pending-color); animation: pulse 1.4s ease-in-out infinite; }
 .remote-banner-update { display: flex; align-items: center; gap: 10px; min-width: 0; padding-top: 6px; color: var(--secondary); }
 .remote-banner-update .accessibility-button { flex: none; margin: 0; padding: 4px 8px; font-size: 12px; }
-@keyframes remote-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .remote-banner[data-state="lost"] .remote-banner-dot { animation: none; } }
 @media (max-width: 580px) { .workspace[data-remote] { grid-template-rows: auto auto 1fr; } }
 /* The address list belongs to the person at the device, so a window that controls it only shows the list. */
-#proxy-server[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
-/* A card: its name and pin on top, its status in the middle, Quick start and power at the bottom. */
+#proxy-server-settings[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
+/* A card, built by `card` in src/cards.ts: its name and pin on top, its status in the middle, Quick start and power at
+   the bottom. A link covers the whole card. */
 .tool-catalog > .tool-row {
+  position: relative;
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-areas:
     "name name pin"
     "status status status"
-    "include . power";
+    "include timer power";
   align-items: center;
   gap: 10px 8px;
   min-height: 0;
   padding: 14px 14px 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--glass);
   box-shadow: inset 0 1px 0 var(--light-edge);
-  transition: border-color .2s ease, background-color .2s ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 .tool-catalog > .tool-row:hover { border-color: var(--secondary); background: var(--glass); }
-.tool-catalog > .tool-row .tool-name { grid-area: name; font-size: 15px; }
+.tool-catalog > .tool-row .tool-name { grid-area: name; font-size: var(--text-l); }
 .tool-catalog > .tool-row .status { grid-area: status; justify-self: start; }
 .tool-catalog > .tool-row .catalog-switch { grid-area: include; justify-self: start; }
 .tool-catalog > .tool-row .catalog-power { grid-area: power; }
+.tool-catalog > .tool-row > .session-timer { grid-area: timer; }
 .tool-catalog > .tool-row .tool-arrow { display: none; }
 .tool-catalog > .tool-row[data-pinned] { border-color: var(--choice); }
 
@@ -1967,9 +1996,459 @@ h1:focus { outline: none; }
 .tool-pin[aria-pressed="true"] { opacity: 1; color: var(--choice); transform: rotate(-35deg); }
 .tool-pin-tip[data-tip]::after { right: -4px; }
 
+/* Tools: the category under each name, and the Group by and Only on controls on the Quick start line. */
+.tool-catalog > .tool-row .tool-name { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 1px; }
+.tool-category { grid-column: 2; color: var(--secondary); font-size: 12.5px; font-weight: 500; }
+/* The view controls keep their place at the right. In a narrow panel the description wraps instead, so nothing drops
+   to the next line at once. */
+.quick-start-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px 18px; }
+.quick-start-title { min-width: 0; }
+.catalog-view { display: flex; flex: none; align-items: center; gap: 16px; font-size: 13.5px; font-weight: 600; }
+.group-by, .only-on { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; cursor: pointer; }
+.group-by > span:first-child { color: var(--secondary); }
+.group-by-control { position: relative; display: block; }
+.group-by-control select {
+  display: block;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 30px;
+  padding: 0 28px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--glass);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .16s ease;
+}
+.group-by-control select:hover { border-color: var(--secondary); }
+.group-by-control .lucide { position: absolute; top: calc(50% - 7px); right: 9px; width: 14px; height: 14px; color: var(--secondary); pointer-events: none; }
+.only-on .switch { width: 36px; height: 21px; }
+.only-on .switch > span::after { width: 15px; height: 15px; }
+.only-on .switch input:checked + span::after { transform: translateX(15px); }
+/* A group heading spans the grid, so the cards of every group stay children of one grid and glide between groups. */
+#tool-catalog { position: relative; }
+.catalog-group {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 -2px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.catalog-group:not(:nth-child(2)) { margin-top: 10px; }
+.catalog-group::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+.catalog-empty { grid-column: 1 / -1; margin: 6px 2px; color: var(--secondary); font-size: 14px; }
+/* A copy of a card or heading that leaves, fading where it was. */
+/* A copy of a card that closes where it stood while the grid moves on (`leaveInPlace` in src/cards.ts). */
+.card-ghost { position: absolute; z-index: 0; margin: 0; pointer-events: none; }
+
+/* AI proxy: servers and client tools stand as cards like the tools in Tools. A card opens its settings in the modal. */
+.proxy-cards { --catalog-power-size: 34px; margin-top: 10px; }
+.proxy-card .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
+.proxy-built-in { grid-area: pin; z-index: 2; justify-self: end; }
+.proxy-built-in[data-tip]::after { right: -4px; left: auto; }
+.proxy-card-line { grid-area: status; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+/* The port comes first: the status after it keeps room for its longest word, so the line never shifts. */
+.proxy-card-port { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.proxy-card-port[data-warning] { color: var(--pending-color); }
+/* Its two texts (devices, connections) take the same room, so the status beside it stays put. */
+#proxy-passthrough-use:not(:empty) { display: inline-block; min-width: 13ch; }
+#proxy-passthrough-use.tip { position: relative; z-index: 3; pointer-events: auto; }
+#proxy-passthrough-use.tip::after { right: auto; left: 0; }
+/* A count of connections keeps its width as it changes, so nothing beside it moves. */
+.proxy-streams-value { min-width: 9ch; color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.proxy-streams-value[data-warning], .proxy-streams-note[data-warning] { color: var(--pending-color); }
+.proxy-open-slot { display: flex; align-items: center; }
+.proxy-open-slot > [hidden] { display: none; }
+/* The state of a client sits over the card's link, so its tip opens. The rest of the line still opens the card. */
+.proxy-app-card .proxy-card-line { position: relative; z-index: 3; pointer-events: none; }
+/* A card whose state shows its tip rises over the cards after it. */
+.proxy-card-open { grid-area: power; z-index: 2; justify-self: end; }
+.proxy-card[data-missing] .tool-name { opacity: .55; }
+.proxy-requests { margin-top: 12px; border-top: 1px solid var(--hairline); }
+.proxy-add-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 112px;
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 14px;
+  font-weight: 620;
+  transition: border-color .2s ease, color .2s ease, background-color .2s ease;
+}
+.proxy-add-card .lucide { width: 22px; height: 22px; }
+.proxy-add-card:hover:enabled { border-color: var(--secondary); background: var(--glass); color: var(--text); }
+.proxy-add-card:disabled { opacity: .6; }
+.proxy-modal {
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(560px, 100%);
+  height: auto;
+  max-height: 100%;
+  padding: 16px 18px 18px;
+}
+.proxy-modal header { align-items: flex-start; padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
+.proxy-modal-icon { display: grid; place-items: center; width: 26px; height: 26px; color: var(--secondary); }
+.proxy-modal-icon :is(.lucide, .brand-icon) { width: 22px; height: 22px; }
+.proxy-modal-heading { min-width: 0; }
+.proxy-modal-title { display: flex; align-items: center; gap: 7px; }
+.proxy-modal h2 { font-size: 19px; }
+#proxy-modal-lock { display: inline-flex; color: var(--secondary); }
+#proxy-modal-lock[hidden] { display: none; }
+#proxy-modal-lock .lucide { width: 15px; height: 15px; }
+/* The scroll bar sits in the modal's own padding, so it never touches the content and the content keeps its width. */
+.proxy-modal-body {
+  min-height: 0; overflow-x: hidden; overflow-y: auto;
+  margin-inline-end: -14px; padding-inline-end: 14px; scrollbar-gutter: stable;
+}
+/* A hidden tip still adds to the scroll area, so the tips of the last line open upward, inside the modal. */
+.proxy-modal-panel > :last-child :is(.switch[data-quick-start-hint], .tip[data-tip], .reason[data-tip])::after { top: auto; bottom: calc(100% + 8px); }
+.proxy-modal-panel .setting-row:last-of-type { border-bottom: 0; }
+.proxy-command-row { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; }
+.proxy-command-row > .lucide { margin-top: 2px; }
+.proxy-command-main { display: grid; gap: 6px; min-width: 0; }
+.proxy-command-title { display: flex; align-items: center; gap: 6px; }
+.proxy-command-main > code { overflow-wrap: anywhere; color: var(--secondary); }
+.proxy-command-actions { display: flex; align-items: center; }
+.proxy-modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+
+/* AI providers: a list that can become a field, used by the provider form and the client tools. */
+.select-control { position: relative; display: block; min-width: 0; }
+.select-control select {
+  display: block;
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 32px;
+  padding: 0 24px 0 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color .16s ease;
+}
+.select-control select:hover:enabled { border-bottom-color: var(--secondary); }
+.select-control select:disabled { color: var(--secondary); cursor: default; }
+.select-control > .lucide { position: absolute; top: calc(50% - 7px); right: 4px; width: 14px; height: 14px; color: var(--secondary); pointer-events: none; }
+.model-picker { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.model-picker > .model-combo, .model-field { flex: 1; min-width: 0; }
+/* A model choice filters as the user types. Its list opens over the lines under it, inside the modal's scroll area. */
+.model-combo { position: relative; display: block; }
+.model-combo[hidden] { display: none; }
+.model-combo-input {
+  display: block;
+  width: 100%;
+  height: 32px;
+  padding: 0 24px 0 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color .16s ease;
+}
+.model-combo-input:hover:enabled { border-bottom-color: var(--secondary); }
+.model-combo-input:focus { outline: none; border-bottom-color: var(--focus); cursor: text; }
+.model-combo-input:disabled { color: var(--secondary); cursor: default; }
+.model-combo-input::placeholder { color: var(--secondary); }
+.model-combo-control > .lucide { transition: transform .18s var(--selection-easing); }
+.model-combo-input[aria-expanded="true"] + .lucide { transform: rotate(180deg); }
+.model-popup {
+  --popover-height: var(--model-popup-height, 300px);
+  z-index: 4;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  width: max(100%, 380px);
+  padding: 5px;
+}
+.model-popup[data-above] { top: auto; bottom: calc(100% + 6px); }
+.model-count { flex: none; margin: 0 0 3px; padding: 2px 7px 5px; border-bottom: 1px solid var(--line); color: var(--secondary); font-size: 12px; }
+.model-count[hidden] { display: none; }
+.model-list { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.model-group + .model-group, .model-option + .model-group, .model-group + .model-option { margin-top: 4px; }
+.model-group-label { display: block; padding: 4px 8px 2px; color: var(--secondary); font-size: 11px; font-weight: 650; }
+.model-option {
+  min-height: 30px;
+  padding: 6px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.model-option[data-current] { color: var(--choice); font-weight: 650; }
+.model-option[aria-selected="true"] { background: var(--selected); color: var(--selected-ink); }
+.model-loading { padding: 6px 8px; color: var(--secondary); font-size: 13px; --pulse-dim: .45; animation: pulse 1.2s ease-in-out infinite; }
+.model-option.model-type-own { margin-top: 4px; border-top: 1px solid var(--hairline); border-radius: 0 0 6px 6px; color: var(--secondary); font-family: inherit; font-size: 13px; }
+.model-option.model-type-own[aria-selected="true"] { color: var(--selected-ink); }
+.model-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+
+/* Add a server: one chip per template. With no provider server yet, the chips are the way in. */
+.provider-empty { padding: 4px 2px 2px; }
+/* Each chip is as wide as its name, so a name never gets cut. The rows wrap. */
+.provider-templates { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.provider-chip-wrap { display: flex; }
+.provider-chip-wrap.tip[data-tip][data-tip-side="start"]::after { right: auto; left: -4px; }
+.provider-chip {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--glass);
+  font-size: 14px;
+  font-weight: 640;
+  transition: border-color .2s ease, background-color .2s ease;
+}
+.provider-chip > span { text-align: start; white-space: nowrap; }
+.provider-chip :is(.lucide, .brand-icon) { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.provider-chip .brand-icon { color: var(--text); }
+.provider-chip:hover:enabled { border-color: var(--secondary); }
+.provider-chip:disabled { opacity: .55; cursor: default; }
+
+/* A provider server card: its template in the corner, the port and state, and one short line. */
+.provider-tag {
+  /* One line with an ellipsis. The wrapper's tip has the full plan name. */
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+}
+.provider-tag-wrap { grid-area: pin; justify-self: end; min-width: 0; max-width: 11em; }
+.provider-card-note { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.provider-card-note[data-warning] { color: var(--pending-color); }
+.provider-power { grid-area: power; z-index: 2; justify-self: end; }
+.provider-power[data-tip]::after { right: -4px; }
+
+/* The provider form. Everything after the key waits for a Test. */
+.provider-panel .setting-row { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.45fr); }
+.provider-panel .setting-row > :last-child { justify-self: stretch; min-width: 0; }
+.provider-panel .setting-row > .switch:last-child, .provider-panel .setting-row > .provider-who { justify-self: end; }
+.provider-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.provider-label > span:not(.tip) { display: grid; }
+.provider-field { width: 100%; }
+.provider-url { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.provider-icons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.provider-icons .icon-button { border: 1px solid var(--hairline); color: var(--text); }
+.provider-icons .icon-button[aria-pressed="true"] { border-color: var(--choice); background: var(--choice); color: var(--choice-ink); }
+.provider-block { display: grid; gap: 2px; padding: 10px 2px; border-bottom: 1px solid var(--hairline); }
+.provider-block-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.provider-block h3 { margin: 0; font-size: 14px; font-weight: 700; }
+.provider-line, .client-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); align-items: center; gap: 12px; min-height: 38px; padding-inline-start: 32px; }
+.provider-block .provider-line { padding-inline-start: 18px; }
+.provider-model-label { color: var(--secondary); font-size: 14px; }
+.provider-more { margin-inline-start: auto; }
+.provider-key-row { align-items: start; }
+.provider-key-row > .lucide { margin-top: 7px; }
+.provider-key-entry { display: grid; gap: 5px; }
+.provider-key-control { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 32px; }
+.provider-key-control > .field { flex: 1; }
+.provider-key-links { display: inline-flex; flex: 1; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
+.provider-key-saved { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: auto; color: var(--online); font-size: 13px; font-weight: 650; }
+.provider-key-saved .lucide { width: 14px; height: 14px; }
+.provider-warning { color: var(--pending-color); }
+.provider-test {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--glass);
+  font-size: 13px;
+  font-weight: 650;
+  transition: background-color .16s ease, opacity .16s ease;
+}
+.provider-test .lucide { width: 14px; height: 14px; }
+.provider-test:hover:enabled { background: var(--track); }
+.provider-test:disabled { opacity: .5; cursor: default; }
+.provider-test[data-state="testing"] .lucide { --pulse-dim: .3; animation: pulse 1s ease-in-out infinite; }
+.provider-test-state { min-height: 1.4em; margin: 0; text-align: end; transition: color .16s ease; }
+.provider-test-state[data-tone="ok"] { color: var(--online); }
+.provider-test-state[data-tone="error"] { color: var(--pending-color); }
+.provider-gated { min-width: 0; margin: 0; padding: 0; border: 0; transition: opacity .2s ease; }
+.provider-gated:disabled { opacity: .5; }
+.provider-port-entry { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.provider-port { flex: none; width: 96px; text-align: end; }
+.provider-port-note { text-align: end; }
+.provider-port-note[data-tone="error"] { color: var(--pending-color); }
+.provider-use-port {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--choice);
+  color: var(--choice-ink);
+  font-size: 12px;
+  font-weight: 660;
+}
+.provider-use-port:hover { background: var(--choice-hover); }
+.provider-who { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 13px; }
+.provider-who .lucide { width: 14px; height: 14px; }
+.provider-who-mark { display: inline-flex; }
+.provider-who-link { margin-inline-start: 4px; font-size: 13px; }
+.provider-who-link:disabled { opacity: .5; cursor: default; }
+.provider-pairs-row { align-items: start; }
+.provider-pairs-row > .lucide { margin-top: 7px; }
+.provider-pairs-entry { display: grid; justify-items: end; gap: 4px; }
+.provider-pairs { display: grid; gap: 2px; width: 100%; }
+.provider-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; align-items: center; gap: 6px; }
+.provider-pair .field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+/* The plan choice, with one line under it that says what the chosen plan is. */
+.provider-panel .provider-plan-row { grid-template-columns: 20px auto minmax(0, 1fr); row-gap: 6px; }
+.provider-panel .provider-plan-row > .provider-plans-wrap { justify-self: end; }
+.provider-panel .provider-plan-row > .setting-note { grid-column: 2 / -1; justify-self: stretch; }
+.provider-panel .setting-row > .provider-key-header { justify-self: end; }
+.provider-footer { justify-content: flex-start; }
+.provider-footer > .open-button { margin-inline-start: auto; }
+.provider-save-error { margin: 0; color: var(--pending-color); }
+.provider-save-error:empty { display: none; }
+
+/* The route list under a client's chip, grouped by computer. Each option is a radio, a mark, a title, and a hint. */
+.route-head-title { display: inline-flex; align-items: center; gap: 6px; }
+.route-list { display: grid; padding: 2px 0 8px 32px; border-bottom: 1px solid var(--hairline); }
+.route-group { display: grid; gap: 2px; padding-top: 6px; }
+.route-heading { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--text); font-size: 13px; font-weight: 650; }
+.route-heading > .lucide { width: 16px; height: 16px; color: var(--secondary); }
+.route-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--secondary); opacity: 0; transition: background-color var(--selection-duration) var(--selection-easing), opacity var(--selection-duration) var(--selection-easing); }
+.route-dot[data-online] { opacity: 1; }
+.route-dot[data-online="true"] { background: var(--online); }
+.route-group[data-unavailable] .route-options { opacity: .5; pointer-events: none; }
+.route-options { display: grid; gap: 2px; padding-inline-start: 12px; }
+.route-option {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  /* The name shrinks with an ellipsis before it ever runs under the hint; the hint keeps up to half the row. */
+  grid-template-columns: 16px 18px minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+/* The chosen option sits on a soft terracotta band that fades in, so the change reads at a glance. */
+.route-option::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--choice);
+  opacity: 0;
+  transition: opacity var(--selection-duration) var(--selection-easing);
+}
+.route-option:has(input:checked)::before { opacity: .26; }
+.route-option:hover:not([data-disabled])::before { opacity: .12; }
+.route-option:has(input:checked):hover::before { opacity: .3; }
+.route-option[data-disabled] { cursor: default; }
+.route-option[data-disabled] > :not(.route-hint) { opacity: .45; }
+.route-option[data-disabled] > .route-hint { opacity: .8; }
+.route-option input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--secondary);
+  border-radius: 50%;
+  background: transparent;
+  transition: border-color var(--selection-duration) var(--selection-easing), box-shadow var(--selection-duration) var(--selection-easing), background-color var(--selection-duration) var(--selection-easing);
+}
+.route-option input:checked { border-color: var(--choice); background: var(--choice); box-shadow: inset 0 0 0 3px var(--panel); }
+.route-option > .route-mark { width: 18px; height: 18px; color: var(--secondary); }
+.route-title { overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.route-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-hint { justify-self: end; max-width: 26ch; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+.route-hint[data-warning] { color: var(--pending-color); }
+.route-item { display: grid; }
+/* A provider option carries the power of its gateway at its end, outside the label so a press never picks the route. */
+.route-line { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 6px; }
+.route-line:has(> .route-power-tip) { grid-template-columns: minmax(0, 1fr) auto; }
+.route-power-tip { display: grid; z-index: 2; }
+.route-power-tip[data-tip]::after { right: -4px; }
+.route-power { --power-size: 26px; }
+.route-power:disabled { cursor: default; }
+.route-power:disabled .lucide { opacity: .45; }
+/* While a change runs, a spinner crossfades in where the power mark was. It turns with `rotate`, so the face offset stays. */
+.route-power .lucide { grid-area: 1 / 1; transition: transform var(--power-release), opacity var(--selection-duration) var(--selection-easing); }
+.route-power:not([aria-busy="true"]) .lucide-loader-circle { opacity: 0; }
+.route-power[aria-busy="true"] .lucide-power { opacity: 0; }
+.route-power[aria-busy="true"] .lucide-loader-circle { opacity: .8; animation: spin 1s linear infinite; }
+.route-row-note { margin: 0; padding: 0 10px 4px 36px; color: var(--pending-color); }
+/* The Pass-through of a device ends with the check of its network, Test again, and its power. Their places stay, so a change only crossfades. */
+.route-line:has(> .route-end) { grid-template-columns: minmax(0, 1fr) auto; }
+.route-end { display: flex; align-items: center; gap: 2px; }
+.route-tls { position: relative; display: grid; place-items: center; width: 22px; height: 22px; color: var(--secondary); }
+.route-tls .lucide { grid-area: 1 / 1; width: 15px; height: 15px; opacity: 0; transition: opacity var(--selection-duration) var(--selection-easing); }
+.route-tls[data-state="checking"] .lucide-loader-circle { opacity: .7; animation: spin 1s linear infinite; }
+.route-tls[data-state="verified"] .lucide-shield-check { opacity: .6; }
+.route-tls[data-state="inspected"] { color: var(--pending-color); }
+.route-tls[data-state="inspected"] .lucide-triangle-alert { opacity: 1; }
+.route-tls[data-state="unchecked"] .lucide-circle-help { opacity: .6; }
+.route-tls[data-tip]::after, .route-tls-again-tip[data-tip]::after { right: -4px; }
+.route-tls-again-tip { display: grid; opacity: 0; visibility: hidden; transition: opacity var(--selection-duration) var(--selection-easing), visibility 0s var(--selection-duration); }
+.route-end:is([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { opacity: 1; visibility: visible; transition-delay: 0s; }
+.route-group[data-unavailable] .route-options .route-power-tip { pointer-events: auto; }
+.route-models { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 12px; }
+.route-models-title { padding-top: 10px; color: var(--secondary); font-size: 13px; }
+.route-models-lines { display: grid; }
+.route-models .client-line { padding-inline-start: 0; }
+.route-models .client-variables { grid-column: 1 / -1; margin-inline-start: 0; }
+.route-empty { margin: 2px 0 4px; padding-inline-start: 10px; }
+.route-option.reason[data-tip]::after { right: 6px; }
+/* Each option has its own layer, so the one that shows a tip rises above the options under it. */
+.route-option:is(:hover, :focus-within) { z-index: 1; }
+.client-variables { display: grid; gap: 6px; margin: 8px 0 8px 32px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--glass); }
+.client-variables ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.client-variables li { padding-bottom: 3px; border-bottom: 1px solid var(--hairline); }
+.client-variables li:last-child { border-bottom: 0; }
+.client-variables code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.client-variables .setting-note { margin: 0; font-size: 12px; }
+.provider-key-row > div:nth-child(2) { display: grid; gap: 2px; }
+
 /* The bell of this device, at the end of the title bar. Its tip opens below it, over the panel. */
 .window-titlebar { position: relative; z-index: 5; }
-.window-titlebar > .bell-tip { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); pointer-events: auto; }
+.window-titlebar > .bell-tip, .window-titlebar > .sidebar-toggle-tip { z-index: 1; }
+.window-titlebar > .bell-tip { position: absolute; top: var(--window-buttons-center, 50%); right: 12px; transform: translateY(-50%); pointer-events: auto; }
 .window-titlebar > .bell-tip[hidden] { display: none; }
 /* The setup guide covers the app, so the bell shows only after it. */
 :root[data-onboarding] .window-titlebar > .bell-tip { display: none; }
@@ -2070,7 +2549,7 @@ h1:focus { outline: none; }
 .notification-permission .accessibility-button { flex: none; margin: 0; }
 .notification-permission .accessibility-button[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .notification-permission .accessibility-button[data-attention] { animation: none; box-shadow: 0 0 0 3px var(--attention); }
+  .notification-permission .accessibility-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 
 /* The mailbox with one device: a conversation, then the composer. Mine on the right, theirs on the left. */
@@ -2087,8 +2566,9 @@ h1:focus { outline: none; }
 .mailbox-checked { display: inline-block; min-width: calc(var(--bell-age-width, 11ch) + 8ch); color: var(--secondary); }
 .mailbox-note .text-link { margin-inline-start: 4px; }
 .mailbox-note[hidden] { display: none; }
-.mailbox-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.mailbox-list > li { display: grid; justify-items: start; gap: 4px; max-width: 100%; transition: opacity .2s ease; }
+/* Columns that never grow past the window: Safari 15 sizes an auto column to its widest unbroken line, such as an API key. */
+.mailbox-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.mailbox-list > li { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; min-width: 0; max-width: 100%; transition: opacity .2s ease; }
 .mailbox-list > li[data-mine] { justify-items: end; }
 .mailbox-line { display: flex; align-items: center; gap: 4px; max-width: 86%; min-width: 0; }
 .mailbox-list > li[data-mine] .mailbox-line { flex-direction: row-reverse; }
@@ -2106,7 +2586,8 @@ h1:focus { outline: none; }
 /* What still arrives is a ghost until it is whole. */
 .mailbox-list > li[data-ghost] .mailbox-bubble { border-style: dashed; border-color: var(--line); opacity: .55; }
 .mailbox-list > li[data-failed] .mailbox-status { color: var(--pending-color); }
-.mailbox-text { margin: 0; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* `word-break: break-word` breaks a long key on the WebKit of macOS 12 too, where `anywhere` may be missing. */
+.mailbox-text { min-width: 0; margin: 0; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; user-select: text; }
 .mailbox-text[hidden], .mailbox-file[hidden], .mailbox-bar[hidden] { display: none; }
 .mailbox-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mailbox-file-icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; color: var(--secondary); }
@@ -2170,6 +2651,12 @@ h1:focus { outline: none; }
 }
 .mailbox-composer .icon-button { width: 34px; height: 34px; }
 .mailbox-composer .icon-button.outlined { border: 1px solid var(--line); }
+/* A secret is typed masked. Its toggle shows a closed lock in the accent while it is on. */
+.mailbox-composer textarea[data-secret] { -webkit-text-security: disc; }
+#mailbox-secret [data-secret-icon="on"], #mailbox-secret[aria-pressed="true"] [data-secret-icon="off"] { display: none; }
+#mailbox-secret[aria-pressed="true"] [data-secret-icon="on"] { display: block; }
+#mailbox-secret[aria-pressed="true"] { border-color: var(--choice); color: var(--choice); }
+.mailbox-secret-tip[data-tip]::after { width: 220px; white-space: normal; }
 .mailbox-send { background: var(--choice); color: var(--choice-ink); }
 .mailbox-send:hover:enabled { background: var(--choice-hover); color: var(--choice-ink); }
 .mailbox-error { margin: 0; color: var(--pending-color); font-size: 12.5px; }
@@ -2180,3 +2667,100 @@ h1:focus { outline: none; }
 .mailbox-footer-actions { display: flex; flex: none; align-items: center; gap: 12px; }
 .mailbox-footer-actions .accessibility-button { margin: 0; }
 .mailbox-footer .text-link:disabled { opacity: .45; cursor: default; }
+/* A copied line with a key of its own shows under the command while it lives: when, the masked line, and Revoke. */
+.copy-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.copy-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 30px; border-top: 1px solid var(--hairline); }
+.copy-list time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.copy-line { overflow: hidden; color: var(--secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-command-main > code[data-muted] { color: var(--secondary); }
+
+/* A client card keeps one size: its name, the chip of its route, one status line, then Quick start, copy, and Open. */
+.tool-catalog > .proxy-app-card {
+  grid-template-areas:
+    "name name name"
+    "chip chip chip"
+    "status status status"
+    "include . power";
+  gap: 8px;
+}
+.route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
+.route-chip-tip { display: block; }
+.route-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  transition: border-color .16s ease;
+}
+.route-chip:hover:enabled, .route-chip[aria-expanded="true"] { border-color: var(--secondary); }
+.route-chip:disabled { color: var(--secondary); }
+.route-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--secondary); transition: background-color var(--selection-duration) var(--selection-easing); }
+.route-chip-dot[data-state="ok"] { background: var(--online); }
+.route-chip-dot[data-state="warning"] { background: var(--pending-color); }
+.route-chip-text { flex: 1; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.route-chip > .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
+.route-chip[aria-expanded="true"] > .lucide { transform: rotate(180deg); }
+/* The route list of one card, in its own window. The list scrolls inside, so a long one never makes the panel scroll. */
+.route-window { grid-template-rows: auto auto minmax(0, 1fr); width: min(460px, 100%); }
+.route-window > .setting-note { margin-top: -6px; }
+.route-window-body { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -6px; padding-inline: 6px; }
+.route-window-body .route-list { padding: 0; border: 0; }
+.route-window-body .route-options { padding-inline-start: 0; }
+.route-window-body .route-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); }
+.route-window-body .route-heading { padding-inline-start: 10px; color: var(--secondary); font-size: 12px; }
+.route-window-body .route-option { gap: 8px; min-height: 32px; padding: 4px 8px; }
+.route-window-body .route-hint { max-width: 22ch; font-size: 12px; }
+.route-power-tip[hidden] { display: none; }
+.route-line:has(> .route-power-tip[hidden]) { grid-template-columns: minmax(0, 1fr); }
+/* One line, always there. A long one ends with an ellipsis, and its tip says it in full. */
+.proxy-card-status-tip { grid-area: status; position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 18px; pointer-events: none; }
+.proxy-card-status-tip[data-tip] { z-index: 3; pointer-events: auto; }
+.proxy-card-status-tip[data-tip]::after { right: auto; left: 0; }
+.proxy-app-card:has(.proxy-card-status-tip:is(:hover, :focus-visible)) { z-index: 4; }
+.proxy-card-status-tip > .lucide { display: none; flex: none; width: 14px; height: 14px; color: var(--pending-color); }
+.proxy-card-status-tip[data-warning] > .lucide { display: block; }
+.proxy-card-status { min-width: 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-card-status-tip[data-warning] .proxy-card-status { color: var(--pending-color); }
+.proxy-card-actions { grid-area: power; position: relative; z-index: 2; display: flex; align-items: center; justify-self: end; gap: 8px; }
+.proxy-card-actions .icon-button { width: 32px; height: 30px; border: 1px solid var(--line); }
+.proxy-card-actions .proxy-card-open { grid-area: auto; }
+.route-models-row { grid-template-columns: 20px minmax(0, 1fr); align-items: start; }
+.route-models-row > .lucide { margin-top: 2px; }
+
+/* With no server anywhere, a banner over the cards says how to get one. */
+.proxy-empty-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--glass);
+}
+.proxy-empty-art { display: flex; align-items: flex-end; gap: 2px; padding-inline-end: 16px; border-inline-end: 1px solid var(--line); color: var(--secondary); }
+.proxy-empty-art .lucide { width: 26px; height: 26px; }
+.proxy-empty-art .lucide + .lucide { width: 20px; height: 20px; }
+.proxy-empty-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.proxy-empty-text strong { font-size: 15px; }
+.proxy-empty-actions { display: flex; flex: none; gap: 8px; }
+.access-action.outline { border: 1px solid var(--choice); background: transparent; color: var(--choice); }
+.access-action.outline:hover:enabled { background: var(--glass); }
+@media (max-width: 760px) { .proxy-empty-banner { flex-wrap: wrap; } .proxy-empty-art { display: none; } }
+
+#proxy-passthrough-card .provider-card-note, .provider-card .provider-card-note { min-height: 1.3em; }
+/* In the list, a check mark and Test again take room only when they have something to say. */
+.route-window-body .route-tls[data-state="none"] { display: none; }
+.route-window-body .route-end:not([data-tls="inspected"], [data-tls="unchecked"]) .route-tls-again-tip { display: none; }
+.route-window-body .route-heading .route-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long device name never widens the list: every level takes the list's width and no more. */
+.route-window-body :is(.route-list, .route-group, .route-options, .route-item) { grid-template-columns: minmax(0, 1fr); }
+.route-window-body .route-devices { display: grid; grid-template-columns: minmax(0, 1fr); }

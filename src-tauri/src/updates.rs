@@ -82,20 +82,9 @@ async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     if changed {
         let _ = app.emit_to("main", "available-update-changed", ());
     }
-    // The bell lists each new version once, also after a restart.
-    if let Some(version) = found {
-        crate::inbox::record(
-            app,
-            crate::inbox::NewEntry {
-                kind: crate::inbox::Kind::Update,
-                key: "notifyUpdate".into(),
-                params: [("version".to_owned(), version), ("detail".to_owned(), "restartToUpdate".to_owned())]
-                    .into(),
-                route: Some("settings".into()),
-            },
-            crate::inbox::Alert::Yes,
-            crate::inbox::Repeat::Once,
-        );
+    // The bell holds one entry for the newest version, and none once no update waits.
+    if changed {
+        crate::inbox::set_update(app, found.as_deref());
     }
     Ok(())
 }

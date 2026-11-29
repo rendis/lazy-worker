@@ -121,6 +121,10 @@ pub struct RemoteAccess {
     pub user_allowed: Option<bool>,
     /// True while our own drop-in file is in the SSH server configuration.
     pub managed_file: bool,
+    /// True while that file holds the text of this version. An older text gets the same prompt again.
+    pub managed_current: bool,
+    /// True when every check of SSH protection passed. See `remote::access::protected`.
+    pub ssh_protected: bool,
     /// The major version of macOS, which decides what the System Settings guide shows.
     pub macos_major: Option<u32>,
 }
@@ -134,6 +138,8 @@ impl RemoteAccess {
             password_login: PasswordLogin::Unknown,
             user_allowed: None,
             managed_file: false,
+            managed_current: false,
+            ssh_protected: false,
             macos_major: None,
         }
     }
@@ -173,8 +179,21 @@ pub struct Remote {
     pub added: u64,
     /// Nothing until the first reachability check ends.
     pub online: Option<bool>,
+    /// Why a device that is there does not let this Mac in: `denied` (it removed this Mac) or
+    /// `remoteOff` (its remote access is off). Nothing otherwise.
+    pub refusal: Option<&'static str>,
     pub tools: Vec<()>,
     pub apps: RemoteApps,
+    /// What this Mac keeps back from the device, as its hub. It shares the rest of what is on.
+    #[cfg(unix)]
+    pub share: crate::remote::controlled::Share,
+    /// Links up to the device now, one for each service shared with it.
+    pub share_channels: usize,
+    /// The services shared with the device now: what is on here, less what is kept back.
+    pub share_services: usize,
+    /// What this Mac can bridge to the device from the other devices it controls, kept back or not.
+    #[cfg(unix)]
+    pub share_bridged: Vec<crate::remote::hub::BridgeChoice>,
 }
 
 /// `pinned` holds bundle identifiers. The view reads the list itself, because it changes while the view is open.
@@ -195,10 +214,15 @@ impl Remote {
             port: device.port,
             added: device.added,
             online,
+            refusal: None,
             tools: Vec::new(),
             apps: RemoteApps {
                 pinned: device.pinned.clone(),
             },
+            share: device.share.clone(),
+            share_channels: 0,
+            share_services: 0,
+            share_bridged: Vec::new(),
         }
     }
 }
@@ -221,16 +245,18 @@ pub struct Controller {
     pub files: Option<FilesView>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControllerPermissions {
-    pub control: bool,
-    pub applications: bool,
-    pub actions: bool,
+    /// Full control, Custom with its list, or Paired only.
+    pub level: crate::capabilities::Level,
     pub screen: bool,
+    /// Whether the level grants the mailbox, so the row shows its button.
     pub mailbox: bool,
     pub shell: bool,
     pub files: bool,
+    /// The list that choosing Custom brings back: the last one, or the one a pairing offers.
+    pub custom: Vec<crate::capabilities::Capability>,
 }
 
 #[cfg(unix)]
@@ -253,13 +279,16 @@ impl Controller {
             last_access: peer.last_access,
             connected,
             permissions: ControllerPermissions {
-                control: peer.permissions.control,
-                applications: peer.permissions.applications,
-                actions: peer.permissions.actions,
+                level: peer.permissions.level.clone(),
                 screen: peer.permissions.screen,
-                mailbox: peer.permissions.mailbox,
+                mailbox: peer.permissions.allows(crate::capabilities::Capability::Mailbox),
                 shell: peer.permissions.shell,
+
                 files: files.is_some(),
+                custom: peer.permissions.custom.clone().unwrap_or_else(|| match crate::capabilities::Level::pairing_default() {
+                    crate::capabilities::Level::Custom { capabilities } => capabilities,
+                    _ => Vec::new(),
+                }),
             },
             shell: peer
                 .shell_until
@@ -295,6 +324,42 @@ impl Socket {
 pub struct Overview {
     pub this_device: ThisDevice,
     pub devices: Vec<Remote>,
+    /// The devices this Mac forgot while they were out of reach, which it still asks to take its
+    /// key out. The person can bring one back or drop the request.
+    pub leaving: Vec<Leaving>,
+    /// How many of `devices` get each service of this Mac while it is on, as the Proxy cards say it.
+    pub shared: ShareCounts,
+}
+
+/// A device that this Mac forgot while it was out of reach, by its name and kind.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leaving {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+}
+
+/// How many of the devices this Mac controls get each of its services while it is on here: every
+/// device that does not keep it back in its share. Sharing is on by default, so a new device counts.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareCounts {
+    pub pass_through: usize,
+    /// By the id of each provider server of this Mac.
+    pub providers: std::collections::BTreeMap<String, usize>,
+}
+
+impl ShareCounts {
+    pub fn new(shares: &[&crate::remote::controlled::Share], providers: &[String]) -> Self {
+        Self {
+            pass_through: shares.iter().filter(|share| !share.no_pass_through).count(),
+            providers: providers
+                .iter()
+                .map(|id| (id.clone(), shares.iter().filter(|share| share.covers_provider(id)).count()))
+                .collect(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -310,6 +375,10 @@ pub struct ThisDevice {
     /// The home folder of this user, shown where the person shares it.
     pub home: Option<String>,
     pub controllers: Vec<Controller>,
+    /// What a level can grant, in the order and the modules of the capability window.
+    pub capabilities: Vec<crate::capabilities::Declared>,
+    /// The level a pairing window offers first.
+    pub pairing_level: crate::capabilities::Level,
     pub socket: Socket,
     /// Changes to `~/.ssh/authorized_keys` that happened while a device had a shell, until dismissed.
     pub warnings: Vec<KeysWarning>,
@@ -351,8 +420,11 @@ pub struct Stores {
     pub socket: Socket,
     pub pairing: Pairing,
     pub devices: Vec<Remote>,
+    pub leaving: Vec<Leaving>,
     pub warnings: Vec<KeysWarning>,
     pub home: Option<String>,
+    /// The ids of the provider servers of this Mac, which the share counts name.
+    pub providers: Vec<String>,
 }
 
 /// This device by its name and kind. It runs commands, so call it off the main thread.
@@ -374,10 +446,14 @@ pub fn overview(stores: Stores, remote_access: RemoteAccess) -> Overview {
             account: None,
             home: stores.home,
             controllers: stores.controllers,
+            capabilities: crate::capabilities::registry(),
+            pairing_level: crate::capabilities::Level::pairing_default(),
             socket: stores.socket,
             warnings: stores.warnings,
         },
+        shared: ShareCounts::new(&stores.devices.iter().map(|device| &device.share).collect::<Vec<_>>(), &stores.providers),
         devices: stores.devices,
+        leaving: stores.leaving,
     }
 }
 
@@ -401,6 +477,25 @@ fn name_from_output(output: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_service_counts_the_devices_that_do_not_keep_it_back() {
+        use crate::remote::controlled::Share;
+        let providers = ["p-kimi".to_owned(), "p-glm".to_owned()];
+        // No device: nothing is shared with anyone.
+        let none = ShareCounts::new(&[], &providers);
+        assert_eq!(none.pass_through, 0);
+        assert_eq!(none.providers.values().copied().collect::<Vec<_>>(), [0, 0]);
+        // Sharing is on by default, so two new devices get everything.
+        let all = Share::default();
+        let kept = Share { no_pass_through: true, no_providers: vec!["p-kimi".into()], ..Default::default() };
+        let counts = ShareCounts::new(&[&all, &all], &providers);
+        assert_eq!((counts.pass_through, counts.providers["p-kimi"]), (2, 2));
+        // A device that keeps something back is not counted for it, and still is for the rest.
+        let counts = ShareCounts::new(&[&all, &kept, &all], &providers);
+        assert_eq!(counts.pass_through, 2);
+        assert_eq!((counts.providers["p-kimi"], counts.providers["p-glm"]), (2, 3));
+    }
 
     #[test]
     fn a_power_report_with_an_internal_battery_is_a_laptop() {
@@ -440,6 +535,8 @@ mod tests {
                     password_login: PasswordLogin::Blocked,
                     user_allowed: None,
                     managed_file: true,
+                    managed_current: true,
+                    ssh_protected: true,
                     macos_major: Some(26),
                 },
                 pairing: Pairing {
@@ -450,19 +547,25 @@ mod tests {
                 account: Some("me".into()),
                 home: Some("/Users/me".into()),
                 controllers: Vec::new(),
+                capabilities: crate::capabilities::registry(),
+                pairing_level: crate::capabilities::Level::pairing_default(),
                 socket: Socket::unavailable("x"),
+
                 warnings: Vec::new(),
             },
             devices: Vec::new(),
+            leaving: Vec::new(),
+            shared: ShareCounts::new(&[], &["p-kimi".into()]),
         })
         .unwrap();
+        assert_eq!(value["shared"], serde_json::json!({"passThrough": 0, "providers": {"p-kimi": 0}}));
         assert_eq!(value["thisDevice"]["name"], "Studio");
         assert_eq!(value["thisDevice"]["kind"], "laptop");
         assert_eq!(
             value["thisDevice"]["remoteAccess"],
             serde_json::json!({
                 "remoteLogin": "on", "passwordLogin": "blocked", "userAllowed": null, "managedFile": true,
-                "macosMajor": 26
+                "managedCurrent": true, "sshProtected": true, "macosMajor": 26
             })
         );
         assert_eq!(

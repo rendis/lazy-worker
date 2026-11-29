@@ -1,6 +1,8 @@
 import { desktop, type AppNotification } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
 import { age, type AgeUnit } from "./time";
+import { mountWindow } from "./windows";
+import { fill } from "./dom";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -11,17 +13,17 @@ const kindIcons: Record<AppNotification["kind"], string> = {
 /** Characters to reserve for the age of a row. Its longest text is `hace 99 min`. */
 export const BELL_AGE_WIDTH = 11;
 
-function fill(text: string, values: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match));
-}
-
 function isMessage(key: string): key is Message {
   return Object.prototype.hasOwnProperty.call(messages.en, key);
 }
 
 type Row = { root: HTMLLIElement; title: HTMLElement; detail: HTMLElement; time: HTMLElement; entry: AppNotification };
 
-/** The bell in the title bar and its window. It lists only what is still new. Text that a device sent is set as text only. */
+/**
+ * The bell in the title bar and its window. It is live, not a history: an entry that states something still true
+ * (`live`) stays until that ends, and news goes once the person has seen it, when the window closes. Text that a
+ * device sent is set as text only.
+ */
 export function mountBell({ translate, language, refreshIcons, navigate }: {
   translate: (message: Message) => string;
   language: () => Language;
@@ -83,9 +85,9 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     rowButton.append(kind, text, time);
     rowButton.addEventListener("click", () => {
       const current = rows.get(entry.id)?.entry ?? entry;
-      // Opened, it is no longer new.
-      void desktop.dismissNotifications([current.id]).catch(() => {});
-      setOpen(false);
+      // Opened, news is no longer new. A live entry stays until what it states ends.
+      if (!current.live) void desktop.dismissNotifications([current.id]).catch(() => {});
+      dialog.close();
       if (current.route && current.route !== "bell") navigate(current.route);
     });
     root.append(rowButton);
@@ -142,6 +144,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
       if (current !== revision) return;
       entries = next;
       render();
+      if (dialog.isOpen()) markSeen();
     } catch {
       // The bell keeps what it showed. The next change reads it again.
     }
@@ -153,30 +156,35 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     (open ? clearCancel : clear).focus();
   }
 
-  function setOpen(open: boolean): void {
-    if (overlay.hasAttribute("data-open") === open) return;
-    overlay.toggleAttribute("data-open", open);
-    overlay.inert = !open;
-    button.setAttribute("aria-expanded", String(open));
-    if (open) {
-      idle.hidden = false;
-      confirm.hidden = true;
-      // The ages move on while the window is closed.
-      for (const row of rows.values()) row.time.textContent = elapsed(row.entry.at);
-      list.scrollTop = 0;
-      close.focus();
-    } else {
-      button.focus();
-    }
+  /** The news that the open window showed. It goes when the window closes. */
+  const seen = new Set<string>();
+  function markSeen(): void {
+    for (const entry of entries) if (!entry.live) seen.add(entry.id);
+  }
+  const dialog = mountWindow(overlay, close, {
+    onClose: () => {
+      button.setAttribute("aria-expanded", "false");
+      const ids = [...seen].filter(id => entries.some(entry => entry.id === id));
+      seen.clear();
+      if (ids.length) void desktop.dismissNotifications(ids).catch(() => {});
+    },
+  });
+  function setOpen(): void {
+    if (dialog.isOpen()) return;
+    button.setAttribute("aria-expanded", "true");
+    idle.hidden = false;
+    confirm.hidden = true;
+    // The ages move on while the window is closed.
+    for (const row of rows.values()) row.time.textContent = elapsed(row.entry.at);
+    list.scrollTop = 0;
+    dialog.open(button, close);
+    markSeen();
   }
 
   button.addEventListener("click", () => {
-    setOpen(true);
+    setOpen();
     void refresh();
   });
-  close.addEventListener("click", () => setOpen(false));
-  overlay.addEventListener("click", event => { if (event.target === overlay) setOpen(false); });
-  overlay.addEventListener("keydown", event => { if (event.key === "Escape") setOpen(false); });
   clear.addEventListener("click", () => showConfirm(true));
   clearCancel.addEventListener("click", () => showConfirm(false));
   clearYes.addEventListener("click", () => {
@@ -190,7 +198,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     render,
     refresh,
     open(): void {
-      setOpen(true);
+      setOpen();
       void refresh();
     },
   };

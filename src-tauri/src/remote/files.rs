@@ -21,7 +21,7 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -36,6 +36,8 @@ const MAX_PATH: usize = 4096;
 const MAX_NAME: usize = 255;
 /// The most entries that one listing returns.
 const MAX_LIST: usize = 5000;
+/// The most bytes of entries in one listing, so the answer stays well under the 1 MiB response cap.
+const MAX_LIST_BYTES: usize = 768 * 1024;
 /// The most entries that a recursive delete removes.
 const DELETE_CAP: usize = 10_000;
 const MAX_UPLOADS_PER_PEER: usize = 4;
@@ -239,6 +241,9 @@ pub struct Files {
     pub name: String,
     /// Paths that are never shared: the data of this app and the SSH keys. Canonical when they exist.
     pub protected: Vec<PathBuf>,
+    /// Paths that are read but never changed, because the system runs what they hold: shell startup
+    /// files, login items, and git settings. See `startup_paths`.
+    pub startup: Vec<PathBuf>,
     pub uploads: Arc<Uploads>,
     pub log: Option<Arc<Log>>,
 }
@@ -251,8 +256,21 @@ impl Files {
             .ok_or("filesRootUnknown")
     }
 
+    /// Whether a path is a protected path or lies inside one. The disk may ignore letter case, so
+    /// the names are compared folded, and an entry that exists is also compared by its real path.
     fn is_protected(&self, path: &Path) -> bool {
-        self.protected.iter().any(|protected| path.starts_with(protected))
+        is_protected(&self.protected, path)
+    }
+
+    /// Whether removing or moving `path` would remove or move a protected or startup path, the path
+    /// itself or one below it.
+    fn holds_protected(&self, path: &Path) -> bool {
+        holds(&self.protected, path) || holds(&self.startup, path)
+    }
+
+    /// Whether a write may not touch `path`: it is protected, or a startup path, or inside one.
+    fn is_unwritable(&self, path: &Path) -> bool {
+        self.is_protected(path) || is_protected(&self.startup, path)
     }
 
     /// The folder or file at a path, as a canonical path that lies inside the root and is not
@@ -339,6 +357,8 @@ impl Files {
         let folder = self.folder(&root, path)?;
         let mut entries = Vec::new();
         let mut truncated = false;
+        // `{"entries":[],"truncated":false}` and the commas between entries.
+        let mut bytes = 32;
         for item in fs::read_dir(&folder).map_err(|error| io_code(&error))? {
             let Ok(item) = item else { continue };
             let Some(name) = item.file_name().to_str().map(str::to_owned) else { continue };
@@ -359,16 +379,18 @@ impl Files {
             if self.is_protected(&target) {
                 continue;
             }
-            if entries.len() >= MAX_LIST {
-                truncated = true;
-                break;
-            }
-            entries.push(json!({
+            let entry = json!({
                 "name": name,
                 "kind": kind,
                 "size": if kind == "file" { meta.len() } else { 0 },
                 "modified": modified(&meta),
-            }));
+            });
+            bytes += serde_json::to_vec(&entry).map_or(usize::MAX, |text| text.len()) + 1;
+            if entries.len() >= MAX_LIST || bytes > MAX_LIST_BYTES {
+                truncated = true;
+                break;
+            }
+            entries.push(entry);
         }
         entries.sort_by_cached_key(|entry| {
             (
@@ -426,7 +448,7 @@ impl Files {
         let root = self.root(root)?;
         let folder = self.folder(&root, path)?;
         let dest = folder.join(name);
-        if self.is_protected(&dest) {
+        if self.is_unwritable(&dest) {
             return Err("filesProtected");
         }
         match fs::symlink_metadata(&dest) {
@@ -447,9 +469,28 @@ impl Files {
         if mine >= MAX_UPLOADS_PER_PEER {
             return Err("filesTooManyUploads");
         }
+        let live: Vec<PathBuf> = map
+            .values()
+            .map(|upload| upload.lock().unwrap_or_else(|e| e.into_inner()).temp.clone())
+            .collect();
+        sweep_partials(&folder, &live);
+        // The bytes that the running uploads still write, on any disk. Counting them all is simple
+        // and errs on the safe side.
+        let pending: u64 = map
+            .values()
+            .map(|upload| {
+                let upload = upload.lock().unwrap_or_else(|e| e.into_inner());
+                upload.size.saturating_sub(upload.written)
+            })
+            .sum();
+        if !has_room(free_space(&folder), size, pending) {
+            return Err("filesNoSpace");
+        }
+        // Private while it is written, and after: only this user reads what another device sent.
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&temp)
             .map_err(|error| io_code(&error))?;
@@ -551,7 +592,7 @@ impl Files {
         let root = self.root(root)?;
         let folder = self.folder(&root, path)?;
         let created = folder.join(name);
-        if self.is_protected(&created) {
+        if self.is_unwritable(&created) {
             return Err("filesProtected");
         }
         fs::create_dir(&created).map_err(|error| io_code(&error))?;
@@ -568,7 +609,8 @@ impl Files {
         let (parent, old) = self.child(&root, path)?;
         let from = parent.join(&old);
         let to = parent.join(name);
-        if self.is_protected(&from) || self.is_protected(&to) {
+        // A folder that holds a protected path keeps its name too: moving it would free the old path.
+        if self.holds_protected(&from) || self.is_unwritable(&from) || self.is_unwritable(&to) {
             return Err("filesProtected");
         }
         let meta = fs::symlink_metadata(&from).map_err(|error| io_code(&error))?;
@@ -601,14 +643,14 @@ impl Files {
         // The entry itself is not followed: a link is removed, never what it points to.
         let (parent, name) = self.child(&root, path)?;
         let target = parent.join(&name);
-        if self.is_protected(&target) {
+        if self.is_unwritable(&target) {
             return Err("filesProtected");
         }
         let meta = fs::symlink_metadata(&target).map_err(|error| io_code(&error))?;
         let size = meta.is_file().then(|| meta.len());
         if meta.is_dir() {
             if recursive {
-                if self.protected.iter().any(|protected| protected.starts_with(&target)) {
+                if self.holds_protected(&target) {
                     return Err("filesProtected");
                 }
                 let mut seen = 0;
@@ -627,6 +669,48 @@ impl Files {
     }
 }
 
+/// The space that an upload leaves free on its disk, so another device can never fill it.
+const DISK_RESERVE: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Whether `size` more bytes, after the `pending` bytes of the running uploads, still leave the
+/// reserve free. A disk that does not say how much is free is not written.
+fn has_room(free: Option<u64>, size: u64, pending: u64) -> bool {
+    free.is_some_and(|free| free >= size.saturating_add(pending).saturating_add(DISK_RESERVE))
+}
+
+/// The bytes that this user may still write on the disk of a folder.
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    // SAFETY: the struct is plain data, so all zeros is a valid value.
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the path ends with a zero, and `stats` outlives the call.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stats) } != 0 {
+        return None;
+    }
+    u64::from(stats.f_bavail).checked_mul(stats.f_frsize)
+}
+
+/// Removes the partial files in a folder that a crash or a forced quit left: our name, a plain
+/// file, idle past `UPLOAD_IDLE`, and not one of the uploads that run now.
+fn sweep_partials(folder: &Path, live: &[PathBuf]) {
+    let Ok(entries) = fs::read_dir(folder) else { return };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_prefix(".lw-upload-")?.strip_suffix(".part")) else {
+            continue;
+        };
+        let path = entry.path();
+        let ours = id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let idle = fs::symlink_metadata(&path).is_ok_and(|meta| {
+            meta.is_file() && meta.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= UPLOAD_IDLE))
+        });
+        if ours && idle && !live.contains(&path) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 /// Counts what a recursive delete would remove, and stops at the cap. Links are not followed.
 fn count_entries(folder: &Path, seen: &mut usize) -> Result<(), &'static str> {
     for item in fs::read_dir(folder).map_err(|error| io_code(&error))? {
@@ -642,9 +726,78 @@ fn count_entries(folder: &Path, seen: &mut usize) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The paths that are never shared. Existing ones are made canonical.
-pub fn protected_paths(config_dir: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
-    let candidates = config_dir.map(Path::to_path_buf).into_iter().chain(home.map(|home| home.join(".ssh")));
+/// A path with its letters folded to lower case, the way a case-insensitive disk compares names.
+/// It is used only to compare, so a case-sensitive disk at most refuses a few more names.
+fn fold(path: &Path) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().to_lowercase())
+}
+
+/// The real path of an entry that exists, with the names as the disk holds them. A link is the
+/// entry itself, so only its folder is resolved.
+fn real_entry(path: &Path) -> Option<PathBuf> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        let parent = fs::canonicalize(path.parent()?).ok()?;
+        return Some(parent.join(path.file_name()?));
+    }
+    fs::canonicalize(path).ok()
+}
+
+/// Whether a path is one of `listed` or lies above one of them, compared as `is_protected` does.
+fn holds(listed: &[PathBuf], path: &Path) -> bool {
+    is_protected(listed, path) || {
+        let folded = fold(path);
+        let real = real_entry(path).map(|real| fold(&real));
+        listed.iter().map(|listed| fold(listed)).any(|listed| {
+            listed.starts_with(&folded) || real.as_ref().is_some_and(|real| listed.starts_with(real))
+        })
+    }
+}
+
+/// The places in the home folder whose contents the system runs as the user: shell startup files,
+/// login items, and git settings (a hook or `core.fsmonitor` runs a command). Another device may
+/// read them but never change them, so Files cannot become a shell. Not every such place can be
+/// listed, so a read-and-write grant on the home folder still warns that it can run programs.
+pub fn startup_paths(home: Option<&Path>) -> Vec<PathBuf> {
+    const NAMES: &[&str] = &[
+        ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout",
+        ".bash_profile", ".bashrc", ".bash_login", ".bash_logout", ".profile",
+        ".login", ".logout", ".cshrc", ".tcshrc", ".kshrc",
+        ".config/fish", ".config/autostart", ".config/git", ".gitconfig",
+        "Library/LaunchAgents",
+        "Library/Application Support/com.apple.backgroundtaskmanagementagent",
+    ];
+    let Some(home) = home else { return Vec::new() };
+    let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    NAMES.iter().map(|name| home.join(name)).collect()
+}
+
+/// Whether a path is one of the protected paths or lies inside one, compared folded and, when the
+/// entry exists, by its real path too.
+fn is_protected(protected: &[PathBuf], path: &Path) -> bool {
+    let folded = fold(path);
+    let real = real_entry(path).map(|real| fold(&real));
+    protected.iter().map(|protected| fold(protected)).any(|protected| {
+        folded.starts_with(&protected) || real.as_ref().is_some_and(|real| real.starts_with(&protected))
+    })
+}
+
+/// The paths that are never shared: the app's data, the SSH keys, and the app itself, whose
+/// program every `authorized_keys` line runs. `app` is the running program; its `.app` bundle is
+/// protected whole. Existing paths are made canonical.
+pub fn protected_paths(config_dir: Option<&Path>, home: Option<&Path>, app: Option<&Path>) -> Vec<PathBuf> {
+    let app = app.map(|program| {
+        program
+            .ancestors()
+            .find(|folder| folder.extension().is_some_and(|extension| extension == "app"))
+            .unwrap_or(program)
+            .to_path_buf()
+    });
+    let candidates = config_dir
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(home.map(|home| home.join(".ssh")))
+        .chain(app);
     candidates
         .map(|path| fs::canonicalize(&path).unwrap_or(path))
         .collect()
@@ -671,12 +824,18 @@ pub fn check_folders(
             _ if folder.starts_with('/') => PathBuf::from(folder),
             _ => return Err("filesFolderInvalid"),
         };
+        // The default folder is made for the grant, so only the owner may open it.
         if home.is_some_and(|home| path == home.join("Lazy Worker")) && !path.exists() {
-            fs::create_dir(&path).map_err(|_| "filesFolderInvalid")?;
+            fs::DirBuilder::new().mode(0o700).create(&path).map_err(|_| "filesFolderInvalid")?;
         }
         let canonical = fs::canonicalize(&path).map_err(|_| "filesFolderInvalid")?;
-        if !canonical.is_dir() || canonical == Path::new("/") || protected.iter().any(|p| canonical.starts_with(p)) {
+        if !canonical.is_dir() || canonical == Path::new("/") || is_protected(protected, &canonical) {
             return Err("filesFolderInvalid");
+        }
+        // The home folder, and a folder above it, have their own choice with its own warning.
+        let real_home = home.map(|home| fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()));
+        if real_home.is_some_and(|home| fold(&home).starts_with(fold(&canonical))) {
+            return Err("filesFolderHoldsHome");
         }
         let text = canonical.to_str().ok_or("filesFolderInvalid")?.to_owned();
         if !checked.contains(&text) {
@@ -688,7 +847,7 @@ pub fn check_folders(
 
 /// Opens Privacy & Security at Full Disk Access. It changes nothing: the person turns the switch.
 pub fn open_full_disk_access() -> Result<(), &'static str> {
-    let opened = std::process::Command::new("/usr/bin/open")
+    let opened = crate::spawn::command("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         .stdin(std::process::Stdio::null())
         .status()
@@ -838,6 +997,7 @@ mod tests {
             peer: "0123456789abcdef0123456789abcdef".to_owned(),
             name: "Laptop".to_owned(),
             protected,
+            startup: Vec::new(),
             uploads: Arc::new(Uploads::default()),
             log: None,
         }
@@ -916,6 +1076,33 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_leaves_room_on_the_disk() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert!(has_room(Some(20 * GIB), 4 * GIB, 0));
+        assert!(!has_room(Some(8 * GIB), 4 * GIB, 0), "less than the reserve would stay");
+        assert!(!has_room(Some(12 * GIB), 4 * GIB, 4 * GIB), "the uploads that run count too");
+        assert!(!has_room(None, 1, 0), "a disk that does not say is not filled");
+        assert!(free_space(Path::new("/")).is_some_and(|free| free > 0));
+        let s = setup("files-room", FilesMode::ReadWrite);
+        assert!(s.begin("", "small.bin", 1).is_ok());
+        s.done();
+    }
+
+    #[test]
+    fn a_listing_of_long_names_stays_inside_one_answer() {
+        let s = setup("files-list-size", FilesMode::Read);
+        let folder = s.shared.join("many");
+        fs::create_dir(&folder).unwrap();
+        for index in 0..4500 {
+            fs::write(folder.join(format!("{index:05}{}", "n".repeat(245))), b"").unwrap();
+        }
+        let listing = s.list("many").unwrap();
+        assert_eq!(listing["truncated"], true);
+        assert!(serde_json::to_vec(&listing).unwrap().len() <= MAX_LIST_BYTES, "the answer fits the response cap");
+        s.done();
+    }
+
+    #[test]
     fn a_path_must_stay_relative_and_clean() {
         let s = setup("files-paths", FilesMode::Read);
         let long_name = "a".repeat(256);
@@ -966,6 +1153,111 @@ mod tests {
         assert_eq!(s.names(""), ["docs", "a.txt"]);
         assert_eq!(s.read("docs", 0, 10), Err("filesIsFolder"));
         s.done();
+    }
+
+    #[test]
+    fn a_protected_path_written_in_another_letter_case_is_still_protected() {
+        let base = fs::canonicalize(scratch("files-protected-case")).unwrap();
+        let ssh = base.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::write(ssh.join("authorized_keys"), b"keys").unwrap();
+        // A protected folder that does not exist yet keeps its name as given.
+        let missing = base.join("com.rendis.lazyworker");
+        let files = files(grant(&[&base], FilesMode::ReadWrite), vec![ssh.clone(), missing.clone()]);
+        let root = roots(&files.grant)[0].id.clone();
+        let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
+        let case_insensitive = base.join(".SSH").exists();
+        for (path, recursive) in [(".SSH", true), (".Ssh", false), (".SSH/authorized_keys", false)] {
+            assert_eq!(
+                call(json!({"command": "deleteEntry", "args": {"root": root, "path": path, "recursive": recursive}})),
+                Err(if case_insensitive || !path.contains('/') { "filesProtected" } else { "filesNotFound" }),
+                "{path}"
+            );
+        }
+        assert!(ssh.join("authorized_keys").exists());
+        // Kelvin sign: one disk folds it to `k`, so it names the same folder.
+        for name in ["COM.RENDIS.LAZYWORKER", "com.rendis.lazywor\u{212a}er"] {
+            assert_eq!(
+                call(json!({"command": "makeFolder", "args": {"root": root, "path": "", "name": name}})),
+                Err("filesProtected"),
+                "{name}"
+            );
+            assert_eq!(
+                call(json!({"command": "beginUpload", "args": {"root": root, "path": "", "name": name, "size": 1}})),
+                Err("filesProtected"),
+                "{name}"
+            );
+        }
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": ".ssh", "name": "keys"}})), Err("filesProtected"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn startup_files_and_login_items_are_read_but_never_changed() {
+        let home = fs::canonicalize(scratch("files-startup")).unwrap();
+        fs::write(home.join(".zshrc"), b"export A=1\n").unwrap();
+        fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        let mut files = files(grant(&[&home], FilesMode::ReadWrite), Vec::new());
+        files.startup = startup_paths(Some(&home));
+        let root = roots(&files.grant)[0].id.clone();
+        let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
+        let upload = |path: &str, name: &str| call(json!({"command": "beginUpload", "args": {"root": root, "path": path, "name": name, "size": 1}}));
+        // Reading stays possible.
+        assert!(call(json!({"command": "readFileChunk", "args": {"root": root, "path": ".zshrc", "offset": 0, "length": 8}})).is_ok());
+        for (path, name) in [("", ".zshrc"), ("", ".ZPROFILE"), ("", ".zshenv"), ("", ".bash_profile"), ("", ".gitconfig"), ("Library/LaunchAgents", "evil.plist")] {
+            assert_eq!(upload(path, name), Err("filesProtected"), "{path}/{name}");
+        }
+        assert_eq!(call(json!({"command": "makeFolder", "args": {"root": root, "path": "", "name": ".config"}})).and(
+            call(json!({"command": "makeFolder", "args": {"root": root, "path": ".config", "name": "fish"}}))), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": ".zshrc", "name": "old"}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": "Documents", "name": ".zshrc"}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "deleteEntry", "args": {"root": root, "path": ".zshrc", "recursive": false}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "deleteEntry", "args": {"root": root, "path": "Library", "recursive": true}})), Err("filesProtected"));
+        // Other files in the home folder are still written.
+        assert!(upload("Documents", "notes.txt").is_ok());
+        assert_eq!(fs::read(home.join(".zshrc")).unwrap(), b"export A=1\n");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_chosen_folder_that_holds_the_home_folder_is_refused() {
+        let base = fs::canonicalize(scratch("files-holds-home")).unwrap();
+        let home = base.join("rendis");
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        let text = |path: &Path| path.to_str().unwrap().to_owned();
+        assert_eq!(check_folders(&[text(&base)], Some(&home), &[]), Err("filesFolderHoldsHome"));
+        assert_eq!(check_folders(&[text(&home)], Some(&home), &[]), Err("filesFolderHoldsHome"));
+        assert!(check_folders(&[text(&home.join("Documents"))], Some(&home), &[]).is_ok());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_app_that_the_forced_command_runs_is_protected() {
+        let base = fs::canonicalize(scratch("files-protected-app")).unwrap();
+        let exe = base.join("Applications/Lazy Worker.app/Contents/MacOS/lazy-worker");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"app").unwrap();
+        let protected = protected_paths(None, None, Some(&exe));
+        assert_eq!(protected, [base.join("Applications/Lazy Worker.app")]);
+        // A program outside a bundle protects itself alone.
+        let loose = base.join("lazy-worker");
+        fs::write(&loose, b"app").unwrap();
+        assert_eq!(protected_paths(None, None, Some(&loose)), [loose.clone()]);
+        let files = files(grant(&[&base], FilesMode::ReadWrite), protected);
+        let root = roots(&files.grant)[0].id.clone();
+        let call = |value: Value| files.run(serde_json::from_value(value).unwrap());
+        let macos = "Applications/Lazy Worker.app/Contents/MacOS";
+        assert_eq!(
+            call(json!({"command": "beginUpload", "args": {"root": root, "path": macos, "name": "lazy-worker", "size": 1}})),
+            Err("filesProtected")
+        );
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": "Applications/Lazy Worker.app", "name": "x.app"}})), Err("filesProtected"));
+        assert_eq!(call(json!({"command": "deleteEntry", "args": {"root": root, "path": "Applications", "recursive": true}})), Err("filesProtected"));
+        // Moving a folder above it would let a new app take its place at the old path.
+        assert_eq!(call(json!({"command": "renameEntry", "args": {"root": root, "path": "Applications", "name": "Old"}})), Err("filesProtected"));
+        assert_eq!(fs::read(&exe).unwrap(), b"app");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1085,6 +1377,29 @@ mod tests {
         }
         assert_eq!(back, data);
         assert_eq!(s.files.uploads.count(), 0);
+        s.done();
+    }
+
+    #[test]
+    fn an_upload_is_private_and_clears_partial_files_that_a_crash_left() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = setup("files-stale", FilesMode::ReadWrite);
+        let stale = s.shared.join(".lw-upload-00000000000000000000000000000000.part");
+        let fresh = s.shared.join(".lw-upload-11111111111111111111111111111111.part");
+        fs::write(&stale, b"left").unwrap();
+        fs::write(&fresh, b"busy").unwrap();
+        let old = std::ffi::CString::new(stale.to_str().unwrap()).unwrap();
+        let hour_ago = libc::timeval { tv_sec: crate::remote::now() as libc::time_t - 3600, tv_usec: 0 };
+        // SAFETY: the path ends with a zero, and both times are valid values.
+        assert_eq!(unsafe { libc::utimes(old.as_ptr(), [hour_ago, hour_ago].as_ptr()) }, 0);
+        let id = s.begin("", "new.bin", 2).unwrap()["uploadId"].as_str().unwrap().to_owned();
+        assert!(!stale.exists(), "a partial file past the idle time goes");
+        assert!(fresh.exists(), "a recent one may belong to an upload of another moment");
+        let part = s.shared.join(format!(".lw-upload-{id}.part"));
+        assert_eq!(fs::metadata(&part).unwrap().permissions().mode() & 0o777, 0o600);
+        s.put(&id, 0, b"ok").unwrap();
+        s.finish(&id).unwrap();
+        assert_eq!(fs::metadata(s.shared.join("new.bin")).unwrap().permissions().mode() & 0o777, 0o600);
         s.done();
     }
 
@@ -1238,6 +1553,7 @@ mod tests {
         .unwrap();
         assert_eq!(checked, [home.join("Lazy Worker").to_str().unwrap(), home.join("Documents").to_str().unwrap()]);
         assert!(home.join("Lazy Worker").is_dir());
+        assert_eq!(fs::metadata(home.join("Lazy Worker")).unwrap().mode() & 0o777, 0o700);
         for bad in [vec![], vec!["/".to_owned()], vec!["relative".to_owned()], vec!["~/Nope".to_owned()], vec![home.join(".ssh").to_str().unwrap().to_owned()], vec!["/a\0b".to_owned()]] {
             assert_eq!(check_folders(&bad, Some(&home), &protected), Err("filesFolderInvalid"), "{bad:?}");
         }

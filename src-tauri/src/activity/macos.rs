@@ -1,3 +1,4 @@
+use crate::preferences::ActivityAwake;
 use std::{
     io::{self, BufRead, BufReader},
     process::{Child, Command, Stdio},
@@ -7,7 +8,7 @@ pub const SUPPORTED: bool = true;
 
 pub(crate) fn helper_command() -> io::Result<Command> {
     let executable = std::env::current_exe()?.with_file_name("activity-helper");
-    Ok(Command::new(executable))
+    Ok(crate::spawn::command(executable))
 }
 
 pub fn accessibility_status() -> &'static str {
@@ -28,7 +29,7 @@ pub fn accessibility_status() -> &'static str {
 }
 
 pub fn request_accessibility() -> Result<(), &'static str> {
-    let status = Command::new("/usr/bin/open")
+    let status = crate::spawn::command("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -42,12 +43,22 @@ pub fn request_accessibility() -> Result<(), &'static str> {
     }
 }
 
+/// The helper holds the sleep assertion for as long as it runs.
+fn awake_argument(awake: ActivityAwake) -> &'static str {
+    match awake {
+        ActivityAwake::Charger => "charger",
+        ActivityAwake::Always => "always",
+    }
+}
+
 pub struct Worker(Child);
 
 impl Worker {
-    pub fn start() -> Result<Self, &'static str> {
+    pub fn start(awake: ActivityAwake) -> Result<Self, &'static str> {
         let child = helper_command()
             .map_err(|_| "workerUnavailable")?
+            .arg("--awake")
+            .arg(awake_argument(awake))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -83,5 +94,31 @@ impl Drop for Worker {
             let _ = self.0.kill();
         }
         let _ = self.0.wait();
+    }
+}
+
+pub struct System;
+
+impl super::Adapter for System {
+    const SUPPORTED: bool = SUPPORTED;
+    type Worker = Worker;
+
+    fn start_worker(awake: ActivityAwake) -> Result<Worker, &'static str> {
+        Worker::start(awake)
+    }
+
+    fn is_running(worker: &mut Worker) -> bool {
+        worker.is_running()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_awake_choice_reaches_the_helper_as_its_own_word() {
+        assert_eq!(awake_argument(ActivityAwake::Charger), "charger");
+        assert_eq!(awake_argument(ActivityAwake::Always), "always");
     }
 }

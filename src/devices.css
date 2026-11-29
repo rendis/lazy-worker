@@ -1,7 +1,13 @@
 /* The Devices view. A device is a row that opens into its details. */
-/* The heading stays at the top of the panel while the devices scroll under it. The offset is measured from the top padding of `main`
-   (33px), so the title keeps 12px above it. A backing fades in only once rows pass under it. */
-.devices-header { position: sticky; z-index: 3; top: -42px; margin-top: -21px; padding-block: 21px 10px; }
+/* The heading stays at the top of the panel while the devices scroll under it. The offset is measured from the top padding of `main`,
+   so the title keeps 12px above it. A backing fades in only once rows pass under it. */
+.devices-header {
+  position: sticky;
+  z-index: 3;
+  top: calc(12px - var(--main-pad-top) - 21px);
+  margin-top: -21px;
+  padding-block: 21px 10px;
+}
 .devices-header::before {
   content: ""; position: absolute; z-index: -1; inset: 0 calc(var(--scrollbar) - var(--content-inset)) 0 calc(-1 * var(--content-inset));
   border-bottom: 1px solid var(--hairline); background: var(--panel); opacity: 0; pointer-events: none;
@@ -23,9 +29,10 @@
 }
 .add-device-button:hover:enabled { background: var(--glass); }
 .add-device-button .lucide { width: 16px; height: 16px; }
+/* The two ways into pairing sit side by side, each with its tip. */
+.devices-actions { display: flex; gap: 8px; }
 .device-list {
   --catalog-power-size: 34px;
-  margin-top: 18px;
   border-top: 1px solid var(--hairline);
 }
 .device { border-bottom: 1px solid var(--hairline); }
@@ -40,8 +47,10 @@
 .device-head:hover { background: var(--glass); }
 /* The toggle covers the row. The row's own buttons sit above it. */
 .device-toggle { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
-.device-toggle:focus-visible { outline-offset: -3px; }
+.device-toggle:focus-visible { --focus-offset: -3px; }
 .device-head .tip { position: relative; z-index: 2; }
+/* A tip that shows rises over the rows under it, whose own tips share its layer. */
+.device-head .tip:is(:hover, :focus-visible, :has(:focus-visible)) { z-index: 3; }
 .device-kind.lucide { flex: none; width: 20px; height: 20px; color: var(--secondary); }
 .device-name { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; font-size: 16px; }
 .device-name > .name-tip { flex: 0 1 auto; cursor: pointer; }
@@ -72,8 +81,22 @@
 .device-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
 .device-state[data-on] { color: var(--text); }
 .device-state[data-on]::before { background: var(--online); opacity: 1; }
+/* A device that is there but does not let this Mac in: it removed this Mac, or its remote access is off. */
+.device-state[data-warning] { color: var(--pending-color); }
+.device-state[data-warning]::before { background: var(--pending-color); opacity: 1; }
+/* A device forgotten while out of reach: dimmed, with its pending state in the pending color. */
+.device[data-leaving] .device-head > :is(.device-kind, .device-name) { opacity: .5; }
+.device-pending { color: var(--pending-color); }
+.device-pending::before { background: var(--pending-color); opacity: 1; }
+/* Its info sits near the end of the row, so its tip opens inward. */
+.device[data-leaving] .option-info[data-tip]::after { left: auto; right: -4px; }
 .device-chevron.lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
 .device-head[data-open] .device-chevron { transform: rotate(90deg); }
+/* A device that refuses this Mac has nothing to open: no hover, a dim name and chevron, and only its own buttons work. */
+.device-head[data-locked]:hover { background: transparent; }
+.device-head > :is(.device-kind, .device-name, .device-chevron) { transition: opacity var(--motion-fast) ease; }
+.device-head[data-locked] > :is(.device-kind, .device-name, .device-chevron) { opacity: .5; }
+.device-head[data-locked] .device-toggle { cursor: default; }
 
 .device-body { margin-inline-start: 13px; }
 .pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
@@ -96,12 +119,42 @@
 }
 .device-row-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .device-row-text strong { font-size: 14.5px; }
-/* A controller row keeps its height: its status is one line too. Its chips take the width they need first. */
-.controller-row .device-row-text { min-width: 120px; }
-/* Two lines of four chips. The row is as high as the two lines and keeps that height, so a controller never changes it. */
-.controller-row { min-height: 76px; }
-.controller-row[data-compact] .chip-label, .permission-chip[data-long] .chip-label { display: none; }
-.controller-row[data-compact] .permission-chips { grid-template-columns: repeat(4, auto); }
+/* One line, always: the name, the level as a choice, the screen and what is granted for a time, then the mailbox and
+   Remove. The name takes the room left. Without room for its least width, the row shows whole words or icons, never cut
+   words: the chips show icons first, then the level too, where Custom keeps its count. Each button keeps its words in
+   its tip. `fit` in `src/devices.ts` picks the stage from widths measured on a copy of the row (`.row-probe`). */
+.controller-row .device-row-text { flex: 1 1 0; min-width: 0; }
+/* With remote access off, a paired Mac cannot connect: a warning says so above the rows, and the rows dim and take no
+   input (`inert`), so no control reads as active. */
+.controller-row { transition: opacity var(--motion-fast) ease; }
+.device-rows[data-paused] .controller-row { opacity: .4; }
+.controllers-paused {
+  display: flex; align-items: center; gap: 12px; margin-block: 8px 6px; padding: 10px 12px 10px 14px;
+  border: 1px solid var(--warning-border); border-radius: 10px; background: var(--warning-panel);
+  color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.4;
+}
+.controllers-paused > .lucide { flex: none; width: 20px; height: 20px; color: var(--warning); }
+.controllers-paused > span { flex: 1; min-width: 0; }
+.controllers-paused > .access-action { flex: none; }
+.controller-row:is([data-compact="chips"], [data-compact="all"]) .chip-label, .permission-chip[data-long] .chip-label,
+.controller-row[data-compact="all"] .level-word { display: none; }
+.controller-row:is([data-compact="chips"], [data-compact="all"]) .permission-chip { padding-inline: 8px; }
+.level-short { display: none; font-variant-numeric: tabular-nums; }
+.level-short > * { grid-area: 1 / 1; }
+.controller-row[data-compact="all"] .level-short { display: grid; }
+.controller-row[data-compact="all"] .level-choice button { padding-inline: 9px; }
+.row-probe { position: absolute; top: 0; left: 0; width: max-content; visibility: hidden; pointer-events: none; }
+/* The last buttons of the row open their tips inward, so the scroll area does not cut them. */
+.controller-row > .tip[data-tip]::after { right: 0; }
+.controller-row .level-choice { flex: none; }
+/* A tip opens toward the room: the first option to the right, the middle one centered, so the scroll area never cuts it. */
+.level-choice > button:first-child.tip[data-tip]::after { right: auto; left: -4px; }
+.level-choice > button:nth-child(2).tip[data-tip]::after { right: auto; left: 50%; transform: translateX(-50%); }
+/* The options share one width, the widest word's. Custom reserves the room of its longest count (`.level-room`), so the
+   level has one width in every row, and the levels and chips of the rows line up. */
+.level-word { display: grid; font-variant-numeric: tabular-nums; }
+.level-word > * { grid-area: 1 / 1; }
+.level-room { visibility: hidden; }
 .controller-row .device-row-text > .setting-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-description[hidden] { display: none; }
@@ -116,8 +169,10 @@
 .app-icon img { display: block; width: 100%; height: 100%; }
 .app-icon .lucide { width: 20px; height: 20px; color: var(--secondary); }
 
-.permission-chips { display: grid; flex: none; grid-template-columns: repeat(4, 120px); gap: 6px; justify-items: stretch; }
-.permission-chips > .tip { display: grid; min-width: 0; }
+/* Flex, not a grid of auto columns: WebKit of macOS 12 keeps the width of a column after its label hides, until a hover
+   lays it out again. */
+.permission-chips { display: flex; flex: none; gap: 6px; }
+.permission-chips > .tip { display: flex; flex: none; min-width: 0; }
 /* A tip is as tall as its hint, and a hidden tip still counts for the scroll area. From the third controller on, tips open upward, so
    they stay inside the panel instead of making it scroll or being cut at its bottom edge. */
 .device-rows > .collapse:nth-child(n+3) > div > .controller-row .tip[data-tip]::after { top: auto; bottom: calc(100% + 8px); }
@@ -144,7 +199,6 @@
 .chip-suffix:empty { display: none; }
 .permission-chip:disabled { opacity: .55; cursor: default; }
 .permission-chip:hover:enabled:not([data-on]) { border-color: var(--secondary); color: var(--text); }
-.permission-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .device-confirm { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
 .device-confirm .setting-note { margin-inline-end: 6px; color: var(--pending-color); white-space: nowrap; }
 .device-cut-confirm .setting-label { color: var(--pending-color); }
@@ -223,12 +277,20 @@
 .access-action:hover:enabled { background: var(--choice-hover); }
 .access-action:disabled { opacity: .6; cursor: default; }
 .access-action .lucide { width: 15px; height: 15px; }
+/* The name of the controller can be long: the label ends in an ellipsis, and the tip holds the whole text. */
+.screen-allow-tip { min-width: 0; max-width: 100%; }
+.screen-allow { max-width: 100%; }
+.screen-allow-label { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .access-action[hidden], .device-end > [hidden] { display: none; }
 .access-action[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .access-action[data-attention] { animation: none; box-shadow: 0 0 0 3px var(--attention); }
+  .access-action[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 .device-access { align-items: start; }
+/* A question in a row of Access takes no more room than a button there: its words wrap, so the state beside it
+   keeps its own lines. */
+.device-access .device-confirm { max-width: 320px; }
+.device-access .device-confirm .setting-note { min-width: 0; white-space: normal; }
 .device-access > .lucide { margin-block-start: 2px; }
 .guide-window { grid-template-rows: auto minmax(0, 1fr) auto; }
 .remote-guide { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
@@ -252,6 +314,19 @@
 .pair-window .collapse .setting-note, .pair-hint { padding: 8px 2px; }
 .pair-hint { margin: 0; }
 .pair-permission-hint { margin: -4px 0 6px; padding: 0 2px 0 32px; }
+/* The level of a pairing takes the full width of its window. Each option is as wide as its words (`data-fit`), so
+   every option keeps one line, and the room left is shared between them. */
+.pair-level .level-choice { display: grid; margin: 0 0 8px; }
+.pair-level .level-choice button { padding-inline: 8px; }
+
+/* The capability window: the modules as headings, each capability as one line with its switch. */
+.capability-window { width: min(600px, 100%); }
+.capability-intro { margin: 0 0 4px; padding: 0 2px; }
+.capability-module .device-subhead { padding-inline-start: 2px; min-height: 38px; }
+.capability-row { cursor: pointer; }
+.capability-row .setting-label { white-space: normal; }
+.capability-none { margin: 8px 0 0; padding: 0 2px; }
+
 .log-count { margin-inline-start: .4em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .found-row { width: 100%; border-inline: 0; border-top: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .found-row:hover { background: var(--glass); }
@@ -263,7 +338,7 @@
 .found-info .device-kind.lucide, .found-info .device-row-text strong { color: var(--secondary); }
 .found-others-rows { max-height: calc(3.5 * 53px); overflow: hidden auto; overscroll-behavior: contain; }
 .found-others > .lucide:first-child { flex: none; width: 16px; height: 16px; margin-inline: 2px; }
-.found-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.found-row:focus-visible { --focus-offset: -2px; }
 .pair-field { width: 250px; }
 .found-pairing { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--online); font-weight: 600; white-space: nowrap; opacity: 0; transition: opacity var(--selection-duration) ease; }
 .found-pairing[data-open] { opacity: 1; }
@@ -281,9 +356,7 @@
 .pair-account-name { overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
 .pair-field[hidden], .option-info[hidden] { display: none; }
 .pair-code-field { width: 9.5ch; height: 40px; font-size: 22px; font-weight: 650; letter-spacing: .12em; text-align: center; }
-.icon-button[aria-busy="true"] .lucide { animation: rescan-spin 1s linear infinite; }
-@keyframes rescan-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .icon-button[aria-busy="true"] .lucide { animation: none; } }
+.icon-button[aria-busy="true"] .lucide { animation: spin 1s linear infinite; }
 
 .pair-code-box { display: grid; justify-items: center; gap: 6px; padding: 16px 0 14px; border-bottom: 1px solid var(--hairline); text-align: center; }
 .pair-code {
@@ -302,16 +375,22 @@
 /* The countdown reserves the width of its longest text. */
 .pair-time { display: inline-block; min-inline-size: 9ch; }
 .pair-window .guide-actions { padding-top: 14px; }
-.pair-result { display: grid; justify-items: center; gap: 12px; padding-top: 36px; text-align: center; }
-.pair-result-icon .lucide { width: 28px; height: 28px; color: var(--online); }
-.pair-result-text { margin: 0; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
-.pair-result .guide-actions { padding-top: 6px; }
+/* While pairing opens, a loader in the middle of the window; when it could not, the reason and Try again. */
+.pair-setup { display: grid; height: 100%; }
+.pair-loader, .pair-retry { display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; }
+.pair-loader, .pair-retry { grid-area: 1 / 1; }
+.pair-loader-spin .lucide { width: 28px; height: 28px; color: var(--choice); animation: spin 1s linear infinite; }
+/* An action in the title bar of a window, such as Close pairing. The title takes the room before it. */
+.pair-window header h2 { flex: 1; }
+.pair-window header .header-action { min-height: 28px; padding: 4px 11px; font-size: var(--text-s); }
+.pair-window header .header-action + .icon-button { margin-inline-start: 0; }
+/* The result of a pairing fills its window: `resultPanel` centers it. */
+.pair-result { display: grid; height: 100%; }
 
 /* The applications of a device: the play button shows progress while an application opens. */
 .round-button .play-busy, .round-button[aria-busy="true"] .play-idle { display: none; }
 .round-button[aria-busy="true"] .play-busy { display: grid; }
-.round-button[aria-busy="true"] .lucide { animation: rescan-spin 1s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .round-button[aria-busy="true"] .lucide { animation: none; } }
+.round-button[aria-busy="true"] .lucide { animation: spin 1s linear infinite; }
 .app-icon[data-loading] .lucide { opacity: .45; }
 .apps-window { grid-template-rows: auto auto minmax(0, 1fr); }
 .apps-search { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
@@ -319,7 +398,6 @@
 .apps-search .field { flex: 1; }
 /* The room under the last row is for its tip, which opens below the button. */
 .apps-list { display: block; min-height: 0; margin: 0; padding: 0 4px 44px 0; overflow: hidden auto; border-block: 1px solid var(--hairline); list-style: none; }
-.apps-list:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .apps-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 2px; border-bottom: 1px solid var(--hairline); content-visibility: auto; contain-intrinsic-size: auto 49px; }
 .apps-row[hidden] { display: none; }
 .apps-row .device-state { min-inline-size: 6rem; }
@@ -386,7 +464,6 @@
 .text-button[hidden] { display: none; }
 .text-button .lucide { width: 14px; height: 14px; }
 .text-button.danger { border-color: transparent; color: var(--control-accent); padding-inline: 4px; }
-.action-repeat { --segment-count: 3; }
 .action-repeat-row .device-end { min-width: 0; }
 .field[type="time"], .field[type="date"], select.field { min-width: 9.5em; }
 select.field { padding-inline: 4px 2px; }
@@ -396,11 +473,10 @@ select.field { padding-inline: 4px 2px; }
 .run-status[hidden], .run-icon[hidden] { display: none; }
 .run-icon { display: inline-flex; flex: none; }
 .run-icon .lucide { width: 20px; height: 20px; }
-.run-icon[data-kind="running"] .lucide { color: var(--secondary); animation: rescan-spin 1s linear infinite; }
+.run-icon[data-kind="running"] .lucide { color: var(--secondary); animation: spin 1s linear infinite; }
 .run-icon[data-kind="ok"] .lucide { color: var(--online); }
 .run-icon[data-kind="bad"] .lucide { color: var(--pending-color); }
 .run-icon[data-kind="stopped"] .lucide { color: var(--secondary); }
-@media (prefers-reduced-motion: reduce) { .run-icon[data-kind="running"] .lucide { animation: none; } }
 .run-duration { color: var(--secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .run-duration:not(:empty)::before { content: "·"; margin-inline-end: 9px; }
 .run-output-box { display: grid; min-height: 0; }
@@ -426,7 +502,6 @@ select.field { padding-inline: 4px 2px; }
 
 /* An action whose last run failed, and that was asked to be flagged, keeps its failure on its row until a run works. */
 .device-row[data-failed] .setting-note:not(.action-description) { color: var(--pending-color); }
-.device-row .action-by { white-space: nowrap; }
 
 /* The window that asks before another device may run any command. The warning is plain text: it says its few facts once. */
 .shell-window { width: min(600px, 100%); }
@@ -489,7 +564,7 @@ select.field { padding-inline: 4px 2px; }
 .tab-body { position: relative; flex: 1; min-height: 0; }
 /* The scroll bar keeps its place, so the rows do not shift when it appears. */
 .tab-scroll { position: absolute; inset: 0; overflow: hidden auto; scrollbar-gutter: stable; transition: opacity var(--selection-duration) ease; }
-.tab-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.tab-scroll:focus-visible { --focus-offset: -2px; }
 .tab-body[data-empty] > .tab-scroll { opacity: 0; }
 .tab-empty {
   position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 16px;
@@ -499,7 +574,7 @@ select.field { padding-inline: 4px 2px; }
 .tab-empty[data-warning] { color: var(--pending-color); }
 .tab-body[data-empty] > .tab-empty { opacity: 1; }
 .device-log-list { overflow: visible; padding: 0; border: 0; }
-@media (prefers-reduced-motion: reduce) { .icon-button[aria-busy="true"] { opacity: .6; } .tab-scroll, .tab-empty { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .icon-button[aria-busy="true"] { opacity: .6; } }
 
 /* The files that a device shares with this one: the window that grants them, and the window that opens them. */
 .log-detail { margin-inline-start: .7em; color: var(--muted); }
@@ -518,7 +593,7 @@ select.field { padding-inline: 4px 2px; }
 .files-add .lucide { width: 18px; height: 18px; color: var(--secondary); }
 .files-add:hover:enabled { background: var(--track); }
 .files-add:disabled { opacity: .55; cursor: default; }
-.files-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.files-add:focus-visible { --focus-offset: -2px; }
 .files-note { margin: 0; padding: 8px 2px; }
 /* A warning that reaches the whole home folder or disk is stronger than a note: a danger tint, a border, an alert icon and a bold first sentence. */
 .files-disk-warning {
@@ -531,12 +606,13 @@ select.field { padding-inline: 4px 2px; }
 .files-home-path .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 .files-home-path-text { min-width: 0; overflow: hidden; color: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .files-allows { min-height: 3em; }
+/* The provider servers that a device may use: one row per server of this Mac, with its mark, its name, and a switch. */
 /* The grant window has two steps that swap: the questions, then what macOS answered. */
 .files-step { display: grid; align-content: start; gap: 2px; min-width: 0; }
 .files-step[hidden] { display: none; }
-.files-step:not([hidden]) { animation: view-enter .18s ease-out; }
+.files-step:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
 .files-progress { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 2px; color: var(--text); font-size: 14px; line-height: 1.45; }
-.files-progress .lucide { flex: none; width: 18px; height: 18px; color: var(--secondary); animation: rescan-spin 1s linear infinite; }
+.files-progress .lucide { flex: none; width: 18px; height: 18px; color: var(--secondary); animation: spin 1s linear infinite; }
 .files-privacy-list { display: grid; margin: 0; padding: 0; border-top: 1px solid var(--hairline); list-style: none; }
 .files-privacy-list:empty { border-top: 0; }
 .files-privacy-row { display: grid; grid-template-columns: 18px minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 38px; padding: 4px 2px; border-bottom: 1px solid var(--hairline); font-size: 14px; }
@@ -558,7 +634,6 @@ select.field { padding-inline: 4px 2px; }
 .files-crumbs .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); }
 .files-crumb { min-width: 0; max-width: 18ch; padding: 3px 6px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--secondary); font: inherit; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 button.files-crumb:hover { color: var(--text); }
-button.files-crumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-tools { flex: none; }
 .files-confirm { margin-inline-start: auto; min-width: 0; }
@@ -572,7 +647,6 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-root { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: start; cursor: pointer; transition: background-color var(--selection-duration) ease, color var(--selection-duration) ease; }
 .files-root:hover { background: var(--track); }
 .files-root[aria-pressed="true"] { background: var(--choice); color: var(--choice-ink); }
-.files-root:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .files-root .lucide { flex: none; width: 17px; height: 17px; }
 .files-root-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-list { position: relative; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); min-height: 0; }
@@ -590,13 +664,12 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-columns { min-height: 32px; border-bottom: 1px solid var(--hairline); color: var(--secondary); font-size: 13px; font-weight: 650; }
 .files-sort { display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .files-sort:hover { color: var(--text); }
-.files-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .files-sort .lucide { width: 14px; height: 14px; transition: transform var(--selection-duration) var(--selection-easing); }
 .files-sort[data-direction="descending"] .lucide { transform: rotate(180deg); }
 .files-new { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--hairline); }
 .files-new .lucide { width: 18px; height: 18px; color: var(--secondary); }
 .files-rows { min-height: 0; margin: 0; padding: 0; overflow: hidden auto; scrollbar-gutter: stable; list-style: none; }
-.files-rows:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.files-rows:focus-visible { --focus-offset: -2px; }
 .files-row { min-height: 38px; border-bottom: 1px solid var(--hairline); cursor: default; user-select: none; transition: background-color var(--selection-duration) ease, color var(--selection-duration) ease; }
 .files-row:hover { background: var(--track); }
 .files-row[data-selected] { background: var(--choice); color: var(--choice-ink); }
@@ -617,11 +690,12 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-bar-queue { flex: none; }
 .files-bar-track { height: 6px; margin-block-start: 6px; overflow: hidden; border-radius: 3px; background: var(--track); }
 .files-bar-fill { display: block; width: 100%; height: 100%; background: var(--choice); transform: scaleX(0); transform-origin: left; transition: transform .35s linear; }
-@media (prefers-reduced-motion: reduce) { .files-bar-fill, .files-sort .lucide, .files-row, .files-root, .files-drop { transition: none; } }
 
 /* The mailbox button of a row, with the count of what is new. */
 .mailbox-button { position: relative; }
-.tip[data-absent] { visibility: hidden; }
+/* The mailbox of a controller row fades out and in when the level takes or gives it, and keeps its place. */
+.mailbox-tip { transition: opacity var(--motion-fast) ease, visibility 0s; }
+.mailbox-tip[data-absent] { visibility: hidden; opacity: 0; transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast); }
 .mailbox-count {
   position: absolute;
   top: -5px;
@@ -639,3 +713,8 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
   font-variant-numeric: tabular-nums;
 }
 .mailbox-count[hidden] { display: none; }
+
+/* What this Mac shares with a device: the choice sits at the end of its row, and the servers open under it. */
+.share-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.share-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-none { margin: 6px 2px; }

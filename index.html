@@ -10,6 +10,12 @@
   </head>
   <body>
     <header id="window-titlebar" class="window-titlebar" data-tauri-drag-region hidden>
+      <!-- Folds the sidebar into a rail of icons, beside the window buttons as in other Mac apps. -->
+      <span class="tip sidebar-toggle-tip" id="sidebar-toggle-tip">
+        <button id="sidebar-toggle" class="icon-button sidebar-toggle" type="button" aria-expanded="true" aria-controls="tool-navigation">
+          <i data-lucide="panel-left-close"></i><i data-lucide="panel-left-open"></i>
+        </button>
+      </span>
       <img src="/src/assets/logo.png" width="23" height="23" alt="" draggable="false" />
       <span>Lazy Worker</span>
       <!-- The bell of this device. A window that controls another device has none. -->
@@ -49,30 +55,57 @@
           <i data-lucide="monitor-smartphone"></i><span data-text="devices">Devices</span>
         </button>
 
-        <button id="settings-button" class="nav-button settings-button" type="button" data-view="settings">
-          <i data-lucide="settings"></i><span data-text="settings">Settings</span>
-          <span class="settings-permission-dot" id="settings-permission-dot" aria-hidden="true" hidden></span>
-        </button>
+        <div class="sidebar-footer">
+          <button id="settings-button" class="nav-button settings-button" type="button" data-view="settings">
+            <i data-lucide="settings"></i><span data-text="settings">Settings</span>
+            <span class="settings-permission-dot" id="settings-permission-dot" aria-hidden="true" hidden></span>
+          </button>
+        </div>
+        <!-- Drag the edge of the sidebar to make it wider, or use the arrow keys on it. -->
+        <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
       </aside>
+      <span class="rail-tip" id="rail-tip" aria-hidden="true" hidden></span>
 
       <main>
         <div data-module-view="tools">
-          <!-- The bulk actions share the title line, so their width never moves the tool list. -->
-          <div class="tools-heading">
-            <h1 data-text="tools" tabindex="-1">Tools</h1>
-            <div id="quick-start-actions" class="quick-start-actions" data-mode="start">
-              <button id="start-selected" class="selected-action" type="button" disabled>
-                <i data-lucide="power"></i><span data-text="startSelected">Start selected</span>
-              </button>
-              <button id="stop-selected" class="selected-action" type="button" aria-hidden="true" tabindex="-1" disabled>
-                <i data-lucide="square"></i><span data-text="stopSelected">Stop selected</span>
-              </button>
-              <span class="selected-action-surface" aria-hidden="true"></span>
-            </div>
+          <!-- The bulk actions go to the actions of the view header, on the title line, so their width never moves the tool list. -->
+          <div id="quick-start-actions" class="quick-start-actions" data-mode="start">
+            <button id="start-selected" class="selected-action" type="button" disabled>
+              <i data-lucide="power"></i><span data-text="startSelected">Start selected</span>
+            </button>
+            <button id="stop-selected" class="selected-action" type="button" aria-hidden="true" tabindex="-1" disabled>
+              <i data-lucide="square"></i><span data-text="stopSelected">Stop selected</span>
+            </button>
+            <span class="selected-action-surface" aria-hidden="true"></span>
           </div>
-          <section class="quick-start" aria-labelledby="quick-start-heading">
-            <h2 id="quick-start-heading" data-text="quickStart">Quick start</h2>
-            <p class="section-description" data-text="quickStartDescription">Start or stop your selected tools. Tools start with their saved settings.</p>
+          <section class="module-body quick-start" aria-labelledby="quick-start-heading">
+            <div class="quick-start-line">
+              <div class="quick-start-title">
+                <h2 id="quick-start-heading" data-text="quickStart">Quick start</h2>
+                <p class="section-description" data-text="quickStartDescription">Start or stop your selected tools. Tools start with their saved settings.</p>
+              </div>
+              <!-- How the cards are grouped, and whether off tools show. Pinned tools always show. -->
+              <div class="catalog-view">
+                <label class="group-by">
+                  <span data-text="groupBy">Group by</span>
+                  <span class="group-by-control">
+                    <select id="tool-group-by">
+                      <option value="category" data-text="groupByCategory">Category</option>
+                      <option value="state" data-text="groupByState">State</option>
+                      <option value="lastUsed" data-text="groupByLastUsed">Last used</option>
+                      <option value="none" data-text="groupByNone">None</option>
+                    </select>
+                    <i data-lucide="chevron-down"></i>
+                  </span>
+                </label>
+                <label class="only-on">
+                  <span class="switch">
+                    <input type="checkbox" role="switch" id="tool-only-on" /><span aria-hidden="true"></span>
+                  </span>
+                  <span data-text="onlyOn">Only on</span>
+                </label>
+              </div>
+            </div>
             <div id="tool-catalog" class="tool-catalog">
               <div class="catalog-heading" aria-hidden="true" hidden></div>
             </div>
@@ -81,53 +114,39 @@
 
         <div data-module-view="activity" hidden>
           <section class="module-body" aria-labelledby="activity-heading">
-            <div class="setting-row">
-              <i data-lucide="clock"></i>
-              <span class="setting-label" id="activity-mode-label" data-text="activityMode">Run mode</span>
-              <div class="segments activity-modes segment-icons" id="activity-modes" role="radiogroup" aria-labelledby="activity-mode-label" data-selection="duration">
-                <label>
-                  <input type="radio" name="activity-mode" value="duration" aria-controls="activity-duration" checked />
-                  <span><i data-lucide="timer"></i><span data-text="activityDuration">Duration</span></span>
-                </label>
-                <label>
-                  <input type="radio" name="activity-mode" value="schedule" aria-controls="schedule-form" />
-                  <span><i data-lucide="calendar-clock"></i><span data-text="schedule">Daily schedule</span></span>
-                </label>
-                <span class="segment-indicator" aria-hidden="true"></span>
-              </div>
-            </div>
-            <div class="activity-mode-panels">
-              <div class="activity-mode-panel" id="activity-duration" data-active>
-                <div class="setting-row">
-                  <i data-lucide="hourglass"></i>
-                  <span class="setting-label" id="duration-label" data-text="manualDuration">Manual duration</span>
-                  <div class="segments plain-segments duration-segments" role="group" aria-labelledby="duration-label">
-                    <button type="button" data-duration="minutes15" data-text="minutes15" aria-pressed="true">15 min</button>
-                    <button type="button" data-duration="minutes30" data-text="minutes30" aria-pressed="false">30 min</button>
-                    <button type="button" data-duration="hour" data-text="hour" aria-pressed="false">1 hour</button>
-                    <button type="button" data-duration="untilStopped" data-text="untilStopped" aria-pressed="false">Until stopped</button>
-                    <span class="segment-indicator" aria-hidden="true"></span>
-                  </div>
-                </div>
-              </div>
-              <form class="activity-mode-panel" id="schedule-form" aria-label="Daily schedule" data-label="schedule" aria-hidden="true" inert>
+            <div id="activity-run-for">
+              <!-- The content of the Schedule option of Run for. -->
+              <form class="schedule-form" id="schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
                 <div class="setting-row">
                   <i data-lucide="sunrise"></i>
                   <label class="setting-label" for="start" data-text="start">Start time</label>
-                  <input class="field" type="time" id="start" value="09:00" required disabled />
+                  <input class="field" type="time" id="start" value="09:00" required />
                 </div>
                 <div class="setting-row">
                   <i data-lucide="sunset"></i>
                   <label class="setting-label" for="end" data-text="end">End time</label>
-                  <input class="field" type="time" id="end" value="17:00" required disabled />
+                  <input class="field" type="time" id="end" value="17:00" required />
                 </div>
-                <div class="schedule-actions">
-                  <span id="schedule-state" class="schedule-state" role="status"></span>
-                  <button type="button" class="schedule-disable" id="schedule-disable" data-text="scheduleDisable" aria-hidden="true" disabled>Turn off</button>
-                  <button type="submit" class="save-button" id="schedule-save" disabled><i data-lucide="check"></i><span id="schedule-save-label">Enable schedule</span></button>
-                </div>
-                <p id="schedule-description" class="schedule-description" data-text="scheduleDescription">Runs while Lazy Worker is open. The power button starts or stops a session now.</p>
+                <p class="schedule-description"><span id="schedule-state" class="schedule-state" role="status"></span> <span id="schedule-description" data-text="scheduleDescription"></span></p>
               </form>
+            </div>
+            <div class="setting-row">
+              <i data-lucide="plug-zap"></i>
+              <span class="option-name">
+                <span class="setting-label" id="activity-awake-label" data-text="caffeinatePower">Keep the Mac awake</span>
+                <span class="tip option-info" tabindex="0" role="img" data-tip-text="activityAwakeHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+              </span>
+              <div class="segments radio-segments segment-icons activity-awake-modes" id="activity-awake" role="radiogroup" aria-labelledby="activity-awake-label" data-selection="charger">
+                <label>
+                  <input type="radio" name="activity-awake" value="charger" checked />
+                  <span><i data-lucide="plug-zap"></i><span data-text="caffeinatePowerCharger">On charger</span></span>
+                </label>
+                <label>
+                  <input type="radio" name="activity-awake" value="always" />
+                  <span><i data-lucide="infinity"></i><span data-text="caffeinatePowerAlways">Always</span></span>
+                </label>
+                <span class="segment-indicator" aria-hidden="true"></span>
+              </div>
             </div>
           </section>
         </div>
@@ -135,69 +154,7 @@
         <div data-module-view="caffeinate" hidden>
           <section class="module-body" aria-labelledby="caffeinate-heading">
             <form id="caffeinate-form">
-              <div class="setting-row">
-                <i data-lucide="clock"></i>
-                <span class="setting-label" id="caffeinate-mode-label" data-text="caffeinateMode">Run for</span>
-                <div class="segments caffeinate-modes segment-icons" role="radiogroup" aria-labelledby="caffeinate-mode-label" data-selection="untilStopped">
-                  <label>
-                    <input type="radio" name="caffeinate-mode" value="untilStopped" checked />
-                    <span><i data-lucide="infinity"></i><span data-text="untilStopped">Until stopped</span></span>
-                  </label>
-                  <label>
-                    <input type="radio" name="caffeinate-mode" value="timer" />
-                    <span><i data-lucide="timer"></i><span data-text="caffeinateTimer">Timer</span></span>
-                  </label>
-                  <label>
-                    <input type="radio" name="caffeinate-mode" value="process" />
-                    <span><i data-lucide="cpu"></i><span data-text="caffeinateProcess">Process</span></span>
-                  </label>
-                  <span class="segment-indicator" aria-hidden="true"></span>
-                </div>
-              </div>
-
-              <div class="caffeinate-mode-fields">
-                <div class="caffeinate-fields setting-row" data-caffeinate-fields="timer" aria-hidden="true">
-                  <i data-lucide="hourglass"></i>
-                  <label class="setting-label" for="caffeinate-duration" data-text="caffeinateDuration">Duration</label>
-                  <div class="caffeinate-timer-control">
-                    <input class="field" id="caffeinate-duration" type="number" min="1" step="1" inputmode="numeric" disabled />
-                    <div class="caffeinate-unit-control">
-                      <select id="caffeinate-unit" data-label="caffeinateUnit" aria-label="Unit" disabled>
-                        <option value="minutes" data-text="caffeinateMinutes">Minutes</option>
-                        <option value="seconds" data-text="caffeinateSeconds">Seconds</option>
-                      </select>
-                      <i data-lucide="chevron-right"></i>
-                    </div>
-                  </div>
-                </div>
-                <div class="caffeinate-fields setting-row" data-caffeinate-fields="process" aria-hidden="true">
-                  <i data-lucide="search"></i>
-                  <label class="setting-label" id="caffeinate-process-label" for="caffeinate-process" data-text="caffeinateRunningProcess">Running process</label>
-                  <div class="caffeinate-process-entry">
-                    <div class="caffeinate-process-picker">
-                      <div class="caffeinate-process-control">
-                        <input class="field" id="caffeinate-process" type="text" role="combobox" aria-autocomplete="list"
-                          aria-expanded="false" aria-controls="caffeinate-processes" autocomplete="off" spellcheck="false" placeholder=" " disabled />
-                        <span class="caffeinate-process-placeholder" aria-hidden="true" data-text="caffeinateChooseProcess">Search by name or PID</span>
-                        <i data-lucide="chevron-right"></i>
-                      </div>
-                      <div class="caffeinate-process-popup" aria-hidden="true">
-                        <div class="caffeinate-process-toolbar">
-                          <p role="status" class="caffeinate-process-feedback">
-                            <span data-process-status="loading" data-text="caffeinateLoadingProcesses" hidden>Loading processes…</span>
-                            <span data-process-status="error" data-text="caffeinateListProcessesFailed" hidden>Could not load processes.</span>
-                            <span data-process-status="empty" data-text="caffeinateNoProcesses" hidden>No matching processes.</span>
-                          </p>
-                          <button type="button" id="caffeinate-refresh-processes" data-text="caffeinateRefreshProcesses" disabled>Refresh</button>
-                        </div>
-                        <ul class="caffeinate-process-list" id="caffeinate-processes" role="listbox" aria-labelledby="caffeinate-process-label"></ul>
-                      </div>
-                    </div>
-                    <input class="field" id="caffeinate-pid" type="number" min="1" max="2147483647" step="1" inputmode="numeric"
-                      placeholder="PID" data-label="caffeinatePid" aria-label="Manual PID" disabled />
-                  </div>
-                </div>
-              </div>
+              <div id="caffeinate-run-for"></div>
 
               <div class="setting-row">
                 <i data-lucide="plug-zap"></i>
@@ -259,94 +216,65 @@
                 </div>
               </section>
 
-              <details class="command-preview">
-                <summary><span data-text="caffeinateAdvanced">Advanced</span><i data-lucide="chevron-right"></i></summary>
-                <label class="setting-row">
-                  <i data-lucide="database"></i>
-                  <span class="option-name">
-                    <span class="setting-label" data-text="caffeinateDisk">Keep the disk awake</span>
-                    <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDiskHelp"><i data-lucide="info" aria-hidden="true"></i></span>
-                  </span>
-                  <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="m" /><span aria-hidden="true"></span></span>
-                </label>
-                <label class="setting-row">
-                  <i data-lucide="sun"></i>
-                  <span class="option-name">
-                    <span class="setting-label" data-text="caffeinateUser">Turn the screen on at start</span>
-                    <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateUserHelp"><i data-lucide="info" aria-hidden="true"></i></span>
-                  </span>
-                  <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="u" /><span aria-hidden="true"></span></span>
-                </label>
-                <div class="setting-row">
-                  <i data-lucide="square-terminal"></i>
-                  <span class="setting-label" data-text="caffeinatePreview">Command preview</span>
-                  <span class="command-copy">
-                    <code id="caffeinate-preview">/usr/bin/caffeinate -s</code>
-                    <span class="tip" data-tip-text="copyCommand">
-                      <button class="icon-button" id="caffeinate-copy" type="button" data-label="copyCommand" aria-label="Copy the command">
-                        <i data-lucide="copy"></i><i data-lucide="check"></i>
-                      </button>
+              <button type="button" class="disclosure-row" id="caffeinate-advanced-toggle" aria-expanded="false" aria-controls="caffeinate-advanced">
+                <i data-lucide="chevron-right" class="disclosure-chevron"></i>
+                <span class="setting-label" data-text="caffeinateAdvanced">Advanced</span>
+                <span class="setting-note" data-text="caffeinateAdvancedNote">Disk, screen at start, and the command</span>
+              </button>
+              <div class="collapse" id="caffeinate-advanced" inert>
+                <div>
+                  <label class="setting-row">
+                    <i data-lucide="database"></i>
+                    <span class="option-name">
+                      <span class="setting-label" data-text="caffeinateDisk">Keep the disk awake</span>
+                      <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDiskHelp"><i data-lucide="info" aria-hidden="true"></i></span>
                     </span>
-                  </span>
+                    <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="m" /><span aria-hidden="true"></span></span>
+                  </label>
+                  <label class="setting-row">
+                    <i data-lucide="sun"></i>
+                    <span class="option-name">
+                      <span class="setting-label" data-text="caffeinateUser">Turn the screen on at start</span>
+                      <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateUserHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                    </span>
+                    <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="u" /><span aria-hidden="true"></span></span>
+                  </label>
+                  <div class="setting-row">
+                    <i data-lucide="square-terminal"></i>
+                    <span class="setting-label" data-text="caffeinatePreview">Command preview</span>
+                    <span class="command-copy">
+                      <code id="caffeinate-preview">/usr/bin/caffeinate -s</code>
+                      <span class="tip" data-tip-text="copyCommand">
+                        <button class="icon-button" id="caffeinate-copy" type="button" data-label="copyCommand" aria-label="Copy the command">
+                          <i data-lucide="copy"></i><i data-lucide="check"></i>
+                        </button>
+                      </span>
+                    </span>
+                  </div>
                 </div>
-              </details>
+              </div>
             </form>
           </section>
         </div>
 
         <div data-module-view="proxy" data-role="server" hidden>
-          <div class="section-tabs" role="group" data-label="ai" aria-label="AI">
-            <span class="section-tab" aria-current="true" data-text="proxy">Proxy</span>
-          </div>
           <section class="module-body" aria-labelledby="proxy-heading">
             <div class="proxy-role">
-              <div class="segments radio-segments icon-segments" id="proxy-roles" role="radiogroup" data-label="proxyRole" aria-label="Role" data-selection="server">
-                <label>
-                  <input type="radio" name="proxy-role" value="server" checked disabled />
-                  <span><i data-lucide="server"></i><span data-text="roleServer">Server</span></span>
-                </label>
-                <label>
-                  <input type="radio" name="proxy-role" value="client" disabled />
-                  <span><i data-lucide="laptop"></i><span data-text="roleClient">Client</span></span>
-                </label>
-                <span class="segment-indicator" aria-hidden="true"></span>
-              </div>
+              <!-- The Server and Client tabs, built by `tabset` in src/tabs.ts. The panels below move under them. -->
               <p class="setting-note" id="proxy-role-caption"></p>
             </div>
 
             <div id="proxy-server">
-              <div class="setting-row">
-                <i data-lucide="link"></i>
-                <span class="setting-label" data-text="proxyAddress">Address</span>
-                <div class="proxy-addresses" id="proxy-addresses"></div>
+              <h2 class="section-label" data-text="proxyServers">Servers</h2>
+              <div class="tool-catalog proxy-cards" id="proxy-server-cards">
+                <!-- The Pass-through card, built by `mountPassThroughCard` in src/proxy.ts. -->
               </div>
-              <div class="setting-row">
-                <i data-lucide="hash"></i>
-                <label class="setting-label" for="proxy-port" data-text="proxyPort">Port</label>
-                <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
+              <h2 class="section-label" data-text="providerAddServer">Add a server</h2>
+              <div class="collapse" id="provider-empty" inert>
+                <p class="setting-note provider-empty" data-text="providerEmpty"></p>
               </div>
-              <div class="setting-row">
-                <i data-lucide="shield"></i>
-                <div>
-                  <span class="setting-label" data-text="proxyAccess">Access</span>
-                  <p class="setting-note" id="proxy-access-note"></p>
-                </div>
-                <div class="proxy-access">
-                  <ul class="chips" id="proxy-allowed"></ul>
-                  <form id="proxy-allow-form" novalidate>
-                    <input class="field" id="proxy-allow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"
-                      placeholder="192.168.1.33" maxlength="15" data-label="proxyAllow" aria-label="Allow an IP address"
-                      aria-describedby="proxy-access-note" disabled />
-                    <button type="submit" class="icon-button" data-label="proxyAllow" aria-label="Allow an IP address"><i data-lucide="plus"></i></button>
-                  </form>
-                </div>
-              </div>
-              <div class="setting-row">
-                <i data-lucide="monitor"></i>
-                <span class="setting-label" data-text="proxyPeers">Connected</span>
-                <ul class="proxy-peers" id="proxy-peers"></ul>
-              </div>
-              <div class="setting-row">
+              <div class="provider-templates" id="provider-templates"></div>
+              <div class="setting-row proxy-requests">
                 <i data-lucide="scroll-text"></i>
                 <span class="setting-label" data-text="proxyLog">Requests</span>
                 <div class="proxy-log-summary">
@@ -361,252 +289,234 @@
               </div>
             </div>
 
-            <div id="proxy-client" hidden>
-              <div class="setting-row">
-                <i data-lucide="link"></i>
-                <label class="setting-label" for="proxy-server-address" data-text="proxyServerAddress">Server</label>
-                <div class="proxy-server-entry">
-                  <span class="proxy-state" id="proxy-server-state" role="status" data-tone="idle"></span>
-                  <input class="field" id="proxy-server-address" type="text" autocomplete="off" spellcheck="false"
-                    placeholder="studio.local:8899" disabled />
+            <div id="proxy-client">
+              <div class="collapse" id="proxy-empty" inert>
+                <div>
+                  <div class="proxy-empty-banner">
+                    <span class="proxy-empty-art" aria-hidden="true"><i data-lucide="laptop"></i><i data-lucide="monitor"></i></span>
+                    <div class="proxy-empty-text">
+                      <strong data-text="emptyServersTitle">No server yet</strong>
+                      <p class="setting-note" data-text="emptyServersText"></p>
+                    </div>
+                    <div class="proxy-empty-actions">
+                      <button type="button" class="access-action outline" id="proxy-empty-add" data-text="emptyServersAdd">Add a server</button>
+                      <button type="button" class="access-action outline" id="proxy-empty-pair" data-text="emptyServersPair">Pair a Mac</button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <h2 class="section-label" data-text="proxyOpenWith">Open through the proxy</h2>
-              <div id="proxy-apps"></div>
-              <button type="button" class="setting-row proxy-add-button" id="proxy-add-button" disabled>
-                <i data-lucide="plus"></i><span class="setting-label" data-text="proxyAddCommand">Other command</span>
-              </button>
-              <form class="proxy-add-form" id="proxy-add-form" hidden>
-                <div class="setting-row">
-                  <div class="proxy-icon-picker">
-                    <button type="button" class="icon-button" id="proxy-add-icon" data-label="proxyIcon" aria-label="Icon"
-                      aria-expanded="false" aria-controls="proxy-add-icons"></button>
-                    <div class="proxy-icons" id="proxy-add-icons" role="group" data-label="proxyIcon" aria-label="Icon" hidden></div>
-                  </div>
-                  <div class="proxy-add-fields">
-                    <input class="field" id="proxy-add-name" type="text" autocomplete="off" spellcheck="false" required
-                      data-label="proxyName" aria-label="Name" />
-                    <input class="field proxy-command-field" id="proxy-add-command" type="text" autocomplete="off" spellcheck="false" required
-                      data-label="proxyCommand" aria-label="Command" />
-                  </div>
-                  <div class="proxy-add-actions">
-                    <button type="submit" class="icon-button confirm" data-label="save" aria-label="Save"><i data-lucide="check"></i></button>
-                    <button type="reset" class="icon-button" data-label="cancel" aria-label="Cancel"><i data-lucide="x"></i></button>
-                  </div>
-                </div>
-                <p class="setting-note" data-text="proxyCustomHint">The proxy is added to the command.</p>
-              </form>
+              <div class="tool-catalog proxy-cards" id="proxy-apps">
+                <button type="button" class="proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
+                  aria-controls="proxy-modal" disabled>
+                  <i data-lucide="plus"></i><span data-text="proxyAddCommand">Other command</span>
+                </button>
+              </div>
             </div>
           </section>
         </div>
 
         <div data-module-view="devices" hidden>
-          <header class="module-header devices-header">
-            <h1 data-text="devices" tabindex="-1">Devices</h1>
-            <span class="tip" id="add-device-tip">
-              <button class="add-device-button" id="add-device" type="button">
-                <i data-lucide="plus"></i><span data-text="addDevice">Add device</span>
+          <span class="devices-actions" id="devices-actions">
+            <span class="tip" id="allow-control-tip">
+              <button class="add-device-button" id="allow-control" type="button">
+                <i data-lucide="lock-keyhole-open"></i><span id="allow-control-label">Allow control</span>
               </button>
             </span>
-            <p class="module-description" data-text="devicesDescription">This device and the ones you control from here.</p>
-          </header>
-          <div class="device-list" id="device-list"></div>
+            <span class="tip" id="add-device-tip">
+              <button class="add-device-button" id="add-device" type="button">
+                <i data-lucide="link"></i><span data-text="addDevice">Add device</span>
+              </button>
+            </span>
+          </span>
+          <div class="module-body device-list" id="device-list"></div>
         </div>
 
         <div data-module-view="settings" hidden>
-          <h1 data-text="settings" tabindex="-1">Settings</h1>
-          <div class="settings-preferences" id="settings-preferences">
-            <div class="segments tab-segments" role="tablist" id="settings-tabs" data-label="settings" aria-label="Settings" data-summaries>
-              <button type="button" role="tab" id="settings-tab-general" data-tab="general" aria-controls="settings-panel-general" aria-selected="true" tabindex="0"><span class="tab-title" data-text="settingsGeneral">General</span><span class="tab-summary"></span></button>
-              <button type="button" role="tab" id="settings-tab-notifications" data-tab="notifications" aria-controls="settings-panel-notifications" aria-selected="false" tabindex="-1" data-local-only><span class="tab-title" data-text="notifications">Notifications</span><span class="tab-summary"></span></button>
-              <button type="button" role="tab" id="settings-tab-privacy" data-tab="privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1"><span class="tab-title" data-text="settingsPrivacy">Privacy</span><span class="tab-summary"></span></button>
-              <button type="button" role="tab" id="settings-tab-about" data-tab="about" aria-controls="settings-panel-about" aria-selected="false" tabindex="-1"><span class="tab-title" data-text="settingsAbout">About</span><span class="tab-summary"></span></button>
-              <span class="segment-indicator" aria-hidden="true"></span>
-            </div>
-            <div class="tab-panels">
-              <div class="tab-panel settings-panel" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
-                <div class="settings-group" data-local-only>
-                  <p class="control-label" id="language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p>
-                  <div class="segments" role="group" aria-labelledby="language-label">
-                    <button type="button" data-language="en" lang="en" aria-pressed="false">English</button>
-                    <button type="button" data-language="system" data-text="system" aria-pressed="true">System</button>
-                    <button type="button" data-language="es" lang="es" aria-pressed="false">Español</button>
-                    <span class="segment-indicator" aria-hidden="true"></span>
-                  </div>
-                </div>
-                <div class="settings-group" data-local-only>
-                  <p class="control-label" id="appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p>
-                  <div class="segments" role="group" aria-labelledby="appearance-label">
-                    <button type="button" data-theme-choice="light" aria-pressed="false"><i data-lucide="sun"></i><span data-text="light">Light</span></button>
-                    <button type="button" data-theme-choice="system" aria-pressed="true"><i data-lucide="monitor"></i><span data-text="system">System</span></button>
-                    <button type="button" data-theme-choice="dark" aria-pressed="false"><i data-lucide="moon"></i><span data-text="dark">Dark</span></button>
-                    <span class="segment-indicator" aria-hidden="true"></span>
-                  </div>
-                </div>
-                <div class="settings-startup">
-                  <div id="login-launch-setting" hidden>
-                    <div class="settings-switch-row">
-                      <label for="login-launch">
-                        <i data-lucide="laptop"></i><span data-text="loginLaunch">Open Lazy Worker at login</span>
-                      </label>
-                      <span class="switch">
-                        <input id="login-launch" type="checkbox" switch role="switch" aria-describedby="login-launch-description" disabled />
-                        <span aria-hidden="true"></span>
-                      </span>
-                    </div>
-                    <p class="settings-switch-description" id="login-launch-description" data-text="loginLaunchDescription">Opens the app when you sign in to your Mac.</p>
-                  </div>
-                  <div>
-                    <div class="settings-switch-row">
-                      <label for="start-tools-on-launch">
-                        <i data-lucide="zap"></i><span data-text="startToolsOnLaunch">Run Quick start when the app opens</span>
-                      </label>
-                      <span class="switch">
-                        <input id="start-tools-on-launch" type="checkbox" switch role="switch" aria-describedby="start-tools-on-launch-description" disabled />
-                        <span aria-hidden="true"></span>
-                      </span>
-                    </div>
-                    <p class="settings-switch-description" id="start-tools-on-launch-description" data-text="startToolsOnLaunchDescription">Starts the tools marked for Quick start with their saved settings.</p>
-                  </div>
+          <div class="module-body settings-preferences" id="settings-preferences">
+            <!-- The tab bar and its panels are built by `tabset` in src/tabs.ts. -->
+            <div class="settings-panel" id="settings-panel-general">
+              <div class="settings-group" data-local-only>
+                <p class="control-label" id="language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p>
+                <div class="segments" role="group" aria-labelledby="language-label">
+                  <button type="button" data-language="en" lang="en" aria-pressed="false">English</button>
+                  <button type="button" data-language="system" data-text="system" aria-pressed="true">System</button>
+                  <button type="button" data-language="es" lang="es" aria-pressed="false">Español</button>
+                  <span class="segment-indicator" aria-hidden="true"></span>
                 </div>
               </div>
-              <div class="tab-panel settings-panel" role="tabpanel" id="settings-panel-notifications" aria-labelledby="settings-tab-notifications" data-local-only>
-                <div class="settings-group settings-notifications" data-local-only>
-                  <p class="control-label" id="notifications-label"><i data-lucide="bell"></i><span data-text="notifications">Notifications</span></p>
-                  <p class="settings-switch-description" id="notifications-description" data-text="notificationsDescription">Where the app tells you about messages, problems and updates.</p>
-                  <div class="segments" role="group" aria-labelledby="notifications-label" aria-describedby="notifications-description">
-                    <button type="button" data-notification-mode="off" aria-pressed="false"><i data-lucide="bell-off"></i><span data-text="notificationsOff">Off</span></button>
-                    <button type="button" data-notification-mode="app" aria-pressed="false"><i data-lucide="app-window"></i><span data-text="notificationsApp">In the app</span></button>
-                    <button type="button" data-notification-mode="system" aria-pressed="true"><i data-lucide="bell"></i><span data-text="notificationsSystem">App and macOS</span></button>
-                    <span class="segment-indicator" aria-hidden="true"></span>
-                  </div>
-                  <div class="collapse" id="notification-permission" inert>
-                    <div>
-                      <div class="notification-permission" id="notification-permission-box" role="status">
-                        <i data-lucide="triangle-alert"></i>
-                        <span id="notification-permission-text"></span>
-                        <button type="button" class="accessibility-button" id="notification-permission-action"></button>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="collapse" id="notification-sound-section" data-open>
-                    <div>
-                      <div class="notification-sound-row">
-                        <label for="notification-sound"><i data-lucide="volume-2"></i><span data-text="notificationSound">Sound</span></label>
-                        <div class="segments" role="group" data-label="notificationSoundName" aria-label="Notification sound">
-                          <button type="button" data-sound-name="tink" aria-pressed="false">Tink</button>
-                          <button type="button" data-sound-name="pop" aria-pressed="true">Pop</button>
-                          <button type="button" data-sound-name="glass" aria-pressed="false">Glass</button>
-                          <span class="segment-indicator" aria-hidden="true"></span>
-                        </div>
-                        <span class="tip" data-tip-text="notificationSoundPlay">
-                          <button type="button" class="icon-button notification-sound-play" id="notification-sound-play" data-label="notificationSoundPlay" aria-label="Play"><i data-lucide="play"></i></button>
-                        </span>
-                        <span class="switch">
-                          <input id="notification-sound" type="checkbox" switch role="switch" aria-describedby="notification-sound-description" disabled />
-                          <span aria-hidden="true"></span>
-                        </span>
-                      </div>
-                      <p class="settings-switch-description" id="notification-sound-description" data-text="notificationSoundDescription">A soft sound when something arrives.</p>
-                    </div>
-                  </div>
+              <div class="settings-group" data-local-only>
+                <p class="control-label" id="appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p>
+                <div class="segments" role="group" aria-labelledby="appearance-label">
+                  <button type="button" data-theme-choice="light" aria-pressed="false"><i data-lucide="sun"></i><span data-text="light">Light</span></button>
+                  <button type="button" data-theme-choice="system" aria-pressed="true"><i data-lucide="monitor"></i><span data-text="system">System</span></button>
+                  <button type="button" data-theme-choice="dark" aria-pressed="false"><i data-lucide="moon"></i><span data-text="dark">Dark</span></button>
+                  <span class="segment-indicator" aria-hidden="true"></span>
                 </div>
               </div>
-              <div class="tab-panel settings-panel" role="tabpanel" id="settings-panel-privacy" aria-labelledby="settings-tab-privacy">
-                <div class="settings-presentation" id="settings-presentation" hidden>
+              <div class="settings-startup">
+                <div id="login-launch-setting" hidden>
                   <div class="settings-switch-row">
-                    <div class="permission-heading-title">
-                      <label for="hide-while-sharing">
-                        <i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker while sharing</span>
-                      </label>
-                      <button class="permission-warning" type="button" data-permission-warning="hideWhileSharing" data-label="showPermissionWarning"
-                        aria-label="Show Accessibility warning" aria-controls="permission-notice" aria-expanded="false" hidden>
-                        <i data-lucide="triangle-alert"></i>
-                      </button>
-                    </div>
+                    <label for="login-launch">
+                      <i data-lucide="laptop"></i><span data-text="loginLaunch">Open Lazy Worker at login</span>
+                    </label>
                     <span class="switch">
-                      <input id="hide-while-sharing" type="checkbox" switch role="switch" aria-describedby="sharing-description accessibility-status" disabled />
+                      <input id="login-launch" type="checkbox" switch role="switch" aria-describedby="login-launch-description" disabled />
                       <span aria-hidden="true"></span>
                     </span>
                   </div>
-                  <p class="settings-switch-description" id="sharing-description" data-text="sharingPrivacyDescription">Hides the panel and menu bar icon during detected screen shares. Requires Accessibility permission.</p>
+                  <p class="settings-switch-description" id="login-launch-description" data-text="loginLaunchDescription">Opens the app when you sign in to your Mac.</p>
                 </div>
-                <section class="settings-permissions" aria-labelledby="permissions-heading">
-                  <div class="permissions-heading">
-                    <span class="permission-symbol" aria-hidden="true"><i data-lucide="lock-keyhole"></i><i data-lucide="lock-keyhole-open"></i></span>
-                    <div>
-                      <div class="permission-heading-title">
-                        <h2 id="permissions-heading" data-text="accessibility">Accessibility</h2>
-                        <span class="permission-status-badge" id="settings-permission-state" data-text="accessibilityPending" hidden>Permission pending</span>
-                        <div>
-                          <button class="help-button permission-help-button" type="button" data-help-button data-label="accessibilityHelp"
-                            aria-label="Help with Accessibility" aria-expanded="false" aria-controls="accessibility-help">
-                            <i data-lucide="info" aria-hidden="true"></i>
-                          </button>
-                          <div id="accessibility-help" class="help-panel permission-guide" aria-hidden="true" inert>
-                            <ol>
-                              <li data-text="accessibilityHelpOpen">Select “Open Accessibility” to go to Privacy & Security → Accessibility.</li>
-                              <li>
-                                <p data-text="accessibilityHelpEnable">Turn on Lazy Worker. If it’s already on and Activity still fails, select the Lazy Worker entry in the list and click −. If it’s missing or you just removed it, click +, choose /Applications/Lazy Worker.app, and turn it on.</p>
-                                <div class="permission-example" role="img" data-label="accessibilityHelpExample"
-                                  aria-label="Example showing Accessibility enabled for Lazy Worker">
-                                  <img src="/src/assets/logo.png" width="23" height="23" alt="" />
-                                  <strong>Lazy Worker</strong>
-                                  <span data-text="accessibilityHelpOn">On</span>
-                                  <span class="permission-example-switch"></span>
-                                </div>
-                                <p data-text="accessibilityHelpMonterey">On macOS 12, open Security & Privacy → Privacy → Accessibility, unlock the pane and select the checkbox.</p>
-                              </li>
-                              <li data-text="accessibilityHelpRetry">Return here and start Activity again.</li>
-                            </ol>
-                          </div>
+                <div>
+                  <div class="settings-switch-row">
+                    <label for="start-tools-on-launch">
+                      <i data-lucide="zap"></i><span data-text="startToolsOnLaunch">Run Quick start when the app opens</span>
+                    </label>
+                    <span class="switch">
+                      <input id="start-tools-on-launch" type="checkbox" switch role="switch" aria-describedby="start-tools-on-launch-description" disabled />
+                      <span aria-hidden="true"></span>
+                    </span>
+                  </div>
+                  <p class="settings-switch-description" id="start-tools-on-launch-description" data-text="startToolsOnLaunchDescription">Starts the tools marked for Quick start with their saved settings.</p>
+                </div>
+              </div>
+            </div>
+            <div class="settings-panel" id="settings-panel-notifications" data-local-only>
+              <div class="settings-group settings-notifications" data-local-only>
+                <p class="control-label" id="notifications-label"><i data-lucide="bell"></i><span data-text="notifications">Notifications</span></p>
+                <p class="settings-switch-description" id="notifications-description" data-text="notificationsDescription">Where the app tells you about messages, problems and updates.</p>
+                <div class="segments" role="group" aria-labelledby="notifications-label" aria-describedby="notifications-description">
+                  <button type="button" data-notification-mode="off" aria-pressed="false"><i data-lucide="bell-off"></i><span data-text="notificationsOff">Off</span></button>
+                  <button type="button" data-notification-mode="app" aria-pressed="false"><i data-lucide="app-window"></i><span data-text="notificationsApp">In the app</span></button>
+                  <button type="button" data-notification-mode="system" aria-pressed="true"><i data-lucide="bell"></i><span data-text="notificationsSystem">App and macOS</span></button>
+                  <span class="segment-indicator" aria-hidden="true"></span>
+                </div>
+                <div class="collapse" id="notification-permission" inert>
+                  <div>
+                    <div class="notification-permission" id="notification-permission-box" role="status">
+                      <i data-lucide="triangle-alert"></i>
+                      <span id="notification-permission-text"></span>
+                      <button type="button" class="accessibility-button" id="notification-permission-action"></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="collapse" id="notification-sound-section" data-open>
+                  <div>
+                    <div class="notification-sound-row">
+                      <label for="notification-sound"><i data-lucide="volume-2"></i><span data-text="notificationSound">Sound</span></label>
+                      <div class="segments" role="group" data-label="notificationSoundName" aria-label="Notification sound">
+                        <button type="button" data-sound-name="tink" aria-pressed="false">Tink</button>
+                        <button type="button" data-sound-name="pop" aria-pressed="true">Pop</button>
+                        <button type="button" data-sound-name="glass" aria-pressed="false">Glass</button>
+                        <span class="segment-indicator" aria-hidden="true"></span>
+                      </div>
+                      <span class="tip" data-tip-text="notificationSoundPlay">
+                        <button type="button" class="icon-button notification-sound-play" id="notification-sound-play" data-label="notificationSoundPlay" aria-label="Play"><i data-lucide="play"></i></button>
+                      </span>
+                      <span class="switch">
+                        <input id="notification-sound" type="checkbox" switch role="switch" aria-describedby="notification-sound-description" disabled />
+                        <span aria-hidden="true"></span>
+                      </span>
+                    </div>
+                    <p class="settings-switch-description" id="notification-sound-description" data-text="notificationSoundDescription">A soft sound when something arrives.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-panel" id="settings-panel-privacy">
+              <div class="settings-presentation" id="settings-presentation" hidden>
+                <div class="settings-switch-row">
+                  <div class="permission-heading-title">
+                    <label for="hide-while-sharing">
+                      <i data-lucide="eye-off"></i><span data-text="hideWhileSharing">Hide Lazy Worker while sharing</span>
+                    </label>
+                    <button class="permission-warning" type="button" data-permission-warning="hideWhileSharing" data-label="showPermissionWarning"
+                      aria-label="Show Accessibility warning" aria-controls="permission-notice" aria-expanded="false" hidden>
+                      <i data-lucide="triangle-alert"></i>
+                    </button>
+                  </div>
+                  <span class="switch">
+                    <input id="hide-while-sharing" type="checkbox" switch role="switch" aria-describedby="sharing-description accessibility-status" disabled />
+                    <span aria-hidden="true"></span>
+                  </span>
+                </div>
+                <p class="settings-switch-description" id="sharing-description" data-text="sharingPrivacyDescription">Hides the panel and menu bar icon during detected screen shares. Requires Accessibility permission.</p>
+              </div>
+              <section class="settings-permissions" aria-labelledby="permissions-heading">
+                <div class="permissions-heading">
+                  <span class="permission-symbol" aria-hidden="true"><i data-lucide="lock-keyhole"></i><i data-lucide="lock-keyhole-open"></i></span>
+                  <div>
+                    <div class="permission-heading-title">
+                      <h2 id="permissions-heading" data-text="accessibility">Accessibility</h2>
+                      <span class="permission-status-badge" id="settings-permission-state" data-text="accessibilityPending" hidden>Permission pending</span>
+                      <div>
+                        <button class="help-button permission-help-button" type="button" data-help-button data-label="accessibilityHelp"
+                          aria-label="Help with Accessibility" aria-expanded="false" aria-controls="accessibility-help">
+                          <i data-lucide="info" aria-hidden="true"></i>
+                        </button>
+                        <div id="accessibility-help" class="popover help-panel permission-guide" aria-hidden="true" inert>
+                          <ol>
+                            <li data-text="accessibilityHelpOpen">Select “Open Accessibility” to go to Privacy & Security → Accessibility.</li>
+                            <li>
+                              <p data-text="accessibilityHelpEnable">Turn on Lazy Worker. If it’s already on and Activity still fails, select the Lazy Worker entry in the list and click −. If it’s missing or you just removed it, click +, choose /Applications/Lazy Worker.app, and turn it on.</p>
+                              <div class="permission-example" role="img" data-label="accessibilityHelpExample"
+                                aria-label="Example showing Accessibility enabled for Lazy Worker">
+                                <img src="/src/assets/logo.png" width="23" height="23" alt="" />
+                                <strong>Lazy Worker</strong>
+                                <span data-text="accessibilityHelpOn">On</span>
+                                <span class="permission-example-switch"></span>
+                              </div>
+                              <p data-text="accessibilityHelpMonterey">On macOS 12, open Security & Privacy → Privacy → Accessibility, unlock the pane and select the checkbox.</p>
+                            </li>
+                            <li data-text="accessibilityHelpRetry">Return here and start Activity again.</li>
+                          </ol>
                         </div>
                       </div>
-                      <p id="accessibility-status" role="status"></p>
-                      <ul id="permission-features" class="permission-features" hidden>
-                        <li><i data-lucide="activity"></i><span data-text="activity">Activity</span></li>
-                        <li><i data-lucide="eye-off"></i><span data-text="hideWhileSharingShort">Hide while sharing</span></li>
-                      </ul>
                     </div>
+                    <p id="accessibility-status" role="status"></p>
+                    <ul id="permission-features" class="permission-features" hidden>
+                      <li><i data-lucide="activity"></i><span data-text="activity">Activity</span></li>
+                      <li><i data-lucide="eye-off"></i><span data-text="hideWhileSharingShort">Hide while sharing</span></li>
+                    </ul>
                   </div>
-                  <button class="accessibility-button" id="settings-accessibility" type="button" disabled>
-                    <i data-lucide="external-link" aria-hidden="true"></i><span data-text="openAccessibility">Open Accessibility settings</span>
-                  </button>
-                </section>
+                </div>
+                <button class="accessibility-button" id="settings-accessibility" type="button" disabled>
+                  <i data-lucide="external-link" aria-hidden="true"></i><span data-text="openAccessibility">Open Accessibility settings</span>
+                </button>
+              </section>
+            </div>
+            <div class="settings-panel" id="settings-panel-about">
+              <div class="settings-about-app" id="settings-version" hidden>
+                <img src="/src/assets/logo.png" width="44" height="44" alt="" draggable="false" />
+                <div>
+                  <strong>Lazy Worker</strong>
+                  <p><span data-text="appVersion">Version</span> <span id="app-version"></span></p>
+                </div>
               </div>
-              <div class="tab-panel settings-panel" role="tabpanel" id="settings-panel-about" aria-labelledby="settings-tab-about">
-                <div class="settings-about-app" id="settings-version" hidden>
-                  <img src="/src/assets/logo.png" width="44" height="44" alt="" draggable="false" />
-                  <div>
-                    <strong>Lazy Worker</strong>
-                    <p><span data-text="appVersion">Version</span> <span id="app-version"></span></p>
-                  </div>
-                </div>
-                <div class="settings-about-row">
-                  <i data-lucide="refresh-cw"></i>
-                  <div class="settings-about-text">
-                    <strong data-text="updates">Updates</strong>
-                    <p><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></p>
-                    <div class="collapse" id="settings-update" inert>
-                      <div>
-                        <section class="settings-update" aria-labelledby="settings-update-title">
-                          <h2 id="settings-update-title" data-text="updateReady">Update ready</h2>
-                          <p id="settings-update-description" class="notice-description"></p>
-                          <button class="accessibility-button" id="settings-update-restart" type="button" data-text="restartToUpdate" aria-describedby="settings-update-description">Restart to update</button>
-                        </section>
-                      </div>
+              <div class="settings-about-row">
+                <i data-lucide="refresh-cw"></i>
+                <div class="settings-about-text">
+                  <strong data-text="updates">Updates</strong>
+                  <p><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></p>
+                  <div class="collapse" id="settings-update" inert>
+                    <div>
+                      <section class="settings-update" aria-labelledby="settings-update-title">
+                        <h2 id="settings-update-title" data-text="updateReady">Update ready</h2>
+                        <p id="settings-update-description" class="notice-description"></p>
+                        <button class="accessibility-button" id="settings-update-restart" type="button" data-text="restartToUpdate" aria-describedby="settings-update-description">Restart to update</button>
+                      </section>
                     </div>
                   </div>
-                  <span data-local-only><button class="accessibility-button" id="update-check" type="button" hidden><span data-text="checkForUpdates">Check for updates</span></button></span>
                 </div>
-                <div class="settings-about-row" data-local-only>
-                  <i data-lucide="sparkles"></i>
-                  <div class="settings-about-text">
-                    <strong data-text="whatsNew">What’s new</strong>
-                    <p data-text="whatsNewDescription">The changes of each version, in plain words.</p>
-                  </div>
-                  <button class="accessibility-button" id="changelog-open" type="button"><span data-text="seeChanges">See changes</span></button>
+                <span data-local-only><button class="accessibility-button" id="update-check" type="button" hidden><span data-text="checkForUpdates">Check for updates</span></button></span>
+              </div>
+              <div class="settings-about-row" data-local-only>
+                <i data-lucide="sparkles"></i>
+                <div class="settings-about-text">
+                  <strong data-text="whatsNew">What’s new</strong>
+                  <p data-text="whatsNewDescription">The changes of each version, in plain words.</p>
                 </div>
+                <button class="accessibility-button" id="changelog-open" type="button"><span data-text="seeChanges">See changes</span></button>
               </div>
             </div>
           </div>
@@ -719,17 +629,7 @@
                   <p class="setting-note" data-text="caffeinateDescription">Control when your Mac can go to sleep.</p>
                 </article>
               </div>
-              <div class="setting-row">
-                <i data-lucide="hourglass"></i>
-                <span class="setting-label" id="onboarding-duration" data-text="onboardingDuration">Activity runs for</span>
-                <div class="segments plain-segments duration-segments" role="group" aria-labelledby="onboarding-duration">
-                  <button type="button" data-duration="minutes15" data-text="minutes15" aria-pressed="true">15 min</button>
-                  <button type="button" data-duration="minutes30" data-text="minutes30" aria-pressed="false">30 min</button>
-                  <button type="button" data-duration="hour" data-text="hour" aria-pressed="false">1 hour</button>
-                  <button type="button" data-duration="untilStopped" data-text="untilStopped" aria-pressed="false">Until stopped</button>
-                  <span class="segment-indicator" aria-hidden="true"></span>
-                </div>
-              </div>
+              <div id="onboarding-run-for"></div>
             </div>
             <div class="onboarding-step" data-step="ready" hidden>
               <h1 tabindex="-1" data-text="onboardingReady">You are set</h1>
@@ -753,16 +653,125 @@
           </footer>
         </div>
       </section>
+      <div class="log-overlay" id="proxy-modal" inert>
+        <section class="log-window proxy-modal" role="dialog" aria-labelledby="proxy-modal-title" aria-describedby="proxy-modal-note">
+          <header>
+            <span class="proxy-modal-icon" id="proxy-modal-icon"></span>
+            <div class="proxy-modal-heading">
+              <div class="proxy-modal-title"><h2 id="proxy-modal-title"></h2><span id="proxy-modal-lock" aria-hidden="true" hidden><i data-lucide="lock-keyhole"></i></span></div>
+              <p class="setting-note" id="proxy-modal-note"></p>
+            </div>
+            <button type="button" class="icon-button" id="proxy-modal-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <div class="proxy-modal-body" id="proxy-modal-body">
+            <div class="proxy-modal-panel" id="proxy-server-settings" hidden>
+              <div class="setting-row">
+                <i data-lucide="globe"></i>
+                <div>
+                  <span class="setting-label" id="proxy-internet-label" data-text="internetAccess">Internet access</span>
+                  <p class="setting-note" id="proxy-internet-note"></p>
+                </div>
+                <span class="tip" id="proxy-internet-tip">
+                  <label class="switch">
+                    <input type="checkbox" role="switch" id="proxy-internet" aria-labelledby="proxy-internet-label" disabled /><span aria-hidden="true"></span>
+                  </label>
+                </span>
+              </div>
+              <div class="collapse" id="proxy-streams" inert><div>
+                <div class="setting-row">
+                  <i data-lucide="activity"></i>
+                  <div>
+                    <span class="route-head-title"><span class="setting-label" data-text="linkStreams">Connections in use</span><span class="tip option-info" tabindex="0" role="img" id="proxy-streams-info"><i data-lucide="info" aria-hidden="true"></i></span></span>
+                    <p class="setting-note"><span class="proxy-streams-note" id="proxy-streams-note"></span> <button type="button" class="text-link proxy-streams-more" id="proxy-streams-more" aria-haspopup="dialog" hidden></button></p>
+                  </div>
+                  <span class="proxy-streams-value" id="proxy-streams-total"></span>
+                </div>
+              </div></div>
+              <div class="setting-row">
+                <i data-lucide="power"></i>
+                <div>
+                  <span class="route-head-title"><span class="setting-label" id="proxy-remote-power-label" data-text="remotePower">Remote on and off</span><span class="tip option-info" tabindex="0" role="img" data-tip-text="remotePowerTip"><i data-lucide="info" aria-hidden="true"></i></span></span>
+                  <p class="setting-note" id="proxy-remote-power-note"></p>
+                </div>
+                <span class="tip" id="proxy-remote-power-tip">
+                  <label class="switch">
+                    <input type="checkbox" role="switch" id="proxy-remote-power" aria-labelledby="proxy-remote-power-label" disabled /><span aria-hidden="true"></span>
+                  </label>
+                </span>
+              </div>
+              <div class="setting-row">
+                <i data-lucide="hash"></i>
+                <label class="setting-label" for="proxy-port" data-text="proxyPort">Port</label>
+                <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
+              </div>
+              <div class="setting-row">
+                <i data-lucide="zap"></i>
+                <span class="setting-label" id="proxy-server-quick" data-text="quickStart">Quick start</span>
+                <label class="switch" data-quick-start-hint>
+                  <input type="checkbox" role="switch" data-tool-include="proxy" aria-labelledby="proxy-server-quick proxy-passthrough-name" disabled /><span aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+            <div id="proxy-app-panels"></div>
+            <div class="proxy-modal-panel provider-panel" id="provider-panel" hidden></div>
+            <form class="proxy-modal-panel proxy-add-form" id="proxy-add-form" hidden>
+              <div class="setting-row">
+                <div class="proxy-icon-picker">
+                  <button type="button" class="icon-button" id="proxy-add-icon" data-label="proxyIcon" aria-label="Icon"
+                    aria-expanded="false" aria-controls="proxy-add-icons"></button>
+                  <div class="proxy-icons" id="proxy-add-icons" role="group" data-label="proxyIcon" aria-label="Icon" hidden></div>
+                </div>
+                <div class="proxy-add-fields">
+                  <input class="field" id="proxy-add-name" type="text" autocomplete="off" spellcheck="false" required
+                    data-label="proxyName" aria-label="Name" />
+                  <input class="field proxy-command-field" id="proxy-add-command" type="text" autocomplete="off" spellcheck="false" required
+                    data-label="proxyCommand" aria-label="Command" />
+                </div>
+              </div>
+              <p class="setting-note proxy-add-hint" data-text="proxyCustomHint">The proxy is added to the command.</p>
+              <footer class="proxy-modal-footer">
+                <button type="reset" class="text-link" data-text="cancel">Cancel</button>
+                <button type="submit" class="open-button"><i data-lucide="check"></i><span data-text="save">Save</span></button>
+              </footer>
+            </form>
+          </div>
+        </section>
+      </div>
       <div class="log-overlay" id="proxy-log-window" inert>
         <section class="log-window" role="dialog" aria-labelledby="proxy-log-title">
           <header>
             <i data-lucide="scroll-text"></i>
             <h2 id="proxy-log-title">Requests</h2>
             <span class="setting-note" id="proxy-log-window-count"></span>
+            <span class="tip log-copy-tip" id="proxy-log-copy-tip">
+              <button type="button" class="icon-button" id="proxy-log-copy"><i data-lucide="copy"></i></button>
+            </span>
             <button type="button" class="icon-button" id="proxy-log-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
           </header>
           <ol class="proxy-log" id="proxy-log" tabindex="0" aria-labelledby="proxy-log-title"></ol>
           <p class="setting-note" id="proxy-window-note"></p>
+        </section>
+      </div>
+      <div class="log-overlay" id="proxy-links-window" inert>
+        <section class="log-window" role="dialog" aria-labelledby="proxy-links-title">
+          <header>
+            <i data-lucide="activity"></i>
+            <h2 id="proxy-links-title" data-text="linkStreams">Connections in use</h2>
+            <button type="button" class="icon-button" id="proxy-links-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <ol class="proxy-log proxy-links" id="proxy-links" tabindex="0" aria-labelledby="proxy-links-title"></ol>
+          <p class="setting-note" id="proxy-links-note"></p>
+        </section>
+      </div>
+      <div class="log-overlay" id="proxy-route-window" inert>
+        <section class="log-window route-window" role="dialog" aria-labelledby="proxy-route-title" aria-describedby="proxy-route-note">
+          <header>
+            <i data-lucide="route"></i>
+            <h2 id="proxy-route-title"></h2>
+            <button type="button" class="icon-button" id="proxy-route-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <p class="setting-note" id="proxy-route-note"></p>
+          <div class="route-window-body" id="proxy-route-body"></div>
         </section>
       </div>
       <div class="log-overlay" id="device-apps-window" inert>
@@ -797,7 +806,7 @@
         <section class="log-window pair-window" role="dialog" aria-labelledby="add-device-title">
           <header>
             <button type="button" class="icon-button" id="add-device-back" data-label="back" aria-label="Back" hidden><i data-lucide="arrow-left"></i></button>
-            <i data-lucide="plus"></i>
+            <i data-lucide="link"></i>
             <h2 id="add-device-title" data-text="addDevice">Add device</h2>
             <button type="button" class="icon-button" id="add-device-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
           </header>
@@ -855,6 +864,16 @@
             <button type="button" class="icon-button" id="files-grant-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
           </header>
           <form class="action-body" id="files-grant-body" novalidate></form>
+        </section>
+      </div>
+      <div class="log-overlay" id="capability-window" inert>
+        <section class="log-window action-window capability-window" role="dialog" aria-labelledby="capability-title">
+          <header>
+            <i data-lucide="sliders-horizontal"></i>
+            <h2 id="capability-title"></h2>
+            <button type="button" class="icon-button" id="capability-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <form class="action-body" id="capability-body" novalidate></form>
         </section>
       </div>
       <div class="log-overlay" id="files-explorer-window" inert>
@@ -939,6 +958,7 @@
               <textarea id="mailbox-input" rows="1" maxlength="8192" data-placeholder="mailboxWrite" aria-label="Write a message"></textarea>
               <span class="tip" data-tip-text="mailboxFiles"><button type="button" class="icon-button outlined" id="mailbox-files" data-label="mailboxFiles" aria-label="Files"><i data-lucide="paperclip"></i></button></span>
               <span class="tip" data-tip-text="mailboxFolder"><button type="button" class="icon-button outlined" id="mailbox-folder" data-label="mailboxFolder" aria-label="Folder"><i data-lucide="folder-up"></i></button></span>
+              <span class="tip mailbox-secret-tip" data-tip-text="mailboxSecretMode"><button type="button" class="icon-button outlined" id="mailbox-secret" data-label="mailboxSecretMode" aria-label="Send as a secret" aria-pressed="false"><i data-lucide="lock-keyhole-open" data-secret-icon="off"></i><i data-lucide="lock-keyhole" data-secret-icon="on"></i></button></span>
               <span class="tip" data-tip-text="mailboxSend"><button type="button" class="icon-button mailbox-send" id="mailbox-send" data-label="mailboxSend" aria-label="Send"><i data-lucide="send"></i></button></span>
             </div>
             <p class="mailbox-error" id="mailbox-error" role="alert" hidden></p>
@@ -1009,25 +1029,7 @@
     <template id="tool-nav-template">
       <button class="nav-button tool-nav-button" type="button"><i></i><span></span></button>
     </template>
-    <template id="tool-card-template">
-      <div class="tool-row">
-        <button class="tool-row-link" type="button"></button>
-        <span class="tool-name"><i class="tool-icon"></i><strong></strong></span>
-        <span class="status" data-tool-status data-mode="off" role="status">Off</span>
-        <label class="switch catalog-switch" data-quick-start-hint>
-          <input type="checkbox" role="switch" data-tool-include disabled /><span aria-hidden="true"></span>
-        </label>
-        <span class="catalog-switch-label visually-hidden" data-text="quickStart">Quick start</span>
-        <button class="power catalog-power" type="button" role="switch" aria-checked="false" data-tool-power disabled>
-          <i data-lucide="power"></i>
-        </button>
-        <i class="tool-arrow" data-lucide="chevron-right"></i>
-        <span class="tip tool-pin-tip">
-          <button class="tool-pin" type="button" aria-pressed="false"><i data-lucide="pin"></i></button>
-        </span>
-      </div>
-    </template>
-    <template id="tool-header-template">
+    <template id="view-header-template">
       <header class="module-header">
         <div class="module-heading">
           <h1 tabindex="-1"></h1>
@@ -1036,7 +1038,7 @@
               aria-label="How it works" aria-expanded="false">
               <i data-lucide="circle-help"></i>
             </button>
-            <div class="help-panel" aria-hidden="true" inert>
+            <div class="popover help-panel" aria-hidden="true" inert>
               <p></p>
               <button class="help-clip" type="button" data-label="enlargeClip" aria-label="Enlarge the clip" aria-pressed="false">
                 <video muted loop playsinline preload="none" tabindex="-1"></video>
@@ -1048,7 +1050,7 @@
         <div class="module-actions">
           <div class="module-status">
             <span class="session-timer" data-tool-timer role="timer" aria-hidden="true">00:00:00</span>
-            <span class="status" data-tool-status data-mode="off" role="status">Off</span>
+            <span class="status tip status-dot" data-tool-status data-mode="off" role="status" tabindex="0">Off</span>
             <button class="permission-warning" type="button" data-permission-warning="activity" data-label="showPermissionWarning"
               aria-label="Show Accessibility warning" aria-controls="permission-notice" aria-expanded="false" hidden>
               <i data-lucide="triangle-alert"></i>

@@ -1,13 +1,20 @@
-// Small changes of state in the remote-control views: a text that changes, and content that swaps with other content.
-// They fade over a short time and apply at once when the user prefers reduced motion or the node is not on screen.
+// The motion of the whole interface: one easing, one set of durations, and one reduced-motion query. The same values
+// are the `--motion-*` properties in style.css, which also holds the CSS-only `--motion-fast` and `--motion-glide`.
+// Every animation in TypeScript takes its timing from here.
+// The helpers below fade a text that changes and content that swaps with other content. They apply at once when the
+// user prefers reduced motion or the node is not on screen.
 
-const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-const outTiming = { duration: 90, easing: "ease-in" };
-const inTiming = { duration: 170, easing: "cubic-bezier(.22, .7, .36, 1)" };
+export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+export const easing = "cubic-bezier(.22, .7, .36, 1)";
+/** Milliseconds. `fadeOut` and `fadeIn` swap content, and `move` slides or opens it. */
+export const durations = { fadeOut: 110, fadeIn: 180, move: 240 } as const;
+export const outTiming = { duration: durations.fadeOut, easing: "ease-in" };
+export const inTiming = { duration: durations.fadeIn, easing };
+export const moveTiming = { duration: durations.move, easing };
 
 /** A node that is not shown cannot animate: it is out of the document, or inside something that is hidden. */
-function still(node: HTMLElement): boolean {
-  return reduced.matches || !node.animate || !node.isConnected || node.closest("[hidden]") !== null;
+export function still(node: HTMLElement): boolean {
+  return reducedMotion.matches || !node.animate || !node.isConnected || node.closest("[hidden]") !== null;
 }
 
 /** Fades `node` out and then calls `done`. A timer also ends it, because a hidden window can pause animations. */
@@ -50,6 +57,49 @@ export function fadeText(node: HTMLElement, text: string): void {
     node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
   });
 }
+
+/**
+ * Like `fadeText`, for a note whose new text may take another number of lines: its height glides to the new
+ * one while the words crossfade, so the rows under it move instead of jumping. `apply` runs with the new text,
+ * for example to change its tone at the same moment.
+ */
+export function flowText(node: HTMLElement, text: string, apply?: () => void): void {
+  if (!swapping.has(node) && node.textContent === text) {
+    apply?.();
+    return;
+  }
+  nextText.set(node, text);
+  nextApply.set(node, apply);
+  if (swapping.has(node)) return;
+  const set = (): void => {
+    const latest = nextText.get(node);
+    const run = nextApply.get(node);
+    nextText.delete(node);
+    nextApply.delete(node);
+    if (latest !== undefined) node.textContent = latest;
+    run?.();
+  };
+  if (still(node)) {
+    set();
+    return;
+  }
+  swapping.add(node);
+  fadeOut(node, () => {
+    swapping.delete(node);
+    const before = node.getBoundingClientRect().height;
+    set();
+    const after = node.getBoundingClientRect().height;
+    node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
+    if (Math.abs(after - before) > 0.5) {
+      node.animate(
+        [{ height: `${before}px`, overflow: "hidden" }, { height: `${after}px`, overflow: "hidden" }],
+        moveTiming,
+      );
+    }
+  });
+}
+
+const nextApply = new WeakMap<HTMLElement, (() => void) | undefined>();
 
 const hiddenTarget = new WeakMap<HTMLElement, boolean>();
 const targetOf = (node: HTMLElement): boolean => hiddenTarget.get(node) ?? node.hidden;

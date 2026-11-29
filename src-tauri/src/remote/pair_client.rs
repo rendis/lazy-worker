@@ -176,8 +176,9 @@ fn over_ssh(
         &layout.pairing_key_file(),
         pairing_key::PRIVATE.as_bytes(),
     )?;
-    let mut command = ssh::command(layout, destination, temporary, RemoteCommand::Pair)?;
-    let mut child = command.spawn().map_err(|_| "sshFailed")?;
+    // Its host block is temporary and goes with `call` when this pairing ends.
+    let mut call = ssh::command(layout, destination, temporary, RemoteCommand::Pair)?;
+    let mut child = call.spawn()?;
     let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -344,7 +345,7 @@ mod tests {
             length,
         ).with_advertiser(advertiser));
         Rig {
-            store: Store::open(layout.devices_file()).unwrap(),
+            store: Store::open(layout.devices_file(), crate::remote::controlled::testing::offline()).unwrap(),
             host_key: HostKey::new("ssh-ed25519", HOST_KEY.split(' ').nth(1).unwrap()).unwrap(),
             base,
             home,
@@ -362,14 +363,7 @@ mod tests {
 
         fn open(&self, control: bool, applications: bool, actions: bool) -> String {
             self.pairing
-                .open(PeerPermissions {
-                    control,
-                    applications,
-                    actions,
-                    screen: false,
-                    mailbox: false,
-                    shell: false,
-                })
+                .open(PeerPermissions::new(crate::capabilities::Level::from_legacy(control, applications, actions, false), false))
                 .unwrap()
                 .code
         }
@@ -383,6 +377,10 @@ mod tests {
         ) -> Result<Paired, &'static str> {
             let (client, relay_client) = UnixStream::pair().unwrap();
             let (relay_target, target) = UnixStream::pair().unwrap();
+            // No side of a test waits for ever: a read with nothing to read ends, and so does the test.
+            for socket in [&client, &relay_client, &relay_target, &target] {
+                bounded(socket);
+            }
             let pairing = self.pairing.clone();
             let served = thread::spawn(move || {
                 let mut writer = target.try_clone().unwrap();
@@ -416,7 +414,12 @@ mod tests {
             let mut reader = BufReader::new(client.try_clone().unwrap());
             let me = own(ID_A, "Laptop", Kind::Laptop, KEY);
             let result = controller_session(&mut reader, &mut writer, code, &me, connected);
+            // Close every handle of the controller's socket before waiting. A shutdown is not enough:
+            // when the target hung up at once, the relay toward the controller may have shut its end
+            // first, and then this shutdown fails, while macOS does not wake a read that is already
+            // blocked on a socket that its own side shut down. Only a closed peer wakes it.
             let _ = client.shutdown(std::net::Shutdown::Both);
+            drop((reader, writer, client));
             served.join().unwrap();
             for relay in relays {
                 relay.join().unwrap();
@@ -462,14 +465,8 @@ mod tests {
         assert_eq!(peer.name, "Laptop");
         assert_eq!(
             peer.permissions,
-            PeerPermissions {
-                control: true,
-                applications: false,
-                actions: true,
-                screen: false,
-                mailbox: false,
-                shell: false
-            }
+            PeerPermissions::new(crate::capabilities::Level::from_legacy(true, false, true, false), false)
+
         );
         let authorized = rig.authorized();
         assert!(authorized.contains(&format!("remote --peer {ID_A}")));
@@ -490,6 +487,25 @@ mod tests {
         assert!(fs::read_to_string(rig.layout.known_hosts_file())
             .unwrap()
             .starts_with(&format!("lw-{ID_B} ssh-ed25519 ")));
+    }
+
+    #[test]
+    fn a_change_of_permissions_while_the_window_is_open_keeps_the_code_and_is_saved() {
+        let rig = rig("pair-change");
+        let code = rig.open(true, false, false);
+        let attempts = rig.pairing.state().attempts_left;
+        let chosen = PeerPermissions {
+            level: crate::capabilities::Level::from_legacy(true, true, false, false),
+            screen: true,
+            shell: true,
+            custom: Some(vec![crate::capabilities::Capability::Tools, crate::capabilities::Capability::Applications]),
+        };
+        rig.pairing.set_permissions(chosen.clone()).unwrap();
+        assert_eq!(rig.pairing.state().attempts_left, attempts);
+        rig.plain(&code).unwrap();
+        // The last choice holds, and pairing never grants the shell.
+        assert_eq!(rig.peers.get(ID_A).unwrap().permissions, PeerPermissions { shell: false, ..chosen.clone() });
+        assert_eq!(rig.pairing.set_permissions(chosen), Err("pairingClosed"));
     }
 
     #[test]
@@ -537,7 +553,7 @@ mod tests {
         assert_eq!(rig.authorized().matches("remote --pair").count(), 1);
         assert_eq!(rig.plain(&first).err(), Some("wrongCode"));
         rig.plain(&second).unwrap();
-        assert_eq!(rig.peers.get(ID_A).unwrap().permissions, PeerPermissions::default());
+        assert_eq!(rig.peers.get(ID_A).unwrap().permissions, PeerPermissions { level: crate::capabilities::Level::custom([]), ..PeerPermissions::default() });
     }
 
     #[test]
@@ -778,9 +794,19 @@ mod tests {
         .unwrap()
     }
 
+    /// The longest that a test socket waits for a line. A pairing step takes milliseconds.
+    const TEST_READ: Duration = Duration::from_secs(10);
+
+    fn bounded(socket: &UnixStream) {
+        socket.set_read_timeout(Some(TEST_READ)).unwrap();
+        socket.set_write_timeout(Some(TEST_READ)).unwrap();
+    }
+
     /// Sends raw lines to the target and returns the error code of its last answer.
     fn talk(rig: &Rig, lines: &[&str]) -> String {
         let (client, target) = UnixStream::pair().unwrap();
+        bounded(&client);
+        bounded(&target);
         let pairing = rig.pairing.clone();
         let served = thread::spawn(move || {
             let mut writer = target.try_clone().unwrap();
@@ -815,6 +841,8 @@ mod tests {
         let code = rig.open(true, true, true);
         // The first session is waiting for its start message.
         let (first_client, first_target) = UnixStream::pair().unwrap();
+        bounded(&first_client);
+        bounded(&first_target);
         let pairing = rig.pairing.clone();
         let first = thread::spawn(move || {
             let mut writer = first_target.try_clone().unwrap();

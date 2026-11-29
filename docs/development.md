@@ -8,6 +8,7 @@ This guide covers running, building, and releasing Lazy Worker. To propose a cha
 | --- | --- |
 | `src/` | The panel: TypeScript and CSS, no framework. `modules.ts` registers each tool, `messages.ts` holds the English and Spanish strings, and `desktop.ts` is the bridge to the native app. |
 | `src-tauri/src/` | The native app in Rust: the menu bar, the panel window, preferences, updates, and one module per tool. |
+| `src-tauri/src/platform/` | Every system concern: one trait per intent, the macOS adapters, the unsupported adapter for other systems, and the test fakes. |
 | `src-tauri/native/` | The Swift helper. It posts Activity's pointer events and detects screen sharing. |
 | `docs/` | The user guide, this guide, the README images, and the [clay workshop](design/clay-workshop/README.md) that makes the tool clips. |
 | `scripts/` | The release command and its update verifier. |
@@ -90,6 +91,7 @@ Devices lets one device control another over the system SSH server. [Devices](us
 | `src-tauri/src/remote/pairing.rs`, `pair_client.rs`, `pake.rs`, `pairing_key.rs` | Pairing on both sides, and the SPAKE2 messages. |
 | `src-tauri/src/remote/service.rs` | What the app uses: it keeps the peers, the log, the lines, and the server in step. |
 | `src-tauri/src/remote/shell.rs`, `log.rs`, `icons.rs`, `window.rs`, `discovery.rs`, `identity.rs` | The full shell, the log, the application icons, the remote window, Bonjour discovery, and the device identity. |
+| `src-tauri/src/remote/attach.rs`, `terminal.rs` | The full shell through the app: the program that Terminal runs, the app's own ssh of the shell, and the frames and keystroke tick that both legs share. |
 | `src-tauri/src/actions.rs`, `actions/`, `apps.rs`, `apps/` | Saved actions with their schedules, and the application list of a device. |
 | `src/devices.ts`, `device-actions.ts`, `remote.ts`, `remote-banner.ts` | The Devices view, the action forms, the rules that say why a control is off, and the banner of a remote window. |
 
@@ -105,11 +107,35 @@ Devices lets one device control another over the system SSH server. [Devices](us
 ### Test on two devices
 
 1. On each device, open **Devices** and select **Turn on remote access**.
-2. On the device to control, select **Pair** under **Add a device**. On the other one, select **Add device** and enter the code.
+2. On the device to control, select **Allow control**. On the other one, select **Connect a Mac** and enter the code.
 3. Select **Open interface** to open the remote window. Turn a tool on, open an application, and run an action.
 4. Check **Open the log** on the controlled device.
 
 Use two devices. A device cannot pair with itself.
+
+### Set up a test Mac in the local network
+
+Install a test build on another Mac without copying files by hand. The build runs beside an installed Lazy Worker: it has its own identifier, data folder, device key, and pairing.
+
+1. Build it for the other Mac's chip, with its own identifier and name. For an Intel Mac:
+
+   ```sh
+   npm run tauri -- build --target x86_64-apple-darwin --bundles app \
+     --config '{"identifier":"com.rendis.lazyworker.dev","productName":"Lazy Worker Dev"}'
+   ```
+
+   Use `aarch64-apple-darwin` for Apple silicon. The Intel target needs a Rust toolchain that has it (`rustup target add x86_64-apple-darwin`).
+2. Serve it to the local network:
+
+   ```sh
+   npm run serve:test -- --app "src-tauri/target/x86_64-apple-darwin/release/bundle/macos/Lazy Worker Dev.app"
+   ```
+
+   It prints one short line. Run it in Terminal on the other Mac: `curl -s <this Mac's address>:8765/i.sh | sh`. The script checks the download's SHA-256, quits a running copy, installs the app in `/Applications`, and opens it. The server stops after 30 minutes or with Ctrl-C.
+3. On the other Mac, quit the installed Lazy Worker while you test. Both manage the same SSH server drop-in.
+4. On this Mac, run the app with the same identifier: `npm run tauri -- dev --config '{"identifier":"com.rendis.lazyworker.dev"}'`. Then pair the two as in [Test on two devices](#test-on-two-devices).
+
+The server uses plain HTTP. Use it only on a network you trust, and never to ship the app to users.
 
 The in-process tests need no second device. `cargo test --manifest-path src-tauri/Cargo.toml` runs the dispatcher routing and access tests, the pairing exchange, the socket server with a fake helper, the client with a fake transport, and the managed `authorized_keys` lines.
 
