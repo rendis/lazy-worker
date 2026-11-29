@@ -1,0 +1,338 @@
+//! Transcription and speakers (stage S3): from the stream of a recording to the segments of its transcript.
+//!
+//! ```text
+//! recorder --Signal--> reader thread --Chunk--> writer thread --Segment--> vault (sealed) + event to the webview
+//!                      (chunker per channel)    (model helper, voices)
+//! ```
+//!
+//! - `chunker`: cuts each channel at its pauses into chunks under 30 s. Silence never reaches the model.
+//! - the model helper (`platform::Transcriber`): Whisper writes the chunk down in the language of the setting, and for
+//!   the meeting channel it also separates the voices of the chunk and measures each (`voices`).
+//! - `voices`: gives a voice a name that holds for the whole meeting (`v1`, `v2`, ...). The microphone is always `you`.
+//! - Each phrase becomes a `Segment` with an id that never changes (1, 2, 3, ... in the order that the writer finishes
+//!   them) and times on the meeting clock. It is appended to the vault at once, then announced to the webview as an
+//!   `Event` (text for the live view, shown as text only). No log, title or notification ever holds it.
+//!
+//! The audio lives in memory from the recorder to the helper and nowhere else. The queue of chunks is bounded: a writer
+//! that falls behind (a slow device) drops the chunks it cannot hold and says `behind`, never takes memory.
+//! The speaker ids are `you` for the person at the device, and `v1`, `v2`, ... for the voices of the meeting; the
+//! segments are in the order of the writer, and the vault returns them sorted by time.
+
+pub mod chunker;
+pub mod voices;
+
+use super::{
+    capture::{Frame, Signal, Sink, Speaker, QUEUE},
+    recorder::Consumer,
+    settings::Settings,
+    vault::{Segment, Vault, Voiceprint},
+};
+use crate::platform::{Code, Heard, Language, Listening, ModelFiles, Transcriber};
+use chunker::{Chunk, Chunker};
+use serde::Serialize;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        mpsc::{sync_channel, Receiver, SyncSender, TrySendError},
+        Arc, Mutex,
+    },
+    thread,
+};
+
+/// The id of the person at this device in a segment.
+pub const YOU: &str = "you";
+/// Chunks that wait for the writer: about 16 minutes of speech. More are dropped.
+const WAITING: usize = 32;
+
+/// What the live view hears of the transcription of a meeting.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Event {
+    /// `loading` while the models start, `ready` when the first chunk can be written, `behind` when chunks are dropped,
+    /// `unavailable` when the models cannot run (the reason went to the person as a warning), `done` after the last.
+    State { meeting: String, state: &'static str },
+    Segments { meeting: String, segments: Vec<Segment> },
+}
+
+type Events = Arc<dyn Fn(Event) + Send + Sync>;
+type Warn = Arc<dyn Fn(Code) + Send + Sync>;
+type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
+/// Opens the model files for the helper, checked.
+pub type Files = Arc<dyn Fn() -> Result<ModelFiles, Code> + Send + Sync>;
+
+pub struct Transcription {
+    transcriber: Arc<dyn Transcriber>,
+    vault: Arc<Vault>,
+    files: Files,
+    settings: Mutex<Reading>,
+    events: Mutex<Events>,
+    warn: Mutex<Warn>,
+}
+
+impl Transcription {
+    pub fn new(transcriber: Arc<dyn Transcriber>, vault: Arc<Vault>, files: Files) -> Arc<Self> {
+        Arc::new(Self {
+            transcriber,
+            vault,
+            files,
+            settings: Mutex::new(Arc::new(Settings::default)),
+            events: Mutex::new(Arc::new(|_| {})),
+            warn: Mutex::new(Arc::new(|_| {})),
+        })
+    }
+
+    pub fn set_settings(&self, settings: Reading) {
+        *self.settings.lock().unwrap() = settings;
+    }
+
+    pub fn set_events(&self, events: Events) {
+        *self.events.lock().unwrap() = events;
+    }
+
+    /// Where a reason that the person must hear goes (a banner).
+    pub fn set_warning(&self, warn: Warn) {
+        *self.warn.lock().unwrap() = warn;
+    }
+
+    /// The consumer for `Recorder::set_consumer`: each recording gets a reader and a writer thread of its own.
+    pub fn consumer(self: &Arc<Self>) -> Consumer {
+        let this = self.clone();
+        Arc::new(move |meeting: &str| this.begin(meeting))
+    }
+
+    fn begin(self: &Arc<Self>, meeting: &str) -> Sink {
+        let (signals, incoming) = sync_channel(QUEUE);
+        let (work, waiting) = sync_channel(WAITING);
+        let language = (self.settings.lock().unwrap().clone())().spoken_language.into();
+        let meeting = meeting.to_owned();
+        let events = self.events.lock().unwrap().clone();
+        {
+            let (this, meeting, events) = (self.clone(), meeting.clone(), events.clone());
+            // The writer holds the vault open until the last chunk is written, also after the recording stopped.
+            let guard = self.vault.recording();
+            thread::Builder::new()
+                .name("meeting-writer".into())
+                .spawn(move || {
+                    let _guard = guard;
+                    this.write(&meeting, language, waiting, &events);
+                    events(Event::State { meeting, state: "done" });
+                })
+                .ok();
+        }
+        thread::Builder::new().name("meeting-reader".into()).spawn(move || read(&incoming, &work, &meeting, &events)).ok();
+        signals
+    }
+
+    /// Writes the chunks down until the reader ends. Starts the helper first, which takes seconds.
+    fn write(&self, meeting: &str, language: Language, waiting: Receiver<(Speaker, Chunk)>, events: &Events) {
+        events(Event::State { meeting: meeting.to_owned(), state: "loading" });
+        let warn = self.warn.lock().unwrap().clone();
+        let mut session = match self.open() {
+            Ok(session) => session,
+            Err(code) => {
+                warn(code);
+                events(Event::State { meeting: meeting.to_owned(), state: "unavailable" });
+                // Nothing will be written, and the reader must not block on a queue that nobody empties.
+                while waiting.recv().is_ok() {}
+                return;
+            }
+        };
+        events(Event::State { meeting: meeting.to_owned(), state: "ready" });
+        let mut ledger = Ledger::default();
+        let mut failures = 0;
+        while let Ok((speaker, chunk)) = waiting.recv() {
+            match session.hear(&chunk.samples, language, speaker == Speaker::Others) {
+                Ok(heard) => {
+                    failures = 0;
+                    let segments = ledger.segments(speaker, &chunk, heard);
+                    self.keep(meeting, &mut ledger, segments, events, &warn);
+                }
+                Err(code) => {
+                    failures += 1;
+                    if failures >= 3 {
+                        warn(code);
+                        events(Event::State { meeting: meeting.to_owned(), state: "unavailable" });
+                        while waiting.recv().is_ok() {}
+                        break;
+                    }
+                    // The helper may have ended. Start it again once for the next chunk.
+                    match self.open() {
+                        Ok(again) => session = again,
+                        Err(code) => {
+                            warn(code);
+                            events(Event::State { meeting: meeting.to_owned(), state: "unavailable" });
+                            while waiting.recv().is_ok() {}
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.finish(meeting, &ledger);
+    }
+
+    fn open(&self) -> Result<Box<dyn Listening>, Code> {
+        self.transcriber.open((self.files)()?)
+    }
+
+    /// Appends the segments to the vault, and announces those that were kept. A new voice keeps its voiceprint too.
+    fn keep(&self, meeting: &str, ledger: &mut Ledger, segments: Vec<Segment>, events: &Events, warn: &Warn) {
+        let mut kept = Vec::new();
+        for segment in segments {
+            match self.vault.append_segment(meeting, &segment) {
+                Ok(()) => kept.push(segment),
+                // A vault that cannot take the text is a reason to tell the person, once.
+                Err(_) if !std::mem::replace(&mut ledger.warned, true) => warn("meetingsLocked"),
+                Err(_) => {}
+            }
+        }
+        for index in std::mem::take(&mut ledger.new_voices) {
+            let voice = &ledger.book.voices()[index];
+            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: voice.id.clone(), name: None, embedding: voice.centroid.clone() });
+        }
+        if !kept.is_empty() {
+            events(Event::Segments { meeting: meeting.to_owned(), segments: kept });
+        }
+    }
+
+    /// The last voiceprints: the averages that the voices ended with.
+    fn finish(&self, meeting: &str, ledger: &Ledger) {
+        for voice in ledger.book.voices() {
+            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: voice.id.clone(), name: None, embedding: voice.centroid.clone() });
+        }
+    }
+}
+
+/// What the writer knows of the meeting so far.
+#[derive(Default)]
+struct Ledger {
+    next_id: u64,
+    book: voices::Book,
+    /// Voices made by the last chunk, for the writer to store.
+    new_voices: Vec<usize>,
+    /// The vault refused a segment and the person was told.
+    warned: bool,
+    /// What the meeting said lately, to tell a microphone that only hears the speakers from a person who talks.
+    heard: Vec<Said>,
+}
+
+/// A phrase of the meeting channel: when, and its words.
+struct Said {
+    start_ms: u64,
+    end_ms: u64,
+    words: HashSet<String>,
+}
+
+/// How far apart in time two phrases may be and still be the same words twice.
+const ECHO_SLACK_MS: u64 = 2500;
+/// The share of the words of a microphone phrase that the meeting said at the same time, to call it an echo.
+const ECHO_SHARE: f32 = 0.7;
+/// A shorter phrase ("sí", "ok") is too small to tell an echo from an answer.
+const ECHO_MIN_WORDS: usize = 3;
+/// What the ledger remembers of the meeting channel.
+const ECHO_MEMORY_MS: u64 = 60_000;
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect()
+}
+
+impl Ledger {
+    /// The segments of one chunk. A phrase is the same text as the one before it in the chunk only when the model looped.
+    fn segments(&mut self, speaker: Speaker, chunk: &Chunk, heard: Heard) -> Vec<Segment> {
+        let length = chunk.samples.len() as u64 * 1000 / crate::platform::SAMPLE_RATE as u64;
+        let mut local: HashMap<u32, Option<usize>> = HashMap::new();
+        if speaker == Speaker::Others {
+            for voice in &heard.voices {
+                let pick = self.book.pick(&voice.embedding, voice.speech_ms);
+                if pick.is_some_and(|pick| pick.new) {
+                    self.new_voices.extend(pick.map(|pick| pick.index));
+                }
+                local.insert(voice.id, pick.map(|pick| pick.index));
+            }
+        }
+        let mut segments: Vec<Segment> = Vec::new();
+        for phrase in heard.phrases {
+            let text = phrase.text.trim().to_owned();
+            if text.is_empty() || segments.last().is_some_and(|last| last.text == text) {
+                continue;
+            }
+            let who = match speaker {
+                Speaker::You => Some(YOU.to_owned()),
+                // A voice that was too short to measure, or a chunk with no voices, belongs to who spoke last.
+                Speaker::Others => phrase.voice.and_then(|id| local.get(&id).copied().flatten()).or(self.book.last()).map(|index| self.book.id(index).to_owned()),
+            };
+            let start = phrase.start_ms.min(length);
+            let (start_ms, end_ms) = (chunk.start_ms + start, chunk.start_ms + phrase.end_ms.clamp(start, length));
+            match speaker {
+                // The echo canceller leaves a little of the speakers in the microphone, and the model writes it down
+                // as speech. Words that the meeting said at the same time are the meeting, not the person.
+                Speaker::You if self.is_echo(&text, start_ms, end_ms) => continue,
+                Speaker::Others => self.heard.push(Said { start_ms, end_ms, words: words(&text).into_iter().collect() }),
+                Speaker::You => {}
+            }
+            self.next_id += 1;
+            segments.push(Segment { id: self.next_id, start_ms, end_ms, speaker: who, text });
+        }
+        if let Some(latest) = self.heard.iter().map(|said| said.end_ms).max() {
+            self.heard.retain(|said| said.end_ms + ECHO_MEMORY_MS >= latest);
+        }
+        segments
+    }
+
+    fn is_echo(&self, text: &str, start_ms: u64, end_ms: u64) -> bool {
+        let spoken = words(text);
+        if spoken.len() < ECHO_MIN_WORDS {
+            return false;
+        }
+        self.heard.iter().filter(|said| said.start_ms <= end_ms + ECHO_SLACK_MS && start_ms <= said.end_ms + ECHO_SLACK_MS).any(|said| {
+            spoken.iter().filter(|word| said.words.contains(*word)).count() as f32 >= ECHO_SHARE * spoken.len() as f32
+        })
+    }
+}
+
+fn channel(speaker: Speaker) -> usize {
+    match speaker {
+        Speaker::You => 0,
+        Speaker::Others => 1,
+    }
+}
+
+/// Feeds the chunkers from the signals of the recording until it ends. It never blocks on the writer.
+fn read(signals: &Receiver<Signal>, work: &SyncSender<(Speaker, Chunk)>, meeting: &str, events: &Events) {
+    let mut said_behind = false;
+    let mut chunkers = [Chunker::default(), Chunker::default()];
+    let speakers = [Speaker::You, Speaker::Others];
+    let mut send = |speaker: Speaker, chunk: Chunk| match work.try_send((speaker, chunk)) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => {
+            if !std::mem::replace(&mut said_behind, true) {
+                events(Event::State { meeting: meeting.to_owned(), state: "behind" });
+            }
+        }
+        Err(TrySendError::Disconnected(_)) => {}
+    };
+    while let Ok(signal) = signals.recv() {
+        match signal {
+            Signal::Audio(Frame { speaker, start_ms, samples }) => {
+                for chunk in chunkers[channel(speaker)].push(start_ms, &samples) {
+                    send(speaker, chunk);
+                }
+            }
+            Signal::Paused { .. } => {
+                for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
+                    chunker.flush().into_iter().for_each(|chunk| send(speaker, chunk));
+                }
+            }
+            Signal::Ended { .. } => break,
+            Signal::Gap { .. } | Signal::Resumed { .. } => {}
+        }
+    }
+    for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
+        chunker.flush().into_iter().for_each(|chunk| send(speaker, chunk));
+    }
+}
+
+#[cfg(test)]
+mod tests;
+#[cfg(all(test, target_os = "macos"))]
+mod real_tests;

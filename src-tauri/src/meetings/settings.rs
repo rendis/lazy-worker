@@ -46,6 +46,30 @@ pub enum SummaryLanguage {
     En,
 }
 
+/// The language that people speak in the meeting. The transcript keeps the language of each phrase either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpokenLanguage {
+    /// The model decides for each phrase, among all the languages it knows.
+    #[default]
+    Auto,
+    Es,
+    En,
+    /// Spanish and English, switching inside the meeting: each phrase is one or the other.
+    Mixed,
+}
+
+impl From<SpokenLanguage> for crate::platform::Language {
+    fn from(language: SpokenLanguage) -> Self {
+        match language {
+            SpokenLanguage::Auto => Self::Auto,
+            SpokenLanguage::Es => Self::Es,
+            SpokenLanguage::En => Self::En,
+            SpokenLanguage::Mixed => Self::Mixed,
+        }
+    }
+}
+
 /// The plans that sign in inside the app (S5). A plan's token is not an official API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +132,8 @@ pub struct Settings {
     /// Read the highlighted name on the meeting window to propose voice names.
     pub propose_names: bool,
     pub summary_language: SummaryLanguage,
+    /// What people speak in the meetings, for the transcription.
+    pub spoken_language: SpokenLanguage,
     // Inteligencia
     pub engine: Engine,
     /// When the engine does not answer, write the summary on this device.
@@ -131,6 +157,7 @@ impl Default for Settings {
             shared_screens: true,
             propose_names: true,
             summary_language: SummaryLanguage::default(),
+            spoken_language: SpokenLanguage::default(),
             engine: Engine::default(),
             fallback_local: false,
             output: Output::default(),
@@ -189,6 +216,7 @@ mod tests {
         assert_eq!(settings.live_summary, LiveSummary::Every10);
         assert!(settings.shared_screens && settings.propose_names);
         assert_eq!(settings.summary_language, SummaryLanguage::AsSpoken);
+        assert_eq!(settings.spoken_language, SpokenLanguage::Auto);
         assert_eq!(settings.engine, Engine::Local);
         assert!(!settings.fallback_local);
         assert_eq!(settings.output, Output::Direct);
@@ -206,11 +234,13 @@ mod tests {
             engine: Engine::Provider { server: "p-kimi".into(), model: "kimi-k2".into() },
             output: Output::Device { device: "0123456789abcdef0123456789abcdef".into() },
             keep_transcripts: Retention::Days7,
+            spoken_language: SpokenLanguage::Mixed,
             ..Settings::default()
         };
         let value = serde_json::to_value(&chosen).unwrap();
         assert_eq!(value["engine"], json!({"kind": "provider", "server": "p-kimi", "model": "kimi-k2"}));
         assert_eq!(value["keepTranscripts"], "days7");
+        assert_eq!(value["spokenLanguage"], "mixed");
         assert_eq!(value["liveSummary"], "every10");
         assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), chosen);
     }

@@ -1,0 +1,244 @@
+//! The transcription of a recording with the fake model helper: ids, clock, speakers, voiceprints, the queue.
+
+use super::*;
+use crate::{
+    meetings::vault::Meta,
+    platform::{
+        fake, Phrase, Voice, SAMPLE_RATE,
+    },
+};
+use std::{fs::File, path::PathBuf, time::Duration};
+
+pub(super) struct Folder(pub PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn phrase(start_ms: u64, end_ms: u64, text: &str, voice: Option<u32>) -> Phrase {
+    Phrase { start_ms, end_ms, text: text.into(), language: Some("es".into()), voice }
+}
+
+fn voice(id: u32, direction: usize) -> Voice {
+    let mut embedding = vec![0.0; 8];
+    embedding[direction] = 1.0;
+    Voice { id, speech_ms: 4000, embedding }
+}
+
+fn chunk(start_ms: u64, seconds: usize) -> Chunk {
+    Chunk { start_ms, samples: vec![0.0; seconds * SAMPLE_RATE as usize] }
+}
+
+#[test]
+fn a_segment_keeps_its_id_and_takes_the_meeting_clock() {
+    let mut ledger = Ledger::default();
+    let heard = Heard { phrases: vec![phrase(500, 2500, "Hola a todos", None), phrase(2600, 9000, "Empezamos", None)], voices: vec![] };
+    let first = ledger.segments(Speaker::You, &chunk(60_000, 5), heard);
+    assert_eq!(first.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2]);
+    assert_eq!((first[0].start_ms, first[0].end_ms), (60_500, 62_500));
+    // A phrase cannot end after its chunk (5 s), and the speaker is the person at the device.
+    assert_eq!(first[1].end_ms, 65_000);
+    assert!(first.iter().all(|s| s.speaker.as_deref() == Some(YOU)));
+    // The next chunk goes on from the last id, whatever channel it came from.
+    let more = ledger.segments(Speaker::Others, &chunk(70_000, 3), Heard { phrases: vec![phrase(0, 1000, "Buenos días", None)], voices: vec![] });
+    assert_eq!(more[0].id, 3);
+}
+
+#[test]
+fn a_looping_model_and_empty_phrases_leave_one_segment() {
+    let mut ledger = Ledger::default();
+    let heard = Heard { phrases: vec![phrase(0, 900, "Gracias.", None), phrase(900, 1800, "Gracias.", None), phrase(1800, 2000, "  ", None), phrase(2000, 3000, "Ya.", None)], voices: vec![] };
+    let segments = ledger.segments(Speaker::You, &chunk(0, 4), heard);
+    assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["Gracias.", "Ya."]);
+    assert_eq!(segments.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2]);
+}
+
+#[test]
+fn the_voices_of_the_meeting_keep_their_name_from_one_chunk_to_the_next() {
+    let mut ledger = Ledger::default();
+    // In the chunk, the helper calls the first voice 0 and the second 1.
+    let first = Heard { phrases: vec![phrase(0, 2000, "Uno", Some(0)), phrase(2000, 4000, "Dos", Some(1))], voices: vec![voice(0, 0), voice(1, 3)] };
+    let a = ledger.segments(Speaker::Others, &chunk(0, 5), first);
+    assert_eq!(a.iter().map(|s| s.speaker.clone().unwrap()).collect::<Vec<_>>(), vec!["v1", "v2"]);
+    assert_eq!(ledger.new_voices, vec![0, 1]);
+    // In the next chunk the numbers change, and the sounds do not.
+    let second = Heard { phrases: vec![phrase(0, 2000, "Tres", Some(0))], voices: vec![voice(0, 3)] };
+    let b = ledger.segments(Speaker::Others, &chunk(5000, 3), second);
+    assert_eq!(b[0].speaker.as_deref(), Some("v2"));
+    // A phrase of a voice too short to measure belongs to who spoke last.
+    let third = Heard { phrases: vec![phrase(0, 500, "Sí", Some(5))], voices: vec![Voice { id: 5, speech_ms: 300, embedding: vec![] }] };
+    let c = ledger.segments(Speaker::Others, &chunk(9000, 1), third);
+    assert_eq!(c[0].speaker.as_deref(), Some("v2"));
+}
+
+#[test]
+fn what_the_meeting_said_at_the_same_time_is_not_written_again_as_the_person() {
+    let mut ledger = Ledger::default();
+    let meeting = Heard { phrases: vec![phrase(0, 4000, "Mañana revisamos el presupuesto del trimestre", Some(0))], voices: vec![voice(0, 1)] };
+    ledger.segments(Speaker::Others, &chunk(10_000, 5), meeting);
+    // The microphone hears the speakers: the same words, a moment later, with a mistake or two.
+    let echo = Heard { phrases: vec![phrase(100, 4100, "Mañana revisamos el presupuesto de trimestre.", None)], voices: vec![] };
+    assert!(ledger.segments(Speaker::You, &chunk(10_100, 5), echo).is_empty());
+    // The person answers with other words, or with one word that the meeting also used: both stay.
+    let answer = Heard { phrases: vec![phrase(4200, 6000, "Perfecto, lo preparo yo", None), phrase(6000, 6500, "Presupuesto", None)], voices: vec![] };
+    let kept = ledger.segments(Speaker::You, &chunk(10_000, 7), answer);
+    assert_eq!(kept.len(), 2);
+    // The same words long after are the person's own.
+    let later = Heard { phrases: vec![phrase(0, 4000, "Mañana revisamos el presupuesto del trimestre", None)], voices: vec![] };
+    assert_eq!(ledger.segments(Speaker::You, &chunk(200_000, 5), later).len(), 1);
+}
+
+#[test]
+fn the_microphone_is_never_a_voice_of_the_meeting() {
+    let mut ledger = Ledger::default();
+    let heard = Heard { phrases: vec![phrase(0, 1000, "Hola", Some(0))], voices: vec![voice(0, 1)] };
+    let segments = ledger.segments(Speaker::You, &chunk(0, 2), heard);
+    assert_eq!(segments[0].speaker.as_deref(), Some(YOU));
+    assert!(ledger.book.voices().is_empty());
+}
+
+struct Fixture {
+    transcription: Arc<Transcription>,
+    vault: Arc<Vault>,
+    transcriber: Arc<fake::Transcriber>,
+    events: Arc<Mutex<Vec<Event>>>,
+    warnings: Arc<Mutex<Vec<Code>>>,
+    _folder: Folder,
+}
+
+fn fixture(answer: impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'static, files: Files) -> Fixture {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let folder = Folder(std::env::temp_dir().join(format!("lw-transcribe-{}-{nanos}", std::process::id())));
+    let system = fake::system();
+    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
+    vault.unlock(false).unwrap();
+    let transcriber = Arc::new(fake::Transcriber::answering(answer));
+    let transcription = Transcription::new(transcriber.clone(), vault.clone(), files);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let (sink, log) = (events.clone(), warnings.clone());
+    transcription.set_events(Arc::new(move |event| sink.lock().unwrap().push(event)));
+    transcription.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
+    Fixture { transcription, vault, transcriber, events, warnings, _folder: folder }
+}
+
+fn null_files() -> Files {
+    Arc::new(|| Ok(ModelFiles { speech: File::open("/dev/null").unwrap(), voice_segmentation: File::open("/dev/null").unwrap(), voice_embedding: File::open("/dev/null").unwrap() }))
+}
+
+pub(super) fn meeting(vault: &Vault) -> String {
+    vault
+        .create_meeting(Meta { title: "t".into(), started_at: 0, seconds: 0, app: None, folder: None, tags: vec![], people: vec![], waiting: false, summary_only: false })
+        .unwrap()
+}
+
+/// 20 ms frames of a tone for `seconds`, starting at `start_ms`, then `quiet` seconds of silence.
+fn talk(sink: &Sink, speaker: Speaker, start_ms: u64, seconds: f32, quiet: f32) {
+    let step = SAMPLE_RATE as usize / 50;
+    let total = ((seconds + quiet) * 50.0) as usize;
+    for i in 0..total {
+        let loud = (i as f32) < seconds * 50.0;
+        let samples = (0..step).map(|n| if loud { 0.14 * ((i * step + n) as f32 * 0.21).sin() } else { 0.0 }).collect();
+        sink.send(Signal::Audio(Frame { speaker, start_ms: start_ms + i as u64 * 20, samples })).unwrap();
+    }
+}
+
+fn wait_done(f: &Fixture) {
+    for _ in 0..500 {
+        if f.events.lock().unwrap().iter().any(|event| matches!(event, Event::State { state: "done", .. })) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the transcription did not end");
+}
+
+#[test]
+fn a_recording_becomes_segments_in_the_vault_and_events_for_the_live_view() {
+    // The fake hears one phrase per chunk, and a voice for the chunks of the meeting.
+    let f = fixture(
+        |samples, _, voices| Heard {
+            phrases: vec![phrase(0, (samples.len() as u64 * 1000 / 16_000).min(1500), if voices { "Otros hablan" } else { "Yo hablo" }, voices.then_some(0))],
+            voices: if voices { vec![voice(0, 2)] } else { vec![] },
+        },
+        null_files(),
+    );
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 1000, 2.0, 1.5);
+    talk(&sink, Speaker::Others, 1000, 3.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 7000 }).unwrap();
+    wait_done(&f);
+
+    let read = f.vault.read(&id).unwrap();
+    assert_eq!(read.segments.len(), 2);
+    let ids: Vec<u64> = read.segments.iter().map(|s| s.id).collect();
+    assert!(ids == vec![1, 2] || ids == vec![2, 1], "{ids:?}");
+    let you = read.segments.iter().find(|s| s.speaker.as_deref() == Some(YOU)).unwrap();
+    assert_eq!(you.text, "Yo hablo");
+    assert!((600..=1100).contains(&you.start_ms), "{}", you.start_ms);
+    assert!(read.segments.iter().any(|s| s.speaker.as_deref() == Some("v1") && s.text == "Otros hablan"));
+    // The voice of the meeting has its voiceprint in the vault, and nothing else does.
+    let prints = f.vault.voiceprints(Some(&id)).unwrap();
+    assert_eq!(prints.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["v1"]);
+    // The live view heard the same segments, with the same ids, between "ready" and "done".
+    let events = f.events.lock().unwrap().clone();
+    let heard: Vec<Segment> = events.iter().filter_map(|e| if let Event::Segments { segments, .. } = e { Some(segments.clone()) } else { None }).flatten().collect();
+    assert_eq!(heard, read.segments.iter().cloned().collect::<Vec<_>>().into_iter().map(|s| heard.iter().find(|h| h.id == s.id).cloned().unwrap()).collect::<Vec<_>>());
+    assert_eq!(heard.len(), 2);
+    let states: Vec<&str> = events.iter().filter_map(|e| if let Event::State { state, .. } = e { Some(*state) } else { None }).collect();
+    assert_eq!(states, vec!["loading", "ready", "done"]);
+    // The chunks went to the helper: voices asked for the meeting only, in the language of the setting (auto).
+    let asked = f.transcriber.heard.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert!(asked.iter().all(|(_, language, _)| *language == Language::Auto));
+    assert_eq!(asked.iter().filter(|(_, _, voices)| *voices).count(), 1);
+}
+
+#[test]
+fn the_language_of_the_setting_reaches_the_model() {
+    let f = fixture(|_, _, _| Heard::default(), null_files());
+    f.transcription.set_settings(Arc::new(|| Settings { spoken_language: super::super::settings::SpokenLanguage::Mixed, ..Settings::default() }));
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 0, 1.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 3000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(f.transcriber.heard.lock().unwrap().iter().map(|(_, language, _)| *language).collect::<Vec<_>>(), vec![Language::Mixed]);
+}
+
+#[test]
+fn models_that_are_not_there_tell_the_person_and_the_recording_goes_on() {
+    let f = fixture(|_, _, _| Heard::default(), Arc::new(|| Err("meetingsModelsMissing")));
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    // More chunks than the queue holds: the reader never blocks, and the writer drains what comes.
+    for round in 0..(WAITING + 5) as u64 {
+        talk(&sink, Speaker::You, round * 4000, 1.0, 1.5);
+    }
+    sink.send(Signal::Ended { at_ms: 1_000_000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(*f.warnings.lock().unwrap(), vec!["meetingsModelsMissing"]);
+    assert!(f.vault.read(&id).unwrap().segments.is_empty());
+    let states: Vec<&str> = f.events.lock().unwrap().iter().filter_map(|e| if let Event::State { state, .. } = e { Some(*state) } else { None }).collect();
+    assert_eq!(states, vec!["loading", "unavailable", "done"]);
+}
+
+#[test]
+fn a_pause_of_the_recording_ends_the_chunk_in_progress() {
+    let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 500, "Palabra", None)], voices: vec![] }, null_files());
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    // Speech that goes on when the person pauses: without the flush it would wait for a pause in the audio.
+    talk(&sink, Speaker::You, 0, 2.0, 0.0);
+    sink.send(Signal::Paused { at_ms: 2000 }).unwrap();
+    sink.send(Signal::Resumed { at_ms: 30_000 }).unwrap();
+    talk(&sink, Speaker::You, 30_000, 2.0, 0.0);
+    sink.send(Signal::Ended { at_ms: 32_000 }).unwrap();
+    wait_done(&f);
+    let segments = f.vault.read(&id).unwrap().segments;
+    assert_eq!(segments.len(), 2);
+    assert!(segments[0].start_ms < 2000 && segments[1].start_ms >= 29_500, "{:?}", segments.iter().map(|s| s.start_ms).collect::<Vec<_>>());
+}

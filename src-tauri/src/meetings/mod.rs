@@ -5,6 +5,7 @@
 //! - `model`: the shapes of the library that the vault stores and the library view (S6) shows.
 //! - `vault`: the encrypted file where every meeting lives (S1), behind Touch ID and the Keychain.
 //! - `capture`, `detect`, `recorder`: what this device hears of a meeting, how it notices one, and the recording (S2).
+//! - `models`, `transcribe`: the models that are downloaded on demand, and the transcript and voices of a recording (S3).
 //! - this file: the tool (`Meetings`, its status for the header) and `run`, which answers every `Meetings*` request
 //!   of `dispatch::Request`. A request whose stage is not built answers `NOT_YET`.
 //!
@@ -15,8 +16,10 @@
 pub mod capture;
 pub mod detect;
 pub mod model;
+pub mod models;
 pub mod recorder;
 pub mod settings;
+pub mod transcribe;
 pub mod vault;
 
 use crate::{dispatch::Request, platform, Controller};
@@ -24,6 +27,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{sync::Arc, time::Instant};
 
+pub use models::ModelStore;
 pub use recorder::Recorder;
 pub use settings::Settings;
 pub use vault::Vault;
@@ -78,14 +82,37 @@ pub struct Meetings {
     support: Arc<dyn platform::MeetingSupport>,
     vault: Arc<Vault>,
     recorder: Arc<Recorder>,
+    models: Arc<ModelStore>,
+    transcription: Arc<transcribe::Transcription>,
     /// When detection turned on.
     detecting: Option<Instant>,
 }
 
 impl Meetings {
-    pub fn new(support: Arc<dyn platform::MeetingSupport>, vault: Arc<Vault>, audio: Arc<dyn platform::MeetingAudio>) -> Self {
+    /// `models` is the folder of the downloaded models.
+    pub fn new(
+        support: Arc<dyn platform::MeetingSupport>,
+        vault: Arc<Vault>,
+        audio: Arc<dyn platform::MeetingAudio>,
+        transcriber: Arc<dyn platform::Transcriber>,
+        models: std::path::PathBuf,
+    ) -> Self {
         let recorder = Recorder::new(audio, vault.clone());
-        Self { support, vault, recorder, detecting: None }
+        let models = ModelStore::new(models);
+        let files = models.clone();
+        let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
+        recorder.set_consumer(transcription.consumer());
+        Self { support, vault, recorder, models, transcription, detecting: None }
+    }
+
+    /// The transcription of recordings. The app gives it its events and its warnings.
+    pub fn transcription(&self) -> Arc<transcribe::Transcription> {
+        self.transcription.clone()
+    }
+
+    /// The models on this device. A download runs in the background, so a caller holds no lock of the app for it.
+    pub fn models(&self) -> Arc<ModelStore> {
+        self.models.clone()
     }
 
     /// The recorder. A caller clones it and works with no lock of the app held: starting waits for the vault.
@@ -126,7 +153,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: model::Models::default(), vault: self.vault.state() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: self.models.state(), vault: self.vault.state() }
     }
 }
 
@@ -178,9 +205,13 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
         }
         // S4: the mark.
         MarkMeetingMoment => Err(NOT_YET),
-        // S5: engines and local models.
+        // S5: engines and the local model.
         TestMeetingEngine => Err(NOT_YET),
-        DownloadMeetingModel { model: _model } => Err(NOT_YET),
+        DownloadMeetingModel { model } => {
+            let models = controller.lock().map_err(|_| "workerUnavailable")?.meetings.models();
+            models.download(model)?;
+            Ok(Value::Null)
+        }
         // The vault. Every call that opens it runs with no lock of the app held: Touch ID can take a while.
         UnlockMeetings => {
             let (vault, settings) = vault_of(controller)?;
@@ -293,7 +324,7 @@ mod tests {
     fn meetings(support: Support) -> Meetings {
         let system = fake::system();
         let vault = Vault::new(std::env::temp_dir().join("lw-meetings-unused"), system.secrets, system.verification, system.session_activity);
-        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio)
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.transcriber, std::env::temp_dir().join("lw-meetings-models-unused"))
     }
 
     #[test]

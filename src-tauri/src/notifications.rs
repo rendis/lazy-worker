@@ -311,6 +311,10 @@ fn warning_text(code: &str, spanish: bool) -> (&'static str, &'static str) {
         ("meetingsMicrophoneUnavailable", false) => ("The microphone cannot be heard", "Check that a microphone is connected."),
         ("meetingAudioFailed", true) => ("No se oye la reunión", "Lazy Worker no pudo escuchar el audio de la reunión."),
         ("meetingAudioFailed", false) => ("The meeting cannot be heard", "Lazy Worker could not listen to the meeting audio."),
+        ("meetingsModelsMissing", true) => ("Falta la transcripción", "Descarga el modelo de transcripción en Reuniones. La reunión se graba, pero sin texto."),
+        ("meetingsModelsMissing", false) => ("Transcription is not downloaded", "Download the transcription model in Meetings. The meeting is recorded, but without text."),
+        ("meetingsModelCorrupt" | "meetingsModelLoadFailed" | "meetingsTranscribeFailed" | "meetingsHelperUnsafe", true) => ("No se puede transcribir", "La reunión se graba, pero sin texto. Abre Reuniones para ver qué pasó."),
+        ("meetingsModelCorrupt" | "meetingsModelLoadFailed" | "meetingsTranscribeFailed" | "meetingsHelperUnsafe", false) => ("The meeting cannot be transcribed", "The meeting is recorded, but without text. Open Meetings to see what happened."),
         (_, true) => ("No se pudo grabar la reunión", "Abre Reuniones para ver qué pasó."),
         (_, false) => ("The meeting could not be recorded", "Open Meetings to see what happened."),
     }

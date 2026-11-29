@@ -52,6 +52,13 @@ bip39 = { version = "2", default-features = false, features = ["std", "zeroize"]
 webrtc-audio-processing = { version = "~2.1", features = ["bundled"] }
 webrtc-audio-processing-config = "~2.1"
 
+# The models of Meetings (`meetings::models`): the voice segmentation model comes in a tar.bz2 of the official sherpa-onnx release.
+# `bzip2` 0.6 is pure Rust by default, and `tar` reads only that one archive, without extended attributes.
+bzip2 = "0.6"
+tar = { version = "0.4", default-features = false }
+# The frames that the app and the model helper (`src/platform/macos/transcriber/helper`) exchange.
+meetings-wire = { path = "helpers/wire" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["libc", "NSAppearance", "NSBezierPath", "NSColor", "NSGraphics", "NSImage", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
@@ -64,3 +71,7 @@ security-framework = "3.7.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# A check of a 1.6 GB model file runs in a test build too, so the hash is built with optimizations there.
+[profile.dev.package.sha2]
+opt-level = 3

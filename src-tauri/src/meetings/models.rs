@@ -1,0 +1,401 @@
+//! The models that transcription needs, downloaded on demand by the app (never by the helper) from the official
+//! repositories, pinned by address and SHA-256, into the app's config folder. They are public files, not meeting data.
+//!
+//! - Speech: Whisper large-v3-turbo (ggml), from `ggerganov/whisper.cpp` at a pinned commit (`poc/meetings/p1-models`).
+//! - Voices: the pyannote segmentation model and the 3D-Speaker ERes2Net embedding model, from the official
+//!   `k2-fsa/sherpa-onnx` releases (`poc/meetings/p8-speaker-names`). The segmentation model comes in a `tar.bz2`.
+//!
+//! A download writes `<file>.part`, checks size and hash, then renames, so a half file never counts. Before a recording
+//! the app checks each file once more through the descriptor that it hands to the helper (`open`), and a file that does
+//! not match is deleted.
+
+use super::model::{ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
+use crate::platform::{Code, ModelFiles};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, SystemTime},
+};
+
+pub const MISSING: Code = "meetingsModelsMissing";
+pub const CORRUPT: Code = "meetingsModelCorrupt";
+pub const DOWNLOAD_FAILED: Code = "meetingsModelDownloadFailed";
+pub const BUSY: Code = "meetingsModelBusy";
+
+/// A file that the app needs, and where it comes from.
+pub struct Item {
+    /// Under the models folder.
+    pub file: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub size: u64,
+    /// When the address serves an archive: its hash and size, and the member that is the file.
+    pub archive: Option<Archive>,
+}
+
+pub struct Archive {
+    pub sha256: &'static str,
+    pub size: u64,
+    pub member: &'static str,
+}
+
+pub const SPEECH: Item = Item {
+    file: "speech/ggml-large-v3-turbo.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
+    sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+    size: 1_624_555_275,
+    archive: None,
+};
+
+pub const VOICE_SEGMENTATION: Item = Item {
+    file: "voices/segmentation.onnx",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+    sha256: "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+    size: 5_992_913,
+    archive: Some(Archive {
+        sha256: "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+        size: 6_958_444,
+        member: "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
+    }),
+};
+
+pub const VOICE_EMBEDDING: Item = Item {
+    file: "voices/embedding.onnx",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx",
+    sha256: "c4947caf150b8502fdd75bbe4089b971ab1ec42e90ee3ba547faca2cde44d9ee",
+    size: 26_485_264,
+    archive: None,
+};
+
+/// Everything that "Transcription" in the settings stands for, in the order that the helper takes the files.
+pub const TRANSCRIPTION: [&Item; 3] = [&SPEECH, &VOICE_SEGMENTATION, &VOICE_EMBEDDING];
+
+/// What a download moves over the network: the archive when there is one.
+fn transfer_size(item: &Item) -> u64 {
+    item.archive.as_ref().map_or(item.size, |archive| archive.size)
+}
+
+/// What the "Transcription" row shows as its size.
+pub fn transcription_bytes() -> u64 {
+    TRANSCRIPTION.iter().map(|item| transfer_size(item)).sum()
+}
+
+#[derive(Default)]
+struct Shared {
+    /// The bytes that the running download has moved, and the bytes it will move.
+    running: Option<(Arc<AtomicU64>, u64)>,
+    failed: Option<Code>,
+    /// Files that passed the hash check, with the size and time they had then. A change makes the check run again.
+    verified: HashMap<PathBuf, (u64, SystemTime)>,
+}
+
+pub struct ModelStore {
+    dir: PathBuf,
+    shared: Mutex<Shared>,
+}
+
+impl ModelStore {
+    pub fn new(dir: PathBuf) -> Arc<Self> {
+        Arc::new(Self { dir, shared: Mutex::default() })
+    }
+
+    fn path(&self, item: &Item) -> PathBuf {
+        self.dir.join(item.file)
+    }
+
+    fn present(&self, item: &Item) -> bool {
+        fs::metadata(self.path(item)).is_ok_and(|meta| meta.is_file() && meta.len() == item.size)
+    }
+
+    /// Whether every file of the transcription is on this device. A file is checked by its hash when it is used.
+    pub fn ready(&self) -> bool {
+        TRANSCRIPTION.iter().all(|item| self.present(item))
+    }
+
+    pub fn state(&self) -> Models {
+        let shared = self.shared.lock().unwrap();
+        let total = transcription_bytes();
+        let (status, done) = match &shared.running {
+            Some((done, _)) => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(total)),
+            None if self.ready() => (ModelStatus::Ready, total),
+            None => (ModelStatus::Missing, 0),
+        };
+        Models {
+            transcription: ModelState { status, bytes: total, done, error: if status == ModelStatus::Missing { shared.failed } else { None } },
+            local: ModelState { status: ModelStatus::Missing, bytes: LOCAL_BYTES, done: 0, error: None },
+        }
+    }
+
+    /// Starts the download of the transcription models in the background. The state shows its progress. A download
+    /// that fails leaves its code in the state until the next one starts.
+    pub fn download(self: &Arc<Self>, kind: ModelKind) -> Result<(), Code> {
+        if kind != ModelKind::Transcription {
+            return Err(super::NOT_YET);
+        }
+        let missing: Vec<&'static Item> = TRANSCRIPTION.iter().copied().filter(|item| !self.present(item)).collect();
+        let done = Arc::new(AtomicU64::new(0));
+        {
+            let mut shared = self.shared.lock().unwrap();
+            if shared.running.is_some() {
+                return Err(BUSY);
+            }
+            shared.failed = None;
+            shared.running = Some((done.clone(), missing.iter().map(|item| transfer_size(item)).sum()));
+        }
+        let this = self.clone();
+        thread::spawn(move || {
+            let result = missing.iter().try_for_each(|item| this.fetch(item, &done));
+            let mut shared = this.shared.lock().unwrap();
+            shared.running = None;
+            shared.failed = result.err();
+        });
+        Ok(())
+    }
+
+    fn fetch(&self, item: &Item, done: &AtomicU64) -> Result<(), Code> {
+        crate::preferences::prepare(&self.dir).map_err(|_| DOWNLOAD_FAILED)?;
+        let target = self.path(item);
+        if let Some(folder) = target.parent() {
+            fs::create_dir_all(folder).map_err(|_| DOWNLOAD_FAILED)?;
+        }
+        let part = target.with_extension("part");
+        let mut response = client()?.get(item.url).send().and_then(|response| response.error_for_status()).map_err(|_| DOWNLOAD_FAILED)?;
+        let result = match &item.archive {
+            None => write_checked(&mut Counting { inner: &mut response, done }, &part, item.size, item.sha256),
+            Some(archive) => {
+                let mut bytes = Vec::with_capacity(archive.size as usize);
+                (&mut Counting { inner: &mut response, done }).take(archive.size + 1).read_to_end(&mut bytes).map_err(|_| DOWNLOAD_FAILED)?;
+                check(&bytes, archive.size, archive.sha256)?;
+                let member = extract(&bytes, archive.member)?;
+                write_checked(&mut member.as_slice(), &part, item.size, item.sha256)
+            }
+        };
+        match result {
+            Ok(()) => fs::rename(&part, &target).map_err(|_| DOWNLOAD_FAILED),
+            Err(code) => {
+                let _ = fs::remove_file(&part);
+                Err(code)
+            }
+        }
+    }
+
+    /// Opens the three files for the helper, after checking each against its hash through the same descriptor. A file
+    /// that is there but wrong is deleted, so the person downloads it again.
+    pub fn open(&self) -> Result<ModelFiles, Code> {
+        let mut files = TRANSCRIPTION.iter().map(|item| self.open_checked(item)).collect::<Result<Vec<_>, _>>()?.into_iter();
+        match (files.next(), files.next(), files.next()) {
+            (Some(speech), Some(voice_segmentation), Some(voice_embedding)) => Ok(ModelFiles { speech, voice_segmentation, voice_embedding }),
+            _ => Err(MISSING),
+        }
+    }
+
+    fn open_checked(&self, item: &Item) -> Result<File, Code> {
+        let path = self.path(item);
+        let mut file = File::open(&path).map_err(|_| MISSING)?;
+        let meta = file.metadata().map_err(|_| MISSING)?;
+        if !meta.is_file() || meta.len() != item.size {
+            return Err(MISSING);
+        }
+        let stamp = (meta.len(), meta.modified().map_err(|_| MISSING)?);
+        let known = self.shared.lock().unwrap().verified.get(&path) == Some(&stamp);
+        if !known {
+            if hash(&mut file).map_err(|_| MISSING)? != item.sha256 {
+                let _ = fs::remove_file(&path);
+                return Err(CORRUPT);
+            }
+            file.rewind().map_err(|_| MISSING)?;
+            self.shared.lock().unwrap().verified.insert(path, stamp);
+        }
+        Ok(file)
+    }
+}
+
+fn client() -> Result<reqwest::blocking::Client, Code> {
+    crate::providers::install_crypto();
+    reqwest::blocking::Client::builder()
+        // Public files from the official hosts. A redirect (to their CDN) may only stay on HTTPS.
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.url().scheme() == "https" && attempt.previous().len() < 5 {
+                attempt.follow()
+            } else {
+                attempt.error("the download left HTTPS")
+            }
+        }))
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(60 * 60))
+        .https_only(true)
+        .build()
+        .map_err(|_| DOWNLOAD_FAILED)
+}
+
+/// Adds what passes through to a counter that the state reads.
+struct Counting<'a, R> {
+    inner: R,
+    done: &'a AtomicU64,
+}
+
+impl<R: Read> Read for Counting<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        self.done.fetch_add(read as u64, Ordering::Relaxed);
+        Ok(read)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hash(reader: &mut impl Read) -> io::Result<String> {
+    let mut sha = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        match reader.read(&mut buffer)? {
+            0 => return Ok(hex(&sha.finalize())),
+            read => sha.update(&buffer[..read]),
+        }
+    }
+}
+
+fn check(bytes: &[u8], size: u64, sha256: &str) -> Result<(), Code> {
+    if bytes.len() as u64 == size && hex(&Sha256::digest(bytes)) == sha256 { Ok(()) } else { Err(DOWNLOAD_FAILED) }
+}
+
+/// Writes what `reader` gives to `part` (private, new), and keeps it only when its size and hash are the pinned ones.
+fn write_checked(reader: &mut impl Read, part: &Path, size: u64, sha256: &str) -> Result<(), Code> {
+    let _ = fs::remove_file(part);
+    let mut file = crate::platform::open_private(part, true).map_err(|_| DOWNLOAD_FAILED)?;
+    let mut sha = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut total = 0u64;
+    loop {
+        let read = reader.read(&mut buffer).map_err(|_| DOWNLOAD_FAILED)?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        if total > size {
+            return Err(DOWNLOAD_FAILED);
+        }
+        sha.update(&buffer[..read]);
+        file.write_all(&buffer[..read]).map_err(|_| DOWNLOAD_FAILED)?;
+    }
+    file.sync_all().map_err(|_| DOWNLOAD_FAILED)?;
+    if total == size && hex(&sha.finalize()) == sha256 { Ok(()) } else { Err(DOWNLOAD_FAILED) }
+}
+
+/// The bytes of one member of a `tar.bz2`.
+fn extract(archive: &[u8], member: &str) -> Result<Vec<u8>, Code> {
+    let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(archive));
+    for entry in tar.entries().map_err(|_| DOWNLOAD_FAILED)? {
+        let mut entry = entry.map_err(|_| DOWNLOAD_FAILED)?;
+        if entry.path().map_err(|_| DOWNLOAD_FAILED)?.as_ref() == Path::new(member) {
+            let mut bytes = Vec::new();
+            (&mut entry).take(1 << 30).read_to_end(&mut bytes).map_err(|_| DOWNLOAD_FAILED)?;
+            return Ok(bytes);
+        }
+    }
+    Err(DOWNLOAD_FAILED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::io::Cursor;
+
+    fn lock(path: &str) -> Value {
+        let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path)).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// The addresses and hashes of the catalog are the ones that the proofs of concept pinned.
+    #[test]
+    fn the_catalog_is_what_the_lock_files_pin() {
+        let p1 = lock("poc/meetings/p1-models/models.lock");
+        let whisper = p1["files"].as_array().unwrap().iter().find(|f| f["candidate"] == "whisper-large-v3-turbo").unwrap();
+        assert_eq!((whisper["url"].as_str(), whisper["sha256"].as_str(), whisper["size"].as_u64()), (Some(SPEECH.url), Some(SPEECH.sha256), Some(SPEECH.size)));
+        let p8 = lock("poc/meetings/p8-speaker-names/models.lock");
+        let files = p8["files"].as_array().unwrap();
+        let by_file = |name: &str| files.iter().find(|f| f["file"].as_str().is_some_and(|file| file.ends_with(name))).unwrap();
+        let archive = by_file("sherpa-onnx-pyannote-segmentation-3-0.tar.bz2");
+        let segmentation = VOICE_SEGMENTATION.archive.as_ref().unwrap();
+        assert_eq!((archive["url"].as_str(), archive["sha256"].as_str(), archive["size"].as_u64()), (Some(VOICE_SEGMENTATION.url), Some(segmentation.sha256), Some(segmentation.size)));
+        let member = by_file("sherpa-onnx-pyannote-segmentation-3-0/model.onnx");
+        assert_eq!((member["sha256"].as_str(), member["size"].as_u64()), (Some(VOICE_SEGMENTATION.sha256), Some(VOICE_SEGMENTATION.size)));
+        let embedding = by_file("3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx");
+        assert_eq!((embedding["url"].as_str(), embedding["sha256"].as_str(), embedding["size"].as_u64()), (Some(VOICE_EMBEDDING.url), Some(VOICE_EMBEDDING.sha256), Some(VOICE_EMBEDDING.size)));
+        for item in TRANSCRIPTION {
+            assert!(item.url.starts_with("https://"));
+        }
+        assert_eq!(transcription_bytes(), 1_624_555_275 + 6_958_444 + 26_485_264);
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lw-models-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_file_is_kept_only_when_its_size_and_hash_are_the_pinned_ones() {
+        let dir = folder("write");
+        let part = dir.join("model.part");
+        let sha = hex(&Sha256::digest(b"model bytes"));
+        assert_eq!(write_checked(&mut Cursor::new(b"model bytes"), &part, 11, &sha), Ok(()));
+        assert_eq!(fs::read(&part).unwrap(), b"model bytes");
+        assert!(write_checked(&mut Cursor::new(b"model bytez"), &part, 11, &sha).is_err(), "another hash");
+        assert!(write_checked(&mut Cursor::new(b"model bytes!"), &part, 11, &sha).is_err(), "longer than pinned");
+        assert!(write_checked(&mut Cursor::new(b"model byte"), &part, 11, &sha).is_err(), "shorter than pinned");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_member_comes_out_of_the_archive_and_other_names_do_not() {
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, body) in [("pkg/README.md", &b"read me"[..]), ("pkg/model.onnx", &b"onnx bytes"[..])] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, name, body).unwrap();
+        }
+        let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+        encoder.write_all(&tar.into_inner().unwrap()).unwrap();
+        let archive = encoder.finish().unwrap();
+        assert_eq!(extract(&archive, "pkg/model.onnx").unwrap(), b"onnx bytes");
+        assert!(extract(&archive, "model.onnx").is_err());
+        assert!(extract(b"not an archive", "pkg/model.onnx").is_err());
+    }
+
+    #[test]
+    fn a_wrong_file_is_deleted_and_a_missing_one_is_reported() {
+        let dir = folder("open");
+        let store = ModelStore::new(dir.clone());
+        assert_eq!(store.state().transcription.status, ModelStatus::Missing);
+        assert_eq!(store.open().err(), Some(MISSING));
+        // A file of the right size and the wrong bytes.
+        let path = store.path(&VOICE_EMBEDDING);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, vec![0u8; VOICE_EMBEDDING.size as usize]).unwrap();
+        assert!(store.present(&VOICE_EMBEDDING));
+        assert_eq!(store.open_checked(&VOICE_EMBEDDING).err(), Some(CORRUPT));
+        assert!(!path.exists(), "the wrong file is gone");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_download_of_the_local_engine_waits_for_its_stage() {
+        let store = ModelStore::new(folder("local"));
+        assert_eq!(store.download(ModelKind::Local), Err(super::super::NOT_YET));
+    }
+}

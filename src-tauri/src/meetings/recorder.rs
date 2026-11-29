@@ -133,7 +133,6 @@ impl Recorder {
         *self.settings.lock().unwrap() = settings;
     }
 
-    #[allow(dead_code)] // Stage S3 sets the consumer that its transcriber reads.
     pub fn set_consumer(&self, consumer: Consumer) {
         *self.consumer.lock().unwrap() = consumer;
     }
@@ -143,7 +142,8 @@ impl Recorder {
         self.host().warn(code);
     }
 
-    fn host(&self) -> Arc<dyn Host> {
+    /// Where the recorder says what the person must hear. Transcription uses it for its warnings.
+    pub fn host(&self) -> Arc<dyn Host> {
         self.host.lock().unwrap().clone()
     }
 

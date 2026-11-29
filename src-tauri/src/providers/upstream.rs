@@ -29,7 +29,7 @@ const ANTHROPIC_PAGE: &str = "1000";
 const LIST_DEADLINE: Duration = Duration::from_secs(30);
 
 /// rustls needs one crypto provider for the process. The updater installs the same one.
-fn install_crypto() {
+pub fn install_crypto() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }

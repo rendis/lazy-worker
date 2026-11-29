@@ -16,7 +16,7 @@ This guide covers running, building, and releasing Lazy Worker. To propose a cha
 
 ## Run locally
 
-Install Node.js 22.12 or newer, Rust stable, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. macOS needs the Xcode command-line tools, including Swift, and `meson` and `ninja` (`brew install meson ninja`), which build the echo canceller of Meetings. The first build of that library downloads the source of abseil, pinned by hash; `.cargo/config.toml` makes it link statically and target macOS 12.
+Install Node.js 22.12 or newer, Rust stable, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. macOS needs the Xcode command-line tools, including Swift, `cmake` (`brew install cmake`), which builds whisper.cpp inside the model helper of Meetings (`src-tauri/src/platform/macos/transcriber/helper`, built by `src-tauri/build.rs`; its first build downloads the static sherpa-onnx libraries, about 100 MB), and `meson` and `ninja` (`brew install meson ninja`), which build the echo canceller of Meetings. The first build of that library downloads the source of abseil, pinned by hash; `.cargo/config.toml` makes it link statically and target macOS 12.
 
 ```sh
 npm ci

@@ -41,7 +41,7 @@ pub use relay::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
 pub use sessions::{Copied, Scope};
 pub use settings::{check_model, is_slug, sanitize, ProviderServer, PublicServer, SharedServer, FIRST_PORT, MAX_SERVERS};
 pub use templates::{find as template, TEMPLATES};
-pub use upstream::TestResult;
+pub use upstream::{install_crypto, TestResult};
 
 /// A saved server of the tests, for tests outside this module.
 #[cfg(test)]
