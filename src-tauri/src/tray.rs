@@ -461,14 +461,17 @@ define_class!(
     struct ActivityDot;
 
     impl ActivityDot {
+        /// A tool runs: a small dot under the glyph, in the color of the menu bar text, as the Dock marks an open
+        /// app. The terracotta dot stays for what waits for the person, so the two never read as one.
         #[unsafe(method(drawRect:))]
         fn draw_dot(&self, _dirty_rect: NSRect) {
-            set_badge_fill(self);
+            NSColor::labelColor().setFill();
             let center = self.bounds().size;
-            // The template reserves space right of the glyph, 12pt from its canvas center.
-            let origin = NSPoint::new(center.width / 2.0 + 9.0, center.height / 2.0 - 3.0);
-            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(origin, NSSize::new(6.0, 6.0)))
-                .fill();
+            // The 32×18pt canvas is centered in the button. The glyph spans its left 19.5pt and ends 2pt above
+            // its bottom, so its middle is 6.25pt left of the button's middle.
+            let size = 3.0;
+            let origin = NSPoint::new(center.width / 2.0 - 6.25 - size / 2.0, center.height / 2.0 - 7.5 - size);
+            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(origin, NSSize::new(size, size))).fill();
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
@@ -538,14 +541,15 @@ define_class!(
     struct UnreadDot;
 
     impl UnreadDot {
-        /// A smaller dot above the activity dot, in the same reserved space right of the glyph.
+        /// Something waits for the person: one terracotta dot at the top right of the glyph, in the space the
+        /// template reserves, as a badge on an app icon.
         #[unsafe(method(drawRect:))]
         fn draw_dot(&self, _dirty_rect: NSRect) {
             set_badge_fill(self);
             let center = self.bounds().size;
-            let origin = NSPoint::new(center.width / 2.0 + 9.5, center.height / 2.0 + 4.0);
-            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(origin, NSSize::new(5.0, 5.0)))
-                .fill();
+            let size = 6.0;
+            let origin = NSPoint::new(center.width / 2.0 + 5.0, center.height / 2.0 + 2.0);
+            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(origin, NSSize::new(size, size))).fill();
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]

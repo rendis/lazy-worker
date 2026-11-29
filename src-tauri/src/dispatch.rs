@@ -1806,6 +1806,8 @@ async fn run(
                 key,
                 params,
                 route,
+                // A problem that a view shows stays while the view shows it, and that view takes it away.
+                live: matches!(kind, WebNotificationKind::Error),
             })?;
             // The panel already shows it, so it neither sounds nor shows a banner.
             inbox::record(app, entry, inbox::Alert::No, inbox::Repeat::Allow);
@@ -2224,7 +2226,23 @@ async fn run(
                 };
                 let app = app.clone();
                 let remove = move || {
+                    let name = app.state::<crate::remote::service::Service>().peer_name(&id);
                     let removed = app.state::<crate::remote::service::Service>().remove_peer(&id);
+                    // A device that ended its own access says so once in the bell. Its name came from that device.
+                    if let (true, Ok(()), Some(name)) = (leaving, &removed, name) {
+                        inbox::record(
+                            &app,
+                            inbox::NewEntry {
+                                kind: inbox::Kind::Info,
+                                key: "peerLeft".into(),
+                                params: [("name".to_owned(), inbox::preview(&name))].into(),
+                                route: Some("devices".into()),
+                                live: false,
+                            },
+                            inbox::Alert::No,
+                            inbox::Repeat::Allow,
+                        );
+                    }
                     // The schedules of a device go with its access, even when its line could not be removed.
                     crate::actions::forget_peer(&app, Some(&id));
                     // So does its mailbox.
@@ -3085,6 +3103,7 @@ fn startup_failure(name: &str, device: &str, code: &str) -> inbox::NewEntry {
         key: "proxyStartupFailed".into(),
         params: [("name".to_owned(), name.to_owned()), ("device".to_owned(), device.to_owned()), ("detail".to_owned(), code.to_owned())].into(),
         route: Some("proxy".into()),
+        live: false,
     }
 }
 

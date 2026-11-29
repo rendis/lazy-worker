@@ -252,7 +252,7 @@ mod tests {
         let mut params = std::collections::BTreeMap::new();
         params.insert("device".to_owned(), "Studio".to_owned());
         params.insert("item".to_owned(), "sk-should-never-show".to_owned());
-        let entry = Entry { id: "1-2-3".into(), at: 0, kind: inbox::Kind::Message, key: "mailboxSecret".into(), params, route: None };
+        let entry = Entry { id: "1-2-3".into(), at: 0, kind: inbox::Kind::Message, key: "mailboxSecret".into(), params, route: None, live: false };
         for spanish in [false, true] {
             let (title, body) = banner(&entry, spanish).unwrap();
             assert!(title.contains("Studio"));
