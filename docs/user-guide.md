@@ -78,6 +78,8 @@ If your Mac already stays awake with the lid closed, because of a setting you ma
 
 Use Proxy when one computer cannot reach an AI service and another computer of yours can. The second computer shares its connection through its Pass-through, and the AI tool on the first one sends its traffic through it, over SSH.
 
+Use the Pass-through only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
+
 Pair the two computers first, in **Devices**. The second one gives the first an access level that allows the Pass-through and the AI servers: **Full control**, or **Custom** with them on, as a new device gets. See [Pair a device](#pair-a-device).
 
 On the computer that shares its connection:

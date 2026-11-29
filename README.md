@@ -105,6 +105,8 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Hub: shares what it has on, its Pass-through and provider servers, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
 - Hub bridge: passes on what another computer it controls has on, so one controlled computer can use a provider server or Pass-through of another. The hub opens every connection, and the key stays on the computer that serves it.
 
+> Lazy Worker lets one of your devices reach the internet through another device you own (Pass-through). Use it only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
+
 **Devices**
 
 See the [user guide](docs/user-guide.md#devices) for the steps.
