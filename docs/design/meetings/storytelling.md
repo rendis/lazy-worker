@@ -1,26 +1,25 @@
 # Meetings: the user's story
 
-Status: proposal, 2026-11-29. It describes version 1 from the user's side: every screen, every control, and why it exists. Technical choices are in [proposal.md](proposal.md).
+Status: proposal, 2026-11-29 (second round). It describes version 1 from the user's side: every screen, every control, and why it exists. Technical choices are in [proposal.md](proposal.md).
 
-Change from the earlier plan: the running summary during the meeting moves into version 1, because the floating window shows it. "Someone is asking you" and sharing stay in version 2.
+Owner decisions in this round:
+- **No images are kept or shown.** The app looks at the meeting window in memory only, to read the highlighted speaker's name, and drops each frame at once. Nothing visual is stored, and no picture appears anywhere in the app.
+- **The Meetings section works like Obsidian:** a tree of the user's folders, tags, and a dashboard. One search box that understands meaning.
+- **No boxes inside boxes.** Views use the whole window, grow with it, and get their structure from whitespace, hairlines and type. A past meeting reads as a document.
+- **Icons** on every action, mode and option, with short words only where they help.
+- **One AI engine** at a time, picked from a list, with an optional local fallback.
+- **Record anytime:** detection can be off and the user can still record.
 
 ## Mockups
 
 Generated images for discussion, built on screenshots of the real app (prompts in the `.json` next to each image). They are not final design.
 
-1. [The Meetings panel](mockups/05-list.png)
-2. [The floating window over a call, compact](mockups/01-live.png) and [its modes and sizes: split Ambos, Compacto, Mínimo](mockups/06-floating-modes.png)
+1. [The Meetings section: folders, search, dashboard](mockups/05-list.png)
+2. [The floating window over a call](mockups/01-live.png) and [its modes and sizes](mockups/06-floating-modes.png)
 3. [A live meeting in the app](mockups/07-live-in-app.png)
-4. [A past meeting: summary, tags, project](mockups/02-meeting.png)
-5. [Confirming a speaker name](mockups/03-name-voice.png)
-6. Settings: [General](mockups/09-settings-general.png), [Modelos](mockups/04-settings.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
-
-## Places
-
-1. **The Meetings panel** in the app (sidebar, "Reuniones"): every meeting, search, tags.
-2. **A meeting** in the app: one meeting, live or past, with transcript, summary and notes.
-3. **The floating window**: a small window over the call while recording. The user never has to open the app during a meeting.
-4. **The prompt** when a meeting starts.
+4. [A past meeting as a document](mockups/02-meeting.png)
+5. [Confirming a speaker name, without pictures](mockups/03-name-voice.png)
+6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
 
 ## 1. First use
 
@@ -28,148 +27,121 @@ The user opens "Reuniones" for the first time. A short setup, built on the same 
 
 | Step | What the user does | Why |
 | --- | --- | --- |
-| Where the text work runs | "En este dispositivo" or "Mi cuenta de IA" (and which account) | The only real choice. Transcription is always local and needs no choice. |
-| Microphone and meeting audio | macOS asks once for each | Without them there is nothing to transcribe. |
-| Pictures of the meeting window | optional, asks for Screen Recording | Some users do not want pictures; the tool works without them. |
-| Hide when the screen is captured | optional, uses Accessibility | Protects meeting content when another app records the screen. |
-| Download the transcription model | one button, shows the size | About 2 GB, once. |
+| AI engine | pick one: an account they already have (Codex with a ChatGPT plan, Claude, Gemini, OpenRouter...) or "Este dispositivo" | the only real choice; transcription is always local |
+| Microphone and meeting audio | macOS asks once for each | without them there is nothing to transcribe |
+| Speaker names | optional; asks for Screen Recording | reads the name the meeting app highlights; no image is kept |
+| Hide when the screen is captured | optional; uses Accessibility | protects meeting content when another app records the screen |
+| Download the transcription model | one button with the size | about 2 GB, once |
 
 ## 2. A meeting starts
 
-Zoom, Meet or Teams opens the microphone. A small prompt appears near the menu bar:
+**With detection on** (the power button in the header), when Zoom, Meet or Teams opens the microphone:
 
 > **Zoom está usando el micrófono.** ¿Grabar esta reunión?
-> [Grabar] [Ahora no]
+> [● Grabar] [Ahora no]
 
-- **Grabar**: starts at once. The user decides, because they are the one responsible for telling the others.
-- **Ahora no**: nothing is recorded. The prompt also closes by itself after 20 seconds, as "Ahora no", so a missed prompt never records.
-- The prompt never shows meeting content, so it is safe on a shared screen.
-- "Grabar siempre" is a setting, not a button here, so it is a decision taken calmly, not in a hurry.
-- The user can also start by hand: "Grabar ahora" in the panel, or from the menu bar icon.
+- **Grabar** starts at once. The user decides, because they are the one who tells the others.
+- **Ahora no** records nothing. The prompt closes by itself after 20 seconds as "Ahora no", so a missed prompt never records.
+- The prompt shows no meeting content, so it is safe on a shared screen.
+- "Grabar automáticamente" is a setting, chosen calmly, not a button here.
+
+**With detection off**, nothing asks. The **● Grabar** button next to the power button, and the same item in the menu bar icon, start a recording at any time: a call the app did not detect, or an in-person meeting.
 
 ## 3. The floating window (during the meeting)
 
-It opens when recording starts, in the size and corner the user left last time. It never takes the keyboard focus, so typing in the call is never interrupted.
+It opens when recording starts, where and as the user left it last time, and never takes the keyboard focus.
 
-### Modes: what it shows
+**Modes** (three icons, with a tip on hover):
 
-| Mode | Shows | For |
+| Icon | Mode | Shows |
 | --- | --- | --- |
-| Texto | the live transcript, newest at the bottom | following who says what |
-| Resumen | the running summary: points, agreements, pending items | knowing where the meeting stands without reading |
-| Ambos | a split panel: transcript on the left, summary on the right | the default |
+| text lines | Texto | the live transcript |
+| list with checks | Resumen | the running summary: agreements, pending items, questions |
+| two columns | Ambos | transcript on the left, summary on the right (default) |
 
-The summary updates every one or two minutes. A new item glows for a moment, so the eye catches it without reading everything again.
+**Sizes:** Ambos opens tall enough to read both columns; Compacto shows the last five turns, new ones push the old ones up, the user can scroll back, and the list follows again when they stop touching it; Mínimo is a pill with the red dot, the timer and a small waveform. Every size can be resized from its corner, and the window snaps to a screen corner.
 
-### Sizes: how much space it takes
+**Turns:** each starts with the speaker on its own line, a colored dot and the name, and the words below. One color per person, the same in the app.
 
-| Size | Looks like | Why |
+**Controls** (icons, shown when the pointer is over the window):
+
+| Control | Does | Why |
 | --- | --- | --- |
-| Expandido | the chosen mode at full size (split in Ambos) | reading |
-| Compacto | the last five transcript lines; new lines push the old ones up; the user can scroll back, and the list follows again when they stop touching it | keeping an eye on it while presenting or taking notes |
-| Mínimo | a pill: red dot, timer, a small live waveform | only knowing it is recording |
+| Marcar | marks this moment | the user knows what matters; marked moments always reach the summary |
+| Pausar / Reanudar | stops listening, keeps the meeting open | for a part that must not be recorded; the transcript shows "Pausa · 3 min" |
+| Detener | ends and saves | no confirmation: nothing is lost |
+| Abrir | opens this meeting in the app | to read more, tag it or write notes |
+| Ocultar | hides the window, recording goes on | the menu bar icon keeps the red dot |
 
-Click the pill or the expand icon to grow it. Drag it anywhere; it snaps to a corner.
+Look: Apple's Liquid Glass (macOS 26); before 26, the system's blurred material. When the user shares their screen, or another app captures it, the window hides itself.
 
-Look: Apple's Liquid Glass (macOS 26): translucent, blurred, minimal, with the red dot as the only strong color. The controls appear when the pointer is over the window, so at rest it shows only text. On macOS versions before 26 it falls back to the system's blurred material.
+At the end: "Reunión guardada · Preparando el resumen…", then "Ver reunión" for a few seconds.
 
-### Buttons
+## 4. The Meetings section
 
-| Button | Does | Why |
-| --- | --- | --- |
-| Marcar | marks this moment as important | the user knows better than the model what matters; marked moments always reach the summary as "Marcado por ti" |
-| Pausar / Reanudar | stops listening and keeps the meeting open | for a part that must not be recorded; the transcript shows "Pausa · 3 min" |
-| Detener | ends the recording | no confirmation: nothing is lost, the meeting is saved |
-| Abrir | opens this meeting in the app | to read more, add tags or notes while it goes on |
-| Ocultar (×) | hides the window, recording goes on | the menu bar icon still shows the red dot; click it to bring the window back |
+**Left column, like Obsidian's file explorer**
+- **En curso**: the meeting being recorded, always on top.
+- **Recientes**.
+- **Carpetas**: the user's own tree, any depth, by project, client, person or anything else. Drag meetings and folders to move them. New meetings land in "Recientes" until the user files them. (Later: the app suggests a folder from the topic.)
+- **Etiquetas**: the user's tags; click one to filter.
+- The same column can show the meetings **by date** instead (a small sort icon at the top).
 
-When the user shares their screen, or another app captures it, the window hides itself and comes back when it ends.
+**Top: one search box**, "Busca por tema, persona o frase". It finds by meaning, not only exact words: "cuándo lanzamos" finds "el lanzamiento queda para el 15 de enero". A funnel icon opens filters: folder, tag, person, date range. The search index is built on this device with a small embedding model and kept in the vault; it never goes to the AI engine.
 
-When the meeting ends (Detener, or the call app closes the microphone), the window shows "Reunión guardada · Preparando el resumen…" and then "Ver reunión" for a few seconds, and closes.
+**Right of the search: the tool controls**, the same as every tool: the detection state, the quick start switch, the power button (detection on or off), and **● Grabar**.
 
-## 4. A meeting in the app
+**Dashboard** (when no meeting is open)
+- **Hoy**: today's meetings.
+- **Pendientes de tus reuniones**: open tasks from every meeting, with the meeting they come from; check them here.
+- **Esta semana**, then older weeks.
+- A small dot marks a meeting that waits for the user, for example "2 voces sin nombre".
 
-One view, the same for a live and a past meeting. There are no modes here: the app has room for everything.
+**Locked**: when the vault is locked, the section shows only "Reuniones protegidas" and a Touch ID button.
 
-**Header**
-- Title: made from the content when the meeting ends ("Revisión del plan Q1"); click to edit. A live meeting is titled by its app and time until then.
-- Date, length, people.
-- **Proyecto**: one project per meeting, to group related meetings.
-- **Etiquetas**: chips, and "+ Etiqueta" opens a small field that searches existing tags or creates a new one. Tags are how the user finds meetings later.
-- Live only: Marcar momento, Pausar, Detener, the same as in the floating window.
-- Past only: the "…" menu (below).
+## 5. A live meeting in the app
 
-Live, the transcript and the summary sit side by side. For a past meeting the panel shows one at a time with a switch "Resumen · Transcripción · Notas", because the panel has a fixed size and the summary is what the user opens a past meeting for.
+It uses the whole window and grows with it.
+- **Top line**: back to Reuniones, red dot, app and timer, folder, tags, and the icons Marcar, Pausar and **Detener**.
+- **Two panes** with a draggable divider: the transcript on the left (speaker labels as in the floating window, "Escuchando…" at the bottom); on the right the running summary written as a document (Acuerdos, Pendientes, Preguntas) and, under it, **Notas**, where the user writes during the meeting.
 
-**Transcripción**
-- Who said what, with the time, and the pictures of the meeting window beside the moment they were taken. Click a picture to enlarge it.
-- Search inside the meeting.
-- Click "Persona 1" to give that voice a name. When the app has seen the name on the meeting screen, it proposes it ("¿Persona 1 es Laura Méndez?"); the name is set only when the user confirms. This works on Zoom and Google Meet; on Teams the user names voices by hand for now. If two voices get the same name, they become one. A banner "2 voces sin nombre · Nombrar" lists the ones left.
+## 6. A past meeting
 
-**Resumen / Notas**
-- **Resumen** (live: "Resumen en vivo"; after the meeting, the final one): Decisiones, Pendientes, Preguntas abiertas, Puntos clave.
-  - Each item shows "2 momentos". Live, hovering highlights those lines in the transcript beside it. In a past meeting, a click opens the quoted lines in a small popover with "Ver en la transcripción", which switches to the transcript and highlights them. An item can come from several moments.
-  - Pending items have a checkbox, owner and date, so the user can follow them up.
-  - Edit or delete an item: the summary is the user's document in the end.
-  - "Rehacer el resumen" after naming voices or fixing text.
-- **Notas**: the user's own text, with simple formatting. Notes are never changed by the model.
+A document, in the style of Obsidian with a rich text editor.
+- **Title**, editable.
+- **Properties** in small type: date and length, people, folder, tags (with "+"). Change any of them in place.
+- **The summary as editable text**: Decisiones, Pendientes (a task list with owner and date), Preguntas abiertas, Puntos clave. Each item has a small source marker; hovering shows the lines it comes from, and "Ver en la transcripción" opens them. The user edits the summary freely; the model never overwrites the user's edits ("Rehacer el resumen" asks first when there are edits).
+- **Notas**: the user's own text, never touched by the model.
+- **Transcripción**: a side panel opened from the top right, next to the document, so both read together.
+- **"…" menu**: Copiar resumen; Exportar (Markdown, PDF; says the file leaves the vault); Mover a carpeta; Quedarse solo con el resumen and Eliminar (both ask in place: "No se puede deshacer").
 
-**The "…" menu (past meetings)**
+## 7. Naming voices
 
-| Action | Why | Asks first |
-| --- | --- | --- |
-| Copiar resumen | paste it into an email or a chat | no |
-| Exportar (Markdown, PDF) | keep it outside the app | says that the file leaves the vault |
-| Quedarse solo con el resumen | keep the decisions, drop the details | yes, in place: "Se borran la transcripción y las imágenes. No se puede deshacer." |
-| Eliminar | remove the meeting | yes, in place, same wording |
+A voice the app does not know shows as "Persona 1" with a dashed outline. Click it: a small popover asks "¿Es Laura Méndez?" when the app read that name highlighted on the meeting screen while the voice spoke (Zoom and Meet; on Teams the user types the name). The proof is text: how often the name was seen, and two things the voice said. **Sí** names it; **No** stops proposing that name; **Otro nombre** lets the user type it. Two voices given the same name become one. A named voice is known in later meetings, and stays on this device.
 
-Copy and export always go through the app, never a plain file kept by the app.
+## 8. Settings
 
-## 5. The Meetings panel
-
-What the user sees when they click "Reuniones".
-
-**Top**
-- **Detectar reuniones** switch: on, the app asks when a meeting starts; off, it never asks. The same switch as every tool's quick start.
-- **Buscar en reuniones**: titles, tags, people and transcript text.
-- **Filter chips** by tag and project, and "+ Etiqueta" to manage tags.
-- **Grabar ahora**: for a call the app did not detect, or an in-person meeting.
-
-**List**
-- A meeting in progress is always first, as a card with "Abrir" and "Detener".
-- Then by day: Hoy, Ayer, Esta semana, and by month after that.
-- Each row: title, time and length, people (initials), tags, and a badge only when something waits for the user: "Preparando resumen", "2 voces sin nombre", "Solo resumen".
-- Click a row to open the meeting.
-
-**Empty**: one line on what the tool does and the "Grabar ahora" button.
-
-**Locked**: when the vault is locked (screen locked or idle), the panel shows "Reuniones bloqueadas" and "Desbloquear" (Touch ID or password). Nothing of the list shows until then.
-
-## 6. Settings (inside the tool)
-
-The tool has two tabs at the top, "Reuniones" and "Ajustes", like the Proxy tool. Ajustes uses the same card and tab bar as the app's Settings, with four tabs. Every row has an icon, a label, one line on what it does, and the control at the end.
+Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the card and tab bar of the app's Settings. Every option has an icon; every button has an icon.
 
 | Tab | Row | Control | Why |
 | --- | --- | --- | --- |
-| General | Al detectar una reunión | Preguntar · Grabar siempre | the user decides calmly, once |
-| General | Ventana flotante | Texto · Resumen · Ambos | the mode it opens in |
-| General | Imágenes de la reunión | switch | some users do not want pictures |
-| General | Idioma | Español e inglés (detected per sentence) | the transcription model needs no choice; this only sets the summary language |
-| General | Voces conocidas | Administrar | rename or delete voices; they stay on this device |
-| Modelos | Transcripción | status and "Comprobar" | always on this device; shows the model and its size |
-| Modelos | Ordenar y resumir | Este dispositivo · Mi cuenta de IA | the only real model choice |
-| Modelos | Cuenta | list: Codex (ChatGPT plan), Claude, Gemini, OpenRouter, other API keys | uses what the user already pays for |
-| Modelos | Modelo local | Descargar / Eliminar, with size | only for "Este dispositivo" |
-| Conexión | Salida | Directa · A través de otro dispositivo (pick the device) | the user's own network rules |
-| Conexión | Probar | button | shows that the account answers before a meeting needs it |
+| General | Cuando empieza una reunión | Preguntar · Grabar automáticamente | decided calmly, once |
+| General | Ventana flotante | three mode icons | the mode it opens in |
+| General | Proponer nombres de voces | switch | reads the highlighted name; keeps no image |
+| General | Idioma del resumen | Como se habló · Español · Inglés | transcription detects the language by itself |
+| General | Voces conocidas | Administrar | rename or delete voices on this device |
+| Inteligencia | Transcripción | status | always on this device; nothing to choose |
+| Inteligencia | Motor de IA | a list, one selected: Codex (ChatGPT plan), Claude, Gemini, OpenRouter or another key, Este dispositivo (Gemma 4 E4B, with Descargar) | one engine does the summary and the names, so there is no doubt which one works |
+| Inteligencia | Si no hay conexión, usar este dispositivo | switch, needs the local model | keeps working offline |
+| Conexión | Salida | Directa · Otro dispositivo (pick it) | the user's own network rules; disclaimer under it |
+| Conexión | Probar conexión | button with icon | shows the engine answers before a meeting needs it |
 | Privacidad | Ocultar si graban la pantalla | switch | protects content when another app captures the screen |
-| Privacidad | Bloquear reuniones | after screen lock or N minutes | the vault closes when the user is away |
-| Privacidad | Desbloquear con Touch ID | switch | quick and safe |
+| Privacidad | Pedir Touch ID para abrir Reuniones | switch, and "Volver a pedir: al bloquear la pantalla · tras 10 min sin uso" | meetings stay closed when the user is away |
 | Privacidad | Frase de recuperación | Crear frase | without it, a lost device loses the meetings |
 | Privacidad | Guardar transcripciones | Siempre · 30 días · 7 días | after that only the summary stays |
 
 ## What is not in version 1
 
+- Links between meetings, and folder suggestions by the agent.
 - Sharing a meeting with another device or the team.
 - "Te están preguntando a ti" during the meeting.
 - Devices other than Apple silicon with macOS 14.2 or later.
