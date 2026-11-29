@@ -231,6 +231,8 @@ fn remember_running(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    // No core file of this process can hold a key or a transcript, and no helper below needs one either.
+    meetings::vault::harden();
     // Started by an `ssh` of this app as its askpass: ask the app for the passphrase of the device key and exit.
     #[cfg(unix)]
     if let Some(code) = remote::askpass::run_if_requested() {
@@ -282,7 +284,10 @@ fn main() {
                 activity: Activity::new(preferences, path, system.processes.clone()),
                 caffeinate: Caffeinate::new(system.processes.clone()),
                 proxy: Proxy::new(),
-                meetings: meetings::Meetings::new(system.meeting_support.clone()),
+                meetings: meetings::Meetings::new(
+                    system.meeting_support.clone(),
+                    Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone())),
+                ),
                 lid: lid::Lid::new(directory.clone()),
                 #[cfg(unix)]
                 providers: providers::Providers::system(
@@ -415,7 +420,11 @@ fn main() {
                 tools.caffeinate.status();
                 tools.proxy.status();
                 tools.reconcile_lid();
+                let vault = tools.meetings.vault();
+                let settings = tools.activity.preferences().meetings;
                 drop(tools);
+                // The vault locks when the screen locks, or after the idle time that the person chose.
+                vault.tick(settings.require_touch_id, settings.relock);
                 #[cfg(target_os = "macos")]
                 {
                     tray::refresh(&tray_app);

@@ -42,6 +42,10 @@ rustls-platform-verifier = "0.7.1"
 tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["compat"] }
 yamux = "0.14.1"
+# The vault of Meetings (`meetings::vault`): XChaCha20-Poly1305 seals each record, as the proof of concept p3 did.
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+# The recovery phrase of the vault: 24 words of 256 bits of entropy, the standard list and checksum.
+bip39 = { version = "2", default-features = false, features = ["std", "zeroize"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

@@ -1,0 +1,529 @@
+//! The vault of Meetings: the one place where anything of a meeting reaches the disk, and only as ciphertext.
+//!
+//! - `container`: one append-only file of padded, sealed records, one random key for each meeting.
+//! - `crypto`: XChaCha20-Poly1305, locked and wiped keys, padding.
+//! - `records`: what a meeting is made of (properties, transcript segments, summary, notes, pictures, voiceprints).
+//! - this file: `Vault`, which owns the lock. The vault key is random. It lives in the login Keychain
+//!   (`SecretStore`) and is read only after the person proves themselves (`UserVerification`: Touch ID or the account
+//!   password). Locking drops every key from memory. Deleting a meeting destroys its key, gives the file a new vault
+//!   key, and rewrites it without the meeting. An optional recovery phrase (24 words) can open the vault when the
+//!   Keychain item is gone.
+//!
+//! Hard rules this file keeps: no temporary file, cache or log holds a meeting (the container writes ciphertext
+//! only), a log or an error holds ids and codes only, and the process takes no core dump (`harden`).
+
+// The record API is for the stages that follow (capture, transcription, summaries, the library, voices).
+#![allow(dead_code)]
+
+mod container;
+mod crypto;
+mod records;
+
+use crate::{
+    meetings::{
+        model::{Change, Filter, Folder, Library},
+        settings::Relock,
+    },
+    platform::{self, Code, SecretName, SecretStore, SessionActivity, UserVerification},
+};
+use container::{Container, Recovery, Rewrite};
+use crypto::SecretKey;
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+};
+use zeroize::Zeroizing;
+
+pub use records::{Meeting, Meta, PictureInfo, Segment, Voiceprint};
+
+/// The vault is locked: unlock it first.
+pub const LOCKED: Code = "meetingsLocked";
+/// The Keychain has no key for the vault that is on disk. The recovery phrase can open it.
+pub const KEY_MISSING: Code = "vaultKeyMissing";
+/// The words are not a valid recovery phrase, or not the one of this vault.
+pub const PHRASE_INVALID: Code = "recoveryPhraseInvalid";
+/// The vault has no recovery phrase.
+pub const NO_RECOVERY: Code = "recoveryNone";
+
+const SERVICE: &str = "com.rendis.lazyworker.meetings";
+const KEY_NAME: SecretName = SecretName { service: SERVICE, account: "vault-key" };
+/// The new vault key while a rewrite runs, so a crash between the rename and the Keychain write loses nothing.
+const NEXT_NAME: SecretName = SecretName { service: SERVICE, account: "vault-key-next" };
+/// The salt and the key of the recovery phrase, so a new vault key can be wrapped for it again.
+const RECOVERY_NAME: SecretName = SecretName { service: SERVICE, account: "recovery-key" };
+/// The meeting that is no meeting: it holds the folders and the voices known across meetings.
+const LIBRARY: u64 = 0;
+/// Seconds of system idle time after which "after 10 minutes idle" locks the vault.
+const IDLE_SECONDS: u64 = 600;
+const UNLOCK_REASON: &str = "Open your meetings";
+
+/// Turns off core dumps for this process, so no key or transcript can reach a core file. Call it first in `main`.
+pub fn harden() {
+    let _ = platform::disable_core_dumps();
+}
+
+/// What the Meetings view reads about the vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultState {
+    /// A vault file exists. Before the first recording it does not.
+    pub exists: bool,
+    pub locked: bool,
+    /// The vault has a recovery phrase.
+    pub recovery: bool,
+}
+
+struct Unlocked {
+    container: Container,
+    /// The properties of every meeting, read once at unlock so the library lists without decrypting anything.
+    index: BTreeMap<u64, Meta>,
+    folders: Vec<Folder>,
+}
+
+/// Keeps the vault unlocked while it lives. A recording holds one: its keys must stay until it ends.
+pub struct RecordingGuard(Arc<AtomicUsize>);
+
+impl Drop for RecordingGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub struct Vault {
+    dir: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+    verification: Arc<dyn UserVerification>,
+    activity: Arc<dyn SessionActivity>,
+    /// A durable sync asks the drive to flush, which survives a power loss (about 4 ms a record on a Mac).
+    durable: bool,
+    /// One unlock at a time, so two requests never show two prompts.
+    gate: Mutex<()>,
+    inner: Mutex<Option<Unlocked>>,
+    recordings: Arc<AtomicUsize>,
+}
+
+pub fn id_of(meeting: u64) -> String {
+    format!("{meeting:016x}")
+}
+
+/// The meeting that an id names. The library meeting has no id the webview can use.
+fn meeting_of(id: &str) -> Result<u64, Code> {
+    if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        return Err(crate::meetings::NOT_FOUND);
+    }
+    match u64::from_str_radix(id, 16) {
+        Ok(LIBRARY) | Err(_) => Err(crate::meetings::NOT_FOUND),
+        Ok(meeting) => Ok(meeting),
+    }
+}
+
+fn stored_key(secrets: &dyn SecretStore, name: SecretName) -> Result<Option<SecretKey>, Code> {
+    Ok(secrets.get(name)?.and_then(|bytes| SecretKey::from_slice(&bytes)))
+}
+
+impl Vault {
+    /// The vault under `dir` (a folder inside the app's config folder, made 0700 at the first unlock).
+    pub fn new(dir: PathBuf, secrets: Arc<dyn SecretStore>, verification: Arc<dyn UserVerification>, activity: Arc<dyn SessionActivity>) -> Self {
+        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)) }
+    }
+
+    /// A vault whose appends sync like a process kill needs, not like a power loss (the tests use it).
+    #[cfg(test)]
+    fn quick(mut self) -> Self {
+        self.durable = false;
+        self
+    }
+
+    fn guard(&self) -> Result<std::sync::MutexGuard<'_, Option<Unlocked>>, Code> {
+        self.inner.lock().map_err(|_| container::FAILED)
+    }
+
+    pub fn state(&self) -> VaultState {
+        let exists = container::exists(&self.dir);
+        VaultState {
+            exists,
+            // A vault that is busy with a record is open. This runs under the lock of the app, so it never waits.
+            locked: match self.inner.try_lock() {
+                Ok(inner) => inner.is_none(),
+                Err(std::sync::TryLockError::WouldBlock) => false,
+                Err(_) => true,
+            },
+            recovery: exists && matches!(container::recovery_wrap(&self.dir), Ok(Some(_))),
+        }
+    }
+
+    // ---- the lock ----
+
+    /// Opens the vault. With `verify` the person proves themselves first (Touch ID or the account password); the
+    /// prompt runs with no lock held. The first call makes the vault and its key. An open vault stays as it is.
+    pub fn unlock(&self, verify: bool) -> Result<(), Code> {
+        let _one_at_a_time = self.gate.lock().map_err(|_| container::FAILED)?;
+        if self.guard()?.is_some() {
+            return Ok(());
+        }
+        if verify {
+            self.verification.verify(UNLOCK_REASON)?;
+        }
+        let unlocked = self.open_container()?;
+        *self.guard()? = Some(unlocked);
+        Ok(())
+    }
+
+    /// Drops every key and every property from memory. The next read asks again.
+    pub fn lock(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            *inner = None;
+        }
+    }
+
+    /// Locks when the screen locks, or after the idle time of "after 10 minutes idle". Never during a recording:
+    /// its keys must stay until it ends, and the next tick locks. Nothing to ask again when Touch ID is off.
+    pub fn tick(&self, require_verification: bool, relock: Relock) {
+        if !require_verification || self.recordings.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        let is_open = self.inner.lock().map(|inner| inner.is_some()).unwrap_or(false);
+        if is_open && (self.activity.screen_locked() || (relock == Relock::Idle10 && self.activity.idle_seconds() >= IDLE_SECONDS)) {
+            self.lock();
+        }
+    }
+
+    /// Holds the vault open for one recording.
+    pub fn recording(&self) -> RecordingGuard {
+        self.recordings.fetch_add(1, Ordering::SeqCst);
+        RecordingGuard(self.recordings.clone())
+    }
+
+    fn open_container(&self) -> Result<Unlocked, Code> {
+        crate::preferences::prepare(&self.dir).map_err(|_| container::FAILED)?;
+        let container = if !container::exists(&self.dir) {
+            // The key goes to the Keychain first, so a vault never exists without it.
+            let key = SecretKey::random();
+            self.secrets.set(KEY_NAME, key.bytes())?;
+            self.secrets.delete(NEXT_NAME)?;
+            self.secrets.delete(RECOVERY_NAME)?;
+            Container::create(&self.dir, key, None, self.durable)?
+        } else {
+            let primary = stored_key(&*self.secrets, KEY_NAME)?;
+            let next = stored_key(&*self.secrets, NEXT_NAME)?;
+            if primary.is_none() && next.is_none() {
+                return Err(KEY_MISSING);
+            }
+            let opened = match primary {
+                Some(key) => Container::open(&self.dir, key, self.durable).map(|opened| (opened, false)),
+                None => Err(container::WRONG_KEY),
+            };
+            match (opened, next) {
+                (Ok((container, _)), _) => {
+                    // A rewrite that never reached the rename left a key that nothing uses.
+                    self.secrets.delete(NEXT_NAME)?;
+                    container
+                }
+                (Err(container::WRONG_KEY), Some(key)) => {
+                    // The rewrite reached the rename, and the Keychain write after it did not: finish it.
+                    let container = Container::open(&self.dir, key.copy(), self.durable)?;
+                    self.secrets.set(KEY_NAME, key.bytes())?;
+                    self.secrets.delete(NEXT_NAME)?;
+                    container
+                }
+                (Err(code), _) => return Err(code),
+            }
+        };
+        self.finish(container)
+    }
+
+    /// Makes the library meeting if it is missing, drops what deleted meetings left, and reads the properties.
+    fn finish(&self, container: Container) -> Result<Unlocked, Code> {
+        let mut unlocked = Unlocked { container, index: BTreeMap::new(), folders: Vec::new() };
+        if !unlocked.container.has_meeting(LIBRARY) {
+            unlocked.container.create_meeting(LIBRARY)?;
+        }
+        // A crash after a delete destroyed its key and before the rewrite left records that nobody can open.
+        if unlocked.container.has_garbage() {
+            self.rotate(&mut unlocked, None)?;
+        }
+        for meeting in unlocked.container.meetings().into_iter().filter(|meeting| *meeting != LIBRARY) {
+            let meta = unlocked.container.read(meeting, &[records::META])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
+            unlocked.index.insert(meeting, meta);
+        }
+        unlocked.folders = unlocked.container.read(LIBRARY, &[records::FOLDERS])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
+        Ok(unlocked)
+    }
+
+    /// The recovery key that the Keychain holds, when the vault has a recovery phrase.
+    fn stored_recovery(&self) -> Result<Option<Recovery>, Code> {
+        let Some(bytes) = self.secrets.get(RECOVERY_NAME)? else {
+            return Ok(None);
+        };
+        let (Some(salt), Some(key)) = (bytes.get(..16).and_then(|salt| salt.try_into().ok()), bytes.get(16..).and_then(SecretKey::from_slice)) else {
+            return Ok(None);
+        };
+        Ok(Some(Recovery { salt, key }))
+    }
+
+    /// Gives the file a new random vault key and drops the records of deleted meetings. With `rekey` one meeting
+    /// also gets a new meeting key and keeps only some kinds of records. The Keychain holds the new key before the
+    /// rename, and `unlock` finishes the step that follows it when a crash cut it.
+    fn rotate(&self, unlocked: &mut Unlocked, rekey: Option<(u64, &[u8])>) -> Result<(), Code> {
+        let next = SecretKey::random();
+        self.secrets.set(NEXT_NAME, next.bytes())?;
+        let recovery = self.stored_recovery()?;
+        unlocked.container.rewrite(Rewrite { key: next.copy(), recovery, rekey })?;
+        self.secrets.set(KEY_NAME, next.bytes())?;
+        self.secrets.delete(NEXT_NAME)
+    }
+
+    // ---- the recovery phrase ----
+
+    /// Makes a recovery phrase (24 words) and returns it once. It replaces the phrase that came before. The vault
+    /// keeps only a key that the phrase unwraps, never the words.
+    pub fn create_recovery_phrase(&self) -> Result<Zeroizing<String>, Code> {
+        let mut entropy = Zeroizing::new([0u8; crypto::KEY_LEN]);
+        crypto::random(entropy.as_mut_slice());
+        let phrase = bip39::Mnemonic::from_entropy(entropy.as_slice()).map_err(|_| container::FAILED)?;
+        let mut salt = [0u8; crypto::SALT_LEN];
+        crypto::random(&mut salt);
+        let key = crypto::recovery_key(entropy.as_slice(), &salt);
+        let mut stored = Zeroizing::new(salt.to_vec());
+        stored.extend_from_slice(key.bytes());
+        let mut inner = self.guard()?;
+        let unlocked = inner.as_mut().ok_or(LOCKED)?;
+        self.secrets.set(RECOVERY_NAME, &stored)?;
+        self.rotate(unlocked, None)?;
+        Ok(Zeroizing::new(phrase.to_string()))
+    }
+
+    /// Opens a vault whose Keychain item is gone with its recovery phrase, and puts the key back in the Keychain.
+    pub fn recover(&self, words: &str) -> Result<(), Code> {
+        let _one_at_a_time = self.gate.lock().map_err(|_| container::FAILED)?;
+        if self.guard()?.is_some() {
+            return Ok(());
+        }
+        let phrase = bip39::Mnemonic::parse(words.trim()).map_err(|_| PHRASE_INVALID)?;
+        let entropy = Zeroizing::new(phrase.to_entropy());
+        if !container::exists(&self.dir) {
+            return Err(NO_RECOVERY);
+        }
+        let (salt, wrapped) = container::recovery_wrap(&self.dir)?.ok_or(NO_RECOVERY)?;
+        let recovery_key = crypto::recovery_key(&entropy, &salt);
+        let key = crypto::open(&recovery_key, b"lw-w", &wrapped).ok().and_then(|bytes| SecretKey::from_slice(&bytes)).ok_or(PHRASE_INVALID)?;
+        let container = Container::open(&self.dir, key.copy(), self.durable).map_err(|code| if code == container::WRONG_KEY { PHRASE_INVALID } else { code })?;
+        let mut stored = Zeroizing::new(salt.to_vec());
+        stored.extend_from_slice(recovery_key.bytes());
+        self.secrets.set(KEY_NAME, key.bytes())?;
+        self.secrets.set(RECOVERY_NAME, &stored)?;
+        self.secrets.delete(NEXT_NAME)?;
+        let unlocked = self.finish(container)?;
+        *self.guard()? = Some(unlocked);
+        Ok(())
+    }
+
+    // ---- the records ----
+
+    fn with<T>(&self, work: impl FnOnce(&mut Unlocked) -> Result<T, Code>) -> Result<T, Code> {
+        let mut inner = self.guard()?;
+        work(inner.as_mut().ok_or(LOCKED)?)
+    }
+
+    /// Starts a meeting and returns its id. The meeting is on disk at once, so a kill leaves it.
+    pub fn create_meeting(&self, meta: Meta) -> Result<String, Code> {
+        self.with(|unlocked| {
+            let meeting = loop {
+                let mut bytes = [0u8; 8];
+                crypto::random(&mut bytes);
+                let meeting = u64::from_le_bytes(bytes);
+                if meeting != LIBRARY && !unlocked.container.has_meeting(meeting) {
+                    break meeting;
+                }
+            };
+            unlocked.container.create_meeting(meeting)?;
+            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            unlocked.index.insert(meeting, meta);
+            Ok(id_of(meeting))
+        })
+    }
+
+    /// Replaces the properties of a meeting.
+    pub fn put_meta(&self, id: &str, meta: Meta) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            unlocked.index.insert(meeting, meta);
+            Ok(())
+        })
+    }
+
+    /// Adds a phrase of the transcript, or replaces the one with the same id. One record, durable when it returns:
+    /// a killed app loses the last few seconds, never more.
+    pub fn append_segment(&self, id: &str, segment: &Segment) -> Result<(), Code> {
+        self.append(id, records::SEGMENT, &records::encode(segment))
+    }
+
+    /// Replaces the summary. Its shape belongs to the summary stage.
+    pub fn put_summary(&self, id: &str, summary: &Value) -> Result<(), Code> {
+        self.append(id, records::SUMMARY, &records::encode(summary))
+    }
+
+    /// Replaces the notes of the meeting.
+    pub fn put_notes(&self, id: &str, notes: &str) -> Result<(), Code> {
+        self.append(id, records::NOTES, notes.as_bytes())
+    }
+
+    /// Adds a picture of shared screen content, or replaces the one with the same id.
+    pub fn put_picture(&self, id: &str, info: &PictureInfo, bytes: &[u8]) -> Result<(), Code> {
+        self.append(id, records::PICTURE, &records::encode_picture(info, bytes))
+    }
+
+    /// Adds the voice of a speaker of this meeting, or of the voices known across meetings when `id` is none.
+    pub fn put_voiceprint(&self, id: Option<&str>, voiceprint: &Voiceprint) -> Result<(), Code> {
+        let meeting = id.map(meeting_of).transpose()?.unwrap_or(LIBRARY);
+        self.with(|unlocked| unlocked.container.append(meeting, records::VOICEPRINT, &records::encode(voiceprint)))
+    }
+
+    /// The voices of a meeting, or the known ones when `id` is none. The newest record of each voice wins.
+    pub fn voiceprints(&self, id: Option<&str>) -> Result<Vec<Voiceprint>, Code> {
+        let meeting = id.map(meeting_of).transpose()?.unwrap_or(LIBRARY);
+        self.with(|unlocked| {
+            let mut voices: BTreeMap<String, Voiceprint> = BTreeMap::new();
+            for (_, _, data) in unlocked.container.read(meeting, &[records::VOICEPRINT])? {
+                if let Some(voice) = records::decode::<Voiceprint>(&data) {
+                    voices.insert(voice.id.clone(), voice);
+                }
+            }
+            Ok(voices.into_values().collect())
+        })
+    }
+
+    /// Replaces the user's tree of folders.
+    pub fn put_folders(&self, folders: Vec<Folder>) -> Result<(), Code> {
+        self.with(|unlocked| {
+            unlocked.container.append(LIBRARY, records::FOLDERS, &records::encode(&folders))?;
+            unlocked.folders = folders;
+            Ok(())
+        })
+    }
+
+    fn append(&self, id: &str, sub: u8, data: &[u8]) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            if !unlocked.index.contains_key(&meeting) {
+                return Err(crate::meetings::NOT_FOUND);
+            }
+            unlocked.container.append(meeting, sub, data)
+        })
+    }
+
+    /// The library: every meeting that the filter keeps, newest first, and the tree of folders and the tags.
+    pub fn list(&self, filter: &crate::meetings::model::Filter) -> Result<Library, Code> {
+        self.with(|unlocked| {
+            let matches = |meta: &Meta| {
+                let Filter { folder, tag, person, from, to } = filter;
+                folder.as_ref().is_none_or(|folder| meta.folder.as_ref() == Some(folder))
+                    && tag.as_ref().is_none_or(|tag| meta.tags.contains(tag))
+                    && person.as_ref().is_none_or(|person| meta.people.contains(person))
+                    && from.is_none_or(|from| meta.started_at >= from)
+                    && to.is_none_or(|to| meta.started_at <= to)
+            };
+            let mut items: Vec<_> = unlocked.index.iter().filter(|(_, meta)| matches(meta)).map(|(meeting, meta)| meta.item(id_of(*meeting))).collect();
+            items.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| a.id.cmp(&b.id)));
+            Ok(records::library(items, unlocked.folders.clone()))
+        })
+    }
+
+    /// One meeting with everything the webview shows of it. Voiceprints are not part of it.
+    pub fn read(&self, id: &str) -> Result<Meeting, Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            let mut segments: BTreeMap<u64, Segment> = BTreeMap::new();
+            let mut pictures: BTreeMap<u64, PictureInfo> = BTreeMap::new();
+            let (mut summary, mut notes) = (None, String::new());
+            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::NOTES, records::PICTURE])? {
+                match sub {
+                    records::SEGMENT => segments.extend(records::decode::<Segment>(&data).map(|segment| (segment.id, segment))),
+                    records::SUMMARY => summary = records::decode::<Value>(&data),
+                    records::NOTES => notes = String::from_utf8_lossy(&data).into_owned(),
+                    _ => pictures.extend(records::decode_picture(&data).map(|(info, _)| (info.id, info))),
+                }
+            }
+            let mut segments: Vec<Segment> = segments.into_values().collect();
+            segments.sort_by_key(|segment| (segment.start_ms, segment.id));
+            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, notes, pictures: pictures.into_values().collect() })
+        })
+    }
+
+    /// The bytes of one picture.
+    pub fn picture(&self, id: &str, picture: u64) -> Result<(PictureInfo, Zeroizing<Vec<u8>>), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut found = None;
+            for (_, _, data) in unlocked.container.read(meeting, &[records::PICTURE])? {
+                if let Some((info, bytes)) = records::decode_picture(&data).filter(|(info, _)| info.id == picture) {
+                    found = Some((info, Zeroizing::new(bytes.to_vec())));
+                }
+            }
+            found.ok_or(crate::meetings::NOT_FOUND)
+        })
+    }
+
+    /// Changes the properties that the library edits, and the notes.
+    pub fn update(&self, id: &str, change: &Change) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            if let Some(title) = &change.title {
+                meta.title = title.clone();
+            }
+            if let Some(folder) = &change.folder {
+                meta.folder = Some(folder.clone()).filter(|folder| !folder.is_empty());
+            }
+            if let Some(tags) = &change.tags {
+                meta.tags = tags.clone();
+            }
+            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            if let Some(notes) = &change.notes {
+                unlocked.container.append(meeting, records::NOTES, notes.as_bytes())?;
+            }
+            unlocked.index.insert(meeting, meta);
+            Ok(())
+        })
+    }
+
+    /// Deletes a meeting: its key is destroyed first (it cannot be opened from that step on), then the file gets a
+    /// new vault key and is written again without it.
+    pub fn delete(&self, id: &str) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            if !unlocked.container.has_meeting(meeting) {
+                return Err(crate::meetings::NOT_FOUND);
+            }
+            unlocked.container.destroy_meeting(meeting)?;
+            unlocked.index.remove(&meeting);
+            self.rotate(unlocked, None)
+        })
+    }
+
+    /// Keeps only the summary, the notes and the properties of a meeting. The transcript, the pictures and the
+    /// voiceprints of it go with its old key: the kept records are sealed with a new meeting key, and the old key
+    /// is not in the new file.
+    pub fn keep_only_summary(&self, id: &str) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            meta.summary_only = true;
+            meta.waiting = false;
+            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            unlocked.index.insert(meeting, meta);
+            self.rotate(unlocked, Some((meeting, records::SUMMARY_KEEPS)))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -29,10 +29,12 @@ mod power;
 mod processes;
 mod screen;
 mod secrets;
+mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
 mod user_session;
+mod verification;
 
 mod local;
 
@@ -54,6 +56,10 @@ mod unix;
 use unix::local as channel;
 #[cfg(not(unix))]
 use unsupported::channel;
+#[cfg(unix)]
+use unix::secure as channel_secure;
+#[cfg(not(unix))]
+use unsupported::secure as channel_secure;
 
 /// One end of a local channel. A Unix socket where there is one; a system without local channels
 /// has no value of it.
@@ -84,10 +90,16 @@ pub use power::{AwakeHold, KeepAwake, Power};
 pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
 pub use screen::{ScreenSharing, ScreenState};
 pub use secrets::{Secret, SecretName, SecretStore};
+pub use session_activity::SessionActivity;
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::Terminal;
 pub use user_session::UserSession;
+pub use verification::{UserVerification, VERIFY_DENIED, VERIFY_UNAVAILABLE};
+// What the vault of Meetings needs to keep a secret off the disk and out of swap (see `unix/secure.rs`).
+#[cfg(test)]
+pub use channel_secure::core_dump_limit;
+pub use channel_secure::{disable_core_dumps, lock_memory, open_private, read_at, sync, unlock_memory, write_at};
 
 use serde::Serialize;
 use std::sync::Arc;
@@ -164,6 +176,8 @@ pub struct System {
     pub login_item: Arc<dyn LoginItem>,
     pub settings: Arc<dyn SystemSettings>,
     pub meeting_support: Arc<dyn MeetingSupport>,
+    pub verification: Arc<dyn UserVerification>,
+    pub session_activity: Arc<dyn SessionActivity>,
     pub install: Arc<dyn Install>,
     pub capabilities: Capabilities,
 }

@@ -16,10 +16,12 @@ mod power;
 mod processes;
 mod screen;
 mod secrets;
+mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
 mod user_session;
+mod verification;
 
 use super::{Capabilities, System};
 
@@ -44,6 +46,8 @@ pub fn system() -> System {
         login_item: login_item::adapter(),
         settings: settings::adapter(),
         meeting_support,
+        verification: verification::adapter(),
+        session_activity: session_activity::adapter(),
         install: install::adapter(),
         capabilities: Capabilities { processes: true, meetings, ..Capabilities::none() },
     }

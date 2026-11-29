@@ -1,0 +1,632 @@
+//! The checks of `poc/meetings/p3-vault` (backend B), as `cargo test` runs them, and the checks of the lock around it.
+//! They use only fake platform adapters (no Keychain, no Touch ID prompt) and real files in a folder of their own.
+
+use super::*;
+use crate::platform::{fake, VERIFY_DENIED};
+use serde_json::json;
+use std::{fs, path::Path, sync::atomic::Ordering, time::Duration};
+
+/// A folder for one test, removed when the test ends.
+struct TempFolder(PathBuf);
+
+impl TempFolder {
+    fn new(name: &str) -> Self {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("lw-vault-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Fixture {
+    folder: TempFolder,
+    secrets: Arc<fake::Secrets>,
+    verification: Arc<fake::Verification>,
+    activity: Arc<fake::SessionActivity>,
+    vault: Vault,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let folder = TempFolder::new(name);
+        let secrets = Arc::new(fake::Secrets::default());
+        let verification = Arc::new(fake::Verification::default());
+        let activity = Arc::new(fake::SessionActivity::default());
+        let vault = Self::vault_in(&folder, &secrets, &verification, &activity);
+        Self { folder, secrets, verification, activity, vault }
+    }
+
+    fn vault_in(folder: &TempFolder, secrets: &Arc<fake::Secrets>, verification: &Arc<fake::Verification>, activity: &Arc<fake::SessionActivity>) -> Vault {
+        Vault::new(folder.path().join("meetings"), secrets.clone(), verification.clone(), activity.clone()).quick()
+    }
+
+    /// The same device after a restart: a new vault over the same folder and the same Keychain.
+    fn restart(&mut self) {
+        self.vault.lock();
+        self.vault = Self::vault_in(&self.folder, &self.secrets, &self.verification, &self.activity);
+    }
+
+    fn file(&self) -> PathBuf {
+        self.folder.path().join("meetings").join(container::FILE_NAME)
+    }
+
+    fn key(&self) -> Vec<u8> {
+        self.secrets.get(KEY_NAME).unwrap().unwrap().to_vec()
+    }
+
+    fn open(&self) -> Id<'_> {
+        self.vault.unlock(false).unwrap();
+        Id(&self.vault)
+    }
+}
+
+/// A short way to make meetings in a test.
+struct Id<'a>(&'a Vault);
+
+impl Id<'_> {
+    fn meeting(&self, title: &str) -> String {
+        self.0.create_meeting(Meta { title: title.into(), started_at: 100, ..Meta::default() }).unwrap()
+    }
+}
+
+fn segment(id: u64, start_ms: u64, text: &str) -> Segment {
+    Segment { id, start_ms, end_ms: start_ms + 900, speaker: None, text: text.into() }
+}
+
+/// The unique marker of a test: a string that no code writes anywhere but into a meeting.
+fn marker(label: &str) -> String {
+    let mut bytes = [0u8; 12];
+    crypto::random(&mut bytes);
+    format!("{label}-{}", bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+}
+
+/// Every file under `dir` that holds `needle` as plain bytes.
+fn find_in_files(dir: &Path, needle: &[u8]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(find_in_files(&path, needle));
+        } else if fs::read(&path).map(|bytes| bytes.windows(needle.len()).any(|window| window == needle)).unwrap_or(false) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+// ---- the lock ----
+
+#[test]
+fn a_locked_vault_answers_locked_and_opens_only_after_the_person_proves_themselves() {
+    let f = Fixture::new("lock");
+    assert_eq!(f.vault.state(), VaultState { exists: false, locked: true, recovery: false });
+    assert_eq!(f.vault.list(&Filter::default()).unwrap_err(), LOCKED);
+
+    *f.verification.answer.lock().unwrap() = Err(VERIFY_DENIED);
+    assert_eq!(f.vault.unlock(true), Err(VERIFY_DENIED));
+    assert!(f.vault.state().locked && !f.vault.state().exists, "a refused prompt makes and opens nothing");
+
+    *f.verification.answer.lock().unwrap() = Ok(());
+    f.vault.unlock(true).unwrap();
+    assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
+    assert_eq!(f.vault.state(), VaultState { exists: true, locked: false, recovery: false });
+    // An open vault does not ask again.
+    f.vault.unlock(true).unwrap();
+    assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
+
+    f.vault.lock();
+    assert!(f.vault.state().locked);
+    assert_eq!(f.vault.read("0123456789abcdef").unwrap_err(), LOCKED);
+    // With Touch ID off the vault opens without a prompt.
+    f.vault.unlock(false).unwrap();
+    assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn the_vault_locks_when_the_screen_locks_or_after_the_idle_time_but_not_during_a_recording() {
+    let f = Fixture::new("tick");
+    f.vault.unlock(false).unwrap();
+
+    f.activity.idle.store(599, Ordering::SeqCst);
+    f.vault.tick(true, Relock::Idle10);
+    assert!(!f.vault.state().locked, "10 minutes have not passed");
+    f.activity.idle.store(600, Ordering::SeqCst);
+    f.vault.tick(true, Relock::ScreenLock);
+    assert!(!f.vault.state().locked, "the choice 'when the screen locks' ignores idle time");
+    f.vault.tick(false, Relock::Idle10);
+    assert!(!f.vault.state().locked, "with Touch ID off there is nothing to ask again");
+
+    let recording = f.vault.recording();
+    f.vault.tick(true, Relock::Idle10);
+    assert!(!f.vault.state().locked, "a recording keeps the vault open");
+    drop(recording);
+    f.vault.tick(true, Relock::Idle10);
+    assert!(f.vault.state().locked);
+
+    f.activity.idle.store(0, Ordering::SeqCst);
+    f.vault.unlock(false).unwrap();
+    f.activity.locked.store(true, Ordering::SeqCst);
+    f.vault.tick(true, Relock::ScreenLock);
+    assert!(f.vault.state().locked, "the screen lock locks the vault with either choice");
+}
+
+#[test]
+fn the_vault_key_is_random_and_lives_only_in_the_keychain() {
+    let f = Fixture::new("keychain");
+    f.open().meeting("a");
+    let key = f.key();
+    assert_eq!(key.len(), 32);
+    let file = fs::read(f.file()).unwrap();
+    assert!(!contains(&file, &key), "the key is not in the file");
+}
+
+// ---- records ----
+
+#[test]
+fn a_meeting_round_trips_through_a_restart() {
+    let mut f = Fixture::new("roundtrip");
+    let id = f.open().meeting("Weekly");
+    f.vault.append_segment(&id, &segment(2, 2000, "second")).unwrap();
+    f.vault.append_segment(&id, &segment(1, 1000, "first")).unwrap();
+    f.vault.append_segment(&id, &Segment { speaker: Some("v1".into()), ..segment(2, 2000, "second, fixed") }).unwrap();
+    f.vault.put_summary(&id, &json!({"items": [{"text": "decided", "sources": [1]}]})).unwrap();
+    f.vault.put_notes(&id, "old notes").unwrap();
+    f.vault.put_notes(&id, "new notes").unwrap();
+    let picture = PictureInfo { id: 7, at_ms: 1500, mime: "image/png".into() };
+    f.vault.put_picture(&id, &picture, &vec![9u8; 6000]).unwrap();
+    f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: vec![0.5; 4] }).unwrap();
+    f.vault.put_voiceprint(None, &Voiceprint { id: "v1".into(), name: Some("Laura".into()), embedding: vec![0.25; 4] }).unwrap();
+    f.vault.put_folders(vec![folder_of("f1", "Clients")]).unwrap();
+
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    let meeting = f.vault.read(&id).unwrap();
+    assert_eq!(meeting.item.title, "Weekly");
+    assert_eq!(meeting.segments.iter().map(|s| (s.id, s.text.as_str())).collect::<Vec<_>>(), [(1, "first"), (2, "second, fixed")], "a later record with the same id replaces it");
+    assert_eq!(meeting.segments[1].speaker.as_deref(), Some("v1"));
+    assert_eq!(meeting.summary.unwrap()["items"][0]["sources"], json!([1]));
+    assert_eq!(meeting.notes, "new notes");
+    assert_eq!(meeting.pictures, [picture.clone()]);
+    let (info, bytes) = f.vault.picture(&id, 7).unwrap();
+    assert_eq!((info, bytes.len()), (picture, 6000));
+    assert_eq!(f.vault.voiceprints(Some(&id)).unwrap().len(), 1);
+    assert_eq!(f.vault.voiceprints(None).unwrap()[0].name.as_deref(), Some("Laura"));
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().folders[0].name, "Clients");
+    // The wire shape of a meeting holds no voiceprint.
+    assert!(serde_json::to_string(&f.vault.read(&id).unwrap()).unwrap().find("embedding").is_none());
+}
+
+fn folder_of(id: &str, name: &str) -> crate::meetings::model::Folder {
+    crate::meetings::model::Folder { id: id.into(), name: name.into(), parent: None }
+}
+
+#[test]
+fn the_library_lists_newest_first_and_the_filter_narrows_it() {
+    let f = Fixture::new("library");
+    let open = f.open();
+    let (a, b, c) = (open.meeting("a"), open.meeting("b"), open.meeting("c"));
+    let meta = |title: &str, started_at: u64, tags: &[&str], people: &[&str], folder: Option<&str>| Meta {
+        title: title.into(),
+        started_at,
+        tags: tags.iter().map(|tag| tag.to_string()).collect(),
+        people: people.iter().map(|person| person.to_string()).collect(),
+        folder: folder.map(str::to_string),
+        ..Meta::default()
+    };
+    f.vault.put_meta(&a, meta("a", 100, &["x"], &["Laura"], Some("f1"))).unwrap();
+    f.vault.put_meta(&b, meta("b", 300, &["y", "x"], &[], None)).unwrap();
+    f.vault.put_meta(&c, meta("c", 200, &[], &["Laura"], Some("f1"))).unwrap();
+    let titles = |filter: Filter| f.vault.list(&filter).unwrap().meetings.into_iter().map(|item| item.title).collect::<Vec<_>>();
+    assert_eq!(titles(Filter::default()), ["b", "c", "a"]);
+    assert_eq!(titles(Filter { tag: Some("x".into()), ..Filter::default() }), ["b", "a"]);
+    assert_eq!(titles(Filter { person: Some("Laura".into()), ..Filter::default() }), ["c", "a"]);
+    assert_eq!(titles(Filter { folder: Some("f1".into()), from: Some(150), ..Filter::default() }), ["c"]);
+    assert_eq!(titles(Filter { to: Some(150), ..Filter::default() }), ["a"]);
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().tags, ["x", "y"]);
+
+    f.vault.update(&a, &Change { title: Some("renamed".into()), folder: Some(String::new()), tags: Some(vec!["z".into()]), notes: Some("n".into()) }).unwrap();
+    let meeting = f.vault.read(&a).unwrap();
+    assert_eq!((meeting.item.title.as_str(), meeting.item.folder.clone(), meeting.item.tags.clone(), meeting.notes.as_str()), ("renamed", None, vec!["z".to_string()], "n"));
+}
+
+#[test]
+fn an_id_that_names_no_meeting_is_refused_and_the_library_meeting_has_none() {
+    let f = Fixture::new("ids");
+    f.vault.unlock(false).unwrap();
+    for id in ["", "zz", "0000000000000000", "0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0"] {
+        assert_eq!(f.vault.read(id).unwrap_err(), crate::meetings::NOT_FOUND, "{id}");
+    }
+    assert_eq!(f.vault.read("0123456789abcdef").unwrap_err(), crate::meetings::NOT_FOUND);
+    assert_eq!(f.vault.append_segment("0123456789abcdef", &segment(1, 0, "x")).unwrap_err(), crate::meetings::NOT_FOUND);
+}
+
+// ---- delete, keep only the summary, and the vault key ----
+
+#[test]
+fn a_deleted_meeting_cannot_be_read_and_the_vault_key_is_new() {
+    let mut f = Fixture::new("delete");
+    let open = f.open();
+    let (gone, keep) = (open.meeting("gone"), open.meeting("keep"));
+    let secret = marker("deleted-text");
+    for index in 0..5 {
+        f.vault.append_segment(&gone, &segment(index, index * 1000, &secret)).unwrap();
+        f.vault.append_segment(&keep, &segment(index, index * 1000, "kept text")).unwrap();
+    }
+    let old_key = f.key();
+    let old_file = fs::read(f.file()).unwrap();
+    let old_bodies: Vec<Vec<u8>> = {
+        let inner = f.vault.guard().unwrap();
+        inner.as_ref().unwrap().container.sealed_bodies(u64::from_str_radix(&gone, 16).unwrap()).unwrap()
+    };
+    assert_eq!(old_bodies.len(), 6);
+
+    f.vault.delete(&gone).unwrap();
+    assert_eq!(f.vault.read(&gone).unwrap_err(), crate::meetings::NOT_FOUND);
+    assert_eq!(f.vault.delete(&gone).unwrap_err(), crate::meetings::NOT_FOUND);
+    assert_ne!(f.key(), old_key, "deleting a meeting gives the vault a new key");
+    assert!(f.secrets.get(NEXT_NAME).unwrap().is_none(), "the next key is promoted and gone");
+    let file = fs::read(f.file()).unwrap();
+    assert!(file.len() < old_file.len(), "the file is compacted");
+    for body in &old_bodies {
+        assert!(!contains(&file, &body[..64]), "no ciphertext of the deleted meeting stays");
+    }
+    // The old vault key opens nothing of the new file.
+    assert_eq!(Container::open(&f.folder.path().join("meetings"), SecretKey::from_slice(&old_key).unwrap(), false).err(), Some(container::WRONG_KEY));
+
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert_eq!(f.vault.read(&gone).unwrap_err(), crate::meetings::NOT_FOUND);
+    assert_eq!(f.vault.read(&keep).unwrap().segments.len(), 5);
+    f.vault.append_segment(&keep, &segment(9, 9000, "after")).unwrap();
+    assert_eq!(f.vault.read(&keep).unwrap().segments.len(), 6);
+}
+
+#[test]
+fn a_crash_between_the_destroyed_key_and_the_rewrite_is_finished_at_the_next_unlock() {
+    let mut f = Fixture::new("half-delete");
+    let open = f.open();
+    let (gone, keep) = (open.meeting("gone"), open.meeting("keep"));
+    f.vault.append_segment(&gone, &segment(1, 0, "x")).unwrap();
+    {
+        let mut inner = f.vault.guard().unwrap();
+        inner.as_mut().unwrap().container.destroy_meeting(u64::from_str_radix(&gone, 16).unwrap()).unwrap();
+    }
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert_eq!(f.vault.read(&gone).unwrap_err(), crate::meetings::NOT_FOUND);
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().meetings.len(), 1);
+    assert!(!f.vault.guard().unwrap().as_ref().unwrap().container.has_garbage());
+    assert_eq!(f.vault.read(&keep).unwrap().item.title, "keep");
+}
+
+#[test]
+fn a_crash_after_the_rename_and_before_the_keychain_write_loses_nothing() {
+    let mut f = Fixture::new("half-rotate");
+    let id = f.open().meeting("kept");
+    f.vault.append_segment(&id, &segment(1, 0, "x")).unwrap();
+    let next = SecretKey::random();
+    f.secrets.set(NEXT_NAME, next.bytes()).unwrap();
+    {
+        let mut inner = f.vault.guard().unwrap();
+        inner.as_mut().unwrap().container.rewrite(Rewrite { key: next.copy(), recovery: None, rekey: None }).unwrap();
+    }
+    assert_ne!(f.key(), next.bytes().to_vec(), "the Keychain item of the vault key is still the old one");
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert_eq!(f.key(), next.bytes().to_vec(), "unlock finishes the step");
+    assert!(f.secrets.get(NEXT_NAME).unwrap().is_none());
+    assert_eq!(f.vault.read(&id).unwrap().segments.len(), 1);
+}
+
+#[test]
+fn a_rewrite_that_failed_before_the_rename_leaves_the_vault_as_it_was() {
+    let mut f = Fixture::new("stale-next");
+    let id = f.open().meeting("kept");
+    f.secrets.set(NEXT_NAME, SecretKey::random().bytes()).unwrap();
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert!(f.secrets.get(NEXT_NAME).unwrap().is_none(), "a key that nothing uses is dropped");
+    assert_eq!(f.vault.read(&id).unwrap().item.title, "kept");
+}
+
+#[test]
+fn keeping_only_the_summary_destroys_the_transcript_the_pictures_and_the_voiceprints() {
+    let mut f = Fixture::new("summary-only");
+    let open = f.open();
+    let (target, other) = (open.meeting("target"), open.meeting("other"));
+    let secret = marker("transcript");
+    for index in 0..4 {
+        f.vault.append_segment(&target, &segment(index, index * 1000, &secret)).unwrap();
+        f.vault.append_segment(&other, &segment(index, index * 1000, "other text")).unwrap();
+    }
+    f.vault.put_summary(&target, &json!({"text": "the summary"})).unwrap();
+    f.vault.put_notes(&target, "my notes").unwrap();
+    f.vault.put_picture(&target, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into() }, &[3u8; 5000]).unwrap();
+    f.vault.put_voiceprint(Some(&target), &Voiceprint { id: "v".into(), name: None, embedding: vec![1.0; 8] }).unwrap();
+    let before: Vec<Vec<u8>> = {
+        let inner = f.vault.guard().unwrap();
+        inner.as_ref().unwrap().container.sealed_bodies(u64::from_str_radix(&target, 16).unwrap()).unwrap()
+    };
+    let old_key = f.key();
+
+    f.vault.keep_only_summary(&target).unwrap();
+    let meeting = f.vault.read(&target).unwrap();
+    assert!(meeting.summary_only && meeting.segments.is_empty() && meeting.pictures.is_empty());
+    assert_eq!(meeting.summary.unwrap()["text"], "the summary");
+    assert_eq!(meeting.notes, "my notes");
+    assert!(f.vault.voiceprints(Some(&target)).unwrap().is_empty());
+    assert_eq!(f.vault.picture(&target, 1).unwrap_err(), crate::meetings::NOT_FOUND);
+    assert_eq!(f.vault.read(&other).unwrap().segments.len(), 4);
+    assert_ne!(f.key(), old_key);
+    let file = fs::read(f.file()).unwrap();
+    for body in &before {
+        assert!(!contains(&file, &body[..64]), "a record of the old meeting key stays in the file");
+    }
+
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    let again = f.vault.read(&target).unwrap();
+    assert!(again.summary_only && again.segments.is_empty());
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().meetings.iter().filter(|item| item.title == "target").count(), 1);
+}
+
+// ---- the recovery phrase ----
+
+#[test]
+fn the_recovery_phrase_opens_the_vault_when_the_keychain_item_is_gone_and_survives_a_new_key() {
+    let mut f = Fixture::new("recovery");
+    let open = f.open();
+    let (id, other) = (open.meeting("kept"), open.meeting("other"));
+    f.vault.append_segment(&id, &segment(1, 0, "kept text")).unwrap();
+    let phrase = f.vault.create_recovery_phrase().unwrap();
+    assert_eq!(phrase.split(' ').count(), 24);
+    assert!(f.vault.state().recovery);
+    // A delete gives the vault a new key. The phrase must still open the new file.
+    f.vault.delete(&other).unwrap();
+
+    f.restart();
+    f.secrets.delete(KEY_NAME).unwrap();
+    f.secrets.delete(RECOVERY_NAME).unwrap();
+    assert_eq!(f.vault.unlock(false), Err(KEY_MISSING));
+    assert_eq!(f.vault.recover("not a phrase"), Err(PHRASE_INVALID));
+    let stranger = bip39::Mnemonic::from_entropy(&[1u8; 32]).unwrap().to_string();
+    assert_eq!(f.vault.recover(&stranger), Err(PHRASE_INVALID), "a valid phrase of another vault opens nothing");
+    assert!(f.vault.state().locked);
+
+    f.vault.recover(&phrase).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().segments[0].text, "kept text");
+    assert!(f.secrets.has(KEY_NAME).unwrap() && f.secrets.has(RECOVERY_NAME).unwrap(), "the Keychain has the keys again");
+    // The phrase keeps working after the next rotation.
+    let third = f.vault.create_meeting(Meta::default()).unwrap();
+    f.vault.delete(&third).unwrap();
+    f.restart();
+    f.secrets.delete(KEY_NAME).unwrap();
+    f.vault.recover(&phrase).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().item.title, "kept");
+}
+
+#[test]
+fn a_vault_without_a_phrase_cannot_be_recovered_and_a_missing_key_is_named() {
+    let mut f = Fixture::new("no-recovery");
+    f.open().meeting("a");
+    f.restart();
+    f.secrets.delete(KEY_NAME).unwrap();
+    assert_eq!(f.vault.unlock(false), Err(KEY_MISSING));
+    let phrase = bip39::Mnemonic::from_entropy(&[2u8; 32]).unwrap().to_string();
+    assert_eq!(f.vault.recover(&phrase), Err(NO_RECOVERY));
+    assert_eq!(f.vault.create_recovery_phrase().unwrap_err(), LOCKED);
+}
+
+// ---- the container (p3, backend B) ----
+
+fn container_in(folder: &TempFolder) -> (Container, Vec<u8>) {
+    let key = SecretKey::random();
+    let bytes = key.bytes().to_vec();
+    (Container::create(folder.path(), key, None, false).unwrap(), bytes)
+}
+
+fn reopen(folder: &TempFolder, key: &[u8]) -> Result<Container, Code> {
+    Container::open(folder.path(), SecretKey::from_slice(key).unwrap(), false)
+}
+
+#[test]
+fn the_container_recovers_from_a_torn_tail_and_only_from_a_torn_tail() {
+    let folder = TempFolder::new("torn");
+    let (mut container, key) = container_in(&folder);
+    container.create_meeting(1).unwrap();
+    for index in 0..3u8 {
+        container.append(1, records::SEGMENT, &[index; 20]).unwrap();
+    }
+    let good_len = fs::metadata(container.path()).unwrap().len();
+    container.write_torn_tail(1000).unwrap();
+    drop(container);
+    let mut container = reopen(&folder, &key).unwrap();
+    assert_eq!(container.torn_bytes, 1000);
+    assert_eq!(fs::metadata(container.path()).unwrap().len(), good_len);
+    assert_eq!(container.read(1, &[records::SEGMENT]).unwrap().len(), 3);
+    container.append(1, records::SEGMENT, b"after").unwrap();
+    drop(container);
+    assert_eq!(reopen(&folder, &key).unwrap().torn_bytes, 0);
+
+    // Damage in the middle is not a torn write: the open stops and the file keeps every byte.
+    let path = folder.path().join(container::FILE_NAME);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[256 + 4 + 30] ^= 1;
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(reopen(&folder, &key).err(), Some(container::CORRUPT));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn every_record_is_a_whole_number_of_blocks_so_kinds_and_sizes_do_not_show() {
+    let folder = TempFolder::new("padding");
+    let (mut container, key) = container_in(&folder);
+    let length = |container: &Container| fs::metadata(container.path()).unwrap().len();
+    let start = length(&container);
+    container.create_meeting(1).unwrap();
+    let after_key = length(&container);
+    container.append(1, records::SEGMENT, b"x").unwrap();
+    let after_text = length(&container);
+    container.append(1, records::SEGMENT, &[1u8; 3000]).unwrap();
+    let after_long = length(&container);
+    container.append(1, records::PICTURE, &[1u8; 200_000]).unwrap();
+    assert_eq!(after_key - start, 4096, "a key record");
+    assert_eq!(after_text - after_key, 4096, "a short text");
+    assert_eq!(after_long - after_text, 4096, "a text of 3000 bytes");
+    assert_eq!((length(&container) - after_long) % 4096, 0);
+    assert_eq!(container.append(1, records::PICTURE, &vec![0u8; container::MAX_RECORD + 1]), Err(container::TOO_LARGE));
+    assert_eq!(reopen(&folder, &key).unwrap().read(1, &[records::PICTURE]).unwrap()[0].2.len(), 200_000);
+}
+
+#[test]
+fn a_wrong_key_or_a_file_that_is_not_a_vault_opens_nothing_and_changes_nothing() {
+    let folder = TempFolder::new("wrong-key");
+    let (mut container, key) = container_in(&folder);
+    container.create_meeting(1).unwrap();
+    drop(container);
+    let before = fs::read(folder.path().join(container::FILE_NAME)).unwrap();
+    assert_eq!(Container::open(folder.path(), SecretKey::random(), false).err(), Some(container::WRONG_KEY));
+    assert_eq!(fs::read(folder.path().join(container::FILE_NAME)).unwrap(), before, "a wrong key never cuts the file");
+    assert!(reopen(&folder, &key).is_ok());
+    fs::write(folder.path().join(container::FILE_NAME), vec![7u8; 600]).unwrap();
+    assert_eq!(reopen(&folder, &key).err(), Some(container::FAILED));
+}
+
+// ---- the hard rules ----
+
+#[test]
+fn nothing_of_a_meeting_reaches_the_disk_in_plain() {
+    let mut f = Fixture::new("leak");
+    let open = f.open();
+    let text = marker("spoken");
+    let note = marker("noted");
+    let picture = marker("shown");
+    let id = open.meeting(&marker("title"));
+    let _recording = f.vault.recording();
+    for index in 0..6 {
+        f.vault.append_segment(&id, &segment(index, index * 1000, &text)).unwrap();
+    }
+    f.vault.put_notes(&id, &note).unwrap();
+    f.vault.put_picture(&id, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into() }, picture.as_bytes()).unwrap();
+    f.vault.put_summary(&id, &json!({"text": text})).unwrap();
+    f.vault.delete(&open.meeting("other")).unwrap();
+    f.vault.keep_only_summary(&id).unwrap();
+    let started = std::time::SystemTime::now() - Duration::from_secs(120);
+
+    // Positive control: the search finds a marker that is written in plain.
+    let control = marker("control");
+    fs::write(f.folder.path().join("control.txt"), &control).unwrap();
+    assert_eq!(find_in_files(f.folder.path(), control.as_bytes()).len(), 1);
+
+    for needle in [&text, &note, &picture] {
+        let found: Vec<_> = find_in_files(f.folder.path(), needle.as_bytes()).into_iter().filter(|path| !path.ends_with("control.txt")).collect();
+        assert!(found.is_empty(), "plain marker on disk: {found:?}");
+    }
+    // The vault wrote one file, and its half-made copy is gone.
+    let files: Vec<_> = fs::read_dir(f.folder.path().join("meetings")).unwrap().flatten().map(|entry| entry.file_name()).collect();
+    assert_eq!(files, [std::ffi::OsString::from(container::FILE_NAME)]);
+    // Nothing the vault wrote reached the system's temporary folder either (files of the last two minutes).
+    for entry in fs::read_dir(std::env::temp_dir()).unwrap().flatten() {
+        let recent = entry.metadata().ok().filter(|meta| meta.is_file() && meta.len() < 50_000_000 && meta.modified().is_ok_and(|time| time >= started));
+        if let (Some(_), Ok(bytes)) = (recent, fs::read(entry.path())) {
+            for needle in [&text, &note, &picture] {
+                assert!(!contains(&bytes, needle.as_bytes()), "plain marker in {:?}", entry.path());
+            }
+        }
+    }
+    f.restart();
+}
+
+#[test]
+fn core_dumps_are_off_and_keys_are_locked_in_memory() {
+    harden();
+    assert_eq!(platform::core_dump_limit(), (0, 0));
+    let before = crypto::lock_counts();
+    let keys: Vec<_> = (0..64).map(|_| SecretKey::random()).collect();
+    let after = crypto::lock_counts();
+    assert!(after.0 >= before.0 + 64, "every key is locked");
+    assert_eq!(after.1, 0, "the system refused no lock");
+    drop(keys);
+}
+
+// ---- a kill during a meeting loses seconds only ----
+
+const KILL_TEST: &str = "meetings::vault::tests::kill_child";
+
+/// The child of `a_kill_during_a_meeting_loses_only_the_last_seconds`. It appends a record every 100 ms, prints
+/// `ack <n>` after each one is durable, and runs until the parent kills it. Run alone, it does nothing.
+#[test]
+#[ignore = "started by a_kill_during_a_meeting_loses_only_the_last_seconds"]
+fn kill_child() {
+    use std::io::{BufRead, Write};
+    let Ok(dir) = std::env::var("LW_VAULT_KILL_DIR") else {
+        return;
+    };
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).unwrap();
+    let key: Vec<u8> = (0..32).map(|index| u8::from_str_radix(&line.trim()[index * 2..index * 2 + 2], 16).unwrap()).collect();
+    let mut container = Container::create(Path::new(&dir), SecretKey::from_slice(&key).unwrap(), None, false).unwrap();
+    container.create_meeting(1).unwrap();
+    let mut out = std::io::stdout();
+    for count in 0..400u64 {
+        container.append(1, records::SEGMENT, &records::encode(&segment(count, count * 100, "kill test"))).unwrap();
+        writeln!(out, "ack {count}").unwrap();
+        out.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_kill_during_a_meeting_loses_only_the_last_seconds() {
+    use std::io::{BufRead, Write};
+    let folder = TempFolder::new("kill");
+    let key = SecretKey::random();
+    let hex: String = key.bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut child = crate::spawn::command(std::env::current_exe().unwrap())
+        .args(["--exact", KILL_TEST, "--ignored", "--nocapture", "--test-threads=1"])
+        .env("LW_VAULT_KILL_DIR", folder.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{hex}").unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut acked = 0u64;
+    // Wait for 20 acknowledged records (about 2 s of the meeting), then kill the process in the middle of the next.
+    while acked < 20 {
+        let line = lines.next().expect("the child ended early").unwrap();
+        if let Some(count) = line.strip_prefix("ack ") {
+            acked = count.parse::<u64>().unwrap() + 1;
+        }
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // The acks that were already in the pipe count too.
+    for line in lines.map_while(Result::ok) {
+        if let Some(count) = line.strip_prefix("ack ") {
+            acked = count.parse::<u64>().unwrap() + 1;
+        }
+    }
+
+    let container = Container::open(folder.path(), SecretKey::from_slice(key.bytes()).unwrap(), false).unwrap();
+    let records = container.read(1, &[records::SEGMENT]).unwrap();
+    // Every acknowledged record survived. At most one more was in flight.
+    assert!(records.len() as u64 >= acked && records.len() as u64 <= acked + 1, "acknowledged {acked}, survived {}", records.len());
+    let last = records.last().map(|(_, _, data)| records::decode::<Segment>(data).unwrap().start_ms).unwrap();
+    assert!(last >= (acked - 1) * 100, "the last record is at {last} ms");
+}

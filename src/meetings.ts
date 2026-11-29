@@ -288,8 +288,14 @@ export function mountMeetings(host: Host) {
     });
 
     const recovery = row("key-round", "meetingsRecovery", "meetingsRecoveryNote");
-    const create = action("plus", "meetingsRecoveryCreate", () => desktop.createMeetingRecoveryPhrase());
-    renders.push(() => { create.disabled = !enabled; });
+    const create = action("plus", "meetingsRecoveryCreate", async () => showPhrase(await desktop.createMeetingRecoveryPhrase(), create));
+    const createLabel = create.querySelector<HTMLElement>("span")!;
+    renders.push(() => {
+      create.disabled = !enabled;
+      const made = state?.vault.recovery ?? false;
+      bind(createLabel, made ? "meetingsRecoveryReplace" : "meetingsRecoveryCreate");
+      if (recovery.note) bind(recovery.note, made ? "meetingsRecoveryDone" : "meetingsRecoveryNote");
+    });
     recovery.root.append(create);
 
     const retention = row("history", "meetingsRetention", "meetingsRetentionNote");
@@ -297,6 +303,22 @@ export function mountMeetings(host: Host) {
       ["always", "meetingsRetentionAlways"], ["days30", "meetingsRetention30"], ["days7", "meetingsRetention7"],
     ] as const, () => settings.keepTranscripts, keepTranscripts => change(current => ({ ...current, keepTranscripts }))));
     privacy.append(hide.root, touch.root, relockBox, recovery.root, retention.root);
+  }
+
+  // --- The recovery phrase window ------------------------------------------------------------------------------------
+
+  const phraseWindow = document.getElementById("meetings-phrase-window")!;
+  const phraseWords = document.getElementById("meetings-phrase-words")!;
+  // The words leave the page when the window closes, so nothing keeps them.
+  const phraseDialog = mountWindow(phraseWindow, document.getElementById("meetings-phrase-close") ?? undefined, { onClose: () => phraseWords.replaceChildren() });
+  document.getElementById("meetings-phrase-done")!.addEventListener("click", () => phraseDialog.close());
+
+  /** Shows the words once, as text. The vault now has a phrase. */
+  function showPhrase(phrase: string, from: HTMLElement): void {
+    phraseWords.replaceChildren(...phrase.split(" ").map(word => h("li", {}, word)));
+    phraseDialog.open(from, document.getElementById("meetings-phrase-done") ?? undefined);
+    if (state) state.vault.recovery = true;
+    for (const apply of renders) apply();
   }
 
   // --- The engine window (the picker is S5's) ------------------------------------------------------------------------

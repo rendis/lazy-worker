@@ -86,3 +86,54 @@ Platform: S2 and later put each system concern in its own trait next to `Meeting
 - Full control grants `Capability::Meetings` (every capability is in Full control, by the existing rule); Custom, Paired only and the pairing default do not.
 - A remote read of a meeting is not marked `is_read`, so the device log keeps a line for each one.
 - Default engine is "This device" (local), as the proposal says; defaults for Touch ID and "hide when the screen is recorded" are on, as in the mockups; the running summary defaults to every 10 minutes.
+
+## S1. The vault
+
+Commit: `feat: add the Meetings vault`.
+
+### Built
+
+Rust (`src-tauri/src/`):
+- `meetings/vault/container.rs`: the own container of p3 (backend B). One file `meetings/vault.lwv` under the config folder (0600, the folder 0700 through `preferences::prepare`). Records of 4 KiB multiples, XChaCha20-Poly1305, one random key per meeting wrapped by the vault key, each header bound to its offset and sealed with the sub kind inside it. Changes from p3: ids are random u64 (shown as 16 hex digits), the tombstone is gone (a destroyed key record is the mark), the header has a recovery wrap, and a complete record in the middle that fails to authenticate stops the open as `vaultCorrupt` and cuts nothing (p3 cut everything after it; only a last record that reaches the end of the file counts as torn).
+- `meetings/vault/crypto.rs`: `SecretKey` (heap, `mlock`ed, wiped and unlocked on drop), seal/open, padding, HKDF for the recovery key. Argon2 is gone: the vault key is random.
+- `meetings/vault/records.rs`: the record API types. `Meta` (a library line), `Segment` (stable `id`, a later record with the same id replaces it), summary (any JSON, S5 defines its shape), notes, `PictureInfo` plus bytes, `Voiceprint`, folders. The last record of a kind wins, so the file only appends.
+- `meetings/vault/mod.rs`: `Vault`, the lock and the API: `state`, `unlock(verify)`, `lock`, `tick(require, relock)`, `recording()` (a guard that keeps the vault open), `create_recovery_phrase`, `recover`, `create_meeting`, `put_meta`, `append_segment`, `put_summary`, `put_notes`, `put_picture`/`picture`, `put_voiceprint`/`voiceprints` (per meeting, or the known voices with `None`), `put_folders`, `list(filter)`, `read(id)`, `update(id, change)`, `delete(id)`, `keep_only_summary(id)`. `harden()` turns core dumps off (called first in `main`).
+- Delete: the key record body is overwritten and synced (the meeting is unreadable from there), then `rotate` writes a new file with a new random vault key and without the meeting. Keep only the summary does the same and also gives that meeting a new meeting key that seals only the properties, summary and notes; the old key is not in the new file. The new vault key goes to the Keychain as `vault-key-next` before the rename and is promoted after it; `unlock` finishes a step that a crash cut.
+- Recovery phrase: 24 words (BIP-39, 256 bits). The header holds the vault key sealed with HKDF of the phrase's entropy. The Keychain also holds that wrap key (`recovery-key`), so every rotation can wrap the new vault key again. The words are never stored. `recover` opens a vault whose Keychain item is gone.
+- Platform: `UserVerification` (`platform/verification.rs`; macOS: LocalAuthentication, `LAPolicyDeviceOwnerAuthentication`), `SessionActivity` (screen locked, idle seconds; macOS: Core Graphics session dictionary and event source), the macOS `SecretStore` adapter (login Keychain, not synchronizable; it was a stub), and the plain functions of `platform/unix/secure.rs` (private file, positional read and write, `F_FULLFSYNC`, `mlock`, core dump limit). Fakes for the two traits; `unsupported/` answers. Fields `System::verification` and `System::session_activity`.
+- `main.rs`: the vault is built from `system` and kept in `Meetings` (`Meetings::vault()` returns an `Arc`, which callers use with no app lock held). The one-second loop calls `vault.tick` after it releases the lock.
+- Requests (`dispatch.rs`, `meetings::run`): `unlockMeetings`, `lockMeetings`, `createMeetingRecoveryPhrase` (returns the words), new Local-only `recoverMeetings { phrase }`, and now real: `listMeetings`, `getMeeting`, `updateMeeting`, `deleteMeeting`, `keepOnlyMeetingSummary`. `State.vault` = `{ exists, locked, recovery }`. A locked vault answers `meetingsLocked`, also to a device that reads. With Touch ID off in Settings, library requests open the vault by themselves.
+
+Webview: `desktop.ts` (`MeetingsState.vault`, `createMeetingRecoveryPhrase(): Promise<string>`, `unlockMeetings`, `lockMeetings`, `recoverMeetings`), the Privacidad recovery row now opens a window with the 24 words (shown once, cleared on close; the row says when a phrase exists), the words of every new error code in English and Spanish.
+
+### Rules the vault keeps
+
+- Lock: on screen lock with either choice; after 600 s of system idle with "After 10 min idle"; never during a recording (`Vault::recording()`), the next tick locks after it; no auto lock when Touch ID is off.
+- Appends are one `pwrite` plus `F_FULLFSYNC` each (about 4 ms): a kill loses only the record in flight.
+- Not a library: no ids, titles or text in any error, and no file but `vault.lwv` (and the `.compact` file while a rewrite runs, which holds ciphertext).
+
+### Sources followed
+
+- `poc/meetings/p3-vault` (container, crypto, hardening), `RESULTS.md` findings 1, 2 and 5.
+- `chacha20poly1305` 0.11 and `hkdf` 0.12 (RustCrypto); `bip39` 2.2 for the phrase (`Mnemonic::from_entropy`, `parse`, `to_entropy`).
+- Apple LocalAuthentication `evaluatePolicy:localizedReason:reply:` with `LAPolicyDeviceOwnerAuthentication` (2); Core Graphics `CGSessionCopyCurrentDictionary` (`CGSSessionScreenIsLocked`) and `CGEventSourceSecondsSinceLastEventType`; the existing `providers/keys.rs` Keychain pattern.
+
+### Verified by
+
+- `cargo test --manifest-path src-tauri/Cargo.toml`: 777 passed, 0 failed, 6 ignored (the ignored ones are by hand; `kill_child` is the child that the kill test starts). New: 24 vault tests (kill during a meeting loses at most the record in flight, over a real `SIGKILL` of a child process; a marker leak check over the vault folder and the files the system's temporary folder gained, with a positive control; a deleted meeting is unreadable, its ciphertext is gone from the file, and the old vault key opens nothing; crash in the middle of a delete and of a rotation are finished at unlock; keep only the summary; recovery phrase before and after a rotation; lock, idle, screen lock and recording; torn tail versus damage; padding; core dumps off; keys locked) and a private-file test in `platform/unix/secure.rs`.
+- `npm run build` green. `npm run check:platform` exit 0 (no count raised; the vault uses only `platform::` functions).
+- Browser preview (Chromium): Privacidad, Create phrase opens the window with 24 words and the row changes to "Create a new phrase".
+
+### Not verified
+
+- The macOS adapters at runtime: Touch ID prompt, the Keychain `SecretStore` (compiles; same calls as `providers/keys.rs`), screen lock and idle on a real session. Nothing here prompts the Keychain or Touch ID by itself, so run the app and open Meetings.
+- Power loss (`F_FULLFSYNC` cost is the p3 measurement, no cable pulled). Snapshots and Time Machine can keep the old key block (p3 finding 2).
+- Memory: only the keys are locked. Decrypted records and the index of titles are wiped on lock by dropping them, but may be swapped.
+- Linux and Windows `cargo check`; WebKit and Monterey for the phrase window.
+
+### Open items
+
+- TODO(S6): the unlock screen of the library. It calls `unlockMeetings` when `state.vault.locked`, and offers `recoverMeetings` (the words) when it answers `vaultKeyMissing`. S6 also adds the desktop.ts calls `listMeetings`, `getMeeting`, `updateMeeting`, `deleteMeeting`, `keepOnlyMeetingSummary` and the search (`searchMeetings` still answers an empty list).
+- TODO(S2, S3): a recording holds `vault.recording()` and writes through `create_meeting` and `append_segment`. A recording that starts while the vault is locked must unlock it first (`unlockMeetings`).
+- The vault grows by 4 KiB per record until a delete or keep-only rewrites it. A size limit or an idle rewrite is not built.
+- The recovery phrase can be replaced but not removed.
