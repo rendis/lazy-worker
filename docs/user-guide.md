@@ -167,7 +167,7 @@ This turns on Remote Login for your user and limits it to keys. Nobody can log i
 
 If macOS does not let Lazy Worker turn it on, a guide opens. Follow its steps: select **Open Sharing settings**, turn on **Remote Login**, and make sure your user is allowed. Lazy Worker checks again by itself when you close the window.
 
-To turn it off, select **Turn off remote access** and confirm in the row. macOS asks for your administrator password again, because only an administrator can change the system's remote login, in either direction. The Macs that control this one cannot connect until you turn it on again. Lazy Worker keeps its key-only setting, so remote login is protected again whenever it is back on.
+To turn it off, select **Turn off remote access** and confirm in the row. macOS asks for your administrator password again, because only an administrator can change the system's remote login, in either direction. The Macs that control this one cannot connect until you turn it on again. Permissions says so, with a button to turn it on, and its rows stay locked until then. Lazy Worker keeps its key-only setting, so remote login is protected again whenever it is back on.
 
 If you select **Allow control** before remote access is on, Lazy Worker takes you to **Access** and puts the focus on **Turn on remote access**. Once it is on, the pairing window opens by itself.
 
@@ -344,8 +344,8 @@ The log keeps security events apart from the rest: pairing, removing a device, s
 - **“That device has a different identity than before.”** Stop. Lazy Worker saved the identity of the device when you paired. A different one can mean another device is pretending. Check the address. Check that the device was not reset. Do not continue until you are sure. Then forget the device and pair again.
 - **macOS asks to find devices on the local network.** Allow it. Lazy Worker needs it to list the devices on this network. Without it, use **Enter an address**.
 - **Cannot reach the device.** Check that the device is on and awake. Check that your firewall and your VPN let port 22 through. Lazy Worker accepts connections only from private networks, link-local addresses, and the Tailscale range. When both Macs use Tailscale, Lazy Worker learns the Tailscale address of the device while it reaches the device, and tries that address when the two Macs are on different networks.
-- **A device says “Removed this Mac”.** Someone removed this Mac on that device. Forget it here, or pair again.
-- **A device says “Remote access off there”.** That Mac is on the network, but its remote access is off. Turn it on there.
+- **A device says “Removed this Mac”.** Someone removed this Mac on that device. The device closes and cannot open. Forget it here, which is done at once, or pair again.
+- **A device says “Remote access off there”.** That Mac is on the network, but its remote access is off. The device closes until it is on again. Turn it on there.
 - **That Mac shows no code now.** On it, select **Allow control**, and try again within 10 minutes.
 
 ## Security
