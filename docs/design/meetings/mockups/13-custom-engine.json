@@ -1,13 +1,10 @@
 {
-  "request": "Real screenshot of Lazy Worker. Use the first image as the background (Meetings settings), dimmed behind a dialog in the exact style of the second image's dialog. Dialog title with a plus-circle icon: 'Motor personalizado', close x. Gray explanation: 'Cualquier servicio compatible con la API de OpenAI. La clave queda en tu Llavero.' A small form, fields with labels above and rounded inputs: 'Nombre' with 'GLM de la empresa'; 'Dirección' with 'https://ia.miempresa.com/v1'; 'Clave' with a masked value '••••••••••••' and a small eye icon; 'Modelo' with a menu button 'glm-4.6' and chevron, and a gray hint 'Lista leída del servicio'. A status line with a green check: 'Respondió en 0,6 s'. Buttons at the bottom right: an outlined button with a bolt icon 'Probar' and a terracotta button with a check icon 'Guardar'. All text in Spanish exactly as quoted.",
-  "edit": null,
+  "request": "Fix one typo only: the 'Nombre' input value must read exactly 'GLM de la empresa'. Keep everything else exactly as it is.",
+  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/13-custom-engine.png",
   "select": null,
-  "references": [
-    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/04-settings.png",
-    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ref-picker.png"
-  ],
-  "size": "1700x1050",
+  "references": [],
+  "size": null,
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T18:29:53"
+  "generated": "2026-11-29T18:37:30"
 }
