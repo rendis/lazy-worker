@@ -2,12 +2,12 @@
 
 Status: proposal, 2026-11-29 (second round). It describes version 1 from the user's side: every screen, every control, and why it exists. Technical choices are in [proposal.md](proposal.md).
 
-Owner decisions in this round:
-- **No images are kept or shown.** The app looks at the meeting window in memory only, to read the highlighted speaker's name, and drops each frame at once. Nothing visual is stored, and no picture appears anywhere in the app.
+Owner decisions (second and third rounds):
+- **Only useful images are kept: shared screens.** When someone shares a screen (slides, a document, code), the app keeps a picture of that content each time it changes, encrypted, and shows it in the transcript and next to the summary items it belongs to. It never keeps people: no camera tiles, no speaker views, no gallery, and no picture of the meeting app itself (for example when someone shares a screen that shows the call). Frames read for speaker names are dropped at once. (Third round, 2026-11-29; it replaces the second round's "no images at all".)
 - **The Meetings section works like Obsidian:** a tree of the user's folders, tags, and a dashboard. One search box that understands meaning.
 - **No boxes inside boxes.** Views use the whole window, grow with it, and get their structure from whitespace, hairlines and type. A past meeting reads as a document.
 - **Icons** on every action, mode and option, with short words only where they help.
-- **One AI engine** at a time, picked from a list, with an optional local fallback.
+- **One AI engine** at a time, picked in a dialog like the Proxy client's server picker, with an optional local fallback.
 - **Record anytime:** detection can be off and the user can still record.
 
 ## Mockups
@@ -19,7 +19,7 @@ Generated images for discussion, built on screenshots of the real app (prompts i
 3. [A live meeting in the app](mockups/07-live-in-app.png)
 4. [A past meeting as a document](mockups/02-meeting.png)
 5. [Confirming a speaker name, without pictures](mockups/03-name-voice.png)
-6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
+6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [the engine picker](mockups/12-engine-picker.png), [a custom engine](mockups/13-custom-engine.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
 
 ## 1. First use
 
@@ -29,7 +29,7 @@ The user opens "Reuniones" for the first time. A short setup, built on the same 
 | --- | --- | --- |
 | AI engine | pick one: an account they already have (Codex with a ChatGPT plan, Claude, Gemini, OpenRouter...) or "Este dispositivo" | the only real choice; transcription is always local |
 | Microphone and meeting audio | macOS asks once for each | without them there is nothing to transcribe |
-| Speaker names | optional; asks for Screen Recording | reads the name the meeting app highlights; no image is kept |
+| Screen of the meeting | optional; asks for Screen Recording | keeps shared screens and reads speaker names; never keeps people |
 | Hide when the screen is captured | optional; uses Accessibility | protects meeting content when another app records the screen |
 | Download the transcription model | one button with the size | about 2 GB, once |
 
@@ -90,7 +90,7 @@ At the end: "Reunión guardada · Preparando el resumen…", then "Ver reunión"
 
 **Right of the search: the tool controls**, the same as every tool: the detection state, the quick start switch, the power button (detection on or off), and **● Grabar**.
 
-**Dashboard** (when no meeting is open)
+**Dashboard** (when no meeting is open). Each section folds and unfolds with its chevron and shows its count; the app remembers which are folded.
 - **Hoy**: today's meetings.
 - **Pendientes de tus reuniones**: open tasks from every meeting, with the meeting they come from; check them here.
 - **Esta semana**, then older weeks.
@@ -98,13 +98,23 @@ At the end: "Reunión guardada · Preparando el resumen…", then "Ver reunión"
 
 **Locked**: when the vault is locked, the section shows only "Reuniones protegidas" and a Touch ID button.
 
-## 5. A live meeting in the app
+## 5. Shared screens
+
+When someone shares a screen, the transcript shows a line "Laura comparte su pantalla · 12:38" with a picture of the content, and a new picture each time the content changes (a new slide, a new page). In the summary, an item that comes from that moment shows the picture under it. Click a picture to see it large.
+
+What is kept and what is not:
+- **Kept:** the shared content only, cut to its area (the participant strip around it is left out), and only when it changes.
+- **Never kept:** camera tiles, the speaker view, the gallery, and a share that shows the meeting app itself.
+- How the app tells them apart, on the device and with macOS's own tools: the meeting app's share layout, face detection (a frame that is mostly faces is dropped) and text detection (slides and documents are mostly text). A frame in doubt is dropped.
+- Pictures are encrypted in the vault like the text, are never sent to the AI engine, and go with the meeting when it is deleted or reduced to its summary.
+
+## 6. A live meeting in the app
 
 It uses the whole window and grows with it.
 - **Top line**: back to Reuniones, red dot, app and timer, folder, tags, and the icons Marcar, Pausar and **Detener**.
 - **Two panes** with a draggable divider: the transcript on the left (speaker labels as in the floating window, "Escuchando…" at the bottom); on the right the running summary written as a document (Acuerdos, Pendientes, Preguntas) and, under it, **Notas**, where the user writes during the meeting.
 
-## 6. A past meeting
+## 7. A past meeting
 
 A document, in the style of Obsidian with a rich text editor.
 - **Title**, editable.
@@ -114,11 +124,11 @@ A document, in the style of Obsidian with a rich text editor.
 - **Transcripción**: a side panel opened from the top right, next to the document, so both read together.
 - **"…" menu**: Copiar resumen; Exportar (Markdown, PDF; says the file leaves the vault); Mover a carpeta; Quedarse solo con el resumen and Eliminar (both ask in place: "No se puede deshacer").
 
-## 7. Naming voices
+## 8. Naming voices
 
 A voice the app does not know shows as "Persona 1" with a dashed outline. Click it: a small popover asks "¿Es Laura Méndez?" when the app read that name highlighted on the meeting screen while the voice spoke (Zoom and Meet; on Teams the user types the name). The proof is text: how often the name was seen, and two things the voice said. **Sí** names it; **No** stops proposing that name; **Otro nombre** lets the user type it. Two voices given the same name become one. A named voice is known in later meetings, and stays on this device.
 
-## 8. Settings
+## 9. Settings
 
 Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the card and tab bar of the app's Settings. Every option has an icon; every button has an icon.
 
@@ -126,18 +136,27 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 | --- | --- | --- | --- |
 | General | Cuando empieza una reunión | Preguntar · Grabar automáticamente | decided calmly, once |
 | General | Ventana flotante | three mode icons | the mode it opens in |
-| General | Proponer nombres de voces | switch | reads the highlighted name; keeps no image |
+| General | Pantallas compartidas | switch | keep pictures of shared screens; never people |
+| General | Proponer nombres de voces | switch | reads the highlighted name; that frame is dropped |
 | General | Idioma del resumen | Como se habló · Español · Inglés | transcription detects the language by itself |
 | General | Voces conocidas | Administrar | rename or delete voices on this device |
 | Inteligencia | Transcripción | status | always on this device; nothing to choose |
-| Inteligencia | Motor de IA | a list, one selected: Codex (ChatGPT plan), Claude, Gemini, OpenRouter or another key, Este dispositivo (Gemma 4 E4B, with Descargar) | one engine does the summary and the names, so there is no doubt which one works |
-| Inteligencia | Si no hay conexión, usar este dispositivo | switch, needs the local model | keeps working offline |
+| Inteligencia | Motor de IA | a button with the current engine; it opens a dialog like the Proxy client's server picker: Tus planes (Claude Code, Copilot), Con clave (OpenRouter, custom ones), En este dispositivo (Gemma 4 E4B), and "Agregar uno personalizado" | one engine does the summary, so there is no doubt which one works; the list grows without filling the settings |
+| Inteligencia | Si el motor no responde, usar este dispositivo | switch, needs the local model (with Descargar) | the meeting is never left without a summary when the provider fails |
 | Conexión | Salida | Directa · Otro dispositivo (pick it) | the user's own network rules; disclaimer under it |
 | Conexión | Probar conexión | button with icon | shows the engine answers before a meeting needs it |
 | Privacidad | Ocultar si graban la pantalla | switch | protects content when another app captures the screen |
 | Privacidad | Pedir Touch ID para abrir Reuniones | switch, and "Volver a pedir: al bloquear la pantalla · tras 10 min sin uso" | meetings stay closed when the user is away |
 | Privacidad | Frase de recuperación | Crear frase | without it, a lost device loses the meetings |
 | Privacidad | Guardar transcripciones | Siempre · 30 días · 7 días | after that only the summary stays |
+
+### Engines in version 1
+
+- **Claude Code**, with the user's Claude plan, through the official `claude` command line (signed in once).
+- **Copilot**, with the user's plan, through its official command line, if it has one for this use (to check before building).
+- **OpenRouter**, with a key in the Keychain.
+- **Personalizado**: any service that speaks the OpenAI API (address, key, model), for example a company's own GLM. The key goes to the Keychain; "Probar" checks it; the model list is read from the service.
+- **Este dispositivo**: Gemma 4 E4B, downloaded on demand.
 
 ## What is not in version 1
 
