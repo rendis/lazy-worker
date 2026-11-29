@@ -1,10 +1,10 @@
 {
-  "request": "Change only the left navy sidebar: the selected item 'Reuniones' must use a calendar icon (not a monitor icon), and the bottom item 'Ajustes' must not be highlighted (no box or background behind it, same as the other unselected items). Keep everything else exactly as it is.",
+  "request": "Change only the rows inside the card, keep everything else exactly as it is. Insert a new row right after 'Ventana flotante', in the same style: a screen icon, bold 'Pantallas compartidas', gray 'Guarda lo que se comparte. Nunca a las personas.', a switch on at the right. In the row 'Proponer nombres de voces', change only the gray text to 'Lee el nombre resaltado en la reunión.'. Move the rows below down to make room.",
   "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/09-settings-general.png",
   "select": null,
   "references": [],
   "size": null,
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T18:15:43"
+  "generated": "2026-11-29T18:31:38"
 }

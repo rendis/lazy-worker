@@ -1,12 +1,10 @@
 {
-  "request": "Screenshot of the Meetings section of Lazy Worker. Real screenshot of the shipped macOS app, not a wireframe. Copy the attached screenshot for the app frame only: same title bar with the app mark and \"Lazy Worker\" centered and the bell at the right, same dark navy gradient sidebar, same cream background, same SF Pro font. App sidebar items in Spanish: \"Herramientas\", \"Despierto\", \"IA\", \"Reuniones\" (selected, terracotta, calendar icon), \"Dispositivos\", and \"Ajustes\" at the bottom, not highlighted. Inside the content area: modern, minimal and open, like Obsidian or Notion. NO boxes inside boxes, no bordered cards around sections, no heavy outlines; use whitespace, thin hairline dividers and typography for structure. Line icons (SF Symbols style) for every action, with short labels only where needed. All text in Spanish exactly as quoted. Fictional people. No annotations or arrows. Layout: a thin second column (about 240 px, slightly lighter cream, separated by a hairline) like Obsidian's file explorer: at the top a row of small icon buttons (new folder, sort), then items with small line icons: a red dot 'En curso · Zoom 12:41'; 'Recientes'; a heading 'CARPETAS' then a tree with disclosure chevrons: folder 'Lanzamiento Q1' expanded with children 'Revisión del plan Q1' and 'Precios', folder 'Clientes' expanded with child folder 'Andes Logística', folder 'Equipo' collapsed; a heading 'ETIQUETAS' with small colored dots: '#producto', '#clientes', '#equipo'. Main area: at the top a single wide rounded search field with a magnifier and a small sparkle, placeholder 'Busca por tema, persona o frase', and at its right an icon-only filter button (funnel) and, further right, the module controls: a green dot 'Detectando', the quick start bolt switch, the round power button (on, terracotta, recessed) and next to it a red-dot icon button labeled 'Grabar'. Below, a calm dashboard with three sections separated by whitespace and hairlines, no cards: 'Hoy' with two meeting lines (calendar icon, title 'Revisión del plan Q1', gray '10:00 · 45 min · Carlos, Laura, Pedro', small tag text '#producto'); 'Pendientes de tus reuniones' as a task list with round checkboxes: 'Pedro revisa los precios · 10 ene · Revisión del plan Q1', 'Enviar propuesta a Andes Logística · mañana'; 'Esta semana' with three more meeting lines, one with a small terracotta dot '2 voces sin nombre'.",
-  "edit": null,
+  "request": "Change only the three dashboard section headings 'Hoy', 'Pendientes de tus reuniones' and 'Esta semana': each gets a small disclosure chevron at its left and a small gray count at its right ('2', '2', '3'), so they read as collapsible sections. Show 'Esta semana' collapsed: chevron pointing right and its three rows hidden, with the space below empty. Keep everything else exactly as it is.",
+  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/05-list.png",
   "select": null,
-  "references": [
-    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ref-module.png"
-  ],
-  "size": "1700x1050",
+  "references": [],
+  "size": null,
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T18:10:57"
+  "generated": "2026-11-29T18:28:38"
 }

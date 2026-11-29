@@ -1,0 +1,13 @@
+{
+  "request": "Real screenshot of Lazy Worker. Use the first image as the background (the Meetings settings, Inteligencia tab), dimmed behind a dialog. The dialog copies the second image's dialog exactly in style (same rounded cream panel, title with icon and close x, gray explanation, radio rows with brand icon, selected row with soft terracotta background, hairline groups, gray status text at the right). Dialog title with a sparkle icon: 'Motor de IA'. Explanation: 'Elige quién ordena el texto y arma el resumen. El audio nunca sale de este dispositivo.' Group 'TUS PLANES': selected row with the Claude mark 'Claude Code' and at the right 'Conectado · tu plan'; row with the Copilot mark 'Copilot' and at the right a small button with a sign-in icon 'Iniciar sesión'. Group 'CON CLAVE': row with the OpenRouter mark 'OpenRouter' and at the right 'Clave en el Llavero'; row with a building icon 'GLM de la empresa' and at the right 'Personalizado'. Group 'EN ESTE DISPOSITIVO': row with a chip icon 'Gemma 4 E4B' and at the right '8,6 GB · Descargar'. At the bottom, a quiet row with a plus icon 'Agregar uno personalizado'. All text in Spanish exactly as quoted.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/04-settings.png",
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ref-picker.png"
+  ],
+  "size": "1700x1050",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T18:29:48"
+}

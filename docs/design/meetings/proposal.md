@@ -53,7 +53,7 @@ Accepted limits, stated to the user in plain words:
 
 ## Version 1, decided on 2026-11-29
 
-Second round (owner, same day): no images kept or shown; the Meetings section works like Obsidian (folders, tags, dashboard, one search box by meaning); one AI engine at a time with an optional local fallback; a Record button that works with detection off. Details in [storytelling.md](storytelling.md).
+Second round (owner, same day):  the Meetings section works like Obsidian (folders, tags, dashboard, one search box by meaning); one AI engine at a time with an optional local fallback; a Record button that works with detection off. Details in [storytelling.md](storytelling.md).
 
 The owner chose the simplest version that keeps the best quality, for their own use first and the team later.
 
@@ -62,7 +62,7 @@ The owner chose the simplest version that keeps the best quality, for their own 
 - **The text work runs where the user chooses:**
   - "On this device": Gemma 4 E4B, fully local.
   - "My AI account": the user's subscription through its official command-line tool (`codex exec` with a ChatGPT plan, `claude -p`, `gemini -p`), or an API key (OpenRouter, OpenAI, Anthropic) kept in the Keychain by the existing providers module. No unofficial use of subscription tokens. Copilot only if it has an official path (to check).
-  - In "My AI account" mode the transcript text goes to that provider (no audio, no images). The app says so plainly before the user turns it on. Local is the default.
+  - In "My AI account" mode the transcript text goes to that provider (no audio, no images). Engines in version 1: Claude Code (plan, official CLI), Copilot (plan, official CLI if any), OpenRouter (key), a custom OpenAI-compatible service (address, key, model), and Gemma 4 E4B on the device. The app says so plainly before the user turns it on. Local is the default.
 - **Route:** the provider call leaves directly, or through a paired device with the existing relay and Pass-through (the key stays on that device; TLS goes end to end). Same rules and same disclaimer as the rest of Lazy Worker.
 - **Two views of one meeting:**
   - **Transcript:** clean and corrected, who said what, with times.
@@ -93,7 +93,7 @@ Each transcript segment gets a stable id (meeting, time, speaker). The model nev
 3. **Clean and cut.** Voice activity detection cuts at pauses, never at a fixed length. Without headphones the microphone also hears the speakers, so the same words arrive on both channels: remove the echo, or drop microphone text that repeats the other channel. (New in this review.)
 4. **Speakers.** A fixed, small voiceprint model labels the voices of the meeting channel. It also labels the microphone channel when several people share one room.
 5. **Transcribe.** One transcription model per tier. The raw transcript is always kept as the source.
-6. **Speaker names (frames in memory only).** Capture the meeting window by window id at speaker turns, read the highlighted name, and drop the frame at once. No image is ever stored or shown (owner decision, 2026-11-29).
+6. **Shared screens and speaker names.** Capture the meeting window by window id. Keep a picture only of shared screen content, cut to its area, when it changes; drop frames of people (camera tiles, speaker view, gallery) and of the meeting app itself, using the app's share layout plus macOS Vision face and text detection; drop a frame in doubt. Frames read for speaker names are dropped at once. Pictures are encrypted in the vault and never sent to the AI engine (owner, third round, 2026-11-29).
 7. **Format.** A language model gets a short tail of the document and the new text (no picture; P6 showed pictures make it invent). It writes only the new part. It fixes punctuation at the joins and makes lists.
 8. **Summarize** at the end.
 9. **Index** for search: a small embedding model on this device (EmbeddingGemma class, a few hundred MB), text only; the index lives in the vault and never goes to the AI engine. Search combines words and meaning.

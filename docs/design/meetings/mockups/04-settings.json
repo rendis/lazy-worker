@@ -1,12 +1,10 @@
 {
-  "request": "Change only two things, using the second image as the reference: (1) the header above the card must match the reference exactly: big bold title 'Reuniones' first, and under it the small tabs 'Reuniones' | 'Ajustes' with 'Ajustes' selected; (2) the left sidebar: 'Reuniones' selected with a calendar icon, and 'Ajustes' at the bottom not highlighted. Keep the card and all its rows exactly as they are.",
+  "request": "Change only the card content below the 'Transcripción' row, keep the header, tabs, sidebar and the 'Transcripción' row exactly as they are. Replace the 'MOTOR DE IA' list with one setting row in the same row style: a sparkle icon, bold label 'Motor de IA', gray explanation 'Ordena el texto, arma el resumen y propone nombres.', and at the right end a menu button showing the Claude mark, 'Claude Code · tu plan' and a chevron. Next row: shield-arrow icon, 'Si el motor no responde, usar este dispositivo', gray 'Necesita el modelo local (Gemma 4 E4B · 8,6 GB).', at the right a small button with a download icon 'Descargar' and a switch off. Keep the bottom info line, with this text: 'Con un motor en la nube, el texto de la reunión se envía a ese proveedor. El audio y las imágenes no.'",
   "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/04-settings.png",
   "select": null,
-  "references": [
-    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/09-settings-general.png"
-  ],
+  "references": [],
   "size": null,
   "model": "gpt-6.2-sol",
   "effort": "medium",
-  "generated": "2026-11-29T18:15:07"
+  "generated": "2026-11-29T18:27:36"
 }
