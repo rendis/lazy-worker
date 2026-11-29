@@ -6,13 +6,13 @@ Origin: the ECOS project (a local meeting recorder, six Rust proofs of concept, 
 
 ## Goal
 
-A tool that follows a meeting on the user's Mac and leaves a private record of it:
+A tool that follows a meeting on the user's device and leaves a private record of it:
 
 - who said what, with the time, in real time;
 - a picture of the meeting window each time it changes, beside the text of that moment;
 - a formatted transcript and, at the end, a summary with agreements and pending items;
 - notes, tags and projects around the meetings, with search;
-- sharing with a paired Mac, on demand.
+- sharing with a paired device, on demand.
 
 Everything runs on the Mac. No meeting content goes to a server.
 
@@ -27,8 +27,8 @@ Everything runs on the Mac. No meeting content goes to a server.
 1. Nothing reaches the disk in plain. The app encrypts in memory, then writes. No step writes plain data "to process it later". This covers text, pictures, voiceprints, the search index and any buffer.
 2. Audio lives in memory only while it is transcribed, then it is dropped.
 3. Only the app can read what is stored.
-4. Only the person at the Mac starts a recording. A remote device never starts one.
-5. Voiceprints never leave the Mac.
+4. Only the person at the device starts a recording. A remote device never starts one.
+5. Voiceprints never leave the device.
 6. macOS shows its microphone and screen capture indicators and names the app. The app never tries to hide them.
 
 ## Threat model
@@ -37,7 +37,7 @@ Protect against: other programs and other users on the Mac, the network, and a c
 
 Accepted limits, stated to the user in plain words:
 
-- The Mac's administrator and management tools can see more.
+- The device's administrator and management tools can see more.
 - An app the user gave Accessibility, Screen Recording or Input Monitoring can read what is on screen or typed. The app cannot detect a read through Accessibility.
 - An observer sees that Lazy Worker uses the microphone, captures a window, runs a model and writes to one file. It does not see the content.
 - What the user copies or exports out of the app is outside the vault.
@@ -57,12 +57,12 @@ Accepted limits, stated to the user in plain words:
 The owner chose the simplest version that keeps the best quality, for their own use first and the team later.
 
 - **Platform:** Apple silicon, macOS 14.2 or later. No Intel, no macOS 12 or 13, no model tiers. First Mac: the owner's M3 with 16 GB.
-- **Transcription stays on the Mac, always.** Whisper large-v3-turbo, cut at pauses (2 GB, about 2 points of error above the best model in P1). Audio never leaves the Mac and is never stored.
+- **Transcription stays on the device, always.** Whisper large-v3-turbo, cut at pauses (2 GB, about 2 points of error above the best model in P1). Audio never leaves the device and is never stored.
 - **The text work runs where the user chooses:**
-  - "On this Mac": Gemma 4 E4B, fully local.
+  - "On this device": Gemma 4 E4B, fully local.
   - "My AI account": the user's subscription through its official command-line tool (`codex exec` with a ChatGPT plan, `claude -p`, `gemini -p`), or an API key (OpenRouter, OpenAI, Anthropic) kept in the Keychain by the existing providers module. No unofficial use of subscription tokens. Copilot only if it has an official path (to check).
   - In "My AI account" mode the transcript text and the meeting pictures go to that provider. The app says so plainly before the user turns it on. Local is the default.
-- **Route:** the provider call leaves directly, or through a paired Mac with the existing relay and Pass-through (the key stays on that Mac; TLS goes end to end). Same rules and same disclaimer as the rest of Lazy Worker.
+- **Route:** the provider call leaves directly, or through a paired device with the existing relay and Pass-through (the key stays on that device; TLS goes end to end). Same rules and same disclaimer as the rest of Lazy Worker.
 - **Two views of one meeting:**
   - **Transcript:** clean and corrected, who said what, with times and pictures.
   - **Extract:** what matters (decisions, pending items with owner and date, open questions, key points), without the small talk. Every item links to the transcript segments it comes from. Hovering or clicking an item highlights those segments; one item can cite several moments of the meeting.
@@ -80,7 +80,7 @@ Each transcript segment gets a stable id (meeting, time, speaker). The model nev
 
 - A running extract during the meeting (points and agreements so far), using the same items and links.
 - Telling the user when someone asks them something, with the context.
-- Sharing meetings with paired Macs and the team.
+- Sharing meetings with paired devices and the team.
 
 ## Pipeline
 
@@ -125,7 +125,7 @@ Rules found on the way:
 
 Before a model enters a tier, read its license for redistribution and commercial use. (New in this review.)
 
-Models are downloaded on demand, pinned by hash. The download shows the model host that this Mac fetched a model. That is accepted.
+Models are downloaded on demand, pinned by hash. The download shows the model host that this device fetched a model. That is accepted.
 
 ## Storage: the vault
 
@@ -170,7 +170,7 @@ New in this review:
 - A new per-device permission, Meetings, off by default, set only at the device that holds the vault.
 - Every request that starts, stops or configures a recording is Local-only in the dispatcher.
 - A remote window never shows a live transcript.
-- Sharing is on demand, like browsing a drive: the other Mac reads a meeting through the existing link and may save it into its own vault, encrypted with its own keys. Voiceprints are never sent; speaker names go as text.
+- Sharing is on demand, like browsing a drive: the other device reads a meeting through the existing link and may save it into its own vault, encrypted with its own keys. Voiceprints are never sent; speaker names go as text.
 - The exact sharing flow is open (see Open decisions).
 
 ## Platform
@@ -185,7 +185,7 @@ New in this review:
 
 ## Open decisions
 
-1. Sharing flow between Macs: what the other side can do (read, save, search) and for how long.
+1. Sharing flow between devices: what the other side can do (read, save, search) and for how long.
 2. ~~The container format~~: decided by P3, an own append-only container (XChaCha20-Poly1305, 4 KiB padded records, one file, mode 0600). It was 3 to 4 times faster per append than SQLCipher, keeps one file, and writes plain data nowhere by design.
 3. Minimum macOS version (P2).
 4. The tiers and their models (P1).
