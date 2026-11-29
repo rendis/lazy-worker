@@ -891,6 +891,18 @@
           <div class="meetings-engine-body" id="meetings-engine-body"></div>
         </section>
       </div>
+      <div class="log-overlay" id="meetings-phrase-window" inert>
+        <section class="log-window meetings-phrase-window" role="dialog" aria-labelledby="meetings-phrase-title">
+          <header>
+            <i data-lucide="key-round"></i>
+            <h2 id="meetings-phrase-title" data-text="meetingsPhraseTitle">Your recovery phrase</h2>
+            <button type="button" class="icon-button" id="meetings-phrase-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <p class="setting-note" data-text="meetingsPhraseNote"></p>
+          <ol class="meetings-phrase-words" id="meetings-phrase-words"></ol>
+          <button type="button" class="access-action outline" id="meetings-phrase-done"><i data-lucide="check"></i><span data-text="meetingsPhraseDone">I wrote it down</span></button>
+        </section>
+      </div>
       <div class="log-overlay" id="files-explorer-window" inert>
         <section class="log-window files-explorer-window" role="dialog" aria-labelledby="files-explorer-title">
           <header>

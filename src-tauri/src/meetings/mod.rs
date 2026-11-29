@@ -2,7 +2,8 @@
 //!
 //! This is the skeleton that the later stages fill (see `docs/design/meetings/build-plan.md`):
 //! - `settings`: the rows of the Ajustes tab, saved in the preferences file.
-//! - `model`: the shapes of the library that the vault (S1) stores and the library view (S6) shows.
+//! - `model`: the shapes of the library that the vault stores and the library view (S6) shows.
+//! - `vault`: the encrypted file where every meeting lives (S1), behind Touch ID and the Keychain.
 //! - this file: the tool (`Meetings`, its status for the header) and `run`, which answers every `Meetings*` request
 //!   of `dispatch::Request`. A request whose stage is not built answers `NOT_YET`.
 //!
@@ -12,6 +13,7 @@
 
 pub mod model;
 pub mod settings;
+pub mod vault;
 
 use crate::{dispatch::Request, platform, Controller};
 use serde::Serialize;
@@ -19,6 +21,7 @@ use serde_json::Value;
 use std::{sync::Arc, time::Instant};
 
 pub use settings::Settings;
+pub use vault::Vault;
 
 /// The answer of a request that a later stage builds. The webview shows `meetingsNotYet`.
 pub const NOT_YET: &str = "meetingsNotYet";
@@ -58,17 +61,25 @@ pub struct State {
     pub detecting: bool,
     pub recording: Option<Recording>,
     pub models: model::Models,
+    /// Whether the vault exists, is locked, and has a recovery phrase.
+    pub vault: vault::VaultState,
 }
 
 pub struct Meetings {
     support: Arc<dyn platform::MeetingSupport>,
+    vault: Arc<Vault>,
     /// When detection turned on. Detection itself is built in S2.
     detecting: Option<Instant>,
 }
 
 impl Meetings {
-    pub fn new(support: Arc<dyn platform::MeetingSupport>) -> Self {
-        Self { support, detecting: None }
+    pub fn new(support: Arc<dyn platform::MeetingSupport>, vault: Arc<Vault>) -> Self {
+        Self { support, vault, detecting: None }
+    }
+
+    /// The vault. A caller clones it and works with no lock of the app held: a prompt for Touch ID can take a while.
+    pub fn vault(&self) -> Arc<Vault> {
+        self.vault.clone()
     }
 
     pub fn status(&self) -> Status {
@@ -92,7 +103,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting.is_some(), recording: None, models: model::Models::default() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting.is_some(), recording: None, models: model::Models::default(), vault: self.vault.state() }
     }
 }
 
@@ -133,25 +144,54 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
         // S5: engines and local models.
         TestMeetingEngine => Err(NOT_YET),
         DownloadMeetingModel { model: _model } => Err(NOT_YET),
-        // S1: the vault.
-        UnlockMeetings | LockMeetings | CreateMeetingRecoveryPhrase => Err(NOT_YET),
-        // S6: the library. Until the vault exists the library is empty.
-        ListMeetings { filter: _filter } => json(model::Library::default()),
+        // The vault. Every call that opens it runs with no lock of the app held: Touch ID can take a while.
+        UnlockMeetings => {
+            let (vault, settings) = vault_of(controller)?;
+            vault.unlock(settings.require_touch_id)?;
+            Ok(Value::Null)
+        }
+        LockMeetings => {
+            vault_of(controller)?.0.lock();
+            Ok(Value::Null)
+        }
+        CreateMeetingRecoveryPhrase => {
+            let (vault, settings) = vault_of(controller)?;
+            vault.unlock(settings.require_touch_id)?;
+            json(vault.create_recovery_phrase()?.as_str())
+        }
+        RecoverMeetings { phrase } => {
+            if phrase.len() > 500 {
+                return Err("badRequest");
+            }
+            vault_of(controller)?.0.recover(&phrase)?;
+            Ok(Value::Null)
+        }
+        // The library.
+        ListMeetings { filter } => json(readable(controller)?.list(&filter)?),
+        // S6 builds the search; until then it finds nothing.
         SearchMeetings { query, filter: _filter } => {
             text(&query)?;
             json(Vec::<model::Item>::new())
         }
         GetMeeting { id: meeting } => {
             id(&meeting)?;
-            Err(NOT_FOUND)
+            json(readable(controller)?.read(&meeting)?)
         }
-        UpdateMeeting { id: meeting, change: _change } => {
+        UpdateMeeting { id: meeting, change } => {
             id(&meeting)?;
-            Err(NOT_YET)
+            change.validate()?;
+            readable(controller)?.update(&meeting, &change)?;
+            Ok(Value::Null)
         }
-        DeleteMeeting { id: meeting } | KeepOnlyMeetingSummary { id: meeting } => {
+        DeleteMeeting { id: meeting } => {
             id(&meeting)?;
-            Err(NOT_YET)
+            readable(controller)?.delete(&meeting)?;
+            Ok(Value::Null)
+        }
+        KeepOnlyMeetingSummary { id: meeting } => {
+            id(&meeting)?;
+            readable(controller)?.keep_only_summary(&meeting)?;
+            Ok(Value::Null)
         }
         // S7: voices.
         ListMeetingVoices => json(Vec::<Value>::new()),
@@ -174,6 +214,22 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
     }
 }
 
+/// The vault and the settings, read under the lock of the app, which is released before the caller works.
+fn vault_of(controller: &Controller) -> Result<(Arc<Vault>, Settings), &'static str> {
+    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    Ok((tools.meetings.vault(), tools.activity.preferences().meetings))
+}
+
+/// The vault for a read or a change of the library. With Touch ID off it opens by itself. With it on, the person
+/// unlocks first (`UnlockMeetings`), and a locked vault answers `meetingsLocked`, also to a device that reads it.
+fn readable(controller: &Controller) -> Result<Arc<Vault>, &'static str> {
+    let (vault, settings) = vault_of(controller)?;
+    if !settings.require_touch_id {
+        vault.unlock(false)?;
+    }
+    Ok(vault)
+}
+
 /// Saves one change to the settings, with the rest of the preferences as they are.
 fn save(controller: &Controller, change: impl FnOnce(&mut Settings)) -> Result<Value, &'static str> {
     let mut tools = controller.lock().map_err(|_| "saveFailed")?;
@@ -189,7 +245,9 @@ mod tests {
     use crate::platform::{fake, Reason, Support};
 
     fn meetings(support: Support) -> Meetings {
-        Meetings::new(Arc::new(fake::MeetingSupport(support)))
+        let system = fake::system();
+        let vault = Vault::new(std::env::temp_dir().join("lw-meetings-unused"), system.secrets, system.verification, system.session_activity);
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault))
     }
 
     #[test]

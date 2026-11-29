@@ -306,6 +306,8 @@ export type MeetingsState = {
   detecting: boolean;
   recording: { id: string; seconds: number; paused: boolean } | null;
   models: { transcription: MeetingsModelState; local: MeetingsModelState };
+  /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists. */
+  vault: { exists: boolean; locked: boolean; recovery: boolean };
 };
 /** A voice that this device knows. Its name came from the person or from a meeting, so it is shown as text only. */
 export type MeetingVoice = { id: string; name: string };
@@ -823,6 +825,9 @@ function previewStatus(id: ToolId): Status {
   }
   return { ...offStatus, supported: previewSupports(id), error };
 }
+
+/** Whether the preview made a recovery phrase. It lasts until the page reloads. */
+let previewRecovery = false;
 
 /** `?meetings=processor` or `?meetings=system-version` shows a device that cannot follow meetings. */
 function previewMeetingReason(): MeetingsState["reason"] {
@@ -1831,6 +1836,7 @@ export const desktop = {
     const ready = previewQuery.get("meetings") === "models-ready";
     return {
       supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off", recording: null,
+      vault: { exists: false, locked: false, recovery: previewRecovery },
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
         transcription: { status: "ready", bytes: 1_624_555_275 },
@@ -1854,10 +1860,24 @@ export const desktop = {
     previewGate("testMeetingEngine");
     throw "meetingsNotYet";
   },
-  async createMeetingRecoveryPhrase(): Promise<void> {
+  /** Makes the recovery phrase of the vault (24 words, shown once) and unlocks the vault first if the person has to. */
+  async createMeetingRecoveryPhrase(): Promise<string> {
     if (native) return call("createMeetingRecoveryPhrase");
     previewGate("createMeetingRecoveryPhrase");
-    throw "meetingsNotYet";
+    previewRecovery = true;
+    return "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual";
+  },
+  /** Opens the vault: Touch ID or the account password when Settings ask for it. */
+  async unlockMeetings(): Promise<void> {
+    if (native) return call("unlockMeetings");
+  },
+  async lockMeetings(): Promise<void> {
+    if (native) return call("lockMeetings");
+  },
+  /** Opens a vault whose key is gone from the Keychain, with the 24 words of its recovery phrase. */
+  async recoverMeetings(phrase: string): Promise<void> {
+    if (native) return call("recoverMeetings", { phrase });
+    previewGate("recoverMeetings");
   },
   async listMeetingVoices(): Promise<MeetingVoice[]> {
     if (native) return call("listMeetingVoices");

@@ -33,6 +33,8 @@ pub fn system() -> System {
         login_item: login_item(),
         settings: settings(),
         meeting_support: meeting_support(),
+        verification: verification(),
+        session_activity: session_activity(),
         install: install(),
         capabilities: Capabilities::none(),
     }
@@ -81,6 +83,12 @@ pub fn clipboard() -> Arc<dyn Clipboard> {
     Arc::new(Unsupported)
 }
 pub fn meeting_support() -> Arc<dyn MeetingSupport> {
+    Arc::new(Unsupported)
+}
+pub fn verification() -> Arc<dyn UserVerification> {
+    Arc::new(Unsupported)
+}
+pub fn session_activity() -> Arc<dyn SessionActivity> {
     Arc::new(Unsupported)
 }
 pub fn login_item() -> Arc<dyn LoginItem> {
@@ -393,5 +401,53 @@ pub mod channel {
 
     pub fn channel_path(_: &Path, _: &str) -> Result<PathBuf, Code> {
         Err(UNSUPPORTED)
+    }
+}
+
+impl UserVerification for Unsupported {
+    fn verify(&self, _: &str) -> Result<(), Code> {
+        Err(VERIFY_UNAVAILABLE)
+    }
+}
+
+impl SessionActivity for Unsupported {
+    fn screen_locked(&self) -> bool {
+        false
+    }
+    fn idle_seconds(&self) -> u64 {
+        0
+    }
+}
+
+/// The file and memory calls of a system without an adapter: no private file opens, nothing locks.
+pub mod secure {
+    use super::super::{Code, UNSUPPORTED};
+    use std::{fs::File, io, path::Path};
+
+    fn unsupported() -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, "unsupported")
+    }
+
+    pub fn open_private(_: &Path, _: bool) -> io::Result<File> {
+        Err(unsupported())
+    }
+    pub fn read_at(_: &File, _: &mut [u8], _: u64) -> io::Result<()> {
+        Err(unsupported())
+    }
+    pub fn write_at(_: &File, _: &[u8], _: u64) -> io::Result<()> {
+        Err(unsupported())
+    }
+    pub fn sync(_: &File, _: bool) -> io::Result<()> {
+        Err(unsupported())
+    }
+    pub fn lock_memory(_: *const u8, _: usize) -> bool {
+        false
+    }
+    pub fn unlock_memory(_: *const u8, _: usize) {}
+    pub fn disable_core_dumps() -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+    pub fn core_dump_limit() -> (u64, u64) {
+        (u64::MAX, u64::MAX)
     }
 }

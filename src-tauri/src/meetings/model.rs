@@ -30,7 +30,7 @@ pub struct Item {
 }
 
 /// A folder of the user's own tree. `parent` is the id of another folder, or none at the top.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     pub id: String,
@@ -67,6 +67,18 @@ pub struct Change {
     pub folder: Option<String>,
     pub tags: Option<Vec<String>>,
     pub notes: Option<String>,
+}
+
+impl Change {
+    /// Bounds on what the webview sends: names are one line, notes are a page of text.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let line = |text: &str| text.len() <= 500 && !text.chars().any(char::is_control);
+        let ok = self.title.as_deref().is_none_or(line)
+            && self.folder.as_deref().is_none_or(|folder| folder.is_empty() || valid_id(folder))
+            && self.tags.as_ref().is_none_or(|tags| tags.len() <= 50 && tags.iter().all(|tag| !tag.is_empty() && line(tag)))
+            && self.notes.as_ref().is_none_or(|notes| notes.len() <= 1_000_000);
+        if ok { Ok(()) } else { Err("badRequest") }
+    }
 }
 
 /// The size of each model download, from the hashes pinned in `poc/meetings/p1-models/models.lock`. The webview shows

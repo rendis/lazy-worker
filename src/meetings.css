@@ -71,3 +71,17 @@
 .meetings-engine-item > .lucide:last-child { color: var(--choice); }
 .meetings-engine-item[aria-pressed="false"] > .lucide:last-child { visibility: hidden; }
 .meetings-soon { color: var(--secondary); font-size: var(--text-s); font-weight: 650; }
+
+/* The window that shows the recovery phrase once. Its words are text only, and nothing keeps them. */
+.meetings-phrase-window { grid-template-rows: auto auto auto auto; width: min(520px, 100%); height: auto; max-height: 100%; gap: 14px; }
+.meetings-phrase-words {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style-position: inside;
+  font-variant-numeric: tabular-nums;
+}
+.meetings-phrase-words li { min-width: 0; padding: 4px 0; border-bottom: 1px solid var(--hairline); font-weight: 650; }
+.meetings-phrase-window .access-action { justify-self: end; }

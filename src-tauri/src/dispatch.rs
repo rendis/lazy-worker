@@ -485,6 +485,8 @@ pub enum Request {
     UnlockMeetings,
     LockMeetings,
     CreateMeetingRecoveryPhrase,
+    /// Opens a vault whose Keychain key is gone, with the 24 words of its recovery phrase.
+    RecoverMeetings { phrase: String },
     ListMeetings { filter: meetings::model::Filter },
     GetMeeting { id: String },
     SearchMeetings { query: String, filter: meetings::model::Filter },
@@ -749,6 +751,7 @@ impl Request {
             | Self::UnlockMeetings
             | Self::LockMeetings
             | Self::CreateMeetingRecoveryPhrase
+            | Self::RecoverMeetings { .. }
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
@@ -950,6 +953,7 @@ impl Request {
             | Self::UnlockMeetings
             | Self::LockMeetings
             | Self::CreateMeetingRecoveryPhrase
+            | Self::RecoverMeetings { .. }
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
@@ -1162,6 +1166,7 @@ impl Request {
             | Self::UnlockMeetings
             | Self::LockMeetings
             | Self::CreateMeetingRecoveryPhrase
+            | Self::RecoverMeetings { .. }
             | Self::ListMeetings { .. }
             | Self::GetMeeting { .. }
             | Self::SearchMeetings { .. }
@@ -2563,6 +2568,7 @@ async fn run(
         | Request::UnlockMeetings
         | Request::LockMeetings
         | Request::CreateMeetingRecoveryPhrase
+        | Request::RecoverMeetings { .. }
         | Request::ListMeetings { .. }
         | Request::GetMeeting { .. }
         | Request::SearchMeetings { .. }
@@ -3682,6 +3688,7 @@ mod tests {
             json!({"command": "unlockMeetings"}),
             json!({"command": "lockMeetings"}),
             json!({"command": "createMeetingRecoveryPhrase"}),
+            json!({"command": "recoverMeetings", "args": {"phrase": "word"}}),
             json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"title": "x"}}}),
             json!({"command": "deleteMeeting", "args": {"id": "m1"}}),
             json!({"command": "keepOnlyMeetingSummary", "args": {"id": "m1"}}),

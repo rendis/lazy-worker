@@ -16,10 +16,12 @@ mod power;
 mod processes;
 mod screen;
 mod secrets;
+mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
 mod user_session;
+mod verification;
 
 pub use applications::Applications;
 pub use clipboard::Clipboard;
@@ -35,9 +37,11 @@ pub use power::Power;
 pub use processes::Processes;
 pub use screen::ScreenSharing;
 pub use secrets::Secrets;
+pub use session_activity::SessionActivity;
 pub use settings::SystemSettings;
 pub use ssh_server::SshServer;
 pub use terminal::Terminal;
+pub use verification::Verification;
 pub use user_session::UserSession;
 
 use super::{Capabilities, System};
@@ -63,6 +67,8 @@ pub fn system() -> System {
         login_item: Arc::new(LoginItem::default()),
         settings: Arc::new(SystemSettings::default()),
         meeting_support: Arc::new(MeetingSupport::default()),
+        verification: Arc::new(Verification::default()),
+        session_activity: Arc::new(SessionActivity::default()),
         install: Arc::new(Install::default()),
         capabilities: Capabilities {
             processes: true,
