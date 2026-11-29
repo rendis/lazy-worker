@@ -46,7 +46,7 @@ src-tauri/src/remote/screen.rs:8
 src-tauri/src/remote/server.rs:9
 src-tauri/src/remote/service.rs:12
 src-tauri/src/remote/shell.rs:22
-src-tauri/src/remote/ssh.rs:47
+src-tauri/src/remote/ssh.rs:36
 src-tauri/src/remote/terminal.rs:2
 src-tauri/src/remote/transfers.rs:3
 src-tauri/src/remote/user_auth.rs:5

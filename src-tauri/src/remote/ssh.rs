@@ -886,6 +886,14 @@ mod tests {
     use crate::remote::{ensure_private_dir, testing::scratch};
     use std::{ffi::OsStr, path::PathBuf};
 
+    /// The server that the live tests start beside the system client.
+    const SSHD: &str = "/usr/sbin/sshd";
+
+    /// True when this machine has the OpenSSH client and server that the live tests need.
+    fn has_openssh() -> bool {
+        Path::new(SSH).exists() && Path::new(SSHD).exists()
+    }
+
     fn peer() -> DeviceId {
         DeviceId::parse(&"ab".repeat(16)).unwrap()
     }
@@ -1631,13 +1639,13 @@ mod tests {
             ),
         )
         .unwrap();
-        let checked = crate::spawn::command("/usr/sbin/sshd").arg("-t").arg("-f").arg(&config).output().ok()?;
+        let checked = crate::spawn::command(SSHD).arg("-t").arg("-f").arg(&config).output().ok()?;
         if !checked.status.success() {
             eprintln!("skipped: {}", String::from_utf8_lossy(&checked.stderr));
             return None;
         }
         let log = dir.join("sshd.log");
-        let child = crate::spawn::command("/usr/sbin/sshd")
+        let child = crate::spawn::command(SSHD)
             .args(["-D", "-E"])
             .arg(&log)
             .arg("-f")
@@ -1659,7 +1667,7 @@ mod tests {
     /// log shows that our key was never offered to it.
     #[test]
     fn a_try_reaches_the_pinned_host_and_never_offers_the_key_to_another() {
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -1695,7 +1703,7 @@ mod tests {
     /// pairing comes as the first line, and the block goes when the call does.
     #[test]
     fn a_pairing_sends_lw_and_its_first_line_and_its_host_file_goes_after() {
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -2175,7 +2183,7 @@ mod tests {
             },
         };
         use std::io::Write;
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             eprintln!("skipped: no system ssh and sshd");
             return;
         }
@@ -2467,7 +2475,7 @@ mod tests {
             remote::peers::testing::ID_A,
         };
         use std::io::Write;
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -2638,7 +2646,7 @@ mod tests {
             remote::peers::testing::ID_A,
         };
         use std::io::Write;
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -2781,7 +2789,7 @@ mod tests {
     fn pass_through_rig(label: &str) -> Option<PassThroughRig> {
         use crate::remote::peers::testing::ID_A;
         use std::io::Write;
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             eprintln!("skipped: no system ssh and sshd");
             return None;
         }
@@ -2973,7 +2981,7 @@ mod tests {
     fn the_encrypted_device_key_logs_in_through_our_askpass_only() {
         use crate::remote::{askpass, device_key};
         use std::io::Write;
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -3022,7 +3030,7 @@ mod tests {
     /// for nothing.
     #[test]
     fn the_master_connection_asks_for_the_passphrase_once() {
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -3139,7 +3147,7 @@ mod tests {
     #[test]
     fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
         use crate::{devices::ShellUntil, remote::peers::testing::ID_A};
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -3209,7 +3217,7 @@ mod tests {
     #[test]
     fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
         use crate::{devices::ShellUntil, remote::peers::testing::ID_A};
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
@@ -3285,7 +3293,7 @@ mod tests {
     fn the_terminal_program_sends_resizes_and_restores_its_terminal_when_a_signal_ends_it() {
         use crate::{devices::ShellUntil, remote::peers::testing::ID_A};
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        if !Path::new(SSH).exists() || !Path::new("/usr/sbin/sshd").exists() {
+        if !has_openssh() {
             return;
         }
         let Some(user) = crate::remote::access::current_user() else { return };
