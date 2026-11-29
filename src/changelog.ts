@@ -12,7 +12,7 @@ export type Release = { version: string; date: string; changes: readonly Change[
 export const releases: readonly Release[] = [
   {
     version: "0.9.0",
-    date: "2026-11-28",
+    date: "2026-11-29",
     changes: [
       { en: "New AI providers: add a server with your own key and use it from Claude Code, Codex, and their apps. The key stays in the Keychain of this Mac.",
         es: "Nuevos proveedores de IA: agrega un servidor con tu propia clave y úsalo desde Claude Code, Codex y sus apps. La clave queda en el Llavero de esta Mac.",
@@ -25,6 +25,16 @@ export const releases: readonly Release[] = [
         es: "Los permisos son más simples: elige Control total, Personalizado o Solo emparejado para cada dispositivo." },
       { en: "Pair a device in fewer steps, and open its screen or its files from its row.",
         es: "Empareja un dispositivo en menos pasos, y abre su pantalla o sus archivos desde su fila." },
+      { en: "Two buttons at the top of Devices: Allow control, to be controlled from another Mac, and Connect a Mac, to control one. Allow control first helps you turn on remote access.",
+        es: "Dos botones arriba en Dispositivos: Permitir control, para que otra Mac controle esta, y Conectar un Mac, para controlar otra. Permitir control primero te ayuda a activar el acceso remoto." },
+      { en: "Forget a device and it is removed on both Macs. If the other Mac is away, it waits as pending until the two meet again, and you can undo it.",
+        es: "Olvida un dispositivo y se quita en las dos Macs. Si la otra Mac no está, queda pendiente hasta que se vuelvan a encontrar, y puedes deshacerlo." },
+      { en: "A device now says when it removed this Mac or turned its remote access off, instead of looking offline.",
+        es: "Un dispositivo ahora indica cuando quitó a esta Mac o apagó su acceso remoto, en vez de verse sin conexión." },
+      { en: "Turn off remote access with one button. While it is off, Permissions says your paired Macs cannot connect.",
+        es: "Apaga el acceso remoto con un botón. Mientras está apagado, Permisos indica que tus Macs emparejadas no pueden conectarse." },
+      { en: "Every change in the panel now fades in and out, from one view to the next.",
+        es: "Cada cambio en el panel ahora aparece y se va de forma suave, de una vista a otra." },
       { en: "The screen and the terminal of another device now go through Lazy Worker, encrypted end to end.",
         es: "La pantalla y la terminal de otro dispositivo ahora pasan por Lazy Worker, cifradas de extremo a extremo." },
       { en: "Your Macs find each other on Tailscale too, when they are on different networks.",
