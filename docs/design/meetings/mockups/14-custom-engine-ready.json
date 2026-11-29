@@ -1,0 +1,13 @@
+{
+  "request": "Real screenshot of Lazy Worker. Use the first image as the dimmed background (the Meetings settings, Inteligencia tab). The dialog must copy the second image's 'New server' dialog exactly in layout and style: header with an icon, bold title and gray subtitle, close x, hairline under the header; rows with a line icon and bold label at the left and an underline input at the right; gray helper text under a field aligned right; disabled rows shown in light gray; a 'Test' style pill button with an icon. Dialog title 'Motor personalizado', subtitle 'Compatible con la API de OpenAI'. Rows: 1) tag icon 'Nombre' with input value 'GLM de la empresa'. 2) link icon 'Dirección' with input value 'https://ia.miempresa.com/v1' in monospace. 3) key icon 'Clave' with gray note under the label 'Queda en tu Llavero. No se vuelve a mostrar.'. 4) cube icon 'Modelo'. At the bottom right a terracotta button with a check icon 'Guardar'. All text in Spanish exactly as quoted. State: after the key was checked. The 'Clave' input shows a masked value '••••••••••••••', and next to it a small green check and 'Comprobada · 0,6 s'. The 'Modelo' row is enabled: a menu button 'glm-4.6' with a chevron, open below it as a small list with 'glm-4.6' checked, 'glm-4.5', 'glm-4.5-air', and the gray helper 'Lista leída del servicio'. The 'Guardar' button is enabled, terracotta.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/04-settings.png",
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ref-other-server.png"
+  ],
+  "size": "1700x1050",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-29T18:36:00"
+}

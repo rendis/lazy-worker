@@ -19,7 +19,7 @@ Generated images for discussion, built on screenshots of the real app (prompts i
 3. [A live meeting in the app](mockups/07-live-in-app.png)
 4. [A past meeting as a document](mockups/02-meeting.png)
 5. [Confirming a speaker name, without pictures](mockups/03-name-voice.png)
-6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [the engine picker](mockups/12-engine-picker.png), [a custom engine](mockups/13-custom-engine.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
+6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [the engine picker](mockups/12-engine-picker.png), a custom engine [before the key](mockups/13-custom-engine.png) and [after it](mockups/14-custom-engine-ready.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
 
 ## 1. First use
 
@@ -155,7 +155,7 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 - **Claude Code**, with the user's Claude plan, through the official `claude` command line (signed in once).
 - **Copilot**, with the user's plan, through its official command line, if it has one for this use (to check before building).
 - **OpenRouter**, with a key in the Keychain.
-- **Personalizado**: any service that speaks the OpenAI API (address, key, model), for example a company's own GLM. The key goes to the Keychain; "Probar" checks it; the model list is read from the service.
+- **Personalizado**: any service that speaks the OpenAI API, for example a company's own GLM. The form follows the Proxy "New server" form: Nombre, Dirección, Clave. The key is checked by itself when pasted (or with "Probar") and goes to the Keychain. **Modelo stays disabled until the key is checked**, then its list loads from the service. Guardar stays disabled until a model is chosen.
 - **Este dispositivo**: Gemma 4 E4B, downloaded on demand.
 
 ## What is not in version 1
