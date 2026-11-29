@@ -111,11 +111,12 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 
 See the [user guide](docs/user-guide.md#devices) for the steps.
 
-- Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that.
-- Pairs two devices with a 6-digit code that works once. The code is never sent over the network.
+- Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that. Turning it off keeps the paired devices, which cannot connect until it is on again.
+- Pairs two devices with a 6-digit code that works once. The code is never sent over the network. Allow control lets another device control this one, and Connect a device controls another one.
 - Gives each device one access level: Full control, Custom (a list you choose, by part of the app), or Paired only. Screen, Files, and Shell stay apart, turned on only at the device.
 - Opens a window for another device. Every request runs there, and that device checks it.
-- Shows whether each device is online, checks again every few seconds, and has a button to check one now.
+- Shows whether each device is online, checks again every few seconds, and has a button to check one now. It says when a device removed this one or turned its remote access off.
+- Forgets a device on both sides. A device that is away waits as pending until the two meet again, and you can undo it.
 - Lists the applications of another device, and opens them.
 - Runs saved actions on another device, and schedules them once, daily, or weekly.
 - Allows a full shell for a limited time, and only at the device that is shared. Pairing never turns it on.
@@ -127,10 +128,13 @@ See the [user guide](docs/user-guide.md#devices) for the steps.
 
 **Every tool**
 
+- Lists in the bell only what is current: the newest version, a problem that is still there, and news you have not seen. Nothing needs to be cleared by hand.
+
 - Starts and stops from the panel or from the menu bar, and keeps running with the panel closed.
 - Joins Quick start, which starts your selected tools together, by hand or when Lazy Worker opens.
 - Shows a timer for its session and a short help clip.
 - Has a card in Tools with its status, Quick start and power button. Pin a card to keep it at the front.
+- Shows in the menu bar while it runs: the key of the icon turns terracotta.
 - Shows its category on its card in Tools. Tools groups the cards by category, by state, or by last use, and can show only the tools that are on. Pinned cards always show.
 
 <br>
