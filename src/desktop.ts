@@ -282,6 +282,9 @@ export type Statuses = Record<ToolId, Status>;
 export type ActivityAccessibility = "granted" | "required" | "unsupported" | "unavailable";
 
 export type DeviceKind = "laptop" | "desktop";
+/** What a paste sent from the pasteboard: copied files and folders, a picture as a PNG file, or nothing. */
+export type MailboxPasted = { sent: "files" | "image" | "none"; count: number };
+
 /** The other side of a mailbox conversation: a device that this one controls, or one that controls this one. */
 export type MailboxParty = { device: string } | { peer: string };
 export type MailboxStatus = "compressing" | "queued" | "sending" | "delivered" | "waiting" | "pickingUp" | "arriving"
@@ -1668,6 +1671,14 @@ export const desktop = {
       secret, expiresAt: null,
     });
     previewMailboxChanged(party);
+  },
+  /**
+   * Sends the files and folders, or else the picture, that the person pasted. The app reads its own pasteboard, never
+   * what the webview saw. `none` means it held neither, so the text of the paste can go into the field.
+   */
+  async mailboxPaste(party: MailboxParty): Promise<MailboxPasted> {
+    if (native) return call("mailboxPaste", { party });
+    return { sent: "none", count: 0 };
   },
   /** Sends files and folders that the person chose. A folder is compressed first. */
   async mailboxSendPaths(party: MailboxParty, paths: string[]): Promise<void> {

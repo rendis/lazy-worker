@@ -500,6 +500,26 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     }
   });
   input.addEventListener("input", resize);
+  // WebKit lists "Files" for copied files and for a picture, and hides their paths, so the app reads its own pasteboard.
+  // A secret holds text only, so there the paste stays text.
+  input.addEventListener("paste", event => {
+    const data = event.clipboardData;
+    if (!party || !data || secretToggle.getAttribute("aria-pressed") === "true") return;
+    const types = Array.from(data.types);
+    const fileLike = types.includes("Files") || types.some(type => type.startsWith("image/"))
+      || data.getData("text/uri-list").includes("file://");
+    if (!fileLike) return;
+    event.preventDefault();
+    const text = data.getData("text/plain");
+    error.hidden = true;
+    void desktop.mailboxPaste(party).then(pasted => {
+      if (pasted.sent !== "none") return refresh();
+      // Nothing to send, such as cells of a table that carry a picture of themselves: the text goes into the field.
+      if (!text) return;
+      input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+      resize();
+    }).catch(code => showError(code));
+  });
   send.addEventListener("click", submit);
   secretToggle.addEventListener("click", () => {
     setSecretMode(secretToggle.getAttribute("aria-pressed") !== "true");
