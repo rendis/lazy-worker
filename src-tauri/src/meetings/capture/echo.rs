@@ -4,12 +4,18 @@
 //!
 //! The engine is WebRTC's AEC3 through the `webrtc-audio-processing` crate, as the proof of concept `p2-echo` chose
 //! (ERLE above 20 dB, correlation at or below 0.30 on a real recording, 2 to 4 % of a core). It is configured as the
-//! crate's example does: the full echo canceller with the delay estimated by AEC3, and the high-pass filter. Noise
-//! suppression and gain control stay off, because the transcriber wants the voice as it is.
+//! crate's example does: the full echo canceller with the delay estimated by AEC3, and the high-pass filter. It adds
+//! the noise suppression at the `Moderate` level, the crate's default (the crate documents that a higher level removes
+//! more noise "at the expense of a higher speech distortion", and a transcriber reads distorted words worse). Only the
+//! microphone goes through `process_capture_frame`: the meeting is the far end, which the engine only analyses, so the
+//! meeting channel is never filtered (its program has cleaned it already). Automatic gain control stays off: it raises
+//! the noise between words, and the transcriber needs no level help. With headphones the echo canceller would cut the
+//! person's own words, so a second engine with the high-pass filter and the noise suppression alone cleans the
+//! microphone then.
 
 use crate::platform::Code;
 use webrtc_audio_processing::Processor;
-use webrtc_audio_processing_config::{Config, EchoCanceller as Echo, HighPassFilter};
+use webrtc_audio_processing_config::{Config, EchoCanceller as Echo, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
 
 /// Samples in 10 ms at 16 kHz: the only length the engine takes.
 pub const FRAME: usize = 160;
@@ -35,9 +41,14 @@ pub trait EchoCanceller: Send {
 /// WebRTC AEC3.
 pub struct Aec3 {
     processor: Processor,
+    /// High-pass filter and noise suppression only, for a microphone that hears no echo.
+    voice: Processor,
     /// Frames refused in a row.
     pub(super) refusals: u32,
 }
+
+/// The noise suppression of the microphone: the crate's default level.
+const NOISE: NoiseSuppression = NoiseSuppression { level: NoiseSuppressionLevel::Moderate, analyze_linear_aec_output: false };
 
 impl Aec3 {
     pub fn new() -> Result<Self, Code> {
@@ -45,9 +56,12 @@ impl Aec3 {
         processor.set_config(Config {
             echo_canceller: Some(Echo::Full { stream_delay_ms: None }),
             high_pass_filter: Some(HighPassFilter::default()),
+            noise_suppression: Some(NOISE),
             ..Default::default()
         });
-        Ok(Self { processor, refusals: 0 })
+        let voice = Processor::new(crate::platform::SAMPLE_RATE).map_err(|_| "meetingEchoFailed")?;
+        voice.set_config(Config { echo_canceller: None, high_pass_filter: Some(HighPassFilter::default()), noise_suppression: Some(NOISE), ..Default::default() });
+        Ok(Self { processor, voice, refusals: 0 })
     }
 }
 
@@ -60,6 +74,8 @@ impl EchoCanceller for Aec3 {
         // The engine works on a copy, so a frame that it refuses stays as it came: a little echo is better than a hole.
         let mut cleaned = [0.0f32; FRAME];
         cleaned.copy_from_slice(near);
+        let mut cleaned_voice = [0.0f32; FRAME];
+        cleaned_voice.copy_from_slice(near);
         let done = self.processor.analyze_render_frame([far]).and_then(|()| self.processor.process_capture_frame([&mut cleaned[..]]));
         if done.is_err() {
             self.refusals = self.refusals.saturating_add(1);
@@ -68,6 +84,8 @@ impl EchoCanceller for Aec3 {
         self.refusals = 0;
         if cancel {
             near.copy_from_slice(&cleaned);
+        } else if self.voice.process_capture_frame([&mut cleaned_voice[..]]).is_ok() {
+            near.copy_from_slice(&cleaned_voice);
         }
     }
 
