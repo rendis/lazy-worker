@@ -966,7 +966,7 @@ export function mountLibrary(host: Host) {
       state = next;
       recording = !!next.recording && !host.remote;
       liveItem.hidden = !recording;
-      if (recording && !was && view.kind !== "meeting") go({ kind: "live" });
+      if (recording && !was) go({ kind: "live" });
       if (!recording && was) {
         if (view.kind === "live") go({ kind: "dashboard" });
         stale = true;

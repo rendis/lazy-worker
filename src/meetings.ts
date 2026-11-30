@@ -643,6 +643,39 @@ export function mountMeetings(host: Host) {
     return button;
   }
 
+  // --- Whether the chosen engines can work -----------------------------------------------------------------------------
+
+  /** What the chosen engines miss: the local model, a signed-in plan, or a server. `null` when they can work. */
+  function engineGap(): "local" | "plan" | "provider" | null {
+    if (!state) return null;
+    for (const { engine } of [settings.format, settings.summary]) {
+      if (engine.kind === "local" && state.models.local.status !== "ready") return "local";
+      if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return "plan";
+      if (engine.kind === "provider" && !servers.some(server => server.id === engine.server)) return "provider";
+    }
+    return null;
+  }
+
+  /** One plain line, with one button that leads to what is missing. It is there only while something is missing. */
+  function readiness(): HTMLElement {
+    const fix = h("button", { type: "button", class: "access-action" }, icon("arrow-right"), bind(h("span"), "meetingsEngineFix"));
+    fix.addEventListener("click", () => {
+      tabs.select("settings");
+      settingsTabs.select("intelligence");
+      const target = engineGap() === "local" ? modelsSection : enginesSection;
+      target.fold.set(true);
+      window.setTimeout(() => target.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
+    });
+    const line = h("div", { class: "meetings-readiness", role: "status" }, icon("triangle-alert"), bind(h("span"), "meetingsEngineMissing"), fix);
+    const box = collapse(line);
+    renders.push(() => {
+      const missing = engineGap() !== null;
+      box.set(missing);
+    });
+    return box.root;
+  }
+  intelligence.prepend(readiness());
+
   // --- Connection ----------------------------------------------------------------------------------------------------
 
   const connection = h("div", { class: "meetings-panel" });
@@ -734,6 +767,9 @@ export function mountMeetings(host: Host) {
   const privacy = h("div", { class: "meetings-panel" });
   {
     const hide = row("eye-off", "meetingsHideOnCapture", "meetingsHideOnCaptureNote", undefined, "label");
+    const hideHead = h("span", { class: "meetings-label-line" });
+    hide.label.replaceWith(hideHead);
+    hideHead.append(hide.label, h("span", { class: "tip option-info", tabindex: "0", role: "img", "data-tip-text": "meetingsHideOnCaptureTip" }, icon("info")));
     hide.root.append(toggle(hide.label, () => settings.hideOnCapture, hideOnCapture => change(current => ({ ...current, hideOnCapture }))));
 
     const touch = row("fingerprint", "meetingsTouchId", "meetingsTouchIdNote", undefined, "label");
@@ -755,7 +791,10 @@ export function mountMeetings(host: Host) {
       create.disabled = !enabled;
       const made = state?.vault.recovery ?? false;
       bind(createLabel, made ? "meetingsRecoveryReplace" : "meetingsRecoveryCreate");
-      if (recovery.note) bind(recovery.note, made ? "meetingsRecoveryDone" : "meetingsRecoveryNote");
+      if (recovery.note) {
+        bind(recovery.note, made ? "meetingsRecoveryDone" : "meetingsRecoveryNote");
+        recovery.note.classList.toggle("meetings-important", !made);
+      }
     });
     recovery.root.append(create);
 
@@ -877,7 +916,7 @@ export function mountMeetings(host: Host) {
     damagedBox.toggleAttribute("data-open", open);
     damagedBox.inert = !open;
   });
-  const shown = h("div", { class: "meetings-shown" }, damagedBox, tabs.bar, tabs.panels);
+  const shown = h("div", { class: "meetings-shown" }, h("div", {}, damagedBox, readiness()), tabs.bar, tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
   concealCopies(body, desktop.copyMeetingText, error => host.fail(error));
@@ -887,8 +926,12 @@ export function mountMeetings(host: Host) {
   const recordTip = record.closest<HTMLElement>("[data-tip-text]")!;
 
   /** The button starts a recording, and stops the one that runs. */
+  let wasRecording = false;
   function showRecording(): void {
     const on = !!state?.recording;
+    // A recording that starts shows "En curso" at once, wherever the person was in the section.
+    if (on && !wasRecording && !host.remote) tabs.select("library");
+    wasRecording = on;
     recordText.dataset.text = on ? "meetingsStop" : "meetingsRecord";
     recordTip.dataset.tipText = on ? "meetingsStopTip" : "meetingsRecordTip";
     setText(recordText, t(on ? "meetingsStop" : "meetingsRecord"));

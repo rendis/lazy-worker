@@ -92,3 +92,5 @@
 .float-heading-row .live-original { align-self: center; }
 .live-pause .lucide:nth-of-type(2), .live-pause[data-paused="true"] .lucide:nth-of-type(1) { display: none; }
 .live-pause[data-paused="true"] .lucide:nth-of-type(2) { display: inline-block; }
+.live-name-hint { display: flex; align-items: center; gap: var(--space-s); padding: var(--space-xs, 4px) 2px; }
+.live-name-hint .lucide { flex: none; width: 14px; height: 14px; }
