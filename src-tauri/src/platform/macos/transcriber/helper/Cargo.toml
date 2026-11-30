@@ -12,8 +12,10 @@ license = "MIT"
 meetings-wire = { path = "../../../../../helpers/wire" }
 # whisper.cpp with Metal, linked statically (`GGML_METAL_EMBED_LIBRARY`: the helper loads no file after it starts).
 whisper-rs = { version = "0.16", features = ["metal"] }
-# sherpa-onnx with onnxruntime, linked statically (its build script downloads the official static archive of the
-# release that the crate names; `SHERPA_ONNX_ARCHIVE_DIR` points it at a local copy).
+# sherpa-onnx with onnxruntime, linked statically. Its build script downloads the official static archive of the release
+# that the crate names and checks nothing, so the app's build script (`build.rs`, `SHERPA_ARCHIVE`) downloads that
+# archive itself, checks its SHA-256 and gives it to the crate through `SHERPA_ONNX_ARCHIVE_DIR`. Change the version
+# and that pin together.
 sherpa-onnx = "2.0.3"
 libc = "0.2"
 
