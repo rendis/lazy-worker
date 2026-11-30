@@ -85,11 +85,12 @@ struct Played {
 fn record(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others: &[f32]) -> Played {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let folder = Folder(std::env::temp_dir().join(format!("lw-transcribe-real-{}-{nanos}", std::process::id())));
-    let system = crate::platform::system();
+    // Only the helper is real. The vault key lives in the fake secret store: a test never reaches the login Keychain.
+    let system = crate::platform::fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();
     let files = store.clone();
-    let transcription = Transcription::new(system.transcriber, vault.clone(), Arc::new(move || files.open()));
+    let transcription = Transcription::new(crate::platform::system().transcriber, vault.clone(), Arc::new(move || files.open()));
     transcription.set_settings(Arc::new(move || Settings { spoken_language: language, ..Settings::default() }));
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
