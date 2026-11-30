@@ -48,8 +48,11 @@ pub const TITLE: &str = "Lazy Worker";
 const FILE: &str = "meeting-window.json";
 /// The event that tells the page which material it got.
 const EVENT: &str = "meeting-window";
-/// How long the window stays after the recording ends, for "Reunión guardada" and "Ver reunión".
-const END_SHOW: Duration = Duration::from_secs(20);
+/// How long the window stays after the recording ends, for "Reunión guardada" and "Ver reunión". The page fades it out
+/// during the last part of this time (`float-leave` in `floating.css`).
+const END_SHOW: Duration = Duration::from_secs(3);
+/// After "Abrir", the panel needs this long to take the focus, before the window may come back when the panel loses it.
+const APP_GRACE: Duration = Duration::from_millis(2500);
 /// How long the window must stay where it is before it is saved and snapped.
 const SETTLE: Duration = Duration::from_millis(400);
 /// A corner closer than this many points pulls the window in, and the margin it keeps from the edges.
@@ -228,6 +231,8 @@ pub struct WindowState {
 
 struct Inner {
     hidden_for: Option<String>,
+    /// The window went away because the person went to the app ("Abrir"). It comes back when they leave the app view.
+    for_app: Option<Instant>,
     ended_since: Option<Instant>,
     look: Option<Look>,
     size: Size,
@@ -239,7 +244,7 @@ struct Inner {
 
 impl Default for Inner {
     fn default() -> Self {
-        Self { hidden_for: None, ended_since: None, look: None, size: Size::default(), mode: FloatingMode::default(), saved: Saved::default(), covered: false, protected: true }
+        Self { hidden_for: None, for_app: None, ended_since: None, look: None, size: Size::default(), mode: FloatingMode::default(), saved: Saved::default(), covered: false, protected: true }
     }
 }
 
@@ -320,12 +325,26 @@ pub fn hide(app: &AppHandle) {
 
 /// The window comes back: from the menu bar, or from the panel. A window that was closed opens again.
 pub fn show(app: &AppHandle) {
-    state(app).inner.lock().unwrap().hidden_for = None;
+    {
+        let floating = state(app);
+        let mut inner = floating.inner.lock().unwrap();
+        inner.hidden_for = None;
+        inner.for_app = None;
+    }
     if window(app).is_some() {
         present(app);
     } else {
         sync(app);
     }
+}
+
+/// The window hid because the person went to the app, and the app view is not in front any more.
+fn leaving_app(app: &AppHandle, floating: &Floating) -> bool {
+    let Some(since) = floating.inner.lock().unwrap().for_app else { return false };
+    if since.elapsed() < APP_GRACE {
+        return false;
+    }
+    app.get_webview_window("main").is_none_or(|main| !main.is_visible().unwrap_or(false) || !main.is_focused().unwrap_or(false))
 }
 
 /// Whether the person hid a window that is still there, so the menu bar offers to show it.
@@ -374,6 +393,7 @@ pub fn close(app: &AppHandle) {
     let mut inner = floating.inner.lock().unwrap();
     inner.ended_since = None;
     inner.hidden_for = None;
+    inner.for_app = None;
 }
 
 /// Opens or closes the window for the recording that runs, and keeps it for a while after the recording ends. The app
@@ -386,6 +406,9 @@ pub fn sync(app: &AppHandle) {
     drop(tools);
     let floating = state(app);
     let open = window(app).is_some();
+    if open && recording.is_some() && leaving_app(app, &floating) {
+        show(app);
+    }
     let step = {
         let mut inner = floating.inner.lock().unwrap();
         match (&recording, open) {
@@ -603,6 +626,12 @@ pub fn open_in_app(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     let main = app.get_webview_window("main").ok_or("workerUnavailable")?;
     reveal::show(&main).map_err(|_| "workerUnavailable")?;
     let _ = app.emit_to("main", "meeting-open", json!({ "id": id }));
+    // The window steps aside while the person reads the meeting. `sync` brings it back when the app view is left,
+    // and the menu bar item brings it back at once.
+    if window(app).is_some() {
+        hide(app);
+        state(app).inner.lock().unwrap().for_app = Some(Instant::now());
+    }
     Ok(())
 }
 
@@ -697,7 +726,7 @@ mod tests {
         // A window that exists stays while recording.
         assert_eq!(decide(Some("a"), true, None, None), Step::Nothing);
         // After the end it stays for "Reunión guardada" and then closes.
-        assert_eq!(decide(None, true, None, Some(Duration::from_secs(3))), Step::Nothing);
+        assert_eq!(decide(None, true, None, Some(Duration::from_secs(1))), Step::Nothing);
         assert_eq!(decide(None, true, None, Some(END_SHOW)), Step::Close);
         assert_eq!(decide(None, false, None, None), Step::Nothing);
     }

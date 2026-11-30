@@ -490,17 +490,16 @@ impl Vault {
         })
     }
 
-    /// Gives a meeting the title that its summary made, only when the title is still the one the recorder made. Returns
-    /// whether it changed. The person's own title is never replaced.
-    pub fn auto_title(&self, id: &str, title: &str) -> Result<bool, Code> {
+    /// Keeps the title that the summary made from the content as a proposal. It never changes the title, and it does
+    /// nothing once the person has accepted a title or typed one. Returns whether the proposal changed.
+    pub fn suggest_title(&self, id: &str, title: &str) -> Result<bool, Code> {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
-            if !meta.title_auto {
+            if !meta.title_auto || meta.suggested_title.as_deref() == Some(title) || title == meta.title {
                 return Ok(false);
             }
-            meta.title = title.to_owned();
-            meta.title_auto = false;
+            meta.suggested_title = Some(title.to_owned());
             unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
             unlocked.index.insert(meeting, meta);
             Ok(true)
@@ -702,7 +701,9 @@ impl Vault {
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             if let Some(title) = &change.title {
                 meta.title = title.clone();
+                // Accepting the proposal and typing a title are the same: the title is the person's from now on.
                 meta.title_auto = false;
+                meta.suggested_title = None;
             }
             if let Some(folder) = &change.folder {
                 if !folder.is_empty() && !unlocked.folders.iter().any(|known| &known.id == folder) {

@@ -53,6 +53,18 @@ button { font: inherit; color: inherit; }
 .float-dot { width: 10px; height: 10px; border-radius: 50%; background: #f03a2a; animation: float-pulse 2.4s ease-in-out infinite; }
 .float[data-paused="true"] .float-dot, .float[data-ended="true"] .float-dot { background: var(--secondary); animation: none; }
 @keyframes float-pulse { 50% { opacity: .45; } }
+/* Paused: an amber dot that holds still, the timer dimmed, and the word beside it. */
+.float[data-paused="true"]:not([data-ended="true"]) .float-dot { background: #e0a100; }
+.float[data-paused="true"]:not([data-ended="true"]) .float-time { opacity: .6; }
+.float-paused-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 6px; border-radius: 9px; background: rgba(224, 161, 0, .18); color: #b07d00; font-size: var(--text-s, 12px); font-weight: 700; white-space: nowrap; }
+.float-paused-badge[hidden] { display: none; }
+.float-paused-badge svg { width: 12px; height: 12px; }
+:root[data-theme="dark"] .float-paused-badge { color: #f0b030; }
+.float[data-size="minimal"] .float-paused-badge span { display: none; }
+.float[data-size="minimal"] .float-paused-badge { padding: 1px 4px; }
+/* After the end the window fades out during the last second of its stay (it closes at 3 s). */
+.float[data-leaving] { animation: float-leave 700ms ease-in 2200ms forwards; }
+@keyframes float-leave { to { opacity: 0; } }
 
 .float-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--track); }
 .float-modes .float-button { border-radius: 999px; width: 30px; }
@@ -178,3 +190,4 @@ button { font: inherit; color: inherit; }
 
 /* The bar holds Update summary only where no summary column does (the text mode). */
 .float:not([data-mode="text"]) .float-actions > .float-button:first-child { display: none; }
+.float-button[data-busy="true"]:not(.float-refresh) { opacity: .5; }

@@ -13,7 +13,7 @@
 //!   only when it keeps the words of it (`prompt::plausible`).
 //! - A summary item cites segment ids. Each cited id is checked against the transcript, and an item left with none is
 //!   marked (`prompt::parse`). The summary is a text that the views show as text.
-//! - The title of a meeting comes from its final summary, unless the person changed it first (`Vault::auto_title`).
+//! - Each summary, running or final, proposes a title for the meeting, unless the person changed it first (`Vault::suggest_title`: a proposal that the person accepts).
 //! - The vault stays open while a meeting is worked on (`Vault::recording`). Nothing of a meeting reaches a log or a
 //!   notification: events carry text only to the window, and a failure is a code.
 
@@ -63,7 +63,14 @@ pub enum Event {
     /// Lines that were formatted. The view replaces the line with the same id.
     Segments { meeting: String, segments: Vec<Segment> },
     Summary { meeting: String, summary: Summary },
+    /// Where a pass of the summary is now, for the progress bar: `sending` (the lines are made ready and sent),
+    /// `waiting` (the engine writes), `checking` (the sources of the answer are checked), `part` (part `part` of `of`
+    /// of a long meeting) and `merging`. Each one is said when the work reaches it, never on a timer.
+    Stage { meeting: String, pass: &'static str, stage: &'static str, part: Option<u32>, of: Option<u32> },
 }
+
+/// Says where a pass is (`Event::Stage`): the stage, and the part of a long meeting.
+type Progress<'a> = &'a dyn Fn(&'static str, Option<(u32, u32)>);
 
 #[derive(Default)]
 struct Track {
@@ -155,6 +162,11 @@ impl Summaries {
 
     fn state(&self, meeting: &str, pass: &'static str, state: &'static str, code: Option<Code>) {
         self.emit(Event::State { meeting: meeting.to_owned(), pass, state, code });
+    }
+
+    fn stage(&self, meeting: &str, pass: &'static str) -> impl Fn(&'static str, Option<(u32, u32)>) + '_ {
+        let meeting = meeting.to_owned();
+        move |stage, part| self.emit(Event::Stage { meeting: meeting.clone(), pass, stage, part: part.map(|(part, _)| part), of: part.map(|(_, of)| of) })
     }
 
     /// Follows the events of the transcription: a meeting starts a worker, its segments feed it, and the end of the
@@ -257,6 +269,7 @@ impl Summaries {
                     let _ = self.format(meeting, track);
                 }
                 self.state(meeting, "running", "working", None);
+                self.stage(meeting, "running")("sending", None);
                 match self.running(meeting, track, &settings) {
                     Ok(()) => self.state(meeting, "running", "done", None),
                     Err(code) => self.failed(meeting, "running", code, Some(track)),
@@ -356,18 +369,26 @@ impl Summaries {
             return Ok(());
         }
         let lines: Vec<String> = new.iter().map(|(_, line)| line.clone()).collect();
+        let progress = self.stage(meeting, "running");
         let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
         let summary = self.engines.run(|engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
                 let mut summary = before.clone();
                 let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, budget) };
-                for window in windows {
-                    summary = Some(ask(engine, &prompt::running(&style, summary.as_ref(), &window, &marked), &known, true)?);
+                let count = u32::try_from(windows.len()).unwrap_or(u32::MAX);
+                for (index, window) in windows.iter().enumerate() {
+                    if count > 1 {
+                        progress("part", Some((u32::try_from(index + 1).unwrap_or(u32::MAX), count)));
+                    }
+                    summary = Some(ask(engine, &prompt::running(&style, summary.as_ref(), window, &marked), &known, true, &progress)?);
                 }
                 summary.ok_or(FAILED)
             })
         })?;
         self.vault.put_summary(meeting, &summary.to_value())?;
+        if let Some(title) = summary.title.as_deref() {
+            let _ = self.vault.suggest_title(meeting, title);
+        }
         {
             let mut state = track.state.lock().unwrap();
             state.summarized.extend(new.iter().map(|(id, _)| *id));
@@ -388,22 +409,33 @@ impl Summaries {
         let settings = self.settings();
         let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
         self.state(meeting, "final", "working", None);
+        let progress = self.stage(meeting, "final");
+        progress("sending", None);
         let mut summary = self.engines.run(|engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
                 let windows = prompt::windows(&lines, budget);
                 if windows.len() <= 1 {
-                    return ask(engine, &prompt::summary(&style, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false);
+                    return ask(engine, &prompt::summary(&style, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false, &progress);
                 }
                 // A long meeting: a summary of each part, then one of the parts.
-                let parts = windows.iter().map(|window| ask(engine, &prompt::summary(&style, window, &marked), &known, false)).collect::<Result<Vec<_>, _>>()?;
-                ask(engine, &prompt::merge(&style, &parts), &known, false)
+                let count = u32::try_from(windows.len()).unwrap_or(u32::MAX);
+                let parts = windows
+                    .iter()
+                    .enumerate()
+                    .map(|(index, window)| {
+                        progress("part", Some((u32::try_from(index + 1).unwrap_or(u32::MAX), count)));
+                        ask(engine, &prompt::summary(&style, window, &marked), &known, false, &progress)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                progress("merging", None);
+                ask(engine, &prompt::merge(&style, &parts), &known, false, &progress)
             })
         })?;
         summary.live = false;
         summary.updated_at = now();
         self.vault.put_summary(meeting, &summary.to_value())?;
         if let Some(title) = summary.title.as_deref() {
-            let _ = self.vault.auto_title(meeting, title);
+            let _ = self.vault.suggest_title(meeting, title);
         }
         self.emit(Event::Summary { meeting: meeting.to_owned(), summary });
         self.state(meeting, "final", "done", None);
@@ -424,9 +456,11 @@ fn shrinking<T>(budget: usize, mut work: impl FnMut(usize) -> Result<T, Code>) -
 }
 
 /// Asks the engine for a summary and reads it. An answer that is not a summary is asked for once more.
-fn ask(engine: &dyn Writer, prompt: &super::engine::Prompt, known: &HashSet<u64>, live: bool) -> Result<Summary, Code> {
+fn ask(engine: &dyn Writer, prompt: &super::engine::Prompt, known: &HashSet<u64>, live: bool, progress: Progress) -> Result<Summary, Code> {
     for _ in 0..2 {
+        progress("waiting", None);
         let answer = engine.complete(prompt)?;
+        progress("checking", None);
         if let Some(summary) = prompt::parse(&answer, known, live, now()) {
             return Ok(summary);
         }

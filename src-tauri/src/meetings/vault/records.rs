@@ -52,9 +52,12 @@ pub struct Meta {
     pub waiting: bool,
     /// The transcript, the pictures, and the voiceprints of this meeting are gone. Only the summary stays.
     pub summary_only: bool,
-    /// The title is the one the recorder made (program and date). The summary replaces it with one made from the
-    /// content, once, unless the person changed it first.
+    /// The title is the one the recorder made (program and date). The summary only proposes one made from the content
+    /// (`suggested_title`); the person accepts it or types another.
     pub title_auto: bool,
+    /// The title that the summary made from the content. It only exists while `title_auto` is set: the person's own
+    /// title is never offered a replacement. Accepting or typing a title takes it away.
+    pub suggested_title: Option<String>,
     /// The pending items. Until the person edits them they are the ones of the model's summary.
     pub tasks: Vec<Task>,
     pub tasks_edited: bool,
@@ -76,6 +79,7 @@ impl Meta {
             waiting: self.waiting,
             unnamed: self.unnamed,
             tasks: self.tasks.clone(),
+            suggested_title: self.suggested_title.clone().filter(|_| self.title_auto),
         }
     }
 }

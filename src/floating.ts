@@ -63,7 +63,10 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const dot = h("span", { class: "float-dot", "aria-hidden": "true" });
   const timer = h("time", { class: "float-time" });
   const waveform = h("span", { class: "float-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span")));
-  const rec = h("span", { class: "float-rec", role: "status" }, dot, timer);
+  // A paused recording says so in words beside the timer, in the bar and in the pill.
+  const pausedWord = h("span", {}, t("livePausedListening"));
+  const pausedBadge = h("span", { class: "float-paused-badge", hidden: true }, icon("pause"), pausedWord);
+  const rec = h("span", { class: "float-rec", role: "status" }, dot, timer, pausedBadge);
 
   const modeButtons = MODES.map(([mode, label, glyph]) => {
     const button = control(glyph, label, () => choose({ mode }));
@@ -76,7 +79,17 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const barRefresh = control("refresh-cw", "liveRefresh", refresh);
   const markButton = control("bookmark", "liveMark", () => mark());
   const pauseButton = control("pause", "livePause", () => pause(), "play");
-  const stopButton = control("square", "liveStop", () => bridge.stop().then(() => poll()));
+  const stopButton = control("square", "liveStop", async () => {
+    // The press shows at once: the button dims while the recording ends and saves.
+    stopButton.dataset.busy = "true";
+    stopButton.disabled = true;
+    try {
+      await bridge.stop();
+    } finally {
+      delete stopButton.dataset.busy;
+      await poll();
+    }
+  });
   const openButton = control("external-link", "liveOpen", () => open());
   const hideButton = control("eye-off", "liveHide", () => bridge.hide());
   const sizeButton = control("minimize-2", "liveSizeCompact", () => choose({ size: next(layout.size) }), "maximize-2", "minus");
@@ -176,6 +189,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     frame.dataset.paused = String(paused);
     frame.dataset.ended = String(ended);
     setText(timer, clock(seconds()));
+    pausedBadge.hidden = !paused || ended;
     // The marked lines get their bar.
     const marked = markedIds(model.segments.values(), model.marks);
     drawTranscript(model.turns, { translate: t, names: model.names, marked });
@@ -209,6 +223,9 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     markButton.dataset.done = String(Date.now() < markedUntil);
     markButton.dataset.tipKey = Date.now() < markedUntil ? "liveMarked" : "liveMark";
     saved.hidden = !ended;
+    // The window closes a few seconds after the end: it fades during the last of them (`float-leave`).
+    if (ended && frame.dataset.leaving === undefined) frame.dataset.leaving = "";
+    else if (!ended) delete frame.dataset.leaving;
     setText(savedText, model.summary && !model.summary.live ? t("liveSavedDone") : t("liveSaved"));
     // Every tip and name follows the language.
     for (const button of frame.querySelectorAll<HTMLElement>("[data-tip-key]")) {
@@ -246,9 +263,18 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
 
   async function pause(): Promise<void> {
     const wants = !model.recording?.paused;
-    await bridge.pause(wants);
-    pausedSince = wants ? Date.now() : null;
-    await poll();
+    // The window shows the new state at once, and the next read confirms it (or puts it back when the call failed).
+    if (model.recording) {
+      pausedSince = wants ? Date.now() : null;
+      const now = seconds();
+      readAt = Date.now();
+      model.setRecording({ ...model.recording, seconds: now, paused: wants });
+    }
+    try {
+      await bridge.pause(wants);
+    } finally {
+      await poll();
+    }
   }
 
   async function open(): Promise<void> {
