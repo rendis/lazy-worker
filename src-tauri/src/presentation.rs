@@ -3,9 +3,11 @@
 //! One watch of the capture signal (`platform::ScreenCover`, which reads it where the system shows it) serves two
 //! settings: Settings, "hide while sharing" (`hide_while_sharing`: the panel and the menu bar item), and Meetings,
 //! "hide if the screen is recorded" (`meetings.hide_on_capture`: the panel and the floating window, only while a
-//! meeting is recorded, and those windows also stop being capturable by the system, `set_content_protected`).
-//! The first frames can be taken before the signal shows (`poc/meetings/p5-capture/RESULTS.md`), so this limits the
-//! exposure and cannot promise none.
+//! meeting is recorded). The real protection is hiding those windows when the signal shows. They also get
+//! `set_content_protected` (`NSWindow.sharingType = .none`) as an extra layer only: Apple calls that value legacy and
+//! says not to use it to hide content, and ScreenCaptureKit may ignore it (tauri-apps/tauri#14200), although the proof
+//! of macOS 26 found it held. Never claim that it blocks a capture. The first frames can be taken before the signal
+//! shows (`poc/meetings/p5-capture/RESULTS.md`), so this limits the exposure and cannot promise none.
 
 use crate::{meetings::floating, panel, platform, tray, Controller};
 use std::sync::{Arc, Mutex};
@@ -91,7 +93,7 @@ pub fn stop(app: &AppHandle) {
     }
 }
 
-/// The panel cannot be captured by the system while a meeting is recorded and the setting is on.
+/// Extra layer, best effort: the system may leave the panel out of a capture while a meeting is recorded and the setting is on.
 fn set_main_protected(app: &AppHandle, protected: bool) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_content_protected(protected);

@@ -6,8 +6,9 @@
 //!   before it is built) and shows through `reveal::present`, which never takes focus.
 //! - Everything that keeps the page from leaving a trace is in `OPTIONS` and in the adapter of `platform::FloatingWindow`:
 //!   the web view has no persistent store (`incognito`), the system never saves the window for restoring, its title is
-//!   the fixed `TITLE`, it never takes focus, floats on every Space, and cannot be captured while "hide if the screen
-//!   is recorded" is on (`protect`). A test pins `OPTIONS` (`p7-webview/RESULTS.md`).
+//!   the fixed `TITLE`, it never takes focus and floats on every Space. While "hide if the screen is recorded" is on it
+//!   also asks the system to leave it out of captures (`protect`), as an extra layer only: Apple calls that legacy and
+//!   ScreenCaptureKit may ignore it, so the real protection is `cover`, which hides the window on the capture signal. A test pins `OPTIONS` (`p7-webview/RESULTS.md`).
 //! - The window opens when a recording starts and closes `END_SHOW` after it ends, where and as big as the person left
 //!   it (`meeting-window.json`: only geometry, never content). "Ocultar" hides it while the recording goes on, and the
 //!   menu bar item brings it back. A capture of the screen hides it (`cover`, driven by `presentation`).
@@ -342,7 +343,8 @@ pub fn cover(app: &AppHandle, covered: bool) {
     }
 }
 
-/// Whether the window can be captured by the system. With "hide if the screen is recorded" on it cannot.
+/// Asks the system to leave the window out of captures (best effort, never a promise: see the module doc). The real
+/// protection is `cover`.
 pub fn protect(app: &AppHandle, protect: bool) {
     let floating = state(app);
     {

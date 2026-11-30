@@ -1,7 +1,9 @@
 //! The macOS adapter of `FloatingWindow`. All calls run on the main thread.
 //!
-//! - It never takes focus: the window cannot become key (tao's `focusable(false)` of the builder) and it has the
-//!   non-activating style, so a click on it does not bring Lazy Worker forward.
+//! - It never takes focus: the window cannot become key (tao's `focusable(false)` of the builder) and it is an
+//!   `NSPanel` with the non-activating style, so a click on it does not bring Lazy Worker forward. Apple defines that
+//!   style for a panel only, and the system reads it when the window is made, so the window changes its class to
+//!   `MeetingPanel` (a subclass of `NSPanel`) before the style is set: the way `tauri-nspanel` does it.
 //! - It shows on every Space and beside a full-screen call (`CanJoinAllSpaces`, `FullScreenAuxiliary`).
 //! - The system never saves it for restoring (`restorable = false`, p7).
 //! - Its material is a view behind the web view, which is transparent: `NSGlassEffectView` on macOS 26 (found by name,
@@ -12,12 +14,51 @@ use crate::platform::{
     Code,
 };
 use objc2::{
-    msg_send,
+    define_class, msg_send,
     rc::{Allocated, Retained},
     runtime::{AnyClass, AnyObject},
+    ClassType, MainThreadOnly,
 };
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask};
-use std::sync::Arc;
+use objc2_app_kit::{
+    NSAutoresizingMaskOptions, NSPanel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+};
+use std::sync::{atomic::AtomicBool, Arc};
+
+define_class!(
+    // SAFETY: a panel that never becomes key or main; AppKit's main-thread model is kept. Its one field repeats the
+    // field of tao's window class, so both have the instance size that `object_setClass` needs.
+    #[unsafe(super(NSPanel, NSWindow, objc2_app_kit::NSResponder, objc2::runtime::NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "LazyWorkerMeetingPanel"]
+    #[ivars = AtomicBool]
+    struct MeetingPanel;
+
+    impl MeetingPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main(&self) -> bool {
+            false
+        }
+    }
+);
+
+/// Makes `window` a `MeetingPanel` when that is safe: an object may change its class only to one of the same instance
+/// size. It answers whether it did; otherwise the window keeps tao's class and only gets the style.
+///
+/// SAFETY: runs on the main thread with a live window that no other thread uses.
+unsafe fn into_panel(window: &NSWindow) -> bool {
+    let panel = MeetingPanel::class();
+    let object: &AnyObject = window.as_ref();
+    if object.class().instance_size() != panel.instance_size() {
+        return false;
+    }
+    AnyObject::set_class(object, panel);
+    true
+}
 
 const FAILED: Code = "floatingWindowFailed";
 /// `NSVisualEffectMaterialPopover`, which follows the light or dark appearance of the window.
@@ -45,6 +86,7 @@ impl FloatingWindow for Appkit {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             let _: () = msg_send![window, setRestorable: false];
+            let panel = into_panel(window);
             window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
             window.setCollectionBehavior(
                 window.collectionBehavior()
@@ -53,6 +95,9 @@ impl FloatingWindow for Appkit {
                     | NSWindowCollectionBehavior::IgnoresCycle,
             );
             window.setHidesOnDeactivate(false);
+            if panel {
+                let _: () = msg_send![window, setBecomesKeyOnlyIfNeeded: true];
+            }
             window.setHasShadow(true);
             let Some(parent) = web.superview() else { return Ok(Look::Plain) };
             let (backdrop, look) = material(parent.bounds()).ok_or(FAILED)?;
@@ -99,4 +144,17 @@ unsafe fn material(frame: objc2_foundation::NSRect) -> Option<(Retained<NSView>,
         let _: () = msg_send![layer, setMasksToBounds: true];
     }
     Some((view, Look::Blur))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `object_setClass` needs equal sizes. A panel adds no field to a window, so tao's window class (its own field
+    /// after `NSWindow`) and `MeetingPanel` (the same field after `NSPanel`) match.
+    #[test]
+    fn the_panel_class_has_the_size_of_the_window_class() {
+        assert_eq!(NSPanel::class().instance_size(), NSWindow::class().instance_size());
+        assert_eq!(MeetingPanel::class().superclass(), Some(NSPanel::class()));
+    }
 }
