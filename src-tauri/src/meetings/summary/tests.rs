@@ -69,8 +69,10 @@ fn meeting(f: &Fixture, segments: &[Segment]) -> String {
     id
 }
 
+/// Waits up to 30 s: the full suite runs about a thousand tests at once, and a pass that takes 0.6 s alone can take
+/// several seconds there.
 fn wait_for(f: &Fixture, mut condition: impl FnMut(&[Event]) -> bool) {
-    for _ in 0..600 {
+    for _ in 0..3000 {
         if condition(&f.events.lock().unwrap()) {
             return;
         }

@@ -146,7 +146,7 @@ impl Token {
 #[serde(rename_all = "camelCase")]
 pub struct PlanState {
     pub signed_in: bool,
-    /// The plan cannot sign in until the owner registers Lazy Worker's OAuth app.
+    /// The plan cannot sign in until the owner registers Lazy Worker's GitHub App.
     pub needs_setup: bool,
 }
 
