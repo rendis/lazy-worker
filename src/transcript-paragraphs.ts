@@ -4,13 +4,23 @@
  * change both together.
  *
  * - A new paragraph starts when the speaker changes, or after a pause longer than `PAUSE_MS`.
+ * - A provisional line (a phrase still being said) is one more line, with a `slot` that its final line keeps, so the paragraph
+ *   and the line keep their place when the text changes layer.
  * - A short fragment (`SHORT_WORDS` words or fewer) of the same speaker never starts a paragraph: it joins the open one.
  * - Lines join with one space, none before closing punctuation or after an opening mark, and a line that follows a
  *   sentence end starts with a capital when the model gave it a lowercase one.
  */
 
-export type Line = { id: number; startMs: number; endMs: number; speaker: string | null; text: string };
-/** A paragraph of one speaker. `texts[i]` is how `segments[i]` shows: with its join space and its capital. */
+export type Line = {
+  id: number; startMs: number; endMs: number; speaker: string | null; text: string;
+  /**
+   * The place that the line keeps on screen while its text changes layer (provisional, final, formatted). A phrase that
+   * is still being said has a slot of its own (negative), and the final line that replaces it takes the same slot, so a
+   * view keeps one element for the phrase. A line with no slot is at its `id`.
+   */
+  slot?: number;
+};
+/** A paragraph of one speaker. `key` is the place of its first line (`slot`, or `id`), so it keeps one element while its first line goes from provisional to final. `texts[i]` is how `segments[i]` shows: with its join space and its capital. */
 export type Paragraph<T extends Line = Line> = { key: number; speaker: string | null; startMs: number; segments: T[]; texts: string[] };
 
 /** A pause longer than this between two lines of one speaker starts a new paragraph. */
@@ -48,7 +58,7 @@ export function paragraphsOf<T extends Line>(lines: Iterable<T>, pauseMs = PAUSE
       shown += text;
     } else {
       const text = line.text.trim();
-      out.push({ key: line.id, speaker: line.speaker, startMs: line.startMs, segments: [line], texts: [text] });
+      out.push({ key: line.slot ?? line.id, speaker: line.speaker, startMs: line.startMs, segments: [line], texts: [text] });
       shown = text;
     }
   }

@@ -42,3 +42,29 @@ test("a stream of one word per line is one paragraph", () => {
 test("empty lines are skipped and order follows the clock", () => {
   assert.deepEqual(shown([line(2, 1000, "mundo"), line(1, 0, "hola"), line(3, 2000, "  ")]), ["hola mundo"]);
 });
+
+test("a phrase keeps its paragraph and its line while it goes from provisional to final to formatted", () => {
+  const before = line(1, 0, "Hola a todos.", "v1");
+  // Provisional: a line with a slot of its own, after the line that was already final.
+  const partial: Line = { ...line(-1, 2000, "empezamos con el", "v1"), slot: -1 };
+  let out = paragraphsOf([before, partial]);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].segments.map(s => s.slot ?? s.id), [1, -1]);
+  // A phrase of another speaker starts a paragraph whose key is the slot of its provisional line.
+  const first: Line = { ...line(-2, 6000, "mm", "v2"), slot: -2 };
+  out = paragraphsOf([before, partial, first]);
+  assert.deepEqual(out.map(p => p.key), [1, -2]);
+  // The final line takes the slot: the same paragraph key, the same line place, new text and a new id.
+  const final: Line = { ...line(7, 6100, "Mmm, sí.", "v2"), slot: -2 };
+  out = paragraphsOf([before, final]);
+  assert.deepEqual(out.map(p => p.key), [1, -2]);
+  assert.deepEqual(out[1].segments.map(s => s.slot ?? s.id), [-2]);
+  // Formatting only changes the text: the key and the place stay.
+  assert.equal(paragraphsOf([before, { ...final, text: "Mm, sí." }])[1].key, -2);
+});
+
+test("a provisional line is part of the paragraph of its speaker and never starts one by itself after a short pause", () => {
+  const out = paragraphsOf([line(1, 0, "Lo dejamos así.", "you"), { ...line(-1, 3500, "y luego vemos", "you"), slot: -1 }]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].texts.join(""), "Lo dejamos así. Y luego vemos");
+});

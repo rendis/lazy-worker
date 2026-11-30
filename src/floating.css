@@ -157,7 +157,7 @@ button { font: inherit; color: inherit; }
 
 /* Compact: only the turns, the oldest fading at the top. */
 .float[data-size="compact"] .float-column { padding-block-start: 6px; }
-.float[data-size="compact"] .float-column > .float-heading, .float[data-size="compact"] [data-column="summary"] .float-heading { display: none; }
+.float[data-size="compact"] [data-column="text"] .float-heading-row, .float[data-size="compact"] .float-column > .float-heading, .float[data-size="compact"] [data-column="summary"] .float-heading { display: none; }
 .float[data-size="compact"] .float-scroll { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30px, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, transparent 0, #000 30px, #000 calc(100% - 22px), transparent); }
 
 /* Minimal: a pill with the red dot, the time and a small waveform. */

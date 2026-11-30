@@ -6,7 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FloatingMode, FloatingSize, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
-import { sampleNames, sampleSegments, sampleSummary } from "./meeting-sample";
+import { sampleNames, samplePartial, sampleSegments, sampleSummary } from "./meeting-sample";
 
 export type Handlers = {
   transcript(event: TranscriptEvent): void;
@@ -113,7 +113,9 @@ function previewBridge(options: PreviewOptions): Bridge {
     }
     return ended ? null : { id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle };
   };
-  const sent = new Set<number>();
+  /** What each line was when it was last sent: a line is sent again when its text changes (the formatting writes it again). */
+  const sent = new Map<number, string>();
+  let partialText = "";
   let summarySent = 0;
   let sink: Parameters<Bridge["subscribe"]>[0] | undefined;
   const screenState = query.get("screen");
@@ -127,7 +129,7 @@ function previewBridge(options: PreviewOptions): Bridge {
     async live() {
       const current = await recording();
       const lines = sampleSegments(seconds(), options.marker);
-      lines.forEach(line => sent.add(line.id));
+      lines.forEach(line => sent.set(line.id, line.text));
       // `?names` shows the sample with the voices named. Without it v1 waits for a name with a proposal from the window.
       const named = new URLSearchParams(location.search).has("names");
       const voices: LiveVoices = named
@@ -139,10 +141,17 @@ function previewBridge(options: PreviewOptions): Bridge {
     async subscribe(handlers) {
       sink = handlers;
       timers.push(globalThis.setInterval(() => {
-        const fresh = sampleSegments(seconds(), options.marker).filter(line => !sent.has(line.id));
+        const fresh = sampleSegments(seconds(), options.marker).filter(line => sent.get(line.id) !== line.text);
         if (fresh.length > 0 && paused === null) {
-          fresh.forEach(line => sent.add(line.id));
+          fresh.forEach(line => sent.set(line.id, line.text));
           handlers.transcript({ kind: "segments", meeting, segments: fresh });
+        }
+        // The phrase that is being said shows as provisional text, and the final line takes its place.
+        const partial = paused === null ? samplePartial(seconds(), options.marker) : null;
+        const text = partial?.text ?? "";
+        if (text !== partialText) {
+          partialText = text;
+          handlers.transcript({ kind: "partial", meeting, channel: partial?.channel ?? "others", speaker: partial?.speaker ?? null, text, sinceMs: partial?.sinceMs ?? 0 });
         }
         if (!slideSent && seconds() >= 14 && paused === null) {
           slideSent = true;

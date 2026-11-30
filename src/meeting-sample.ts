@@ -18,11 +18,37 @@ const script: { at: number; speaker: string | null; text: string }[] = [
 
 const item = (text: string, sources: number[], extra: Partial<LiveItem> = {}): LiveItem => ({ text, owner: null, due: null, sources, unsourced: false, ...extra });
 
-/** The lines that have arrived by `seconds`, with the ids that the app gives them. */
+/** How long after a line is final that the formatting writes it again (the sample plays the three layers of a live transcript). */
+export const FORMAT_DELAY_MS = 2500;
+
+/** The phrase as the model writes it down: no punctuation, no leading capital. The formatting gives the script text back. */
+const raw = (text: string): string => text.replace(/[¿?¡!,.]/g, "").replace(/^\p{Lu}/u, letter => letter.toLowerCase());
+
+const segmentOf = (line: (typeof script)[number], index: number, text: string): LiveSegment =>
+  ({ id: index + 1, startMs: (line.at - 1) * 1000 + 200, endMs: line.at * 1000 + 2400, speaker: line.speaker, text });
+
+/**
+ * The lines that have arrived by `seconds`, with the ids that the app gives them. A line is final when it ends, as the model
+ * wrote it, and `FORMAT_DELAY_MS` later it is the formatted text with the same id.
+ */
 export function sampleSegments(seconds: number, marker = ""): LiveSegment[] {
   return script
-    .map((line, index): LiveSegment => ({ id: index + 1, startMs: (line.at - 1) * 1000 + 200, endMs: line.at * 1000 + 2400, speaker: line.speaker, text: line.text + marker }))
+    .map((line, index) => segmentOf(line, index, (seconds * 1000 >= (line.at * 1000 + 2400) + FORMAT_DELAY_MS ? line.text : raw(line.text)) + marker))
     .filter(segment => segment.endMs <= seconds * 1000);
+}
+
+/** The phrase that is being said at `seconds`: the words so far, provisional (as the model writes them), or null between phrases. */
+export function samplePartial(seconds: number, marker = ""): { channel: "you" | "others"; speaker: string | null; text: string; sinceMs: number } | null {
+  const now = seconds * 1000;
+  for (const [index, line] of script.entries()) {
+    const { startMs, endMs } = segmentOf(line, index, "");
+    // The words show a second after the phrase starts, and a pause of 1.5 s ends it (the final text comes at its end).
+    if (now < startMs + 1000 || now >= endMs) continue;
+    const words = raw(line.text).split(" ");
+    const shown = Math.max(1, Math.ceil(words.length * Math.min(1, (now - startMs - 1000) / (endMs - startMs - 1500))));
+    return { channel: line.speaker === "you" ? "you" : "others", speaker: line.speaker, text: words.slice(0, shown).join(" ") + marker, sinceMs: startMs };
+  }
+  return null;
 }
 
 /** The running summary at `seconds`: it grows as the meeting does. */
