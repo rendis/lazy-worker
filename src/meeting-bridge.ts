@@ -6,7 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FloatingMode, FloatingSize, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
-import { sampleNames, samplePartial, sampleSegments, sampleSummary } from "./meeting-sample";
+import { sampleFormatted, sampleNames, samplePartial, sampleSegments, sampleSummary } from "./meeting-sample";
 
 export type Handlers = {
   transcript(event: TranscriptEvent): void;
@@ -113,8 +113,8 @@ function previewBridge(options: PreviewOptions): Bridge {
     }
     return ended ? null : { id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle };
   };
-  /** What each line was when it was last sent: a line is sent again when its text changes (the formatting writes it again). */
-  const sent = new Map<number, string>();
+  const sent = new Set<number>();
+  const sentFormatted = new Set<number>();
   let partialText = "";
   let summarySent = 0;
   let sink: Parameters<Bridge["subscribe"]>[0] | undefined;
@@ -129,22 +129,30 @@ function previewBridge(options: PreviewOptions): Bridge {
     async live() {
       const current = await recording();
       const lines = sampleSegments(seconds(), options.marker);
-      lines.forEach(line => sent.set(line.id, line.text));
+      lines.forEach(line => sent.add(line.id));
+      const formatted = sampleFormatted(seconds(), options.marker);
+      formatted.forEach(line => sentFormatted.add(line.id));
       // `?names` shows the sample with the voices named. Without it v1 waits for a name with a proposal from the window.
       const named = new URLSearchParams(location.search).has("names");
       const voices: LiveVoices = named
         ? { names: Object.fromEntries(sampleNames), known: [], proposals: {} }
         : { names: {}, known: [], proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } };
-      return { recording: current, window: frame, segments: lines, summary: sampleSummary(seconds()), marks: [...marks], notes: "", voices, pictures: seconds() >= 14 ? (slideSent = true, [slide]) : [], screen };
+      return { recording: current, window: frame, segments: lines, formatted, summary: sampleSummary(seconds()), marks: [...marks], notes: "", voices, pictures: seconds() >= 14 ? (slideSent = true, [slide]) : [], screen };
     },
     recording,
     async subscribe(handlers) {
       sink = handlers;
       timers.push(globalThis.setInterval(() => {
-        const fresh = sampleSegments(seconds(), options.marker).filter(line => sent.get(line.id) !== line.text);
+        const fresh = sampleSegments(seconds(), options.marker).filter(line => !sent.has(line.id));
         if (fresh.length > 0 && paused === null) {
-          fresh.forEach(line => sent.set(line.id, line.text));
+          fresh.forEach(line => sent.add(line.id));
           handlers.transcript({ kind: "segments", meeting, segments: fresh });
+        }
+        // The formatting comes later, apart from the lines, and a view shows it in place.
+        const masks = sampleFormatted(seconds(), options.marker).filter(line => !sentFormatted.has(line.id));
+        if (masks.length > 0 && paused === null) {
+          masks.forEach(line => sentFormatted.add(line.id));
+          handlers.transcript({ kind: "formatted", meeting, lines: masks });
         }
         // The phrase that is being said shows as provisional text, and the final line takes its place.
         const partial = paused === null ? samplePartial(seconds(), options.marker) : null;

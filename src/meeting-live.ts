@@ -21,11 +21,13 @@ import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 export type Layer = "partial" | "final" | "formatted";
 
 /**
- * A line of the transcript, as `meetings::vault::Segment` sends it. A new event with the same id replaces it. `original`
- * is the real text when `text` is the formatted one (a view that is not told keeps the first text it saw as the original).
- * `slot` and `layer` are set by `LiveModel` for the views, never by the app.
+ * A line of the transcript, as `meetings::vault::Segment` sends it: always the real text, which the sources of the summary
+ * cite. A new event with the same id replaces it (a speaker that changed). The formatted text of a line comes apart, as
+ * `{id, text}` (`FormattedLine`). `slot` and `layer` are set by `LiveModel` for the views, never by the app.
  */
-export type LiveSegment = { id: number; startMs: number; endMs: number; speaker: string | null; text: string; original?: string; slot?: number; layer?: Layer };
+export type LiveSegment = { id: number; startMs: number; endMs: number; speaker: string | null; text: string; slot?: number; layer?: Layer };
+/** The text of a line after the formatting: a mask over the real text of the line with the same id. */
+export type FormattedLine = { id: number; text: string };
 /** One thing the summary says, with the ids of the lines it comes from. */
 export type LiveItem = { text: string; owner: string | null; due: string | null; sources: number[]; unsourced: boolean };
 export type LiveSummary = {
@@ -62,6 +64,8 @@ export type LiveState = {
   recording: LiveRecording | null;
   window: WindowState;
   segments: LiveSegment[];
+  /** The formatted text of lines, when the app has some (`meetings::summary::Event::Formatted` says the rest as it comes). */
+  formatted?: FormattedLine[];
   summary: LiveSummary | null;
   marks: number[];
   notes: string;
@@ -72,6 +76,8 @@ export type LiveState = {
 export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "done";
 export type TranscriptEvent =
   | { kind: "segments"; meeting: string; segments: LiveSegment[] }
+  /** Lines that the formatting wrote: a view shows each one in place of the line with the same id. */
+  | { kind: "formatted"; meeting: string; lines: FormattedLine[] }
   /** The words of the phrase that a channel is saying now (provisional): each one replaces the last, and an empty `text` clears it. */
   | { kind: "partial"; meeting: string; channel: "you" | "others"; speaker: string | null; text: string; sinceMs: number }
   | { kind: "state"; meeting: string; state: TranscriptState };
@@ -172,8 +178,8 @@ export class LiveModel {
   screen: LiveScreen = { state: "idle" };
   /** The provisional text of each channel, if it shows. Kept in memory only, like everything here. */
   private partials = new Map<"you" | "others", Provisional>();
-  /** The first text of each line the page saw, so a later text of the same id (formatted) can be told from it. */
-  private firsts = new Map<number, string>();
+  /** The formatted text of each line that has one. */
+  private masks = new Map<number, string>();
   /** The place on screen of a final line that took over a provisional phrase. */
   private slots = new Map<number, number>();
   private nextSlot = 0;
@@ -196,7 +202,7 @@ export class LiveModel {
     if (next !== this.meeting) {
       this.segments.clear();
       this.partials.clear();
-      this.firsts.clear();
+      this.masks.clear();
       this.slots.clear();
       this.summary = null;
       this.summaryAt = null;
@@ -212,7 +218,8 @@ export class LiveModel {
     }
     this.meeting = next;
     this.recording = state.recording;
-    for (const segment of state.segments) this.keep(segment);
+    for (const segment of state.segments) this.segments.set(segment.id, segment);
+    for (const line of state.formatted ?? []) this.masks.set(line.id, line.text);
     if (state.summary) {
       this.summary = state.summary;
       this.summaryAt ??= state.summary.updatedAt * 1000;
@@ -260,8 +267,10 @@ export class LiveModel {
     this.meeting ??= event.meeting;
     if (event.kind === "segments") {
       this.adopt(event.segments);
-      // A line with the same id replaces the raw one (the formatting writes it again).
-      for (const segment of event.segments) this.keep(segment);
+      // A line with the same id replaces the one before it (a speaker that changed).
+      for (const segment of event.segments) this.segments.set(segment.id, segment);
+    } else if (event.kind === "formatted") {
+      for (const line of event.lines) this.masks.set(line.id, line.text);
     } else if (event.kind === "partial") {
       if (event.text.trim() === "") this.partials.delete(event.channel);
       else {
@@ -305,12 +314,6 @@ export class LiveModel {
     this.changed();
   }
 
-  /** Stores a line, and remembers the first text of its id: the original of a line that the formatting writes again. */
-  private keep(segment: LiveSegment): void {
-    if (!this.firsts.has(segment.id)) this.firsts.set(segment.id, segment.original ?? segment.text);
-    this.segments.set(segment.id, segment);
-  }
-
   /**
    * Final lines that arrive while a channel shows provisional text: the first new line of that channel that starts near
    * the phrase takes the phrase's place on screen (`slot`), so the text changes layer in place and nothing jumps.
@@ -331,7 +334,8 @@ export class LiveModel {
   }
 
   private isFormatted(segment: LiveSegment): boolean {
-    return (segment.original ?? this.firsts.get(segment.id) ?? segment.text) !== segment.text;
+    const mask = this.masks.get(segment.id);
+    return mask !== undefined && mask.trim() !== "" && mask !== segment.text;
   }
 
   get showOriginal(): boolean {
@@ -348,9 +352,8 @@ export class LiveModel {
   lines(settled = false): LiveSegment[] {
     const out: LiveSegment[] = [];
     for (const segment of this.segments.values()) {
-      const formatted = this.isFormatted(segment);
-      const text = formatted && this.original ? segment.original ?? this.firsts.get(segment.id) ?? segment.text : segment.text;
-      out.push({ ...segment, text, slot: this.slots.get(segment.id), layer: formatted && !this.original ? "formatted" : "final" });
+      const masked = this.isFormatted(segment) && !this.original;
+      out.push({ ...segment, text: masked ? this.masks.get(segment.id)! : segment.text, slot: this.slots.get(segment.id), layer: masked ? "formatted" : "final" });
     }
     if (!settled) {
       for (const partial of this.partials.values()) {
