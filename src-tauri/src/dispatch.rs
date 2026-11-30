@@ -483,6 +483,8 @@ pub enum Request {
     HideMeetingWindow,
     /// "Abrir": the panel comes forward and opens the meeting.
     OpenMeetingInApp { id: String },
+    /// Opens System Settings where the person allows Lazy Worker to record system audio. It changes nothing.
+    OpenMeetingAudioSettings,
     /// The answer to the prompt that detection shows: record this meeting, or not now.
     AnswerMeetingPrompt { record: bool },
     SaveMeetingsSettings { settings: meetings::Settings },
@@ -770,6 +772,7 @@ impl Request {
             | Self::ShowMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
+            | Self::OpenMeetingAudioSettings
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -985,6 +988,7 @@ impl Request {
             | Self::ShowMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
+            | Self::OpenMeetingAudioSettings
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -1211,6 +1215,7 @@ impl Request {
             | Self::ShowMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
+            | Self::OpenMeetingAudioSettings
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -1398,6 +1403,7 @@ fn floating_may(request: &Request) -> bool {
             | Request::SetMeetingWindow { .. }
             | Request::HideMeetingWindow
             | Request::OpenMeetingInApp { .. }
+            | Request::OpenMeetingAudioSettings
     )
 }
 
@@ -2665,6 +2671,7 @@ async fn run(
             meetings::export_to_file(app, controller, &id, language)
         }
         request @ (Request::GetMeetingsState
+        | Request::OpenMeetingAudioSettings
         | Request::StartMeetingRecording
         | Request::StopMeetingRecording
         | Request::PauseMeetingRecording { .. }

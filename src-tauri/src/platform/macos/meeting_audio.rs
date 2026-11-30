@@ -64,6 +64,17 @@ impl MeetingAudio for Helper {
         });
         Ok(Box::new(Session { stdin: Mutex::new(Some(stdin)), messages: Mutex::new(receiver), child: Mutex::new(child) }))
     }
+
+    /// Privacy & Security, at "Screen & System Audio Recording" (the permission of the process tap). macOS has no
+    /// public list of these anchors; one it does not know still opens Privacy & Security.
+    fn open_permission_settings(&self) -> Result<(), Code> {
+        let opened = crate::spawn::command("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")
+            .stdin(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if opened { Ok(()) } else { Err("privacySettingsFailed") }
+    }
 }
 
 struct Session {
@@ -197,6 +208,7 @@ fn event(payload: &[u8]) -> Option<Event> {
             let code = match value["code"].as_str()? {
                 "microphoneDenied" => "meetingsMicrophoneDenied",
                 "microphoneUnavailable" => "meetingsMicrophoneUnavailable",
+                "meetingSilent" => "meetingsAudioSilent",
                 // The program of the meeting has no audio yet. The helper tries again by itself.
                 "noProcess" => return None,
                 _ => FAILED,
@@ -265,6 +277,7 @@ mod tests {
         bytes.extend(json(r#"{"event":"rebuilt","channel":"meeting","reason":"silence"}"#));
         bytes.extend(json(r#"{"event":"failed","channel":"microphone","code":"microphoneDenied"}"#));
         bytes.extend(json(r#"{"event":"failed","channel":"meeting","code":"aggregateFailed"}"#));
+        bytes.extend(json(r#"{"event":"failed","channel":"meeting","code":"meetingSilent"}"#));
         let mut input = Cursor::new(bytes);
         let mut events = Vec::new();
         while let Some(Message::Event(event)) = read_message(&mut input).unwrap() {
@@ -279,6 +292,7 @@ mod tests {
                 Event::Rebuilt(Channel::Meeting),
                 Event::Failed(Channel::Microphone, "meetingsMicrophoneDenied"),
                 Event::Failed(Channel::Meeting, FAILED),
+                Event::Failed(Channel::Meeting, "meetingsAudioSilent"),
             ]
         );
     }

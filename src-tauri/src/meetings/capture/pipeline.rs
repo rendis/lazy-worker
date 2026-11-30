@@ -24,6 +24,8 @@ const RATE: u64 = SAMPLE_RATE as u64;
 const TOLERANCE: u64 = RATE * 40 / 1000;
 /// A hole shorter than this is filled with silence and not announced. A longer one is a `Gap`.
 const GAP_MIN: u64 = RATE / 5;
+/// After a hole of this length (1 s) the echo canceller starts again: the delay that it learned may not hold.
+const RESET_MIN: u64 = RATE;
 /// A hole longer than this is not filled: the lane starts again (a long pause of the helper, not a short loss).
 const FILL_MAX: u64 = RATE * 5;
 /// When one channel has this much more audio than the other, the other is late: it gets silence to catch up.
@@ -63,11 +65,18 @@ pub struct Pipeline {
     lanes: [Lane; 2],
     /// The latest index received on either channel.
     heard_to: u64,
+    /// A hole in the audio came in: the canceller starts again before the next frame.
+    echo_reset: bool,
 }
 
 impl Pipeline {
     pub fn new(canceller: Box<dyn EchoCanceller>) -> Self {
-        Self { canceller, cancelling: true, origin_ns: None, clock: None, lanes: [Lane::default(), Lane::default()], heard_to: 0 }
+        Self { canceller, cancelling: true, origin_ns: None, clock: None, lanes: [Lane::default(), Lane::default()], heard_to: 0, echo_reset: false }
+    }
+
+    /// The canceller refused frames for too long, so the microphone goes out as it came.
+    pub fn echo_failed(&self) -> bool {
+        self.canceller.failed()
     }
 
     /// The route changed: with headphones there is no echo to remove, and the canceller would cut the person's own
@@ -149,6 +158,8 @@ impl Pipeline {
             // The hole is counted from the last real sample, so silence that a late channel got is part of it.
             if lane.heard && start > lane.real_end + GAP_MIN {
                 signals.push(Signal::Gap { speaker, start_ms: ms(lane.real_end), ms: ms(start - lane.real_end) });
+                // A short hole leaves the learned delay as it was. A long one means a route changed.
+                self.echo_reset |= start - lane.real_end >= RESET_MIN;
             }
             if start > end + TOLERANCE {
                 let missing = start - end;
@@ -203,9 +214,11 @@ impl Pipeline {
             let Some(clock) = self.clock else { break };
             let far: Vec<f32> = self.lanes[1].buffer.drain(..FRAME).collect();
             let mut near: Vec<f32> = self.lanes[0].buffer.drain(..FRAME).collect();
-            if self.cancelling {
-                self.canceller.process(&far, &mut near);
+            // Audio went missing since the last frame: what the canceller learned of the room no longer holds.
+            if std::mem::take(&mut self.echo_reset) {
+                self.canceller.reset();
             }
+            self.canceller.process(&far, &mut near, self.cancelling);
             self.clock = Some(clock + FRAME as u64);
             for (which, frame) in [(0, near), (1, far)] {
                 let lane = &mut self.lanes[which];
@@ -412,6 +425,77 @@ mod tests {
         assert!(total <= 2 * RATE as usize, "the pause was not filled: {total} samples");
         let last = frames.iter().filter(|frame| frame.speaker == Speaker::You).last().unwrap();
         assert!(last.start_ms >= 599_000, "the clock went on through the pause: {}", last.start_ms);
+    }
+
+    /// A canceller that counts what the pipeline asks of it.
+    #[derive(Default)]
+    struct Spy {
+        calls: std::sync::Arc<std::sync::Mutex<(usize, usize, usize)>>,
+    }
+
+    impl EchoCanceller for Spy {
+        fn process(&mut self, _far: &[f32], _near: &mut [f32], cancel: bool) {
+            let mut calls = self.calls.lock().unwrap();
+            calls.0 += 1;
+            calls.1 += usize::from(cancel);
+        }
+        fn reset(&mut self) {
+            self.calls.lock().unwrap().2 += 1;
+        }
+    }
+
+    #[test]
+    fn with_headphones_the_canceller_still_hears_the_meeting_but_does_not_clean_the_microphone() {
+        let spy = Spy::default();
+        let calls = spy.calls.clone();
+        let mut pipeline = Pipeline::new(Box::new(spy));
+        pipeline.set_route(Route { headphones: true, ..Route::default() });
+        let second = vec![0.2f32; RATE as usize];
+        feed(&mut pipeline, &[(Channel::Microphone, 0, &second), (Channel::Meeting, 0, &second)]);
+        let (all, cleaning, _) = *calls.lock().unwrap();
+        assert!(all >= 90, "every frame went through the canceller: {all}");
+        assert_eq!(cleaning, 0);
+    }
+
+    #[test]
+    fn a_hole_of_a_second_starts_the_canceller_again_and_a_short_one_does_not() {
+        let spy = Spy::default();
+        let calls = spy.calls.clone();
+        let mut pipeline = Pipeline::new(Box::new(spy));
+        let half = vec![0.1f32; (RATE / 2) as usize];
+        // A hole of 400 ms, then one of 2 s, on the meeting lane.
+        feed(&mut pipeline, &[(Channel::Microphone, 0, &vec![0.1; (RATE * 4) as usize]), (Channel::Meeting, 0, &half), (Channel::Meeting, 900, &half), (Channel::Meeting, 3400, &half)]);
+        assert_eq!(calls.lock().unwrap().2, 1, "only the long hole resets it");
+    }
+
+    #[test]
+    fn a_canceller_that_refuses_frames_leaves_them_as_they_came() {
+        struct Broken;
+        impl EchoCanceller for Broken {
+            fn process(&mut self, _far: &[f32], _near: &mut [f32], _cancel: bool) {}
+            fn failed(&self) -> bool {
+                true
+            }
+        }
+        let mut pipeline = Pipeline::new(Box::new(Broken));
+        assert!(pipeline.echo_failed());
+        let microphone = vec![0.3f32; RATE as usize];
+        let signals = feed(&mut pipeline, &[(Channel::Microphone, 0, &microphone), (Channel::Meeting, 0, &microphone)]);
+        let (_, you) = collect(&signals, Speaker::You);
+        assert!(you.iter().all(|sample| (sample - 0.3).abs() < 1e-6));
+    }
+
+    #[test]
+    fn the_engine_takes_a_wrong_length_without_a_panic_and_a_run_of_refusals_makes_it_fail() {
+        let mut engine = Aec3::new().unwrap();
+        let mut near = vec![0.1f32; 100];
+        engine.process(&[0.0; 160], &mut near, true);
+        assert_eq!(near, vec![0.1f32; 100]);
+        assert!(!engine.failed());
+        engine.refusals = crate::meetings::capture::echo::REFUSALS_MAX;
+        assert!(engine.failed());
+        engine.reset();
+        assert!(!engine.failed(), "a new engine starts clean");
     }
 
     #[test]

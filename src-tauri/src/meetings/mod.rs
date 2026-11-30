@@ -245,6 +245,10 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             recorder_of(controller)?.stop();
             Ok(Value::Null)
         }
+        OpenMeetingAudioSettings => {
+            recorder_of(controller)?.open_audio_settings()?;
+            Ok(Value::Null)
+        }
         PauseMeetingRecording { paused } => {
             recorder_of(controller)?.pause(paused)?;
             Ok(Value::Null)
