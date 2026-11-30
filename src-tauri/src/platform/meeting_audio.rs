@@ -74,6 +74,9 @@ pub enum Event {
     Started,
     /// The adapter set a channel up again, for example because a headset joined. Some audio may be missing.
     Rebuilt(Channel),
+    /// The input device that the microphone records from: its name (never content) and whether it follows the program
+    /// of the meeting (`true`) or the system's default input (`false`).
+    Input { name: String, followed: bool },
     /// A channel cannot be heard. `Code` is a message key of the webview.
     Failed(Channel, Code),
 }
