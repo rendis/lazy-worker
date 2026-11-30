@@ -11,11 +11,13 @@ mod jobs;
 pub mod local;
 mod login_item;
 mod meeting_audio;
+pub mod meeting_window;
 mod meetings;
 mod notifier;
 mod power;
 mod processes;
 mod screen;
+mod screen_cover;
 mod secrets;
 mod session_activity;
 mod settings;
@@ -50,6 +52,8 @@ pub fn system() -> System {
         settings: settings::adapter(),
         meeting_support,
         meeting_audio: meeting_audio::adapter(),
+        floating_window: meeting_window::adapter(),
+        screen_cover: screen_cover::adapter(),
         transcriber: transcriber::adapter(),
         language_model: language_model::adapter(),
         verification: verification::adapter(),

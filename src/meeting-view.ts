@@ -1,0 +1,289 @@
+import "./meeting-live.css";
+import { createBridge, type Bridge } from "./meeting-bridge";
+import { fill, h, icon, setAttribute, setText } from "./dom";
+import {
+  ago, clock, LiveModel, markedIds, summaryDrawer, transcriptDrawer, type LiveRecording,
+} from "./meeting-live";
+import { messages, type Language, type Message } from "./messages";
+import { sampleNames } from "./meeting-sample";
+
+/**
+ * The live view of the panel (storytelling section 6): the transcript on the left, the running summary on the right
+ * with the person's notes under it, and a divider to drag between them. It shows in the Reuniones tab while a meeting
+ * runs ("En curso"), and it never exists in a window that controls another device: a remote window gets no live text
+ * (`getMeetingLive` is Local-only).
+ *
+ * The text of the meeting lives in `LiveModel`. The notes are the person's own text: they are saved to the vault a
+ * moment after the person stops typing, and not anywhere else. Only the position of the divider is kept in the
+ * browser's storage, as a number.
+ */
+type Host = {
+  translate(key: Message): string;
+  language(): Language;
+  refreshIcons(): void;
+  /** The recording state of this device, read again by the tool when it ends or starts. */
+  recordingChanged(): void;
+  fail(error: unknown): void;
+  /** Stops the recording. */
+  stop(): Promise<void>;
+  /** What the preview reads as the recording (the browser preview has no app). */
+  previewRecording?: () => Promise<LiveRecording | null>;
+};
+
+const SPLIT_KEY = "lazy-worker-live-split";
+/** The transcript takes this share of the width at first, and at least and at most this much when the person drags. */
+const SPLIT = { start: 0.56, least: 0.3, most: 0.75 };
+const NOTES_DELAY = 1200;
+const POLL_MS = 2000;
+
+function savedSplit(): number {
+  try {
+    const value = Number(localStorage.getItem(SPLIT_KEY));
+    return value >= SPLIT.least && value <= SPLIT.most ? value : SPLIT.start;
+  } catch {
+    return SPLIT.start;
+  }
+}
+
+export function mountLiveView(host: Host, bridge: Bridge = createBridge({ recording: host.previewRecording })) {
+  const t = host.translate;
+  const model = new LiveModel();
+  if (new URLSearchParams(location.search).has("names")) model.names = sampleNames;
+  let readAt = Date.now();
+  let shown = false;
+  let poller = 0;
+  let unsubscribe: (() => void) | undefined;
+  let notesTimer = 0;
+  let notesDirty = false;
+  let markedUntil = 0;
+
+  // --- The top line ------------------------------------------------------------------------------------------------
+
+  const dot = h("span", { class: "live-dot", "aria-hidden": "true" });
+  const timer = h("time", { class: "live-time" });
+  const word = h("strong", {});
+  const title = h("span", { class: "live-title", role: "status" }, dot, word, h("span", { class: "live-sep", "aria-hidden": "true" }, "·"), timer);
+
+  /** A button with an icon and a word, as the header actions of the app draw them. */
+  function action(glyph: string, key: Message, run: () => Promise<void>, kind = ""): { root: HTMLButtonElement; word: HTMLElement } {
+    const label = h("span", {}, t(key));
+    const root = h("button", { type: "button", class: `access-action live-action ${kind || "outline"}` }, icon(glyph), label);
+    root.addEventListener("click", () => {
+      run().catch((error: unknown) => host.fail(error));
+    });
+    return { root, word: label };
+  }
+
+  const mark = action("bookmark", "liveMark", async () => {
+    await bridge.mark();
+    model.mark(Math.round(seconds() * 1000));
+    markedUntil = Date.now() + 1600;
+    render();
+    setTimeout(render, 1700);
+  });
+  const pauseLabel = action("pause", "livePause", async () => {
+    await bridge.pause(!model.recording?.paused);
+    await poll();
+  });
+  const stop = action("square", "liveStop", async () => {
+    await flushNotes();
+    await host.stop();
+    await poll();
+  }, "live-stop");
+  const windowButton = h("button", { type: "button", class: "icon-button live-window-button", "aria-label": t("liveShowWindow") }, icon("picture-in-picture-2"));
+  windowButton.dataset.tip = t("liveShowWindow");
+  windowButton.addEventListener("click", () => {
+    bridge.show().catch((error: unknown) => host.fail(error));
+  });
+  const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
+  const top = h("div", { class: "live-top" }, title, h("span", { class: "live-actions" }, windowTip, mark.root, pauseLabel.root, stop.root));
+
+  // --- The panes ---------------------------------------------------------------------------------------------------
+
+  const transcript = h("div", { class: "live-transcript", role: "log", "aria-live": "off" });
+  const scroll = h("div", { class: "live-scroll" }, transcript);
+  const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
+  const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
+    h("h2", { id: "live-transcript-title" }, t("liveTranscript")), scroll, listening);
+
+  const summaryBody = h("div", { class: "live-summary" });
+  const age = h("span", { class: "live-age" });
+  const refresh = h("button", { type: "button", class: "icon-button", "aria-label": t("liveRefresh") }, icon("refresh-cw"));
+  refresh.dataset.tip = t("liveRefresh");
+  refresh.addEventListener("click", () => {
+    if (model.meeting) bridge.refreshSummary(model.meeting).catch((error: unknown) => host.fail(error));
+  });
+  const notes = h("textarea", { class: "live-notes", rows: "5", spellcheck: "true", placeholder: t("liveNotesPlaceholder"), "aria-labelledby": "live-notes-title" });
+  const notesState = h("span", { class: "live-notes-state", role: "status" });
+  notes.addEventListener("input", () => {
+    notesDirty = true;
+    setText(notesState, "");
+    window.clearTimeout(notesTimer);
+    notesTimer = window.setTimeout(() => void flushNotes().catch((error: unknown) => host.fail(error)), NOTES_DELAY);
+  });
+  notes.addEventListener("blur", () => void flushNotes().catch((error: unknown) => host.fail(error)));
+  const right = h("section", { class: "live-pane live-pane-right", "aria-labelledby": "live-summary-title" },
+    h("div", { class: "live-heading-row" }, h("h2", { id: "live-summary-title" }, t("liveSummaryLive")), age, h("span", { class: "tip live-refresh-tip", "data-tip-text": "liveRefresh" }, refresh)),
+    h("div", { class: "live-scroll live-summary-scroll" }, summaryBody),
+    h("div", { class: "live-heading-row live-notes-head" }, h("h2", { id: "live-notes-title" }, t("liveNotes")), notesState),
+    notes);
+
+  const divider = h("div", { class: "live-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0", "aria-label": t("liveDivider") });
+  const panes = h("div", { class: "live-panes" }, left, divider, right);
+  const root = h("div", { class: "live", hidden: true }, top, panes);
+  root.setAttribute("aria-label", t("liveInProgress"));
+
+  let split = savedSplit();
+  const place = (value: number, keep = false) => {
+    split = Math.min(SPLIT.most, Math.max(SPLIT.least, value));
+    panes.style.setProperty("--split", `${(split * 100).toFixed(2)}%`);
+    setAttribute(divider, "aria-valuenow", String(Math.round(split * 100)));
+    if (keep) {
+      try {
+        localStorage.setItem(SPLIT_KEY, String(split));
+      } catch {
+        // The divider only goes back to its first place next time.
+      }
+    }
+  };
+  place(split);
+  divider.addEventListener("pointerdown", event => {
+    divider.setPointerCapture(event.pointerId);
+    divider.dataset.dragging = "";
+    const box = panes.getBoundingClientRect();
+    const move = (at: PointerEvent) => place((at.clientX - box.left) / box.width);
+    const end = () => {
+      divider.removeEventListener("pointermove", move);
+      divider.removeEventListener("pointerup", end);
+      divider.removeEventListener("pointercancel", end);
+      delete divider.dataset.dragging;
+      place(split, true);
+    };
+    divider.addEventListener("pointermove", move);
+    divider.addEventListener("pointerup", end);
+    divider.addEventListener("pointercancel", end);
+  });
+  divider.addEventListener("keydown", event => {
+    const step = event.key === "ArrowLeft" ? -0.03 : event.key === "ArrowRight" ? 0.03 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    place(split + step, true);
+  });
+
+  // The list follows the newest turn unless the person scrolls back; it follows again when they stop touching it.
+  let following = true;
+  let touched = 0;
+  const bottom = () => scroll.scrollHeight - scroll.clientHeight;
+  for (const event of ["wheel", "pointerdown", "touchstart"] as const) scroll.addEventListener(event, () => { touched = Date.now(); }, { passive: true });
+  scroll.addEventListener("scroll", () => {
+    if (Date.now() - touched < 4000) following = bottom() - scroll.scrollTop < 24;
+  });
+
+  const drawTranscript = transcriptDrawer(transcript);
+  const drawSummary = summaryDrawer(summaryBody);
+
+  // --- State -------------------------------------------------------------------------------------------------------
+
+  function seconds(): number {
+    const recording = model.recording;
+    return recording ? recording.seconds + (recording.paused ? 0 : (Date.now() - readAt) / 1000) : 0;
+  }
+
+  function render(): void {
+    if (!shown) return;
+    const recording = model.recording;
+    setText(word, t("liveInProgress"));
+    setText(timer, clock(seconds()));
+    root.dataset.paused = String(!!recording?.paused);
+    drawTranscript(model.turns, { translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks) });
+    if (following) scroll.scrollTo({ top: bottom() });
+    const paused = !!recording?.paused;
+    const states: Record<string, Message> = { loading: "liveStateLoading", behind: "liveStateBehind", unavailable: "liveStateUnavailable" };
+    // A warning of the recording (a closed lid with the built-in microphone) says so where the person is looking.
+    const code = recording?.warning;
+    const note = paused ? t("livePausedListening")
+      : code && code in messages.en ? t(code as Message)
+      : model.transcription && states[model.transcription] ? t(states[model.transcription]) : t("liveListening");
+    setText(listening.lastElementChild as HTMLElement, note);
+    listening.dataset.paused = String(paused || model.transcription === "unavailable");
+    const working = model.working.running || model.working.final;
+    refresh.disabled = working || !model.meeting;
+    refresh.dataset.busy = String(working);
+    setText(age, working ? t("liveUpdating") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
+    if (drawSummary(model.summary, t, t("liveEmptySummary"))) host.refreshIcons();
+    setText(pauseLabel.word, t(paused ? "liveResume" : "livePause"));
+    pauseLabel.root.dataset.paused = String(paused);
+    pauseLabel.root.querySelector("svg, i")?.setAttribute("data-lucide", paused ? "play" : "pause");
+    setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMark"));
+    mark.root.dataset.done = String(Date.now() < markedUntil);
+    for (const button of [mark.root, pauseLabel.root, stop.root]) button.disabled = !recording;
+  }
+
+  /** Saves the notes to the vault, when the person changed them. */
+  async function flushNotes(): Promise<void> {
+    window.clearTimeout(notesTimer);
+    if (!notesDirty || !model.meeting) return;
+    notesDirty = false;
+    await bridge.saveNotes(model.meeting, notes.value);
+    setText(notesState, t("liveNotesSaved"));
+  }
+
+  async function poll(): Promise<void> {
+    const before = model.recording?.id ?? null;
+    const recording = await bridge.recording();
+    readAt = Date.now();
+    model.setRecording(recording);
+    if ((recording?.id ?? null) !== before) host.recordingChanged();
+    if (!recording) await flushNotes().catch(() => {});
+    render();
+  }
+
+  async function begin(): Promise<void> {
+    const state = await bridge.live();
+    model.load(state);
+    readAt = Date.now();
+    if (!notesDirty) notes.value = state.notes;
+    unsubscribe = await bridge.subscribe({ transcript: event => model.transcript(event), summary: event => model.summaryEvent(event), window: () => {} });
+    following = true;
+    render();
+    window.clearInterval(poller);
+    poller = window.setInterval(() => {
+      poll().catch(() => {});
+      if (!following && Date.now() - touched > 4000) {
+        following = true;
+        scroll.scrollTo({ top: bottom() });
+      }
+    }, POLL_MS);
+  }
+
+  function end(): void {
+    window.clearInterval(poller);
+    unsubscribe?.();
+    unsubscribe = undefined;
+  }
+
+  model.onChange(render);
+  setInterval(() => {
+    if (shown) setText(timer, clock(seconds()));
+  }, 1000);
+
+  return {
+    root,
+    /** Shows the live view while a recording runs, and reads its lines. It stops listening when the recording is over. */
+    async show(on: boolean): Promise<void> {
+      if (on === shown) return;
+      shown = on;
+      root.hidden = !on;
+      if (on) {
+        await begin();
+        host.refreshIcons();
+      } else {
+        await flushNotes().catch(() => {});
+        end();
+      }
+    },
+    retranslate(): void {
+      render();
+    },
+  };
+}

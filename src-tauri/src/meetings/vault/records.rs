@@ -17,6 +17,7 @@ pub const NOTES: u8 = 4;
 pub const PICTURE: u8 = 5;
 pub const VOICEPRINT: u8 = 6;
 pub const FOLDERS: u8 = 7;
+pub const MARKS: u8 = 8;
 
 /// What stays of a meeting when only its summary is kept.
 pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, NOTES];
@@ -102,6 +103,8 @@ pub struct Meeting {
     pub summary: Option<Value>,
     pub notes: String,
     pub pictures: Vec<PictureInfo>,
+    /// The moments that the person marked, in milliseconds on the meeting clock.
+    pub marks: Vec<u64>,
 }
 
 pub fn encode<T: Serialize>(value: &T) -> Vec<u8> {

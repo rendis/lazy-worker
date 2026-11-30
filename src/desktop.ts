@@ -1849,6 +1849,10 @@ export const desktop = {
   async onNotificationOpen(open: (route: string) => void): Promise<void> {
     if (native) await listen<string>("notification-open", event => open(event.payload));
   },
+  /** Calls `open` when the floating window of a recording asks the panel to open its meeting. */
+  async onMeetingOpen(open: (meeting: string) => void): Promise<void> {
+    if (native) await listen<{ id: string }>("meeting-open", event => open(event.payload.id));
+  },
   async savePinnedTools(tools: ToolId[]): Promise<void> {
     if (native) return call("setPinnedTools", { tools });
     savePreview(current => ({ ...current, pinned: [...tools] }));

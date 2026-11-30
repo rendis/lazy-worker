@@ -75,6 +75,8 @@ struct Active {
     /// The program that started it, so the recording ends with its call.
     app: Option<&'static KnownApp>,
     warning: Option<Code>,
+    /// The moments that the person marked, in milliseconds on the meeting clock (the time since the recording began).
+    marks: Vec<u64>,
     /// Holds the vault open.
     _guard: RecordingGuard,
 }
@@ -214,6 +216,18 @@ impl Recorder {
         Ok(())
     }
 
+    /// "Marcar": keeps this moment. The summary always covers the lines around a marked moment. A pause counts on the
+    /// meeting clock, so a mark after one still lands on the right lines.
+    pub fn mark(&self) -> Result<(), Code> {
+        let (id, marks) = {
+            let mut shared = self.shared.lock().unwrap();
+            let active = shared.recording.as_mut().ok_or("meetingNoRecording")?;
+            active.marks.push(u64::try_from(active.started.elapsed().as_millis()).unwrap_or(u64::MAX));
+            (active.id.clone(), active.marks.clone())
+        };
+        self.vault.put_marks(&id, &marks)
+    }
+
     /// The answer to the question of the detector.
     pub fn answer(self: &Arc<Self>, record: bool) {
         self.send(Control::Answer(record));
@@ -254,7 +268,7 @@ impl Recorder {
             return Err(BUSY);
         }
         shared.error = None;
-        shared.recording = Some(Active { id, meta, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, _guard: guard });
+        shared.recording = Some(Active { id, meta, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, marks: Vec::new(), _guard: guard });
         drop(shared);
         self.host().changed();
         Ok(())

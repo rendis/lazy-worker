@@ -80,7 +80,7 @@ fn the_real_local_model_formats_and_summarizes_a_short_meeting() {
     // The final summary, with a line in the transcript that tries to give orders.
     let lines: Vec<String> = segments.iter().map(line).collect();
     let started = Instant::now();
-    let done = session.complete(&prompt::summary(SummaryLanguage::Es, &lines).local_parts(), 1500).expect("a summary pass");
+    let done = session.complete(&prompt::summary(SummaryLanguage::Es, &lines, &[]).local_parts(), 1500).expect("a summary pass");
     eprintln!("summary pass ({} prompt tokens, {} output tokens): {:.1} s\n{}", done.prompt_tokens, done.output_tokens, started.elapsed().as_secs_f32(), done.text);
     let summary = prompt::parse(&done.text, &known, false, 0).expect("the model answered with the JSON object");
     eprintln!("title: {:?}; dropped sources: {}", summary.title, summary.dropped_sources);

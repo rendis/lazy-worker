@@ -34,6 +34,8 @@ pub fn system() -> System {
         settings: settings(),
         meeting_support: meeting_support(),
         meeting_audio: meeting_audio(),
+        floating_window: Arc::new(Unsupported),
+        screen_cover: Arc::new(Unsupported),
         transcriber: transcriber(),
         language_model: language_model(),
         verification: verification(),
@@ -359,6 +361,22 @@ impl MeetingSupport for Unsupported {
     }
 }
 
+impl FloatingWindow for Unsupported {
+    fn float(&self, _: Native) -> Result<Look, Code> {
+        Err(UNSUPPORTED)
+    }
+
+    fn present(&self, _: Native, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl ScreenCover for Unsupported {
+    fn watch(&self, _: CoverReport) -> Result<Box<dyn Watching>, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
 impl MeetingAudio for Unsupported {
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
         Err(UNSUPPORTED)
@@ -405,6 +423,15 @@ pub mod local {
 
     pub fn peer(_: &LocalStream) -> Option<Peer> {
         None
+    }
+}
+
+/// The native window of a system without an adapter: none, so the closure never runs.
+pub mod meeting_window {
+    use super::super::{meeting_window::Native, Code, UNSUPPORTED};
+
+    pub fn with_native(_: &tauri::WebviewWindow, _: impl FnOnce(Native) + Send + 'static) -> Result<(), Code> {
+        Err(UNSUPPORTED)
     }
 }
 

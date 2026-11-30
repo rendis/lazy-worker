@@ -24,11 +24,13 @@ mod install;
 mod jobs;
 mod login_item;
 mod meeting_audio;
+mod meeting_window;
 mod meetings;
 mod notifier;
 mod power;
 mod processes;
 mod screen;
+mod screen_cover;
 mod secrets;
 mod session_activity;
 mod settings;
@@ -77,6 +79,8 @@ pub use channel::{channel_path, system_user, this_user};
 pub use channel::CHANNEL_PATH_MAX;
 /// The user and the process at the other end of a local channel, as the kernel says.
 pub use imp::local::peer;
+/// Runs a closure with the native window and web view of a Tauri window, on the thread that owns windows.
+pub use imp::meeting_window::with_native;
 pub use local::Peer;
 
 pub use applications::{AppId, AppLaunch, Applications, InstalledApp, KnownApp};
@@ -88,11 +92,13 @@ pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
 pub use login_item::LoginItem;
 pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, Route, Source, SAMPLE_RATE};
+pub use meeting_window::{FloatingWindow, Look, Native};
 pub use meetings::{MeetingSupport, Reason, Support};
 pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
 pub use power::{AwakeHold, KeepAwake, Power};
 pub use processes::{ExitWatch, ProcessIdentity, ProcessInfo, ProcessOwner, Processes};
 pub use screen::{ScreenSharing, ScreenState};
+pub use screen_cover::{Cover, Report as CoverReport, ScreenCover, Watching};
 pub use secrets::{Secret, SecretName, SecretStore};
 pub use session_activity::SessionActivity;
 pub use settings::{Pane, SystemSettings};
@@ -184,6 +190,8 @@ pub struct System {
     pub settings: Arc<dyn SystemSettings>,
     pub meeting_support: Arc<dyn MeetingSupport>,
     pub meeting_audio: Arc<dyn MeetingAudio>,
+    pub floating_window: Arc<dyn FloatingWindow>,
+    pub screen_cover: Arc<dyn ScreenCover>,
     pub transcriber: Arc<dyn Transcriber>,
     pub language_model: Arc<dyn LanguageModel>,
     pub verification: Arc<dyn UserVerification>,

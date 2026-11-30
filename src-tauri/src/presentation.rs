@@ -1,22 +1,42 @@
-use crate::{activity, panel, tray, Controller};
-use std::{
-    io::{self, BufRead, BufReader},
-    process::{ChildStdin, Stdio},
-    sync::{Arc, Mutex},
-    thread,
-};
+//! Hides the panel, the menu bar item and the meeting windows while another program captures the screen.
+//!
+//! One watch of the capture signal (`platform::ScreenCover`, which reads it where the system shows it) serves two
+//! settings: Settings, "hide while sharing" (`hide_while_sharing`: the panel and the menu bar item), and Meetings,
+//! "hide if the screen is recorded" (`meetings.hide_on_capture`: the panel and the floating window, only while a
+//! meeting is recorded, and those windows also stop being capturable by the system, `set_content_protected`).
+//! The first frames can be taken before the signal shows (`poc/meetings/p5-capture/RESULTS.md`), so this limits the
+//! exposure and cannot promise none.
+
+use crate::{meetings::floating, panel, platform, tray, Controller};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 pub struct Presentation {
     watch: Option<Watch>,
+    /// Another program captures the screen, as the last report said.
     hidden: bool,
     restore_panel: Option<bool>,
+    /// What the settings ask for now.
+    want: Want,
+    tray_hidden: bool,
+    floating_hidden: bool,
+    /// The panel is out of reach of the system's screen capture.
+    main_protected: bool,
+}
+
+/// Which windows a capture covers.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Want {
+    /// "Hide while sharing": the panel and the menu bar item.
+    everything: bool,
+    /// Meetings: the panel and the floating window, while a meeting is recorded.
+    meetings: bool,
 }
 
 struct Watch {
-    // Closing the pipe tells the shared Activity helper to exit.
-    _input: ChildStdin,
+    // Dropping it ends the watch.
+    _guard: Box<dyn platform::Watching>,
     session: Arc<()>,
 }
 
@@ -30,14 +50,17 @@ fn update(app: &AppHandle) {
     let Ok(tools) = controller.try_lock() else {
         return;
     };
-    let enabled = tools.activity.preferences().hide_while_sharing;
+    let preferences = tools.activity.preferences();
+    let recording = tools.meetings.recorder().recording().is_some();
     drop(tools);
+    let want = Want { everything: preferences.hide_while_sharing, meetings: preferences.meetings.hide_on_capture && recording };
 
     let state = app.state::<Mutex<Presentation>>();
     let Ok(mut presentation) = state.lock() else {
         return;
     };
-    if !enabled {
+    presentation.want = want;
+    if want == Want::default() {
         presentation.watch.take();
         presentation.hidden = false;
     } else if presentation.watch.is_none() {
@@ -46,13 +69,20 @@ fn update(app: &AppHandle) {
             Err(error) => eprintln!("Could not start the presentation monitor: {error}"),
         }
     }
+    // A meeting window that is not covered by the system either: its pictures never reach a capture of the screen.
+    floating::protect(app, preferences.meetings.hide_on_capture);
+    if presentation.main_protected != want.meetings {
+        presentation.main_protected = want.meetings;
+        set_main_protected(app, want.meetings);
+    }
     presentation.update_visibility(app);
 }
 
+/// Whether the panel is hidden or about to be. A page that paints then waits (`reveal`), and the tray does not show it.
 pub fn is_hidden(app: &AppHandle) -> bool {
     app.state::<Mutex<Presentation>>()
         .try_lock()
-        .map_or(true, |state| state.hidden || state.restore_panel.is_some())
+        .map_or(true, |state| state.restore_panel.is_some() || state.covering())
 }
 
 pub fn stop(app: &AppHandle) {
@@ -61,33 +91,21 @@ pub fn stop(app: &AppHandle) {
     }
 }
 
-fn start(app: &AppHandle) -> io::Result<Watch> {
-    let mut child = activity::helper_command()?
-        .arg("--monitor-presentation")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let input = child.stdin.take().expect("Presentation stdin is piped");
-    let output = child.stdout.take().expect("Presentation stdout is piped");
+/// The panel cannot be captured by the system while a meeting is recorded and the setting is on.
+fn set_main_protected(app: &AppHandle, protected: bool) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_content_protected(protected);
+    }
+}
+
+fn start(app: &AppHandle) -> Result<Watch, platform::Code> {
     let session = Arc::new(());
-    let reader_session = session.clone();
-    let handle = app.clone();
-    thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            match line.as_str() {
-                "hidden" => dispatch(&handle, &reader_session, Some(true)),
-                "visible" => dispatch(&handle, &reader_session, Some(false)),
-                _ => {}
-            }
-        }
-        dispatch(&handle, &reader_session, None);
-        let _ = child.wait();
-    });
-    Ok(Watch {
-        _input: input,
-        session,
-    })
+    let (reader_session, handle) = (session.clone(), app.clone());
+    let guard = app.state::<platform::System>().screen_cover.watch(Box::new(move |event| {
+        let hidden = event.map(|cover| cover == platform::Cover::Covered);
+        dispatch(&handle, &reader_session, hidden);
+    }))?;
+    Ok(Watch { _guard: guard, session })
 }
 
 fn dispatch(app: &AppHandle, session: &Arc<()>, hidden: Option<bool>) {
@@ -114,6 +132,11 @@ fn dispatch(app: &AppHandle, session: &Arc<()>, hidden: Option<bool>) {
 }
 
 impl Presentation {
+    /// A capture that something asked to cover is running.
+    fn covering(&self) -> bool {
+        self.hidden && (self.want.everything || self.want.meetings)
+    }
+
     fn update_visibility(&mut self, app: &AppHandle) {
         if let Err(error) = self.apply_visibility(app) {
             eprintln!("Could not change presentation visibility: {error}");
@@ -121,19 +144,24 @@ impl Presentation {
     }
 
     fn apply_visibility(&mut self, app: &AppHandle) -> tauri::Result<()> {
-        match (self.hidden, self.restore_panel) {
-            (true, None) => {
-                tray::set_visible(app, false)?;
-                match panel::hide_for_presentation(app) {
-                    Ok(was_visible) => self.restore_panel = Some(was_visible),
-                    Err(error) => {
+        let want_tray = self.hidden && self.want.everything;
+        let want_floating = self.hidden && self.want.meetings;
+        if want_tray != self.tray_hidden {
+            tray::set_visible(app, !want_tray)?;
+            self.tray_hidden = want_tray;
+        }
+        match (self.covering(), self.restore_panel) {
+            (true, None) => match panel::hide_for_presentation(app) {
+                Ok(was_visible) => self.restore_panel = Some(was_visible),
+                Err(error) => {
+                    if self.tray_hidden {
                         let _ = tray::set_visible(app, true);
-                        return Err(error);
+                        self.tray_hidden = false;
                     }
+                    return Err(error);
                 }
-            }
+            },
             (false, Some(was_visible)) => {
-                tray::set_visible(app, true)?;
                 if was_visible {
                     panel::restore_after_presentation(app)?;
                 }
@@ -141,6 +169,28 @@ impl Presentation {
             }
             _ => {}
         }
+        if want_floating != self.floating_hidden {
+            floating::cover(app, want_floating);
+            self.floating_hidden = want_floating;
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_covers_only_what_the_settings_ask() {
+        let mut state = Presentation::default();
+        state.hidden = true;
+        assert!(!state.covering());
+        state.want = Want { everything: false, meetings: true };
+        assert!(state.covering());
+        state.want = Want { everything: true, meetings: false };
+        assert!(state.covering());
+        state.hidden = false;
+        assert!(!state.covering());
     }
 }

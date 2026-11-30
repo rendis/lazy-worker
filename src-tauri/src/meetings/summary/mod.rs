@@ -339,11 +339,13 @@ impl Summaries {
 
     /// The running summary: the earlier one and the lines that came since.
     fn running(&self, meeting: &str, track: &Track, settings: &Settings) -> Result<(), Code> {
-        let (before, new, known) = {
+        let marks = self.vault.read(meeting).map(|read| read.marks).unwrap_or_default();
+        let (before, new, known, marked) = {
             let state = track.state.lock().unwrap();
             let mut new: Vec<&Segment> = state.segments.values().filter(|segment| !state.summarized.contains(&segment.id)).collect();
             new.sort_by_key(|segment| (segment.start_ms, segment.id));
-            (state.running.clone(), new.iter().map(|segment| (segment.id, prompt::line(segment))).collect::<Vec<_>>(), state.segments.keys().copied().collect::<HashSet<u64>>())
+            let marked = prompt::marked(&state.segments.values().collect::<Vec<_>>(), &marks);
+            (state.running.clone(), new.iter().map(|segment| (segment.id, prompt::line(segment))).collect::<Vec<_>>(), state.segments.keys().copied().collect::<HashSet<u64>>(), marked)
         };
         if new.is_empty() && before.is_some() {
             return Ok(());
@@ -354,7 +356,7 @@ impl Summaries {
             let mut summary = before.clone();
             let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, engine.budget().saturating_sub(OVERHEAD).max(1000)) };
             for window in windows {
-                summary = Some(ask(engine, &prompt::running(language, summary.as_ref(), &window), &known, true)?);
+                summary = Some(ask(engine, &prompt::running(language, summary.as_ref(), &window, &marked), &known, true)?);
             }
             summary.ok_or(FAILED)
         })?;
@@ -373,15 +375,17 @@ impl Summaries {
         segments.sort_by_key(|segment| (segment.start_ms, segment.id));
         let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
         let lines: Vec<String> = segments.iter().map(prompt::line).collect();
+        let marks = self.vault.read(meeting).map(|read| read.marks).unwrap_or_default();
+        let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks);
         let language = self.settings().summary_language;
         self.state(meeting, "final", "working", None);
         let mut summary = self.engines.run(|engine| {
             let windows = prompt::windows(&lines, engine.budget().saturating_sub(OVERHEAD).max(1000));
             if windows.len() <= 1 {
-                return ask(engine, &prompt::summary(language, windows.first().map_or(&[][..], Vec::as_slice)), &known, false);
+                return ask(engine, &prompt::summary(language, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false);
             }
             // A long meeting: a summary of each part, then one of the parts.
-            let parts = windows.iter().map(|window| ask(engine, &prompt::summary(language, window), &known, false)).collect::<Result<Vec<_>, _>>()?;
+            let parts = windows.iter().map(|window| ask(engine, &prompt::summary(language, window, &marked), &known, false)).collect::<Result<Vec<_>, _>>()?;
             ask(engine, &prompt::merge(language, &parts), &known, false)
         })?;
         summary.live = false;

@@ -27,6 +27,7 @@ const CAFFEINATE: &str = "tray-caffeinate";
 const PROXY: &str = "tray-proxy";
 const MEETINGS: &str = "tray-meetings";
 const RECORD: &str = "tray-record";
+const SHOW_WINDOW: &str = "tray-meeting-window";
 const QUIT: &str = "tray-quit";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -51,6 +52,8 @@ struct MenuState {
     meetings: ToolState,
     /// A meeting is being recorded. It shows as a running tool, even while detection is off.
     recording: bool,
+    /// The person hid the floating window of the recording: the menu offers to show it.
+    window_hidden: bool,
 }
 
 impl MenuState {
@@ -99,6 +102,7 @@ impl MenuState {
             proxy,
             meetings,
             recording: statuses.meetings.recording,
+            window_hidden: crate::meetings::floating::hidden(app),
         })
     }
 
@@ -188,6 +192,7 @@ impl MenuState {
             proxy: tool_label(self.proxy, start_proxy, stop_proxy),
             meetings: tool_label(self.meetings, start_meetings, stop_meetings),
             record: if self.recording { stop_recording } else { start_recording },
+            window: if self.spanish { "Mostrar ventana de la reunión" } else { "Show Meeting Window" },
         }
     }
 }
@@ -203,6 +208,7 @@ struct Labels {
     proxy: String,
     meetings: String,
     record: &'static str,
+    window: &'static str,
 }
 
 struct Controls {
@@ -219,6 +225,7 @@ struct Controls {
     proxy: MenuItem<tauri::Wry>,
     meetings: MenuItem<tauri::Wry>,
     record: MenuItem<tauri::Wry>,
+    window: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
     rendered: Mutex<MenuState>,
 }
@@ -280,6 +287,8 @@ impl Controls {
         self.meetings.set_enabled(state.meetings.supported)?;
         self.record.set_text(labels.record)?;
         self.record.set_enabled(state.meetings.supported)?;
+        self.window.set_text(labels.window)?;
+        self.window.set_enabled(state.window_hidden)?;
         if rendered.has_active_tool() != state.has_active_tool() {
             let tray = app
                 .tray_by_id(TRAY_ID)
@@ -312,6 +321,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         proxy: item(PROXY, &labels.proxy, state.proxy.supported)?,
         meetings: item(MEETINGS, &labels.meetings, state.meetings.supported)?,
         record: item(RECORD, labels.record, state.meetings.supported)?,
+        window: item(SHOW_WINDOW, labels.window, state.window_hidden)?,
         quit: item(QUIT, labels.quit, true)?,
         rendered: Mutex::new(state.clone()),
     };
@@ -332,6 +342,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         &controls.proxy,
         &controls.meetings,
         &controls.record,
+        &controls.window,
         &PredefinedMenuItem::separator(app)?,
         &controls.quit,
     ])?;
@@ -398,6 +409,10 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         NOTIFICATIONS => {
             crate::notifications::open(app, None, "bell");
             return;
+        }
+        SHOW_WINDOW => {
+            crate::meetings::floating::show(app);
+            return refresh(app);
         }
         START_SELECTED => Action::StartSelected,
         RECORD => Action::Record(!app.state::<Controls>().rendered.lock().unwrap().recording),
