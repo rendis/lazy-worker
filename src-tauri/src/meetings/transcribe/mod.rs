@@ -8,7 +8,9 @@
 //! - `chunker`: cuts each channel at its pauses into chunks under 30 s. Silence never reaches the model.
 //! - the model helper (`platform::Transcriber`): Whisper writes the chunk down in the language of the setting, and for
 //!   the meeting channel it also separates the voices of the chunk and measures each (`voices`).
-//! - `voices`: gives a voice a name that holds for the whole meeting (`v1`, `v2`, ...). The microphone is always `you`.
+//! - `voices`: gives a voice a name that holds for the whole meeting (`v1`, `v2`, ...) with pyannote's published clustering,
+//!   merges voices that converge, and runs one final pass over every embedding when the recording ends, so the final
+//!   transcript fixes the live labels. The microphone is always `you`.
 //! - Each phrase becomes a `Segment` with an id that never changes (1, 2, 3, ... in the order that the writer finishes
 //!   them) and times on the meeting clock. It is appended to the vault at once, then announced to the webview as an
 //!   `Event` (text for the live view, shown as text only). No log, title or notification ever holds it.
@@ -112,7 +114,7 @@ impl Transcription {
     fn begin(self: &Arc<Self>, meeting: &str) -> Sink {
         let (signals, incoming) = sync_channel(QUEUE);
         let (work, waiting) = sync_channel(WAITING);
-        let language = (self.settings.lock().unwrap().clone())().spoken_language.into();
+        let language = (self.settings.lock().unwrap().clone())().language();
         let meeting = meeting.to_owned();
         let events = self.events.lock().unwrap().clone();
         {
@@ -150,6 +152,9 @@ impl Transcription {
         let mut ledger = Ledger::default();
         let mut failures = 0;
         while let Ok((speaker, chunk)) = waiting.recv() {
+            // A short phrase waits a little for the next one of its speaker; one that waited long enough goes now.
+            let due = ledger.release(chunk.start_ms);
+            self.keep(meeting, &mut ledger, due, events, &warn);
             match session.hear(&chunk.samples, language, speaker == Speaker::Others) {
                 Ok(heard) => {
                     failures = 0;
@@ -177,7 +182,9 @@ impl Transcription {
                 }
             }
         }
-        self.finish(meeting, &ledger);
+        let rest = ledger.flush();
+        self.keep(meeting, &mut ledger, rest, events, &warn);
+        self.finish(meeting, &mut ledger, events);
     }
 
     fn open(&self) -> Result<Box<dyn Listening>, Code> {
@@ -197,6 +204,9 @@ impl Transcription {
         }
         let mut kept = Vec::new();
         for segment in segments {
+            if let Some(written) = ledger.written.get_mut(&segment.id) {
+                written.label = segment.speaker.clone();
+            }
             match self.vault.append_segment(meeting, &segment) {
                 Ok(()) => kept.push(segment),
                 // A vault that cannot take the text is a reason to tell the person, once.
@@ -205,26 +215,76 @@ impl Transcription {
             }
         }
         for index in std::mem::take(&mut ledger.new_voices) {
-            let voice = &ledger.book.voices()[index];
+            let voice = ledger.book.voice(index);
             let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: voice.id.clone(), name: None, embedding: voice.centroid.clone() });
         }
         if !kept.is_empty() {
             events(Event::Segments { meeting: meeting.to_owned(), segments: kept });
         }
+        // Two voices that became one: what was said as the younger one is the older one's.
+        let merges = ledger.book.take_merges();
+        if !merges.is_empty() {
+            let changed = self.relabel(meeting, |segment| {
+                let speaker = segment.speaker.as_deref()?;
+                merges.iter().find(|(from, _)| from == speaker).map(|(_, into)| into.clone())
+            });
+            for segment in &changed {
+                if let Some(written) = ledger.written.get_mut(&segment.id) {
+                    written.label = segment.speaker.clone();
+                }
+            }
+            if !changed.is_empty() {
+                events(Event::Segments { meeting: meeting.to_owned(), segments: changed });
+            }
+        }
         // A voice that has spoken long enough is measured against the known voices.
         if let Some(naming) = &naming {
             for index in std::mem::take(&mut ledger.touched) {
-                let voice = &ledger.book.voices()[index];
+                let voice = ledger.book.voice(ledger.book.resolve(index));
                 naming.voice_heard(meeting, &voice.id, &voice.centroid, voice.speech_ms());
             }
         }
         ledger.touched.clear();
     }
 
-    /// The last voiceprints: the averages that the voices ended with.
-    fn finish(&self, meeting: &str, ledger: &Ledger) {
-        for voice in ledger.book.voices() {
-            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: voice.id.clone(), name: None, embedding: voice.centroid.clone() });
+    /// Writes again the segments whose speaker `change` names, and returns them as they are now. A segment that the
+    /// vault cannot read or write stays as it was.
+    fn relabel(&self, meeting: &str, change: impl Fn(&Segment) -> Option<String>) -> Vec<Segment> {
+        let Ok(read) = self.vault.read(meeting) else { return Vec::new() };
+        let mut changed = Vec::new();
+        for segment in read.segments {
+            let Some(speaker) = change(&segment).filter(|speaker| segment.speaker.as_deref() != Some(speaker.as_str())) else { continue };
+            let segment = Segment { speaker: Some(speaker), ..segment };
+            if self.vault.append_segment(meeting, &segment).is_ok() {
+                changed.push(segment);
+            }
+        }
+        changed
+    }
+
+    /// The final pass, when the recording ends: pyannote's clustering over every embedding of the meeting decides who
+    /// spoke each phrase, so the final transcript does not depend on the order in which the chunks came. A voice
+    /// keeps the id of the live voice that holds most of its speech (a name given during the meeting stays), and a
+    /// phrase that the person moved to another voice is left where they put it. The voiceprints are the final ones.
+    fn finish(&self, meeting: &str, ledger: &mut Ledger, events: &Events) {
+        let done = ledger.book.finish();
+        let naming = self.naming.lock().unwrap().clone();
+        let written = &ledger.written;
+        let changed = self.relabel(meeting, |segment| {
+            let entry = written.get(&segment.id)?;
+            // Only what this pass wrote: a segment whose speaker the person changed is theirs.
+            if segment.speaker != entry.label {
+                return None;
+            }
+            let live = entry.live.as_deref()?;
+            let target = entry.observation.and_then(|at| done.of_observation.get(at).cloned().flatten()).or_else(|| done.by_live_voice.get(live).cloned())?;
+            Some(naming.as_ref().map_or(target.clone(), |naming| naming.alias(meeting, &target)))
+        });
+        if !changed.is_empty() {
+            events(Event::Segments { meeting: meeting.to_owned(), segments: changed });
+        }
+        for (id, embedding, _) in &done.voices {
+            let _ = self.vault.put_voiceprint(Some(meeting), &Voiceprint { id: id.clone(), name: None, embedding: embedding.clone() });
         }
     }
 }
@@ -242,7 +302,35 @@ struct Ledger {
     warned: bool,
     /// What the meeting said lately, to tell a microphone that only hears the speakers from a person who talks.
     heard: Vec<Said>,
+    /// What each segment is, for the final pass.
+    written: HashMap<u64, Written>,
+    /// A short phrase at the end of a chunk, for each channel, that waits for the next phrase of its speaker.
+    held: [Option<Draft>; 2],
 }
+
+/// How a segment came to be: the live voice and the measured sound behind it, and the speaker as it was written.
+struct Written {
+    live: Option<String>,
+    observation: Option<usize>,
+    label: Option<String>,
+}
+
+/// A phrase before it has an id: it may still join the next one.
+struct Draft {
+    start_ms: u64,
+    end_ms: u64,
+    speaker: Option<String>,
+    live: Option<String>,
+    observation: Option<usize>,
+    text: String,
+}
+
+/// A phrase of fewer words than this ("sí", "ok, bueno") is joined to the next phrase of the same speaker.
+const SHORT_WORDS: usize = 3;
+/// How far apart two phrases of one speaker may be to be joined.
+const JOIN_GAP_MS: u64 = 3000;
+/// How long a short phrase at the end of a chunk waits for the next one before it goes alone.
+const HOLD_MS: u64 = 4000;
 
 /// A phrase of the meeting channel: when, and its words.
 struct Said {
@@ -266,9 +354,11 @@ fn words(text: &str) -> Vec<String> {
 
 impl Ledger {
     /// The segments of one chunk. A phrase is the same text as the one before it in the chunk only when the model looped.
+    /// A phrase that is too short to read on a line of its own joins the next phrase of its speaker, inside the chunk, or
+    /// waits at the end of it for the next chunk (`release` and `flush` let it go).
     fn segments(&mut self, speaker: Speaker, chunk: &Chunk, heard: Heard) -> Vec<Segment> {
         let length = chunk.samples.len() as u64 * 1000 / crate::platform::SAMPLE_RATE as u64;
-        let mut local: HashMap<u32, Option<usize>> = HashMap::new();
+        let mut local: HashMap<u32, Option<voices::Pick>> = HashMap::new();
         if speaker == Speaker::Others {
             for voice in &heard.voices {
                 let pick = self.book.pick(&voice.embedding, voice.speech_ms);
@@ -280,19 +370,22 @@ impl Ledger {
                         self.touched.push(pick.index);
                     }
                 }
-                local.insert(voice.id, pick.map(|pick| pick.index));
+                local.insert(voice.id, pick);
             }
         }
-        let mut segments: Vec<Segment> = Vec::new();
+        let mut drafts: Vec<Draft> = Vec::new();
         for phrase in heard.phrases {
             let text = phrase.text.trim().to_owned();
-            if text.is_empty() || segments.last().is_some_and(|last| last.text == text) {
+            if text.is_empty() || drafts.last().is_some_and(|last| last.text == text) {
                 continue;
             }
-            let who = match speaker {
-                Speaker::You => Some(YOU.to_owned()),
+            let (live, observation) = match speaker {
+                Speaker::You => (Some(YOU.to_owned()), None),
                 // A voice that was too short to measure, or a chunk with no voices, belongs to who spoke last.
-                Speaker::Others => phrase.voice.and_then(|id| local.get(&id).copied().flatten()).or(self.book.last()).map(|index| self.book.id(index).to_owned()),
+                Speaker::Others => {
+                    let pick = phrase.voice.and_then(|id| local.get(&id).copied().flatten());
+                    (pick.map(|pick| pick.index).or(self.book.last()).map(|index| self.book.id(self.book.resolve(index)).to_owned()), pick.and_then(|pick| pick.observation))
+                }
             };
             let start = phrase.start_ms.min(length);
             let (start_ms, end_ms) = (chunk.start_ms + start, chunk.start_ms + phrase.end_ms.clamp(start, length));
@@ -303,13 +396,76 @@ impl Ledger {
                 Speaker::Others => self.heard.push(Said { start_ms, end_ms, words: words(&text).into_iter().collect() }),
                 Speaker::You => {}
             }
-            self.next_id += 1;
-            segments.push(Segment { id: self.next_id, start_ms, end_ms, speaker: who, text });
+            drafts.push(Draft { start_ms, end_ms, speaker: live.clone(), live, observation, text });
         }
         if let Some(latest) = self.heard.iter().map(|said| said.end_ms).max() {
             self.heard.retain(|said| said.end_ms + ECHO_MEMORY_MS >= latest);
         }
-        segments
+        let out = self.join(channel(speaker), drafts);
+        self.number(out)
+    }
+
+    /// Joins the short phrases (see `segments`). The last short phrase of a chunk is held for its channel.
+    fn join(&mut self, channel: usize, mut drafts: Vec<Draft>) -> Vec<Draft> {
+        let mut out = Vec::new();
+        if drafts.is_empty() {
+            return out;
+        }
+        if let Some(held) = self.held[channel].take() {
+            drafts.insert(0, held);
+        }
+        let mut carry: Option<Draft> = None;
+        for draft in drafts {
+            let draft = match carry.take() {
+                Some(short) if short.speaker == draft.speaker && draft.start_ms.saturating_sub(short.end_ms) <= JOIN_GAP_MS => Draft {
+                    start_ms: short.start_ms,
+                    text: format!("{} {}", short.text, draft.text),
+                    observation: draft.observation.or(short.observation),
+                    ..draft
+                },
+                Some(short) => {
+                    out.push(short);
+                    draft
+                }
+                None => draft,
+            };
+            if words(&draft.text).len() < SHORT_WORDS {
+                carry = Some(draft);
+            } else {
+                out.push(draft);
+            }
+        }
+        self.held[channel] = carry;
+        out
+    }
+
+    /// The held phrases that have waited long enough, at `now_ms` on the meeting clock.
+    fn release(&mut self, now_ms: u64) -> Vec<Segment> {
+        let mut due = Vec::new();
+        for held in &mut self.held {
+            if held.as_ref().is_some_and(|draft| draft.end_ms + HOLD_MS <= now_ms) {
+                due.extend(held.take());
+            }
+        }
+        self.number(due)
+    }
+
+    /// Every held phrase, when the recording ends.
+    fn flush(&mut self) -> Vec<Segment> {
+        let rest: Vec<Draft> = self.held.iter_mut().filter_map(Option::take).collect();
+        self.number(rest)
+    }
+
+    /// Gives the phrases their ids, in order, and remembers how each came to be.
+    fn number(&mut self, drafts: Vec<Draft>) -> Vec<Segment> {
+        drafts
+            .into_iter()
+            .map(|draft| {
+                self.next_id += 1;
+                self.written.insert(self.next_id, Written { live: draft.live, observation: draft.observation, label: draft.speaker.clone() });
+                Segment { id: self.next_id, start_ms: draft.start_ms, end_ms: draft.end_ms, speaker: draft.speaker, text: draft.text }
+            })
+            .collect()
     }
 
     fn is_echo(&self, text: &str, start_ms: u64, end_ms: u64) -> bool {

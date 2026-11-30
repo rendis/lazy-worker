@@ -19,7 +19,7 @@ use std::{os::unix::fs::symlink, path::Path, path::PathBuf, time::Duration, time
 const CACHE: [(&Item, &str); 4] = [
     (&SPEECH, "whisper-large-v3-turbo/ggml-large-v3-turbo.bin"),
     (&VOICE_SEGMENTATION, "p8/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
-    (&VOICE_EMBEDDING, "p8/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx"),
+    (&VOICE_EMBEDDING, "embeddings/wespeaker_en_voxceleb_resnet34_LM.onnx"),
     (&VOICE_ACTIVITY, "p8/silero_vad.onnx"),
 ];
 
@@ -150,7 +150,7 @@ fn the_real_helper_writes_down_a_mixed_clip_and_tells_two_voices_apart() {
     // 2. The meeting: an English voice, then a Spanish one, in the mixed setting, with the voices told apart.
     let ((english, english_text), (spanish, spanish_text)) = (clip("smoke-en"), clip("smoke-es"));
     let others = [silence(1.0), english.clone(), silence(2.5), spanish, silence(2.0)].concat();
-    let played = record(&store, SpokenLanguage::Mixed, &[], &others);
+    let played = record(&store, SpokenLanguage::Auto, &[], &others);
     let error = wer(&format!("{english_text} {spanish_text}"), &text(&played.segments));
     let speakers: Vec<&str> = played.segments.iter().map(|s| s.speaker.as_deref().unwrap_or("none")).collect();
     eprintln!(
@@ -198,7 +198,7 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
     let folder = Folder(std::env::temp_dir().join(format!("lw-vad-real-{}", std::process::id())));
     let Some(store) = models(&folder.0) else { return };
     let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).expect("the helper starts");
-    let language = crate::platform::Language::Mixed;
+    let language = crate::platform::Language::Auto;
     let (english, _) = clip("smoke-en");
     let speech = &english[..8 * SAMPLE_RATE as usize];
 

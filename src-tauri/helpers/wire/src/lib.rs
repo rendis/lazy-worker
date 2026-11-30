@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
+pub mod language;
 pub mod llm;
 
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -36,17 +37,36 @@ pub const ANSWER: u8 = 2;
 pub const FIRST_MODEL_FD: i32 = 3;
 pub const MODEL_FILES: usize = 4;
 
-/// The language that Whisper listens for.
+/// The languages that a meeting may be in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Language {
-    /// The model decides for each chunk.
+    /// Spanish and English. The meeting keeps the one it started in until the other wins clearly (`language::Guard`).
     #[default]
     Auto,
     Es,
     En,
-    /// Spanish and English switch inside the meeting: each chunk is Spanish or English, whichever fits more.
-    Mixed,
+    /// Two languages that the user chose.
+    Pair(language::Code, language::Code),
+}
+
+impl Language {
+    /// The codes of the allowed languages.
+    pub fn allowed(self) -> Vec<String> {
+        let codes = match self {
+            Self::Auto => vec!["es".to_owned(), "en".to_owned()],
+            Self::Es => vec!["es".to_owned()],
+            Self::En => vec!["en".to_owned()],
+            Self::Pair(a, b) => vec![language::code_str(&a).to_owned(), language::code_str(&b).to_owned()],
+        };
+        let mut unique: Vec<String> = Vec::new();
+        for code in codes {
+            if !unique.contains(&code) {
+                unique.push(code);
+            }
+        }
+        unique
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -190,7 +210,7 @@ mod tests {
 
     #[test]
     fn a_request_round_trips_with_its_audio() {
-        let request = Request::Transcribe { language: Language::Mixed, voices: true };
+        let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), voices: true };
         let bytes = encode_request(&request, &[0.0, 0.5, -1.0]).unwrap();
         assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.0, 0.5, -1.0]));
     }
