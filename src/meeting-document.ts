@@ -762,8 +762,7 @@ export function mountMeetingDocument(host: Host) {
     engineOptions = options;
     engineSelect.replaceChildren(...options.map(option => h("option", { value: option.key }, option.label)));
     // It starts from what Settings use for the summary: the engine, its model, and how much it thinks.
-    const saved = host.settings() as MeetingsSettings & { summary?: { engine: MeetingEngine; effort?: Effort | null } };
-    const profile = saved.summary ?? { engine: saved.engine, effort: null };
+    const profile = host.settings().summary;
     const current = profile.engine;
     const key = current.kind === "local" ? "local" : current.kind === "plan" ? `plan:${current.plan}` : `server:${current.server}`;
     engineSelect.value = options.some(option => option.key === key) ? key : options[0].key;
