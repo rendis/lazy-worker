@@ -51,6 +51,16 @@ pub const DENIED: Code = "meetingsPlanDenied";
 pub const EXPIRED: Code = "meetingsPlanExpired";
 pub const SIGN_IN_FAILED: Code = "meetingsPlanFailed";
 
+/// The page where the person types the code of `plan`'s sign-in: a fixed address of this module, never one that a request or
+/// an answer names. It is what `chatgpt_code` and `copilot_code` return as the page of the flow.
+pub fn sign_in_page(plan: Plan) -> String {
+    let endpoints = Endpoints::default();
+    match plan {
+        Plan::Chatgpt => format!("{}/codex/device", endpoints.chatgpt_auth),
+        Plan::Copilot => format!("{}/login/device", endpoints.github),
+    }
+}
+
 /// A device code lives 15 minutes (LiteLLM's `DEVICE_CODE_TIMEOUT_SECONDS`).
 const FLOW_LIFE: Duration = Duration::from_secs(15 * 60);
 /// The service says how often to ask; this is the least, as LiteLLM waits.
@@ -596,6 +606,14 @@ mod tests {
     fn jwt(claims: Value) -> String {
         let part = |value: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(value).unwrap());
         format!("{}.{}.sig", part(&json!({"alg": "none"})), part(&claims))
+    }
+
+    #[test]
+    fn the_sign_in_pages_are_fixed_https_addresses_that_the_flows_name() {
+        assert_eq!(sign_in_page(Plan::Chatgpt), "https://auth.openai.com/codex/device");
+        assert_eq!(sign_in_page(Plan::Copilot), "https://github.com/login/device");
+        assert!(crate::platform::web_page::openable(&sign_in_page(Plan::Chatgpt)));
+        assert!(crate::platform::web_page::openable(&sign_in_page(Plan::Copilot)));
     }
 
     #[test]

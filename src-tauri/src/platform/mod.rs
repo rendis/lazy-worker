@@ -23,6 +23,7 @@ mod documents;
 mod install;
 mod jobs;
 mod login_item;
+pub mod web_page;
 mod meeting_audio;
 pub mod meeting_screen;
 mod meeting_window;
@@ -92,6 +93,7 @@ pub use documents::{BackupExclusion, Documents};
 pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
 pub use login_item::LoginItem;
+pub use web_page::WebPage;
 pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, Route, Source, SAMPLE_RATE};
 pub use meeting_screen::{MeetingScreen, ScreenSession};
 pub use meeting_window::{FloatingWindow, Look, Native};
@@ -189,6 +191,7 @@ pub struct System {
     pub notifier: Arc<dyn Notifier>,
     pub clipboard: Arc<dyn Clipboard>,
     pub login_item: Arc<dyn LoginItem>,
+    pub web_page: Arc<dyn WebPage>,
     pub settings: Arc<dyn SystemSettings>,
     pub meeting_support: Arc<dyn MeetingSupport>,
     pub meeting_audio: Arc<dyn MeetingAudio>,

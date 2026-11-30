@@ -31,6 +31,7 @@ pub fn system() -> System {
         notifier: notifier(),
         clipboard: clipboard(),
         login_item: login_item(),
+        web_page: Arc::new(Unsupported),
         settings: settings(),
         meeting_support: meeting_support(),
         meeting_audio: meeting_audio(),
@@ -401,6 +402,12 @@ impl LoginItem for Unsupported {
         Ok(false)
     }
     fn set(&self, _: bool) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl WebPage for Unsupported {
+    fn open(&self, _: &str) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
 }

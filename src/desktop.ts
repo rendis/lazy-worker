@@ -2005,6 +2005,20 @@ export const desktop = {
     previewFlow = { plan, startedAt: Date.now() };
     return previewPlanState().flow!;
   },
+  /** Opens the page where the code of a plan's sign-in is typed, in the default browser. The address is fixed in the app. */
+  async openMeetingPlanPage(plan: MeetingPlan): Promise<void> {
+    if (native) return call("openMeetingPlanPage", { plan });
+    previewGate("openMeetingPlanPage");
+  },
+  /** Copies text that was selected in a meeting view, concealed from clipboard managers. */
+  async copyMeetingText(text: string): Promise<void> {
+    if (native) return call("copyMeetingText", { text });
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      throw "copyFailed";
+    }
+  },
   async cancelMeetingPlanSignIn(): Promise<void> {
     if (native) return call("cancelMeetingPlanSignIn");
     previewFlow = undefined;

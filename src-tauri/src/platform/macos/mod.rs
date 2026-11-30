@@ -10,6 +10,7 @@ mod install;
 mod jobs;
 pub mod local;
 mod login_item;
+mod web_page;
 mod meeting_audio;
 mod meeting_screen;
 pub mod meeting_window;
@@ -51,6 +52,7 @@ pub fn system() -> System {
         clipboard: clipboard::adapter(),
         login_item: login_item::adapter(),
         settings: settings::adapter(),
+        web_page: web_page::adapter(),
         meeting_support,
         meeting_audio: meeting_audio::adapter(),
         meeting_screen: meeting_screen::adapter(),
