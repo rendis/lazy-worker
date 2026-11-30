@@ -626,7 +626,7 @@ export function mountLibrary(host: Host) {
       void reload().then(() => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom));
     },
   });
-  const main = h("div", { class: "lib-main" }, searchRow, content, doc.root);
+  const main = h("div", { class: "lib-main" }, searchRow, content, host.live.root, doc.root);
   const root = h("div", { class: "lib" }, column, main, lockScreen);
 
   const emptyState = h("div", { class: "meetings-empty" }, icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"));
@@ -680,7 +680,9 @@ export function mountLibrary(host: Host) {
     const when = [options.day ? formatShortDay(item.startedAt, locale) : "", formatHourMinute(item.startedAt, locale)].filter(Boolean).join(" ");
     const line = [when, formatMeetingLength(item.seconds), item.people.join(", ")].filter(Boolean).join(" · ");
     const tags = h("span", { class: "lib-row-tags" }, ...item.tags.slice(0, 2).map(tag => h("span", { class: "lib-row-tag", style: `--tag-color: ${tagColor(tag)}` }, `#${tag}`)));
-    const waiting = item.waiting ? h("span", { class: "lib-waiting", "data-tip": t("libWaitingTip"), tabindex: "0", role: "img", "aria-label": t("libWaitingTip") }) : false;
+    // "2 voces sin nombre", or the general words when something else waits.
+    const waitingTip = item.unnamed > 0 ? (item.unnamed === 1 ? t("libUnnamedOne") : fill(t("libUnnamedMany"), { n: item.unnamed })) : t("libWaitingTip");
+    const waiting = item.waiting ? h("span", { class: "lib-waiting", "data-tip": waitingTip, tabindex: "0", role: "img", "aria-label": waitingTip }) : false;
     const row = h("button", { type: "button", class: "lib-row" }, icon("calendar"),
       h("span", { class: "lib-row-text" }, h("span", { class: "lib-row-title" }, item.title || t("docTitlePlaceholder")), h("span", { class: "lib-row-line" }, line)), tags, waiting || undefined);
     row.addEventListener("click", () => openMeeting(item.id));

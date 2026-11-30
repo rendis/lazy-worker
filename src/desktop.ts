@@ -12,7 +12,7 @@ import {
 } from "./files";
 import { isLinkError, PROTOCOL, refusal, type Session, type Viewer } from "./remote";
 import type { LiveItem, LiveSegment, LiveSummary } from "./meeting-live";
-import { PreviewLibrary } from "./meeting-library-sample";
+import { PreviewLibrary, previewPicture, sampleKnownVoices } from "./meeting-library-sample";
 import claudeIcon from "./assets/apps/claude.svg";
 import notesIcon from "./assets/apps/notes.svg";
 import safariIcon from "./assets/apps/safari.svg";
@@ -326,7 +326,10 @@ export type MeetingTask = { text: string; owner: string | null; due: string | nu
 export type MeetingItem = {
   id: string; title: string; startedAt: number; seconds: number; app: string | null; folder: string | null; tags: string[]; people: string[];
   /** Something waits for the person, such as voices without a name. */
-  waiting: boolean; tasks: MeetingTask[];
+  waiting: boolean;
+  /** How many voices with something to say have no name yet. */
+  unnamed: number;
+  tasks: MeetingTask[];
 };
 export type MeetingFolder = { id: string; name: string; parent: string | null };
 export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]; tags: string[] };
@@ -340,7 +343,10 @@ export type MeetingChange = {
   /** The edits go, and the items come from the summary of the model again. */
   resetSummary?: boolean;
 };
-export type MeetingPicture = { id: number; atMs: number; mime: string };
+/** A picture of shared content: when it was shown (milliseconds on the meeting clock) and its size. The page loads it with `meetingPictureUrl`. */
+export type MeetingPicture = { id: number; atMs: number; mime: string; width: number; height: number };
+/** The names of the voices of a meeting (`meetings::vault::VoicesView`). A name came from the person, or from a known voice (`known`). */
+export type MeetingVoices = { names: Record<string, string>; known: string[]; proposals: Record<string, { name: string; votes: number; of: number; program: string }> };
 /** A meeting with everything the document shows (`meetings::vault::Meeting`). */
 export type MeetingDocument = MeetingItem & {
   /** Only the summary is kept: the transcript and the pictures are gone. */
@@ -353,6 +359,7 @@ export type MeetingDocument = MeetingItem & {
   notes: string;
   pictures: MeetingPicture[];
   marks: number[];
+  voices: MeetingVoices;
 };
 export type SearchHit = { item: MeetingItem; kind: "title" | "properties" | "summary" | "notes" | "transcript"; snippet: string; segment: number | null; meaning: boolean };
 /** `meaning` says the query was also read by meaning, and `pending` how many meetings wait for the index. */
@@ -900,6 +907,8 @@ let previewEmbeddingStarted: number | undefined;
 let previewEmbeddingDone = false;
 /** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting. */
 let previewMeetings: PreviewLibrary | undefined;
+/** The voices that the sample device knows from earlier meetings. */
+const previewKnownVoices = sampleKnownVoices.map(voice => ({ ...voice }));
 let previewLocked = previewQuery.get("meetings") === "locked";
 const previewLibrary = (): PreviewLibrary => {
   if (!previewMeetings) {
@@ -2083,7 +2092,37 @@ export const desktop = {
   },
   async listMeetingVoices(): Promise<MeetingVoice[]> {
     if (native) return call("listMeetingVoices");
-    return ["Laura Méndez", "Andrés", "Marta", "Joaquín"].map((name, at) => ({ id: `v${at + 1}`, name }));
+    return previewKnownVoices.map(voice => ({ ...voice }));
+  },
+  /** Renames a known voice: later meetings call it by the new name. */
+  async renameMeetingVoice(id: string, name: string): Promise<void> {
+    if (native) return call("renameMeetingVoice", { id, name });
+    const voice = previewKnownVoices.find(known => known.id === id);
+    if (!voice) throw "meetingNotFound";
+    voice.name = name;
+  },
+  /** Forgets a known voice. The meetings that named it keep the name that the person gave. */
+  async deleteMeetingVoice(id: string): Promise<void> {
+    if (native) return call("deleteMeetingVoice", { id });
+    const at = previewKnownVoices.findIndex(known => known.id === id);
+    if (at < 0) throw "meetingNotFound";
+    previewKnownVoices.splice(at, 1);
+  },
+  /** The person named a voice of a meeting: "Sí, es Laura" or a typed name. A name that another voice has makes the two one. */
+  async nameMeetingSpeaker(meeting: string, voice: string, name: string): Promise<MeetingVoices> {
+    if (native) return call("nameMeetingSpeaker", { meeting, voice, name });
+    previewGate("nameMeetingSpeaker");
+    return previewLibraryOpen().name(meeting, voice, name);
+  },
+  /** "No": the name that the meeting window showed is not proposed again for this voice. */
+  async rejectMeetingName(meeting: string, voice: string): Promise<MeetingVoices> {
+    if (native) return call("rejectMeetingName", { meeting, voice });
+    previewGate("rejectMeetingName");
+    return previewLibraryOpen().reject(meeting, voice);
+  },
+  /** Where a picture of a shared screen loads from: the scheme of the app, which reads it from the vault and keeps no copy. */
+  meetingPictureUrl(meeting: string, picture: number): string {
+    return native ? `meeting-picture://localhost/${meeting}/${picture}` : previewPicture(picture);
   },
   async saveProxyApps(apps: ProxyApp[]): Promise<void> {
     if (native) return call("saveProxyApps", { apps });

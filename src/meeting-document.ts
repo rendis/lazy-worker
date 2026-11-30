@@ -5,6 +5,7 @@ import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
 import { clock, markedIds, speakerColor, speakerName, transcriptDrawer, turnsOf, type LiveSegment } from "./meeting-live";
+import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
 import { askRow, mountPopover } from "./menus";
 import type { Language, Message } from "./messages";
@@ -32,14 +33,15 @@ type Host = {
   changed(): void;
   /** A meeting that no longer exists (deleted here) closes its document. */
   gone(): void;
-  /** Shared pictures of the lines a marker cites (S7 fills it). The document leaves a slot and shows none until then. */
-  pictures?: (meeting: MeetingDocument, segments: number[]) => HTMLElement | undefined;
 };
 
 const SAVE_DELAY = 1200;
 const SECTION_TITLES: Record<Section, Message> = { decisions: "docDecisions", questions: "docQuestions", keyPoints: "docKeyPoints" };
 /** How many cited lines a marker shows, and how long the summary is polled while it is written again. */
 const QUOTE_LINES = 3;
+/** A picture counts for a line that began up to this long before the picture was kept (a slide changes as it is spoken of). */
+const PICTURE_LAG_MS = 5000;
+const QUOTE_PICTURES = 2;
 const POLL_MS = 3000;
 const POLL_LIMIT = 40;
 
@@ -318,6 +320,7 @@ export function mountMeetingDocument(host: Host) {
     h("div", { class: "doc-transcript-head" }, bind(h("h2", { id: "doc-transcript-title" }), "docTranscript"), panelClose),
     h("div", { class: "doc-transcript-scroll" }, transcriptList, transcriptEmpty));
   const drawTranscript = transcriptDrawer(transcriptList);
+  const viewer = pictureViewer({ translate: t });
 
   function setPanel(open: boolean): void {
     panel.toggleAttribute("data-open", open);
@@ -333,7 +336,40 @@ export function mountMeetingDocument(host: Host) {
     const empty = segments.size === 0;
     transcriptEmpty.hidden = !empty;
     setText(transcriptEmpty, t(meeting.summaryOnly ? "docSourceGone" : "docTranscriptEmpty"));
-    drawTranscript(turnsOf(segments.values()), { translate: t, names: new Map(), marked: markedIds(segments.values(), meeting.marks) });
+    const names = new Map(Object.entries(meeting.voices.names));
+    drawTranscript(turnsOf(segments.values()), {
+      translate: t, names, marked: markedIds(segments.values(), meeting.marks), proposals: new Map(Object.entries(meeting.voices.proposals)),
+      // A voice is named here, in the transcript, by a person at this device. A window that controls another device only reads.
+      onVoice: editable ? (turn, head) => {
+        const voice = turn.speaker;
+        if (!voice || !meeting) return;
+        voices.open(head, {
+          meeting: meeting.id, voice, label: speakerName(voice, t, names), name: names.get(voice) ?? null,
+          proposal: meeting.voices.proposals[voice] ?? null, quotes: quotesOf(turnsOf(segments.values()), voice),
+          applied: () => void refreshVoices().catch(failed),
+        });
+      } : undefined,
+      pictures: meeting.pictures.length === 0 ? undefined : {
+        list: meeting.pictures, url: picture => desktop.meetingPictureUrl(meeting!.id, picture.id), caption: picture => pictureCaption(t, picture),
+        open: picture => viewer.open(desktop.meetingPictureUrl(meeting!.id, picture.id), pictureCaption(t, picture)),
+      },
+    });
+  }
+
+  /** The names changed (a voice was named, or two became one): the lines, the people and the proposals are read again. */
+  async function refreshVoices(): Promise<void> {
+    if (!meeting) return;
+    await flush();
+    const next = await desktop.getMeeting(meeting.id);
+    meeting.voices = next.voices;
+    meeting.segments = next.segments;
+    meeting.people = next.people;
+    meeting.unnamed = next.unnamed;
+    meeting.waiting = next.waiting;
+    segments = new Map(next.segments.map(line => [line.id, line]));
+    people.set(meeting.people);
+    drawSegments();
+    host.changed();
   }
 
   /** Opens the panel on the cited lines, marks them, and brings the first one into view. */
@@ -369,7 +405,7 @@ export function mountMeetingDocument(host: Host) {
     const ids = marker.hasAttribute("data-unsourced") || sourcesOf(marker).length === 0 ? [] : sourcesOf(marker);
     const found = ids.map(id => segments.get(id)).filter((line): line is LiveSegment => !!line).sort((a, b) => a.startMs - b.startMs);
     const lines = found.slice(0, QUOTE_LINES).map(line => h("p", { class: "doc-quote-line" },
-      h("span", { class: "doc-quote-who", style: `--speaker: ${speakerColor(line.speaker)}` }, speakerName(line.speaker, t, new Map())),
+      h("span", { class: "doc-quote-who", style: `--speaker: ${speakerColor(line.speaker)}` }, speakerName(line.speaker, t, new Map(Object.entries(meeting?.voices.names ?? {})))),
       h("span", { class: "doc-quote-time" }, ` · ${clock(line.startMs / 1000)}`), " — ", line.text));
     if (found.length === 0) lines.push(h("p", { class: "doc-quote-line doc-quote-none" }, t(meeting?.summaryOnly ? "docSourceGone" : "docUnsourced")));
     const see = h("button", { type: "button", class: "doc-quote-link" }, t("docSeeInTranscript"));
@@ -377,7 +413,7 @@ export function mountMeetingDocument(host: Host) {
       closeQuote();
       showLines(found.map(line => line.id));
     });
-    const slot = host.pictures?.(meeting!, found.map(line => line.id));
+    const slot = picturesOf(found);
     quote.replaceChildren(...lines, found.length > 0 ? see : "", ...(slot ? [slot] : []));
     const box = marker.getBoundingClientRect();
     const frame = layout.getBoundingClientRect();
@@ -385,6 +421,28 @@ export function mountMeetingDocument(host: Host) {
     quote.style.left = `${Math.max(8, Math.min(box.left - frame.left - 12, frame.width - 380))}px`;
     quote.setAttribute("data-open", "");
     quote.inert = false;
+  }
+
+  /**
+   * The pictures of the shared screens that were on show when the cited lines were said: for each line the latest picture
+   * kept up to a few seconds after it started. At most two, each one a button that opens it large.
+   */
+  function picturesOf(lines: LiveSegment[]): HTMLElement | undefined {
+    if (!meeting || meeting.summaryOnly) return undefined;
+    const shown = new Map<number, (typeof meeting.pictures)[number]>();
+    for (const line of lines) {
+      const latest = meeting.pictures.filter(picture => picture.atMs <= line.startMs + PICTURE_LAG_MS).sort((a, b) => b.atMs - a.atMs)[0];
+      if (latest) shown.set(latest.id, latest);
+    }
+    const chosen = [...shown.values()].sort((a, b) => a.atMs - b.atMs).slice(0, QUOTE_PICTURES);
+    if (chosen.length === 0) return undefined;
+    return h("div", { class: "doc-quote-pictures" }, ...chosen.map(picture => {
+      const url = desktop.meetingPictureUrl(meeting!.id, picture.id);
+      const image = h("img", { src: url, alt: t("pictureAlt"), decoding: "async", loading: "lazy" });
+      const button = h("button", { type: "button", class: "doc-quote-picture", "aria-label": t("pictureOpen") }, image, h("span", {}, pictureCaption(t, picture)));
+      button.addEventListener("click", () => viewer.open(url, pictureCaption(t, picture), button));
+      return button;
+    }));
   }
 
   const holdQuote = () => window.clearTimeout(quoteTimer);
@@ -410,6 +468,7 @@ export function mountMeetingDocument(host: Host) {
   });
 
   const layout = h("div", { class: "doc-layout" }, article, panel, quote);
+  const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
   const root = h("div", { class: "doc-view", hidden: true }, top, layout);
 
   // --- The menu ----------------------------------------------------------------------------------------------------

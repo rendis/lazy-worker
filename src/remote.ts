@@ -48,7 +48,7 @@ const localOnly = new Set([
   "getMeetingLive", "setMeetingWindow", "showMeetingWindow", "hideMeetingWindow", "openMeetingInApp",
   "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "testMeetingEngine", "startMeetingPlanSignIn", "cancelMeetingPlanSignIn", "signOutMeetingPlan", "updateMeetingSummary", "downloadMeetingModel",
   "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "saveMeetingFolders", "copyMeeting", "exportMeeting",
-  "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker",
+  "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker", "rejectMeetingName",
 ]);
 /**
  * The capability that a request needs. Only the requests that a control of this window sends. Keep it equal to
