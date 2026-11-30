@@ -23,8 +23,9 @@ pub struct KnownApp {
     /// A browser gives all its audio as one, so the whole of it is heard and the question says so.
     pub browser: bool,
     /// Its window may show a screen that someone shares (S7): the program's meeting window has a layout that the
-    /// watcher knows. A program whose window is also its chat (Teams, Slack, Discord) never counts: a picture of a
-    /// chat is not shared content.
+    /// watcher knows. A program whose window is also its chat (Slack, Discord) never counts: a picture of a
+    /// chat is not shared content. Teams counts: its call window is told apart from its chat, and its stage is cut
+    /// strictly (`screens::rule`).
     pub shares: bool,
 }
 
@@ -44,7 +45,7 @@ const fn browser(key: &'static str, name: &'static str, apps: &'static [&'static
 /// Programs first, then browsers: a call in Zoom while Chrome has a page open names Zoom.
 pub static KNOWN: &[KnownApp] = &[
     meeting_app("zoom", "Zoom", &["us.zoom.xos"]),
-    app("teams", "Microsoft Teams", &["com.microsoft.teams2", "com.microsoft.teams"]),
+    meeting_app("teams", "Microsoft Teams", &["com.microsoft.teams2", "com.microsoft.teams"]),
     app("webex", "Webex", &["Cisco-Systems.Spark", "com.webex.meetingmanager"]),
     app("slack", "Slack", &["com.tinyspeck.slackmacgap"]),
     app("discord", "Discord", &["com.hnc.Discord"]),
