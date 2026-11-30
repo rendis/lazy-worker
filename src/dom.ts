@@ -20,6 +20,12 @@ export function icon(name: string): HTMLElement {
   return h("i", { "data-lucide": name });
 }
 
+/** An icon-only control with its tip and its accessible name, both `text`. The tip shows on hover and on keyboard focus. */
+export function tipped(button: HTMLElement, text: string): HTMLElement {
+  button.setAttribute("aria-label", text);
+  return h("span", { class: "tip", "data-tip": text }, button);
+}
+
 /** Sets a text only when it changes, so a render that repeats does not touch the page. */
 export function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;

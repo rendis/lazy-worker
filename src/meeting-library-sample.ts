@@ -1,0 +1,222 @@
+/** A sample library for the browser preview of the Meetings section. The app never reads this. */
+import type { MeetingChange, MeetingDocument, MeetingFilter, MeetingFolder, MeetingItem, MeetingLibrary, SearchAnswer, SearchHit } from "./desktop";
+import type { LiveItem, LiveSummary } from "./meeting-live";
+
+const item = (text: string, sources: number[], extra: Partial<LiveItem> = {}): LiveItem => ({ text, owner: null, due: null, sources, unsourced: false, ...extra });
+
+const summary = (parts: Partial<LiveSummary>): LiveSummary => ({
+  live: false, title: null, decisions: [], tasks: [], questions: [], keyPoints: [], droppedSources: 0, updatedAt: 0, ...parts,
+});
+
+type Line = [speaker: string, text: string];
+
+/** Lines of a meeting, one every 20 seconds. */
+const lines = (script: Line[]) =>
+  script.map(([speaker, text], index) => ({ id: index + 1, startMs: index * 20_000 + 400, endMs: index * 20_000 + 6_000, speaker, text }));
+
+const DAY = 86_400;
+
+/** The meetings of the sample library. `now` is when the page started, in seconds. Ids are 16 hex digits, as the vault makes them. */
+export function sampleMeetings(now: number): MeetingDocument[] {
+  const today = new Date(now * 1000);
+  today.setHours(0, 0, 0, 0);
+  const at = (days: number, hour: number, minute = 0) => Math.floor(today.getTime() / 1000) - days * DAY + hour * 3600 + minute * 60;
+  const make = (n: number, meeting: Partial<MeetingDocument> & Pick<MeetingDocument, "title" | "startedAt" | "seconds">): MeetingDocument => ({
+    id: n.toString(16).padStart(16, "0"), app: "zoom", folder: null, tags: [], people: [], waiting: false, tasks: [],
+    summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], ...meeting,
+  });
+  const planLines = lines([
+    ["v1", "Buenas, ¿empezamos? Hoy toca cerrar el plan del primer trimestre."],
+    ["v2", "Sí. Antes de nada, ¿confirmamos la fecha de lanzamiento?"],
+    ["v1", "El lanzamiento queda para el 15 de enero, si los precios están listos."],
+    ["you", "Perfecto, lo dejo anotado."],
+    ["v3", "Reviso los precios antes del diez y les aviso."],
+    ["v2", "Queda una duda: ¿quién presenta la demo al cliente?"],
+    ["v1", "Lo vemos en la próxima, no es urgente."],
+    ["you", "Yo envío el acta al equipo esta tarde."],
+  ]);
+  return [
+    make(1, {
+      title: "Revisión del plan Q1", startedAt: at(0, 10), seconds: 45 * 60, folder: "f-launch", tags: ["producto", "q1"], people: ["Carlos Vega", "Laura Méndez", "Pedro Ruiz"],
+      notes: "Revisar con finanzas el margen del plan básico antes del viernes.", segments: planLines, waiting: true,
+      summary: summary({
+        decisions: [item("Lanzamiento el 15 de enero, si los precios están listos", [2, 3])],
+        questions: [item("¿Quién presenta la demo al cliente?", [6, 7])],
+        keyPoints: [item("Los precios del plan anual quedan en revisión hasta el diez", [5]), item("El acta se envía hoy al equipo", [8], { })],
+        tasks: [item("Pedro revisa los precios", [5], { owner: "Pedro", due: "10 ene" }), item("Enviar el acta al equipo", [8], { owner: "Tú" })],
+      }),
+      tasks: [
+        { text: "Pedro revisa los precios", owner: "Pedro", due: "10 ene", done: false, sources: [5], unsourced: false },
+        { text: "Enviar el acta al equipo", owner: "Tú", due: null, done: true, sources: [8], unsourced: false },
+      ],
+    }),
+    make(2, {
+      title: "Precios", startedAt: at(0, 11, 30), seconds: 25 * 60, folder: "f-launch", tags: ["producto"], people: ["Laura Méndez", "Pedro Ruiz"], app: "meet",
+      segments: lines([
+        ["v1", "El plan básico cuesta nueve dólares al mes y el anual tiene un descuento del veinte por ciento."],
+        ["v2", "La competencia cobra más, pero ofrece soporte telefónico."],
+        ["v1", "Podemos sumar soporte por chat sin subir el precio."],
+      ]),
+      summary: summary({
+        decisions: [item("El plan anual lleva un descuento del veinte por ciento", [1])],
+        keyPoints: [item("La competencia cobra más y ofrece soporte telefónico", [2]), item("Se suma soporte por chat sin subir el precio", [3])],
+        tasks: [item("Enviar propuesta a Andes Logística", [], { due: "mañana", owner: "Laura" })],
+      }),
+      tasks: [{ text: "Enviar propuesta a Andes Logística", owner: "Laura", due: "mañana", done: false, sources: [], unsourced: true }],
+    }),
+    make(3, {
+      title: "Auditoría de seguridad", startedAt: at(1, 16), seconds: 52 * 60, folder: "f-team", tags: ["equipo"], people: ["Marta Ríos", "Joaquín Paz"], app: "teams",
+      segments: lines([
+        ["v1", "La auditoría encontró dos problemas: contraseñas sin caducidad y un servicio expuesto."],
+        ["v2", "El servicio expuesto se cierra esta semana; las contraseñas necesitan una política nueva."],
+      ]),
+      summary: summary({
+        decisions: [item("Cerrar el servicio expuesto esta semana", [2])],
+        keyPoints: [item("Dos hallazgos: contraseñas sin caducidad y un servicio expuesto", [1])],
+      }),
+    }),
+    make(4, {
+      title: "Cliente Andes Logística", startedAt: at(2, 9), seconds: 38 * 60, folder: "f-andes", tags: ["clientes"], people: ["Andrés Soto", "Laura Méndez"],
+      segments: lines([
+        ["v1", "Necesitamos que la entrega de los reportes sea semanal, no mensual."],
+        ["v2", "Podemos automatizarlo; queda pendiente definir el formato."],
+        ["you", "Les mando una propuesta con tres formatos posibles."],
+      ]),
+      summary: summary({
+        decisions: [item("Los reportes pasan a ser semanales", [1])],
+        questions: [item("¿Qué formato prefiere el cliente?", [2])],
+        tasks: [item("Mandar propuesta con tres formatos", [3], { owner: "Tú", due: "viernes" })],
+      }),
+      tasks: [{ text: "Mandar propuesta con tres formatos", owner: "Tú", due: "viernes", done: false, sources: [3], unsourced: false }],
+    }),
+    make(5, {
+      title: "Entrevista de diseño", startedAt: at(4, 12), seconds: 30 * 60, tags: ["equipo"], people: ["Sofía León"], app: "zoom", waiting: false,
+      segments: [], summaryOnly: true,
+      summary: summary({
+        keyPoints: [item("Sofía tiene cinco años de experiencia en producto y busca un rol con más investigación", [], { unsourced: true })],
+        decisions: [item("Pasa a la segunda ronda", [], { unsourced: true })],
+      }),
+    }),
+    make(6, {
+      title: "Jornada del equipo", startedAt: at(9, 15), seconds: 61 * 60, folder: "f-team", tags: ["equipo"], people: ["Marta Ríos", "Joaquín Paz", "Carlos Vega"], app: null,
+      segments: lines([["v1", "Proponemos hacer la jornada fuera de la oficina, a mediados de febrero."], ["v2", "Prefiero un lugar con montaña y espacio para trabajar."]]),
+      summary: summary({ decisions: [item("La jornada será a mediados de febrero, fuera de la oficina", [1])], keyPoints: [item("Se busca un lugar con montaña", [2])] }),
+    }),
+  ];
+}
+
+export const sampleFolders: MeetingFolder[] = [
+  { id: "f-launch", name: "Lanzamiento Q1", parent: null },
+  { id: "f-clients", name: "Clientes", parent: null },
+  { id: "f-andes", name: "Andes Logística", parent: "f-clients" },
+  { id: "f-team", name: "Equipo", parent: null },
+];
+
+const fold = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+type Place = [kind: SearchHit["kind"], text: string, segment: number | null];
+
+/** What the browser preview keeps in memory for the library: the changes last until the page reloads, as in the app until it quits. */
+export class PreviewLibrary {
+  meetings = sampleMeetings(Math.floor(Date.now() / 1000));
+  folders: MeetingFolder[] = [...sampleFolders];
+
+  private item({ id, title, startedAt, seconds, app, folder, tags, people, waiting, tasks }: MeetingDocument): MeetingItem {
+    return { id, title, startedAt, seconds, app, folder, tags, people, waiting, tasks };
+  }
+
+  /** A folder and the folders under it. */
+  private within(folder: string): Set<string> {
+    const ids = new Set([folder]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const known of this.folders) {
+        if (known.parent && ids.has(known.parent) && !ids.has(known.id)) {
+          ids.add(known.id);
+          grew = true;
+        }
+      }
+    }
+    return ids;
+  }
+
+  private matching(filter: MeetingFilter): MeetingDocument[] {
+    const folders = filter.folder ? this.within(filter.folder) : undefined;
+    return this.meetings
+      .filter(m => (!folders || (m.folder !== null && folders.has(m.folder))) && (!filter.tag || m.tags.includes(filter.tag)) && (!filter.person || m.people.includes(filter.person))
+        && (!filter.from || m.startedAt >= filter.from) && (!filter.to || m.startedAt <= filter.to))
+      .sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  list(filter: MeetingFilter = {}): MeetingLibrary {
+    const tags = [...new Set(this.meetings.flatMap(m => m.tags))].sort();
+    return { meetings: this.matching(filter).map(m => this.item(m)), folders: this.folders.map(f => ({ ...f })), tags };
+  }
+
+  get(id: string): MeetingDocument {
+    const found = this.meetings.find(m => m.id === id);
+    if (!found) throw "meetingNotFound";
+    return structuredClone(found);
+  }
+
+  update(id: string, change: MeetingChange): void {
+    const m = this.meetings.find(known => known.id === id);
+    if (!m) throw "meetingNotFound";
+    if (change.title !== undefined) m.title = change.title;
+    if (change.folder !== undefined) {
+      if (change.folder !== "" && !this.folders.some(f => f.id === change.folder)) throw "meetingNotFound";
+      m.folder = change.folder || null;
+    }
+    if (change.tags) m.tags = change.tags;
+    if (change.people) m.people = change.people;
+    if (change.notes !== undefined) m.notes = change.notes;
+    if (change.tasks) {
+      m.tasks = change.tasks;
+      m.edited = true;
+    }
+    if (change.summaryDoc !== undefined) {
+      m.summaryDoc = change.summaryDoc || null;
+      m.edited = m.edited || !!change.summaryDoc;
+    }
+    if (change.resetSummary) {
+      m.summaryDoc = null;
+      m.edited = false;
+      m.tasks = (m.summary?.tasks ?? []).map(t => ({ text: t.text, owner: t.owner, due: t.due, done: false, sources: t.sources, unsourced: t.unsourced }));
+    }
+  }
+
+  delete(id: string): void {
+    if (!this.meetings.some(m => m.id === id)) throw "meetingNotFound";
+    this.meetings = this.meetings.filter(m => m.id !== id);
+  }
+
+  keepOnlySummary(id: string): void {
+    const m = this.meetings.find(known => known.id === id);
+    if (!m) throw "meetingNotFound";
+    m.segments = [];
+    m.pictures = [];
+    m.summaryOnly = true;
+    m.waiting = false;
+  }
+
+  saveFolders(folders: MeetingFolder[]): void {
+    this.folders = folders.map(f => ({ ...f }));
+    const known = new Set(this.folders.map(f => f.id));
+    for (const m of this.meetings) if (m.folder && !known.has(m.folder)) m.folder = null;
+  }
+
+  /** Words, and a few related words when the preview pretends to know meanings. */
+  search(query: string, filter: MeetingFilter, meaning: boolean): SearchAnswer {
+    const related: Record<string, string[]> = { lanzamos: ["lanzamiento"], cuando: ["fecha", "enero"], dinero: ["precios", "cuesta"], seguridad: ["auditoria"] };
+    const words = fold(query).split(/[^a-z0-9]+/).filter(word => word.length > 2);
+    const wanted = meaning ? words.flatMap(word => [word, ...(related[word] ?? [])]) : words;
+    const hits: SearchHit[] = [];
+    for (const m of this.matching(filter)) {
+      const summary = [...(m.summary?.decisions ?? []), ...(m.summary?.keyPoints ?? [])].map(i => i.text).join(" ");
+      const places: Place[] = [["title", m.title, null], ["summary", summary, null], ["notes", m.notes, null], ...m.segments.map((s): Place => ["transcript", s.text, s.id])];
+      const found = places.find(([, text]) => wanted.some(word => fold(text).includes(word)));
+      if (found) hits.push({ item: this.item(m), kind: found[0], snippet: found[1].slice(0, 160), segment: found[2], meaning: meaning && !words.some(word => fold(found[1]).includes(word)) });
+    }
+    return { hits, meaning, pending: 0 };
+  }
+}

@@ -4,13 +4,14 @@ import { fill, h, icon, labels, setAttribute, setText } from "./dom";
 import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
 import { mountEnginePicker } from "./meetings-engine";
+import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { setHidden } from "./motion";
 import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
 
 /**
- * The Meetings view: the library tab (a placeholder until S6) and the settings card with its four tabs. Everything
+ * The Meetings view: the library tab (`meeting-library.ts`) and the settings card with its four tabs. Everything
  * here is text the person chose or the app wrote; a name that came from a meeting is only ever set as text.
  *
  * `render` shows the saved settings. A control asks the host to change them, and the host saves them with the rest of
@@ -223,6 +224,28 @@ export function mountMeetings(host: Host) {
     fallback.root.append(h("span", { class: "meetings-end" }, downloadLocal,
       toggle(fallback.label, () => settings.fallbackLocal, fallbackLocal => change(current => ({ ...current, fallbackLocal })), () => !localReady())));
 
+    // The model that finds meetings by meaning: it runs on this device, and its index stays in the vault.
+    const search = row("search", "meetingsSearchModel", "meetingsSearchModelNote");
+    dynamicNote(search.note!, "meetingsSearchModelNote", () => ({ size: size(state?.models.embedding.bytes ?? 0) }));
+    const searchStatus = h("span", { class: "meetings-model-status", "aria-live": "polite" });
+    const downloadSearch = action("download", "meetingsDownload", async () => {
+      await desktop.downloadMeetingModel("embedding");
+      await api.refresh();
+    });
+    search.root.append(h("span", { class: "meetings-end" }, downloadSearch, searchStatus));
+    renders.push(() => {
+      const current = state?.models.embedding;
+      const model = current?.status ?? "missing";
+      searchStatus.dataset.status = model;
+      const words = model === "ready" ? t("meetingsModelReady")
+        : model === "downloading" ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * (current?.done ?? 0) / Math.max(1, current?.bytes ?? 1)) })
+        : t(current?.error ? (current.error as Message) : "meetingsModelMissing");
+      searchStatus.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"), h("span", {}, words));
+      downloadSearch.hidden = model !== "missing";
+      downloadSearch.disabled = !enabled;
+      host.refreshIcons();
+    });
+
     // With a cloud engine, the text of the meeting goes to that provider. It opens only then.
     const cloud = h("div", { class: "collapse", inert: true }, h("div", {}, cloudNote));
     renders.push(() => {
@@ -230,7 +253,7 @@ export function mountMeetings(host: Host) {
       cloud.toggleAttribute("data-open", open);
       cloud.inert = !open;
     });
-    intelligence.append(transcription.root, engine.root, fallback.root, cloud);
+    intelligence.append(transcription.root, search.root, engine.root, fallback.root, cloud);
   }
 
   // --- Connection ----------------------------------------------------------------------------------------------------
@@ -393,10 +416,8 @@ export function mountMeetings(host: Host) {
   });
   settingsCard.append(settingsTabs.bar, settingsTabs.panels);
 
-  const empty = h("div", { class: "meetings-empty" },
-    icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"));
-  // While a meeting runs, the live view takes the place of the library ("En curso"). A window that controls another
-  // device never shows it: the live text belongs to the person at the device.
+  // While a meeting runs, "En curso" in the library shows the live view. A window that controls another device never
+  // shows it: the live text belongs to the person at the device.
   const live = mountLiveView({
     translate: t,
     language: host.language,
@@ -406,14 +427,17 @@ export function mountMeetings(host: Host) {
     fail: error => host.fail(error),
     previewRecording: async () => (await desktop.getMeetingsState()).recording,
   });
-  const library = h("div", { class: "meetings-library" }, live.root, empty);
+  const library = mountLibrary({
+    translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
+    settings: () => settings, live,
+  });
   const settingsPanel = h("div", { class: "meetings-settings" }, settingsCard);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   settingsPanel.hidden = host.remote;
   const tabs = tabset({
     id: "meetings", label: t("meetings"), translate: t, natural: true,
     tabs: [
-      { id: "library", title: "meetingsTabLibrary", panel: library, icon: "calendar-days" },
+      { id: "library", title: "meetingsTabLibrary", panel: library.root, icon: "calendar-days" },
       { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },
     ],
   });
@@ -435,9 +459,7 @@ export function mountMeetings(host: Host) {
     recordTip.dataset.tipText = on ? "meetingsStopTip" : "meetingsRecordTip";
     setText(recordText, t(on ? "meetingsStop" : "meetingsRecord"));
     setAttribute(record, "aria-pressed", String(on));
-    const live_on = on && !host.remote;
-    empty.hidden = live_on;
-    live.show(live_on).catch((error: unknown) => host.fail(error));
+    if (state) void library.state(state);
   }
 
   record.addEventListener("click", () => {
@@ -476,10 +498,15 @@ export function mountMeetings(host: Host) {
       showRecording();
       settingsTabs.retranslate();
       tabs.retranslate();
-      live.retranslate();
+      library.retranslate();
       picker.retranslate();
       for (const apply of renders) apply();
       showSupport();
+    },
+    /** Opens a meeting by its id, from the floating window's "Abrir" or "Ver reunión". */
+    open(id: string): void {
+      tabs.select("library");
+      void library.open(id).catch((error: unknown) => host.fail(error));
     },
     /** Reads what only this device knows. A window that controls another device reads none of it. */
     async refresh(): Promise<void> {
@@ -500,7 +527,7 @@ export function mountMeetings(host: Host) {
       picker.update();
       // A download shows its progress, so the state is read again while one runs.
       window.clearTimeout(pollTimer);
-      if (state.models.transcription.status === "downloading") pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
+      if (state.models.transcription.status === "downloading" || state.models.embedding.status === "downloading") pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
     },
   };
   return api;
