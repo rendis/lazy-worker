@@ -51,7 +51,7 @@ export const tools: readonly Tool[] = [
     serverTimers: true,
   },
   {
-    // TODO(S8): the help clip and its poster come from the clay workshop (`npm run export -- meetings`).
+    // OWED: the help clip and its poster need a Meetings scene in the clay workshop (`npm run export -- meetings`); the help is text only until then.
     id: "meetings", title: "meetings", description: "meetingsDescription", icon: "calendar-days",
     help: { text: "meetingsExplanation" },
   },
