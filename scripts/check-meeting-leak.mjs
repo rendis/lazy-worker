@@ -11,6 +11,11 @@
 // disk. What it cannot prove: the settings of the Tauri window. `incognito(true)` and `restorable = false` are pinned by a
 // unit test (`meetings::floating::tests`) and were measured in p7 for Tauri 2.12.7.
 //
+// The panel (`main`) is not incognito: its window shares the app's web store, where the other tools keep per-viewer
+// conveniences in localStorage (decision of the Meetings review, W6). So the first step is a static guard over the sources that
+// show meeting content: they may use web storage only where the list `STORAGE_USES` says, for ids, fold state, a sort key and a
+// split size, never for a title, a name or a text. A new use fails the check until a person reads it and updates the list.
+//
 // Run: npm run build && npm run check:leak [-- --shots <dir>]
 // It needs Playwright with its WebKit build. It is not a dependency of the app: install it where you like and name it with
 // PLAYWRIGHT_DIR (the folder of the package), or have `playwright` resolvable. PLAYWRIGHT_WEBKIT names the `pw_run.sh` of a
@@ -35,6 +40,28 @@ async function playwright() {
     if (dir && existsSync(join(dir, "index.mjs"))) return import(pathToFileURL(join(dir, "index.mjs")).href);
   }
   return null;
+}
+
+/** Web storage in the sources of the meeting views: file, number of calls, and what they keep (never meeting content). */
+const STORAGE_USES = {
+  "meeting-library.ts": 2, // folder ids, fold state, sort key
+  "meeting-view.ts": 2, // the split between the columns, a number
+  "meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
+};
+const STORAGE_API = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.(open|match))\b/g;
+
+function checkStorageUses() {
+  const problems = [];
+  const src = join(root, "src");
+  for (const name of readdirSync(src)) {
+    if (!/^(meeting|meetings|floating)[-.\w]*\.ts$/.test(name)) continue;
+    const text = readFileSync(join(src, name), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    const uses = [...text.matchAll(STORAGE_API)].map(match => match[0]);
+    const allowed = STORAGE_USES[name] ?? 0;
+    if (uses.some(use => use !== "localStorage")) problems.push(`${name}: uses ${[...new Set(uses.filter(use => use !== "localStorage"))].join(", ")}`);
+    if (uses.length !== allowed) problems.push(`${name}: ${uses.length} web storage uses, the list says ${allowed}`);
+  }
+  return problems;
 }
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json" };
@@ -109,6 +136,14 @@ async function drive(browserType, base, profile, marker, { control }) {
   void buttons;
   await context.close();
   return { visible, storage };
+}
+
+const storageProblems = checkStorageUses();
+for (const problem of storageProblems) console.log(`storage: ${problem}`);
+console.log(`storage: ${storageProblems.length === 0 ? "the meeting sources use web storage only where the list says" : "FAILED"}`);
+if (storageProblems.length > 0) {
+  console.log("check-meeting-leak: FAILED");
+  process.exit(1);
 }
 
 const loaded = await playwright();

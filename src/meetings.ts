@@ -1,9 +1,10 @@
 import "./meetings.css";
-import { desktop, defaults, type MeetingEngine, type MeetingsSettings, type MeetingsState, type ProviderServerState } from "./desktop";
+import { desktop, defaults, type ActivityAccessibility, type MeetingEngine, type MeetingsSettings, type MeetingsState, type ProviderServerState } from "./desktop";
 import { fill, h, icon, labels, setAttribute, setText } from "./dom";
 import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
 import { mountEnginePicker } from "./meetings-engine";
+import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { setHidden } from "./motion";
@@ -45,6 +46,8 @@ export function mountMeetings(host: Host) {
   let supported: boolean | undefined;
   let state: MeetingsState | undefined;
   let voices = 0;
+  /** The Accessibility permission, which the screen cover needs to read the capture signal. */
+  let accessibility: ActivityAccessibility = "unsupported";
   let devices: Device[] = [];
   /** The provider servers of this device, which Proxy lists too. The engine button names the one that is chosen. */
   let servers: ProviderServerState[] = [];
@@ -354,7 +357,15 @@ export function mountMeetings(host: Host) {
     retention.root.append(select(retention.label, [
       ["always", "meetingsRetentionAlways"], ["days30", "meetingsRetention30"], ["days7", "meetingsRetention7"],
     ] as const, () => settings.keepTranscripts, keepTranscripts => change(current => ({ ...current, keepTranscripts }))));
-    privacy.append(hide.root, touch.root, relockBox, recovery.root, retention.root);
+    // Without Accessibility the cover cannot see a capture, so the window can show in a shared screen.
+    const hideWarning = h("p", { class: "setting-note meetings-cloud-note" }, icon("triangle-alert"), bind(h("span"), "meetingsHideNoAccessibility"));
+    const hideWarningBox = h("div", { class: "collapse", inert: true }, h("div", {}, hideWarning));
+    renders.push(() => {
+      const open = settings.hideOnCapture && accessibility === "required";
+      hideWarningBox.toggleAttribute("data-open", open);
+      hideWarningBox.inert = !open;
+    });
+    privacy.append(hide.root, hideWarningBox, touch.root, relockBox, recovery.root, retention.root);
   }
 
   // --- The recovery phrase window ------------------------------------------------------------------------------------
@@ -447,8 +458,18 @@ export function mountMeetings(host: Host) {
   const unsupportedReason = h("p", { class: "setting-note" });
   const unsupportedBox = h("div", { class: "meetings-state", hidden: true }, icon("triangle-alert"),
     bind(h("h2"), "meetingsNotSupported"), unsupportedReason);
-  const shown = h("div", { class: "meetings-shown" }, tabs.bar, tabs.panels);
+  // A vault that opened read-only after damage says so, and that nothing was deleted.
+  const damagedNote = h("p", { class: "setting-note meetings-cloud-note", role: "status" }, icon("triangle-alert"), bind(h("span"), "vaultReadOnly"));
+  const damagedBox = h("div", { class: "collapse", inert: true }, h("div", {}, damagedNote));
+  renders.push(() => {
+    const open = state?.vault.damaged === true;
+    damagedBox.toggleAttribute("data-open", open);
+    damagedBox.inert = !open;
+  });
+  const shown = h("div", { class: "meetings-shown" }, damagedBox, tabs.bar, tabs.panels);
   body.append(shown, unsupportedBox);
+  // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
+  concealCopies(body, desktop.copyMeetingText, error => host.fail(error));
   host.refreshIcons();
 
   const recordText = record.querySelector<HTMLElement>("[data-text]")!;
@@ -514,13 +535,15 @@ export function mountMeetings(host: Host) {
     /** Reads what only this device knows. A window that controls another device reads none of it. */
     async refresh(): Promise<void> {
       if (host.remote) return;
-      const [nextState, nextVoices, overview, nextServers] = await Promise.all([
+      const [nextState, nextVoices, overview, nextServers, nextAccessibility] = await Promise.all([
         desktop.getMeetingsState(),
         desktop.listMeetingVoices().catch(() => []),
         desktop.getDevices().catch(() => undefined),
         desktop.getProviderServers().catch(() => servers),
+        desktop.getActivityAccessibility().catch(() => accessibility),
       ]);
       state = nextState;
+      accessibility = nextAccessibility;
       servers = nextServers;
       voices = nextVoices.length;
       devices = (overview?.devices ?? []).map(({ id, name }) => ({ id, name }));

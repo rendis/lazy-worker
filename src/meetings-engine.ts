@@ -260,8 +260,11 @@ export function mountEnginePicker(host: EnginePickerHost) {
     if (mine) {
       const copy = h("button", { type: "button", class: "icon-button", "aria-label": t("meetingsPlanCopyCode") }, icon("copy"));
       copy.addEventListener("click", () => void desktop.copyText(mine.userCode).catch(host.fail));
+      const page = h("button", { type: "button", class: "access-action outline" }, icon("external-link"), h("span", {}, t("meetingsPlanOpenPage")));
+      page.addEventListener("click", () => void desktop.openMeetingPlanPage(plan).catch(host.fail));
       parts.push(
         h("p", { class: "meetings-plan-page" }, mine.url),
+        page,
         h("div", { class: "meetings-plan-code", role: "group", "aria-label": t("meetingsPlanCodeLabel") }, h("span", {}, mine.userCode), copy));
       if (mine.failed) {
         const retry = h("button", { type: "button", class: "access-action outline" }, icon("rotate-ccw"), h("span", {}, t("meetingsPlanRetry")));

@@ -483,6 +483,10 @@ pub enum Request {
     HideMeetingWindow,
     /// "Abrir": the panel comes forward and opens the meeting.
     OpenMeetingInApp { id: String },
+    /// Opens the page where the person types the code of a plan's sign-in, in the default browser. Only the fixed addresses of the engine code open, never one from the request.
+    OpenMeetingPlanPage { plan: meetings::settings::Plan },
+    /// Puts text that the person selected in a meeting view on the pasteboard, concealed so clipboard managers keep it out of their history. The webview sends it from its `copy` event, which would otherwise write rich text to the general pasteboard.
+    CopyMeetingText { text: String },
     /// Opens System Settings where the person allows Lazy Worker to record system audio. It changes nothing.
     OpenMeetingAudioSettings,
     /// The answer to the prompt that detection shows: record this meeting, or not now.
@@ -701,6 +705,7 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
+            | Self::CopyMeetingText { .. }
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
             | Self::CheckDevice { .. }
@@ -772,6 +777,7 @@ impl Request {
             | Self::ShowMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
+            | Self::OpenMeetingPlanPage { .. }
             | Self::OpenMeetingAudioSettings
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
@@ -924,6 +930,7 @@ impl Request {
             | Self::TestActionCommand { .. }
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
+            | Self::CopyMeetingText { .. }
             | Self::CheckDevice { .. }
             | Self::BeginUpload { .. }
             | Self::WriteFileChunk { .. }
@@ -988,6 +995,7 @@ impl Request {
             | Self::ShowMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
+            | Self::OpenMeetingPlanPage { .. }
             | Self::OpenMeetingAudioSettings
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
@@ -1040,7 +1048,7 @@ impl Request {
     /// arm: a new request must say where it runs.
     pub fn runs_on_viewer(&self) -> bool {
         match self {
-            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::WindowReady => true,
+            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::CopyMeetingText { .. } | Self::WindowReady => true,
             Self::SetHubShare { .. } | Self::SetHubShares { .. } | Self::GetHubShares | Self::CheckHubPassThrough { .. } => false,
             Self::GetPreferences
             | Self::GetFirstRun
@@ -1215,6 +1223,7 @@ impl Request {
             | Self::ShowMeetingWindow
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
+            | Self::OpenMeetingPlanPage { .. }
             | Self::OpenMeetingAudioSettings
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
@@ -2657,6 +2666,11 @@ async fn run(
             meetings::floating::hide(app);
             Ok(Value::Null)
         }
+        Request::OpenMeetingPlanPage { plan } => {
+            app.state::<crate::platform::System>().web_page.open(&meetings::engine::plans::sign_in_page(plan))?;
+            Ok(Value::Null)
+        }
+        Request::CopyMeetingText { text } => crate::clipboard::write_concealed(&text).map(|()| Value::Null),
         Request::OpenMeetingInApp { id } => {
             if !meetings::model::valid_id(&id) {
                 return Err("badRequest");
@@ -3851,6 +3865,7 @@ mod tests {
             json!({"command": "setMeetingEngine", "args": {"engine": {"kind": "local"}}}),
             json!({"command": "testMeetingEngine"}),
             json!({"command": "startMeetingPlanSignIn", "args": {"plan": "chatgpt"}}),
+            json!({"command": "openMeetingPlanPage", "args": {"plan": "copilot"}}),
             json!({"command": "cancelMeetingPlanSignIn"}),
             json!({"command": "signOutMeetingPlan", "args": {"plan": "copilot"}}),
             json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
@@ -3882,6 +3897,11 @@ mod tests {
             assert_eq!(allowed(Origin::Local, &parsed, &preferences), Ok(()), "{value}");
             assert!(!parsed.runs_on_viewer(), "{value}");
         }
+        // Copying the selected text of a meeting view runs where the person is, and no other device sends it.
+        let copy = request(json!({"command": "copyMeetingText", "args": {"text": "x"}}));
+        assert_eq!(copy.access(&preferences), Access::LocalOnly);
+        assert_eq!(allowed(MEETINGS, &copy, &preferences), Err("localOnly"));
+        assert!(copy.runs_on_viewer());
         // The Devices view cannot reach the state of a recording or the vault of another device.
         assert!(!request(json!({"command": "getMeetingsState"})).may_be_called_remotely());
         // Taking Meetings out of Quick start is a plain setting.

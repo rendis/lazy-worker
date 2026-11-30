@@ -10,6 +10,7 @@ mod documents;
 mod install;
 mod jobs;
 mod login_item;
+mod web_page;
 mod meeting_audio;
 mod meeting_screen;
 mod meeting_window;
@@ -37,6 +38,7 @@ pub use documents::{Document, Documents};
 pub use install::Install;
 pub use jobs::Jobs;
 pub use login_item::LoginItem;
+pub use web_page::WebPage;
 pub use meeting_audio::{wav, wav_samples, MeetingAudio};
 pub use meeting_screen::MeetingScreen;
 pub use meeting_window::FloatingWindow;
@@ -77,6 +79,7 @@ pub fn system() -> System {
         notifier: Arc::new(Notifier::default()),
         clipboard: Arc::new(Clipboard::default()),
         login_item: Arc::new(LoginItem::default()),
+        web_page: Arc::new(WebPage::default()),
         settings: Arc::new(SystemSettings::default()),
         meeting_support: Arc::new(MeetingSupport::default()),
         meeting_audio: Arc::new(MeetingAudio::default()),
