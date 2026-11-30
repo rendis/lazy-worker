@@ -7,10 +7,13 @@
 //!   final summary     when the transcription ends: the whole transcript, in windows when it is long
 //! ```
 //!
-//! - Live formatting runs on the engine of this device (Gemma E4B, free: p6 measured 6 to 7 s a pass). With a service
-//!   or a plan, formatting runs only when a summary does, so the person's use of the plan follows their schedule.
-//!   It sends text only, never a picture (p6: a picture made the model invent). A formatted line replaces the raw one
-//!   only when it keeps the words of it (`prompt::plausible`).
+//! - Live formatting runs with the engine of the Formato profile, whichever it is (Gemma E4B on this device takes 6 to 7 s
+//!   a pass, p6; a service takes a few seconds). It sends text only, never a picture (p6: a picture made the model invent).
+//!   The formatted text is a mask over the real text: the real segments stay in the vault and are what the summary cites,
+//!   and the formatted text goes apart (`Vault::append_formatted`, `Event::Formatted`). A formatted line is kept only when
+//!   it keeps the words of the real one (`prompt::plausible`).
+//! - The summaries use the Resumen profile. "Regenerar resumen" writes the final summary again with a profile of the
+//!   person's choice; it never touches the summary that the person edited.
 //! - A summary item cites segment ids. Each cited id is checked against the transcript, and an item left with none is
 //!   marked (`prompt::parse`). The summary is a text that the views show as text.
 //! - Each summary, running or final, proposes a title for the meeting, unless the person changed it first (`Vault::suggest_title`: a proposal that the person accepts).
@@ -20,10 +23,10 @@
 pub mod prompt;
 
 use super::{
-    engine::{Engines, Writer, TOO_LONG},
-    settings::{Engine as Choice, Settings},
+    engine::{Engines, Writer, NO_LOCAL_MODEL, TOO_LONG},
+    settings::{Engine as Choice, Profile, Role, Settings},
     transcribe,
-    vault::{Segment, Vault},
+    vault::{Formatted, Segment, Vault},
 };
 use crate::platform::Code;
 pub use prompt::{Summary, DEFAULT_INSTRUCTIONS};
@@ -37,11 +40,15 @@ use std::{
 
 pub const FAILED: Code = "meetingsSummaryFailed";
 pub const NO_TRANSCRIPT: Code = "meetingsNoTranscript";
+/// "Regenerar resumen" of a meeting that is still being recorded: its summary follows the recording.
+pub const STILL_RECORDING: Code = "meetingsSummaryRecording";
 
 /// How often a worker looks at its meeting when nothing wakes it.
 const TICK: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
 /// The device's own engine formats at most this often, and waits this long after a failure.
 const FORMAT_EVERY: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(20) };
+/// A service answers in a few seconds, so its lines are formatted a few seconds behind the transcript.
+const FORMAT_EVERY_REMOTE: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(4) };
 const RETRY_AFTER_FAILURE: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(60) };
 /// The lines of the document that go with new lines as context (p6: the last 12 lines).
 const TAIL: usize = 12;
@@ -60,8 +67,9 @@ type Warn = Arc<dyn Fn(Code) + Send + Sync>;
 pub enum Event {
     /// `pass` is `format`, `running` or `final`; `state` is `working`, `done` or `failed`, with the code of why.
     State { meeting: String, pass: &'static str, state: &'static str, code: Option<Code> },
-    /// Lines that were formatted. The view replaces the line with the same id.
-    Segments { meeting: String, segments: Vec<Segment> },
+    /// Lines that were formatted, `{"kind": "formatted", "meeting", "lines": [{"id", "text"}]}` on `meeting-transcript`. The
+    /// view shows the text in place of the line with the same id, and keeps the real text of that line for sources.
+    Formatted { meeting: String, lines: Vec<Formatted> },
     Summary { meeting: String, summary: Summary },
     /// Where a pass of the summary is now, for the progress bar: `sending` (the lines are made ready and sent),
     /// `waiting` (the engine writes), `checking` (the sources of the answer are checked), `part` (part `part` of `of`
@@ -82,6 +90,8 @@ struct Live {
     segments: BTreeMap<u64, Segment>,
     /// Ids that went through formatting, whatever came of it.
     formatted: HashSet<u64>,
+    /// The formatted text of those that it changed, which is the context of the next pass.
+    masks: BTreeMap<u64, String>,
     /// Ids that the running summary has read.
     summarized: HashSet<u64>,
     running: Option<Summary>,
@@ -97,6 +107,7 @@ impl Default for Live {
         Self {
             segments: BTreeMap::new(),
             formatted: HashSet::new(),
+            masks: BTreeMap::new(),
             summarized: HashSet::new(),
             running: None,
             last_summary: Instant::now(),
@@ -192,7 +203,8 @@ impl Summaries {
                     track.wake.notify_all();
                 }
             }
-            transcribe::Event::State { .. } => {}
+            // Provisional text is for the views only: it is never counted, kept or summarized.
+            transcribe::Event::State { .. } | transcribe::Event::Partial { .. } => {}
         }
     }
 
@@ -204,6 +216,20 @@ impl Summaries {
             track.wake.notify_all();
             return Ok(());
         }
+        self.finalize_again(meeting, None)
+    }
+
+    /// "Regenerar resumen": the final summary of a finished meeting, written again over the whole transcript with a profile
+    /// that the person chose. It replaces the model's summary and its title proposal, and leaves the summary that the person
+    /// edited and the items that the person changed as they are.
+    pub fn regenerate(self: &Arc<Self>, meeting: &str, profile: Profile) -> Result<(), Code> {
+        if self.tracks.lock().unwrap().contains_key(meeting) {
+            return Err(STILL_RECORDING);
+        }
+        self.finalize_again(meeting, Some(profile))
+    }
+
+    fn finalize_again(self: &Arc<Self>, meeting: &str, profile: Option<Profile>) -> Result<(), Code> {
         let read = self.vault.read(meeting)?;
         if read.summary_only || read.segments.is_empty() {
             return Err(NO_TRANSCRIPT);
@@ -216,7 +242,7 @@ impl Summaries {
             .name("meeting-summary-final".into())
             .spawn(move || {
                 let _guard = this.vault.recording();
-                let result = this.finalize(&meeting, read.segments);
+                let result = this.finalize(&meeting, read.segments, profile.as_ref());
                 if let Err(code) = result {
                     this.failed(&meeting, "final", code, None);
                 }
@@ -249,11 +275,14 @@ impl Summaries {
                 break;
             }
             let settings = self.settings();
-            let own_engine = settings.engine == Choice::Local;
-            if own_engine && Instant::now() >= format_after && self.pending(track) {
+            if Instant::now() >= format_after && self.pending(track) {
+                let every = if settings.format.engine == Choice::Local { FORMAT_EVERY } else { FORMAT_EVERY_REMOTE };
                 format_after = Instant::now()
                     + match self.format(meeting, track) {
-                        Ok(()) => FORMAT_EVERY,
+                        Ok(()) => every,
+                        // Formatting is a nicety: a device that has not downloaded the local model formats nothing and says nothing.
+                        // The summaries say it when they need that model.
+                        Err(NO_LOCAL_MODEL) => RETRY_AFTER_FAILURE,
                         Err(code) => {
                             self.failed(meeting, "format", code, Some(track));
                             RETRY_AFTER_FAILURE
@@ -265,9 +294,6 @@ impl Summaries {
                 (std::mem::take(&mut state.request), state.last_summary.elapsed(), state.segments.keys().any(|id| !state.summarized.contains(id)))
             };
             if request || (fresh && period(settings.live_summary_minutes).is_some_and(|every| since >= every)) {
-                if !own_engine {
-                    let _ = self.format(meeting, track);
-                }
                 self.state(meeting, "running", "working", None);
                 self.stage(meeting, "running")("sending", None);
                 match self.running(meeting, track, &settings) {
@@ -281,7 +307,7 @@ impl Summaries {
         let _ = self.format(meeting, track);
         let segments = self.vault.read(meeting).map(|read| read.segments).unwrap_or_default();
         if !segments.is_empty() {
-            if let Err(code) = self.finalize(meeting, segments) {
+            if let Err(code) = self.finalize(meeting, segments, None) {
                 self.failed(meeting, "final", code, Some(track));
             }
         }
@@ -309,14 +335,18 @@ impl Summaries {
                 all
             };
             let Some(first) = ordered.iter().position(|segment| !state.formatted.contains(&segment.id)) else { return Ok(()) };
-            let tail: Vec<Segment> = ordered[first.saturating_sub(TAIL)..first].iter().map(|segment| (*segment).clone()).collect();
+            // The context is the text as it shows now: formatted where the formatting changed it.
+            let tail: Vec<Segment> = ordered[first.saturating_sub(TAIL)..first]
+                .iter()
+                .map(|segment| Segment { text: state.masks.get(&segment.id).cloned().unwrap_or_else(|| segment.text.clone()), ..(*segment).clone() })
+                .collect();
             let pending: Vec<Segment> = ordered[first..].iter().filter(|segment| !state.formatted.contains(&segment.id)).map(|segment| (*segment).clone()).collect();
             (tail, pending)
         };
         self.state(meeting, "format", "working", None);
         let names = self.names(meeting);
         let tail_lines: Vec<String> = tail.iter().map(|segment| prompt::line(segment, &names)).collect();
-        let (asked, answer) = self.engines.run(|engine: &dyn Writer| {
+        let (asked, answer) = self.engines.run(Role::Format, |engine: &dyn Writer| {
             // Half of the budget is for the new lines; the answer is about as long.
             let mut taken = Vec::new();
             let mut size = 0;
@@ -337,18 +367,17 @@ impl Summaries {
             let mut state = track.state.lock().unwrap();
             for id in &asked {
                 state.formatted.insert(*id);
-                let Some(segment) = state.segments.get_mut(id) else { continue };
+                let Some(segment) = state.segments.get(id) else { continue };
                 let Some(text) = found.get(id).filter(|text| prompt::plausible(&segment.text, text)) else { continue };
-                segment.text = text.clone();
-                changed.push(segment.clone());
+                state.masks.insert(*id, text.clone());
+                changed.push(Formatted { id: *id, text: text.clone() });
             }
         }
-        changed.sort_by_key(|segment| segment.id);
-        for segment in &changed {
-            let _ = self.vault.append_segment(meeting, segment);
-        }
+        changed.sort_by_key(|line| line.id);
+        // The real text stays as it was heard: only the mask is stored, apart.
+        let _ = self.vault.append_formatted(meeting, &changed);
         if !changed.is_empty() {
-            self.emit(Event::Segments { meeting: meeting.to_owned(), segments: changed });
+            self.emit(Event::Formatted { meeting: meeting.to_owned(), lines: changed });
         }
         self.state(meeting, "format", "done", None);
         Ok(())
@@ -371,7 +400,7 @@ impl Summaries {
         let lines: Vec<String> = new.iter().map(|(_, line)| line.clone()).collect();
         let progress = self.stage(meeting, "running");
         let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
-        let summary = self.engines.run(|engine| {
+        let summary = self.engines.run(Role::Summary, |engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
                 let mut summary = before.clone();
                 let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, budget) };
@@ -399,7 +428,7 @@ impl Summaries {
     }
 
     /// The final summary of the whole transcript, and the title that comes from it.
-    fn finalize(&self, meeting: &str, mut segments: Vec<Segment>) -> Result<(), Code> {
+    fn finalize(&self, meeting: &str, mut segments: Vec<Segment>, profile: Option<&Profile>) -> Result<(), Code> {
         segments.sort_by_key(|segment| (segment.start_ms, segment.id));
         let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
         let names = self.names(meeting);
@@ -411,7 +440,7 @@ impl Summaries {
         self.state(meeting, "final", "working", None);
         let progress = self.stage(meeting, "final");
         progress("sending", None);
-        let mut summary = self.engines.run(|engine| {
+        let mut summary = self.engines.run_with(Role::Summary, profile, |engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
                 let windows = prompt::windows(&lines, budget);
                 if windows.len() <= 1 {

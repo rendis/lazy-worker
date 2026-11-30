@@ -19,10 +19,11 @@
 //! An error is a code of ours, never the provider's text. No header, body or key goes to a log.
 
 use super::{
+    effort::{self, ModelChoice},
     plans::Plans, Prompt, Writer, BUSY, FAILED, FORBIDDEN, KEY_REJECTED, NO_SERVER, REMOTE_BUDGET, SIGNED_OUT, TIMEOUT, TOO_LONG, TRUNCATED, UNREACHABLE,
 };
 use crate::{
-    meetings::settings::Plan,
+    meetings::settings::{Effort, Plan},
     platform::{Code, Secret},
     providers::{upstream_client, upstream_target, EngineRoute, KeyHeader, ProviderServer},
 };
@@ -39,6 +40,7 @@ use std::{
 
 /// A long summary on a slow server. The call stops after this.
 const TIMEOUT_CALL: Duration = Duration::from_secs(600);
+const TIMEOUT_LIST: Duration = Duration::from_secs(30);
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 /// The most text an answer may hold. A longer one is a server that does not stop.
 const MAX_TEXT: usize = 256 * 1024;
@@ -59,9 +61,13 @@ pub const CHATGPT_API: &str = "https://chatgpt.com/backend-api/codex";
 /// What LiteLLM's ChatGPT provider sends, which the backend of the Codex client accepts.
 const CHATGPT_ORIGINATOR: &str = "codex_cli_rs";
 const CHATGPT_AGENT: &str = "codex_cli_rs/0.0.0 (Unknown 0; unknown) unknown";
-/// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/chatgpt. A plan may not offer it: the call then fails with
-/// `meetingsEngineFailed`.
+/// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/chatgpt (the page names `gpt-6.1-sol` and `gpt-6-luna`). A plan
+/// may not offer them: the call then fails with `meetingsEngineFailed`, and the list of the plan (`Chat::list_models`) shows
+/// what it offers. They are the suggested picks of `effort::suggested_model`; the person's own choice is saved.
 pub const CHATGPT_MODEL: &str = "gpt-6.1-sol";
+pub const CHATGPT_FAST_MODEL: &str = "gpt-6-luna";
+/// What the Codex client sends with its model list (`GET /models?client_version=`).
+const CHATGPT_CLIENT_VERSION: &str = "0.0.0";
 /// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/github_copilot (served on Chat Completions).
 pub const COPILOT_MODEL: &str = "claude-sonnet-5.5";
 
@@ -99,11 +105,15 @@ pub struct Chat {
     /// The service documents structured outputs.
     structured: bool,
     anthropic_version: &'static str,
+    /// The template of the server (`openai`, `openrouter`, ...), or `chatgpt` and `copilot`: how effort is sent follows it.
+    template: String,
+    /// How much the model thinks, sent the way its service documents (`apply_effort`). `None` leaves the model's own.
+    effort: Option<Effort>,
 }
 
 impl Chat {
     /// A provider server of Proxy: Chat Completions at its Responses address, or Messages when it has only an Anthropic one.
-    pub fn provider(server: &ProviderServer, model: &str, key: Option<Secret>, route: Option<EngineRoute>) -> Result<Self, Code> {
+    pub fn provider(server: &ProviderServer, model: &str, key: Option<Secret>, route: Option<EngineRoute>, effort: Option<Effort>) -> Result<Self, Code> {
         let (wire, base) = match (&server.responses_url, &server.anthropic_url) {
             (Some(url), _) => (Wire::Chat(if server.template == "openai" { "max_completion_tokens" } else { "max_tokens" }), url.clone()),
             (None, Some(url)) => (Wire::Messages, url.clone()),
@@ -124,17 +134,46 @@ impl Chat {
         let headers = server.extra_headers.iter().map(|header| (header.name.clone(), header.value.clone())).collect();
         // The newer version is the one that the structured outputs page documents; other servers may know only the first.
         let anthropic_version = if template == "anthropic" { "2026-10-21" } else { "2023-06-01" };
-        Ok(Self { wire, base, model: model.to_owned(), auth, headers, route, cap, structured: documented, anthropic_version })
+        let effort = effort.filter(|_| effort::supported(template, model));
+        Ok(Self { wire, base, model: model.to_owned(), auth, headers, route, cap, structured: documented, anthropic_version, template: template.to_owned(), effort })
     }
 
-    pub fn plan(plans: Arc<Plans>, plan: Plan, place: Place, route: Option<EngineRoute>) -> Self {
-        let (wire, base, model) = match place {
-            Place::Chatgpt => (Wire::Responses, plans.chatgpt_api(), CHATGPT_MODEL),
+    pub fn plan(plans: Arc<Plans>, plan: Plan, place: Place, model: &str, route: Option<EngineRoute>, effort: Option<Effort>) -> Self {
+        let (wire, base, template) = match place {
+            Place::Chatgpt => (Wire::Responses, plans.chatgpt_api(), "chatgpt"),
             // The address of a Copilot account is asked once, on the first call (`Plans::copilot_base`).
-            Place::Copilot => (Wire::Chat("max_tokens"), String::new(), COPILOT_MODEL),
+            Place::Copilot => (Wire::Chat("max_tokens"), String::new(), "copilot"),
         };
         let cap = matches!(wire, Wire::Chat(_)).then_some(CAP_DEFAULT);
-        Self { wire, base, model: model.to_owned(), auth: Auth::Plan(plans, plan), headers: Vec::new(), route, cap, structured: false, anthropic_version: "2023-06-01" }
+        // Only the ChatGPT backend documents effort for its plan (`reasoning.effort`, as Codex sends it).
+        let effort = effort.filter(|_| place == Place::Chatgpt);
+        Self {
+            wire, base, model: model.to_owned(), auth: Auth::Plan(plans, plan), headers: Vec::new(), route, cap, structured: false,
+            anthropic_version: "2023-06-01", template: template.to_owned(), effort,
+        }
+    }
+
+    /// The models of the service, as its own list says (never a list of ours). A plan lists them for the account.
+    pub fn list_models(&self) -> Result<Vec<ModelChoice>, Code> {
+        let client = upstream_client(self.route.as_ref().map(EngineRoute::proxy), TIMEOUT_LIST).map_err(|_| FAILED)?;
+        let mut used = None;
+        let base = match &self.auth {
+            Auth::Plan(plans, _) if self.base.is_empty() => plans.copilot_base(&client)?,
+            _ => self.base.clone(),
+        };
+        let (path, query) = match (&self.wire, self.template.as_str()) {
+            (Wire::Messages, _) => ("/v1/models", Some("limit=1000".to_owned())),
+            (_, "chatgpt") => ("/models", Some(format!("client_version={CHATGPT_CLIENT_VERSION}"))),
+            _ => ("/models", None),
+        };
+        let url = upstream_target(&base, path, query.as_deref()).map_err(|_| NO_SERVER)?;
+        let mut request = client.get(url);
+        for (name, value) in &self.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = check_status(self.authorize(request, &mut used)?.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?)?;
+        let models = parse_models(&read_body(response)?, &self.template);
+        if models.is_empty() { Err(FAILED) } else { Ok(models) }
     }
 
     /// The bound to send: the larger of the cap and the prompt's own.
@@ -143,7 +182,7 @@ impl Chat {
     }
 
     /// `used` gets the access token that went into the request, so a refusal renews that one and no other.
-    fn attempt(&self, client: &Client, prompt: &Prompt, schema: Option<&Value>, used: &mut Option<String>) -> Result<String, Code> {
+    fn attempt(&self, client: &Client, prompt: &Prompt, schema: Option<&Value>, effort: Option<Effort>, used: &mut Option<String>) -> Result<String, Code> {
         let user = prompt.user_text();
         let bound = self.bound(prompt);
         let (path, mut body) = match &self.wire {
@@ -191,6 +230,9 @@ impl Chat {
             }
             Wire::Responses => {}
         }
+        if let Some(effort) = effort {
+            self.apply_effort(&mut body, effort);
+        }
         let base = match &self.auth {
             Auth::Plan(plans, _) if self.base.is_empty() => plans.copilot_base(client)?,
             _ => self.base.clone(),
@@ -221,6 +263,19 @@ impl Chat {
             return Err(FAILED);
         }
         Ok(text)
+    }
+
+    /// How each service documents it: OpenAI Chat Completions and Gemini's compatible endpoint take `reasoning_effort`
+    /// (Gemini maps it to its thinking level or budget), OpenRouter `reasoning.effort`, the Responses API of OpenAI and of the
+    /// ChatGPT backend `reasoning.effort`, and Anthropic `output_config.effort`, which sits beside the structured format.
+    fn apply_effort(&self, body: &mut Value, effort: Effort) {
+        let effort = effort.as_str();
+        match &self.wire {
+            Wire::Chat(_) if self.template == "openrouter" => body["reasoning"] = json!({"effort": effort}),
+            Wire::Chat(_) => body["reasoning_effort"] = json!(effort),
+            Wire::Messages => body["output_config"]["effort"] = json!(effort),
+            Wire::Responses => body["reasoning"] = json!({"effort": effort}),
+        }
     }
 
     fn authorize(&self, request: RequestBuilder, used: &mut Option<String>) -> Result<RequestBuilder, Code> {
@@ -269,14 +324,18 @@ impl Chat {
         matches!(self.wire, Wire::Messages)
     }
 
-    /// One call, and when a server refuses the structured field (HTTP 400), the same call without it.
+    /// One call. When a server refuses it (HTTP 400), the same call without the structured field, and then without the
+    /// effort: a model that does not take them still answers.
     fn call(&self, client: &Client, prompt: &Prompt, used: &mut Option<String>) -> Result<String, Code> {
-        let schema = prompt.schema.as_ref().filter(|_| self.structured);
-        let result = match self.attempt(client, prompt, schema, used) {
-            Err(BAD_REQUEST) if schema.is_some() => self.attempt(client, prompt, None, used),
-            result => result,
-        };
-        result.map_err(|code| if code == BAD_REQUEST { FAILED } else { code })
+        let mut schema = prompt.schema.as_ref().filter(|_| self.structured);
+        let mut effort = self.effort;
+        loop {
+            match self.attempt(client, prompt, schema, effort, used) {
+                Err(BAD_REQUEST) if schema.is_some() => schema = None,
+                Err(BAD_REQUEST) if effort.is_some() => effort = None,
+                result => return result.map_err(|code| if code == BAD_REQUEST { FAILED } else { code }),
+            }
+        }
     }
 }
 
@@ -349,6 +408,39 @@ fn read_body(response: Response) -> Result<Vec<u8>, Code> {
     let mut body = Vec::new();
     response.take(MAX_BODY + 1).read_to_end(&mut body).map_err(|_| TIMEOUT)?;
     if body.len() as u64 > MAX_BODY { Err(FAILED) } else { Ok(body) }
+}
+
+/// The models of a list in any of its shapes: `{"data": [{"id"}]}` (OpenAI, Anthropic, OpenRouter, Gemini, Copilot) or the
+/// ChatGPT backend's `{"models": [{"slug", "display_name", "visibility", "supported_reasoning_levels": [{"effort"}]}]}`, which
+/// Codex reads. A model that the service hides from pickers is left out. Copilot lists only chat models.
+pub fn parse_models(body: &[u8], template: &str) -> Vec<ModelChoice> {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else { return Vec::new() };
+    let Some(list) = value.get("data").or_else(|| value.get("models")).and_then(Value::as_array) else { return Vec::new() };
+    let mut seen = std::collections::HashSet::new();
+    list.iter()
+        .filter_map(|entry| {
+            let id = ["id", "slug", "name"].iter().find_map(|key| entry.get(key).and_then(Value::as_str))?;
+            let id = id.strip_prefix("models/").unwrap_or(id);
+            if id.is_empty() || id.len() > 200 || id.chars().any(char::is_control) || !seen.insert(id.to_owned()) {
+                return None;
+            }
+            if matches!(entry.get("visibility").and_then(Value::as_str), Some("hide" | "none")) {
+                return None;
+            }
+            if template == "copilot" && (entry.pointer("/capabilities/type").and_then(Value::as_str).is_some_and(|kind| kind != "chat") || entry.get("model_picker_enabled") == Some(&Value::Bool(false))) {
+                return None;
+            }
+            let name = ["display_name", "displayName"].iter().find_map(|key| entry.get(key).and_then(Value::as_str)).unwrap_or(id);
+            let efforts = match entry.get("supported_reasoning_levels").and_then(Value::as_array) {
+                Some(levels) => [Effort::Low, Effort::Medium, Effort::High]
+                    .into_iter()
+                    .filter(|effort| levels.iter().any(|level| level.get("effort").and_then(Value::as_str) == Some(effort.as_str())))
+                    .collect(),
+                None => effort::choices(template, id),
+            };
+            Some(ModelChoice { id: id.to_owned(), name: name.chars().take(200).collect(), efforts })
+        })
+        .collect()
 }
 
 /// The text of a Chat Completions answer: `choices[0].message.content`, a string or a list of text parts.

@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     meetings::{
         engine::tests::{chat_reply, rig, Fake, Reply, Rig},
-        settings::{Engine as Choice, SummaryLanguage},
+        settings::{Effort, Engine as Choice, SummaryLanguage},
         vault::Meta,
     },
     platform::{fake, SecretName},
@@ -54,7 +54,7 @@ fn through_service(f: &Fixture, service: &Fake) {
     server.responses_url = Some(service.base.clone());
     f.rig.servers.lock().unwrap().push(server);
     f.rig.secrets.set(SecretName { service: crate::meetings::engine::PROVIDER_KEYS, account: "p-test" }, b"sk-test").unwrap();
-    f.rig.settings.lock().unwrap().engine = Choice::Provider { server: "p-test".into(), model: "m".into() };
+    f.rig.settings.lock().unwrap().summary.engine = Choice::Provider { server: "p-test".into(), model: "m".into() };
 }
 
 fn segment(id: u64, speaker: &str, text: &str) -> Segment {
@@ -181,7 +181,7 @@ fn a_long_meeting_is_summarized_in_parts_and_the_parts_are_merged() {
         seen.lock().unwrap().push(merging);
         Ok(if merging { r#"{"title": "Todo", "decisions": [{"text": "d", "sources": [1, 3, 500]}]}"#.into() } else { r#"{"decisions": [{"text": "parte", "sources": [1]}]}"#.into() })
     });
-    f.rig.settings.lock().unwrap().engine = Choice::Local;
+    f.rig.settings.lock().unwrap().summary.engine = Choice::Local;
     f.rig.models.pretend_local();
     // 70 000 characters do not fit in one window of the local model.
     let long: Vec<Segment> = (1..=70).map(|id| segment(id, "v1", &"palabra ".repeat(125))).collect();
@@ -229,29 +229,80 @@ fn a_meeting_that_runs_gets_a_running_summary_on_request_and_a_final_one_at_the_
 }
 
 #[test]
-fn the_engine_of_this_device_formats_live_and_a_line_that_changed_its_words_stays_as_it_was() {
+fn the_formatting_is_a_mask_stored_apart_and_a_line_that_changed_its_words_stays_as_it_was() {
     let f = fixture(|parts| {
         let asked = parts.iter().map(|part| part.text.as_str()).collect::<String>();
         assert!(asked.contains("[1] You: hola a todos empezamos"), "{asked}");
         // Line 1 is formatted, line 2 is translated by the model, line 3 is missing from the answer.
         Ok("[1] You: Hola a todos, empezamos.\n[2] Person 1: Hello everyone, welcome to the meeting.\n- uno".into())
     });
-    f.rig.settings.lock().unwrap().engine = Choice::Local;
+    f.rig.settings.lock().unwrap().format.engine = Choice::Local;
     f.rig.settings.lock().unwrap().live_summary_minutes = 0;
     f.rig.models.pretend_local();
     let lines = vec![segment(1, "you", "hola a todos empezamos"), segment(2, "v1", "bienvenidos a la reunión"), segment(3, "you", "primer punto")];
     let id = meeting(&f, &lines);
     f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state: "loading" });
     f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: lines });
-    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::Segments { .. })));
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::Formatted { .. })));
     let read = f.vault.read(&id).unwrap();
     let text = |id: u64| read.segments.iter().find(|segment| segment.id == id).unwrap().text.clone();
-    assert_eq!(text(1), "Hola a todos, empezamos.");
-    assert_eq!(text(2), "bienvenidos a la reunión", "a translation is not formatting");
-    assert_eq!(text(3), "primer punto");
-    let sent: Vec<Segment> = f.events.lock().unwrap().iter().filter_map(|e| if let Event::Segments { segments, .. } = e { Some(segments.clone()) } else { None }).flatten().collect();
-    assert_eq!(sent.iter().map(|segment| segment.id).collect::<Vec<_>>(), vec![1]);
+    assert_eq!(text(1), "hola a todos empezamos", "the real text stays the source of the citations");
+    assert_eq!(read.formatted, vec![Formatted { id: 1, text: "Hola a todos, empezamos.".into() }], "a translation is not formatting");
+    let sent: Vec<Formatted> = f.events.lock().unwrap().iter().filter_map(|e| if let Event::Formatted { lines, .. } = e { Some(lines.clone()) } else { None }).flatten().collect();
+    assert_eq!(sent, read.formatted);
+    let wire = serde_json::to_value(Event::Formatted { meeting: "m".into(), lines: sent }).unwrap();
+    assert_eq!(wire, json!({"kind": "formatted", "meeting": "m", "lines": [{"id": 1, "text": "Hola a todos, empezamos."}]}));
     f.summaries.observe(&transcribe::Event::State { meeting: id, state: "unavailable" });
+}
+
+#[test]
+fn formatting_runs_with_a_service_through_its_own_profile_and_citations_stay_on_the_real_lines() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|seen| {
+        let asked = seen.body.contains("NEW LINES");
+        chat_reply(&if asked { "[1] You: Hola a todos, empezamos.".to_owned() } else { ANSWER.to_owned() })
+    });
+    through_service(&f, &service);
+    {
+        let mut settings = f.rig.settings.lock().unwrap();
+        settings.format = settings.summary.clone();
+        settings.live_summary_minutes = 0;
+    }
+    let lines = vec![segment(1, "you", "hola a todos empezamos"), segment(2, "v1", "bienvenidos")];
+    let id = meeting(&f, &lines);
+    let at = |state: &'static str| transcribe::Event::State { meeting: id.clone(), state };
+    f.summaries.observe(&at("loading"));
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: lines });
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::Formatted { .. })));
+    f.summaries.observe(&at("done"));
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    let read = f.vault.read(&id).unwrap();
+    assert_eq!(read.formatted.len(), 1);
+    assert_eq!(read.segments[0].text, "hola a todos empezamos");
+    let summary: Summary = serde_json::from_value(read.summary.unwrap()).unwrap();
+    assert!(summary.decisions.iter().all(|item| item.sources.iter().all(|source| read.segments.iter().any(|segment| segment.id == *source))));
+    // The final summary reads the real lines, not the mask.
+    let final_call = service.requests().into_iter().filter(|seen| !seen.body.contains("NEW LINES")).last().unwrap();
+    assert!(final_call.body.contains("hola a todos empezamos") && !final_call.body.contains("Hola a todos, empezamos."));
+}
+
+#[test]
+fn regenerating_the_summary_uses_the_chosen_profile_and_keeps_the_summary_the_person_edited() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|_| chat_reply(ANSWER));
+    through_service(&f, &service);
+    let id = meeting(&f, &transcript());
+    f.vault.update(&id, &crate::meetings::model::Change { summary_doc: Some("{\"type\":\"doc\",\"mine\":true}".into()), ..Default::default() }).unwrap();
+    let chosen = f.rig.settings.lock().unwrap().summary.clone().chosen(None, Some("other-model".into()), Some(Effort::High));
+    f.summaries.regenerate(&id, chosen).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    let sent = service.requests().last().unwrap().json();
+    assert_eq!(sent["model"], "other-model");
+    assert_eq!(f.vault.read(&id).unwrap().summary_doc.as_deref(), Some("{\"type\":\"doc\",\"mine\":true}"));
+    assert!(f.vault.read(&id).unwrap().summary.is_some());
+    // A meeting that still records is not regenerated.
+    f.summaries.observe(&transcribe::Event::State { meeting: "0123456789abcdef0123456789abcdef".into(), state: "loading" });
+    assert_eq!(f.summaries.regenerate("0123456789abcdef0123456789abcdef", Profile::default()), Err(STILL_RECORDING));
 }
 
 #[test]

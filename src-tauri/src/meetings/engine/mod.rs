@@ -7,16 +7,18 @@
 //!   Pass-through of a paired device (`Output::Device`). No engine program is run.
 //! - `plans`: the sign-in of a plan (ChatGPT, Copilot) and its tokens, kept in the Keychain and renewed by themselves.
 //! - `local`: Gemma 4 E4B on this device, in a sandboxed helper with no network (`platform::LanguageModel`).
-//! - `Engines`: picks the engine of the settings, and the local one when it does not answer and the person asked for
+//! - `effort`: which models think, how each service takes the effort, and the suggested pick of each job.
+//! - `Engines`: picks the engine of the profile of a job (`Role::Format` or `Role::Summary`), and the local one when it does not answer and the person asked for
 //!   that. Model output is text only: nothing here runs it or follows it.
 
 pub mod chat;
+pub mod effort;
 pub mod local;
 pub mod plans;
 
 use super::{
     models::ModelStore,
-    settings::{Engine as Choice, Output, Plan, Settings},
+    settings::{Effort, Engine as Choice, Output, Plan, Role, Settings},
 };
 use crate::{
     platform::{Code, LanguageModel, PromptPart as Part, SecretName, SecretStore},
@@ -193,21 +195,23 @@ impl Engines {
         self.source.lock().unwrap().clone()
     }
 
-    /// The engine of the settings, ready to write. Nothing is sent yet.
-    fn resolve(&self, source: &Source, settings: &Settings) -> Result<Box<dyn Writer>, Code> {
+    /// The service of an engine, ready to call. `None` is the local model, which makes no call. A plan that names no model
+    /// gets the suggested one of the job.
+    fn remote(&self, source: &Source, settings: &Settings, engine: &Choice, role: Role, effort: Option<Effort>) -> Result<Option<chat::Chat>, Code> {
         // The way out concerns a call to a service. The model on this device makes no call.
         let proxy = || match &settings.output {
             Output::Direct => Ok(None),
             Output::Device { device } => (source.route)(device).map(Some),
         };
-        match &settings.engine {
-            Choice::Local => Ok(Box::new(self.local.clone())),
-            Choice::Plan { plan } => {
+        match engine {
+            Choice::Local => Ok(None),
+            Choice::Plan { plan, model } => {
                 let place = match plan {
                     Plan::Chatgpt => chat::Place::Chatgpt,
                     Plan::Copilot => chat::Place::Copilot,
                 };
-                Ok(Box::new(chat::Chat::plan(self.plans.clone(), *plan, place, proxy()?)))
+                let model = model.as_deref().unwrap_or_else(|| self::effort::suggested_model(*plan, role));
+                Ok(Some(chat::Chat::plan(self.plans.clone(), *plan, place, model, proxy()?, effort)))
             }
             Choice::Provider { server, model } => {
                 let servers = (source.servers)();
@@ -217,38 +221,71 @@ impl Engines {
                 if needs_key && key.is_none() {
                     return Err(KEY_REJECTED);
                 }
-                chat::Chat::provider(found, model, key, proxy()?).map(|chat| Box::new(chat) as Box<dyn Writer>)
+                chat::Chat::provider(found, model, key, proxy()?, effort).map(Some)
             }
         }
     }
 
-    /// Whether the local engine can stand in: the person asked for it, and its model is on this device.
-    fn fallback(&self, settings: &Settings) -> bool {
-        settings.fallback_local && settings.engine != Choice::Local && self.models.local_ready()
+    /// The engine of the profile of a job, ready to write. Nothing is sent yet.
+    fn resolve(&self, source: &Source, settings: &Settings, role: Role) -> Result<Box<dyn Writer>, Code> {
+        let profile = settings.profile(role);
+        Ok(match self.remote(source, settings, &profile.engine, role, profile.effort)? {
+            Some(chat) => Box::new(chat),
+            None => Box::new(self.local.clone()),
+        })
     }
 
-    /// Runs `work` with the engine of the settings. When that engine fails and the person asked for it, `work` runs again
-    /// with the local engine. Closures size their prompts from `Writer::budget`, so each engine gets what it can take.
-    pub fn run<T>(&self, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> Result<T, Code> {
+    /// Whether the local engine can stand in: the person asked for it, and its model is on this device.
+    fn fallback(&self, settings: &Settings, role: Role) -> bool {
+        settings.fallback_local && settings.profile(role).engine != Choice::Local && self.models.local_ready()
+    }
+
+    /// Runs `work` with the engine of the profile of `role`. When that engine fails and the person asked for it, `work` runs
+    /// again with the local engine. Closures size their prompts from `Writer::budget`, so each engine gets what it can take.
+    pub fn run<T>(&self, role: Role, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> Result<T, Code> {
+        self.run_with(role, None, work)
+    }
+
+    /// `run` with another profile than the saved one, for "Regenerar resumen".
+    pub fn run_with<T>(&self, role: Role, profile: Option<&super::settings::Profile>, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> Result<T, Code> {
         let source = self.source();
-        let settings = (source.settings)();
-        let first = self.resolve(&source, &settings).and_then(|engine| work(engine.as_ref()));
+        let mut settings = (source.settings)();
+        if let Some(profile) = profile {
+            match role {
+                Role::Format => settings.format = profile.clone(),
+                Role::Summary => settings.summary = profile.clone(),
+            }
+        }
+        let first = self.resolve(&source, &settings, role).and_then(|engine| work(engine.as_ref()));
         match first {
-            Err(_) if self.fallback(&settings) => work(&self.local),
+            Err(_) if self.fallback(&settings, role) => work(&self.local),
             result => result,
         }
     }
 
-    /// "Probar conexión": one short question to the engine of the settings, with no fallback, so it shows whether this
-    /// engine answers before a meeting needs it.
-    pub fn test(&self) -> Result<Tested, Code> {
+    /// "Probar conexión": one short question to the engine of the profile of `role`, with no fallback, so it shows whether
+    /// this engine answers before a meeting needs it.
+    pub fn test(&self, role: Role) -> Result<Tested, Code> {
         let source = self.source();
         let settings = (source.settings)();
-        let engine = self.resolve(&source, &settings)?;
+        let engine = self.resolve(&source, &settings, role)?;
         let started = Instant::now();
         let prompt = Prompt::new("Answer with the single word: ok", 16).trusted("Connection test.");
         engine.complete(&prompt)?;
         Ok(Tested { millis: started.elapsed().as_millis() as u64 })
+    }
+
+    /// The models that a plan or a provider server lists for this account, with the efforts each one takes. The service's
+    /// own list: nothing here is a list of ours.
+    pub fn list_models(&self, engine: &Choice) -> Result<Vec<effort::ModelChoice>, Code> {
+        let source = self.source();
+        let settings = (source.settings)();
+        let listed = match engine {
+            // A provider names a model to be built; the list does not depend on it.
+            Choice::Provider { server, .. } => Choice::Provider { server: server.clone(), model: String::new() },
+            other => other.clone(),
+        };
+        self.remote(&source, &settings, &listed, Role::Summary, None)?.ok_or(NO_LOCAL_MODEL).and_then(|chat| chat.list_models())
     }
 }
 

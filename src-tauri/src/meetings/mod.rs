@@ -247,9 +247,12 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             settings.validate()?;
             save(controller, |current| *current = settings)
         }
-        SetMeetingEngine { engine } => {
-            engine.validate()?;
-            save(controller, |current| current.engine = engine)
+        SetMeetingEngine { role, profile } => {
+            profile.engine.validate()?;
+            save(controller, |current| match role {
+                settings::Role::Format => current.format = profile,
+                settings::Role::Summary => current.summary = profile,
+            })
         }
         // Capture and detection. The recorder works with no lock of the app held: starting waits for the vault.
         StartMeetingRecording => {
@@ -280,9 +283,22 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             Ok(Value::Null)
         }
         // Engines. A call to a service waits for it, so it runs with no lock of the app held.
-        TestMeetingEngine => {
+        TestMeetingEngine { role } => {
             let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
-            json(engines.test()?)
+            json(engines.test(role)?)
+        }
+        ListMeetingModels { plan, server } => {
+            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            let engine = match (plan, server) {
+                (Some(plan), None) => settings::Engine::Plan { plan, model: None },
+                (None, Some(server)) => {
+                    let engine = settings::Engine::Provider { server, model: "list".into() };
+                    engine.validate()?;
+                    engine
+                }
+                _ => return Err("badRequest"),
+            };
+            json(engines.list_models(&engine)?)
         }
         StartMeetingPlanSignIn { plan } => {
             let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
@@ -305,6 +321,18 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
             readable(controller)?;
             summaries.update(&meeting)?;
+            Ok(Value::Null)
+        }
+        RegenerateMeetingSummary { id: meeting, engine, model, effort } => {
+            id(&meeting)?;
+            let (summaries, saved) = {
+                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+                (tools.meetings.summaries(), tools.activity.preferences().meetings.summary)
+            };
+            let profile = saved.chosen(engine, model, effort);
+            profile.engine.validate()?;
+            readable(controller)?;
+            summaries.regenerate(&meeting, profile)?;
             Ok(Value::Null)
         }
         DownloadMeetingModel { model } => {

@@ -96,10 +96,87 @@ pub enum Engine {
     /// Gemma 4 E4B on this device. It is the default, so a meeting never leaves without choosing.
     #[default]
     Local,
-    /// A plan that the person signed in to.
-    Plan { plan: Plan },
+    /// A plan that the person signed in to, and the model chosen there. No model is the suggested one of the job.
+    Plan { plan: Plan, #[serde(default, skip_serializing_if = "Option::is_none")] model: Option<String> },
     /// A provider server of the shared providers list (the one Proxy uses), and the model chosen there.
     Provider { server: String, model: String },
+}
+
+/// How much an engine thinks before it answers. Each service takes it its own way (`engine::effort`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+}
+
+impl Effort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+/// The two jobs of the engine. Each has a profile of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    /// Live formatting of the transcript: punctuation, capitals, joining. It wants a fast model.
+    Format,
+    /// The running summary, the final summary and the title.
+    Summary,
+}
+
+/// An engine, and how much it thinks. The model is part of the engine.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Profile {
+    pub engine: Engine,
+    pub effort: Option<Effort>,
+}
+
+impl Profile {
+    /// The documented pick for a job when the person chooses an engine: the fast model for formatting, the main one for
+    /// the summary, both at low effort (`engine::effort`).
+    pub fn suggested(engine: Engine, role: Role) -> Self {
+        Self { engine: super::engine::effort::with_suggested_model(engine, role), effort: Some(Effort::Low) }
+    }
+}
+
+impl Profile {
+    /// This profile with what "Regenerar resumen" chose: another engine, another model of it, another effort.
+    pub fn chosen(mut self, engine: Option<Engine>, model: Option<String>, effort: Option<Effort>) -> Self {
+        if let Some(engine) = engine {
+            self.engine = engine;
+        }
+        match (&mut self.engine, model) {
+            (Engine::Provider { model: current, .. }, Some(model)) => *current = model,
+            (Engine::Plan { model: current, .. }, Some(model)) => *current = Some(model),
+            _ => {}
+        }
+        if effort.is_some() {
+            self.effort = effort;
+        }
+        self
+    }
+}
+
+/// A file from before the profiles holds the engine alone.
+fn profile_or_engine<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Profile, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Profile(Profile),
+        Engine(Engine),
+    }
+    Ok(match Saved::deserialize(deserializer)? {
+        Saved::Profile(profile) => profile,
+        Saved::Engine(engine) => Profile { engine, effort: None },
+    })
 }
 
 /// Where the call to the engine leaves from.
@@ -153,7 +230,11 @@ pub struct Settings {
     #[serde(deserialize_with = "pair_or_default")]
     pub spoken_pair: [String; 2],
     // Inteligencia
-    pub engine: Engine,
+    /// The engine of the live formatting.
+    pub format: Profile,
+    /// The engine of the summaries. An older file called it `engine`.
+    #[serde(alias = "engine", deserialize_with = "profile_or_engine")]
+    pub summary: Profile,
     /// When the engine does not answer, write the summary on this device.
     pub fallback_local: bool,
     // Conexión
@@ -178,7 +259,8 @@ impl Default for Settings {
             summary_instructions: None,
             spoken_language: SpokenLanguage::default(),
             spoken_pair: default_pair(),
-            engine: Engine::default(),
+            format: Profile::default(),
+            summary: Profile::default(),
             fallback_local: false,
             output: Output::default(),
             hide_on_capture: true,
@@ -209,8 +291,16 @@ impl Settings {
         }
     }
 
+    pub fn profile(&self, role: Role) -> &Profile {
+        match role {
+            Role::Format => &self.format,
+            Role::Summary => &self.summary,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
-        self.engine.validate()?;
+        self.format.engine.validate()?;
+        self.summary.engine.validate()?;
         if self.spoken_pair.iter().any(|code| !PAIRABLE.contains(&code.as_str())) {
             return Err("saveFailed");
         }
@@ -231,11 +321,14 @@ impl Settings {
 
 impl Engine {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if let Self::Provider { server, model } = self {
-            word(server)?;
-            if model.is_empty() || model.len() > NAME_MAX || model.chars().any(char::is_control) {
-                return Err("saveFailed");
+        let name = |model: &str| if model.is_empty() || model.len() > NAME_MAX || model.chars().any(char::is_control) { Err("saveFailed") } else { Ok(()) };
+        match self {
+            Self::Provider { server, model } => {
+                word(server)?;
+                name(model)?;
             }
+            Self::Plan { model: Some(model), .. } => name(model)?,
+            _ => {}
         }
         Ok(())
     }
@@ -268,7 +361,7 @@ mod tests {
         assert!(settings.shared_screens && settings.propose_names);
         assert_eq!(settings.summary_language, SummaryLanguage::AsSpoken);
         assert_eq!(settings.spoken_language, SpokenLanguage::Auto);
-        assert_eq!(settings.engine, Engine::Local);
+        assert_eq!((settings.format.clone(), settings.summary.clone()), (Profile::default(), Profile::default()));
         assert!(!settings.fallback_local);
         assert_eq!(settings.output, Output::Direct);
         assert!(settings.hide_on_capture && settings.require_touch_id);
@@ -282,7 +375,7 @@ mod tests {
         let empty: Settings = serde_json::from_value(json!({})).unwrap();
         assert_eq!(empty, Settings::default());
         let chosen = Settings {
-            engine: Engine::Provider { server: "p-kimi".into(), model: "kimi-k2".into() },
+            summary: Profile { engine: Engine::Provider { server: "p-kimi".into(), model: "kimi-k2".into() }, effort: Some(Effort::Low) },
             output: Output::Device { device: "0123456789abcdef0123456789abcdef".into() },
             keep_transcripts: Retention::Days7,
             spoken_language: SpokenLanguage::Pair,
@@ -290,12 +383,19 @@ mod tests {
             ..Settings::default()
         };
         let value = serde_json::to_value(&chosen).unwrap();
-        assert_eq!(value["engine"], json!({"kind": "provider", "server": "p-kimi", "model": "kimi-k2"}));
+        assert_eq!(value["summary"], json!({"engine": {"kind": "provider", "server": "p-kimi", "model": "kimi-k2"}, "effort": "low"}));
         assert_eq!(value["keepTranscripts"], "days7");
         assert_eq!(value["spokenLanguage"], "pair");
         assert_eq!(value["spokenPair"], json!(["pt", "fr"]));
         assert_eq!(value["liveSummaryMinutes"], 10);
         assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), chosen);
+    }
+
+    #[test]
+    fn an_older_file_with_one_engine_reads_as_the_summary_profile() {
+        let old: Settings = serde_json::from_value(json!({"engine": {"kind": "plan", "plan": "chatgpt"}})).unwrap();
+        assert_eq!(old.summary, Profile { engine: Engine::Plan { plan: Plan::Chatgpt, model: None }, effort: None });
+        assert_eq!(old.format, Profile::default());
     }
 
     #[test]
@@ -311,7 +411,7 @@ mod tests {
         assert!(serde_json::from_value::<Settings>(json!({"onStart": "never"})).is_err());
         assert!(serde_json::from_value::<Settings>(json!({"extra": 1})).is_err());
         let engine = |server: &str, model: &str| Settings {
-            engine: Engine::Provider { server: server.into(), model: model.into() },
+            summary: Profile { engine: Engine::Provider { server: server.into(), model: model.into() }, effort: None },
             ..Settings::default()
         };
         assert_eq!(engine("p-1", "model").validate(), Ok(()));

@@ -27,6 +27,10 @@ pub const EMBEDDINGS: u8 = 10;
 /// meeting window showed (S7). Goes with the transcript when only the summary is kept.
 pub const VOICES: u8 = 11;
 
+/// The text of a phrase after the live formatting (punctuation, capitals, joining). It is a mask over the phrase: the
+/// `SEGMENT` record stays the real text, and the summary cites its id. A later record with the same id replaces the earlier.
+pub const FORMATTED: u8 = 12;
+
 /// The kinds whose newer record replaces the older ones. A rewrite keeps only the newest of each, so text that the
 /// person edited away does not stay in the file under the meeting's key.
 pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, VOICES, EMBEDDINGS, FOLDERS];
@@ -95,6 +99,14 @@ pub struct Segment {
     pub end_ms: u64,
     /// The id of a voice, or none while nobody is named.
     pub speaker: Option<String>,
+    pub text: String,
+}
+
+/// A phrase as the formatting wrote it. The id is the one of the `Segment` it masks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Formatted {
+    pub id: u64,
     pub text: String,
 }
 
@@ -190,6 +202,9 @@ pub struct Meeting {
     pub item: Item,
     pub summary_only: bool,
     pub segments: Vec<Segment>,
+    /// The formatted text of phrases, by segment id, in the order of the ids. A view shows it in place of the real text
+    /// and keeps the real text for the sources of the summary.
+    pub formatted: Vec<Formatted>,
     pub summary: Option<Value>,
     /// The summary as the person edited it (Tiptap JSON), when they did.
     pub summary_doc: Option<String>,

@@ -162,7 +162,7 @@ fn server(base: &str, anthropic: bool) -> ProviderServer {
 }
 
 fn choose(rig: &Rig, engine: Choice) {
-    rig.settings.lock().unwrap().engine = engine;
+    rig.settings.lock().unwrap().summary.engine = engine;
 }
 
 fn give_key(rig: &Rig, id: &str, key: &str) {
@@ -185,7 +185,7 @@ fn a_provider_of_proxy_gets_chat_completions_with_its_key_and_the_meeting_as_dat
     rig.servers.lock().unwrap().push(server(&fake_server.base, false));
     give_key(&rig, "p-test", "sk-test-1");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "kimi-k3".into() });
-    let answer = rig.engines.run(|engine| engine.complete(&prompt())).unwrap();
+    let answer = rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap();
     assert_eq!(answer, "hecho");
     let seen = &fake_server.requests()[0];
     assert_eq!(seen.path(), "/chat/completions");
@@ -210,14 +210,14 @@ fn openai_takes_max_completion_tokens_and_a_server_without_key_is_refused() {
     openai.template = "openai".into();
     rig.servers.lock().unwrap().push(openai);
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "gpt-6.2-sol".into() });
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(KEY_REJECTED), "a server that needs a key and has none sends nothing");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(KEY_REJECTED), "a server that needs a key and has none sends nothing");
     assert!(fake_server.requests().is_empty());
     give_key(&rig, "p-test", "sk-test-2");
-    rig.engines.run(|engine| engine.complete(&prompt())).unwrap();
+    rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap();
     let body = fake_server.requests()[0].json();
     assert!(body.get("max_completion_tokens").is_none() && body.get("max_tokens").is_none(), "OpenAI takes no bound: the limit of the model holds, thoughts included");
     choose(&rig, Choice::Provider { server: "p-gone".into(), model: "m".into() });
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(NO_SERVER));
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(NO_SERVER));
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn a_server_with_only_an_anthropic_side_gets_messages_with_x_api_key() {
     rig.servers.lock().unwrap().push(anthropic);
     give_key(&rig, "p-test", "sk-ant-test");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "claude-sonnet-5-5".into() });
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())).unwrap(), "listo");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "listo");
     let seen = &fake_server.requests()[0];
     assert_eq!(seen.path(), "/v1/messages");
     assert!(seen.head.contains("x-api-key: sk-ant-test") && seen.head.contains("anthropic-version: 2023-06-01"));
@@ -246,12 +246,12 @@ fn when_the_engine_fails_the_local_one_stands_in_only_if_the_person_asked() {
     give_key(&rig, "p-test", "sk-test-3");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
     // No fallback: the failure is the answer.
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(FAILED));
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(FAILED));
     // The fallback needs the model on this device as well.
     rig.settings.lock().unwrap().fallback_local = true;
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(FAILED), "the model is not there");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(FAILED), "the model is not there");
     rig.models.pretend_local();
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())).unwrap(), "desde este dispositivo");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "desde este dispositivo");
     // The local model got the meeting's text as untrusted parts, never as markup of its own.
     let asked = rig.language.asked.lock().unwrap().clone();
     let parts = &asked[0];
@@ -261,9 +261,9 @@ fn when_the_engine_fails_the_local_one_stands_in_only_if_the_person_asked() {
     assert!(meeting[0].text.contains("hola") && !meeting[0].text.contains("<<<") && !meeting[0].text.contains(">>>"));
     // A rejected key falls back the same way, and the local engine itself has nothing to fall back to.
     rig.secrets.delete(SecretName { service: PROVIDER_KEYS, account: "p-test" }).unwrap();
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())).unwrap(), "desde este dispositivo");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "desde este dispositivo");
     choose(&rig, Choice::Local);
-    let local = rig.engines.run(|engine| engine.complete(&prompt()));
+    let local = rig.engines.run(Role::Summary, |engine| engine.complete(&prompt()));
     assert_eq!(local.unwrap(), "desde este dispositivo");
 }
 
@@ -271,7 +271,7 @@ fn when_the_engine_fails_the_local_one_stands_in_only_if_the_person_asked() {
 fn the_local_engine_without_its_model_says_so() {
     let rig = rig(plans::Endpoints::default(), |_| Ok("x".into()));
     choose(&rig, Choice::Local);
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(NO_LOCAL_MODEL));
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(NO_LOCAL_MODEL));
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn the_call_leaves_through_the_device_of_the_setting_and_does_not_leave_without_
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
     rig.settings.lock().unwrap().output = Output::Device { device: "0123456789abcdef0123456789abcdef".into() };
     // The way out through the device is asked for, and when it cannot open nothing goes out directly.
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(UNREACHABLE));
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(UNREACHABLE));
     assert_eq!(*rig.routes.lock().unwrap(), vec!["0123456789abcdef0123456789abcdef".to_owned()]);
     assert!(direct.requests().is_empty());
 }
@@ -295,11 +295,11 @@ fn a_test_of_the_engine_reports_its_time_and_never_falls_back() {
     rig.servers.lock().unwrap().push(server(&fake_server.base, false));
     give_key(&rig, "p-test", "sk-test-5");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
-    assert!(rig.engines.test().is_ok());
+    assert!(rig.engines.test(Role::Summary).is_ok());
     drop(fake_server);
     rig.settings.lock().unwrap().fallback_local = true;
     rig.models.pretend_local();
-    assert_eq!(rig.engines.test().err(), Some(UNREACHABLE), "the test shows whether this engine answers");
+    assert_eq!(rig.engines.test(Role::Summary).err(), Some(UNREACHABLE), "the test shows whether this engine answers");
 }
 
 fn plan_endpoints(auth: &Fake, github: &Fake, api: &str) -> plans::Endpoints {
@@ -471,8 +471,8 @@ fn a_plan_call_sends_the_account_with_the_token_and_renews_once_when_the_service
     let access = jwt(json!({"exp": 4_000_000_000u64, "n": "old", "https://api.openai.com/auth": {"chatgpt_account_id": "acc-9"}}));
     let stored = json!({"access": access, "refresh": "refresh-1", "expiresAt": 4_000_000_000u64, "accountId": "acc-9"});
     rig.secrets.set(SecretName { service: plans::SERVICE, account: "chatgpt" }, stored.to_string().as_bytes()).unwrap();
-    choose(&rig, Choice::Plan { plan: Plan::Chatgpt });
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())).unwrap(), "Resumen");
+    choose(&rig, Choice::Plan { plan: Plan::Chatgpt, model: None });
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "Resumen");
     let seen = api.requests();
     assert_eq!(seen.len(), 2);
     assert!(seen[0].head.contains(&format!("bearer {access}").to_lowercase()));
@@ -498,7 +498,7 @@ fn call_with(status: u16, body: &str, anthropic: bool) -> Result<String, Code> {
     rig.servers.lock().unwrap().push(server(&fake_server.base, anthropic));
     give_key(&rig, "p-test", "sk-test-7");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
-    rig.engines.run(|engine| engine.complete(&prompt()))
+    rig.engines.run(Role::Summary, |engine| engine.complete(&prompt()))
 }
 
 #[test]
@@ -516,14 +516,14 @@ fn a_service_that_documents_structured_outputs_gets_the_schema_and_one_that_refu
     rig.servers.lock().unwrap().push(openai);
     give_key(&rig, "p-test", "sk-test-8");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
-    assert_eq!(rig.engines.run(|engine| engine.complete(&schema_prompt())).unwrap(), "{\"title\":\"x\"}");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&schema_prompt())).unwrap(), "{\"title\":\"x\"}");
     assert_eq!(*formats.lock().unwrap(), vec![true, false]);
     let first = fake_server.requests()[0].json();
     assert_eq!((first["response_format"]["type"].clone(), first["response_format"]["json_schema"]["strict"].clone()), (json!("json_schema"), json!(true)));
     // A server that has no documented structured outputs never gets the field.
     let other = Fake::start(|_| chat_reply("{}"));
     rig.servers.lock().unwrap()[0] = server(&other.base, false);
-    rig.engines.run(|engine| engine.complete(&schema_prompt())).unwrap();
+    rig.engines.run(Role::Summary, |engine| engine.complete(&schema_prompt())).unwrap();
     assert!(other.requests()[0].json().get("response_format").is_none());
 }
 
@@ -537,7 +537,7 @@ fn the_anthropic_api_gets_its_documented_version_schema_and_a_large_bound() {
     rig.servers.lock().unwrap().push(anthropic);
     give_key(&rig, "p-test", "sk-ant-test-2");
     choose(&rig, Choice::Provider { server: "p-test".into(), model: "claude-sonnet-5-5".into() });
-    rig.engines.run(|engine| engine.complete(&schema_prompt())).unwrap();
+    rig.engines.run(Role::Summary, |engine| engine.complete(&schema_prompt())).unwrap();
     let seen = &fake_server.requests()[0];
     assert!(seen.head.contains("anthropic-version: 2026-10-21"), "{}", seen.head);
     let body = seen.json();
@@ -571,8 +571,8 @@ fn a_403_of_a_plan_service_keeps_the_sign_in_and_never_asks_for_a_new_token() {
     let access = jwt(json!({"exp": 4_000_000_000u64, "https://api.openai.com/auth": {"chatgpt_account_id": "acc-9"}}));
     let stored = json!({"access": access, "refresh": "refresh-1", "expiresAt": 4_000_000_000u64, "accountId": "acc-9"});
     rig.secrets.set(SecretName { service: plans::SERVICE, account: "chatgpt" }, stored.to_string().as_bytes()).unwrap();
-    choose(&rig, Choice::Plan { plan: Plan::Chatgpt });
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(FORBIDDEN));
+    choose(&rig, Choice::Plan { plan: Plan::Chatgpt, model: None });
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(FORBIDDEN));
     assert!(rig.engines.plans().state().chatgpt.signed_in);
     assert!(rig.secrets.has(SecretName { service: plans::SERVICE, account: "chatgpt" }).unwrap());
     assert!(auth.requests().is_empty(), "no refresh was asked");
@@ -678,9 +678,141 @@ fn a_plan_that_is_signed_out_says_so_and_the_local_engine_can_stand_in() {
     let auth = Fake::start(|_| Reply(404, "{}".into()));
     let github = Fake::start(|_| Reply(404, "{}".into()));
     let rig = rig(plan_endpoints(&auth, &github, "http://127.0.0.1:1"), |_| Ok("local".into()));
-    choose(&rig, Choice::Plan { plan: Plan::Copilot });
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(SIGNED_OUT));
+    choose(&rig, Choice::Plan { plan: Plan::Copilot, model: None });
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())), Err(SIGNED_OUT));
     rig.settings.lock().unwrap().fallback_local = true;
     rig.models.pretend_local();
-    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())).unwrap(), "local");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "local");
+}
+
+// --- The profiles: effort, defaults and model lists ---------------------------------------------------------------
+
+fn profile(engine: Choice, effort: Option<Effort>) -> crate::meetings::settings::Profile {
+    crate::meetings::settings::Profile { engine, effort }
+}
+
+/// What a provider of this template and model gets in its request when the profile asks for `effort`.
+fn sent_with_effort(template: &str, model: &str, anthropic: bool, effort: Effort) -> Value {
+    let fake_server = Fake::start(move |_| {
+        if anthropic { ok(json!({"content": [{"type": "text", "text": "{}"}], "stop_reason": "end_turn"}).to_string()) } else { chat_reply("{}") }
+    });
+    let rig = rig(plans::Endpoints::default(), |_| Err("unused"));
+    let mut found = server(&fake_server.base, anthropic);
+    found.template = template.into();
+    found.key_header = if anthropic { providers::KeyHeader::XApiKey } else { providers::KeyHeader::Bearer };
+    rig.servers.lock().unwrap().push(found);
+    give_key(&rig, "p-test", "sk-test-effort");
+    rig.settings.lock().unwrap().summary = profile(Choice::Provider { server: "p-test".into(), model: model.into() }, Some(effort));
+    rig.engines.run(Role::Summary, |engine| engine.complete(&schema_prompt())).unwrap();
+    fake_server.requests()[0].json()
+}
+
+#[test]
+fn effort_is_sent_the_way_each_service_documents_it_and_only_to_models_that_reason() {
+    let openai = sent_with_effort("openai", "gpt-6.1-sol", false, Effort::Low);
+    assert_eq!(openai["reasoning_effort"], "low");
+    let gemini = sent_with_effort("gemini", "gemini-3-flash", false, Effort::Medium);
+    assert_eq!(gemini["reasoning_effort"], "medium");
+    let openrouter = sent_with_effort("openrouter", "vendor/model", false, Effort::High);
+    assert_eq!((openrouter["reasoning"]["effort"].clone(), openrouter.get("reasoning_effort").is_none()), (json!("high"), true));
+    let anthropic = sent_with_effort("anthropic", "claude-sonnet-5-5", true, Effort::Low);
+    assert_eq!(anthropic["output_config"]["effort"], "low");
+    assert_eq!(anthropic["output_config"]["format"]["type"], "json_schema", "the effort sits beside the structured format");
+    // A model that does not reason, and a server that has no effort, get none.
+    assert!(sent_with_effort("openai", "gpt-4o", false, Effort::Low).get("reasoning_effort").is_none());
+    let kimi = sent_with_effort("kimi", "kimi-k3", false, Effort::Low);
+    assert!(kimi.get("reasoning_effort").is_none() && kimi.get("reasoning").is_none());
+}
+
+#[test]
+fn a_model_that_refuses_the_effort_is_asked_again_without_it() {
+    let fake_server = Fake::start(|seen| if seen.body.contains("reasoning_effort") { Reply(400, "{}".into()) } else { chat_reply("listo") });
+    let rig = rig(plans::Endpoints::default(), |_| Err("unused"));
+    let mut openai = server(&fake_server.base, false);
+    openai.template = "openai".into();
+    rig.servers.lock().unwrap().push(openai);
+    give_key(&rig, "p-test", "sk-test-refuse");
+    rig.settings.lock().unwrap().summary = profile(Choice::Provider { server: "p-test".into(), model: "gpt-6.1-sol".into() }, Some(Effort::Low));
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "listo");
+    assert_eq!(fake_server.requests().len(), 2);
+}
+
+#[test]
+fn each_job_has_its_own_profile() {
+    let (format_server, summary_server) = (Fake::start(|_| chat_reply("formato")), Fake::start(|_| chat_reply("resumen")));
+    let rig = rig(plans::Endpoints::default(), |_| Err("unused"));
+    for (id, service) in [("p-format", &format_server), ("p-summary", &summary_server)] {
+        let mut found = server(&service.base, false);
+        found.id = id.into();
+        rig.servers.lock().unwrap().push(found);
+        give_key(&rig, id, "sk-test-jobs");
+    }
+    {
+        let mut settings = rig.settings.lock().unwrap();
+        settings.format = profile(Choice::Provider { server: "p-format".into(), model: "fast".into() }, None);
+        settings.summary = profile(Choice::Provider { server: "p-summary".into(), model: "main".into() }, None);
+    }
+    assert_eq!(rig.engines.run(Role::Format, |engine| engine.complete(&prompt())).unwrap(), "formato");
+    assert_eq!(rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap(), "resumen");
+    assert_eq!(format_server.requests()[0].json()["model"], "fast");
+    assert_eq!(summary_server.requests()[0].json()["model"], "main");
+}
+
+fn signed_in_chatgpt(api: &Fake) -> Rig {
+    let auth = chatgpt_auth("");
+    let github = Fake::start(|_| Reply(404, "{}".into()));
+    let rig = rig(plan_endpoints(&auth, &github, &api.base), |_| Err("unused"));
+    let access = jwt(json!({"exp": 4_000_000_000u64, "n": "x", "https://api.openai.com/auth": {"chatgpt_account_id": "acc-9"}}));
+    let stored = json!({"access": access, "refresh": "refresh-1", "expiresAt": 4_000_000_000u64, "accountId": "acc-9"});
+    rig.secrets.set(SecretName { service: plans::SERVICE, account: "chatgpt" }, stored.to_string().as_bytes()).unwrap();
+    rig
+}
+
+#[test]
+fn the_chatgpt_plan_gets_the_model_of_its_job_and_the_effort_as_codex_sends_it() {
+    let api = Fake::start(|_| ok("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"));
+    let rig = signed_in_chatgpt(&api);
+    let suggested = |role| crate::meetings::settings::Profile::suggested(Choice::Plan { plan: Plan::Chatgpt, model: None }, role);
+    {
+        let mut settings = rig.settings.lock().unwrap();
+        settings.format = suggested(Role::Format);
+        // The person's own choice of model is kept as it is saved.
+        settings.summary = profile(Choice::Plan { plan: Plan::Chatgpt, model: Some("gpt-6.2-sol".into()) }, Some(Effort::Low));
+    }
+    rig.engines.run(Role::Format, |engine| engine.complete(&prompt())).unwrap();
+    rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap();
+    // A plan with no saved model gets the one of its job.
+    rig.settings.lock().unwrap().summary = profile(Choice::Plan { plan: Plan::Chatgpt, model: None }, None);
+    rig.engines.run(Role::Summary, |engine| engine.complete(&prompt())).unwrap();
+    let seen: Vec<Value> = api.requests().iter().map(Seen::json).collect();
+    assert_eq!((seen[0]["model"].clone(), seen[0]["reasoning"]["effort"].clone()), (json!("gpt-6-luna"), json!("low")));
+    assert_eq!((seen[1]["model"].clone(), seen[1]["reasoning"]["effort"].clone()), (json!("gpt-6.2-sol"), json!("low")));
+    assert_eq!((seen[2]["model"].clone(), seen[2].get("reasoning").is_none()), (json!("gpt-6.1-sol"), true));
+}
+
+#[test]
+fn the_models_of_a_plan_and_of_a_server_come_from_the_service_with_their_efforts() {
+    let api = Fake::start(|seen| {
+        assert_eq!(seen.path(), "/models?client_version=0.0.0");
+        ok(json!({"models": [
+            {"slug": "gpt-6-luna", "display_name": "GPT-6 Luna", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]},
+            {"slug": "old-hidden", "visibility": "hide"},
+            {"slug": "plain", "visibility": "list", "supported_reasoning_levels": []},
+        ]}).to_string())
+    });
+    let rig = signed_in_chatgpt(&api);
+    let models = rig.engines.list_models(&Choice::Plan { plan: Plan::Chatgpt, model: None }).unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!((models[0].id.as_str(), models[0].name.as_str(), models[0].efforts.clone()), ("gpt-6-luna", "GPT-6 Luna", vec![Effort::Low, Effort::Medium]));
+    assert!(models[1].efforts.is_empty(), "a model that does not reason hides the control");
+    let service = Fake::start(|seen| {
+        assert_eq!(seen.path(), "/models");
+        ok(json!({"data": [{"id": "gpt-6.1-sol"}, {"id": "gpt-4o"}]}).to_string())
+    });
+    let mut openai = server(&service.base, false);
+    openai.template = "openai".into();
+    rig.servers.lock().unwrap().push(openai);
+    give_key(&rig, "p-test", "sk-test-list");
+    let listed = rig.engines.list_models(&Choice::Provider { server: "p-test".into(), model: String::new() }).unwrap();
+    assert_eq!(listed.iter().map(|model| model.efforts.len()).collect::<Vec<_>>(), vec![3, 0]);
 }
