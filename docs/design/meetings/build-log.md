@@ -282,14 +282,14 @@ Webview: `src/meetings-engine.ts` (the picker window: list with radios, catalog 
 
 ### Not verified
 
-- Any real service: the ChatGPT backend (the request body, the headers and the stream shape come from LiteLLM's docs and what I know of the Codex client, not from a call), Copilot (no OAuth app exists), Gemini, Anthropic, OpenAI, OpenRouter. The device-code answers are from LiteLLM's code; a change on their side breaks the sign-in with `meetingsPlanFailed`.
+- Any real service: the ChatGPT backend (the request body, the headers and the stream shape come from LiteLLM's docs and what I know of the Codex client, not from a call), Copilot (no GitHub App exists yet), Gemini, Anthropic, OpenAI, OpenRouter. The device-code answers are from LiteLLM's code; a change on their side breaks the sign-in with `meetingsPlanFailed`.
 - A route through another device (`Output::Device`): the closure is wired to `Providers::open_route` and tested only as far as "it is asked and nothing goes out directly". The listener it opens is the one of Proxy's Pass-through launch (tested there).
 - The helper after Tauri's bundling and the release signing (the S3 open item applies to `meetings-llm` too), the hardened runtime, memory with Gemma E4B (8 GB), Zoom and a browser at once on 16 GB, the heat of live formatting during a call (the model stays loaded while a meeting runs and closes 3 minutes after the last pass), a real meeting of 60 minutes or more, formatting quality on real Whisper output (p6 measured synthetic chunks), and Intel (the bundle gets a stub).
 - The layout of the picker in WebKit on macOS 12 (checked in Chromium only), dark mode and the Spanish text of the picker on a device.
 
 ### Open items
 
-- **Register the GitHub OAuth app** (device flow on, Copilot Requests permission) and put its client id in `COPILOT_CLIENT_ID` (`meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". Business and enterprise accounts need the same app approved by the organization.
+- **Register the GitHub App** (not an OAuth App; device flow on, organization permission "Copilot Requests" read-only, token expiry on) and put its client id in `COPILOT_CLIENT_ID` (`meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". Business and enterprise accounts need the same app approved by the organization.
 - **Decision for the owner**: the ChatGPT plan calls the Codex backend as LiteLLM does, with the `originator` and user agent of the Codex client (`codex_cli_rs`). That is how LiteLLM's documented flow works, but it presents Lazy Worker as that client. The backend may refuse an unknown one. Say if you want an honest `originator`, and test what it answers.
 - The page of a sign-in cannot be opened from the app: `platform/` has no open-URL primitive (`Documents::open` takes a path). The view shows the address and the code (with a copy button). Add `Documents::open_page` (fixed hosts only) if wanted.
 - Release signing: `scripts/release.mjs` must sign `meetings-llm` after the bundle with its entitlements, like `meetings-models` (S3 open item), and check that `app-sandbox` is the only one.
@@ -529,7 +529,7 @@ On the development Mac (Apple M2 Max, macOS 26.6.2), by tests: the vault (kill, 
 7. **AirPods.** Start a call on the speakers, then connect AirPods in the middle. Check the meeting audio rebuilds (a gap may be marked), the microphone follows the AirPods, and the transcript goes on. Repeat disconnecting them. Close the lid with the built-in microphone: the banner must say your voice is not heard.
 8. **Shared screen.** Turn on Shared screens (Screen Recording prompt). In Zoom and then Meet, have someone share slides, then share a window of the call itself, then show only faces (gallery). Expected: pictures of slides only, cut to the area, new ones when the slide changes; nothing for faces, the gallery or a share of the meeting app. Open the quote of a summary item from that moment: its picture shows. Check the margins and the border colors of the share (they are guesses).
 9. **Names.** With Suggest voice names on, have two people speak in Zoom and in Meet. After a minute a voice should ask "Is it <name>?" with the proof. Try Yes, No and Other name, and merge two voices. In Teams the names must be typed. Check that a named voice is known in the next meeting.
-10. **Engines.** One by one, on a meeting you can read: ChatGPT sign-in (device code, then the summary), OpenRouter with a key (the model list loads after the key is checked), Gemma local (download 8 GB, then a summary with Wi-Fi off), and the fallback switch (turn the Wi-Fi off with a cloud engine chosen). Copilot only after the OAuth app exists (below). Check that every item's sources open the right lines, and that nothing of the meeting appears on disk outside the vault: pick a unique word, speak it, then `grep -r` it in `~/Library/Application Support/<config>`, `/tmp`, `~/Library/Caches`, `~/Library/Containers/com.rendis.lazyworker.*` (the helpers' shader caches are expected, with no text).
+10. **Engines.** One by one, on a meeting you can read: ChatGPT sign-in (device code, then the summary), OpenRouter with a key (the model list loads after the key is checked), Gemma local (download 8 GB, then a summary with Wi-Fi off), and the fallback switch (turn the Wi-Fi off with a cloud engine chosen). Copilot only after the GitHub App exists (below). Check that every item's sources open the right lines, and that nothing of the meeting appears on disk outside the vault: pick a unique word, speak it, then `grep -r` it in `~/Library/Application Support/<config>`, `/tmp`, `~/Library/Caches`, `~/Library/Containers/com.rendis.lazyworker.*` (the helpers' shader caches are expected, with no text).
 11. **Memory on 16 GB.** Gemma local as the engine, Zoom with video, Chrome with 10 tabs and a 30-minute call. Watch Activity Monitor: memory pressure must stay green or yellow, the summary pass takes 6 to 7 seconds, and transcription must keep up (the helper's `behind` state shows in the view).
 12. **Privacy.** Touch ID on: quit, open, the library is locked and asks. Lock the screen: the vault locks. After 10 minutes idle with that setting. During a recording it must not lock. Create the recovery phrase, then delete the Keychain item `vault-key` of the app, open Meetings, and recover with the 24 words. Keep transcripts at 7 days: change a meeting's date or wait, unlock, wait a minute: the transcript and pictures of old meetings must be gone and the summary kept. Start a screen recording with QuickTime: Meetings must cover itself (the first frames may show). Share your screen in Zoom: the floating window hides.
 13. **Another device.** Pair a second device. Give it the Meetings permission and read a meeting list; without it the read must be refused. It must never show a live transcript or start a recording.
@@ -539,9 +539,183 @@ On the development Mac (Apple M2 Max, macOS 26.6.2), by tests: the vault (kill, 
 ### Decisions waiting for the owner
 
 1. **ChatGPT client header.** The ChatGPT plan calls the Codex backend as LiteLLM's documented flow does, with `originator: codex_cli_rs` and a Codex user agent. That presents Lazy Worker as the Codex CLI. The backend may refuse an unknown client, and the provider may not allow it. Choose: keep it, send an honest `originator` and test what the backend answers, or drop the ChatGPT plan from version 1. (Evidence needed: step 10 with an honest header.)
-2. **Copilot OAuth app.** Register a GitHub OAuth app for Lazy Worker (device flow on, Copilot Requests permission) and put its client id in `COPILOT_CLIENT_ID` (`src-tauri/src/meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". An organization account needs the app approved there.
+2. **Copilot GitHub App.** Register a GitHub App for Lazy Worker, not an OAuth App (device flow on, organization permission "Copilot Requests" read-only, token expiry on; its 8-hour tokens renew by themselves) and put its client id in `COPILOT_CLIENT_ID` (`src-tauri/src/meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". An organization account needs the app approved there.
 3. **Teams support.** Teams is detected for the recording prompt, but its speaker names and its shared screens are not read: its window is also its chat, and no rule tells a share from a chat, and it marks the speaker only by color. Choose: ship version 1 with that limit (the guide says so), or fund a rule for Teams after a test with real recordings.
 4. **PDF export.** Say whether version 1 needs it (see Open items).
 5. **The clip.** Meetings needs its clay episode before the release (README poster, help popover, setup guide card).
 6. **The release number.** The changelog entry is `0.10.0` (a new tool). Change it if the release is numbered otherwise: the release command stops without an entry for its version.
 7. **A line of consent in the app.** The disclaimer is in the README and the guide. Say if the first Record or the help popover must show it too.
+
+## Review against official sources (2026-11-30)
+
+Six read-only reviews compared each area with the official docs and reference implementations (Apple docs, crate docs and source, LiteLLM, Codex CLI, GitHub docs, whisper.cpp, sherpa-onnx, llama.cpp, Tauri, Tiptap). Six fixers then gave every finding an outcome. The entries below are their logs: fixed, not changed with the reason, device check, or skipped.
+
+### Audio capture and echo
+
+#### Fix log: audio capture and echo (commit 4f4e106)
+
+Sources: Apple docs could not be read (JS pages); Apple claims rest on the review's memory notes. Crate source of webrtc-audio-processing 2.1.0 was read for the panic on frame length.
+
+- C1 fixed. `Session` keeps a generation, bumped by `stop` and `capture`; a late answer of the microphone prompt starts nothing (`main.swift`).
+- C2 fixed. A denied microphone no longer blocks the tap: the helper sends `microphoneDenied` and still taps "Others" (the tap has its own permission, `NSAudioCaptureUsageDescription`).
+- C3 fixed in the app, device check needed. The recorder (`Hearing` in `recorder.rs`) warns `meetingsAudioSilent` when the program of the meeting has output running and the meeting channel stayed at exact zero for 20 s. The first sound clears the warning. The text says "if you can hear it" and never claims a denial. New request `openMeetingAudioSettings` (Local-only, `MeetingAudio::open_permission_settings`) and an "Open settings" button in both live views, shown for this warning only. Device check: that denied System Audio Recording really gives zeros, and that `Privacy_AudioCapture` opens the right pane (macOS has no public list of anchors; an unknown one still opens Privacy & Security).
+- C4 hardened, device check needed. The silence rebuild backs off (1.5 s, doubling to 30 s) and returns to 1.5 s once audio arrives, so an idle target cannot loop. Whether the IOProc runs for an idle target is still a device check (Zoom idle 30 s).
+- C5 fixed. The aggregate, the listener and the route all use `DefaultOutputDevice`.
+- C6 fixed. `Watch` removes its listener (`stop`); `lastAudio` and a heard flag sit behind a lock.
+- C7 fixed (kept conservative). Bluetooth no longer counts as headphones by transport. Headphones are the jack of the Mac or a name with headphone/headset/airpods/buds (names with speaker/soundbar/homepod never). When unsure the canceller stays on.
+- C8 fixed. `EchoCanceller::process(far, near, cancel)`: the engine hears both channels on every frame, works on a copy, and the cleaned frame is used only when `cancel`.
+- C9 fixed. A wrong length returns early (no panic); the engine works on a copy so a refused frame stays whole; 100 refusals in a row make `failed()` true and the recorder warns `meetingsEchoFailed` once (also when `Aec3::new` fails). Tests added.
+- C10 not changed, device check. Safari matching by `com.apple.WebKit.GPU` and the Firefox helper id (`org.mozilla.plugincontainer`) need the `processes` event of a real Safari and Firefox call. No documented API links a GPU process to its app.
+- C11 fixed. A recording that a program started ends only when that program has neither input nor output (`detect::has_audio`) for 30 s; a gone process counts as idle. Test added. Side effect: a browser that plays other sound after the call keeps the recording open until it stops.
+- C12 skipped. The 1 Hz poll costs little; per-process listeners need adding and removing as the list changes, which is more code than the gain.
+- C13 fixed. `To16k` keeps its formats and buffers between calls. Stereo mixdown stays (the tap is a stereo mixdown).
+- C14 not changed, as the review says (no bug).
+- C15 fixed. Microphone rebuilds are coalesced over 300 ms (`Microphone.again`) and the `rebuilt` event goes out only when it runs.
+- C16 partly fixed. `tick` re-reads the targets for the global scope too. Excluding child processes by parent pid was skipped: WebKit XPC helpers have launchd as parent, so the parent pid does not say whose they are.
+- C17 not changed. `platform/macos/meetings.rs` already answers `Reason::SystemVersion` (needs 14.2, tested) and the tool shows "This device cannot follow meetings" there.
+- C18 fixed with a different threshold. After a hole of 1 s or more on either lane the pipeline calls `EchoCanceller::reset` (the engine is built again, since the crate has no reset). The review said 200 ms; a reset after every short hole could break convergence if the tap sends nothing while the meeting is quiet (C4), so 1 s. Tests added (reset on a long hole only, headphones still feed the far end).
+
+Checks: `cargo test` 975 passed, `npm run build` ok, `npm run check:platform` ok, `swiftc -typecheck -target arm64-apple-macosx14.2 main.swift Screen.swift` clean.
+
+Device checks: C3 (denied permission gives zeros; pane anchor), C4 (idle target does not rebuild-loop), C10 (Safari and Firefox bundle ids), C15 (Bluetooth connect during a call does not flood `rebuilt`), C7 (a Bluetooth speaker with the microphone on speakers keeps echo cancelling).
+
+
+### Vault
+
+#### Review fixes: vault, keys, unlock, retention (commit 2721c5f)
+
+- V1 fixed. `keep_only_summary` rotates first, then appends the META with `summary_only`. A failure leaves a meeting that `expire` retries. Tests: `a_keep_only_summary_that_failed_before_the_rewrite...`.
+- V2 fixed. `sync_dir` uses `platform::sync(dir, durable)` (F_FULLFSYNC, as SQLite does). Order is unchanged and documented: new file F_FULLFSYNC, rename, directory F_FULLFSYNC, then the Keychain. `KEY_NAME` (old key) stays until the new file is durable; `NEXT_NAME` holds the new key before the write. Device check: a real power-loss test is not possible here.
+- V3 fixed. After the rename `Container::rewrite` swaps file and key at once and marks itself broken until the directory sync and the scan pass. `Vault::with` closes a broken container (vault locks, search index cleared); the next unlock reopens from disk with `KEY_NAME` or `NEXT_NAME`. A failing Keychain promotion in `rotate` marks it broken too. Test: `a_failure_after_the_rename_closes_the_vault...`.
+- V4 fixed (recovery path). A damaged middle record no longer fails unlock: the container opens the records before the damage read-only (`is_damaged`, writes and rewrite give `vaultReadOnly`), nothing is deleted, `VaultState.damaged` is set, `finish` skips a meeting whose META or the folders cannot be read. Messages `vaultReadOnly` (EN/ES). No repair tool: the file is kept as it is. Open item: no UI banner for `damaged`; the person sees the message on the first write.
+- V5 not changed in behavior (decision): deleting a transcript that has no summary is data loss; retention only runs on an unlocked vault. The Settings note now says so (`meetingsRetentionNote`, EN/ES). Owner may prefer option A (delete or mark after the limit).
+- V6 documented limitation, no code. TN3137: the data protection keychain (access groups) needs entitlements authorized by a provisioning profile, which a Developer ID app does not ship; the file-based keychain uses SecAccess lists, not Touch ID. Recorded in `platform/macos/secrets.rs`. Touch ID guards the app, not the key at rest. A SecAccess limited to this app is a possible hardening (the `security-framework` crate does not expose it); device check.
+- V7 fixed. `Rewrite.supersede` (`records::REPLACED`) keeps only the newest record of META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, VOICES, EMBEDDINGS, FOLDERS in every rewrite (also keep-only-summary and delete). `Vault::maintain` (retention, then compaction once superseded bytes pass 2 MiB, not during a recording). Segments, pictures and voiceprints are not deduplicated (needs decoding by id). Tests: `a_rewrite_drops_old_versions...`, `old_versions_of_edited_records_are_compacted...`.
+- V8 fixed. `lock`, `tick` ignore poison and clear it; `guard` wipes a poisoned state and clears the poison. Test: `a_panic_inside_the_vault...`.
+- V9 fixed. A whole last record that fails authentication is damage (read-only), not a torn tail. Torn means: too short for a header, a valid header with a body past the end, an implausible-free length past the end, or a zero tail. Test: `a_whole_last_record_that_fails...`.
+- V10 fixed. `scan` checks the prefix length against the authenticated `body_len`, and a length that no writer makes (not a block multiple, or over the maximum) is damage, so a flipped length bit no longer cuts the rest of the file. Residual: a flipped high bit of a middle length that stays a block multiple and passes the end of the file with a failing header still reads as torn. No rollback or chain detection (denial of service only). Tests: `a_length_that_disagrees...`, `a_length_that_no_writer_makes...`.
+- V11 skipped. Optional hardening needs new objc notification code in `platform/`; the 1 s poll is acceptable.
+- V12 fixed. Retention and compaction run on their own thread (`main.rs`, `Vault::maintain`, one pass at a time). `with` still holds the lock during a rewrite.
+- V13 skipped. Low risk (macOS encrypts swap); a test of nested `mlock` is not observable without `mincore` tricks.
+- V14 fixed. `recover` lowercases the phrase. `rotate` and `delete` refuse with `recoveryLost` (EN/ES) when the file has a phrase and the Keychain item is gone; `delete` checks before it destroys the key. Making a new phrase fixes it. `finish` ignores that error so unlock still works. Tests: `a_recovery_phrase_typed_with_capitals_works`, `a_lost_recovery_item_stops_a_new_file...`.
+
+Verified by: `cargo test` 974 passed, `npm run build`, `npm run check:platform`.
+
+
+### AI engines and plan sign-in
+
+#### Review fixes: AI engines, plan sign-in, summaries (commit 94c3b4e)
+
+Sources re-read 2026-11-30: GitHub "Refreshing user access tokens" (endpoint `POST https://github.com/login/oauth/access_token`, `grant_type=refresh_token`, `client_secret` not needed after a device flow, `expires_in` 28800, refresh token single use, new one in each answer); LiteLLM GitHub Copilot page ("App type: A GitHub App", permission Copilot Requests, device flow on); Anthropic structured outputs page (`output_config.format` json_schema, stable, `additionalProperties:false`, examples use `anthropic-version: 2026-10-21`); Gemini OpenAI-compat page (`reasoning_effort` values; structured output only through the SDK `parse` helper).
+
+- M1 fixed. Copilot needs a GitHub App (confirmed by LiteLLM page and GitHub docs). `copilot_poll` keeps `expires_in` and `refresh_token`. `refresh` has a Copilot branch (`renew_copilot`: client id only, new access and refresh token saved at once, `bad_refresh_token` ends the sign-in). Constant doc and TODO now say GitHub App with the registration settings (Enable Device Flow, org permission Copilot Requests read-only, "Expire user authorization tokens" on, no callback or webhook; org owner approves on install). Name `COPILOT_CLIENT_ID` kept (it is a client id). Test: `a_copilot_token_of_a_github_app_is_renewed_before_it_ends_and_its_refresh_token_is_used_once`.
+  Coordinator: the line "Register a GitHub OAuth app" in `build-log.md` still says OAuth; change it to "GitHub App" with the settings above.
+- M2 fixed (cap and codes). A service gets its own bound, never below the prompt's: none for OpenAI, Gemini and OpenRouter on Chat Completions (field optional, model limit holds thoughts included); 16000 for Anthropic's own API; 8192 for every other server and for Copilot (DeepSeek chat takes at most 8192). Local model keeps 3000. `finish_reason == "length"` and `stop_reason == "max_tokens"` give the new code `meetingsEngineTruncated`; `stop_reason == "model_context_window_exceeded"` gives TooLong; the Responses stream reads `response.incomplete` (`max_output_tokens` is Truncated). EN/ES messages added.
+  Not changed: no `reasoning_effort` / `output_config.effort`. The raised bound already holds the thoughts, and a per-model effort field risks a 400 on a model that does not know it. Gemini docs list `low` as valid; add it per template only if a device test shows slow or costly summaries.
+- M3 fixed. `Plans::refresh(plan, rejected)` runs under one mutex; a caller that finds the access token changed returns at once (the token it used is no longer the stored one), so a single-use refresh token goes out once. `Chat` remembers the access token of its request for that check. `save` keeps the new tokens in memory first, so a Keychain failure does not lose the new refresh token. Test with 4 threads: one refresh request.
+- M4 fixed. 401 alone is `KeyRejected` (renew, then SignedOut). 403 is the new `meetingsEngineForbidden` and never renews or forgets. ChatGPT refresh forgets only on 400/401 (`invalid_grant` and kin); 403 or 5xx keep the sign-in. A plan token without a refresh token that gets 401 is forgotten (revoked). Test: 403 keeps the Keychain item and makes no refresh request. Note for providers with a key: a 403 now shows Forbidden instead of "key not accepted".
+- M5 fixed. Summary prompts (`summary`, `running`, `merge`) carry a JSON schema (`prompt::schema`, all keys required, absent values `null` through `anyOf`, `additionalProperties:false`). Sent as `response_format` json_schema strict for the templates openai, openrouter, gemini on Chat Completions, and as `output_config.format` for the `anthropic` template on Messages. A 400 answer repeats the call without the field. Copilot, ChatGPT backend and other servers keep the prose shape; the tolerant parser and the citation check stay. Test covers retry without the field and the Anthropic shape. Device check: that Gemini's compatible endpoint takes `response_format` json_schema on the raw payload (its page shows only the SDK `parse` helper); the fallback covers a refusal.
+- L1 not changed: the body matches LiteLLM's; only a real call can show whether the backend wants `tool_choice` / `parallel_tool_calls`. Device check.
+- L2 not changed: owner decision already open in the build log (honest `originator` needs a real call).
+- L3 fixed. A send error, 429 or 5xx while polling the device code is a "pending" look (until the 15 minutes end) for ChatGPT and Copilot. Test: first look answers 502.
+- L4 fixed in part: `X-Initiator: user` added. `x-request-id` and `x-vscode-user-agent-library-version` skipped (no uuid dependency, and no documented effect). A fixed Copilot model can still fail for a plan that lacks it: device check; listing `GET {base}/models` is a follow-up.
+- L5 fixed for the `anthropic` template only: `anthropic-version: 2026-10-21` (the version in the documented structured-outputs examples; our body has no field it removes). Other Anthropic-side servers keep `2023-06-01`.
+- L6 fixed. A 400 whose error `code`/`message` names the context window (`context_length_exceeded`, "context length", "prompt is too long", ...) is `TooLong`; the body is only inspected, never kept. `summary::shrinking` repeats the final and the running summary with windows half as large, down to 4000 characters. Other 400 stays Failed.
+- L7 skipped: the app has no dispatch request that opens a link, and a new one (variant, access, preview) is more than this fix. Suggestion: an `OpenLink` request limited to the fixed hosts of the two sign-in pages.
+- L8 fixed. When `response.completed` comes with no delta, the text is read from `response.output[*].content[*]` (`output_text`). Test added.
+
+
+### Shared screens, names and signing
+
+#### Fix log: shared screens, speaker names, release signing (+ models M1)
+
+Commits: 79bb236 (screens, naming), 2df3d9e (build and release), c0acfef (picture protocol, Info.plist).
+
+- S1 fixed. The helper sends `{"event":"dropped","frame":N}` on every early return of `keep` (`Screen.swift`); new `Event::Dropped` (platform trait, macOS adapter, test); `screens/mod.rs` clears `keeping` on it and also after `KEEP_WAIT` (5 s). Test `a_cut_that_the_platform_drops_does_not_block_the_next_one`. The 5 s timeout has no test (the fake session cannot delay a message).
+- S2 fixed. `minimumTextHeight` 0.008 for the name reading, 0.01 for frames; `automaticallyDetectsLanguage` on for the reading (macOS 13+, doc checked in the JSON mirror). Device check: read the label on a real Zoom and Meet window.
+- S3 fixed (hypothesis, made robust). `refresh()` restarts the stream when the same window changes size; size now from `SCShareableContent.info(for:)` (`contentRect` x `pointPixelScale`, max 2880 wide), also for `read()`. Device check: resize a Zoom/Meet window while recording.
+- S4 fixed. `StreamOutput` is the `SCStreamDelegate`; `didStopWithError` ends the stream, forgets the window (so `refresh` opens a new one) and sends `failed`. A refused `SCShareableContent` call sends `failed` once. The app warns once per recording on `failed` (`told_failed`).
+- S5 fixed. On `Denied` the session ends, the person is told once, and the 30 s retry opens a new helper process. Device check: grant Screen Recording during a recording and see whether the next helper process takes it (each new helper may ask the system again; the system normally prompts once).
+- S6 fixed. The reading is stamped with the meeting clock at the moment `Read` was sent (`reading`), one reading in flight, forgotten after 15 s.
+- S7 fixed. `norm` lowercases, decomposes (NFKD, `unicode-normalization`, already in the lockfile through bip39/idna, now a direct dependency) and drops combining marks; every alphabetic letter of any script is kept. Test with Polish, Norwegian, Turkish, Czech, Cyrillic, Greek, Japanese names. `reading.rs` has no second fold (the line cited is the NOT_NAMES list), so not changed.
+- S8 fixed. `key` is the whole normalized name. A cut label (ends with an ellipsis) joins the one whole name in the same voice that it starts, and keeps its own key when none or several match. Stored `rejected` keys of an older build would not match (feature unreleased).
+- S9 fixed in part. Added the Zoom meeting words of common interface languages. Zoom in another language still is not found; the user guide should say Zoom needs a supported language (not edited: docs outside my paths).
+- S10 skipped: cost note only; the copy is needed, and a slower window poll would delay noticing a closed window.
+- S11 fixed. One worker thread for picture requests (`protocol::spawn`) and the bytes are moved out of the vault buffer, not copied.
+- S12 fixed. Capture helper Info.plist now has `CFBundleExecutable`, `CFBundleInfoDictionaryVersion`, `CFBundleShortVersionString`, `LSMinimumSystemVersion` 14.2.
+- S13 fixed. The Meetings loop in `release.mjs` checks `lipo -archs` and `vtool` `minos 14.2` for all three helpers; the stray comment moved above `report`. The Intel stub of the model helpers is now built with `-mmacosx-version-min=14.2` so the same check holds on Intel. Not run (needs a release build); `node --check` passes.
+- S14 fixed. `signMeetingHelpers` throws when the app holds any entitlement, since re-signing without `--entitlements` would drop it.
+- M1 fixed. `build.rs` sets `MACOSX_DEPLOYMENT_TARGET=14.2` in the child cargo environment (Cargo reads `.cargo/config.toml` from `src-tauri`, so the repo-root 12.0 won). Verified with `otool -l` / `vtool`: meetings-models and meetings-llm now `minos 14.2` (were 12.0), capture 14.2, activity helper 12.0. `docs/development.md` explains it.
+
+Verified by: `cargo test --manifest-path src-tauri/Cargo.toml` (984 passed, 0 failed, run with both fixers' changes), `npm run build`, `npm run check:platform`, `swiftc -typecheck` of the capture helper (arm64, 14.2), `cargo build`.
+
+
+### Transcription and model helpers
+
+#### Fix log: transcription, voices, local model and embedding helpers (review-models.md)
+
+Commits: 5841247 (build, M3), 35a87a5 (M4), b998ff9 (M2, M5, L1, L5, and the model list).
+
+##### M1 (macOS 14.2 helpers): verified, not redone
+Commit 2df3d9e sets `MACOSX_DEPLOYMENT_TARGET=14.2` on the helper's cargo run in `build.rs` (`MEETINGS_MINIMUM`), and `release.mjs` checks `minos 14.2` and the architecture of each Meetings helper. Checked on the built helpers: `vtool -show-build` of `meetings-models` and `meetings-llm` both say `minos 14.2`.
+
+##### M2 (voice activity): fixed, with a decision to confirm
+- Silero VAD `silero_vad.onnx` (official sherpa-onnx release `asr-models`, 643 854 bytes, SHA-256 `9e2449e1...1fd6`, equal to the digest that GitHub reports for the asset). Pinned as `VOICE_ACTIVITY` in `meetings/models.rs`, listed in `poc/meetings/p8-speaker-names/models.lock`, part of the "Transcription" download (the person who already has the other files downloads only these 0.6 MB). It goes to the helper as a fourth descriptor (6), staged like the other voice models, ahead of nothing else.
+- In the helper (`speech_only`): sherpa-onnx `VoiceActivityDetector` (threshold 0.5, window 512, min silence 0.3 s, min speech 0.15 s, the values of the sherpa examples) marks the speech of each chunk. The chunk is cut to its first and last speech (0.5 s before, 0.3 s after: with 0.2 s the first syllable of "Buenos" was lost; Silero's start lags a soft onset), non-speech between is silenced, and the phrase times get the cut's offset back. No speech: the answer has no phrases and Whisper and the voice models do not run. Chunks stay under 30 s (the chunker's cap is unchanged; VAD buffer 35 s, `max_speech_duration` 30 s).
+- DECISION for the coordinator: I kept the energy gate in the app's chunker as the first cut (where chunks end, so latency stays low) and put the VAD in the helper, as the review's "smallest change" says. Replacing the chunker's gate by Silero would need the VAD to run in the app (the sandboxed helper owns the models) or a per-frame helper round trip. The VAD now removes what the gate lets through, so the chunks that the gate cuts at 25 s in a loud room reach Whisper as silence.
+- Real models (`cargo test transcribe::real_tests -- --nocapture`), before (old helper, same machine) and after:
+  - MIX, 46 s, microphone: WER 0.0 % / RTF 0.048 before; WER 0.0 % / RTF 0.049 after, same text.
+  - MEETING, 51 s, two voices: WER 0.0 % / RTF 0.162 before; WER 0.0 % / RTF 0.145 after (L1), same text, v1 then v2.
+  - New test `the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech`: 25 s of white noise (amplitude 0.08) gives 0 phrases before and after, so synthetic noise does not reproduce Whisper's hallucination on noise; the effect on real rooms stays a DEVICE CHECK (a loud room or a speaker-only microphone). Times: speech after 3 s of silence is dated 0 ms before the change and 2870 ms after (a leading silence made Whisper date the first phrase at 0), and the second chunk through the same session has the same times, so `reset()` of the detector is right.
+
+##### M3 (sherpa-onnx archive, no checksum): fixed
+`build.rs` (`SHERPA_ARCHIVE`, `pinned_archive`): downloads `sherpa-onnx-v2.0.3-osx-arm64-static-lib.tar.bz2` over HTTPS with curl, requires size 22 092 534 and SHA-256 `c86468ad...541a3` (equal to the GitHub digest and to the archive that was linked before), gives the folder to the crate through `SHERPA_ONNX_ARCHIVE_DIR`, and removes `SHERPA_ONNX_LIB_DIR` from the helper build. The crate keeps what it unpacked and trusts it, so a marker (`target/sherpa-onnx-prebuilt/.pinned-sha256`) makes the first build after this change unpack again from the checked file. A mismatch stops the build. A version change of the crate finds no file of that name and stops too. Verified: the build ran with the new path and linked (`minos 14.2`, tests pass). Not tested: a tampered archive (reading the code only).
+
+##### M4 (blocked request write): fixed
+`platform/macos/helper_link.rs` (`Link`): a writer thread owns the helper's stdin, the caller sends one frame and waits for the answer; no answer in time, or the writer still holding the last frame, kills the helper (the blocked write ends with a broken pipe) and the link is spent, so the next call fails at once and `transcribe/mod.rs` opens a new session (its existing reopen path). Used by both adapters (`transcriber.rs`, `language_model.rs`). Tests with `/bin/cat` (answers), `/bin/sleep` (never reads: a 2 MB request returns after its wait and the helper is dead; a second request while the writer is stuck kills at once; a silent start is killed).
+
+##### M5 (downloads): fixed, with the premise corrected
+- The review says reqwest's `timeout` cuts the whole exchange after one hour. In the version used (0.13.5) the blocking client applies the timeout to each read of the body (`blocking/response.rs`, `impl Read for Response`), so the one hour was a stall limit, not a total limit; `read_timeout` does not exist on the blocking builder. The stall timeout is now 30 s (`STALL`).
+- Resume: the `.part` file stays after a cut or a stall; the next try (up to 5 in a row inside `fetch`, a try that moves no byte ends it, a second between tries) asks with `Range: bytes=<size of part>-`, requires `206` with a matching `Content-Range`, hashes what is there first, and the hash of the whole file decides at the end. A host that answers 200 starts the file again; 416 deletes the part. A whole file with a wrong hash, or a longer one, is deleted; a short body is kept. The part is in the models folder (0600, `open_private`). The archive item (the 7 MB segmentation model) stays whole-or-nothing. Progress counts the bytes of an earlier part once.
+- Tests with a local host that honors `Range` and cuts the connection, and one that ignores it; a part of another file is deleted at the end.
+
+##### L1 (mixed language runs the encoder twice): fixed
+`Language::Mixed` decodes once with auto language and keeps the result when Whisper heard `es` or `en`; only another language (`pt`, `gl`...) goes through the old es-versus-en choice and a second decode. Real clips (Spanish and English) heard right, WER 0.0 %, RTF 0.162 to 0.145. Not measured: how often real Spanish speech is heard as `pt` or `gl` (it costs the old time then, not a wrong text).
+
+##### L2 (set_language leaks a string): not changed
+A few bytes per chunk in a helper that lives for one meeting; upstream behaviour (`CString::into_raw`, no Drop). Nothing to fix here.
+
+##### L3 (greedy sampling): not changed, decision from the sources
+The Gemma 4 card gives temperature 1.0, top_p 0.95, top_k 64 as one setting for all uses. The summary and the chat answer are JSON or short structured text that the app parses, and a sampled token at temperature 1.0 is the likeliest way to break a closing bracket or a key. Greedy is the documented choice for structured output, and `max_tokens` already limits a loop. A repetition penalty would punish the repeated keys and quotes of JSON, so it is not added either. Revisit only if a loop shows on the device.
+
+##### L4 (n_ubatch): skipped
+Needs a timing of a 20k-token prompt before and after on the real model (about 8 GB); a hypothesis without that number, so no change. Device check: `.with_n_ubatch(2048)` in `llm/helper/src/main.rs` and time a long summary.
+
+##### L5 (clean swallows text): fixed
+`clean` removes a closed `[...]` always (a square bracket is never spoken) and a closed `(...)` only when it holds a known non-speech mark (`music`, `applause`, `blank_audio`...). "ocho (8) personas" and an unclosed bracket keep their words. Unit tests in the helper crate (run with `MACOSX_DEPLOYMENT_TARGET=14.2 cargo test --manifest-path src-tauri/src/platform/macos/transcriber/helper/Cargo.toml`; the app's `cargo test` does not run them).
+
+##### Checks
+`cargo test` 993 passed, 1 failed once (`remote::client::tests::an_oversized_answer_is_refused`, passes alone: flaky under load, not in my area); `npm run build` and `npm run check:platform` green. The other fixer's files were not touched.
+
+
+### Windows and webview
+
+#### Review fixes: windows and webview UI (W1-W10 and two extras)
+
+Commits: c573f91 (W1, W3, W4), 77937bc (W5), 7cbb46e (W2, W6 guard, banner, sign-in page, Accessibility warning).
+
+- W1 fixed. `src/floating.ts`: a primary `pointerdown` on the window (not on buttons, links, fields or `.float-scroll`) calls `bridge.drag()` (`startDragging`, capability already granted). Source: Tauri window customization guide. Device check: a drag on a non-key window, then position save and corner snap.
+- W2 fixed. New `src/meeting-copy.ts` (`concealCopies`): one `copy` and `cut` listener on `#meetings-body` sends the selection (page selection or text field range) to the new Local-only `CopyMeetingText` request (`clipboard::write_concealed`, `runs_on_viewer` true, so a window that controls another device copies on the viewer). Cut also deletes the selection with `execCommand("delete")`. Test: dispatch access test for `copyMeetingText`. Device check: Cmd-C in a document, transcript and notes, then look at the pasteboard types.
+- W3 fixed (text only). Comments in `floating.rs` and `presentation.rs` say `protect` is an extra best-effort layer, that Apple calls `sharingType = .none` legacy, and that the real protection is hiding the windows on the cover signal (`cover`). New warning in Meetings Settings, Privacy (`meetingsHideNoAccessibility`, en and es) while "hide" is on and Accessibility is missing. The existing note text already says only that the first frames can be captured. Device check: capture with Zoom, Meet and `screencapture` on macOS 26.
+- W4 fixed. `platform/macos/meeting_window.rs`: `MeetingPanel`, an `NSPanel` subclass (`canBecomeKey` and `canBecomeMain` false), is set on the tao window with `AnyObject::set_class` before the non-activating style is set (the way `tauri-nspanel` does it; that crate is git-only and not on crates.io, so no dependency). The swap runs only when instance sizes match (`into_panel`), else the window keeps tao's class. Test: panel and window class sizes are equal. Also `setBecomesKeyOnlyIfNeeded`. Device check: click a control while Zoom is frontmost and confirm Zoom stays frontmost; confirm hover and drag still work after the swap.
+- W5 fixed. `color-mix()` replaced by `--choice-wash`, `--choice-wash-strong`, `--choice-wash-drop`, `--pending-wash` (rgba, light and dark) in `src/palette.css`. No `color-mix` is left in `src`. Not checked in Playwright WebKit (not installed here).
+- W6 decision: the main window stays non-incognito, because `incognito` would break the app's per-viewer localStorage conveniences. `scripts/check-meeting-leak.mjs` now starts with a static guard (runs without Playwright): the meeting sources (`meeting*.ts`, `meetings*.ts`, `floating*.ts`) may use only `localStorage`, and only at the counted places of `STORAGE_USES` (folder ids, fold state, sort key, split size, last model of a server). A new use fails until a person reads it and updates the list. `setRestorable:false` for the panel is not set: the panel is restorable on purpose like the rest of the app (not changed).
+- W7 skipped. The floating tip is anchored per position (corners, minimal pill, heading row) and the page loads only `palette.css`; moving it to a shared file means redoing both tip systems without a visual check. Follow-up: share the tip tokens (delay, colors) when the floating page gets a device test.
+- W8 device check. Hover on a non-key window is unverified; the controls stay reachable by keyboard focus (`:focus-within`) and a drag no longer needs them. If hover fails, show the controls at low opacity.
+- W9 not changed. The names in the library tree sit in a scroll area with ellipsis (`overflow: hidden`), which clips a `.tip` (AGENTS: never put `overflow: hidden` on an element that carries a tip), and a `.tip` wrapper would change the tree's layout. The native `title` stays there.
+- W10 device check. `NSGlassEffectView` as a sibling backdrop: look on macOS 26; if flat, use its documented `contentView`, or `NSVisualEffectView`.
+- Extra (a) done. A banner at the top of Reuniones (`vaultReadOnly` text, collapse with status role) while `state.vault.damaged`.
+- Extra (b) done. New Local-only `OpenMeetingPlanPage { plan }` (dispatch, no data from the request beyond the plan): opens `plans::sign_in_page(plan)` (`https://auth.openai.com/codex/device`, `https://github.com/login/device`) through the new trait `platform::WebPage` (`platform/web_page.rs`; macOS adapter `/usr/bin/open -- <url>` via `spawn::command`; unsupported and fake adapters; `openable` accepts only plain `https`). Button "Open the page" in the plan sign-in view of `meetings-engine.ts`. Tests: `openable`, `sign_in_page`, dispatch access.
+
+Verified by: `cargo test` (993 passed; 1 failure in the other fixer's area, `meetings::transcribe::real_tests::the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech`), `npm run build`, `npm run check:platform` (exit 0), `node scripts/check-meeting-leak.mjs` (storage guard ok, Playwright part skipped).
+
