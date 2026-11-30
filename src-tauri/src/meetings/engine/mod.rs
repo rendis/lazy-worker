@@ -39,6 +39,10 @@ pub const BUSY: Code = "meetingsEngineBusy";
 pub const FAILED: Code = "meetingsEngineFailed";
 pub const NO_SERVER: Code = "meetingsEngineNoServer";
 pub const TOO_LONG: Code = "meetingsEngineTooLong";
+/// The service refused the account (HTTP 403): no permission for the model, or the app is not approved. The sign-in stays.
+pub const FORBIDDEN: Code = "meetingsEngineForbidden";
+/// The answer stopped at the limit of its length, so it is cut.
+pub const TRUNCATED: Code = "meetingsEngineTruncated";
 pub const NO_LOCAL_MODEL: Code = "meetingsLocalMissing";
 
 /// How many characters of transcript one call takes. The local model has a 32 K token window and shares the device with a
@@ -51,12 +55,20 @@ pub const REMOTE_BUDGET: usize = 300_000;
 pub struct Prompt {
     pub system: String,
     pub parts: Vec<Part>,
+    /// The bound for the local model. A service gets its own, which also covers thinking (`chat::Chat::cap`).
     pub max_tokens: u32,
+    /// The JSON schema of the answer, for a service that documents structured outputs. Others get the shape in the prose.
+    pub schema: Option<serde_json::Value>,
 }
 
 impl Prompt {
     pub fn new(system: impl Into<String>, max_tokens: u32) -> Self {
-        Self { system: system.into(), parts: Vec::new(), max_tokens }
+        Self { system: system.into(), parts: Vec::new(), max_tokens, schema: None }
+    }
+
+    pub fn structured(mut self, schema: serde_json::Value) -> Self {
+        self.schema = Some(schema);
+        self
     }
 
     /// Text of ours: a label, a rule.

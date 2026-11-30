@@ -8,9 +8,19 @@
 //! - Responses over a stream (`POST /responses` of the ChatGPT backend that Codex uses): ChatGPT with a plan. It needs
 //!   `instructions`, `store: false` and `stream: true`, and `input` as a list of messages (LiteLLM's ChatGPT provider docs).
 //!
+//! The length of an answer: a thinking model spends the same bound on its thoughts and its text, so a service gets a
+//! larger bound than the local model (`Chat::cap`), or none where the field is optional and the model's own limit applies.
+//! A stop at that bound is `TRUNCATED`, never an empty answer.
+//!
+//! An answer that must be JSON asks for it through the structured outputs that OpenAI, OpenRouter, Gemini
+//! (`response_format` with a JSON schema) and Anthropic (`output_config.format`) document. A server that refuses the field
+//! (HTTP 400) is asked again without it, and the tolerant parser of the summary stays the fallback.
+//!
 //! An error is a code of ours, never the provider's text. No header, body or key goes to a log.
 
-use super::{plans::Plans, Prompt, Writer, BUSY, FAILED, KEY_REJECTED, NO_SERVER, REMOTE_BUDGET, SIGNED_OUT, TIMEOUT, TOO_LONG, UNREACHABLE};
+use super::{
+    plans::Plans, Prompt, Writer, BUSY, FAILED, FORBIDDEN, KEY_REJECTED, NO_SERVER, REMOTE_BUDGET, SIGNED_OUT, TIMEOUT, TOO_LONG, TRUNCATED, UNREACHABLE,
+};
 use crate::{
     meetings::settings::Plan,
     platform::{Code, Secret},
@@ -32,6 +42,18 @@ const TIMEOUT_CALL: Duration = Duration::from_secs(600);
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 /// The most text an answer may hold. A longer one is a server that does not stop.
 const MAX_TEXT: usize = 256 * 1024;
+/// How much of an error body is read to tell a too long prompt from another refusal.
+const MAX_ERROR: u64 = 64 * 1024;
+
+/// The bound of an answer where the field is required or the server is unknown: it holds the thoughts of a thinking model
+/// and the text. 8192 is the most that the smallest of the servers of the templates (DeepSeek chat) accepts.
+const CAP_DEFAULT: u32 = 8192;
+/// Anthropic's models take 128 K of output, and a request of this size still needs no stream.
+const CAP_ANTHROPIC: u32 = 16_000;
+/// The schema is named for the servers that ask a name.
+const SCHEMA_NAME: &str = "meeting_summary";
+/// A request that the server refused with HTTP 400 for another reason than a long prompt. Never leaves this module.
+const BAD_REQUEST: Code = "meetingsEngineBadRequest";
 
 pub const CHATGPT_API: &str = "https://chatgpt.com/backend-api/codex";
 /// What LiteLLM's ChatGPT provider sends, which the backend of the Codex client accepts.
@@ -72,6 +94,11 @@ pub struct Chat {
     headers: Vec<(String, String)>,
     /// Keeps the way out through another device open while this engine lives.
     route: Option<EngineRoute>,
+    /// The bound of an answer, which the prompt's own bound never lowers. `None` leaves it to the model (the field is optional).
+    cap: Option<u32>,
+    /// The service documents structured outputs.
+    structured: bool,
+    anthropic_version: &'static str,
 }
 
 impl Chat {
@@ -82,12 +109,22 @@ impl Chat {
             (None, Some(url)) => (Wire::Messages, url.clone()),
             (None, None) => return Err(NO_SERVER),
         };
+        let template = server.template.as_str();
+        // OpenAI, Gemini and OpenRouter take no bound: the model's own limit holds, thoughts included.
+        let documented = matches!((&wire, template), (Wire::Chat(_), "openai" | "gemini" | "openrouter") | (Wire::Messages, "anthropic"));
+        let cap = match (&wire, template) {
+            (Wire::Chat(_), "openai" | "gemini" | "openrouter") => None,
+            (Wire::Messages, "anthropic") => Some(CAP_ANTHROPIC),
+            _ => Some(CAP_DEFAULT),
+        };
         let auth = match key {
             Some(key) => Auth::Key(key, server.key_header),
             None => Auth::None,
         };
         let headers = server.extra_headers.iter().map(|header| (header.name.clone(), header.value.clone())).collect();
-        Ok(Self { wire, base, model: model.to_owned(), auth, headers, route })
+        // The newer version is the one that the structured outputs page documents; other servers may know only the first.
+        let anthropic_version = if template == "anthropic" { "2026-10-21" } else { "2023-06-01" };
+        Ok(Self { wire, base, model: model.to_owned(), auth, headers, route, cap, structured: documented, anthropic_version })
     }
 
     pub fn plan(plans: Arc<Plans>, plan: Plan, place: Place, route: Option<EngineRoute>) -> Self {
@@ -96,18 +133,25 @@ impl Chat {
             // The address of a Copilot account is asked once, on the first call (`Plans::copilot_base`).
             Place::Copilot => (Wire::Chat("max_tokens"), String::new(), COPILOT_MODEL),
         };
-        Self { wire, base, model: model.to_owned(), auth: Auth::Plan(plans, plan), headers: Vec::new(), route }
+        let cap = matches!(wire, Wire::Chat(_)).then_some(CAP_DEFAULT);
+        Self { wire, base, model: model.to_owned(), auth: Auth::Plan(plans, plan), headers: Vec::new(), route, cap, structured: false, anthropic_version: "2023-06-01" }
     }
 
-    fn attempt(&self, client: &Client, prompt: &Prompt) -> Result<String, Code> {
+    /// The bound to send: the larger of the cap and the prompt's own.
+    fn bound(&self, prompt: &Prompt) -> Option<u32> {
+        self.cap.map(|cap| cap.max(prompt.max_tokens))
+    }
+
+    /// `used` gets the access token that went into the request, so a refusal renews that one and no other.
+    fn attempt(&self, client: &Client, prompt: &Prompt, schema: Option<&Value>, used: &mut Option<String>) -> Result<String, Code> {
         let user = prompt.user_text();
-        let (path, body) = match &self.wire {
-            Wire::Chat(field) => (
+        let bound = self.bound(prompt);
+        let (path, mut body) = match &self.wire {
+            Wire::Chat(_) => (
                 "/chat/completions",
                 json!({
                     "model": self.model,
                     "messages": [{"role": "system", "content": prompt.system}, {"role": "user", "content": user}],
-                    *field: prompt.max_tokens,
                     "stream": false,
                 }),
             ),
@@ -115,7 +159,6 @@ impl Chat {
                 "/v1/messages",
                 json!({
                     "model": self.model,
-                    "max_tokens": prompt.max_tokens,
                     "system": prompt.system,
                     "messages": [{"role": "user", "content": user}],
                 }),
@@ -131,6 +174,23 @@ impl Chat {
                 }),
             ),
         };
+        match &self.wire {
+            Wire::Chat(field) => {
+                if let Some(bound) = bound {
+                    body[*field] = json!(bound);
+                }
+                if let Some(schema) = schema {
+                    body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": SCHEMA_NAME, "strict": true, "schema": schema}});
+                }
+            }
+            Wire::Messages => {
+                body["max_tokens"] = json!(bound.unwrap_or(CAP_DEFAULT));
+                if let Some(schema) = schema {
+                    body["output_config"] = json!({"format": {"type": "json_schema", "schema": schema}});
+                }
+            }
+            Wire::Responses => {}
+        }
         let base = match &self.auth {
             Auth::Plan(plans, _) if self.base.is_empty() => plans.copilot_base(client)?,
             _ => self.base.clone(),
@@ -140,13 +200,16 @@ impl Chat {
         for (name, value) in &self.headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        request = self.authorize(request)?;
+        request = self.authorize(request, used)?;
         let response = request.send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
         let response = check_status(response)?;
         let text = match &self.wire {
             Wire::Responses => read_stream(response)?,
             wire => {
                 let body = read_body(response)?;
+                if let Some(code) = stopped(&body, matches!(wire, Wire::Messages)) {
+                    return Err(code);
+                }
                 match wire {
                     Wire::Messages => messages_text(&body),
                     _ => completions_text(&body),
@@ -160,7 +223,7 @@ impl Chat {
         Ok(text)
     }
 
-    fn authorize(&self, request: RequestBuilder) -> Result<RequestBuilder, Code> {
+    fn authorize(&self, request: RequestBuilder, used: &mut Option<String>) -> Result<RequestBuilder, Code> {
         let sensitive = |value: String| {
             let mut value = HeaderValue::from_str(&value).map_err(|_| KEY_REJECTED)?;
             value.set_sensitive(true);
@@ -170,7 +233,7 @@ impl Chat {
             Auth::None => request,
             Auth::Key(key, style) => {
                 let key = std::str::from_utf8(key).map_err(|_| KEY_REJECTED)?;
-                let request = if self.is_messages() { request.header("anthropic-version", "2023-06-01") } else { request };
+                let request = if self.is_messages() { request.header("anthropic-version", self.anthropic_version) } else { request };
                 match style {
                     KeyHeader::Bearer => request.header("authorization", sensitive(format!("Bearer {key}"))?),
                     KeyHeader::XApiKey => request.header("x-api-key", sensitive(key.to_owned())?),
@@ -178,6 +241,7 @@ impl Chat {
             }
             Auth::Plan(plans, plan) => {
                 let token = plans.token(*plan)?;
+                *used = Some(token.bearer().to_owned());
                 let request = request.header("authorization", sensitive(format!("Bearer {}", token.bearer()))?);
                 match plan {
                     Plan::Chatgpt => {
@@ -187,13 +251,14 @@ impl Chat {
                             None => request,
                         }
                     }
-                    // Headers that LiteLLM sends for a custom OAuth app (read 2026-11-29, docs.litellm.ai/docs/providers/github_copilot).
+                    // Headers that LiteLLM sends for a custom GitHub App (read 2026-11-29, docs.litellm.ai/docs/providers/github_copilot).
                     Plan::Copilot => request
                         .header("copilot-integration-id", "copilot-developer-cli")
                         .header("editor-version", "vscode/1.95.0")
                         .header("editor-plugin-version", "copilot-chat/0.26.7")
                         .header("user-agent", "GitHubCopilotChat/0.26.7")
                         .header("openai-intent", "conversation-panel")
+                        .header("x-initiator", "user")
                         .header("x-github-api-version", "2025-04-01"),
                 }
             }
@@ -203,17 +268,29 @@ impl Chat {
     fn is_messages(&self) -> bool {
         matches!(self.wire, Wire::Messages)
     }
+
+    /// One call, and when a server refuses the structured field (HTTP 400), the same call without it.
+    fn call(&self, client: &Client, prompt: &Prompt, used: &mut Option<String>) -> Result<String, Code> {
+        let schema = prompt.schema.as_ref().filter(|_| self.structured);
+        let result = match self.attempt(client, prompt, schema, used) {
+            Err(BAD_REQUEST) if schema.is_some() => self.attempt(client, prompt, None, used),
+            result => result,
+        };
+        result.map_err(|code| if code == BAD_REQUEST { FAILED } else { code })
+    }
 }
 
 impl Writer for Chat {
     fn complete(&self, prompt: &Prompt) -> Result<String, Code> {
         let client = upstream_client(self.route.as_ref().map(EngineRoute::proxy), TIMEOUT_CALL).map_err(|_| FAILED)?;
-        match self.attempt(&client, prompt) {
-            // A token that the service refuses may only be old: renew it once, and ask again.
+        let mut used = None;
+        match self.call(&client, prompt, &mut used) {
+            // A token that the service refuses (HTTP 401) may only be old: renew it once, and ask again. Only the token that
+            // was refused is renewed; a call that renewed it meanwhile is not repeated.
             Err(KEY_REJECTED) => match &self.auth {
                 Auth::Plan(plans, plan) => {
-                    plans.refresh(*plan)?;
-                    self.attempt(&client, prompt).map_err(|code| if code == KEY_REJECTED { SIGNED_OUT } else { code })
+                    plans.refresh(*plan, used.as_deref())?;
+                    self.call(&client, prompt, &mut used).map_err(|code| if code == KEY_REJECTED { SIGNED_OUT } else { code })
                 }
                 _ => Err(KEY_REJECTED),
             },
@@ -226,15 +303,45 @@ impl Writer for Chat {
     }
 }
 
-/// A status as a code of ours.
+/// A status as a code of ours. Only 401 says the key or token is not valid; 403 says the account may not do this, and it
+/// leaves the sign-in as it is.
 fn check_status(response: Response) -> Result<Response, Code> {
     match response.status().as_u16() {
         200..=299 => Ok(response),
-        401 | 403 => Err(KEY_REJECTED),
+        401 => Err(KEY_REJECTED),
+        403 => Err(FORBIDDEN),
         408 | 504 => Err(TIMEOUT),
         413 => Err(TOO_LONG),
+        // OpenAI, Anthropic and OpenRouter refuse an over-long prompt with 400.
+        400 => {
+            let mut body = Vec::new();
+            let _ = response.take(MAX_ERROR).read_to_end(&mut body);
+            Err(if names_context_limit(&body) { TOO_LONG } else { BAD_REQUEST })
+        }
         429 | 503 | 529 => Err(BUSY),
         _ => Err(FAILED),
+    }
+}
+
+/// Whether an error body says that the prompt does not fit the window. Only looked at, never kept or logged.
+fn names_context_limit(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else { return false };
+    let error = value.get("error").unwrap_or(&value);
+    if error.get("code").and_then(Value::as_str) == Some("context_length_exceeded") {
+        return true;
+    }
+    let message = error.get("message").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+    ["context length", "context window", "prompt is too long", "too many tokens"].iter().any(|phrase| message.contains(phrase))
+}
+
+/// Why an answer that came with status 200 stopped, when it stopped for a reason that is no answer.
+fn stopped(body: &[u8], messages: bool) -> Option<Code> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let reason = if messages { value.get("stop_reason") } else { value.pointer("/choices/0/finish_reason") }?.as_str()?;
+    match reason {
+        "length" | "max_tokens" => Some(TRUNCATED),
+        "model_context_window_exceeded" => Some(TOO_LONG),
+        _ => None,
     }
 }
 
@@ -263,7 +370,8 @@ pub fn messages_text(body: &[u8]) -> Option<String> {
 }
 
 /// The text of a Responses stream: the `delta` of each `response.output_text.delta` event, until `response.completed`.
-/// A failed response, or a stream that ends before it completes, is an error.
+/// A stream with no delta gives the text of the completed response. A failed response, or a stream that ends before it
+/// completes, is an error.
 fn read_stream(response: Response) -> Result<String, Code> {
     stream_text(BufReader::new(response.take(MAX_BODY)))
 }
@@ -285,14 +393,33 @@ pub fn stream_text(reader: impl BufRead) -> Result<String, Code> {
                 }
             }
             Some("response.completed") => {
+                if text.is_empty() {
+                    text = completed_text(&event);
+                }
                 done = true;
                 break;
             }
-            Some("response.failed" | "response.incomplete" | "error") => return Err(FAILED),
+            Some("response.incomplete") => {
+                let reason = event.pointer("/response/incomplete_details/reason").and_then(Value::as_str);
+                return Err(if reason == Some("max_output_tokens") { TRUNCATED } else { FAILED });
+            }
+            Some("response.failed" | "error") => return Err(FAILED),
             _ => {}
         }
     }
     if done { Ok(text) } else { Err(FAILED) }
+}
+
+/// The text of the finished response: the `output_text` parts of its `message` items.
+fn completed_text(event: &Value) -> String {
+    let Some(items) = event.pointer("/response/output").and_then(Value::as_array) else { return String::new() };
+    items
+        .iter()
+        .filter_map(|item| item.get("content").and_then(Value::as_array))
+        .flatten()
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("output_text"))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect()
 }
 
 #[cfg(test)]
@@ -316,5 +443,10 @@ mod tests {
         assert_eq!(stream_text(cut.as_bytes()), Err(FAILED));
         let failed = "data: {\"type\":\"response.failed\"}\n";
         assert_eq!(stream_text(failed.as_bytes()), Err(FAILED));
+        // A stream with no delta gives the text of the completed response. One cut at its bound says so.
+        let whole = "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"reasoning\"},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hola\"}]}]}}\n";
+        assert_eq!(stream_text(whole.as_bytes()).as_deref(), Ok("Hola"));
+        let short = "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n";
+        assert_eq!(stream_text(short.as_bytes()), Err(TRUNCATED));
     }
 }

@@ -20,7 +20,7 @@
 pub mod prompt;
 
 use super::{
-    engine::{Engines, Writer},
+    engine::{Engines, Writer, TOO_LONG},
     settings::{Engine as Choice, LiveSummary, Settings},
     transcribe,
     vault::{Segment, Vault},
@@ -47,6 +47,8 @@ const RETRY_AFTER_FAILURE: Duration = if cfg!(test) { Duration::from_millis(10) 
 const TAIL: usize = 12;
 /// Room that a prompt keeps for its rules and the earlier summary, out of an engine's budget.
 const OVERHEAD: usize = 12_000;
+/// A call that is too long for the window of its model is asked again with windows half as large, down to this size.
+const LEAST_WINDOW: usize = 4_000;
 
 type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
 type Events = Arc<dyn Fn(Event) + Send + Sync>;
@@ -360,12 +362,14 @@ impl Summaries {
         let lines: Vec<String> = new.iter().map(|(_, line)| line.clone()).collect();
         let language = settings.summary_language;
         let summary = self.engines.run(|engine| {
-            let mut summary = before.clone();
-            let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, engine.budget().saturating_sub(OVERHEAD).max(1000)) };
-            for window in windows {
-                summary = Some(ask(engine, &prompt::running(language, summary.as_ref(), &window, &marked), &known, true)?);
-            }
-            summary.ok_or(FAILED)
+            shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
+                let mut summary = before.clone();
+                let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, budget) };
+                for window in windows {
+                    summary = Some(ask(engine, &prompt::running(language, summary.as_ref(), &window, &marked), &known, true)?);
+                }
+                summary.ok_or(FAILED)
+            })
         })?;
         self.vault.put_summary(meeting, &summary.to_value())?;
         {
@@ -388,13 +392,15 @@ impl Summaries {
         let language = self.settings().summary_language;
         self.state(meeting, "final", "working", None);
         let mut summary = self.engines.run(|engine| {
-            let windows = prompt::windows(&lines, engine.budget().saturating_sub(OVERHEAD).max(1000));
-            if windows.len() <= 1 {
-                return ask(engine, &prompt::summary(language, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false);
-            }
-            // A long meeting: a summary of each part, then one of the parts.
-            let parts = windows.iter().map(|window| ask(engine, &prompt::summary(language, window, &marked), &known, false)).collect::<Result<Vec<_>, _>>()?;
-            ask(engine, &prompt::merge(language, &parts), &known, false)
+            shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
+                let windows = prompt::windows(&lines, budget);
+                if windows.len() <= 1 {
+                    return ask(engine, &prompt::summary(language, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false);
+                }
+                // A long meeting: a summary of each part, then one of the parts.
+                let parts = windows.iter().map(|window| ask(engine, &prompt::summary(language, window, &marked), &known, false)).collect::<Result<Vec<_>, _>>()?;
+                ask(engine, &prompt::merge(language, &parts), &known, false)
+            })
         })?;
         summary.live = false;
         summary.updated_at = now();
@@ -405,6 +411,18 @@ impl Summaries {
         self.emit(Event::Summary { meeting: meeting.to_owned(), summary });
         self.state(meeting, "final", "done", None);
         Ok(())
+    }
+}
+
+/// Runs `work` with a window budget. A model with a smaller window than the engine's budget answers "too long": the work
+/// runs again with half the budget, until it fits or the windows are too small to be of use.
+fn shrinking<T>(budget: usize, mut work: impl FnMut(usize) -> Result<T, Code>) -> Result<T, Code> {
+    let mut budget = budget;
+    loop {
+        match work(budget) {
+            Err(TOO_LONG) if budget / 2 >= LEAST_WINDOW => budget /= 2,
+            result => return result,
+        }
     }
 }
 

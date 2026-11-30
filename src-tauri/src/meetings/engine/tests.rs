@@ -192,7 +192,8 @@ fn a_provider_of_proxy_gets_chat_completions_with_its_key_and_the_meeting_as_dat
     assert!(seen.head.contains("authorization: bearer sk-test-1"), "{}", seen.head);
     let body = seen.json();
     assert_eq!(body["model"], "kimi-k3");
-    assert_eq!(body["max_tokens"], 200);
+    assert_eq!(body["max_tokens"], 8192, "a thinking model spends the bound on its thoughts too");
+    assert!(body.get("response_format").is_none(), "a server that does not document structured outputs gets the shape in the prose");
     assert_eq!(body["messages"][0], json!({"role": "system", "content": "You write summaries."}));
     let user = body["messages"][1]["content"].as_str().unwrap();
     // The meeting's text is between the delimiters, and it cannot close them.
@@ -214,8 +215,7 @@ fn openai_takes_max_completion_tokens_and_a_server_without_key_is_refused() {
     give_key(&rig, "p-test", "sk-test-2");
     rig.engines.run(|engine| engine.complete(&prompt())).unwrap();
     let body = fake_server.requests()[0].json();
-    assert_eq!(body["max_completion_tokens"], 200);
-    assert!(body.get("max_tokens").is_none());
+    assert!(body.get("max_completion_tokens").is_none() && body.get("max_tokens").is_none(), "OpenAI takes no bound: the limit of the model holds, thoughts included");
     choose(&rig, Choice::Provider { server: "p-gone".into(), model: "m".into() });
     assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(NO_SERVER));
 }
@@ -235,7 +235,7 @@ fn a_server_with_only_an_anthropic_side_gets_messages_with_x_api_key() {
     assert!(seen.head.contains("x-api-key: sk-ant-test") && seen.head.contains("anthropic-version: 2023-06-01"));
     assert!(!seen.head.contains("authorization:"));
     let body = seen.json();
-    assert_eq!((body["system"].as_str(), body["max_tokens"].as_u64()), (Some("You write summaries."), Some(200)));
+    assert_eq!((body["system"].as_str(), body["max_tokens"].as_u64()), (Some("You write summaries."), Some(8192)));
 }
 
 #[test]
@@ -484,6 +484,193 @@ fn a_plan_call_sends_the_account_with_the_token_and_renews_once_when_the_service
     assert!(body["input"][0]["content"][0]["text"].as_str().unwrap().contains("<<<"));
     // No token is anywhere in a body.
     assert!(!seen[1].body.contains("refresh-"));
+}
+
+fn schema_prompt() -> Prompt {
+    prompt().structured(json!({"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"], "additionalProperties": false}))
+}
+
+/// One call to a server that answers `(status, body)`, on the Chat Completions or the Messages wire.
+fn call_with(status: u16, body: &str, anthropic: bool) -> Result<String, Code> {
+    let reply = body.to_owned();
+    let fake_server = Fake::start(move |_| Reply(status, reply.clone()));
+    let rig = rig(plans::Endpoints::default(), |_| Err("unused"));
+    rig.servers.lock().unwrap().push(server(&fake_server.base, anthropic));
+    give_key(&rig, "p-test", "sk-test-7");
+    choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
+    rig.engines.run(|engine| engine.complete(&prompt()))
+}
+
+#[test]
+fn a_service_that_documents_structured_outputs_gets_the_schema_and_one_that_refuses_it_is_asked_again_without() {
+    let formats = Arc::new(Mutex::new(Vec::new()));
+    let log = formats.clone();
+    let fake_server = Fake::start(move |seen| {
+        let has = seen.json().get("response_format").is_some();
+        log.lock().unwrap().push(has);
+        if has { Reply(400, json!({"error": {"message": "unsupported field"}}).to_string()) } else { chat_reply("{\"title\":\"x\"}") }
+    });
+    let rig = rig(plans::Endpoints::default(), |_| Err("unused"));
+    let mut openai = server(&fake_server.base, false);
+    openai.template = "openai".into();
+    rig.servers.lock().unwrap().push(openai);
+    give_key(&rig, "p-test", "sk-test-8");
+    choose(&rig, Choice::Provider { server: "p-test".into(), model: "m".into() });
+    assert_eq!(rig.engines.run(|engine| engine.complete(&schema_prompt())).unwrap(), "{\"title\":\"x\"}");
+    assert_eq!(*formats.lock().unwrap(), vec![true, false]);
+    let first = fake_server.requests()[0].json();
+    assert_eq!((first["response_format"]["type"].clone(), first["response_format"]["json_schema"]["strict"].clone()), (json!("json_schema"), json!(true)));
+    // A server that has no documented structured outputs never gets the field.
+    let other = Fake::start(|_| chat_reply("{}"));
+    rig.servers.lock().unwrap()[0] = server(&other.base, false);
+    rig.engines.run(|engine| engine.complete(&schema_prompt())).unwrap();
+    assert!(other.requests()[0].json().get("response_format").is_none());
+}
+
+#[test]
+fn the_anthropic_api_gets_its_documented_version_schema_and_a_large_bound() {
+    let fake_server = Fake::start(|_| ok(json!({"content": [{"type": "text", "text": "{}"}], "stop_reason": "end_turn"}).to_string()));
+    let rig = rig(plans::Endpoints::default(), |_| Err("unused"));
+    let mut anthropic = server(&fake_server.base, true);
+    anthropic.template = "anthropic".into();
+    anthropic.key_header = providers::KeyHeader::XApiKey;
+    rig.servers.lock().unwrap().push(anthropic);
+    give_key(&rig, "p-test", "sk-ant-test-2");
+    choose(&rig, Choice::Provider { server: "p-test".into(), model: "claude-sonnet-5-5".into() });
+    rig.engines.run(|engine| engine.complete(&schema_prompt())).unwrap();
+    let seen = &fake_server.requests()[0];
+    assert!(seen.head.contains("anthropic-version: 2026-10-21"), "{}", seen.head);
+    let body = seen.json();
+    assert_eq!(body["max_tokens"], 16_000);
+    assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+    assert_eq!(body["output_config"]["format"]["schema"]["additionalProperties"], false);
+}
+
+#[test]
+fn an_answer_that_stopped_for_its_length_or_a_refusal_of_the_service_has_its_own_code() {
+    let cut = json!({"choices": [{"finish_reason": "length", "message": {"content": ""}}]}).to_string();
+    assert_eq!(call_with(200, &cut, false), Err(TRUNCATED));
+    let cut_messages = json!({"stop_reason": "max_tokens", "content": [{"type": "thinking", "thinking": "x"}]}).to_string();
+    assert_eq!(call_with(200, &cut_messages, true), Err(TRUNCATED));
+    let full = json!({"stop_reason": "model_context_window_exceeded", "content": []}).to_string();
+    assert_eq!(call_with(200, &full, true), Err(TOO_LONG));
+    // A 400 that says the prompt does not fit is "too long"; any other 400 is a plain failure. A 403 is its own answer.
+    assert_eq!(call_with(400, &json!({"error": {"code": "context_length_exceeded", "message": "x"}}).to_string(), false), Err(TOO_LONG));
+    assert_eq!(call_with(400, &json!({"error": {"type": "invalid_request_error", "message": "prompt is too long: 300000 tokens > 200000 maximum"}}).to_string(), true), Err(TOO_LONG));
+    assert_eq!(call_with(400, &json!({"error": {"message": "bad field"}}).to_string(), false), Err(FAILED));
+    assert_eq!(call_with(403, "{}", false), Err(FORBIDDEN));
+    assert_eq!(call_with(401, "{}", false), Err(KEY_REJECTED));
+}
+
+#[test]
+fn a_403_of_a_plan_service_keeps_the_sign_in_and_never_asks_for_a_new_token() {
+    let auth = chatgpt_auth("");
+    let github = Fake::start(|_| Reply(404, "{}".into()));
+    let api = Fake::start(|_| Reply(403, "{}".into()));
+    let rig = rig(plan_endpoints(&auth, &github, &api.base), |_| Err("unused"));
+    let access = jwt(json!({"exp": 4_000_000_000u64, "https://api.openai.com/auth": {"chatgpt_account_id": "acc-9"}}));
+    let stored = json!({"access": access, "refresh": "refresh-1", "expiresAt": 4_000_000_000u64, "accountId": "acc-9"});
+    rig.secrets.set(SecretName { service: plans::SERVICE, account: "chatgpt" }, stored.to_string().as_bytes()).unwrap();
+    choose(&rig, Choice::Plan { plan: Plan::Chatgpt });
+    assert_eq!(rig.engines.run(|engine| engine.complete(&prompt())), Err(FORBIDDEN));
+    assert!(rig.engines.plans().state().chatgpt.signed_in);
+    assert!(rig.secrets.has(SecretName { service: plans::SERVICE, account: "chatgpt" }).unwrap());
+    assert!(auth.requests().is_empty(), "no refresh was asked");
+}
+
+/// GitHub's side of a GitHub App with expiring tokens: the device flow gives an 8 hour token and a refresh token, and a
+/// refresh token works once.
+fn github_app(refreshes: Arc<Mutex<Vec<String>>>) -> Fake {
+    let base = Arc::new(Mutex::new(String::new()));
+    let seen_base = base.clone();
+    let fake_server = Fake::start(move |seen| match seen.path() {
+        "/login/device/code" => ok(json!({"device_code": "dc-1", "user_code": "WXYZ-5678", "verification_uri": format!("{}/login/device", seen_base.lock().unwrap()), "interval": 0}).to_string()),
+        "/login/oauth/access_token" => {
+            let body = seen.json();
+            if body["grant_type"] == "refresh_token" {
+                thread::sleep(Duration::from_millis(60));
+                let mut used = refreshes.lock().unwrap();
+                let refresh = body["refresh_token"].as_str().unwrap_or_default().to_owned();
+                // Single use: the first call with a token gets a new pair, any later one is refused.
+                if refresh == "ghr_1" && !used.contains(&refresh) {
+                    used.push(refresh);
+                    ok(json!({"access_token": "ghu_2", "expires_in": 28800, "refresh_token": "ghr_2", "refresh_token_expires_in": 15897600}).to_string())
+                } else {
+                    used.push(refresh);
+                    ok(json!({"error": "bad_refresh_token"}).to_string())
+                }
+            } else {
+                ok(json!({"access_token": "ghu_1", "expires_in": 28800, "refresh_token": "ghr_1", "token_type": "bearer"}).to_string())
+            }
+        }
+        _ => Reply(404, "{}".into()),
+    });
+    *base.lock().unwrap() = fake_server.base.clone();
+    fake_server
+}
+
+#[test]
+fn a_copilot_token_of_a_github_app_is_renewed_before_it_ends_and_its_refresh_token_is_used_once() {
+    let auth = Fake::start(|_| Reply(404, "{}".into()));
+    let refreshes = Arc::new(Mutex::new(Vec::new()));
+    let github = github_app(refreshes.clone());
+    let rig = rig(plan_endpoints(&auth, &github, "http://127.0.0.1:1"), |_| Err("unused"));
+    let plans = rig.engines.plans().clone();
+    plans.start(Plan::Copilot).unwrap();
+    wait_for(|| plans.state().copilot.signed_in);
+    let stored = rig.secrets.get(SecretName { service: plans::SERVICE, account: "copilot" }).unwrap().unwrap();
+    let stored = String::from_utf8_lossy(&stored).into_owned();
+    assert!(stored.contains("ghr_1") && !stored.contains("\"expiresAt\":0"), "the 8 hour end and the refresh token are kept: {stored}");
+    // The token ends: several calls at once renew it, and the refresh token goes out one time.
+    let ended = json!({"access": "ghu_1", "refresh": "ghr_1", "expiresAt": 1u64});
+    rig.secrets.set(SecretName { service: plans::SERVICE, account: "copilot" }, ended.to_string().as_bytes()).unwrap();
+    let fresh = plans::Plans::with(rig.secrets.clone(), plan_endpoints(&auth, &github, "http://127.0.0.1:1"));
+    let workers: Vec<_> = (0..4)
+        .map(|_| {
+            let plans = fresh.clone();
+            thread::spawn(move || plans.token(Plan::Copilot).map(|token| token.bearer().to_owned()))
+        })
+        .collect();
+    for worker in workers {
+        assert_eq!(worker.join().unwrap().as_deref(), Ok("ghu_2"));
+    }
+    assert_eq!(*refreshes.lock().unwrap(), vec!["ghr_1".to_owned()]);
+    let stored = rig.secrets.get(SecretName { service: plans::SERVICE, account: "copilot" }).unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&stored).contains("ghr_2"), "the new refresh token replaces the old");
+    // A token that the service refuses (401) is renewed once, and a call that already renewed it is not repeated.
+    assert!(fresh.refresh(Plan::Copilot, Some("ghu_1")).is_ok());
+    assert_eq!(refreshes.lock().unwrap().len(), 1);
+    // A refresh token that GitHub no longer takes ends the sign-in.
+    let revoked = json!({"access": "ghu_x", "refresh": "ghr_9", "expiresAt": 1u64});
+    rig.secrets.set(SecretName { service: plans::SERVICE, account: "copilot" }, revoked.to_string().as_bytes()).unwrap();
+    let again = plans::Plans::with(rig.secrets.clone(), plan_endpoints(&auth, &github, "http://127.0.0.1:1"));
+    assert_eq!(again.token(Plan::Copilot).err(), Some(SIGNED_OUT));
+    assert!(!rig.secrets.has(SecretName { service: plans::SERVICE, account: "copilot" }).unwrap());
+}
+
+#[test]
+fn a_bad_connection_while_the_person_types_the_code_does_not_end_the_sign_in() {
+    let looks = Arc::new(Mutex::new(0u32));
+    let count = looks.clone();
+    let base = Arc::new(Mutex::new(String::new()));
+    let seen_base = base.clone();
+    let github = Fake::start(move |seen| match seen.path() {
+        "/login/device/code" => ok(json!({"device_code": "dc-1", "user_code": "WXYZ-5678", "verification_uri": format!("{}/login/device", seen_base.lock().unwrap()), "interval": 0}).to_string()),
+        "/login/oauth/access_token" => {
+            let mut looks = count.lock().unwrap();
+            *looks += 1;
+            // The first look meets a service that is down for a moment.
+            if *looks == 1 { Reply(502, "bad gateway".into()) } else { ok(json!({"access_token": "gho_test"}).to_string()) }
+        }
+        _ => Reply(404, "{}".into()),
+    });
+    *base.lock().unwrap() = github.base.clone();
+    let auth = Fake::start(|_| Reply(404, "{}".into()));
+    let rig = rig(plan_endpoints(&auth, &github, "http://127.0.0.1:1"), |_| Err("unused"));
+    let plans = rig.engines.plans().clone();
+    plans.start(Plan::Copilot).unwrap();
+    wait_for(|| plans.state().copilot.signed_in);
+    assert!(*looks.lock().unwrap() >= 2);
 }
 
 #[test]
