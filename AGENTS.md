@@ -185,6 +185,17 @@
 - Keep the editable part of the summary prompt (`DEFAULT_INSTRUCTIONS`, `summaryInstructions` setting) apart from `fixed()` in `meetings/summary/prompt.rs`: the data delimiters, citation rules, language and JSON shape never come from the person.
 - Give the Meetings view exactly the height of `<main>` and let each area (`.lib-column`, `.lib-main`, `.meetings-settings`) scroll inside itself with `--scroll-end` room and `--scroll-fade`; never let the page scroll.
 - Show the transcript as paragraphs (`src/transcript-paragraphs.ts`): one per speaker run, split by a pause over 4 s, lines as inline `[data-segment]` spans. Keep `export.rs` `paragraphs` in step with it.
+- Give the app itself the microphone entitlement (`src-tauri/app.entitlements`) and ask for the permission from the app (`MeetingAudio::request_microphone`) before the capture helper starts: macOS attributes the helper's request to the app that started it, and under the hardened runtime an app without the entitlement is refused with no prompt. `scripts/sign-helpers.mjs` signs the app last with these entitlements; the release check allows exactly this one on the app.
+- Open a privacy pane only through `SystemSettings` with a `Pane`, at a fixed address; a request names the permission (`OpenMeetingPrivacySettings`), never an address.
+- The live view of the panel takes the height under its header (`fit` in `meeting-view.ts`) and nothing in it scrolls the page; summary and notes share the right column as tabs.
+- A summary proposes a title (`Meta.suggested_title`, only while `title_auto`); only the person's accept or typed title sets it (`Vault::update`). Never write a title from a summary.
+- Give each job of the Meetings engine its own profile (`Settings::format`, `Settings::summary`: engine, model, effort); send effort only as each service documents it and only to models that reason (`engine/effort.rs`); list models from the service (`Engines::list_models`), never from a list of ours.
+- Keep the formatted transcript a mask: the real segments stay in the vault and are what summaries cite; formatted text is `FORMATTED` records and the `formatted` event of `meeting-transcript`.
+- Provisional text (`transcribe::Event::Partial`) lives in memory only: it is never appended to the vault, counted by naming, or fed to the summary; a view keeps one element per phrase through its layers (`slot` in `src/transcript-paragraphs.ts`).
+- Decide shared-screen pictures in core Rust (`meetings/screens`): hash with image_hasher (gradient 32x32), ask the model only for a changed window, drop on any face or doubt; the adapter only sends frames, analyses and face scores.
+- Run the screen models only through `platform/macos/meeting_screen.rs`: Qwen3-VL in `meetings-llm vision`, YuNet in `meetings-models faces` (fixed 640x640 input, tiles for large pictures); load on the first picture, unload when idle, answer `no answer` on any failure so the core drops the frame.
+- Reach onnxruntime from the models helper only through `ort-sys` with `disable-linking`, so the program keeps the one copy that sherpa-onnx links.
+- Make a panel with tabs fill the available height of the view and never size to its content; each panel scrolls inside itself.
 
 ## Building views
 

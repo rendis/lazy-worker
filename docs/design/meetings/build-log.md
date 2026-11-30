@@ -817,3 +817,167 @@ Fixed. Grouping lives in `src/transcript-paragraphs.ts` (pure; `npm run test:web
 Not checked: WebKit rendering (checked in the Chromium preview only).
 
 
+
+## Second device test and follow-ups (2026-11-30)
+
+The owner's second Teams test on the M3 found: the microphone was never asked (the main app lacked the audio-input entitlement, so TCC denied it silently; the Dev app had system audio and Screen Recording granted and no Microphone entry), shared screens kept three copies of one slide with a bad crop, names stayed Persona n, notes needed page scroll, no progress on Actualizar resumen, the floating window closed late, tooltips covered the menus they opened, and the settings panel changed height per sub-tab. The owner also asked for engine profiles (Formato with Luna, Resumen with Sol 6.2 low effort), text in near real time, a suggested title to confirm, and task-specific models for shared screens (no model exists for the share region, so Qwen3-VL 4B finds it and YuNet gates faces). The fixers' logs:
+
+### Microphone permission, floating window, notes, names, title proposal
+
+##### Device test 2 (M3, Developer ID, hardened runtime): fixes
+
+Commits on `claude/meetings-poc`: 45083c7 (floating window, title proposal, summary stages), b7fcf14 (microphone, privacy panes, screen status), and the webview commit after them.
+
+##### 1. Microphone permission never asked
+- Cause (from Apple's hardened-runtime rule and the TCC "responsible process" model, not reproduced on a device): the capture helper has `device.audio-input`, but macOS attributes its request to the app that started it, and that app had no entitlements. Under the hardened runtime a responsible app without the entitlement is refused with no prompt.
+- Fix: `src-tauri/app.entitlements` (audio-input only), set as `bundle.macOS.entitlements` in `tauri.macos.conf.json`. `scripts/sign-helpers.mjs` signs the app last WITH those entitlements (the old guard that threw on any app entitlement is gone). `scripts/release.mjs` now requires the app to hold exactly `device.audio-input` and `activity-helper` none. Reasoning: a resource-access entitlement, not one that loosens the runtime.
+- The app asks itself: `MeetingAudio::microphone_access` / `request_microphone` (AVFoundation through objc2 in `platform/macos/meeting_audio.rs`; default, unsupported and fake adapters). `Recorder::start` asks once when status is "not determined", before the helper.
+- "Abrir Ajustes": `Request::OpenMeetingPrivacySettings { permission: microphone | screenRecording }` (Local-only) opens a fixed pane through `SystemSettings` (macOS adapter written now, with fixed addresses; panes `Microphone`, `ScreenRecording` added). The live view and the floating window show it with the warning `meetingsMicrophoneDenied`.
+- Verified: ad hoc bundle copy re-signed with `scripts/sign-helpers.mjs`: `codesign -d --entitlements` shows `device.audio-input` on the app and on the capture helper; `codesign --verify --deep --strict` passes. Test: Grabar asks once (`grabar_asks_for_the_microphone...`). NOT verified: the real prompt on the M3 and a Developer ID build.
+
+##### 2. Locked screen: centered both ways (`.lib[data-locked]`); measured at 2560x1440: centers equal to the area's.
+##### 3. Notes: right column is two tabs (Resumen / Notas, `tabset`); panes fit the height under the header (`fit` in `meeting-view.ts`). No page scroll at 1440x900 and 2560x1440 (`main` and `.lib-main` scrollHeight = clientHeight).
+##### 4. Left column folds: toggle at the left of the search box, grid transition, `inert` while closed, remembered by the existing `store` helper (no new storage API call, so `STORAGE_USES` count is unchanged; its comment lists the new key).
+##### 5. Summary progress: `summary::Event::Stage` (sending, waiting, checking, part i of N, merging) emitted from the work; `progressDrawer` shows bar + words + failure with retry in the live view and the floating window. Test `a_long_meeting...` asserts part 1/2, 2/2, merging. The bar moves only on events (stage shares are fixed fractions of each call).
+##### 6. Names and screen status
+- Transcript label shows a proposed name at once (dashed, "?" with tip "Por confirmar"); click opens the existing popover (its heading now uses the voice's own label).
+- `screens::Status` (idle, off, paused, unwatched, searching, following{app}, denied, failed) published as `meeting-picture` event `kind: "screen"` and in `getMeetingLive` (`screen`). Status line in the live view; "Abrir Ajustes" at Screen Recording when denied. Test covers `Denied` and `Following{zoom}`.
+##### 7 (coordinator). Floating window
+- (a) `open_in_app` hides the window (`for_app`); `sync` brings it back when the panel is hidden or unfocused (after 2.5 s grace) or from the menu bar item.
+- (b) `END_SHOW` 20 s -> 3 s; the page fades during the last 0.8 s; `restore` before `destroy` kept.
+- (c) Pause shows an amber dot, dimmed timer and an "En pausa" badge; pause and stop act optimistically in the page.
+- Not verified on device: focus rule for coming back (`is_focused` of the panel), timing of the close.
+##### 8 (coordinator). Title proposal
+- `Meta.suggested_title` (only while `title_auto`); `Vault::suggest_title` replaces `auto_title` (never changes the title). Running and final summaries propose. `update` with a title (accept or typing) clears `title_auto` and the proposal. Tests: proposal does not overwrite the automatic title, accept clears `title_auto` and blocks later proposals, a typed title gets none.
+- UI: live view strip (Aceptar/Editar), document strip, spark on library rows and tree leaves. `Recording.suggested_title` comes from `Meetings::recording()`.
+
+##### Checks
+`npm run build`, `npm run test:web` (7 pass), `cargo test` (1016 pass, 6 ignored), `npm run check:platform`, `npm run test:capture`, `npm run check:leak` static step pass (Playwright run skipped: not installed). Browser preview checked at 1440x900 and 2560x1440 (Chromium only; WebKit not run).
+A flaky test exists before this work: `recorder::tests::a_recording_starts_with_detection_off...` can fail under parallel load when the helper ends before `start` reads the recording (passes alone and in reruns).
+
+
+### Engine profiles Formato and Resumen, formatted text, regenerate
+
+##### Engines agent 2: profiles, formatted mask, regenerate
+
+Commits: 2d87ae0 (Rust), 339548c (TypeScript, includes a one-line fix in src/meeting-document.ts and other agents' hunks of desktop.ts/messages.ts/remote.ts that were uncommitted).
+
+##### Settings
+`Settings.format` and `Settings.summary` are `Profile { engine, effort: "low"|"medium"|"high"|null }`. An older file's `engine` reads as `summary` (alias + untagged read). `Engine::Plan` has an optional `model` (none = suggested of the job: ChatGPT Formato `gpt-6-luna`, Resumen `gpt-6.1-sol`, both read on docs.litellm.ai/docs/providers/chatgpt 2026-11-29/30). Choosing an engine in the UI suggests effort `low`.
+Effort wire (docs read 2026-11-30): OpenAI/Gemini compat `reasoning_effort`; OpenRouter `reasoning.effort`; Anthropic `output_config.effort` (beside the structured format); ChatGPT backend `reasoning.effort`. Only models that reason get it (`engine/effort.rs`); a 400 is retried without schema, then without effort.
+
+##### Requests (all Local-only, remote-blocked in `src/remote.ts`)
+- `setMeetingEngine { role: "format"|"summary", profile }` (UI saves through `saveMeetingsSettings`).
+- `testMeetingEngine { role }`.
+- `listMeetingModels { plan?: "chatgpt"|"copilot", server?: id }` -> `[{ id, name, efforts: [] | ["low","medium","high"] }]`; ChatGPT lists `GET {backend}/models?client_version=` as Codex does (`supported_reasoning_levels`), others `/models` or `/v1/models`. Empty `efforts` = hide the control.
+- `regenerateMeetingSummary { id, engine?, model?, effort? }` (omitted fields come from the saved Resumen profile). Runs the final summary over the whole transcript with `Role::Summary`; replaces the model summary and title proposal; never touches `summaryDoc` or edited tasks. Error `meetingsSummaryRecording` (message added) while the meeting still records. desktop.ts method of the same name already existed (UI agent); shape matches.
+
+##### Formatted text mask (for the live-text agent)
+- Vault: new record kind `FORMATTED = 12`, `{ id, text }` per segment id, latest wins; SEGMENT records are never changed by formatting. `Meeting.formatted: [{ id, text }]` (sorted by id) on the meeting read; the final summary and citations use the real segments.
+- Event on `meeting-transcript` (same event name as transcription events): `{ "kind": "formatted", "meeting": id, "lines": [{ "id": number, "text": string }] }`. A view shows `text` in place of the line with that id and keeps the real text for sources. The old behaviour (formatted `segments` event replacing the text) is gone.
+- Formatting now runs for any engine of the Formato profile: every 20 s for Local, 4 s for a service, over new lines with the last 12 lines (formatted text where it exists) as context. Local profile without the model downloaded formats nothing and says nothing.
+
+##### Tests (fake servers, no paid call)
+effort per template and non-reasoning models, retry without effort, per-job profiles, ChatGPT model per job and effort, model lists (plan and server), old settings migration, formatted stored apart (+ event wire shape), formatting with a service while citations stay on real lines, regenerate keeps the edited doc and uses the chosen model. `cargo test`: all mine pass; 3 failures in `screens::change` (screens agent). `npm run build` green; `npm run check:platform` green.
+
+##### Not verified / device checks
+- A real ChatGPT plan: that `/models?client_version=` answers for the account, that `gpt-6-luna` accepts `reasoning.effort`, that effort `low` is accepted (retry without effort is the safety net).
+- Anthropic effort list is the docs list of 2026-11-30 (a newer model not in it gets no effort until added in `effort::supported`).
+- Visual check of the new rows only at the first render in the browser preview (collapsed for the local engine); the expanded model/effort rows need a service or plan.
+
+
+### Provisional text and smooth swaps
+
+##### Live text (provisional, final, formatted)
+
+Built: sliding-window provisional text (whisper.cpp `stream` idea). `Request::Provisional` in meetings-wire, helper `provisional()` (VAD, language of the guard untouched, single segment, no timestamps), `Listening::hear_now`. `transcribe/mod.rs`: reader hands `Job::Glance` (audio of the open phrase, last 20 s) after 1 s of speech and each 1.5 s more; only when the writer is idle and has rested as long as the last glance took (at most half the model time). `Event::Partial {meeting, channel, speaker, text, sinceMs}` (empty text clears), never stored. `Chunker::open_phrase`.
+Views: `LiveModel` keeps partials (slot per phrase), masks (formatted, from `{kind:"formatted"}` and optional `formatted` in the live read), "Ver original". Paragraph and line keep their element through partial -> final -> formatted (`slot`), text swaps dip-fade (`swapLine`, motion tokens), layer fades by CSS opacity.
+Measured (M-series, large-v3-turbo, real_tests): quick reading 0.30 s for 2 s, 0.33 s for 4 s, 0.37 s for 8 s (RTF 0.05-0.15). Live clip at real time: first words 1.6 s after the phrase starts, update about each 1.6 s, final WER 0 %.
+Device checks: GPU/CPU next to Teams (duty is at most 50 % of model time by design); an unclear 16 GB heat check.
+Not done (not my files): document transcript while live (meeting-document.ts reads a static meeting; to show layers it needs a LiveModel subscription: `model.transcript(event)` + `model.turns`). Added Partial arm to naming/summary matches.
+AGENTS.md line: Provisional text (`transcribe::Event::Partial`) lives in memory only: it is never appended to the vault, counted by naming, or fed to the summary; a view keeps one element per phrase through its layers (`slot` in `src/transcript-paragraphs.ts`).
+
+### Library and document UI, tooltips, picture viewer
+
+##### ui3 log (commit a915190)
+
+1 Transcript divider: fixed. `.doc-divider` draggable (pointer + arrow keys, dblclick resets), width kept in localStorage `lazy-worker-meetings-transcript-width`. "Ampliar"/"Restaurar" button in panel head: `data-wide` on `.doc-layout`, widths in px (`--layout-width`) so it animates. Checked 1440 and 2560 (Chromium), 1440 WebKit.
+2, 6 Search cut / library left edge: fixed. `.lib-main` had `overflow` with no inline padding; now `padding: 0 8px`.
+3 Tips: cause = tip shows on `:hover` of its wrapper, so after a click the pointer still hovers and the tip (z 6) covers the popover (z 4). Fixed in shared code: `src/tips.ts` (imported in main.ts) sets `data-tip-off` on press/Enter/Space until pointer or focus leaves; `style.css` hides any `[data-tip]` while it or a child is `aria-expanded="true"` or `data-tip-off` (!important, covers the per-file tip copies in meeting-library.css and meeting-live.css). Audit: popover triggers = doc "Más" (fixed by shared), library Filtro (now inline, shared), all `mountWindow` openers (shared). NOT covered: `floating.html` page (own `.float-button` tip CSS, does not load style.css/tips.ts); its buttons open no menus. Live-text agent may `import "./tips"` there plus copy the rule if wanted.
+4 Filtro inline: fixed (collapse + mountDisclosure, `.lib-find`).
+5 "Más" menu: removed "Mover a carpeta" (Folder property) and "Rehacer" (new Regenerar button). Kept Copiar, Exportar, Conservar solo resumen, Eliminar. Messages docMove/docRedo/docRedoAsk deleted.
+7 Viewer: `pictureViewer().openAt(list, index, from)`; prev/next buttons with tips, arrows, "n / N", stops at ends, Escape via windows.ts, focus returns to the thumbnail. `open(url, words, from)` kept for meeting-view.ts (one picture; live agent can move to `openAt`).
+8 Thumbnails under summary items: ProseMirror widget decoration in meeting-editor.ts (`strip` arg) and under tasks (meeting-tasks.ts); click opens the viewer at that picture.
+9 Regenerar resumen: summary header button -> inline form (engine, model, effort) -> in-place ask -> `desktop.regenerateMeetingSummary(id, { engine?, model?, effort? })` -> `dispatch` command `regenerateMeetingSummary`. Progress bar from `meeting-summary` events (`stage`, `state failed`) + the existing poll. Edits are reset (`resetSummary`) before the pass.
+
+Coordinator must decide/merge:
+- log-engines2.md did not exist: I send `engine` as a MeetingEngine object (provider variant with empty model) and `model` separately. Adjust to the Rust shape. The form reads `settings.summary?.engine/effort` when present, else `settings.engine` (tolerant of the engines agent's Profile change); simplify after merge. `refusal()` in remote.ts needs the command as Local-only.
+- commit a915190 includes the other agents' uncommitted hunks of src/messages.ts, src/main.ts and src/desktop.ts (whole files were added).
+- `cargo test`: 1 failure, `meetings::screens::rule::tests::a_teams_frame_with_a_face_or_a_tile_grid_is_dropped` (screens agent's work, not touched).
+- Added `Minimize2` icon to the main.ts icon list.
+Not verified: real app (WKWebView) and macOS 12 WebKit beyond Playwright webkit; Spanish rendering not screenshotted.
+
+### Shared-screen change trigger and core rules
+
+##### screens2 log
+
+Commit 4732306 (core, platform trait, helper stream). Pictures are OFF in practice until the model and the face gate exist in the helper.
+
+Evidence (a)(b)(c): showsCursor = false was already set in both capture paths (ScreenCaptureKit docs: cursor visible by default). So the cursor trigger was not the stream. The old trigger compared a 96x54 gray grid of the whole window (strip, ring, video tiles), and the crop came from fixed percentages plus face boxes (a face box above the strip pulled the area up). Both replaced.
+
+Fixed
+- Trigger: image_hasher 3.1.1 gradient hash 32x32 in core (meetings/screens/change.rs). Whole window vs last analyzed: TRIGGER 0.10. Cut vs last kept: NEW_PICTURE 0.15. Measured on synthetic Teams-like fixtures (strip, ring, cursor, noise, text slides): ring/cursor/noise <= 0.02 (cut) and 0.04 (window); other slides 0.29-0.38. pHash (mean+DCT) did not separate text slides (0.01): rejected.
+- A->B->A: Kept memory (4): same as last = drop; back to an older one in under 20 s = drop. Min 3 s between analyses (the newest frame waits).
+- Decisions in core (rule.rs): the model answer is untrusted data; drop on no answer, not shared, people, bad box (outside window, under 0.25 x 0.20, NaN); face gate (Command::Screen -> Event::Faces): any score >= 0.3 or no gate drops.
+- Platform trait (meeting_screen.rs): Message::Frame(Thumb), Command::Analyze/Screen, Event::Analysis/Faces; macOS adapter parses them (kind 5 thumb); fake needs nothing (scripted); unsupported unchanged.
+- Helper: streams a frame of at most 384 px per change (kind 5), pins the frame the model was asked about so Keep still works while newer frames arrive, answers analysis/faces with "no answer". Tile-detector aspect range fixed to Vision's shorter/longer (0..1; it was 1.2..2.0 and never matched).
+- Tests: change.rs (fixtures), rule.rs, tests.rs (fake window: a clear yes keeps; seven drop paths; an unchanged window is not analyzed and the same slide is not kept twice).
+
+Not done (large; needs its own stage)
+- Qwen3-VL-4B via llama.cpp mtmd in a helper, pins + sha256 + models.rs catalog + settings text, YuNet through the onnxruntime of sherpa-onnx in meetings-models, real-model ignored test with timings, memory measurement. The contract is ready: the helper answers {"event":"analysis","frame":N,"answer":{"shared":bool,"people":bool,"box":[x,y,w,h] as fractions}} and {"event":"faces","frame":N,"scores":[...]}. Convert Qwen's 0-1000 bbox_2d to fractions and validate in the helper too.
+- Apple Vision/AX drafts (not used): scratchpad Screen.swift.vision-draft, Stage.swift.vision-draft.
+- No fixed margins any more: the model's box is the only crop (drop when in doubt).
+- Later: the same model could read the highlighted speaker's name.
+
+Device check: Teams share shows no pictures until the model lands; names still work.
+npm run build fails in src/meeting-document.ts:766 (summary engine): not my area.
+
+AGENTS.md line to add: "Decide shared-screen pictures in core Rust (`meetings/screens`): hash with image_hasher (gradient 32x32), ask the model only for a changed window, drop on any face or doubt; the adapter only sends frames, analyses and face scores."
+
+### Qwen3-VL 4B and YuNet in the helpers
+
+##### vision log (commit 0c00213)
+
+Built: shared screens now have a real model and a real face gate.
+- `meetings-llm vision` (llama-cpp-2 =0.1.161 feature `mtmd`, no new crate version needed): Qwen3-VL 4B Q4_K_M (fd 3) + Q8_0 projector (fd 4), ChatML prompt, JSON only, greedy, 160 tokens. `vision.rs` parses the first {...}, requires both booleans, converts `bbox_2d` 0-1000 (QwenLM/Qwen3-VL cookbooks/2d_grounding.ipynb: "relative coordinates ranging from 0 to 1000") to [x,y,w,h] fractions; bad / reversed / off-grid box = none; a box over 97% x 97% = none (a model that boxes the whole window is guessing; found on an avatar-grid frame).
+- `meetings-models faces` (YuNet 2023mar ONNX, fd 3) through the onnxruntime of sherpa-onnx: `ort-sys =2.0.0-rc.14` with `disable-linking` (bindings only, OrtGetApiBase from sherpa's archive, API 17). Follows OpenCV FaceDetectorYN face_detect.cpp: BGR 0-255 blob, score = sqrt(clamp(cls)*clamp(obj)) over strides 8/16/32. Finding: this ONNX has a fixed 640x640 input (OpenCV's runtime reshapes, onnxruntime refuses), so each part is fitted into 640x640, and a picture over 960 px is also scanned in overlapping native-size 640 tiles. Answers top-64 scores >= 0.05. Any error = failed = core drops (fail closed; seen working when the input size was wrong).
+- Wire: `PIXELS` frame kind (`encode_pixels`, <= 1.3 M pixels), `LlmRequest::Look`, `LlmAnswer::Seen`, `Answer::Faces`; limits checked on both sides.
+- Platform: `MeetingScreen::open(Option<ScreenModels>)` (3 files). macOS adapter thread `meeting-vision`: loads each helper on the first picture, unloads after 120 s idle or with the session, 60 s backoff after a failed load, no models / full queue = "no answer". Swift capture helper: `analyze` sends the frame (<= 1024x768) as kind 6, `screen` sends the cut (<= 1280 wide) as kind 7 and keeps the frame pinned for `keep`; both only fall back to the old "no answer" events on failure.
+- Core: `Screens::set_models`; missing files warn once with new `meetingsScreenModelsMissing` (EN/ES in messages.ts) and pictures stay off, names still work.
+- Catalog: `ModelKind::Screens` ("Qwen3-VL 4B · YuNet"), `Models.screens`, three pinned items (HF commits 1cd86afb / 3cc26e7f, sha256 verified against the downloads and HF's LFS ids), `ModelStore::open_screens`. Cached in ~/.cache/lazy-worker-poc/models/{qwen3-vl-4b,yunet}.
+
+Measured (M2 Max, real helpers, synthetic 1600x900 Teams-like window, p6 slide):
+- Qwen3-VL: 2.0-3.0 s per frame (first includes load); resident 3.85 GB while loaded. Slide: shared, no people, box overlap 0.85 with the slide area; avatar-only grid: not shared (after the prompt line about grids).
+- YuNet: 77-120 ms per picture (first 650 ms with load); resident 64-71 MB. Slide cut and the whole window: top score 0.08 (< 0.3 bar). Clay figure (cartoon face): 0.56, so it trips the gate. OpenCV 4.x on the same figure gave 0.31 at native size, so this pipeline is at least as sensitive.
+- Tests: helper units (vision.rs 4, faces.rs 4), wire 2 new, adapter 2 new, core 1 new; ignored real test `real_tests` in platform/macos/meeting_screen.rs (skips when models are not cached). cargo test 1023+ ok, npm run build, check:platform, test:capture ok.
+
+Device checks owed
+- No real human face image exists in the repo or on this Mac: run the gate on a real face (a photo in a slide, a Teams share with a video) to confirm YuNet scores a real face >= 0.3. Also try a real Teams/Zoom/Meet share (the frame is the real window, not a drawing).
+- Qwen box tightness on real windows (it boxed the slide, 0.85 overlap with a loose truth).
+- Memory: 3.85 GB resident while a share is analyzed; unloads after 2 min idle.
+
+For the coordinator / webview agent
+- Webview needs a row for `models.screens` (Models state now has `screens`; download = `DownloadMeetingModel { model: "screens" }`), the preview in src/desktop.ts, and settings text that says shared screens need these models (the warning key already exists). Not touched (their files).
+- Release: helpers changed (llm and models), so scripts/sign-helpers.mjs / release.mjs need nothing new (same binaries), but the models helper now also links ort-sys (crate only, no new native lib).
+
+AGENTS.md lines to add
+- "Run the screen models only through `platform/macos/meeting_screen.rs`: Qwen3-VL in `meetings-llm vision`, YuNet in `meetings-models faces` (fixed 640x640 input, tiles for large pictures); load on the first picture, unload when idle, answer `no answer` on any failure so the core drops the frame."
+- "Reach onnxruntime from the models helper only through `ort-sys` with `disable-linking`, so the program keeps the one copy that sherpa-onnx links."
+
+### Settings panel with a fixed height, live transcript in the document
+
+##### log-ui4
+1. Settings tab: fixed. Card removed; sub-tab bar + non-natural tabset filling the height (flex), each panel absolute, scrolls inside with fade. Checked 1440x900 (600px), 1040x640 (340px), 2560x1440 (1140px): same height for all four sub-tabs.
+   AGENTS.md proposal: "Make a panel with tabs fill the available height of the view and never size to its content; each panel scrolls inside itself."
+2. Document live: fixed. meeting-document.ts follows a LiveModel (bridge.live + subscribe) when host.recording() is the opened meeting; shows partial/final/formatted + Ver original; stops on close or when the recording ends, then reloads. Added `recording()` to the document Host (meeting-library.ts, one line, outside my list). Not exercised live in the browser (preview library opens the running meeting as the live view); device check: open a recording meeting's document.
+
