@@ -121,6 +121,8 @@ pub enum Event {
     NoWindow,
     /// The person did not allow this device to read other programs' windows.
     Denied,
+    /// The adapter dropped the cut that was asked for (the frame was replaced, or the cut was empty): no `Picture` follows.
+    Dropped(u64),
     /// The watch cannot run. `Code` is a message key of the webview.
     Failed(Code),
 }

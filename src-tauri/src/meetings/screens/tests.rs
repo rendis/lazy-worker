@@ -168,8 +168,22 @@ fn a_missing_permission_is_said_once_and_nothing_is_read() {
     wait_for("the warning", || !f.warnings.lock().unwrap().is_empty());
     thread::sleep(Duration::from_millis(300));
     assert_eq!(*f.warnings.lock().unwrap(), vec![DENIED]);
+    // The session ended with the denial, so that a retry opens a new helper process once the person has allowed it.
+    assert!(f.screen.commands.all().iter().all(|command| !matches!(command, Command::Keep { .. })));
     assert!(f.events.lock().unwrap().is_empty());
     assert!(f.vault.read(&f.meeting).unwrap().pictures.is_empty());
+    f.recorder.stop();
+}
+
+#[test]
+fn a_cut_that_the_platform_drops_does_not_block_the_next_one() {
+    let mut next = slide();
+    next.frame = 2;
+    // The first frame was replaced before its cut: the platform says so, and the next frame still gets its picture.
+    let f = fixture(true, false, vec![Message::Look(slide()), Message::Event(ScreenEvent::Dropped(1)), Message::Look(next), Message::Picture(cut(2))]);
+    wait_for("the picture", || !f.events.lock().unwrap().is_empty());
+    let kept: Vec<u64> = f.screen.commands.all().iter().filter_map(|command| if let Command::Keep { frame, .. } = command { Some(*frame) } else { None }).collect();
+    assert_eq!(kept, vec![1, 2]);
     f.recorder.stop();
 }
 

@@ -4,7 +4,7 @@
 //!
 //! A frame is `[kind: u8][length: u32 little endian][payload]`, at most `MAX_FRAME` bytes.
 //! - To the helper, kind 1: a JSON command (`watch`, `read`, `keep`, `stop`, `quit`).
-//! - From the helper, kind 2: a JSON event (`ready`, `window`, `nowindow`, `denied`, `failed`), kind 3: a JSON look, and
+//! - From the helper, kind 2: a JSON event (`ready`, `window`, `nowindow`, `denied`, `dropped`, `failed`), kind 3: a JSON look, and
 //!   kind 4: a picture (frame `u64`, width `u32`, height `u32`, then the pixels as red, green, blue, alpha). A frame of
 //!   another kind, or one that breaks a limit of its kind, is skipped.
 
@@ -179,6 +179,7 @@ fn event(payload: &[u8]) -> Option<Event> {
         "window" => Some(Event::Window(layout(value["layout"].as_str()?))),
         "nowindow" => Some(Event::NoWindow),
         "denied" => Some(Event::Denied),
+        "dropped" => Some(Event::Dropped(value["frame"].as_u64()?)),
         "failed" => Some(Event::Failed(FAILED)),
         _ => None,
     }
@@ -250,13 +251,15 @@ mod tests {
         bytes.extend(json(r#"{"event":"window","layout":"somethingNew"}"#));
         bytes.extend(json(r#"{"event":"nowindow"}"#));
         bytes.extend(json(r#"{"event":"denied"}"#));
+        bytes.extend(json(r#"{"event":"dropped","frame":7}"#));
+        bytes.extend(json(r#"{"event":"dropped"}"#));
         bytes.extend(json(r#"{"event":"failed","code":"x"}"#));
         let mut input = Cursor::new(bytes);
         let mut events = Vec::new();
         while let Some(Message::Event(event)) = read_message(&mut input).unwrap() {
             events.push(event);
         }
-        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Denied, Event::Failed(FAILED)]);
+        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Denied, Event::Dropped(7), Event::Failed(FAILED)]);
     }
 
     #[test]

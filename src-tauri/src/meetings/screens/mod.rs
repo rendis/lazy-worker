@@ -45,6 +45,10 @@ const TICK: Duration = Duration::from_millis(500);
 pub const READ_EVERY: Duration = Duration::from_secs(4);
 /// A helper that could not start is tried again after this.
 const RETRY: Duration = Duration::from_secs(30);
+/// A cut that the platform never answers (no picture and no `Dropped`) frees the way for the next one after this.
+const KEEP_WAIT: Duration = Duration::from_secs(5);
+/// A reading that was asked for and never came back is forgotten after this, so the next one is stamped right.
+const READ_WAIT: Duration = Duration::from_secs(15);
 
 /// The message key of a missing permission to read windows.
 pub const DENIED: Code = "meetingsScreenDenied";
@@ -80,9 +84,13 @@ struct Following {
     names: bool,
     layout: Option<Layout>,
     next_picture: u64,
-    /// The frame that was asked for, and the clock at that moment.
-    keeping: Option<(u64, u64)>,
+    /// The frame that was asked for, the clock at that moment, and the time of the ask.
+    keeping: Option<(u64, u64, Instant)>,
+    /// The meeting clock and the time at which the reading in flight was asked: the sighting is of that moment, not of the
+    /// moment the reading (a shot and a text pass) comes back.
+    reading: Option<(u64, Instant)>,
     last_read: Instant,
+    told_failed: bool,
 }
 
 impl Screens {
@@ -127,6 +135,7 @@ impl Screens {
         // The recording that a session failed for, so a broken helper is not started again every half second, and the
         // person is told once.
         let mut failed: Option<(String, Instant)> = None;
+        let mut told_denied: Option<String> = None;
         loop {
             let settings = self.settings();
             let want = self.recorder.watching().filter(|_| settings.shared_screens || settings.propose_names);
@@ -160,6 +169,17 @@ impl Screens {
                     following = None;
                     continue;
                 }
+                if matches!(message, Message::Event(ScreenEvent::Denied)) {
+                    // The helper cannot read windows. A grant may need a new process to take effect, so the session ends and the
+                    // retry opens a new one; the person is told once.
+                    if told_denied.as_deref() != Some(current.meeting.as_str()) {
+                        self.warn(DENIED);
+                        told_denied = Some(current.meeting.clone());
+                    }
+                    failed = Some((current.meeting.clone(), Instant::now()));
+                    following = None;
+                    continue;
+                }
                 self.handle(current, message);
             }
             self.read_names(current);
@@ -178,8 +198,10 @@ impl Screens {
             layout: None,
             next_picture: 1,
             keeping: None,
+            reading: None,
             // The first reading waits a little: the window may not be there yet.
             last_read: Instant::now() - READ_EVERY + Duration::from_secs(1),
+            told_failed: false,
         })
     }
 
@@ -192,14 +214,19 @@ impl Screens {
         match message {
             Message::Event(ScreenEvent::Window(layout)) => current.layout = Some(layout),
             Message::Event(ScreenEvent::NoWindow) => current.layout = None,
-            Message::Event(ScreenEvent::Denied) => {
-                self.warn(DENIED);
-                // Nothing more can be read this recording: the person has to allow it first.
-                current.pictures = false;
-                current.names = false;
-                current.layout = None;
+            // `run` ends the session on a denial, so it never gets here.
+            Message::Event(ScreenEvent::Denied) => {}
+            Message::Event(ScreenEvent::Dropped(frame)) => {
+                if current.keeping.is_some_and(|(asked, ..)| asked == frame) {
+                    current.keeping = None;
+                }
             }
-            Message::Event(ScreenEvent::Failed(code)) => self.warn(code),
+            // Said once for the recording: a stream that keeps failing is tried again every few seconds.
+            Message::Event(ScreenEvent::Failed(code)) => {
+                if !std::mem::replace(&mut current.told_failed, true) {
+                    self.warn(code);
+                }
+            }
             Message::Event(ScreenEvent::Ready) | Message::Ended => {}
             Message::Look(look) => self.look(current, look),
             Message::Picture(picture) => self.keep(current, picture),
@@ -209,10 +236,14 @@ impl Screens {
     fn look(&self, current: &mut Following, look: Look) {
         // A reading for a name (frame 0) says nothing about pictures, and a frame for pictures says nothing about names.
         if look.frame == 0 {
-            if let (true, Some(name), Some(at_ms)) = (current.names, reading::highlighted_name(&look), self.clock(&current.meeting)) {
+            let asked = current.reading.take().map(|(at_ms, _)| at_ms);
+            if let (true, Some(name), Some(at_ms)) = (current.names, reading::highlighted_name(&look), asked.or_else(|| self.clock(&current.meeting))) {
                 self.naming.sighted(&current.meeting, at_ms, &name, if look.layout == Layout::Meet { "meet" } else { "zoom" });
             }
             return;
+        }
+        if current.keeping.is_some_and(|(.., since)| since.elapsed() >= KEEP_WAIT) {
+            current.keeping = None;
         }
         if !current.pictures || current.keeping.is_some() {
             return;
@@ -220,15 +251,14 @@ impl Screens {
         if let Decision::Keep(rect) = rule::decide(&look) {
             let Some(at_ms) = self.clock(&current.meeting) else { return };
             if current.session.send(Command::Keep { frame: look.frame, rect }).is_ok() {
-                current.keeping = Some((look.frame, at_ms));
+                current.keeping = Some((look.frame, at_ms, Instant::now()));
             }
         }
     }
 
     /// A cut that was asked for arrived: it becomes a WebP picture in the vault.
     fn keep(&self, current: &mut Following, cut: Picture) {
-        let Some((frame, at_ms)) = current.keeping.take().filter(|(frame, _)| *frame == cut.frame) else { return };
-        let _ = frame;
+        let Some((_, at_ms, _)) = current.keeping.take().filter(|(frame, ..)| *frame == cut.frame) else { return };
         let Some(bytes) = picture::encode(&cut.rgba, cut.width, cut.height) else { return };
         let info = PictureInfo { id: current.next_picture, at_ms, mime: picture::MIME.to_owned(), width: cut.width, height: cut.height };
         if self.vault.put_picture(&current.meeting, &info, &bytes).is_ok() {
@@ -243,8 +273,15 @@ impl Screens {
             return;
         }
         current.last_read = Instant::now();
-        if self.naming.wants_names(&current.meeting) {
-            let _ = current.session.send(Command::Read);
+        if current.reading.is_some_and(|(_, since)| since.elapsed() >= READ_WAIT) {
+            current.reading = None;
+        }
+        if self.naming.wants_names(&current.meeting) && current.reading.is_none() {
+            if let Some(at_ms) = self.clock(&current.meeting) {
+                if current.session.send(Command::Read).is_ok() {
+                    current.reading = Some((at_ms, Instant::now()));
+                }
+            }
         }
     }
 }

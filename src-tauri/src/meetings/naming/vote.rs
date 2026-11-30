@@ -9,6 +9,7 @@
 
 use crate::meetings::vault::Proposal;
 use std::collections::{BTreeMap, BTreeSet};
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 /// The least votes for a name.
 pub const NEED: u32 = 3;
@@ -34,37 +35,26 @@ pub struct Turn {
     pub voice: String,
 }
 
-/// Lowercase letters of the first words, without accents or marks, and without what a tile adds after the name (a
-/// role, a parenthesis, a cut).
+/// Lowercase letters of the whole label, without accents or marks (any script: a name is decomposed, its combining marks
+/// go, and the letters stay), and without what a tile adds after the name (a role, a parenthesis, a cut).
 pub fn norm(label: &str) -> String {
-    let folded: String = label
-        .chars()
-        .flat_map(|c| match c {
-            'á' | 'à' | 'ä' | 'â' | 'Á' | 'À' | 'Ä' | 'Â' => Some('a'),
-            'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => Some('e'),
-            'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => Some('i'),
-            'ó' | 'ò' | 'ö' | 'ô' | 'Ó' | 'Ò' | 'Ö' | 'Ô' => Some('o'),
-            'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => Some('u'),
-            'ñ' | 'Ñ' => Some('n'),
-            'ç' | 'Ç' => Some('c'),
-            other => Some(other.to_ascii_lowercase()),
-        })
-        .collect();
+    // Lowercase first: a capital such as "İ" only decomposes into marks after it was lowered.
+    let folded: String = label.to_lowercase().nfkd().filter(|c| !is_combining_mark(*c)).collect();
     // Cut at a role, a parenthesis, or the cut itself.
     let end = [" - ", " | ", "(", "[", "...", "…"].iter().filter_map(|mark| folded.find(mark)).min().unwrap_or(folded.len());
-    folded[..end].chars().map(|c| if c.is_ascii_lowercase() || c == ' ' { c } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+    folded[..end].chars().map(|c| if c.is_alphabetic() { c } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The first word and the first three letters of the second, so a name that the tile cut ("Laura Mén...") votes with the
-/// full one.
+/// Whether the tile cut the label ("Laura Mén...").
+fn is_cut(label: &str) -> bool {
+    let label = label.trim();
+    label.ends_with("...") || label.ends_with('…')
+}
+
+/// The key of a label: its whole normalized name, so two people with a first name and a similar surname never share a
+/// tally. A label that the tile cut keeps only what it shows; `tally` joins it to the whole name it is the start of.
 pub fn key(label: &str) -> String {
-    let normal = norm(label);
-    let mut words = normal.split_whitespace();
-    let first = words.next().unwrap_or("");
-    match words.next() {
-        Some(second) => format!("{first} {}", second.chars().take(3).collect::<String>()),
-        None => first.to_owned(),
-    }
+    norm(label)
 }
 
 /// Whether two labels name the same person: one starts with the other, or most of their words are shared.
@@ -100,26 +90,38 @@ fn voice_at<'a>(turns: &'a [Turn], at_ms: u64) -> Option<&'a str> {
     }
 }
 
-/// The votes of every voice. `turns` need not be sorted.
+/// The votes of every voice. `turns` need not be sorted. A cut label votes with the one whole name that it starts (in the
+/// same voice); with none or with several it keeps its own key, and a cut name is never proposed alone.
 pub fn tally(sightings: &[Sighting], turns: &[Turn]) -> BTreeMap<String, Tally> {
     let mut ordered = turns.to_vec();
     ordered.sort_by_key(|turn| (turn.start_ms, turn.end_ms));
-    let mut all: BTreeMap<String, Tally> = BTreeMap::new();
+    let mut heard: BTreeMap<String, Vec<(&str, String)>> = BTreeMap::new();
     for sighting in sightings {
         let Some(voice) = voice_at(&ordered, sighting.at_ms) else { continue };
         let name = sighting.name.trim();
         let key = key(name);
-        if key.is_empty() {
-            continue;
+        if !key.is_empty() {
+            heard.entry(voice.to_owned()).or_default().push((name, key));
         }
-        let tally = all.entry(voice.to_owned()).or_default();
-        tally.total += 1;
-        let entry = tally.names.entry(key).or_insert((0, String::new()));
-        entry.0 += 1;
-        // The longest form that the tile did not cut is the name to show.
-        let cut = name.ends_with("...") || name.ends_with('…');
-        if !cut && name.chars().count() > entry.1.chars().count() {
-            entry.1 = name.to_owned();
+    }
+    let mut all: BTreeMap<String, Tally> = BTreeMap::new();
+    for (voice, list) in heard {
+        let wholes: BTreeSet<&str> = list.iter().filter(|(name, _)| !is_cut(name)).map(|(_, key)| key.as_str()).collect();
+        let tally = all.entry(voice).or_default();
+        for (name, key) in &list {
+            let cut = is_cut(name);
+            let mut starts = wholes.iter().filter(|whole| cut && whole.starts_with(key.as_str()));
+            let key = match (starts.next(), starts.next()) {
+                (Some(whole), None) => (*whole).to_owned(),
+                _ => key.clone(),
+            };
+            tally.total += 1;
+            let entry = tally.names.entry(key).or_insert((0, String::new()));
+            entry.0 += 1;
+            // The longest form that the tile did not cut is the name to show.
+            if !cut && name.chars().count() > entry.1.chars().count() {
+                entry.1 = (*name).to_owned();
+            }
         }
     }
     all
@@ -149,9 +151,9 @@ mod tests {
 
     #[test]
     fn a_cut_name_votes_with_the_full_one_and_the_longest_form_is_proposed() {
-        assert_eq!(key("Laura Méndez - Product"), "laura men");
+        assert_eq!(key("Laura Méndez - Product"), "laura mendez");
         assert_eq!(key("Laura Mén..."), "laura men");
-        assert_eq!(key("LAURA MENDEZ (Host)"), "laura men");
+        assert_eq!(key("LAURA MENDEZ (Host)"), "laura mendez");
         assert_eq!(key("Pedro"), "pedro");
         let turns = [turn(0, 20_000, "v1")];
         let seen = [sighting(1_000, "Laura Mén..."), sighting(5_000, "Laura Méndez - Product"), sighting(9_000, "Laura Méndez"), sighting(13_000, "Laura Mén...")];
@@ -159,6 +161,27 @@ mod tests {
         assert_eq!(tally.total, 4);
         let proposal = propose(tally, &BTreeSet::new()).unwrap();
         assert_eq!(proposal, Proposal { name: "Laura Méndez - Product".into(), votes: 4, of: 4, program: String::new() });
+    }
+
+    #[test]
+    fn names_in_any_script_have_a_key_and_two_people_with_a_similar_name_do_not_share_one() {
+        assert_eq!(key("Łukasz Żółć"), "łukasz zołc");
+        assert_eq!(key("Øystein Ødegård"), "øystein ødegard");
+        assert_eq!(key("İpek Şahin"), "ipek sahin");
+        assert_eq!(key("Šimon Čech"), "simon cech");
+        assert_eq!(key("Анна Петрова"), "анна петрова");
+        assert_eq!(key("Ελένη Παπά"), "ελενη παπα");
+        assert_eq!(key("田中 太郎"), "田中 太郎");
+        assert_ne!(key("Juan Pérez"), key("Juan Perera"));
+        let turns = [turn(0, 20_000, "v1")];
+        let seen = [sighting(1_000, "Анна Петрова"), sighting(2_000, "Анна Петр..."), sighting(3_000, "Анна Петрова"), sighting(4_000, "Juan Pérez"), sighting(5_000, "Juan Perera")];
+        let tally = &tally(&seen, &turns)["v1"];
+        assert_eq!(tally.names["анна петрова"].0, 3, "the cut label joins the one whole name it starts");
+        assert_eq!(tally.names["juan perez"].0 + tally.names["juan perera"].0, 2);
+        // Two whole names start with the cut one: it joins neither.
+        let seen = [sighting(1_000, "Juan Pérez"), sighting(2_000, "Juan Perera"), sighting(3_000, "Juan Per...")];
+        let tally = &super::tally(&seen, &turns)["v1"];
+        assert_eq!(tally.names["juan per"].0, 1);
     }
 
     #[test]
