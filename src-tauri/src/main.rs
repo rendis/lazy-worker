@@ -289,6 +289,8 @@ fn main() {
                     Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone())),
                     system.meeting_audio.clone(),
                     system.transcriber.clone(),
+                    system.language_model.clone(),
+                    system.secrets.clone(),
                     directory.join("models"),
                 ),
                 lid: lid::Lid::new(directory.clone()),
@@ -331,17 +333,37 @@ fn main() {
                     settings.upgrade().and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().meetings)).unwrap_or_default()
                 });
                 tools.meetings.recorder().set_settings(read.clone());
-                tools.meetings.transcription().set_settings(read);
+                tools.meetings.transcription().set_settings(read.clone());
+                tools.meetings.summaries().set_settings(read);
+                tools.meetings.engines().set_source(meetings::engine::Source::reading(&controller));
             }
             // The live view hears each new segment as it is written, and the person hears why a recording cannot be written.
             if let Ok(tools) = controller.lock() {
                 let handle = app.handle().clone();
                 let transcription = tools.meetings.transcription();
+                let summaries = tools.meetings.summaries();
+                let followed = summaries.clone();
+                let sender = handle.clone();
                 transcription.set_events(Arc::new(move |event| {
-                    let _ = handle.emit_to("main", "meeting-transcript", event);
+                    // The summaries follow the transcription: a worker for each meeting.
+                    followed.observe(&event);
+                    let _ = sender.emit_to("main", "meeting-transcript", event);
+                }));
+                // Lines that the formatting made go the way of the transcript, so a view replaces them by id.
+                summaries.set_events(Arc::new(move |event| match event {
+                    meetings::summary::Event::Segments { meeting, segments } => {
+                        let _ = handle.emit_to("main", "meeting-transcript", meetings::transcribe::Event::Segments { meeting, segments });
+                    }
+                    other => {
+                        let _ = handle.emit_to("main", "meeting-summary", other);
+                    }
                 }));
                 let recorder = tools.meetings.recorder();
-                transcription.set_warning(Arc::new(move |code| recorder.host().warn(code)));
+                transcription.set_warning(Arc::new({
+                    let recorder = recorder.clone();
+                    move |code| recorder.host().warn(code)
+                }));
+                summaries.set_warning(Arc::new(move |code| recorder.host().warn(code)));
             }
             app.manage(controller);
             // The panel is made hidden and shows once its page has painted.
@@ -370,6 +392,15 @@ fn main() {
             #[cfg(unix)]
             {
                 app.manage(remote::service::Service::start(app.handle(), &directory));
+                // The engine of Meetings may leave through the Pass-through of a paired device (Conexión): its way out is a
+                // listener of that call, which ends with it.
+                {
+                    let (handle, providers) = (app.handle().clone(), restoring.clone());
+                    let route: meetings::engine::Route = Arc::new(move |device| providers.open_route(device, handle.state::<remote::service::Service>().device_streams()?));
+                    if let Ok(tools) = app.state::<Controller>().lock() {
+                        tools.meetings.engines().set_route(route);
+                    }
+                }
                 // The listeners of desktop apps that still run come back on their ports. The ending Lazy
                 // Worker may hold a port for a moment, so this waits off the startup path.
                 let handle = app.handle().clone();

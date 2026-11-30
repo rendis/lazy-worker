@@ -38,6 +38,9 @@ pub struct Meta {
     pub waiting: bool,
     /// The transcript, the pictures, and the voiceprints of this meeting are gone. Only the summary stays.
     pub summary_only: bool,
+    /// The title is the one the recorder made (program and date). The summary replaces it with one made from the
+    /// content, once, unless the person changed it first.
+    pub title_auto: bool,
 }
 
 impl Meta {

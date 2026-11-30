@@ -1,0 +1,260 @@
+//! The summaries with a fake service on this machine and a fake local model: the final summary with its checked citations,
+//! the running summary of a live meeting, the fallback to this device, a long meeting in parts, and live formatting.
+
+use super::*;
+use crate::{
+    meetings::{
+        engine::tests::{chat_reply, rig, Fake, Reply, Rig},
+        settings::{Engine as Choice, SummaryLanguage},
+        vault::Meta,
+    },
+    platform::{fake, SecretName},
+    providers,
+};
+use serde_json::json;
+
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Fixture {
+    rig: Rig,
+    summaries: Arc<Summaries>,
+    vault: Arc<Vault>,
+    events: Arc<Mutex<Vec<Event>>>,
+    warnings: Arc<Mutex<Vec<Code>>>,
+    _folder: Folder,
+}
+
+fn fixture(answer: impl Fn(&[crate::platform::PromptPart]) -> Result<String, Code> + Send + Sync + 'static) -> Fixture {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let folder = Folder(std::env::temp_dir().join(format!("lw-summary-{}-{nanos}", std::process::id())));
+    let system = fake::system();
+    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
+    vault.unlock(false).unwrap();
+    let rig = rig(Default::default(), answer);
+    let summaries = Summaries::new(rig.engines.clone(), vault.clone());
+    let settings = rig.settings.clone();
+    summaries.set_settings(Arc::new(move || settings.lock().unwrap().clone()));
+    let (events, warnings) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let (sink, log) = (events.clone(), warnings.clone());
+    summaries.set_events(Arc::new(move |event| sink.lock().unwrap().push(event)));
+    summaries.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
+    Fixture { rig, summaries, vault, events, warnings, _folder: folder }
+}
+
+/// The service of a provider server of Proxy, with a key, as the engine of the settings.
+fn through_service(f: &Fixture, service: &Fake) {
+    let mut server = providers::sample_server();
+    server.id = "p-test".into();
+    server.responses_url = Some(service.base.clone());
+    f.rig.servers.lock().unwrap().push(server);
+    f.rig.secrets.set(SecretName { service: crate::meetings::engine::PROVIDER_KEYS, account: "p-test" }, b"sk-test").unwrap();
+    f.rig.settings.lock().unwrap().engine = Choice::Provider { server: "p-test".into(), model: "m".into() };
+}
+
+fn segment(id: u64, speaker: &str, text: &str) -> Segment {
+    Segment { id, start_ms: id * 5000, end_ms: id * 5000 + 4000, speaker: Some(speaker.into()), text: text.into() }
+}
+
+fn meeting(f: &Fixture, segments: &[Segment]) -> String {
+    let id = f.vault.create_meeting(Meta { title: "zoom 2026-11-29 10:00".into(), title_auto: true, ..Meta::default() }).unwrap();
+    for segment in segments {
+        f.vault.append_segment(&id, segment).unwrap();
+    }
+    id
+}
+
+fn wait_for(f: &Fixture, mut condition: impl FnMut(&[Event]) -> bool) {
+    for _ in 0..600 {
+        if condition(&f.events.lock().unwrap()) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("it did not happen in time: {:?}", f.events.lock().unwrap());
+}
+
+const ANSWER: &str = r#"{"title": "Lanzamiento de enero", "decisions": [{"text": "El lanzamiento queda para el 15 de enero", "sources": [2, 99]}],
+ "tasks": [{"text": "Laura envía el plan", "owner": "Laura", "due": "2026-01-10", "sources": [3]}], "questions": [{"text": "¿Quién paga?", "sources": [404]}], "keyPoints": []}"#;
+
+fn transcript() -> Vec<Segment> {
+    vec![segment(1, "you", "hola a todos"), segment(2, "v1", "el lanzamiento queda para el quince de enero"), segment(3, "you", "yo envío el plan el diez")]
+}
+
+fn is_summary(body: &str) -> bool {
+    body.contains("You write the summary of a meeting")
+}
+
+#[test]
+fn the_final_summary_cites_lines_that_exist_and_gives_the_meeting_its_title() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|seen| chat_reply(ANSWER).tap(|_| assert!(is_summary(&seen.body))));
+    through_service(&f, &service);
+    f.rig.settings.lock().unwrap().summary_language = SummaryLanguage::Es;
+    let id = meeting(&f, &transcript());
+    f.summaries.update(&id).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    let read = f.vault.read(&id).unwrap();
+    let summary: Summary = serde_json::from_value(read.summary.unwrap()).unwrap();
+    assert!(!summary.live);
+    assert_eq!(summary.decisions[0].sources, vec![2], "99 names no line, and it is dropped");
+    assert_eq!(summary.tasks[0].sources, vec![3]);
+    assert!(summary.questions[0].unsourced && summary.questions[0].sources.is_empty());
+    assert_eq!(summary.dropped_sources, 2);
+    // The title came from the content, once.
+    assert_eq!(read.item.title, "Lanzamiento de enero");
+    // The engine got the transcript lines with their ids, as data, and was asked for Spanish.
+    let body = service.requests()[0].json();
+    let user = body["messages"][1]["content"].as_str().unwrap();
+    assert!(user.contains("[2] Person 1: el lanzamiento queda para el quince de enero") && user.contains("[1] You: hola a todos"));
+    assert!(body["messages"][0]["content"].as_str().unwrap().contains("Spanish"));
+    // The person's own title is never replaced.
+    let own = meeting(&f, &transcript());
+    f.vault.update(&own, &crate::meetings::model::Change { title: Some("Mi título".into()), ..Default::default() }).unwrap();
+    f.summaries.update(&own).unwrap();
+    wait_for(&f, |events| events.iter().filter(|e| matches!(e, Event::State { pass: "final", state: "done", .. })).count() == 2);
+    assert_eq!(f.vault.read(&own).unwrap().item.title, "Mi título");
+}
+
+trait Tap: Sized {
+    fn tap(self, work: impl FnOnce(&Self)) -> Self {
+        work(&self);
+        self
+    }
+}
+
+impl Tap for Reply {}
+
+#[test]
+fn a_failure_of_the_engine_tells_the_person_once_and_writes_nothing() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|_| Reply(503, "{}".into()));
+    through_service(&f, &service);
+    let id = meeting(&f, &transcript());
+    f.summaries.update(&id).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "failed", .. })));
+    assert_eq!(*f.warnings.lock().unwrap(), vec!["meetingsEngineBusy"]);
+    assert!(f.vault.read(&id).unwrap().summary.is_none());
+    assert_eq!(f.vault.read(&id).unwrap().item.title, "zoom 2026-11-29 10:00");
+}
+
+#[test]
+fn the_summary_is_written_on_this_device_when_the_service_does_not_answer_and_the_person_asked() {
+    let f = fixture(|parts| {
+        // The meeting's lines reach the local model as untrusted parts.
+        assert!(parts.iter().any(|part| !part.trusted && part.text.contains("[2] Person 1:")));
+        Ok(ANSWER.into())
+    });
+    let service = Fake::start(|_| Reply(500, "{}".into()));
+    through_service(&f, &service);
+    f.rig.settings.lock().unwrap().fallback_local = true;
+    f.rig.models.pretend_local();
+    let id = meeting(&f, &transcript());
+    f.summaries.update(&id).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    assert_eq!(service.requests().len(), 1, "the service was asked first");
+    assert!(f.warnings.lock().unwrap().is_empty());
+    let summary: Summary = serde_json::from_value(f.vault.read(&id).unwrap().summary.unwrap()).unwrap();
+    assert_eq!(summary.decisions[0].sources, vec![2]);
+}
+
+#[test]
+fn a_long_meeting_is_summarized_in_parts_and_the_parts_are_merged() {
+    let calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let seen = calls.clone();
+    let f = fixture(move |parts| {
+        let merging = parts.iter().any(|part| part.text.starts_with("You merge the summaries"));
+        seen.lock().unwrap().push(merging);
+        Ok(if merging { r#"{"title": "Todo", "decisions": [{"text": "d", "sources": [1, 3, 500]}]}"#.into() } else { r#"{"decisions": [{"text": "parte", "sources": [1]}]}"#.into() })
+    });
+    f.rig.settings.lock().unwrap().engine = Choice::Local;
+    f.rig.models.pretend_local();
+    // 70 000 characters do not fit in one window of the local model.
+    let long: Vec<Segment> = (1..=70).map(|id| segment(id, "v1", &"palabra ".repeat(125))).collect();
+    let id = meeting(&f, &long);
+    f.summaries.update(&id).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    assert_eq!(*calls.lock().unwrap(), vec![false, false, true], "two parts, then the merge");
+    let summary: Summary = serde_json::from_value(f.vault.read(&id).unwrap().summary.unwrap()).unwrap();
+    assert_eq!(summary.decisions[0].sources, vec![1, 3]);
+    assert_eq!(summary.dropped_sources, 1);
+}
+
+#[test]
+fn a_meeting_that_runs_gets_a_running_summary_on_request_and_a_final_one_at_the_end() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|seen| {
+        let live = seen.body.contains("EARLIER SUMMARY");
+        chat_reply(&if live { r#"{"decisions": [{"text": "provisional", "sources": [1]}]}"#.to_owned() } else { ANSWER.to_owned() })
+    });
+    through_service(&f, &service);
+    f.rig.settings.lock().unwrap().live_summary = crate::meetings::settings::LiveSummary::OnDemand;
+    let id = meeting(&f, &transcript());
+    let at = |state: &'static str| transcribe::Event::State { meeting: id.clone(), state };
+    f.summaries.observe(&at("loading"));
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: transcript() });
+    // Nothing is due: the schedule is "a pedido". The person asks.
+    thread::sleep(Duration::from_millis(100));
+    assert!(service.requests().is_empty(), "nothing leaves before it is asked");
+    f.summaries.update(&id).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::Summary { summary, .. } if summary.live)));
+    let live: Summary = serde_json::from_value(f.vault.read(&id).unwrap().summary.unwrap()).unwrap();
+    assert!(live.live && live.decisions[0].text == "provisional");
+    // The transcription ends: the final summary replaces it, and the title is made.
+    f.summaries.observe(&at("done"));
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    let done: Summary = serde_json::from_value(f.vault.read(&id).unwrap().summary.unwrap()).unwrap();
+    assert!(!done.live);
+    assert_eq!(f.vault.read(&id).unwrap().item.title, "Lanzamiento de enero");
+}
+
+#[test]
+fn the_engine_of_this_device_formats_live_and_a_line_that_changed_its_words_stays_as_it_was() {
+    let f = fixture(|parts| {
+        let asked = parts.iter().map(|part| part.text.as_str()).collect::<String>();
+        assert!(asked.contains("[1] You: hola a todos empezamos"), "{asked}");
+        // Line 1 is formatted, line 2 is translated by the model, line 3 is missing from the answer.
+        Ok("[1] You: Hola a todos, empezamos.\n[2] Person 1: Hello everyone, welcome to the meeting.\n- uno".into())
+    });
+    f.rig.settings.lock().unwrap().engine = Choice::Local;
+    f.rig.settings.lock().unwrap().live_summary = crate::meetings::settings::LiveSummary::OnDemand;
+    f.rig.models.pretend_local();
+    let lines = vec![segment(1, "you", "hola a todos empezamos"), segment(2, "v1", "bienvenidos a la reunión"), segment(3, "you", "primer punto")];
+    let id = meeting(&f, &lines);
+    f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state: "loading" });
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: lines });
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::Segments { .. })));
+    let read = f.vault.read(&id).unwrap();
+    let text = |id: u64| read.segments.iter().find(|segment| segment.id == id).unwrap().text.clone();
+    assert_eq!(text(1), "Hola a todos, empezamos.");
+    assert_eq!(text(2), "bienvenidos a la reunión", "a translation is not formatting");
+    assert_eq!(text(3), "primer punto");
+    let sent: Vec<Segment> = f.events.lock().unwrap().iter().filter_map(|e| if let Event::Segments { segments, .. } = e { Some(segments.clone()) } else { None }).flatten().collect();
+    assert_eq!(sent.iter().map(|segment| segment.id).collect::<Vec<_>>(), vec![1]);
+    f.summaries.observe(&transcribe::Event::State { meeting: id, state: "unavailable" });
+}
+
+#[test]
+fn a_meeting_with_no_transcript_has_nothing_to_summarize() {
+    let f = fixture(|_| Err("unused"));
+    let id = meeting(&f, &[]);
+    assert_eq!(f.summaries.update(&id), Err(NO_TRANSCRIPT));
+    assert_eq!(f.summaries.update("nothing"), Err(crate::meetings::NOT_FOUND));
+}
+
+#[test]
+fn the_summary_that_the_vault_keeps_has_no_key_of_a_service() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|_| chat_reply(ANSWER));
+    through_service(&f, &service);
+    let id = meeting(&f, &transcript());
+    f.summaries.update(&id).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
+    let stored = json!(f.vault.read(&id).unwrap().summary).to_string();
+    assert!(!stored.contains("sk-test"));
+}

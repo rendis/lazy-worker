@@ -216,6 +216,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn meetings_reads_the_same_keychain_items() {
+        assert_eq!(SERVICE, crate::meetings::engine::PROVIDER_KEYS);
+    }
+
+    #[test]
     fn a_secret_never_prints_and_keys_are_checked() {
         let secret = Secret::new(b"sk-secret".to_vec());
         assert_eq!(format!("{secret:?}"), "Secret(..)");

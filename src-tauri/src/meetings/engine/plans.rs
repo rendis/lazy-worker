@@ -1,0 +1,561 @@
+//! Sign-in with a plan: ChatGPT (Codex) and GitHub Copilot, ported from the flows that LiteLLM documents (its
+//! `litellm/llms/chatgpt` and `litellm/llms/github_copilot` authenticators, read 2026-11-29). No program is run and
+//! LiteLLM is not bundled: only the flows are ported.
+//!
+//! - ChatGPT, OAuth device code: `POST {auth}/api/accounts/deviceauth/usercode` gives a code that the person types at
+//!   `{auth}/codex/device`. `POST .../deviceauth/token` answers 403 or 404 while the person has not finished, then gives an
+//!   authorization code with its PKCE verifier, which `POST {auth}/oauth/token` turns into tokens. The access token
+//!   renews with the refresh token (`grant_type=refresh_token`). The account id is in the token's
+//!   `https://api.openai.com/auth` claim.
+//! - Copilot, GitHub's device flow (https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps):
+//!   `POST {github}/login/device/code`, then `POST {github}/login/oauth/access_token` until the person finishes. It uses Lazy
+//!   Worker's own OAuth app (`COPILOT_CLIENT_ID`); while that is empty the plan shows "needs setup".
+//!
+//! The tokens are in the login Keychain (`SecretStore`, service `SERVICE`), and in memory while the app runs. They never go to
+//! a log, an argument, an environment, a file or the webview. The webview sees the code the person types, and nothing else.
+//! A plan's token is not an official API: the provider can change or block it.
+
+use super::{Code, FAILED, SIGNED_OUT, TIMEOUT, UNREACHABLE};
+use crate::{
+    meetings::settings::Plan,
+    platform::{SecretName, SecretStore},
+    providers::{upstream_client, upstream_target},
+};
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use zeroize::Zeroize;
+
+pub const SERVICE: &str = "com.rendis.lazyworker.meetings-plan";
+/// The public client of the Codex sign-in, as LiteLLM's ChatGPT provider uses it (`litellm/llms/chatgpt/common_utils.py`).
+pub const CHATGPT_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+/// Lazy Worker's own GitHub OAuth app, with device flow on and the Copilot Requests permission.
+/// TODO(owner): register the app on GitHub and put its client id here. Empty means "needs setup" in the picker.
+pub const COPILOT_CLIENT_ID: &str = "";
+
+pub const NEEDS_SETUP: Code = "meetingsPlanNeedsSetup";
+pub const DENIED: Code = "meetingsPlanDenied";
+pub const EXPIRED: Code = "meetingsPlanExpired";
+pub const SIGN_IN_FAILED: Code = "meetingsPlanFailed";
+
+/// A device code lives 15 minutes (LiteLLM's `DEVICE_CODE_TIMEOUT_SECONDS`).
+const FLOW_LIFE: Duration = Duration::from_secs(15 * 60);
+/// The service says how often to ask; this is the least, as LiteLLM waits.
+const POLL_FLOOR: Duration = Duration::from_secs(5);
+const CALL: Duration = Duration::from_secs(30);
+/// A token this close to its end is renewed before it is used (LiteLLM's `TOKEN_EXPIRY_SKEW_SECONDS`).
+const SKEW: u64 = 60;
+const MAX_BODY: usize = 256 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct Endpoints {
+    pub chatgpt_auth: String,
+    pub chatgpt_api: String,
+    pub github: String,
+    pub github_api: String,
+    pub copilot_client_id: String,
+    pub poll_floor: Duration,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            chatgpt_auth: "https://auth.openai.com".into(),
+            chatgpt_api: super::chat::CHATGPT_API.into(),
+            github: "https://github.com".into(),
+            github_api: "https://api.github.com".into(),
+            copilot_client_id: COPILOT_CLIENT_ID.into(),
+            poll_floor: POLL_FLOOR,
+        }
+    }
+}
+
+/// What the Keychain holds for a plan.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored {
+    access: String,
+    refresh: Option<String>,
+    /// Seconds since the Unix epoch; 0 for a token that does not end (GitHub's).
+    expires_at: u64,
+    account_id: Option<String>,
+}
+
+/// `Stored` as it is read: it has no `Drop`, so its fields can move into a `Stored`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Raw {
+    access: String,
+    refresh: Option<String>,
+    expires_at: u64,
+    account_id: Option<String>,
+}
+
+impl From<Raw> for Stored {
+    fn from(raw: Raw) -> Self {
+        Self { access: raw.access, refresh: raw.refresh, expires_at: raw.expires_at, account_id: raw.account_id }
+    }
+}
+
+impl Drop for Stored {
+    fn drop(&mut self) {
+        self.access.zeroize();
+        if let Some(refresh) = &mut self.refresh {
+            refresh.zeroize();
+        }
+    }
+}
+
+/// A token to put in one request.
+pub struct Token(Stored);
+
+impl Token {
+    pub fn bearer(&self) -> &str {
+        &self.0.access
+    }
+
+    pub fn account_id(&self) -> Option<&str> {
+        self.0.account_id.as_deref()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanState {
+    pub signed_in: bool,
+    /// The plan cannot sign in until the owner registers Lazy Worker's OAuth app.
+    pub needs_setup: bool,
+}
+
+/// The sign-in that waits for the person, as the picker shows it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowView {
+    pub plan: Plan,
+    /// The code the person types at `url`.
+    pub user_code: String,
+    pub url: String,
+    /// Why it ended, as a message key. The view stays until the person cancels or starts again.
+    pub failed: Option<Code>,
+    pub seconds_left: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlansState {
+    pub chatgpt: PlanState,
+    pub copilot: PlanState,
+    pub flow: Option<FlowView>,
+}
+
+struct Flow {
+    id: u64,
+    plan: Plan,
+    user_code: String,
+    url: String,
+    started: Instant,
+    failed: Option<Code>,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// What each plan holds, once read from the Keychain. `None` inside is a plan with no sign-in.
+    stored: HashMap<&'static str, Option<Stored>>,
+    flow: Option<Flow>,
+    next: u64,
+    copilot_base: Option<String>,
+}
+
+pub struct Plans {
+    secrets: Arc<dyn SecretStore>,
+    endpoints: Endpoints,
+    inner: Mutex<Inner>,
+}
+
+fn account(plan: Plan) -> &'static str {
+    match plan {
+        Plan::Chatgpt => "chatgpt",
+        Plan::Copilot => "copilot",
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
+impl Plans {
+    pub fn new(secrets: Arc<dyn SecretStore>) -> Arc<Self> {
+        Self::with(secrets, Endpoints::default())
+    }
+
+    pub fn with(secrets: Arc<dyn SecretStore>, endpoints: Endpoints) -> Arc<Self> {
+        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()) })
+    }
+
+    pub fn chatgpt_api(&self) -> String {
+        self.endpoints.chatgpt_api.clone()
+    }
+
+    fn name(plan: Plan) -> SecretName<'static> {
+        SecretName { service: SERVICE, account: account(plan) }
+    }
+
+    fn needs_setup(&self, plan: Plan) -> bool {
+        plan == Plan::Copilot && self.endpoints.copilot_client_id.is_empty()
+    }
+
+    /// The saved sign-in, from memory or the Keychain.
+    fn load(&self, plan: Plan) -> Option<Stored> {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.stored.contains_key(account(plan)) {
+            let stored = self.secrets.get(Self::name(plan)).ok().flatten().and_then(|bytes| serde_json::from_slice::<Raw>(&bytes).ok()).map(Stored::from).filter(|stored| !stored.access.is_empty());
+            inner.stored.insert(account(plan), stored);
+        }
+        inner.stored.get(account(plan)).cloned().flatten()
+    }
+
+    fn save(&self, plan: Plan, stored: Stored) -> Result<(), Code> {
+        let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&stored).map_err(|_| FAILED)?);
+        self.secrets.set(Self::name(plan), &bytes)?;
+        self.inner.lock().unwrap().stored.insert(account(plan), Some(stored));
+        Ok(())
+    }
+
+    fn forget(&self, plan: Plan) {
+        let _ = self.secrets.delete(Self::name(plan));
+        let mut inner = self.inner.lock().unwrap();
+        inner.stored.insert(account(plan), None);
+        if plan == Plan::Copilot {
+            inner.copilot_base = None;
+        }
+    }
+
+    pub fn sign_out(&self, plan: Plan) {
+        self.forget(plan);
+    }
+
+    pub fn state(&self) -> PlansState {
+        let state = |plan| PlanState { signed_in: self.load(plan).is_some(), needs_setup: self.needs_setup(plan) };
+        let flow = self.inner.lock().unwrap().flow.as_ref().map(|flow| FlowView {
+            plan: flow.plan,
+            user_code: flow.user_code.clone(),
+            url: flow.url.clone(),
+            failed: flow.failed,
+            seconds_left: FLOW_LIFE.saturating_sub(flow.started.elapsed()).as_secs(),
+        });
+        PlansState { chatgpt: state(Plan::Chatgpt), copilot: state(Plan::Copilot), flow }
+    }
+
+    /// A token for one request. A token that ends within a minute is renewed first. Without a sign-in, `SIGNED_OUT`.
+    pub fn token(&self, plan: Plan) -> Result<Token, Code> {
+        let stored = self.load(plan).ok_or(SIGNED_OUT)?;
+        if stored.expires_at != 0 && now() + SKEW >= stored.expires_at {
+            self.refresh(plan)?;
+            return self.load(plan).map(Token).ok_or(SIGNED_OUT);
+        }
+        Ok(Token(stored))
+    }
+
+    /// Renews the token of a plan. A refusal of the refresh token ends the sign-in: the person signs in again. A failure of
+    /// the network keeps it.
+    pub fn refresh(&self, plan: Plan) -> Result<(), Code> {
+        let stored = self.load(plan).ok_or(SIGNED_OUT)?;
+        let refresh = match (plan, &stored.refresh) {
+            (Plan::Chatgpt, Some(refresh)) => refresh.clone(),
+            // GitHub's token does not expire: a refusal of it means the person revoked it.
+            _ => {
+                self.forget(plan);
+                return Err(SIGNED_OUT);
+            }
+        };
+        let client = upstream_client(None, CALL).map_err(|_| FAILED)?;
+        let url = upstream_target(&self.endpoints.chatgpt_auth, "/oauth/token", None).map_err(|_| FAILED)?;
+        let body = json!({"client_id": CHATGPT_CLIENT_ID, "grant_type": "refresh_token", "refresh_token": refresh, "scope": "openid profile email"});
+        let response = client.post(url).json(&body).send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
+        match response.status().as_u16() {
+            200..=299 => {}
+            400 | 401 | 403 => {
+                self.forget(plan);
+                return Err(SIGNED_OUT);
+            }
+            _ => return Err(FAILED),
+        }
+        let tokens = read_json(response)?;
+        let renewed = chatgpt_tokens(&tokens, Some(&stored)).ok_or(FAILED)?;
+        self.save(plan, renewed)
+    }
+
+    /// Starts the sign-in of a plan. The call returns the code that the person types; a thread waits for them to finish. A
+    /// new start replaces the one that waits.
+    pub fn start(self: &Arc<Self>, plan: Plan) -> Result<FlowView, Code> {
+        if self.needs_setup(plan) {
+            return Err(NEEDS_SETUP);
+        }
+        let client = upstream_client(None, CALL).map_err(|_| FAILED)?;
+        let (code, wait) = match plan {
+            Plan::Chatgpt => self.chatgpt_code(&client)?,
+            Plan::Copilot => self.copilot_code(&client)?,
+        };
+        let id = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.next += 1;
+            let id = inner.next;
+            inner.flow = Some(Flow { id, plan, user_code: code.user_code.clone(), url: code.url.clone(), started: Instant::now(), failed: None });
+            id
+        };
+        let this = self.clone();
+        thread::Builder::new()
+            .name("meetings-plan-sign-in".into())
+            .spawn(move || {
+                let result = this.wait_for(id, plan, &client, &code, wait);
+                this.finish(id, result);
+            })
+            .map_err(|_| FAILED)?;
+        Ok(self.state().flow.expect("the flow was set above"))
+    }
+
+    /// The person gave up: the waiting sign-in ends and its thread stops at its next look.
+    pub fn cancel(&self) {
+        self.inner.lock().unwrap().flow = None;
+    }
+
+    fn current(&self, id: u64) -> bool {
+        self.inner.lock().unwrap().flow.as_ref().is_some_and(|flow| flow.id == id)
+    }
+
+    fn finish(&self, id: u64, result: Result<(), Code>) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.flow.as_ref().is_some_and(|flow| flow.id == id) {
+            match result {
+                Ok(()) => inner.flow = None,
+                Err(code) => {
+                    if let Some(flow) = inner.flow.as_mut() {
+                        flow.failed = Some(code);
+                    }
+                }
+            }
+        }
+    }
+
+    fn wait_for(&self, id: u64, plan: Plan, client: &reqwest::blocking::Client, code: &DeviceCode, mut every: Duration) -> Result<(), Code> {
+        let started = Instant::now();
+        loop {
+            // The person may cancel while this waits, so look often.
+            let until = Instant::now() + every.max(self.endpoints.poll_floor);
+            while Instant::now() < until {
+                if !self.current(id) {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(100).min(self.endpoints.poll_floor.max(Duration::from_millis(1))));
+            }
+            if started.elapsed() >= FLOW_LIFE {
+                return Err(EXPIRED);
+            }
+            let step = match plan {
+                Plan::Chatgpt => self.chatgpt_poll(client, code)?,
+                Plan::Copilot => self.copilot_poll(client, code)?,
+            };
+            match step {
+                Poll::Pending => {}
+                Poll::SlowDown => every += Duration::from_secs(5),
+                Poll::Done(stored) => {
+                    if self.current(id) {
+                        self.save(plan, stored)?;
+                    }
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn chatgpt_code(&self, client: &reqwest::blocking::Client) -> Result<(DeviceCode, Duration), Code> {
+        let url = upstream_target(&self.endpoints.chatgpt_auth, "/api/accounts/deviceauth/usercode", None).map_err(|_| FAILED)?;
+        let response = client.post(url).json(&json!({"client_id": CHATGPT_CLIENT_ID})).send().map_err(|_| UNREACHABLE)?;
+        if !response.status().is_success() {
+            return Err(SIGN_IN_FAILED);
+        }
+        let body = read_json(response)?;
+        let device = text(&body, "device_auth_id").ok_or(SIGN_IN_FAILED)?;
+        let user_code = text(&body, "user_code").or_else(|| text(&body, "usercode")).ok_or(SIGN_IN_FAILED)?;
+        let interval = body.get("interval").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(5);
+        let url = format!("{}/codex/device", self.endpoints.chatgpt_auth);
+        Ok((DeviceCode { device, user_code: clean_code(&user_code)?, url }, Duration::from_secs(interval)))
+    }
+
+    fn chatgpt_poll(&self, client: &reqwest::blocking::Client, code: &DeviceCode) -> Result<Poll, Code> {
+        let url = upstream_target(&self.endpoints.chatgpt_auth, "/api/accounts/deviceauth/token", None).map_err(|_| FAILED)?;
+        let response = client.post(url).json(&json!({"device_auth_id": code.device, "user_code": code.user_code})).send().map_err(|_| UNREACHABLE)?;
+        match response.status().as_u16() {
+            // The person has not finished.
+            403 | 404 => return Ok(Poll::Pending),
+            200..=299 => {}
+            _ => return Err(SIGN_IN_FAILED),
+        }
+        let body = read_json(response)?;
+        let (Some(authorization), Some(verifier)) = (text(&body, "authorization_code"), text(&body, "code_verifier")) else { return Ok(Poll::Pending) };
+        let url = upstream_target(&self.endpoints.chatgpt_auth, "/oauth/token", None).map_err(|_| FAILED)?;
+        let redirect = format!("{}/deviceauth/callback", self.endpoints.chatgpt_auth);
+        let form = [("grant_type", "authorization_code"), ("code", authorization.as_str()), ("redirect_uri", redirect.as_str()), ("client_id", CHATGPT_CLIENT_ID), ("code_verifier", verifier.as_str())];
+        // The body of a form: the values are encoded by the same code that encodes a query.
+        let mut encoder = reqwest::Url::parse("https://form.invalid/").map_err(|_| FAILED)?;
+        encoder.query_pairs_mut().extend_pairs(form);
+        let body = encoder.query().unwrap_or_default().to_owned();
+        let response = client.post(url).header("content-type", "application/x-www-form-urlencoded").body(body).send().map_err(|_| UNREACHABLE)?;
+        if !response.status().is_success() {
+            return Err(SIGN_IN_FAILED);
+        }
+        let tokens = read_json(response)?;
+        chatgpt_tokens(&tokens, None).map(Poll::Done).ok_or(SIGN_IN_FAILED)
+    }
+
+    fn copilot_code(&self, client: &reqwest::blocking::Client) -> Result<(DeviceCode, Duration), Code> {
+        let url = upstream_target(&self.endpoints.github, "/login/device/code", None).map_err(|_| FAILED)?;
+        let response = client.post(url).header("accept", "application/json").json(&json!({"client_id": self.endpoints.copilot_client_id, "scope": "read:user"})).send().map_err(|_| UNREACHABLE)?;
+        if !response.status().is_success() {
+            return Err(SIGN_IN_FAILED);
+        }
+        let body = read_json(response)?;
+        let device = text(&body, "device_code").ok_or(SIGN_IN_FAILED)?;
+        let user_code = text(&body, "user_code").ok_or(SIGN_IN_FAILED)?;
+        let url = text(&body, "verification_uri").ok_or(SIGN_IN_FAILED)?;
+        // The page is on GitHub, whatever the answer says: the person types a code into it.
+        if !(url == format!("{}/login/device", self.endpoints.github)) {
+            return Err(SIGN_IN_FAILED);
+        }
+        let interval = body.get("interval").and_then(Value::as_u64).unwrap_or(5);
+        Ok((DeviceCode { device, user_code: clean_code(&user_code)?, url }, Duration::from_secs(interval)))
+    }
+
+    fn copilot_poll(&self, client: &reqwest::blocking::Client, code: &DeviceCode) -> Result<Poll, Code> {
+        let url = upstream_target(&self.endpoints.github, "/login/oauth/access_token", None).map_err(|_| FAILED)?;
+        let body = json!({"client_id": self.endpoints.copilot_client_id, "device_code": code.device, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"});
+        let response = client.post(url).header("accept", "application/json").json(&body).send().map_err(|_| UNREACHABLE)?;
+        let body = read_json(response)?;
+        if let Some(token) = text(&body, "access_token") {
+            return Ok(Poll::Done(Stored { access: token, refresh: None, expires_at: 0, account_id: None }));
+        }
+        match body.get("error").and_then(Value::as_str) {
+            Some("authorization_pending") => Ok(Poll::Pending),
+            Some("slow_down") => Ok(Poll::SlowDown),
+            Some("expired_token") => Err(EXPIRED),
+            Some("access_denied") => Err(DENIED),
+            _ => Err(SIGN_IN_FAILED),
+        }
+    }
+
+    /// The Copilot API address of the account: `endpoints.api` of `GET /copilot_internal/user`, as LiteLLM reads it. A
+    /// business or enterprise plan has its own. An answer that is not an HTTPS address of `githubcopilot.com` is ignored.
+    pub fn copilot_base(&self, client: &reqwest::blocking::Client) -> Result<String, Code> {
+        const DEFAULT: &str = "https://api.githubcopilot.com";
+        if let Some(base) = self.inner.lock().unwrap().copilot_base.clone() {
+            return Ok(base);
+        }
+        let token = self.token(Plan::Copilot)?;
+        let found = (|| {
+            let url = upstream_target(&self.endpoints.github_api, "/copilot_internal/user", None).ok()?;
+            let mut authorization = reqwest::header::HeaderValue::from_str(&format!("token {}", token.bearer())).ok()?;
+            authorization.set_sensitive(true);
+            let response = client.get(url).header("authorization", authorization).header("accept", "application/json").header("user-agent", "GithubCopilot/1.155.0").send().ok()?;
+            let body = read_json(response).ok()?;
+            let base = body.pointer("/endpoints/api")?.as_str()?.trim_end_matches('/').to_owned();
+            let url = reqwest::Url::parse(&base).ok()?;
+            let host = url.host_str()?;
+            (url.scheme() == "https" && (host == "githubcopilot.com" || host.ends_with(".githubcopilot.com")) && url.path() == "/").then_some(base)
+        })();
+        let base = found.unwrap_or_else(|| DEFAULT.to_owned());
+        self.inner.lock().unwrap().copilot_base = Some(base.clone());
+        Ok(base)
+    }
+}
+
+enum Poll {
+    Pending,
+    SlowDown,
+    Done(Stored),
+}
+
+struct DeviceCode {
+    /// The id that the service asks for while it waits. Never shown.
+    device: String,
+    user_code: String,
+    url: String,
+}
+
+fn text(body: &Value, key: &str) -> Option<String> {
+    body.get(key).and_then(Value::as_str).filter(|text| !text.is_empty() && text.len() <= 4096).map(str::to_owned)
+}
+
+/// The code the person types: short, letters, digits and a dash. The page asks for it, and nothing else is shown.
+fn clean_code(code: &str) -> Result<String, Code> {
+    if !code.is_empty() && code.len() <= 32 && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        Ok(code.to_owned())
+    } else {
+        Err(SIGN_IN_FAILED)
+    }
+}
+
+fn read_json(response: reqwest::blocking::Response) -> Result<Value, Code> {
+    use std::io::Read;
+    let mut body = Vec::new();
+    response.take(MAX_BODY as u64 + 1).read_to_end(&mut body).map_err(|_| TIMEOUT)?;
+    if body.len() > MAX_BODY {
+        return Err(FAILED);
+    }
+    serde_json::from_slice(&body).map_err(|_| FAILED)
+}
+
+/// The claims of a JWT, unverified: the service just gave it to this app over TLS, and only its claims are read.
+fn claims(token: &str) -> Option<Value> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn account_id(token: &str) -> Option<String> {
+    claims(token)?.pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")?.as_str().filter(|id| !id.is_empty()).map(str::to_owned)
+}
+
+/// The tokens of a ChatGPT answer. The end of the access token is its `exp` claim, or `expires_in`. A renewal that gives
+/// no new refresh token keeps the old one, and no new account id keeps the old one.
+fn chatgpt_tokens(body: &Value, before: Option<&Stored>) -> Option<Stored> {
+    let access = text(body, "access_token")?;
+    let expires_at = claims(&access).and_then(|claims| claims.get("exp").and_then(Value::as_u64)).or_else(|| body.get("expires_in").and_then(Value::as_u64).map(|seconds| now() + seconds)).unwrap_or(0);
+    let account = text(body, "id_token").and_then(|id| account_id(&id)).or_else(|| account_id(&access)).or_else(|| before.and_then(|stored| stored.account_id.clone()));
+    let refresh = text(body, "refresh_token").or_else(|| before.and_then(|stored| stored.refresh.clone()));
+    Some(Stored { access, refresh, expires_at, account_id: account })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn jwt(claims: Value) -> String {
+        let part = |value: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(value).unwrap());
+        format!("{}.{}.sig", part(&json!({"alg": "none"})), part(&claims))
+    }
+
+    #[test]
+    fn the_account_and_the_end_of_a_token_come_from_its_claims() {
+        let access = jwt(json!({"exp": 4_000_000_000u64, "https://api.openai.com/auth": {"chatgpt_account_id": "acc-1"}}));
+        let stored = chatgpt_tokens(&json!({"access_token": access, "refresh_token": "r1"}), None).unwrap();
+        assert_eq!((stored.expires_at, stored.account_id.as_deref(), stored.refresh.as_deref()), (4_000_000_000, Some("acc-1"), Some("r1")));
+        // A renewal with no refresh token and no account keeps the old ones.
+        let again = chatgpt_tokens(&json!({"access_token": "opaque", "expires_in": 3600}), Some(&stored)).unwrap();
+        assert_eq!((again.account_id.as_deref(), again.refresh.as_deref()), (Some("acc-1"), Some("r1")));
+        assert!(again.expires_at > now());
+        assert!(chatgpt_tokens(&json!({}), None).is_none());
+        assert!(claims("nodots").is_none());
+    }
+
+    #[test]
+    fn the_code_the_person_types_is_short_and_plain() {
+        assert_eq!(clean_code("ABCD-1234").as_deref(), Ok("ABCD-1234"));
+        assert!(clean_code("").is_err() && clean_code("AB CD").is_err() && clean_code("<script>").is_err());
+    }
+}

@@ -6,6 +6,8 @@
 //! - `vault`: the encrypted file where every meeting lives (S1), behind Touch ID and the Keychain.
 //! - `capture`, `detect`, `recorder`: what this device hears of a meeting, how it notices one, and the recording (S2).
 //! - `models`, `transcribe`: the models that are downloaded on demand, and the transcript and voices of a recording (S3).
+//! - `engine`, `summary`: the AI engine (a plan, a provider server of Proxy, or Gemma on this device) and the live formatting
+//!   and the summaries it writes from transcript text (S5).
 //! - this file: the tool (`Meetings`, its status for the header) and `run`, which answers every `Meetings*` request
 //!   of `dispatch::Request`. A request whose stage is not built answers `NOT_YET`.
 //!
@@ -15,10 +17,12 @@
 
 pub mod capture;
 pub mod detect;
+pub mod engine;
 pub mod model;
 pub mod models;
 pub mod recorder;
 pub mod settings;
+pub mod summary;
 pub mod transcribe;
 pub mod vault;
 
@@ -74,6 +78,8 @@ pub struct State {
     pub detecting: bool,
     pub recording: Option<Recording>,
     pub models: model::Models,
+    /// The plans that sign in inside the app, and the sign-in that waits for the person.
+    pub plans: engine::plans::PlansState,
     /// Whether the vault exists, is locked, and has a recovery phrase.
     pub vault: vault::VaultState,
 }
@@ -84,6 +90,8 @@ pub struct Meetings {
     recorder: Arc<Recorder>,
     models: Arc<ModelStore>,
     transcription: Arc<transcribe::Transcription>,
+    engines: Arc<engine::Engines>,
+    summaries: Arc<summary::Summaries>,
     /// When detection turned on.
     detecting: Option<Instant>,
 }
@@ -95,6 +103,8 @@ impl Meetings {
         vault: Arc<Vault>,
         audio: Arc<dyn platform::MeetingAudio>,
         transcriber: Arc<dyn platform::Transcriber>,
+        language_model: Arc<dyn platform::LanguageModel>,
+        secrets: Arc<dyn platform::SecretStore>,
         models: std::path::PathBuf,
     ) -> Self {
         let recorder = Recorder::new(audio, vault.clone());
@@ -102,7 +112,19 @@ impl Meetings {
         let files = models.clone();
         let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
         recorder.set_consumer(transcription.consumer());
-        Self { support, vault, recorder, models, transcription, detecting: None }
+        let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
+        let summaries = summary::Summaries::new(engines.clone(), vault.clone());
+        Self { support, vault, recorder, models, transcription, engines, summaries, detecting: None }
+    }
+
+    /// The engines of the summaries. A caller clones it and works with no lock of the app held: a call waits for a service.
+    pub fn engines(&self) -> Arc<engine::Engines> {
+        self.engines.clone()
+    }
+
+    /// The summaries of recordings. The app gives them their settings, their events and their warnings.
+    pub fn summaries(&self) -> Arc<summary::Summaries> {
+        self.summaries.clone()
     }
 
     /// The transcription of recordings. The app gives it its events and its warnings.
@@ -153,7 +175,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: self.models.state(), vault: self.vault.state() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state() }
     }
 }
 
@@ -205,8 +227,30 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
         }
         // S4: the mark.
         MarkMeetingMoment => Err(NOT_YET),
-        // S5: engines and the local model.
-        TestMeetingEngine => Err(NOT_YET),
+        // Engines. A call to a service waits for it, so it runs with no lock of the app held.
+        TestMeetingEngine => {
+            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            json(engines.test()?)
+        }
+        StartMeetingPlanSignIn { plan } => {
+            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            json(engines.plans().start(plan)?)
+        }
+        CancelMeetingPlanSignIn => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().cancel();
+            Ok(Value::Null)
+        }
+        SignOutMeetingPlan { plan } => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().sign_out(plan);
+            Ok(Value::Null)
+        }
+        UpdateMeetingSummary { id: meeting } => {
+            id(&meeting)?;
+            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            readable(controller)?;
+            summaries.update(&meeting)?;
+            Ok(Value::Null)
+        }
         DownloadMeetingModel { model } => {
             let models = controller.lock().map_err(|_| "workerUnavailable")?.meetings.models();
             models.download(model)?;
@@ -323,8 +367,8 @@ mod tests {
 
     fn meetings(support: Support) -> Meetings {
         let system = fake::system();
-        let vault = Vault::new(std::env::temp_dir().join("lw-meetings-unused"), system.secrets, system.verification, system.session_activity);
-        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.transcriber, std::env::temp_dir().join("lw-meetings-models-unused"))
+        let vault = Vault::new(std::env::temp_dir().join("lw-meetings-unused"), system.secrets.clone(), system.verification, system.session_activity);
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.transcriber, system.language_model, system.secrets, std::env::temp_dir().join("lw-meetings-models-unused"))
     }
 
     #[test]

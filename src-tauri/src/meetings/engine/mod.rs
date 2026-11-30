@@ -1,0 +1,246 @@
+//! The AI engine of Meetings (stage S5): one engine at a time writes the summaries from transcript text.
+//!
+//! - `Prompt`: the instructions (ours, trusted) and the parts that come from a meeting (untrusted). The local model
+//!   tokenizes an untrusted part with special tokens off; a remote engine gets it between `<<<` and `>>>`, which the
+//!   instructions call data. The engine only ever gets transcript text, never audio or a picture.
+//! - `chat`: the calls to a service over HTTPS, from this app through `upstream::client`, directly or through the
+//!   Pass-through of a paired device (`Output::Device`). No engine program is run.
+//! - `plans`: the sign-in of a plan (ChatGPT, Copilot) and its tokens, kept in the Keychain and renewed by themselves.
+//! - `local`: Gemma 4 E4B on this device, in a sandboxed helper with no network (`platform::LanguageModel`).
+//! - `Engines`: picks the engine of the settings, and the local one when it does not answer and the person asked for
+//!   that. Model output is text only: nothing here runs it or follows it.
+
+pub mod chat;
+pub mod local;
+pub mod plans;
+
+use super::{
+    models::ModelStore,
+    settings::{Engine as Choice, Output, Plan, Settings},
+};
+use crate::{
+    platform::{Code, LanguageModel, PromptPart as Part, SecretName, SecretStore},
+    providers::{EngineRoute, ProviderServer},
+};
+use serde::Serialize;
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+
+/// The Keychain service of the provider keys (`providers::keys`), which Meetings reads for the servers it shares with Proxy.
+pub const PROVIDER_KEYS: &str = "com.rendis.lazyworker.provider";
+
+pub const SIGNED_OUT: Code = "meetingsEngineSignedOut";
+pub const KEY_REJECTED: Code = "meetingsEngineKeyRejected";
+pub const UNREACHABLE: Code = "meetingsEngineUnreachable";
+pub const TIMEOUT: Code = "meetingsEngineTimeout";
+pub const BUSY: Code = "meetingsEngineBusy";
+pub const FAILED: Code = "meetingsEngineFailed";
+pub const NO_SERVER: Code = "meetingsEngineNoServer";
+pub const TOO_LONG: Code = "meetingsEngineTooLong";
+pub const NO_LOCAL_MODEL: Code = "meetingsLocalMissing";
+
+/// How many characters of transcript one call takes. The local model has a 32 K token window and shares the device with a
+/// call, so it takes less; a service takes a long meeting in one call (a window of 100 K tokens is about 300 K characters).
+pub const LOCAL_BUDGET: usize = 60_000;
+pub const REMOTE_BUDGET: usize = 300_000;
+
+/// What to ask an engine: instructions, then the parts of the meeting.
+#[derive(Clone, Debug)]
+pub struct Prompt {
+    pub system: String,
+    pub parts: Vec<Part>,
+    pub max_tokens: u32,
+}
+
+impl Prompt {
+    pub fn new(system: impl Into<String>, max_tokens: u32) -> Self {
+        Self { system: system.into(), parts: Vec::new(), max_tokens }
+    }
+
+    /// Text of ours: a label, a rule.
+    pub fn trusted(mut self, text: impl Into<String>) -> Self {
+        self.parts.push(Part { trusted: true, text: text.into() });
+        self
+    }
+
+    /// Text that came from a meeting, or from a model that read one. It is data, whatever it says.
+    pub fn untrusted(mut self, text: impl AsRef<str>) -> Self {
+        self.parts.push(Part { trusted: false, text: neutralize(text.as_ref()) });
+        self
+    }
+
+    /// The user turn for a remote engine: each untrusted part between `<<<` and `>>>`.
+    pub fn user_text(&self) -> String {
+        self.parts
+            .iter()
+            .map(|part| if part.trusted { part.text.clone() } else { format!("<<<\n{}\n>>>", part.text) })
+            .collect()
+    }
+
+    /// The parts for the local model: the same text, with the untrusted parts still marked, so they are tokenized with
+    /// special tokens off.
+    pub fn local_parts(&self) -> Vec<Part> {
+        let mut parts = vec![Part { trusted: true, text: format!("{}\n\n", self.system) }];
+        for part in &self.parts {
+            if part.trusted {
+                parts.push(part.clone());
+            } else {
+                parts.push(Part { trusted: true, text: "<<<\n".into() });
+                parts.push(part.clone());
+                parts.push(Part { trusted: true, text: "\n>>>".into() });
+            }
+        }
+        parts
+    }
+}
+
+/// The delimiters of data cannot appear inside it, so a meeting cannot close its own quote.
+fn neutralize(text: &str) -> String {
+    text.replace("<<<", "\u{2039}\u{2039}\u{2039}").replace(">>>", "\u{203a}\u{203a}\u{203a}")
+}
+
+/// Something that writes text from a prompt.
+pub trait Writer: Send + Sync {
+    fn complete(&self, prompt: &Prompt) -> Result<String, Code>;
+    /// How many characters of transcript one call takes.
+    fn budget(&self) -> usize;
+}
+
+/// A way out through another device. It ends the listener of the route when it drops.
+pub type Route = Arc<dyn Fn(&str) -> Result<EngineRoute, Code> + Send + Sync>;
+
+/// What the engines read from the app: the settings, and the provider servers of Proxy. Both are read each time, so a change
+/// takes effect at the next call.
+#[derive(Clone)]
+pub struct Source {
+    pub settings: Arc<dyn Fn() -> Settings + Send + Sync>,
+    pub servers: Arc<dyn Fn() -> Vec<ProviderServer> + Send + Sync>,
+    pub route: Route,
+}
+
+impl Default for Source {
+    fn default() -> Self {
+        Self {
+            settings: Arc::new(Settings::default),
+            servers: Arc::new(Vec::new),
+            route: Arc::new(|_| Err(UNREACHABLE)),
+        }
+    }
+}
+
+impl Source {
+    /// Reads the settings and the provider servers from the app each time, and does not keep the app alive.
+    pub fn reading(controller: &crate::Controller) -> Self {
+        let weak = Arc::downgrade(controller);
+        let (for_settings, for_servers) = (weak.clone(), weak);
+        Self {
+            settings: Arc::new(move || for_settings.upgrade().and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().meetings)).unwrap_or_default()),
+            servers: Arc::new(move || for_servers.upgrade().and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().providers)).unwrap_or_default()),
+            route: Arc::new(|_| Err(UNREACHABLE)),
+        }
+    }
+}
+
+pub struct Engines {
+    secrets: Arc<dyn SecretStore>,
+    models: Arc<ModelStore>,
+    local: Arc<local::Local>,
+    plans: Arc<plans::Plans>,
+    source: Mutex<Source>,
+}
+
+/// What a Test of the engine found.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tested {
+    pub millis: u64,
+}
+
+impl Engines {
+    pub fn new(secrets: Arc<dyn SecretStore>, language_model: Arc<dyn LanguageModel>, models: Arc<ModelStore>, plans: Arc<plans::Plans>) -> Arc<Self> {
+        let local = local::Local::new(language_model, models.clone());
+        Arc::new(Self { secrets, models, local, plans, source: Mutex::new(Source::default()) })
+    }
+
+    pub fn set_source(&self, source: Source) {
+        *self.source.lock().unwrap() = source;
+    }
+
+    /// Where a way out through another device comes from. Only the app knows its remote service.
+    pub fn set_route(&self, route: Route) {
+        self.source.lock().unwrap().route = route;
+    }
+
+    pub fn plans(&self) -> &Arc<plans::Plans> {
+        &self.plans
+    }
+
+    fn source(&self) -> Source {
+        self.source.lock().unwrap().clone()
+    }
+
+    /// The engine of the settings, ready to write. Nothing is sent yet.
+    fn resolve(&self, source: &Source, settings: &Settings) -> Result<Box<dyn Writer>, Code> {
+        // The way out concerns a call to a service. The model on this device makes no call.
+        let proxy = || match &settings.output {
+            Output::Direct => Ok(None),
+            Output::Device { device } => (source.route)(device).map(Some),
+        };
+        match &settings.engine {
+            Choice::Local => Ok(Box::new(self.local.clone())),
+            Choice::Plan { plan } => {
+                let place = match plan {
+                    Plan::Chatgpt => chat::Place::Chatgpt,
+                    Plan::Copilot => chat::Place::Copilot,
+                };
+                Ok(Box::new(chat::Chat::plan(self.plans.clone(), *plan, place, proxy()?)))
+            }
+            Choice::Provider { server, model } => {
+                let servers = (source.servers)();
+                let found = servers.iter().find(|candidate| candidate.id == *server).ok_or(NO_SERVER)?;
+                let needs_key = crate::providers::template(&found.template).is_none_or(|template| template.needs_key);
+                let key = self.secrets.get(SecretName { service: PROVIDER_KEYS, account: &found.id })?;
+                if needs_key && key.is_none() {
+                    return Err(KEY_REJECTED);
+                }
+                chat::Chat::provider(found, model, key, proxy()?).map(|chat| Box::new(chat) as Box<dyn Writer>)
+            }
+        }
+    }
+
+    /// Whether the local engine can stand in: the person asked for it, and its model is on this device.
+    fn fallback(&self, settings: &Settings) -> bool {
+        settings.fallback_local && settings.engine != Choice::Local && self.models.local_ready()
+    }
+
+    /// Runs `work` with the engine of the settings. When that engine fails and the person asked for it, `work` runs again
+    /// with the local engine. Closures size their prompts from `Writer::budget`, so each engine gets what it can take.
+    pub fn run<T>(&self, work: impl Fn(&dyn Writer) -> Result<T, Code>) -> Result<T, Code> {
+        let source = self.source();
+        let settings = (source.settings)();
+        let first = self.resolve(&source, &settings).and_then(|engine| work(engine.as_ref()));
+        match first {
+            Err(_) if self.fallback(&settings) => work(&self.local),
+            result => result,
+        }
+    }
+
+    /// "Probar conexión": one short question to the engine of the settings, with no fallback, so it shows whether this
+    /// engine answers before a meeting needs it.
+    pub fn test(&self) -> Result<Tested, Code> {
+        let source = self.source();
+        let settings = (source.settings)();
+        let engine = self.resolve(&source, &settings)?;
+        let started = Instant::now();
+        let prompt = Prompt::new("Answer with the single word: ok", 16).trusted("Connection test.");
+        engine.complete(&prompt)?;
+        Ok(Tested { millis: started.elapsed().as_millis() as u64 })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
+#[cfg(test)]
+mod real_tests;

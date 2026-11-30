@@ -1,0 +1,411 @@
+//! The summaries of a meeting (stage S5), written by the engine of the settings from transcript text only.
+//!
+//! ```text
+//! transcription events --observe--> a worker thread per meeting
+//!   live formatting   new lines + a bounded tail of the document -> engine -> capitals, punctuation, lists
+//!   running summary   on the schedule of the settings, or when the person asks ("Actualizar resumen")
+//!   final summary     when the transcription ends: the whole transcript, in windows when it is long
+//! ```
+//!
+//! - Live formatting runs on the engine of this device (Gemma E4B, free: p6 measured 6 to 7 s a pass). With a service
+//!   or a plan, formatting runs only when a summary does, so the person's use of the plan follows their schedule.
+//!   It sends text only, never a picture (p6: a picture made the model invent). A formatted line replaces the raw one
+//!   only when it keeps the words of it (`prompt::plausible`).
+//! - A summary item cites segment ids. Each cited id is checked against the transcript, and an item left with none is
+//!   marked (`prompt::parse`). The summary is a text that the views show as text.
+//! - The title of a meeting comes from its final summary, unless the person changed it first (`Vault::auto_title`).
+//! - The vault stays open while a meeting is worked on (`Vault::recording`). Nothing of a meeting reaches a log or a
+//!   notification: events carry text only to the window, and a failure is a code.
+
+pub mod prompt;
+
+use super::{
+    engine::{Engines, Writer},
+    settings::{Engine as Choice, LiveSummary, Settings},
+    transcribe,
+    vault::{Segment, Vault},
+};
+use crate::platform::Code;
+pub use prompt::Summary;
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, Condvar, Mutex},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+pub const FAILED: Code = "meetingsSummaryFailed";
+pub const NO_TRANSCRIPT: Code = "meetingsNoTranscript";
+
+/// How often a worker looks at its meeting when nothing wakes it.
+const TICK: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
+/// The device's own engine formats at most this often, and waits this long after a failure.
+const FORMAT_EVERY: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(20) };
+const RETRY_AFTER_FAILURE: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(60) };
+/// The lines of the document that go with new lines as context (p6: the last 12 lines).
+const TAIL: usize = 12;
+/// Room that a prompt keeps for its rules and the earlier summary, out of an engine's budget.
+const OVERHEAD: usize = 12_000;
+
+type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
+type Events = Arc<dyn Fn(Event) + Send + Sync>;
+type Warn = Arc<dyn Fn(Code) + Send + Sync>;
+
+/// What the live view hears of the summaries of a meeting. Text for the window, and codes.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Event {
+    /// `pass` is `format`, `running` or `final`; `state` is `working`, `done` or `failed`, with the code of why.
+    State { meeting: String, pass: &'static str, state: &'static str, code: Option<Code> },
+    /// Lines that were formatted. The view replaces the line with the same id.
+    Segments { meeting: String, segments: Vec<Segment> },
+    Summary { meeting: String, summary: Summary },
+}
+
+#[derive(Default)]
+struct Track {
+    state: Mutex<Live>,
+    wake: Condvar,
+}
+
+struct Live {
+    segments: BTreeMap<u64, Segment>,
+    /// Ids that went through formatting, whatever came of it.
+    formatted: HashSet<u64>,
+    /// Ids that the running summary has read.
+    summarized: HashSet<u64>,
+    running: Option<Summary>,
+    last_summary: Instant,
+    request: bool,
+    ended: bool,
+    /// Codes the person already heard for this meeting.
+    warned: HashSet<Code>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            segments: BTreeMap::new(),
+            formatted: HashSet::new(),
+            summarized: HashSet::new(),
+            running: None,
+            last_summary: Instant::now(),
+            request: false,
+            ended: false,
+            warned: HashSet::new(),
+        }
+    }
+}
+
+pub struct Summaries {
+    engines: Arc<Engines>,
+    vault: Arc<Vault>,
+    settings: Mutex<Reading>,
+    events: Mutex<Events>,
+    warn: Mutex<Warn>,
+    tracks: Mutex<HashMap<String, Arc<Track>>>,
+    /// Meetings that a summary of an ended meeting works on now.
+    busy: Mutex<HashSet<String>>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn period(live: LiveSummary) -> Option<Duration> {
+    match live {
+        LiveSummary::Every5 => Some(Duration::from_secs(5 * 60)),
+        LiveSummary::Every10 => Some(Duration::from_secs(10 * 60)),
+        LiveSummary::AtEnd | LiveSummary::OnDemand => None,
+    }
+}
+
+impl Summaries {
+    pub fn new(engines: Arc<Engines>, vault: Arc<Vault>) -> Arc<Self> {
+        Arc::new(Self {
+            engines,
+            vault,
+            settings: Mutex::new(Arc::new(Settings::default)),
+            events: Mutex::new(Arc::new(|_| {})),
+            warn: Mutex::new(Arc::new(|_| {})),
+            tracks: Mutex::default(),
+            busy: Mutex::default(),
+        })
+    }
+
+    pub fn set_settings(&self, settings: Reading) {
+        *self.settings.lock().unwrap() = settings;
+    }
+
+    pub fn set_events(&self, events: Events) {
+        *self.events.lock().unwrap() = events;
+    }
+
+    /// Where a reason that the person must hear goes (a banner).
+    pub fn set_warning(&self, warn: Warn) {
+        *self.warn.lock().unwrap() = warn;
+    }
+
+    fn settings(&self) -> Settings {
+        (self.settings.lock().unwrap().clone())()
+    }
+
+    fn emit(&self, event: Event) {
+        (self.events.lock().unwrap().clone())(event);
+    }
+
+    fn state(&self, meeting: &str, pass: &'static str, state: &'static str, code: Option<Code>) {
+        self.emit(Event::State { meeting: meeting.to_owned(), pass, state, code });
+    }
+
+    /// Follows the events of the transcription: a meeting starts a worker, its segments feed it, and the end of the
+    /// transcription brings the final summary.
+    pub fn observe(self: &Arc<Self>, event: &transcribe::Event) {
+        match event {
+            transcribe::Event::State { meeting, state: "loading" } => {
+                let track = Arc::new(Track::default());
+                if self.tracks.lock().unwrap().insert(meeting.clone(), track.clone()).is_none() {
+                    let (this, meeting) = (self.clone(), meeting.clone());
+                    thread::Builder::new().name("meeting-summary".into()).spawn(move || this.work(&meeting, &track)).ok();
+                }
+            }
+            transcribe::Event::Segments { meeting, segments } => {
+                if let Some(track) = self.tracks.lock().unwrap().get(meeting).cloned() {
+                    track.state.lock().unwrap().segments.extend(segments.iter().map(|segment| (segment.id, segment.clone())));
+                    track.wake.notify_all();
+                }
+            }
+            transcribe::Event::State { meeting, state: "done" | "unavailable" } => {
+                if let Some(track) = self.tracks.lock().unwrap().get(meeting).cloned() {
+                    track.state.lock().unwrap().ended = true;
+                    track.wake.notify_all();
+                }
+            }
+            transcribe::Event::State { .. } => {}
+        }
+    }
+
+    /// "Actualizar resumen": a meeting that runs updates its running summary now. A meeting that ended gets its final
+    /// summary written again (the engine of the settings may be another one by now).
+    pub fn update(self: &Arc<Self>, meeting: &str) -> Result<(), Code> {
+        if let Some(track) = self.tracks.lock().unwrap().get(meeting).cloned() {
+            track.state.lock().unwrap().request = true;
+            track.wake.notify_all();
+            return Ok(());
+        }
+        let read = self.vault.read(meeting)?;
+        if read.summary_only || read.segments.is_empty() {
+            return Err(NO_TRANSCRIPT);
+        }
+        if !self.busy.lock().unwrap().insert(meeting.to_owned()) {
+            return Ok(());
+        }
+        let (this, meeting) = (self.clone(), meeting.to_owned());
+        thread::Builder::new()
+            .name("meeting-summary-final".into())
+            .spawn(move || {
+                let _guard = this.vault.recording();
+                let result = this.finalize(&meeting, read.segments);
+                if let Err(code) = result {
+                    this.failed(&meeting, "final", code, None);
+                }
+                this.busy.lock().unwrap().remove(&meeting);
+            })
+            .ok();
+        Ok(())
+    }
+
+    fn failed(&self, meeting: &str, pass: &'static str, code: Code, track: Option<&Track>) {
+        self.state(meeting, pass, "failed", Some(code));
+        // A pass that repeats does not repeat its banner. The final summary always speaks: the meeting is over.
+        let first = track.is_none_or(|track| pass == "final" || track.state.lock().unwrap().warned.insert(code));
+        if first {
+            (self.warn.lock().unwrap().clone())(code);
+        }
+    }
+
+    /// The thread of one meeting, until its transcription ends and the final summary is written.
+    fn work(self: &Arc<Self>, meeting: &str, track: &Arc<Track>) {
+        let _guard = self.vault.recording();
+        let mut format_after = Instant::now() + FORMAT_EVERY;
+        loop {
+            let ended = {
+                let state = track.state.lock().unwrap();
+                let state = if state.ended || state.request { state } else { track.wake.wait_timeout(state, TICK).unwrap().0 };
+                state.ended
+            };
+            if ended {
+                break;
+            }
+            let settings = self.settings();
+            let own_engine = settings.engine == Choice::Local;
+            if own_engine && Instant::now() >= format_after && self.pending(track) {
+                format_after = Instant::now()
+                    + match self.format(meeting, track) {
+                        Ok(()) => FORMAT_EVERY,
+                        Err(code) => {
+                            self.failed(meeting, "format", code, Some(track));
+                            RETRY_AFTER_FAILURE
+                        }
+                    };
+            }
+            let (request, since, fresh) = {
+                let mut state = track.state.lock().unwrap();
+                (std::mem::take(&mut state.request), state.last_summary.elapsed(), state.segments.keys().any(|id| !state.summarized.contains(id)))
+            };
+            if request || (fresh && period(settings.live_summary).is_some_and(|every| since >= every)) {
+                if !own_engine {
+                    let _ = self.format(meeting, track);
+                }
+                self.state(meeting, "running", "working", None);
+                match self.running(meeting, track, &settings) {
+                    Ok(()) => self.state(meeting, "running", "done", None),
+                    Err(code) => self.failed(meeting, "running", code, Some(track)),
+                }
+                track.state.lock().unwrap().last_summary = Instant::now();
+            }
+        }
+        // The transcription ended: format what is left, then write the final summary from the vault.
+        let _ = self.format(meeting, track);
+        let segments = self.vault.read(meeting).map(|read| read.segments).unwrap_or_default();
+        if !segments.is_empty() {
+            if let Err(code) = self.finalize(meeting, segments) {
+                self.failed(meeting, "final", code, Some(track));
+            }
+        }
+        self.tracks.lock().unwrap().remove(meeting);
+    }
+
+    /// Whether lines wait to be formatted.
+    fn pending(&self, track: &Track) -> bool {
+        let state = track.state.lock().unwrap();
+        state.segments.keys().any(|id| !state.formatted.contains(id))
+    }
+
+    /// One pass of live formatting over the lines that wait, with the tail of the document as context.
+    fn format(&self, meeting: &str, track: &Track) -> Result<(), Code> {
+        let (tail, pending) = {
+            let state = track.state.lock().unwrap();
+            let ordered: Vec<&Segment> = {
+                let mut all: Vec<&Segment> = state.segments.values().collect();
+                all.sort_by_key(|segment| (segment.start_ms, segment.id));
+                all
+            };
+            let Some(first) = ordered.iter().position(|segment| !state.formatted.contains(&segment.id)) else { return Ok(()) };
+            let tail: Vec<Segment> = ordered[first.saturating_sub(TAIL)..first].iter().map(|segment| (*segment).clone()).collect();
+            let pending: Vec<Segment> = ordered[first..].iter().filter(|segment| !state.formatted.contains(&segment.id)).map(|segment| (*segment).clone()).collect();
+            (tail, pending)
+        };
+        self.state(meeting, "format", "working", None);
+        let tail_lines: Vec<String> = tail.iter().map(prompt::line).collect();
+        let (asked, answer) = self.engines.run(|engine: &dyn Writer| {
+            // Half of the budget is for the new lines; the answer is about as long.
+            let mut taken = Vec::new();
+            let mut size = 0;
+            for segment in &pending {
+                size += segment.text.len() + 24;
+                if size > engine.budget() / 2 && !taken.is_empty() {
+                    break;
+                }
+                taken.push(segment);
+            }
+            let lines: Vec<String> = taken.iter().map(|segment| prompt::line(segment)).collect();
+            let asked: HashSet<u64> = taken.iter().map(|segment| segment.id).collect();
+            engine.complete(&prompt::format(&tail_lines, &lines)).map(|answer| (asked, answer))
+        })?;
+        let found = prompt::parse_formatted(&answer, &asked);
+        let mut changed = Vec::new();
+        {
+            let mut state = track.state.lock().unwrap();
+            for id in &asked {
+                state.formatted.insert(*id);
+                let Some(segment) = state.segments.get_mut(id) else { continue };
+                let Some(text) = found.get(id).filter(|text| prompt::plausible(&segment.text, text)) else { continue };
+                segment.text = text.clone();
+                changed.push(segment.clone());
+            }
+        }
+        changed.sort_by_key(|segment| segment.id);
+        for segment in &changed {
+            let _ = self.vault.append_segment(meeting, segment);
+        }
+        if !changed.is_empty() {
+            self.emit(Event::Segments { meeting: meeting.to_owned(), segments: changed });
+        }
+        self.state(meeting, "format", "done", None);
+        Ok(())
+    }
+
+    /// The running summary: the earlier one and the lines that came since.
+    fn running(&self, meeting: &str, track: &Track, settings: &Settings) -> Result<(), Code> {
+        let (before, new, known) = {
+            let state = track.state.lock().unwrap();
+            let mut new: Vec<&Segment> = state.segments.values().filter(|segment| !state.summarized.contains(&segment.id)).collect();
+            new.sort_by_key(|segment| (segment.start_ms, segment.id));
+            (state.running.clone(), new.iter().map(|segment| (segment.id, prompt::line(segment))).collect::<Vec<_>>(), state.segments.keys().copied().collect::<HashSet<u64>>())
+        };
+        if new.is_empty() && before.is_some() {
+            return Ok(());
+        }
+        let lines: Vec<String> = new.iter().map(|(_, line)| line.clone()).collect();
+        let language = settings.summary_language;
+        let summary = self.engines.run(|engine| {
+            let mut summary = before.clone();
+            let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, engine.budget().saturating_sub(OVERHEAD).max(1000)) };
+            for window in windows {
+                summary = Some(ask(engine, &prompt::running(language, summary.as_ref(), &window), &known, true)?);
+            }
+            summary.ok_or(FAILED)
+        })?;
+        self.vault.put_summary(meeting, &summary.to_value())?;
+        {
+            let mut state = track.state.lock().unwrap();
+            state.summarized.extend(new.iter().map(|(id, _)| *id));
+            state.running = Some(summary.clone());
+        }
+        self.emit(Event::Summary { meeting: meeting.to_owned(), summary });
+        Ok(())
+    }
+
+    /// The final summary of the whole transcript, and the title that comes from it.
+    fn finalize(&self, meeting: &str, mut segments: Vec<Segment>) -> Result<(), Code> {
+        segments.sort_by_key(|segment| (segment.start_ms, segment.id));
+        let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
+        let lines: Vec<String> = segments.iter().map(prompt::line).collect();
+        let language = self.settings().summary_language;
+        self.state(meeting, "final", "working", None);
+        let mut summary = self.engines.run(|engine| {
+            let windows = prompt::windows(&lines, engine.budget().saturating_sub(OVERHEAD).max(1000));
+            if windows.len() <= 1 {
+                return ask(engine, &prompt::summary(language, windows.first().map_or(&[][..], Vec::as_slice)), &known, false);
+            }
+            // A long meeting: a summary of each part, then one of the parts.
+            let parts = windows.iter().map(|window| ask(engine, &prompt::summary(language, window), &known, false)).collect::<Result<Vec<_>, _>>()?;
+            ask(engine, &prompt::merge(language, &parts), &known, false)
+        })?;
+        summary.live = false;
+        summary.updated_at = now();
+        self.vault.put_summary(meeting, &summary.to_value())?;
+        if let Some(title) = summary.title.as_deref() {
+            let _ = self.vault.auto_title(meeting, title);
+        }
+        self.emit(Event::Summary { meeting: meeting.to_owned(), summary });
+        self.state(meeting, "final", "done", None);
+        Ok(())
+    }
+}
+
+/// Asks the engine for a summary and reads it. An answer that is not a summary is asked for once more.
+fn ask(engine: &dyn Writer, prompt: &super::engine::Prompt, known: &HashSet<u64>, live: bool) -> Result<Summary, Code> {
+    for _ in 0..2 {
+        let answer = engine.complete(prompt)?;
+        if let Some(summary) = prompt::parse(&answer, known, live, now()) {
+            return Ok(summary);
+        }
+    }
+    Err(FAILED)
+}
+
+#[cfg(test)]
+mod tests;

@@ -39,9 +39,9 @@ pub use keys::{check_key, KeyStore};
 pub use keys::MemoryKeys;
 pub use relay::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
 pub use sessions::{Copied, Scope};
-pub use settings::{check_model, is_slug, sanitize, ProviderServer, PublicServer, SharedServer, FIRST_PORT, MAX_SERVERS};
+pub use settings::{check_model, is_slug, sanitize, KeyHeader, ProviderServer, PublicServer, SharedServer, FIRST_PORT, MAX_SERVERS};
 pub use templates::{find as template, TEMPLATES};
-pub use upstream::{install_crypto, TestResult};
+pub use upstream::{client as upstream_client, install_crypto, target as upstream_target, TestResult};
 
 /// A saved server of the tests, for tests outside this module.
 #[cfg(test)]
@@ -229,6 +229,19 @@ struct Inner {
 #[derive(Clone)]
 pub struct Providers(Arc<Inner>);
 
+/// A way out through another device (`Providers::open_route`).
+pub struct EngineRoute {
+    /// `user:key@host:port` for `upstream::client`. It holds a key, so it is never logged or shown.
+    proxy: String,
+    _relay: pass_through::Relay,
+}
+
+impl EngineRoute {
+    pub fn proxy(&self) -> &str {
+        &self.proxy
+    }
+}
+
 /// The handoff sockets live in a private folder of the user's temp folder, or in `/tmp` when that
 /// path is too long for a socket.
 fn handoff_directory() -> PathBuf {
@@ -303,8 +316,18 @@ impl Providers {
         Self::new(Box::new(keys::Unsupported), launches, processes)
     }
 
-    fn key(&self, id: &str) -> Option<keys::Secret> {
+    /// The key of a server, for the engines of Meetings, which send their own requests through `upstream::client`.
+    pub fn key(&self, id: &str) -> Option<keys::Secret> {
         self.0.keys.get(id).ok().flatten()
+    }
+
+    /// A way out through the Pass-through of the paired device `device`, for one HTTP client of this Mac (the
+    /// engine of Meetings, `Output::Device`). A listener on `127.0.0.1` takes connections with a key that only this
+    /// route has, and relays each over a stream of `streams`. It ends when the route drops.
+    pub fn open_route(&self, device: &str, streams: Arc<dyn DeviceStreams>) -> Result<EngineRoute, &'static str> {
+        let token = new_token();
+        let relay = pass_through::Relay::start(device, pass_through::Admission::Key(token.clone()), streams)?;
+        Ok(EngineRoute { proxy: format!("{}:{token}@127.0.0.1:{}", pass_through::USER, relay.port()), _relay: relay })
     }
 
     fn set_error(&self, id: &str, error: Option<&'static str>) {

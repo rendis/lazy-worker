@@ -300,6 +300,11 @@ fn prompt_text(app: &KnownApp, spanish: bool) -> (String, String) {
     }
 }
 
+/// A reason that the engine did not write a summary: the service, the plan, the local model.
+fn is_summary_code(code: &str) -> bool {
+    ["meetingsEngine", "meetingsSummary", "meetingsPlan", "meetingsLocal"].iter().any(|prefix| code.starts_with(prefix))
+}
+
 /// The words of a banner about a recording that cannot hear. A code with no words gets the general ones.
 fn warning_text(code: &str, spanish: bool) -> (&'static str, &'static str) {
     match (code, spanish) {
@@ -315,6 +320,8 @@ fn warning_text(code: &str, spanish: bool) -> (&'static str, &'static str) {
         ("meetingsModelsMissing", false) => ("Transcription is not downloaded", "Download the transcription model in Meetings. The meeting is recorded, but without text."),
         ("meetingsModelCorrupt" | "meetingsModelLoadFailed" | "meetingsTranscribeFailed" | "meetingsHelperUnsafe", true) => ("No se puede transcribir", "La reunión se graba, pero sin texto. Abre Reuniones para ver qué pasó."),
         ("meetingsModelCorrupt" | "meetingsModelLoadFailed" | "meetingsTranscribeFailed" | "meetingsHelperUnsafe", false) => ("The meeting cannot be transcribed", "The meeting is recorded, but without text. Open Meetings to see what happened."),
+        (code, true) if is_summary_code(code) => ("No se pudo escribir el resumen", "Revisa el motor de IA en Ajustes de Reuniones."),
+        (code, false) if is_summary_code(code) => ("The summary could not be written", "Check the AI engine in the Meetings settings."),
         (_, true) => ("No se pudo grabar la reunión", "Abre Reuniones para ver qué pasó."),
         (_, false) => ("The meeting could not be recorded", "Open Meetings to see what happened."),
     }

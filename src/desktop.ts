@@ -282,7 +282,8 @@ export type Status = {
 export type Statuses = Record<ToolId, Status>;
 
 /** The settings of Meetings, as `meetings::Settings` keeps them in the preferences. Only the person at the device changes them. */
-export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: "chatgpt" | "copilot" } | { kind: "provider"; server: string; model: string };
+export type MeetingPlan = "chatgpt" | "copilot";
+export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: MeetingPlan } | { kind: "provider"; server: string; model: string };
 export type MeetingsSettings = {
   onStart: "ask" | "record";
   floatingMode: "text" | "summary" | "both";
@@ -302,6 +303,10 @@ export type MeetingsSettings = {
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `error` is the message key of the last download that failed. */
 export type MeetingsModelState = { status: "missing" | "downloading" | "ready"; bytes: number; done: number; error: string | null };
+/** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
+export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
+/** The plans that sign in inside the app. `needsSetup` is true until the owner registers the GitHub app of Lazy Worker. No token reaches the view. */
+export type MeetingsPlans = { chatgpt: { signedIn: boolean; needsSetup: boolean }; copilot: { signedIn: boolean; needsSetup: boolean }; flow: MeetingPlanFlow | null };
 /** What the Meetings view reads about this device (`meetings::State`). `reason` says why a device cannot follow meetings. */
 export type MeetingsState = {
   supported: boolean;
@@ -309,6 +314,7 @@ export type MeetingsState = {
   detecting: boolean;
   recording: { id: string; seconds: number; paused: boolean; warning: string | null } | null;
   models: { transcription: MeetingsModelState; local: MeetingsModelState };
+  plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists. */
   vault: { exists: boolean; locked: boolean; recovery: boolean };
 };
@@ -701,6 +707,16 @@ const previewTemplates: ProviderTemplate[] = (() => {
   });
   const aliyun = "ap-southeast-1.maas.aliyuncs.com";
   return [
+    entry("gemini", "Gemini", "googlegemini", null, "https://generativelanguage.googleapis.com/v1beta/openai", {
+      modelList: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"],
+    }),
+    entry("anthropic", "Anthropic", "claude", "https://api.anthropic.com", null, {
+      models: { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", codex: "" },
+      modelList: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], keyHeader: "xApiKey",
+    }),
+    entry("openai", "OpenAI", "openai", null, "https://api.openai.com/v1", {
+      models: { ...none, codex: "gpt-6.2-sol" }, modelList: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+    }),
     entry("kimi", "Kimi", "kimi", "https://api.moonshot.ai/anthropic", "https://api.moonshot.ai/v1", {
       models: { opus: "kimi-k3[1m]", sonnet: "kimi-k3[1m]", haiku: "kimi-k3[1m]", codex: "kimi-k3.1-pro" },
       modelList: ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"],
@@ -834,6 +850,32 @@ function previewStatus(id: ToolId): Status {
 let previewRecovery = false;
 /** When the preview started a recording, if one runs. It lasts until the page reloads. */
 let previewRecording: number | undefined;
+/** The plans of a sample device: ChatGPT signs in four seconds after the code shows, and Copilot needs the app that is not registered. */
+const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: false };
+let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
+/** When the sample download of the local model began, and whether the model is there. `?meetings=models-ready` has it already. */
+let previewLocalStarted: number | undefined;
+let previewLocalDone = false;
+const previewLocalSeconds = 3;
+function previewPlanState(): MeetingsPlans {
+  if (previewFlow && Date.now() - previewFlow.startedAt >= 4000) {
+    previewPlans[previewFlow.plan] = true;
+    previewFlow = undefined;
+  }
+  const flow: MeetingPlanFlow | null = previewFlow
+    ? { plan: previewFlow.plan, userCode: previewFlow.plan === "chatgpt" ? "ABCD-1234" : "WXYZ-5678", url: previewFlow.plan === "chatgpt" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device", failed: null, secondsLeft: 900 }
+    : null;
+  return { chatgpt: { signedIn: previewPlans.chatgpt, needsSetup: false }, copilot: { signedIn: false, needsSetup: true }, flow };
+}
+function previewLocalModel(): MeetingsModelState {
+  const bytes = 8_031_237_344;
+  if (previewLocalStarted !== undefined) {
+    const done = Math.min(1, (Date.now() - previewLocalStarted) / (previewLocalSeconds * 1000));
+    if (done >= 1) { previewLocalDone = true; previewLocalStarted = undefined; }
+    else return { status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
+  }
+  return previewLocalDone || previewQuery.get("meetings") === "models-ready" ? { status: "ready", bytes, done: bytes, error: null } : { status: "missing", bytes, done: 0, error: null };
+}
 
 /** `?meetings=processor` or `?meetings=system-version` shows a device that cannot follow meetings. */
 function previewMeetingReason(): MeetingsState["reason"] {
@@ -1839,7 +1881,6 @@ export const desktop = {
   async getMeetingsState(): Promise<MeetingsState> {
     if (native) return call("getMeetingsState");
     const reason = previewMeetingReason();
-    const ready = previewQuery.get("meetings") === "models-ready";
     return {
       supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
       recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
@@ -1847,8 +1888,9 @@ export const desktop = {
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
         transcription: { status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },
-        local: { status: ready ? "ready" : "missing", bytes: 8_031_237_344, done: 0, error: null },
+        local: previewLocalModel(),
       },
+      plans: previewPlanState(),
     };
   },
   /** Starts a recording at once, with detection on or off. Only the person at this device may. */
@@ -1866,12 +1908,35 @@ export const desktop = {
   async downloadMeetingModel(model: "transcription" | "local"): Promise<void> {
     if (native) return call("downloadMeetingModel", { model });
     previewGate("downloadMeetingModel");
-    throw "meetingsNotYet";
+    if (model === "local") previewLocalStarted = Date.now();
   },
-  async testMeetingEngine(): Promise<void> {
+  /** Asks the engine of the settings one short question. Answers how long it took, in milliseconds. */
+  async testMeetingEngine(): Promise<{ millis: number }> {
     if (native) return call("testMeetingEngine");
     previewGate("testMeetingEngine");
-    throw "meetingsNotYet";
+    await new Promise(resolve => setTimeout(resolve, 600));
+    return { millis: 640 };
+  },
+  /** Starts the sign-in of a plan and answers the code that the person types. The app waits for them and finishes by itself. */
+  async startMeetingPlanSignIn(plan: MeetingPlan): Promise<MeetingPlanFlow> {
+    if (native) return call("startMeetingPlanSignIn", { plan });
+    previewGate("startMeetingPlanSignIn");
+    if (plan === "copilot") throw "meetingsPlanNeedsSetup";
+    previewFlow = { plan, startedAt: Date.now() };
+    return previewPlanState().flow!;
+  },
+  async cancelMeetingPlanSignIn(): Promise<void> {
+    if (native) return call("cancelMeetingPlanSignIn");
+    previewFlow = undefined;
+  },
+  async signOutMeetingPlan(plan: MeetingPlan): Promise<void> {
+    if (native) return call("signOutMeetingPlan", { plan });
+    previewPlans[plan] = false;
+  },
+  /** "Actualizar resumen": updates the running summary of a meeting that runs, or writes the final one again. */
+  async updateMeetingSummary(id: string): Promise<void> {
+    if (native) return call("updateMeetingSummary", { id });
+    previewGate("updateMeetingSummary");
   },
   /** Makes the recovery phrase of the vault (24 words, shown once) and unlocks the vault first if the person has to. */
   async createMeetingRecoveryPhrase(): Promise<string> {

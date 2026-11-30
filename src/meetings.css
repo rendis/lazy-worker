@@ -47,30 +47,86 @@
 .meetings-empty .setting-note, .meetings-state .setting-note { max-width: 52ch; }
 .meetings-state[hidden], .meetings-shown[hidden] { display: none; }
 
-/* The window that picks the engine. Its picker is built in S5. */
-.meetings-engine-window { grid-template-rows: auto minmax(0, 1fr); width: min(520px, 100%); height: auto; max-height: 100%; }
-.meetings-engine-body { display: grid; align-content: start; gap: 4px; min-height: 0; overflow: hidden auto; }
+/* The window that picks the engine (`src/meetings-engine.ts`): a list of radios in groups, the catalog of Proxy, a form, and the code of
+   a sign-in. It uses the window, the chips and the rows of the app; only what they do not have is here. */
+.meetings-engine-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: 100%; }
+.log-window header #meetings-engine-back { margin-inline-start: 0; }
+.meetings-engine-body { display: grid; align-content: start; gap: 4px; min-height: 0; padding-inline-end: 2px; overflow: hidden auto; }
+.meetings-engine-about { margin: 0 0 4px; }
 .meetings-engine-group { display: grid; }
-.meetings-engine-group .section-label { margin: 10px 2px 2px; }
+.meetings-group-head { display: flex; align-items: baseline; gap: 10px; margin: 12px 2px 2px; }
+.meetings-group-head::after { content: ""; flex: 1; order: 1; align-self: center; border-top: 1px solid var(--hairline); }
+.meetings-group-note { order: 2; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--secondary); }
 .meetings-engine-item {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 16px 20px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   min-height: 48px;
   padding: 6px 8px;
-  border: 0;
   border-bottom: 1px solid var(--hairline);
+  border-radius: 8px;
+  transition: background-color var(--motion-quick, .16s) ease;
+}
+.meetings-engine-item[tabindex="0"] { cursor: pointer; }
+.meetings-engine-item[aria-checked="true"] { background: color-mix(in srgb, var(--choice) 16%, transparent); }
+.meetings-engine-item:hover:not([aria-disabled="true"]) { background: var(--glass); }
+.meetings-engine-item[aria-checked="true"]:hover { background: color-mix(in srgb, var(--choice) 20%, transparent); }
+.meetings-engine-item[aria-disabled="true"] { cursor: default; }
+.meetings-engine-item > :is(.lucide, .brand-icon) { width: 18px; height: 18px; color: var(--text); }
+.meetings-engine-item > .lucide { color: var(--secondary); }
+.meetings-radio { width: 15px; height: 15px; border: 1.5px solid var(--secondary); border-radius: 50%; transition: border-color .16s ease, box-shadow .16s ease; }
+.meetings-engine-item[aria-checked="true"] .meetings-radio { border-color: var(--choice); box-shadow: inset 0 0 0 3px var(--surface, transparent), inset 0 0 0 8px var(--choice); }
+.meetings-engine-item[aria-disabled="true"] .meetings-radio { opacity: .35; }
+.meetings-item-name, .meetings-engine-item .setting-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meetings-item-end { display: inline-flex; align-items: center; gap: 12px; color: var(--secondary); font-size: var(--text-s); font-weight: 600; white-space: nowrap; }
+.meetings-sign-out { font-weight: 600; }
+.meetings-engine-add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-top: 1px solid var(--hairline);
   border-radius: 0;
   background: transparent;
   color: inherit;
+  font-weight: 650;
   text-align: start;
 }
-.meetings-engine-item:hover:enabled { background: var(--glass); }
-.meetings-engine-item > .lucide { width: 18px; height: 18px; color: var(--secondary); }
-.meetings-engine-item > .lucide:last-child { color: var(--choice); }
-.meetings-engine-item[aria-pressed="false"] > .lucide:last-child { visibility: hidden; }
-.meetings-soon { color: var(--secondary); font-size: var(--text-s); font-weight: 650; }
+.meetings-engine-add:hover { background: var(--glass); }
+.meetings-engine-add .lucide { width: 18px; height: 18px; }
+.meetings-catalog { margin-top: 12px; }
+.meetings-plan-chip { min-width: 150px; justify-content: space-between; }
+.meetings-plan-chip .lucide:last-child { margin-inline-start: auto; }
+
+.meetings-form-row { min-height: 56px; }
+.meetings-form-row > :last-child { width: min(320px, 58%); }
+.meetings-form-row .provider-field { width: 100%; }
+.meetings-form-row .model-picker { width: 100%; }
+.meetings-form-note { margin: 4px 2px 6px; }
+.meetings-form-key { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; min-width: 0; }
+.meetings-form-key .field { flex: 1 1 100%; min-width: 0; }
+.meetings-form-status { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: var(--text-s); font-weight: 650; color: var(--secondary); }
+.meetings-form-status:empty { display: none; }
+.meetings-form-status[data-state="ok"] { color: var(--online); }
+.meetings-form-status[data-state="bad"] { color: var(--pending-color); }
+.meetings-form-status .lucide { width: 14px; height: 14px; }
+.meetings-form-status[data-state="checking"] .lucide { animation: pulse 1s ease-in-out infinite; }
+.meetings-form-error { margin: 2px 2px 0; color: var(--pending-color); }
+.meetings-form-error[hidden] { display: none; }
+.meetings-form-actions { display: flex; justify-content: flex-end; padding-top: 8px; }
+.meetings-form-save[disabled] { cursor: default; }
+
+/* The code of a sign-in: large, apart, and easy to read out. It is text from the service, set as text. */
+.meetings-plan-page { margin: 6px 2px 0; overflow-wrap: anywhere; color: var(--secondary); font-size: var(--text-s); user-select: text; }
+.meetings-plan-code { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 18px 0; }
+.meetings-plan-code > span { font: 700 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; user-select: text; }
+.meetings-plan-state { display: flex; align-items: center; gap: 8px; margin: 0 2px; }
+.meetings-plan-state[data-tone="bad"] { color: var(--pending-color); }
+.meetings-plan-state .lucide { width: 16px; height: 16px; }
 
 /* The window that shows the recovery phrase once. Its words are text only, and nothing keeps them. */
 .meetings-phrase-window { grid-template-rows: auto auto auto auto; width: min(520px, 100%); height: auto; max-height: 100%; gap: 14px; }
