@@ -6,7 +6,8 @@ import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText
 import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
-import { clock, markedIds, progressOf, speakerColor, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
+import { createBridge } from "./meeting-bridge";
+import { clock, LiveModel, markedIds, originalToggle, progressOf, speakerColor, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
 import { askRow, mountPopover } from "./menus";
@@ -37,6 +38,8 @@ type Host = {
   changed(): void;
   /** A meeting that no longer exists (deleted here) closes its document. */
   gone(): void;
+  /** The recording that runs now, from the state that the view reads: a document of that meeting shows its live text. */
+  recording(): LiveRecording | null;
 };
 
 const SAVE_DELAY = 1200;
@@ -72,6 +75,10 @@ export function mountMeetingDocument(host: Host) {
 
   let meeting: MeetingDocument | null = null;
   let segments = new Map<number, LiveSegment>();
+  /** While the opened meeting is the one that records: its live text, the toggle "Ver original", and what listens to it. */
+  let live: { model: LiveModel; original: ReturnType<typeof originalToggle>; stop: () => void } | null = null;
+  let liveToken = 0;
+  const bridge = createBridge({ recording: async () => host.recording() });
   let editors = new Map<Section, SectionEditor>();
   let tasks: MeetingTask[] = [];
   let pending: MeetingChange = {};
@@ -492,27 +499,77 @@ export function mountMeetingDocument(host: Host) {
 
   function drawSegments(): void {
     if (!meeting) return;
-    const empty = segments.size === 0;
+    const now = live?.model;
+    const lines = now?.segments ?? segments;
+    const empty = lines.size === 0;
     transcriptEmpty.hidden = !empty;
     setText(transcriptEmpty, t(meeting.summaryOnly ? "docSourceGone" : "docTranscriptEmpty"));
-    const names = new Map(Object.entries(meeting.voices.names));
-    drawTranscript(turnsOf(segments.values()), {
-      translate: t, names, marked: markedIds(segments.values(), meeting.marks), proposals: new Map(Object.entries(meeting.voices.proposals)),
+    live?.original.draw();
+    const names = now ? now.names : new Map(Object.entries(meeting.voices.names));
+    const proposals = now ? now.proposals : new Map(Object.entries(meeting.voices.proposals));
+    const pictures = now ? now.pictures : meeting.pictures;
+    drawTranscript(now ? now.turns : turnsOf(lines.values()), {
+      translate: t, names, marked: markedIds(lines.values(), now ? now.marks : meeting.marks), proposals,
       // A voice is named here, in the transcript, by a person at this device. A window that controls another device only reads.
       onVoice: editable ? (turn, head) => {
         const voice = turn.speaker;
         if (!voice || !meeting) return;
         voices.open(head, {
           meeting: meeting.id, voice, label: speakerName(voice, t, names), name: names.get(voice) ?? null,
-          proposal: meeting.voices.proposals[voice] ?? null, quotes: quotesOf(turnsOf(segments.values()), voice),
-          applied: () => void refreshVoices().catch(failed),
+          proposal: proposals.get(voice) ?? null, quotes: quotesOf(now ? now.settledTurns : turnsOf(lines.values()), voice),
+          applied: next => now ? now.voicesEvent({ kind: "voices", meeting: meeting!.id, voices: next }) : void refreshVoices().catch(failed),
         });
       } : undefined,
-      pictures: meeting.pictures.length === 0 ? undefined : {
-        list: meeting.pictures, url: picture => desktop.meetingPictureUrl(meeting!.id, picture.id), caption: picture => pictureCaption(t, picture),
+      pictures: pictures.length === 0 ? undefined : {
+        list: pictures, url: picture => desktop.meetingPictureUrl(meeting!.id, picture.id), caption: picture => pictureCaption(t, picture),
         open: picture => openPicture(picture),
       },
     });
+  }
+
+  /** Stops following the live text of a recording. */
+  function stopLive(): void {
+    liveToken += 1;
+    live?.stop();
+    live = null;
+  }
+
+  /**
+   * When the opened meeting is the one that records, the transcript follows the live model like the live view: the provisional,
+   * the final and the formatted text, and "Ver original". It stops when the document closes or the recording ends, and then
+   * the meeting is read again from the vault.
+   */
+  async function follow(id: string): Promise<void> {
+    stopLive();
+    if (host.remote || host.recording()?.id !== id) return;
+    const mine = liveToken;
+    const model = new LiveModel();
+    model.load(await bridge.live());
+    if (mine !== liveToken || model.meeting !== id) return;
+    const original = originalToggle(model, t);
+    const off = model.onChange(() => drawSegments());
+    const unlisten = await bridge.subscribe({
+      transcript: event => model.transcript(event),
+      summary: () => {},
+      window: () => {},
+      voices: event => model.voicesEvent(event),
+      picture: event => model.pictureEvent(event),
+    });
+    const watch = window.setInterval(() => {
+      if (host.recording()?.id === id) return;
+      stopLive();
+      reload().catch(failed);
+    }, POLL_MS);
+    const stop = (): void => {
+      window.clearInterval(watch);
+      unlisten();
+      off();
+      original.root.remove();
+    };
+    if (mine !== liveToken) return stop();
+    live = { model, original, stop };
+    panel.querySelector(".doc-transcript-tools")!.prepend(original.root);
+    drawSegments();
   }
 
   /** The names changed (a voice was named, or two became one): the lines, the people and the proposals are read again. */
@@ -919,6 +976,7 @@ export function mountMeetingDocument(host: Host) {
       pending = {};
       docDirty = false;
       show(next);
+      void follow(id).catch(() => {});
     },
     /** Saves what is queued and drops the meeting from memory: the editors, the lines, and the summary. */
     async close(): Promise<void> {
@@ -926,6 +984,7 @@ export function mountMeetingDocument(host: Host) {
       window.clearInterval(poll);
       poll = 0;
       closeQuote();
+      stopLive();
       menuPopover.close();
       folderPopover.close();
       for (const editor of editors.values()) editor.destroy();

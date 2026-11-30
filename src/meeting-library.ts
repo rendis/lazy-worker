@@ -630,6 +630,7 @@ export function mountLibrary(host: Host) {
     folders: () => data.folders, settings: host.settings,
     back: () => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom),
     changed: () => void reload().catch(() => {}),
+    recording: () => state?.recording ?? null,
     gone: () => {
       void reload().then(() => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom));
     },
