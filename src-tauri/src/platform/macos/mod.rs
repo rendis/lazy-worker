@@ -25,6 +25,7 @@ mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
+mod helper_link;
 mod language_model;
 mod transcriber;
 mod user_session;
@@ -51,8 +52,8 @@ pub fn system() -> System {
         notifier: notifier::adapter(),
         clipboard: clipboard::adapter(),
         login_item: login_item::adapter(),
-        settings: settings::adapter(),
         web_page: web_page::adapter(),
+        settings: settings::adapter(),
         meeting_support,
         meeting_audio: meeting_audio::adapter(),
         meeting_screen: meeting_screen::adapter(),
