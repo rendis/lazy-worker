@@ -317,8 +317,8 @@ export type MeetingsState = {
   recording: { id: string; seconds: number; paused: boolean; warning: string | null } | null;
   models: { transcription: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState };
   plans: MeetingsPlans;
-  /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists. */
-  vault: { exists: boolean; locked: boolean; recovery: boolean };
+  /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
+  vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean };
 };
 /** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
 export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
@@ -1962,7 +1962,7 @@ export const desktop = {
     return {
       supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
       recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
-      vault: { exists: true, locked: previewLocked, recovery: previewRecovery },
+      vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false },
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
         transcription: { status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },

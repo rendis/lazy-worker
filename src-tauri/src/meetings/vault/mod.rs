@@ -43,6 +43,9 @@ use zeroize::Zeroizing;
 
 pub use records::{Meeting, Meta, PictureInfo, Proposal, Segment, Voiceprint, Voices, VoicesView};
 
+/// The vault has a recovery phrase and the Keychain no longer holds its key: a new file would lose the phrase without
+/// saying so. The person makes a new phrase first.
+pub const RECOVERY_LOST: Code = "recoveryLost";
 /// The vault is locked: unlock it first.
 pub const LOCKED: Code = "meetingsLocked";
 /// The Keychain has no key for the vault that is on disk. The recovery phrase can open it.
@@ -62,6 +65,8 @@ const RECOVERY_NAME: SecretName = SecretName { service: SERVICE, account: "recov
 const LIBRARY: u64 = 0;
 /// Seconds of system idle time after which "after 10 minutes idle" locks the vault.
 const IDLE_SECONDS: u64 = 600;
+/// Bytes of replaced records (old notes, summaries, properties) that start a compaction.
+const COMPACT_AFTER: u64 = 2 * 1024 * 1024;
 const UNLOCK_REASON: &str = "Open your meetings";
 
 /// Turns off core dumps for this process, so no key or transcript can reach a core file. Call it first in `main`.
@@ -78,6 +83,9 @@ pub struct VaultState {
     pub locked: bool,
     /// The vault has a recovery phrase.
     pub recovery: bool,
+    /// The file is damaged in the middle: the meetings before the damage open and read, nothing is written, and
+    /// nothing is deleted. Known only while the vault is open.
+    pub damaged: bool,
 }
 
 struct Unlocked {
@@ -107,6 +115,8 @@ pub struct Vault {
     gate: Mutex<()>,
     inner: Mutex<Option<Unlocked>>,
     recordings: Arc<AtomicUsize>,
+    /// A retention or compaction pass runs; a second one waits for the next minute.
+    maintaining: std::sync::atomic::AtomicBool,
     /// The passages that search decrypted, in memory only. `lock` clears them.
     search: search::Index,
 }
@@ -140,7 +150,7 @@ fn stored_key(secrets: &dyn SecretStore, name: SecretName) -> Result<Option<Secr
 impl Vault {
     /// The vault under `dir` (a folder inside the app's config folder, made 0700 at the first unlock).
     pub fn new(dir: PathBuf, secrets: Arc<dyn SecretStore>, verification: Arc<dyn UserVerification>, activity: Arc<dyn SessionActivity>) -> Self {
-        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), search: search::Index::default() }
+        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), maintaining: std::sync::atomic::AtomicBool::new(false), search: search::Index::default() }
     }
 
     /// A vault whose appends sync like a process kill needs, not like a power loss (the tests use it).
@@ -150,22 +160,29 @@ impl Vault {
         self
     }
 
+    /// The state of the open vault. A closure that panicked leaves it unknown: it is dropped (every key is wiped), the
+    /// poison is cleared so the next unlock works, and this call fails.
     fn guard(&self) -> Result<std::sync::MutexGuard<'_, Option<Unlocked>>, Code> {
-        self.inner.lock().map_err(|_| container::FAILED)
+        match self.inner.lock() {
+            Ok(inner) => Ok(inner),
+            Err(poisoned) => {
+                *poisoned.into_inner() = None;
+                self.inner.clear_poison();
+                self.search.clear();
+                Err(container::FAILED)
+            }
+        }
     }
 
     pub fn state(&self) -> VaultState {
         let exists = container::exists(&self.dir);
-        VaultState {
-            exists,
+        let (locked, damaged) = match self.inner.try_lock() {
+            Ok(inner) => (inner.is_none(), inner.as_ref().is_some_and(|unlocked| unlocked.container.is_damaged())),
             // A vault that is busy with a record is open. This runs under the lock of the app, so it never waits.
-            locked: match self.inner.try_lock() {
-                Ok(inner) => inner.is_none(),
-                Err(std::sync::TryLockError::WouldBlock) => false,
-                Err(_) => true,
-            },
-            recovery: exists && matches!(container::recovery_wrap(&self.dir), Ok(Some(_))),
-        }
+            Err(std::sync::TryLockError::WouldBlock) => (false, false),
+            Err(_) => (true, false),
+        };
+        VaultState { exists, locked, recovery: exists && matches!(container::recovery_wrap(&self.dir), Ok(Some(_))), damaged }
     }
 
     // ---- the lock ----
@@ -187,9 +204,9 @@ impl Vault {
 
     /// Drops every key and every property from memory. The next read asks again.
     pub fn lock(&self) {
-        if let Ok(mut inner) = self.inner.lock() {
-            *inner = None;
-        }
+        // A poisoned lock still drops the keys: the vault must lock whatever panicked before.
+        *self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.inner.clear_poison();
         // After the vault lock is let go: a search refresh holds the index and waits for the vault.
         self.search.clear();
     }
@@ -200,7 +217,7 @@ impl Vault {
         if !require_verification || self.recordings.load(Ordering::SeqCst) > 0 {
             return;
         }
-        let is_open = self.inner.lock().map(|inner| inner.is_some()).unwrap_or(false);
+        let is_open = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
         if is_open && (self.activity.screen_locked() || (relock == Relock::Idle10 && self.activity.idle_seconds() >= IDLE_SECONDS)) {
             self.lock();
         }
@@ -238,6 +255,39 @@ impl Vault {
             .ok()
             .flatten();
         due.is_some_and(|id| self.keep_only_summary(&id).is_ok())
+    }
+
+    /// The housekeeping of an open vault, once a minute and off the clock thread: retention first, and when nothing
+    /// is due, the compaction of old versions of edited records once they pass `COMPACT_AFTER`. One pass at a time.
+    pub fn maintain(&self, keep: Retention, now: u64) {
+        struct Done<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        if self.maintaining.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _done = Done(&self.maintaining);
+        if !self.expire(keep, now) {
+            self.compact();
+        }
+    }
+
+    /// Writes the file again without the old versions of replaced records (notes, summaries, properties) once they
+    /// hold `COMPACT_AFTER` bytes. Returns whether it did. Not during a recording, and never with the vault locked.
+    fn compact(&self) -> bool {
+        if self.recordings.load(Ordering::SeqCst) > 0 {
+            return false;
+        }
+        self.with(|unlocked| {
+            if unlocked.container.is_damaged() || unlocked.container.superseded_bytes(records::REPLACED) < COMPACT_AFTER {
+                return Ok(false);
+            }
+            self.rotate(unlocked, None).map(|()| true)
+        })
+        .unwrap_or(false)
     }
 
     /// Holds the vault open for one recording.
@@ -287,18 +337,28 @@ impl Vault {
     /// Makes the library meeting if it is missing, drops what deleted meetings left, and reads the properties.
     fn finish(&self, container: Container) -> Result<Unlocked, Code> {
         let mut unlocked = Unlocked { container, index: BTreeMap::new(), folders: Vec::new() };
-        if !unlocked.container.has_meeting(LIBRARY) {
-            unlocked.container.create_meeting(LIBRARY)?;
+        // A file that is damaged in the middle opens read-only: nothing is written and nothing is dropped.
+        if !unlocked.container.is_damaged() {
+            if !unlocked.container.has_meeting(LIBRARY) {
+                unlocked.container.create_meeting(LIBRARY)?;
+            }
+            // A crash after a delete destroyed its key and before the rewrite left records that nobody can open. Without
+            // the phrase's key in the Keychain the cleanup waits: the unreadable records stay and nothing is lost.
+            if unlocked.container.has_garbage() {
+                match self.rotate(&mut unlocked, None) {
+                    Err(RECOVERY_LOST) => {}
+                    other => other?,
+                }
+            }
         }
-        // A crash after a delete destroyed its key and before the rewrite left records that nobody can open.
-        if unlocked.container.has_garbage() {
-            self.rotate(&mut unlocked, None)?;
-        }
+        // A meeting whose properties cannot be read stays out of the library; the others open.
         for meeting in unlocked.container.meetings().into_iter().filter(|meeting| *meeting != LIBRARY) {
-            let meta = unlocked.container.read(meeting, &[records::META])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
-            unlocked.index.insert(meeting, meta);
+            if let Ok(mut found) = unlocked.container.read(meeting, &[records::META]) {
+                let meta = found.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
+                unlocked.index.insert(meeting, meta);
+            }
         }
-        unlocked.folders = unlocked.container.read(LIBRARY, &[records::FOLDERS])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
+        unlocked.folders = unlocked.container.read(LIBRARY, &[records::FOLDERS]).ok().and_then(|mut found| found.pop()).and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default();
         Ok(unlocked)
     }
 
@@ -313,16 +373,34 @@ impl Vault {
         Ok(Some(Recovery { salt, key }))
     }
 
-    /// Gives the file a new random vault key and drops the records of deleted meetings. With `rekey` one meeting
-    /// also gets a new meeting key and keeps only some kinds of records. The Keychain holds the new key before the
-    /// rename, and `unlock` finishes the step that follows it when a crash cut it.
+    /// The recovery key that a new file must carry. A file that has a phrase while the Keychain lost its key would lose
+    /// the phrase silently, so that is an error the person fixes by making a new phrase.
+    fn recovery_to_keep(&self) -> Result<Option<Recovery>, Code> {
+        let recovery = self.stored_recovery()?;
+        if recovery.is_none() && matches!(container::recovery_wrap(&self.dir), Ok(Some(_))) {
+            return Err(RECOVERY_LOST);
+        }
+        Ok(recovery)
+    }
+
+    /// Gives the file a new random vault key and drops the records of deleted meetings and the old versions of
+    /// replaced records. With `rekey` one meeting also gets a new meeting key and keeps only some kinds of records.
+    ///
+    /// Two phases for the vault key: the Keychain gets the new key beside the old one (`NEXT_NAME`) before the file
+    /// is written; the old key stays in `KEY_NAME` until the new file is renamed and the directory is flushed to the
+    /// drive. Only then does `KEY_NAME` change. `unlock` finishes the step when a crash cut it. If the file changed
+    /// and a step after it failed, the container is marked broken: `with` closes it, and the next unlock opens the
+    /// file from disk with whichever key opens it.
     fn rotate(&self, unlocked: &mut Unlocked, rekey: Option<(u64, &[u8])>) -> Result<(), Code> {
+        let recovery = self.recovery_to_keep()?;
         let next = SecretKey::random();
         self.secrets.set(NEXT_NAME, next.bytes())?;
-        let recovery = self.stored_recovery()?;
-        unlocked.container.rewrite(Rewrite { key: next.copy(), recovery, rekey })?;
-        self.secrets.set(KEY_NAME, next.bytes())?;
-        self.secrets.delete(NEXT_NAME)
+        unlocked.container.rewrite(Rewrite { key: next.copy(), recovery, rekey, supersede: records::REPLACED })?;
+        let promoted = self.secrets.set(KEY_NAME, next.bytes()).and_then(|()| self.secrets.delete(NEXT_NAME));
+        if promoted.is_err() {
+            unlocked.container.mark_broken();
+        }
+        promoted
     }
 
     // ---- the recovery phrase ----
@@ -351,7 +429,7 @@ impl Vault {
         if self.guard()?.is_some() {
             return Ok(());
         }
-        let phrase = bip39::Mnemonic::parse(words.trim()).map_err(|_| PHRASE_INVALID)?;
+        let phrase = bip39::Mnemonic::parse(words.trim().to_lowercase()).map_err(|_| PHRASE_INVALID)?;
         let entropy = Zeroizing::new(phrase.to_entropy());
         if !container::exists(&self.dir) {
             return Err(NO_RECOVERY);
@@ -374,7 +452,14 @@ impl Vault {
 
     fn with<T>(&self, work: impl FnOnce(&mut Unlocked) -> Result<T, Code>) -> Result<T, Code> {
         let mut inner = self.guard()?;
-        work(inner.as_mut().ok_or(LOCKED)?)
+        let result = work(inner.as_mut().ok_or(LOCKED)?);
+        // A rewrite that failed after its rename leaves a container that no longer matches the file: close it.
+        if inner.as_ref().is_some_and(|unlocked| unlocked.container.is_broken()) {
+            *inner = None;
+            drop(inner);
+            self.search.clear();
+        }
+        result
     }
 
     /// Starts a meeting and returns its id. The meeting is on disk at once, so a kill leaves it.
@@ -664,6 +749,8 @@ impl Vault {
             if !unlocked.container.has_meeting(meeting) {
                 return Err(crate::meetings::NOT_FOUND);
             }
+            // Before the key goes: a delete that cannot finish its rewrite must not leave the meeting half gone.
+            self.recovery_to_keep()?;
             unlocked.container.destroy_meeting(meeting)?;
             unlocked.index.remove(&meeting);
             self.rotate(unlocked, None)
@@ -679,9 +766,13 @@ impl Vault {
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             meta.summary_only = true;
             meta.waiting = false;
+            // The transcript goes first. A failure after it leaves a meeting without its transcript that still
+            // lacks the mark, and the next retention pass does the step again; the other order could mark a
+            // meeting done while its transcript stayed in the file.
+            self.rotate(unlocked, Some((meeting, records::SUMMARY_KEEPS)))?;
             unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
             unlocked.index.insert(meeting, meta);
-            self.rotate(unlocked, Some((meeting, records::SUMMARY_KEEPS)))
+            Ok(())
         })
     }
 }

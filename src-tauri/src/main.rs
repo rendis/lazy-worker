@@ -522,7 +522,9 @@ fn main() {
                 // "Guardar transcripciones": once a minute, an open vault drops the transcript of one meeting that is past its time.
                 if seconds % 60 == 0 {
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
-                    vault.expire(settings.keep_transcripts, now);
+                    // On a thread of its own: a rewrite copies the whole file and must not stall the tray.
+                    let vault = vault.clone();
+                    thread::spawn(move || vault.maintain(settings.keep_transcripts, now));
                 }
                 #[cfg(target_os = "macos")]
                 {

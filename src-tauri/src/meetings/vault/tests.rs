@@ -5,7 +5,7 @@ use super::*;
 use crate::meetings::settings::Retention;
 use crate::platform::{fake, VERIFY_DENIED};
 use serde_json::json;
-use std::{fs, path::Path, sync::atomic::Ordering, time::Duration};
+use std::{fs, path::Path, sync::atomic::Ordering, sync::Mutex, time::Duration};
 
 /// A folder for one test, removed when the test ends.
 struct TempFolder(PathBuf);
@@ -114,7 +114,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[test]
 fn a_locked_vault_answers_locked_and_opens_only_after_the_person_proves_themselves() {
     let f = Fixture::new("lock");
-    assert_eq!(f.vault.state(), VaultState { exists: false, locked: true, recovery: false });
+    assert_eq!(f.vault.state(), VaultState { exists: false, locked: true, recovery: false, damaged: false });
     assert_eq!(f.vault.list(&Filter::default()).unwrap_err(), LOCKED);
 
     *f.verification.answer.lock().unwrap() = Err(VERIFY_DENIED);
@@ -124,7 +124,7 @@ fn a_locked_vault_answers_locked_and_opens_only_after_the_person_proves_themselv
     *f.verification.answer.lock().unwrap() = Ok(());
     f.vault.unlock(true).unwrap();
     assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
-    assert_eq!(f.vault.state(), VaultState { exists: true, locked: false, recovery: false });
+    assert_eq!(f.vault.state(), VaultState { exists: true, locked: false, recovery: false, damaged: false });
     // An open vault does not ask again.
     f.vault.unlock(true).unwrap();
     assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
@@ -357,7 +357,7 @@ fn a_crash_after_the_rename_and_before_the_keychain_write_loses_nothing() {
     f.secrets.set(NEXT_NAME, next.bytes()).unwrap();
     {
         let mut inner = f.vault.guard().unwrap();
-        inner.as_mut().unwrap().container.rewrite(Rewrite { key: next.copy(), recovery: None, rekey: None }).unwrap();
+        inner.as_mut().unwrap().container.rewrite(Rewrite { key: next.copy(), recovery: None, rekey: None, supersede: &[] }).unwrap();
     }
     assert_ne!(f.key(), next.bytes().to_vec(), "the Keychain item of the vault key is still the old one");
     f.restart();
@@ -497,13 +497,102 @@ fn the_container_recovers_from_a_torn_tail_and_only_from_a_torn_tail() {
     drop(container);
     assert_eq!(reopen(&folder, &key).unwrap().torn_bytes, 0);
 
-    // Damage in the middle is not a torn write: the open stops and the file keeps every byte.
-    let path = folder.path().join(container::FILE_NAME);
+}
+
+/// A container with meeting 1 (a key and three segments, four blocks) and meeting 2 (a key and one segment).
+fn two_meetings(name: &str) -> (TempFolder, Vec<u8>, PathBuf) {
+    let folder = TempFolder::new(name);
+    let (mut container, key) = container_in(&folder);
+    container.create_meeting(1).unwrap();
+    for index in 0..3u8 {
+        container.append(1, records::SEGMENT, &[index; 20]).unwrap();
+    }
+    container.create_meeting(2).unwrap();
+    container.append(2, records::SEGMENT, b"two").unwrap();
+    let path = container.path().to_path_buf();
+    drop(container);
+    (folder, key, path)
+}
+
+const BLOCK: usize = 4096;
+
+#[test]
+fn damage_in_the_middle_opens_what_comes_before_it_read_only_and_deletes_nothing() {
+    let (folder, key, path) = two_meetings("damage");
     let mut bytes = fs::read(&path).unwrap();
-    bytes[256 + 4 + 30] ^= 1;
+    // The header of the key record of meeting 2.
+    bytes[256 + 4 * BLOCK + 4 + 30] ^= 1;
     fs::write(&path, &bytes).unwrap();
-    assert_eq!(reopen(&folder, &key).err(), Some(container::CORRUPT));
+    let mut container = reopen(&folder, &key).unwrap();
+    assert!(container.is_damaged());
+    assert_eq!(container.read(1, &[records::SEGMENT]).unwrap().len(), 3, "the records before the damage read");
+    assert!(!container.has_meeting(2));
+    assert_eq!(container.append(1, records::SEGMENT, b"x"), Err(container::READ_ONLY));
+    assert_eq!(container.create_meeting(3), Err(container::READ_ONLY));
+    assert_eq!(container.rewrite(Rewrite { key: SecretKey::random(), recovery: None, rekey: None, supersede: &[] }), Err(container::READ_ONLY));
+    drop(container);
+    assert_eq!(fs::read(&path).unwrap(), bytes, "the file keeps every byte");
+}
+
+#[test]
+fn a_whole_last_record_that_fails_is_damage_and_not_a_torn_write() {
+    let (folder, key, path) = two_meetings("whole-last");
+    let mut bytes = fs::read(&path).unwrap();
+    let last = bytes.len() - BLOCK;
+    bytes[last + 4 + 30] ^= 1;
+    fs::write(&path, &bytes).unwrap();
+    let container = reopen(&folder, &key).unwrap();
+    assert!(container.is_damaged() && container.torn_bytes == 0);
     assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn a_length_that_disagrees_with_the_authenticated_header_is_damage() {
+    let (folder, key, path) = two_meetings("length");
+    let mut bytes = fs::read(&path).unwrap();
+    // Shorten the length prefix of the last record by one block: it would have cut the file silently.
+    let last = bytes.len() - BLOCK;
+    bytes[last..last + 4].copy_from_slice(&((BLOCK * 2 - 4) as u32).to_le_bytes());
+    bytes.extend(vec![0u8; BLOCK]);
+    fs::write(&path, &bytes).unwrap();
+    let container = reopen(&folder, &key).unwrap();
+    assert!(container.is_damaged());
+    assert_eq!(fs::read(&path).unwrap().len(), bytes.len());
+}
+
+#[test]
+fn a_length_that_no_writer_makes_is_damage_and_never_cuts_the_rest_of_the_file() {
+    let (folder, key, path) = two_meetings("odd-length");
+    let mut bytes = fs::read(&path).unwrap();
+    // A flipped bit in the length of a middle record: not a multiple of a block.
+    bytes[256 + BLOCK..256 + BLOCK + 4].copy_from_slice(&((10 * BLOCK + 3) as u32).to_le_bytes());
+    fs::write(&path, &bytes).unwrap();
+    let mut container = reopen(&folder, &key).unwrap();
+    assert!(container.is_damaged() && container.torn_bytes == 0);
+    assert_eq!(container.append(1, records::SEGMENT, b"x"), Err(container::READ_ONLY));
+    drop(container);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn a_rewrite_drops_old_versions_of_replaced_records_and_keeps_the_newest() {
+    let folder = TempFolder::new("supersede");
+    let (mut container, key) = container_in(&folder);
+    container.create_meeting(1).unwrap();
+    for version in 0..5u8 {
+        container.append(1, records::NOTES, &[version; 30]).unwrap();
+        container.append(1, records::SEGMENT, &[version; 30]).unwrap();
+    }
+    assert_eq!(container.superseded_bytes(records::REPLACED), 4 * BLOCK as u64);
+    let newest_before = container.newest(&[records::NOTES, records::SEGMENT]);
+    container.rewrite(Rewrite { key: SecretKey::random(), recovery: None, rekey: None, supersede: records::REPLACED }).unwrap();
+    assert_eq!(container.superseded_bytes(records::REPLACED), 0);
+    let notes = container.read(1, &[records::NOTES]).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].2.as_slice(), &[4u8; 30]);
+    assert_eq!(container.read(1, &[records::SEGMENT]).unwrap().len(), 5, "segments are not replaced");
+    assert_eq!(container.newest(&[records::NOTES, records::SEGMENT]), newest_before, "the search index sees no change");
+    let _ = key;
 }
 
 #[test]
@@ -753,4 +842,160 @@ fn a_folder_tree_from_the_webview_is_checked() {
     assert!(Folder::validate_tree(&[folder("a", Some("missing"))]).is_err());
     assert!(Folder::validate_tree(&[folder("a", None), folder("a", None)]).is_err(), "two with one id");
     assert!(Folder::validate_tree(&[Folder { id: "a".into(), name: "  ".into(), parent: None }]).is_err());
+}
+
+// ---- the review fixes (V1 to V14) ----
+
+/// A Keychain whose writes of one item fail while armed.
+#[derive(Default)]
+struct Flaky {
+    inner: fake::Secrets,
+    fail_set: Mutex<Option<&'static str>>,
+}
+
+impl crate::platform::SecretStore for Flaky {
+    fn get(&self, name: SecretName) -> Result<Option<crate::platform::Secret>, Code> {
+        self.inner.get(name)
+    }
+
+    fn set(&self, name: SecretName, value: &[u8]) -> Result<(), Code> {
+        if *self.fail_set.lock().unwrap() == Some(name.account) {
+            return Err("secretStoreFailed");
+        }
+        self.inner.set(name, value)
+    }
+
+    fn has(&self, name: SecretName) -> Result<bool, Code> {
+        self.inner.has(name)
+    }
+
+    fn delete(&self, name: SecretName) -> Result<(), Code> {
+        self.inner.delete(name)
+    }
+}
+
+fn flaky_vault(name: &str) -> (TempFolder, Arc<Flaky>, Vault) {
+    let folder = TempFolder::new(name);
+    let secrets = Arc::new(Flaky::default());
+    let vault = Vault::new(folder.path().join("meetings"), secrets.clone(), Arc::new(fake::Verification::default()), Arc::new(fake::SessionActivity::default())).quick();
+    (folder, secrets, vault)
+}
+
+const DAY: u64 = 86_400;
+
+#[test]
+fn a_keep_only_summary_that_failed_before_the_rewrite_is_not_marked_and_is_tried_again() {
+    let (_folder, secrets, vault) = flaky_vault("v1-before");
+    vault.unlock(false).unwrap();
+    let id = vault.create_meeting(Meta { started_at: 0, seconds: 60, ..Meta::default() }).unwrap();
+    vault.append_segment(&id, &segment(1, 0, "spoken")).unwrap();
+    vault.put_summary(&id, &json!({"text": "kept"})).unwrap();
+    *secrets.fail_set.lock().unwrap() = Some("vault-key-next");
+    assert!(vault.keep_only_summary(&id).is_err());
+    let meeting = vault.read(&id).unwrap();
+    assert!(!meeting.summary_only && meeting.segments.len() == 1, "nothing changed");
+    *secrets.fail_set.lock().unwrap() = None;
+    assert!(vault.expire(Retention::Days7, 30 * DAY), "the next pass does it");
+    let done = vault.read(&id).unwrap();
+    assert!(done.summary_only && done.segments.is_empty());
+}
+
+#[test]
+fn a_failure_after_the_rename_closes_the_vault_and_the_next_unlock_opens_the_new_file() {
+    let (_folder, secrets, vault) = flaky_vault("v3-after");
+    vault.unlock(false).unwrap();
+    let (gone, kept) = (vault.create_meeting(Meta::default()).unwrap(), vault.create_meeting(Meta { title: "kept".into(), ..Meta::default() }).unwrap());
+    vault.append_segment(&kept, &segment(1, 0, "x")).unwrap();
+    *secrets.fail_set.lock().unwrap() = Some("vault-key");
+    assert!(vault.delete(&gone).is_err());
+    assert!(vault.state().locked, "a container that no longer matches its file is closed");
+    assert_eq!(vault.read(&kept).err(), Some(LOCKED));
+    *secrets.fail_set.lock().unwrap() = None;
+    vault.unlock(false).unwrap();
+    assert_eq!(vault.read(&kept).unwrap().segments.len(), 1);
+    assert_eq!(vault.read(&gone).err(), Some(crate::meetings::NOT_FOUND));
+    assert!(secrets.inner.get(NEXT_NAME).unwrap().is_none(), "the step is finished");
+}
+
+#[test]
+fn a_vault_with_a_damaged_middle_opens_read_only_and_says_so() {
+    let mut f = Fixture::new("v4");
+    let open = f.open();
+    let first = open.meeting("first");
+    f.vault.append_segment(&first, &segment(1, 0, "x")).unwrap();
+    let second = open.meeting("second");
+    f.vault.lock();
+    let second_at = Container::open(&f.folder.path().join("meetings"), SecretKey::from_slice(&f.key()).unwrap(), false).unwrap().first_offset_of(u64::from_str_radix(&second, 16).unwrap()).unwrap();
+    let mut bytes = fs::read(f.file()).unwrap();
+    bytes[second_at as usize + 4 + 30] ^= 1;
+    fs::write(f.file(), &bytes).unwrap();
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    assert!(f.vault.state().damaged);
+    assert_eq!(f.vault.read(&first).unwrap().segments.len(), 1);
+    assert_eq!(f.vault.append_segment(&first, &segment(2, 0, "y")), Err(container::READ_ONLY));
+    assert_eq!(f.vault.create_meeting(Meta::default()).err(), Some(container::READ_ONLY));
+    f.vault.lock();
+    assert_eq!(fs::read(f.file()).unwrap(), bytes, "nothing was deleted or changed");
+}
+
+#[test]
+fn old_versions_of_edited_records_are_compacted_once_they_pass_the_threshold() {
+    let f = Fixture::new("v7");
+    let open = f.open();
+    let id = open.meeting("edited");
+    f.vault.append_segment(&id, &segment(1, 0, "spoken")).unwrap();
+    for version in 0..(COMPACT_AFTER as usize / 4096 + 10) {
+        f.vault.put_notes(&id, &format!("notes {version}")).unwrap();
+    }
+    let big = fs::metadata(f.file()).unwrap().len();
+    f.vault.maintain(Retention::Always, 0);
+    let small = fs::metadata(f.file()).unwrap().len();
+    assert!(small < big / 10, "{small} < {big}");
+    let meeting = f.vault.read(&id).unwrap();
+    assert!(meeting.notes.starts_with("notes ") && meeting.segments.len() == 1);
+    f.vault.maintain(Retention::Always, 0);
+    assert_eq!(fs::metadata(f.file()).unwrap().len(), small, "nothing left to compact");
+}
+
+#[test]
+fn a_panic_inside_the_vault_does_not_keep_it_from_locking_or_unlocking() {
+    let f = Fixture::new("v8");
+    let id = f.open().meeting("a");
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(|| f.vault.with(|_| -> Result<(), Code> { panic!("a closure that fails") }));
+        assert!(handle.join().is_err());
+    });
+    f.vault.lock();
+    assert!(f.vault.state().locked, "the keys are gone");
+    f.vault.unlock(false).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().item.title, "a");
+}
+
+#[test]
+fn a_recovery_phrase_typed_with_capitals_works() {
+    let mut f = Fixture::new("v14-case");
+    let id = f.open().meeting("kept");
+    let phrase = f.vault.create_recovery_phrase().unwrap();
+    f.restart();
+    f.secrets.delete(KEY_NAME).unwrap();
+    f.vault.recover(&format!("  {}  ", phrase.to_uppercase())).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().item.title, "kept");
+}
+
+#[test]
+fn a_lost_recovery_item_stops_a_new_file_instead_of_dropping_the_phrase() {
+    let f = Fixture::new("v14-lost");
+    let open = f.open();
+    let (kept, other) = (open.meeting("kept"), open.meeting("other"));
+    f.vault.create_recovery_phrase().unwrap();
+    f.secrets.delete(RECOVERY_NAME).unwrap();
+    assert_eq!(f.vault.delete(&other), Err(RECOVERY_LOST));
+    assert_eq!(f.vault.read(&other).unwrap().item.title, "other", "nothing was destroyed");
+    assert!(f.vault.state().recovery, "the phrase is still in the file");
+    // A new phrase puts the Keychain item back, and the delete goes through.
+    f.vault.create_recovery_phrase().unwrap();
+    f.vault.delete(&other).unwrap();
+    assert!(f.vault.state().recovery);
+    assert_eq!(f.vault.read(&kept).unwrap().item.title, "kept");
 }
