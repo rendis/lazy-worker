@@ -372,3 +372,42 @@ fn the_summary_instructions_are_bounded_and_the_original_is_the_default() {
     assert!(with("x".repeat(super::prompt::MAX_INSTRUCTIONS + 1)).is_err());
     assert!(with("bad\u{0}text".into()).is_err());
 }
+
+/// The text that the formatting asked the local model, for each pass.
+fn format_with(words: &[&str]) -> Vec<String> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let f = fixture(move |parts| {
+        seen.lock().unwrap().push(parts.iter().map(|part| part.text.as_str()).collect::<String>());
+        Ok("[1] You: Hola a todos, empezamos.".into())
+    });
+    f.rig.settings.lock().unwrap().format.engine = Choice::Local;
+    f.rig.settings.lock().unwrap().live_summary_seconds = 0;
+    f.rig.models.pretend_local();
+    f.vault.put_glossary(&words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()).unwrap();
+    let lines = vec![segment(1, "you", "hola a todos empezamos")];
+    let id = meeting(&f, &lines);
+    f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state: "loading" });
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: lines });
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::Formatted { .. })));
+    f.summaries.observe(&transcribe::Event::State { meeting: id, state: "unavailable" });
+    let sent = asked.lock().unwrap().clone();
+    sent
+}
+
+#[test]
+fn the_words_of_the_person_reach_the_formatting_as_context_and_an_empty_list_changes_nothing() {
+    let with = format_with(&["Kubernetes", "Laura Pérez"]);
+    assert!(!with.is_empty());
+    let text = &with[0];
+    assert!(text.contains("THE PERSON'S WORDS"), "{text}");
+    assert!(text.contains("Kubernetes\nLaura Pérez"), "the words are data, one on each line: {text}");
+    assert!(text.contains("only when the context makes it clear") && text.contains("Never invent"), "{text}");
+
+    let without = format_with(&[]);
+    assert!(!without.is_empty());
+    assert!(!without[0].contains("THE PERSON'S WORDS") && !without[0].contains("6."), "{}", without[0]);
+    // The same prompt as before the words existed: the rules end at 5, and the lines follow the instructions.
+    assert_eq!(prompt::format(&[], &["[1] You: hola".into()], &[]).parts.len(), 5);
+    assert_eq!(prompt::format(&[], &["[1] You: hola".into()], &["Laura".into()]).parts.len(), 8);
+}

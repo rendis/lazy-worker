@@ -217,7 +217,7 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
 
     // 1. Noise alone, a chunk as long as the chunker makes it. A gate on energy sends this to Whisper.
     let started = Instant::now();
-    let heard = session.hear(&noise(25.0, 0.08), language, true).unwrap();
+    let heard = session.hear(&noise(25.0, 0.08), language, true, "").unwrap();
     eprintln!(
         "NOISE 25 s (amplitude 0.08): {} phrases {:?}, {} voices, {:.2} s",
         heard.phrases.len(),
@@ -231,7 +231,7 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
     let lead = 3.0;
     let chunk = [silence(lead), speech.to_vec(), noise(6.0, 0.08)].concat();
     for round in 1..=2 {
-        let heard = session.hear(&chunk, language, true).unwrap();
+        let heard = session.hear(&chunk, language, true, "").unwrap();
         let spoken: Vec<_> = heard.phrases.iter().map(|p| (p.start_ms, p.end_ms, p.text.chars().take(30).collect::<String>())).collect();
         eprintln!("SPEECH after 3 s of silence, then 6 s of noise, round {round}: {spoken:?}");
         assert!(!heard.phrases.is_empty());
@@ -253,14 +253,14 @@ fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_
     // 1. One quick reading for windows of 2, 4, 8 seconds, twice each (the first one warms the graph up).
     let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).expect("the helper starts");
     let language = crate::platform::Language::Auto;
-    session.hear(&english[..3 * SAMPLE_RATE as usize], language, false).unwrap();
+    session.hear(&english[..3 * SAMPLE_RATE as usize], language, false, "").unwrap();
     for seconds in [2usize, 4, 8] {
         let window = &english[..(seconds * SAMPLE_RATE as usize).min(english.len())];
         let mut best = f64::MAX;
         let mut text = String::new();
         for _ in 0..2 {
             let started = Instant::now();
-            text = session.hear_now(window, language).unwrap();
+            text = session.hear_now(window, language, "").unwrap();
             best = best.min(started.elapsed().as_secs_f64());
         }
         eprintln!("QUICK READING of {seconds} s: {best:.2} s (RTF {:.2}) -> {text}", best / seconds as f64);

@@ -31,10 +31,15 @@ pub const VOICES: u8 = 11;
 /// `SEGMENT` record stays the real text, and the summary cites its id. A later record with the same id replaces the earlier.
 pub const FORMATTED: u8 = 12;
 
+/// The voiceprint of the person at this device ("Tu voz"), in the library. It is not a known voice: no name list, no
+/// meeting ever reads it as one. Deleting it rewrites the library under a new key (`Vault::delete_owner_voice`).
+pub const OWNER_VOICE: u8 = 13;
+/// The words of the person's meetings ("Palabras de tus reuniones"), in the library: a list of short texts.
+pub const GLOSSARY: u8 = 14;
+
 /// The kinds whose newer record replaces the older ones. A rewrite keeps only the newest of each, so text that the
 /// person edited away does not stay in the file under the meeting's key.
-pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, VOICES, EMBEDDINGS, FOLDERS];
-
+pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, VOICES, EMBEDDINGS, FOLDERS, OWNER_VOICE, GLOSSARY];
 /// What stays of a meeting when only its summary is kept.
 /// The vectors of search go: some were made from the transcript, and search makes new ones from what stays.
 pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES];

@@ -28,6 +28,9 @@ pub const MAX_PHRASES: usize = 512;
 pub const MAX_VOICES: usize = 16;
 /// The most face scores one answer may hold.
 pub const MAX_FACES: usize = 256;
+/// The longest prompt that a request may carry (the words of the person that help Whisper, `Request::Transcribe`). Whisper
+/// keeps at most half of its text context for the prompt (224 tokens), so a long one is cut by the model anyway.
+pub const MAX_PROMPT: usize = 400;
 /// The size of a speaker embedding. The helper checks the model against it.
 pub const MAX_EMBEDDING: usize = 1024;
 
@@ -81,11 +84,15 @@ impl Language {
 pub enum Request {
     /// Writes down one chunk of 16 kHz mono audio (the samples follow the JSON). With `voices`, the helper also
     /// separates the speakers of the chunk.
-    Transcribe { language: Language, voices: bool },
+    Transcribe { language: Language, voices: bool, #[serde(default)] prompt: String },
     /// A quick, provisional reading of the audio of a phrase that is still being said (a sliding window, the idea of
     /// whisper.cpp's `stream` example). The answer is `Heard` with the words and no voices. It never changes the language
     /// of the meeting, and the app never stores it.
-    Provisional { language: Language },
+    Provisional { language: Language, #[serde(default)] prompt: String },
+    /// Measures the voice of the person from audio of their microphone alone (the audio follows the JSON): the answer is
+    /// `Heard` with no phrases and one voice, whose embedding is the average over its speech and whose `speech_ms` is how
+    /// much speech it holds. The app asks for a retry when that is too little.
+    Enroll,
     /// The helper ends.
     Quit,
 }
@@ -188,6 +195,13 @@ pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
     if audio.len() % 4 != 0 || audio.len() / 4 > MAX_SAMPLES {
         return Err(bad("audio"));
     }
+    let prompt = match &request {
+        Request::Transcribe { prompt, .. } | Request::Provisional { prompt, .. } => prompt.len(),
+        _ => 0,
+    };
+    if prompt > MAX_PROMPT {
+        return Err(bad("prompt"));
+    }
     let samples = audio.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     Ok((request, samples))
 }
@@ -257,14 +271,14 @@ mod tests {
 
     #[test]
     fn a_request_round_trips_with_its_audio() {
-        let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), voices: true };
+        let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), voices: true, prompt: "Laura, Zoom".into() };
         let bytes = encode_request(&request, &[0.0, 0.5, -1.0]).unwrap();
         assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.0, 0.5, -1.0]));
     }
 
     #[test]
     fn a_provisional_request_round_trips_with_its_audio() {
-        let request = Request::Provisional { language: Language::Es };
+        let request = Request::Provisional { language: Language::Es, prompt: String::new() };
         let bytes = encode_request(&request, &[0.25, -0.5]).unwrap();
         assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.25, -0.5]));
     }
@@ -292,6 +306,9 @@ mod tests {
         bytes.push(0);
         assert!(decode_request(&bytes).is_err(), "audio is whole samples");
         assert!(encode_request(&Request::Quit, &vec![0.0; MAX_SAMPLES + 1]).is_err());
+        let long = Request::Provisional { language: Language::Es, prompt: "a".repeat(MAX_PROMPT + 1) };
+        assert!(decode_request(&encode_request(&long, &[]).unwrap()).is_err(), "a prompt is bounded");
+        assert_eq!(decode_request(&encode_request(&Request::Enroll, &[0.5]).unwrap()).unwrap(), (Request::Enroll, vec![0.5]));
     }
 
     #[test]

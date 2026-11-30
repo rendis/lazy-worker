@@ -67,7 +67,7 @@ fn the_real_local_model_formats_and_summarizes_a_short_meeting() {
     // Live formatting of the first lines, with the tail empty.
     let lines: Vec<String> = segments[..3].iter().map(|segment| line(segment, &Default::default())).collect();
     let started = Instant::now();
-    let formatted = session.complete(&prompt::format(&[], &lines).local_parts(), 600).expect("a formatting pass");
+    let formatted = session.complete(&prompt::format(&[], &lines, &[]).local_parts(), 600).expect("a formatting pass");
     eprintln!("formatting pass ({} prompt tokens, {} output tokens): {:.1} s\n{}", formatted.prompt_tokens, formatted.output_tokens, started.elapsed().as_secs_f32(), formatted.text);
     let asked: HashSet<u64> = [1, 2, 3].into();
     let found = prompt::parse_formatted(&formatted.text, &asked);

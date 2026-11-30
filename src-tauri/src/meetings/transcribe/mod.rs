@@ -38,6 +38,7 @@ use super::{
     vault::{Segment, Vault, Voiceprint},
 };
 use crate::platform::{Code, Heard, Language, Listening, ModelFiles, Transcriber};
+use super::glossary;
 use chunker::{Chunk, Chunker};
 use serde::Serialize;
 use std::{
@@ -201,6 +202,10 @@ impl Transcription {
         };
         events(Event::State { meeting: meeting.to_owned(), state: "ready" });
         let mut ledger = Ledger::default();
+        // The voice of the person and the words of their meetings, read once from the vault. None of them is a reason to
+        // stop: a meeting with no print labels the microphone "you", and with no words gives the model no prompt.
+        ledger.enrolled = self.vault.owner_voice().ok().flatten().map(|embedding| voices::Enrolled { id: YOU.to_owned(), embedding }).into_iter().collect();
+        let prompt = glossary::prompt(&self.vault.glossary().unwrap_or_default());
         let mut failures = 0;
         // What each channel shows as provisional text now, so a repeat is not sent twice.
         let mut shown: [String; 2] = Default::default();
@@ -210,7 +215,7 @@ impl Transcription {
                 Job::Glance(glance) => {
                     let started = Instant::now();
                     // A failed quick reading is only a missing preview: the final pass tells the person if the helper is gone.
-                    if let Ok(text) = session.hear_now(&glance.samples, language) {
+                    if let Ok(text) = session.hear_now(&glance.samples, language, &prompt) {
                         let text = text.trim().to_owned();
                         let at = channel(glance.speaker);
                         if shown[at] != text {
@@ -233,7 +238,8 @@ impl Transcription {
             // A short phrase waits a little for the next one of its speaker; one that waited long enough goes now.
             let due = ledger.release(chunk.start_ms);
             self.keep(meeting, &mut ledger, due, events, &warn);
-            let heard = session.hear(&chunk.samples, language, speaker == Speaker::Others);
+            // With a voice enrolled the microphone is measured too, so a phrase of someone else in the room is not "you".
+            let heard = session.hear(&chunk.samples, language, speaker == Speaker::Others || !ledger.enrolled.is_empty(), &prompt);
             pace.waiting.fetch_sub(1, Ordering::AcqRel);
             match heard {
                 Ok(heard) => {
@@ -399,6 +405,8 @@ struct Ledger {
     written: HashMap<u64, Written>,
     /// A short phrase at the end of a chunk, for each channel, that waits for the next phrase of its speaker.
     held: [Option<Draft>; 2],
+    /// The voices that the person enrolled ("you"). A sound that matches one is that voice, on any channel.
+    enrolled: Vec<voices::Enrolled>,
 }
 
 /// How a segment came to be: the live voice and the measured sound behind it, and the speaker as it was written.
@@ -457,8 +465,16 @@ impl Ledger {
     fn segments(&mut self, speaker: Speaker, chunk: &Chunk, heard: Heard) -> Vec<Segment> {
         let length = chunk.samples.len() as u64 * 1000 / crate::platform::SAMPLE_RATE as u64;
         let mut local: HashMap<u32, Option<voices::Pick>> = HashMap::new();
-        if speaker == Speaker::Others {
+        // The voices of the chunk that sound like the person's enrolled voice.
+        let mut mine: HashSet<u32> = HashSet::new();
+        // The meeting channel always has its voices measured. The microphone does when a voice is enrolled: it may hold
+        // several people of a room, and the enrolled one is "you".
+        if speaker == Speaker::Others || !self.enrolled.is_empty() {
             for voice in &heard.voices {
+                if voices::identify(&voice.embedding, &self.enrolled).is_some() {
+                    mine.insert(voice.id);
+                    continue;
+                }
                 let pick = self.book.pick(&voice.embedding, voice.speech_ms);
                 if pick.is_some_and(|pick| pick.new) {
                     self.new_voices.extend(pick.map(|pick| pick.index));
@@ -477,13 +493,16 @@ impl Ledger {
             if text.is_empty() || drafts.last().is_some_and(|last| last.text == text) {
                 continue;
             }
+            let pick = phrase.voice.and_then(|id| local.get(&id).copied().flatten());
             let (live, observation) = match speaker {
-                Speaker::You => (Some(YOU.to_owned()), None),
+                _ if phrase.voice.is_some_and(|id| mine.contains(&id)) => (Some(YOU.to_owned()), None),
+                // The microphone is "you" unless the chunk measured another voice in the room.
+                Speaker::You => match pick {
+                    Some(pick) => (Some(self.book.id(self.book.resolve(pick.index)).to_owned()), pick.observation),
+                    None => (Some(YOU.to_owned()), None),
+                },
                 // A voice that was too short to measure, or a chunk with no voices, belongs to who spoke last.
-                Speaker::Others => {
-                    let pick = phrase.voice.and_then(|id| local.get(&id).copied().flatten());
-                    (pick.map(|pick| pick.index).or(self.book.last()).map(|index| self.book.id(self.book.resolve(index)).to_owned()), pick.and_then(|pick| pick.observation))
-                }
+                Speaker::Others => (pick.map(|pick| pick.index).or(self.book.last()).map(|index| self.book.id(self.book.resolve(index)).to_owned()), pick.and_then(|pick| pick.observation)),
             };
             let start = phrase.start_ms.min(length);
             let (start_ms, end_ms) = (chunk.start_ms + start, chunk.start_ms + phrase.end_ms.clamp(start, length));

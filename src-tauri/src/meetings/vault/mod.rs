@@ -604,12 +604,41 @@ impl Vault {
                 return Err(crate::meetings::NOT_FOUND);
             }
             kept.retain(|print| print.id != voice);
-            self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS])))?;
+            self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::OWNER_VOICE])))?;
             for print in &kept {
                 unlocked.container.append(LIBRARY, records::VOICEPRINT, &records::encode(print))?;
             }
             Ok(())
         })
+    }
+
+    /// The voice of the person at this device, as the embedding that enrollment measured. It is a unit vector and never
+    /// leaves the device. The newest one wins.
+    pub fn put_owner_voice(&self, embedding: &[f32]) -> Result<(), Code> {
+        let print = Voiceprint { id: "you".into(), name: None, embedding: embedding.to_vec() };
+        self.with(|unlocked| unlocked.container.append(LIBRARY, records::OWNER_VOICE, &records::encode(&print)))
+    }
+
+    pub fn owner_voice(&self) -> Result<Option<Vec<f32>>, Code> {
+        self.with(|unlocked| {
+            let mut found = unlocked.container.read(LIBRARY, &[records::OWNER_VOICE])?;
+            Ok(found.pop().and_then(|(_, _, data)| records::decode::<Voiceprint>(&data)).map(|print| print.embedding).filter(|embedding| !embedding.is_empty()))
+        })
+    }
+
+    /// Forgets the voice of the person. The file keeps every version of a record, so the library is written again under a
+    /// new key without it (the same way `delete_known_voice` does). Nothing else of the library changes.
+    pub fn delete_owner_voice(&self) -> Result<(), Code> {
+        self.with(|unlocked| self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS, records::GLOSSARY, records::VOICEPRINT]))))
+    }
+
+    /// The words of the person's meetings. The newest list wins.
+    pub fn put_glossary(&self, words: &[String]) -> Result<(), Code> {
+        self.with(|unlocked| unlocked.container.append(LIBRARY, records::GLOSSARY, &records::encode(&words.to_vec())))
+    }
+
+    pub fn glossary(&self) -> Result<Vec<String>, Code> {
+        self.with(|unlocked| Ok(unlocked.container.read(LIBRARY, &[records::GLOSSARY])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default()))
     }
 
     /// The voices of a meeting, or the known ones when `id` is none. The newest record of each voice wins.

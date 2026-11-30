@@ -3,6 +3,7 @@
 
 use crate::meetings::{
     engine::Prompt,
+    glossary,
     settings::SummaryLanguage,
     vault::Segment,
 };
@@ -242,11 +243,20 @@ pub fn merge(style: &Style, parts: &[Summary]) -> Prompt {
 }
 
 /// The live formatting of new lines: capitals, punctuation and lists, one line out for each line in, with the same id.
-pub fn format(tail: &[String], new: &[String]) -> Prompt {
-    let system = format!(
+pub fn format(tail: &[String], new: &[String], words: &[String]) -> Prompt {
+    let mut system = format!(
         "You format a meeting transcript, a few lines at a time. The program stores what you write.\n\n{DATA}\n\nEach line is \"[id] speaker: words\". Rules:\n1. Write each NEW LINE once, in the same order, starting with its own \"[id] speaker:\" exactly as given.\n2. Fix capital letters and punctuation. Keep every word and the language each person speaks. Do not translate, summarize, add or drop content.\n3. When a person lists items (first, second; uno, dos), put each item on its own line that starts with \"- \", after the line.\n4. A line may start or end in the middle of a sentence. Do not add a period to a sentence that is cut off.\n5. EARLIER LINES are only context. Never write them again."
     );
-    Prompt::new(system, 4000)
+    // The words of the person's meetings, as context, only when there are some: an empty list changes nothing.
+    let words = glossary::format_words(words);
+    if words.is_some() {
+        system.push_str("\n6. THE PERSON'S WORDS are names and terms from their meetings. Fix a misheard term only when the context makes it clear that the person said one of them, and then write it as given. Never invent a word, and never add one that the line does not need.");
+    }
+    let mut prompt = Prompt::new(system, 4000);
+    if let Some(words) = words {
+        prompt = prompt.trusted("THE PERSON'S WORDS (one on each line):\n").untrusted(words).trusted("\n\n");
+    }
+    prompt
         .trusted("EARLIER LINES (already formatted):\n")
         .untrusted(if tail.is_empty() { "(none)".to_owned() } else { tail.join("\n") })
         .trusted("\n\nNEW LINES (raw, to format):\n")
