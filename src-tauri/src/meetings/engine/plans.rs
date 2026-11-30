@@ -31,7 +31,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -63,8 +66,10 @@ pub fn sign_in_page(plan: Plan) -> String {
 
 /// A device code lives 15 minutes (LiteLLM's `DEVICE_CODE_TIMEOUT_SECONDS`).
 const FLOW_LIFE: Duration = Duration::from_secs(15 * 60);
-/// The service says how often to ask; this is the least, as LiteLLM waits.
-const POLL_FLOOR: Duration = Duration::from_secs(5);
+/// The service says how often to ask (OpenAI and GitHub send `interval`); this is only the guard for an answer with 0 or none.
+const POLL_FLOOR: Duration = Duration::from_secs(1);
+/// The interval when the answer has none (GitHub's documented default).
+const POLL_DEFAULT: u64 = 5;
 const CALL: Duration = Duration::from_secs(30);
 /// A token this close to its end is renewed before it is used (LiteLLM's `TOKEN_EXPIRY_SKEW_SECONDS`).
 const SKEW: u64 = 60;
@@ -195,6 +200,8 @@ pub struct Plans {
     inner: Mutex<Inner>,
     /// One renewal at a time: a refresh token works once, so two calls that use the same one would lose the sign-in.
     renewing: Mutex<()>,
+    /// Set when the person comes back to the window: the waiting thread asks the service at once.
+    nudge: AtomicBool,
 }
 
 fn account(plan: Plan) -> &'static str {
@@ -214,7 +221,7 @@ impl Plans {
     }
 
     pub fn with(secrets: Arc<dyn SecretStore>, endpoints: Endpoints) -> Arc<Self> {
-        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()), renewing: Mutex::new(()) })
+        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()), renewing: Mutex::new(()), nudge: AtomicBool::new(false) })
     }
 
     pub fn chatgpt_api(&self) -> String {
@@ -351,6 +358,7 @@ impl Plans {
         if self.needs_setup(plan) {
             return Err(NEEDS_SETUP);
         }
+        self.nudge.store(false, Ordering::Relaxed);
         let client = upstream_client(None, CALL).map_err(|_| FAILED)?;
         let (code, wait) = match plan {
             Plan::Chatgpt => self.chatgpt_code(&client)?,
@@ -372,6 +380,11 @@ impl Plans {
             })
             .map_err(|_| FAILED)?;
         Ok(self.state().flow.expect("the flow was set above"))
+    }
+
+    /// The window has focus again: the person may have just finished, so the waiting thread asks now.
+    pub fn poll_now(&self) {
+        self.nudge.store(true, Ordering::Relaxed);
     }
 
     /// The person gave up: the waiting sign-in ends and its thread stops at its next look.
@@ -406,6 +419,9 @@ impl Plans {
                 if !self.current(id) {
                     return Ok(());
                 }
+                if self.nudge.swap(false, Ordering::Relaxed) {
+                    break;
+                }
                 thread::sleep(Duration::from_millis(100).min(self.endpoints.poll_floor.max(Duration::from_millis(1))));
             }
             if started.elapsed() >= FLOW_LIFE {
@@ -437,7 +453,7 @@ impl Plans {
         let body = read_json(response)?;
         let device = text(&body, "device_auth_id").ok_or(SIGN_IN_FAILED)?;
         let user_code = text(&body, "user_code").or_else(|| text(&body, "usercode")).ok_or(SIGN_IN_FAILED)?;
-        let interval = body.get("interval").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(5);
+        let interval = body.get("interval").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(POLL_DEFAULT);
         let url = format!("{}/codex/device", self.endpoints.chatgpt_auth);
         Ok((DeviceCode { device, user_code: clean_code(&user_code)?, url }, Duration::from_secs(interval)))
     }
@@ -483,7 +499,7 @@ impl Plans {
         if !(url == format!("{}/login/device", self.endpoints.github)) {
             return Err(SIGN_IN_FAILED);
         }
-        let interval = body.get("interval").and_then(Value::as_u64).unwrap_or(5);
+        let interval = body.get("interval").and_then(Value::as_u64).unwrap_or(POLL_DEFAULT);
         Ok((DeviceCode { device, user_code: clean_code(&user_code)?, url }, Duration::from_secs(interval)))
     }
 

@@ -289,7 +289,8 @@ export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: MeetingPla
 export type MeetingsSettings = {
   onStart: "ask" | "record";
   floatingMode: "text" | "summary" | "both";
-  liveSummary: "every5" | "every10" | "atEnd" | "onDemand";
+  /** Minutes between the updates of the running summary; 0 is off. */
+  liveSummaryMinutes: number;
   sharedScreens: boolean;
   proposeNames: boolean;
   summaryLanguage: "asSpoken" | "es" | "en";
@@ -304,7 +305,7 @@ export type MeetingsSettings = {
   keepTranscripts: "always" | "days30" | "days7";
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `error` is the message key of the last download that failed. */
-export type MeetingsModelState = { status: "missing" | "downloading" | "ready"; bytes: number; done: number; error: string | null };
+export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "ready"; bytes: number; done: number; error: string | null };
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. `needsSetup` is true until the owner registers the GitHub app of Lazy Worker. No token reaches the view. */
@@ -597,7 +598,7 @@ export const defaults: Preferences = {
   meetings: {
     onStart: "ask",
     floatingMode: "both",
-    liveSummary: "every10",
+    liveSummaryMinutes: 10,
     sharedScreens: true,
     proposeNames: true,
     summaryLanguage: "asSpoken",
@@ -926,9 +927,9 @@ function previewEmbeddingModel(): MeetingsModelState {
   if (previewEmbeddingStarted !== undefined) {
     const done = Math.min(1, (Date.now() - previewEmbeddingStarted) / 2000);
     if (done >= 1) { previewEmbeddingDone = true; previewEmbeddingStarted = undefined; }
-    else return { status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
+    else return { name: "EmbeddingGemma 300M", status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
   }
-  return previewEmbeddingDone || previewQuery.get("meetings") === "models-ready" ? { status: "ready", bytes, done: bytes, error: null } : { status: "missing", bytes, done: 0, error: null };
+  return previewEmbeddingDone || previewQuery.get("meetings") === "models-ready" ? { name: "EmbeddingGemma 300M", status: "ready", bytes, done: bytes, error: null } : { name: "EmbeddingGemma 300M", status: "missing", bytes, done: 0, error: null };
 }
 const previewLocalSeconds = 3;
 function previewPlanState(): MeetingsPlans {
@@ -946,9 +947,9 @@ function previewLocalModel(): MeetingsModelState {
   if (previewLocalStarted !== undefined) {
     const done = Math.min(1, (Date.now() - previewLocalStarted) / (previewLocalSeconds * 1000));
     if (done >= 1) { previewLocalDone = true; previewLocalStarted = undefined; }
-    else return { status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
+    else return { name: "Gemma 4 E4B", status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
   }
-  return previewLocalDone || previewQuery.get("meetings") === "models-ready" ? { status: "ready", bytes, done: bytes, error: null } : { status: "missing", bytes, done: 0, error: null };
+  return previewLocalDone || previewQuery.get("meetings") === "models-ready" ? { name: "Gemma 4 E4B", status: "ready", bytes, done: bytes, error: null } : { name: "Gemma 4 E4B", status: "missing", bytes, done: 0, error: null };
 }
 
 /** `?meetings=processor` or `?meetings=system-version` shows a device that cannot follow meetings. */
@@ -1965,7 +1966,7 @@ export const desktop = {
       vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false },
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
-        transcription: { status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },
+        transcription: { name: "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD", status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },
         local: previewLocalModel(),
         embedding: previewEmbeddingModel(),
       },
@@ -2022,6 +2023,10 @@ export const desktop = {
   async cancelMeetingPlanSignIn(): Promise<void> {
     if (native) return call("cancelMeetingPlanSignIn");
     previewFlow = undefined;
+  },
+  /** The window has focus again: asks the service now, because the person may have just finished. */
+  async pollMeetingPlanSignIn(): Promise<void> {
+    if (native) return call("pollMeetingPlanSignIn");
   },
   async signOutMeetingPlan(plan: MeetingPlan): Promise<void> {
     if (native) return call("signOutMeetingPlan", { plan });

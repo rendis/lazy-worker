@@ -227,3 +227,8 @@
   .lib { grid-template-columns: minmax(0, 1fr); }
   .lib-column { position: static; max-height: none; border-inline-end: 0; padding-inline-end: 0; }
 }
+
+/* In the wide Meetings view (`data-view-wide`, style.css) the library takes the height that is left under the tabs, so a large
+   window has no empty room below it. The column and the document each scroll inside it. */
+[data-view-wide] .lib { --lib-height: calc(100vh - 260px); min-height: var(--lib-height); }
+[data-view-wide] .lib-column { height: var(--lib-height); max-height: none; }

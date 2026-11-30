@@ -6,7 +6,7 @@
 .record-button:disabled .lucide { fill: currentColor; color: inherit; }
 
 .meetings-shown { display: grid; gap: var(--space-s); }
-.meetings-card { --tab-panel-height: 0px; padding: 14px 20px 8px; }
+.meetings-card { max-width: var(--view-width); --tab-panel-height: 0px; padding: 14px 20px 8px; }
 .meetings-panel { padding-top: 2px; }
 
 /* A row with its note under its name, as in the mockups. */
@@ -80,6 +80,13 @@
 .meetings-engine-item[aria-disabled="true"] .meetings-radio { opacity: .35; }
 .meetings-item-name, .meetings-engine-item .setting-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meetings-item-end { display: inline-flex; align-items: center; gap: 12px; color: var(--secondary); font-size: var(--text-s); font-weight: 600; white-space: nowrap; }
+.meetings-state-mark { display: inline-flex; align-items: center; gap: 6px; }
+.meetings-state-dot { width: 8px; height: 8px; border: 1.5px solid var(--secondary); border-radius: 50%; }
+.meetings-state-mark[data-on="true"] { color: var(--online); font-weight: 700; }
+.meetings-state-mark[data-on="true"] .meetings-state-dot { border-color: var(--online); background: var(--online); }
+.meetings-engine-item[data-dim] > :not(.meetings-item-end) { opacity: .5; }
+.meetings-engine-item[data-dim] .meetings-item-end .lucide { width: 14px; height: 14px; }
+.meetings-item-end .tip { display: inline-flex; align-items: center; gap: 6px; }
 .meetings-sign-out { font-weight: 600; }
 .meetings-engine-add {
   display: flex;
@@ -127,6 +134,8 @@
 .meetings-plan-state { display: flex; align-items: center; gap: 8px; margin: 0 2px; }
 .meetings-plan-state[data-tone="bad"] { color: var(--pending-color); }
 .meetings-plan-state .lucide { width: 16px; height: 16px; }
+/* The shared `spin` of style.css; reduced motion stops it there. */
+.meetings-plan-state[data-waiting] .lucide { animation: spin 1s linear infinite; }
 
 /* The window that shows the recovery phrase once. Its words are text only, and nothing keeps them. */
 .meetings-phrase-window { grid-template-rows: auto auto auto auto; width: min(520px, 100%); height: auto; max-height: 100%; gap: 14px; }
@@ -196,3 +205,6 @@
 .live-notes-state { margin-inline-start: auto; font-size: var(--text-xs); color: var(--secondary); }
 .live-notes { box-sizing: border-box; width: 100%; min-height: 120px; max-height: 40vh; padding: 10px 12px; resize: vertical; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; color: var(--text); font: inherit; font-size: var(--text-l); line-height: 1.45; }
 .live-notes::placeholder { color: var(--secondary); }
+
+/* The live view in the wide Meetings view follows the window height with no cap. */
+[data-view-wide] .live-panes { height: max(420px, calc(100dvh - 250px)); }

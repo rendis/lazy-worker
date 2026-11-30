@@ -498,6 +498,8 @@ pub enum Request {
     /// Starts the sign-in of a plan (a device code, or GitHub's), and answers the code that the person types.
     StartMeetingPlanSignIn { plan: meetings::settings::Plan },
     CancelMeetingPlanSignIn,
+    /// The window of the sign-in has focus again: the person may have finished, so ask the service now.
+    PollMeetingPlanSignIn,
     SignOutMeetingPlan { plan: meetings::settings::Plan },
     /// "Actualizar resumen": updates the running summary of a meeting that runs, or writes the final one again.
     UpdateMeetingSummary { id: String },
@@ -785,6 +787,7 @@ impl Request {
             | Self::TestMeetingEngine
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
+            | Self::PollMeetingPlanSignIn
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::DownloadMeetingModel { .. }
@@ -1003,6 +1006,7 @@ impl Request {
             | Self::TestMeetingEngine
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
+            | Self::PollMeetingPlanSignIn
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::DownloadMeetingModel { .. }
@@ -1231,6 +1235,7 @@ impl Request {
             | Self::TestMeetingEngine
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
+            | Self::PollMeetingPlanSignIn
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::DownloadMeetingModel { .. }
@@ -2696,6 +2701,7 @@ async fn run(
         | Request::TestMeetingEngine
         | Request::StartMeetingPlanSignIn { .. }
         | Request::CancelMeetingPlanSignIn
+        | Request::PollMeetingPlanSignIn
         | Request::SignOutMeetingPlan { .. }
         | Request::UpdateMeetingSummary { .. }
         | Request::DownloadMeetingModel { .. }
@@ -3867,6 +3873,7 @@ mod tests {
             json!({"command": "startMeetingPlanSignIn", "args": {"plan": "chatgpt"}}),
             json!({"command": "openMeetingPlanPage", "args": {"plan": "copilot"}}),
             json!({"command": "cancelMeetingPlanSignIn"}),
+            json!({"command": "pollMeetingPlanSignIn"}),
             json!({"command": "signOutMeetingPlan", "args": {"plan": "copilot"}}),
             json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
             json!({"command": "downloadMeetingModel", "args": {"model": "local"}}),

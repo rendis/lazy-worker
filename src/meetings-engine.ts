@@ -137,6 +137,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     h("section", { class: "meetings-engine-group", role: "radiogroup", "aria-label": t(name) },
       h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t(name)), note && h("span", { class: "meetings-group-note" }, t(note))), ...items);
 
+  /** The state of a plan at a glance: a green dot and the word when it is connected, a hollow dot when it is not. */
+  const stateMark = (on: boolean, text: Message) => h("span", { class: "meetings-state-mark", "data-on": String(on) }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), t(text));
+
   function planRow(plan: MeetingPlan, current: MeetingEngine): HTMLElement {
     const state = host.state()?.plans[plan];
     const selected = current.kind === "plan" && current.plan === plan;
@@ -147,15 +150,18 @@ export function mountEnginePicker(host: EnginePickerHost) {
       out.addEventListener("click", () => {
         void desktop.signOutMeetingPlan(plan).then(() => host.refresh()).then(() => show("list")).catch(host.fail);
       });
-      return item(anyIcon(planGlyph[plan]), short, h("span", { class: "meetings-item-end" }, selected ? undefined : out, t("meetingsPlanConnected")), selected, () => host.choose({ kind: "plan", plan }));
+      return item(anyIcon(planGlyph[plan]), short, h("span", { class: "meetings-item-end" }, selected ? undefined : out, stateMark(true, "meetingsPlanConnected")), selected, () => host.choose({ kind: "plan", plan }), t("meetingsPlanYourPlan"));
     }
     if (state?.needsSetup) {
-      const tip = h("span", { class: "tip meetings-item-end", tabindex: "0", "data-tip": t("meetingsPlanNeedsSetupTip") }, t("meetingsPlanNeedsSetup"));
-      return item(anyIcon(planGlyph[plan]), short, tip, false);
+      // Never a dead end: the row is dimmed and its tip says why.
+      const tip = h("span", { class: "tip meetings-item-end", tabindex: "0", "data-tip": t("meetingsPlanNeedsSetupTip") }, icon("info"), t("meetingsPlanNeedsSetup"));
+      const row = item(anyIcon(planGlyph[plan]), short, tip, false);
+      row.dataset.dim = "";
+      return row;
     }
     const signIn = h("button", { type: "button", class: "access-action outline" }, icon("log-in"), h("span", {}, t("meetingsPlanSignIn")));
     signIn.addEventListener("click", () => startSignIn(plan));
-    return item(anyIcon(planGlyph[plan]), short, signIn, false, () => startSignIn(plan));
+    return item(anyIcon(planGlyph[plan]), short, h("span", { class: "meetings-item-end" }, stateMark(false, "meetingsPlanNotConnected"), signIn), false, () => startSignIn(plan), t("meetingsPlanYourPlan"));
   }
 
   function localRow(current: MeetingEngine): HTMLElement {
@@ -169,10 +175,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
       download.addEventListener("click", () => download.disabled || void desktop.downloadMeetingModel("local").then(() => host.refresh()).catch(host.fail));
       end = download;
     }
-    return item(icon("cpu"), "Gemma 4 E4B", end, selected, () => {
+    return item(icon("cpu"), local?.name ?? "", end, selected, () => {
       if (local?.status === "missing") void desktop.downloadMeetingModel("local").then(() => host.refresh()).catch(host.fail);
       host.choose({ kind: "local" });
-    }, t("meetingsEngineLocalNote"));
+    }, fill(t("meetingsEngineLocalNote"), { model: local?.name ?? "" }));
   }
 
   function serverRow(server: ProviderServerState, current: MeetingEngine): HTMLElement {
@@ -271,7 +277,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         retry.addEventListener("click", () => startSignIn(plan));
         parts.push(h("p", { class: "setting-note meetings-plan-state", "data-tone": "bad" }, t(mine.failed as Message)), retry);
       } else {
-        parts.push(h("p", { class: "setting-note meetings-plan-state" }, icon("loader-circle"), h("span", {}, t("meetingsPlanWaiting"))));
+        parts.push(h("p", { class: "setting-note meetings-plan-state", "data-waiting": "" }, icon("loader-circle"), h("span", {}, t("meetingsPlanWaiting"))));
       }
     } else if (host.state()?.plans[plan].signedIn) {
       parts.push(h("p", { class: "setting-note meetings-plan-state" }, icon("circle-check"), h("span", {}, t("meetingsPlanDone"))));
@@ -543,6 +549,11 @@ export function mountEnginePicker(host: EnginePickerHost) {
     show(view === "form" && !form?.existing ? "add" : "list");
   }
   back.addEventListener("click", leave);
+  // The person signs in on a page outside the app. When this window gets the focus back, they may have just finished: ask the service now.
+  window.addEventListener("focus", () => {
+    if (!dialog.isOpen() || view !== "plan" || !signing) return;
+    void desktop.pollMeetingPlanSignIn().catch(() => {});
+  });
 
   return {
     open(from: HTMLElement): void {

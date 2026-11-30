@@ -137,7 +137,7 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 | --- | --- | --- | --- |
 | General | Cuando empieza una reunión | Preguntar · Grabar automáticamente | decided calmly, once |
 | General | Ventana flotante | three mode icons | the mode it opens in |
-| General | Resumen en vivo | Cada 5 min · Cada 10 min · Solo al final · A pedido | the user weighs plan or key use against freshness |
+| General | Resumen en vivo | Desactivado · Cada N min (the user sets the minutes, 1 to 240, default 10) | the user weighs plan or key use against freshness |
 | General | Pantallas compartidas | switch | keep pictures of shared screens; never people |
 | General | Proponer nombres de voces | switch | reads the highlighted name; that frame is dropped |
 | General | Idioma del resumen | Como se habló · Español · Inglés | transcription detects the language by itself |
@@ -163,7 +163,7 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 
 ### The running summary
 
-A setting decides when the summary updates: **Cada 5 min · Cada 10 min · Solo al final · A pedido**. With any of them, an "Actualizar resumen" icon in the floating window and in the live view updates it now. The user weighs how much of their plan or key it uses.
+A setting decides when the summary updates by itself: **Desactivado** or **Cada N min**, with the minutes typed in the same row. "Actualizar resumen" (the icon in the floating window and in the live view) and the end of the meeting update it with either choice, so "on demand" and "only at the end" are not options of their own: they are what Desactivado does. A file saved with the old words reads as the nearest interval (5 and 10 min as they were; the other two as Desactivado). The user weighs how much of their plan or key it uses.
 
 ## What is not in version 1
 

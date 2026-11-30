@@ -157,6 +157,8 @@ pub enum ModelStatus {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct ModelState {
+    /// What the model is called, from the catalog (`models::name`): every row that shows the model says it.
+    pub name: &'static str,
     pub status: ModelStatus,
     /// The size of the download.
     pub bytes: u64,
