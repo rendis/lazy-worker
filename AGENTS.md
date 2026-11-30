@@ -175,6 +175,16 @@
 - Talk to a model helper only through `platform/macos/helper_link.rs` (`Link`): a writer thread, a wait on each answer, and a kill on a timeout, so a stuck helper never blocks the caller.
 - The model helper silences everything but speech with the Silero VAD (descriptor 6) before Whisper and the voice models; a chunk with no speech answers with no phrases.
 - Copy meeting text only through `CopyMeetingText` (`src/meeting-copy.ts`, concealed pasteboard): WebKit's own copy writes rich text to the general pasteboard. The panel is not incognito, so the meeting sources may use web storage only where `scripts/check-meeting-leak.mjs` lists it (ids and layout, never content). Open a web page for the person only through `platform::WebPage` with a fixed `https` address.
+- Make every AppKit call on the floating meeting window through `guarded` (`objc2::exception::catch`) and give the window its original class back (`FloatingWindow::restore`) before it closes: an Objective-C exception in tao's main-thread callback aborts the app.
+- Build an `SCContentFilter` for a window only after `stillOnScreen` (window server read) says it is on a display: the system asserts otherwise.
+- The meeting microphone records from the input device that the meeting program uses (`kAudioProcessPropertyDevices`, input scope), else the default input; the device name goes to the page, never audio.
+- The microphone gets noise suppression (Moderate) and no AGC; the meeting channel is never filtered.
+- Write each chunk in one language of the meeting's allowed set through `meetings_wire::language::Guard`: detect inside the set, force the decode, switch only on a clear win twice or on a long chunk; never leave Whisper on auto.
+- Cluster voices only with pyannote 3.1's published method (`meetings/transcribe/voices.rs`: unit embeddings, centroid linkage, threshold 0.7045654963945799, min cluster 12) and its embedding model (WeSpeaker ResNet34 LM); do not tune thresholds on own audio.
+- Join a phrase of fewer than 3 words into the next one of its speaker before it gets an id (`Ledger::join`).
+- Keep the editable part of the summary prompt (`DEFAULT_INSTRUCTIONS`, `summaryInstructions` setting) apart from `fixed()` in `meetings/summary/prompt.rs`: the data delimiters, citation rules, language and JSON shape never come from the person.
+- Give the Meetings view exactly the height of `<main>` and let each area (`.lib-column`, `.lib-main`, `.meetings-settings`) scroll inside itself with `--scroll-end` room and `--scroll-fade`; never let the page scroll.
+- Show the transcript as paragraphs (`src/transcript-paragraphs.ts`): one per speaker run, split by a pause over 4 s, lines as inline `[data-segment]` spans. Keep `export.rs` `paragraphs` in step with it.
 
 ## Building views
 

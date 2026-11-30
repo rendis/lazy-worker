@@ -736,3 +736,84 @@ Device checks (first guesses, not confirmed on a real call):
 5. Teams side pane: chat and roster words in the real language of the app (`TEAMS_PANE` in `rule.rs`).
 6. Zoom web client tab title; Safari and Firefox window titles for a Meet tab.
 7. The Teams chat window open beside a call: no picture of it.
+
+## First device test (2026-11-30, Teams on the M3)
+
+The owner ran the Dev build in a Teams call on the Apple M3. Found: the app closed a few seconds after a recording ended (an Objective-C exception from destroying the floating window after its class swap to NSPanel); the screen helper aborted every 30 s on an off-screen Teams window, so no shared screen or name was read; the microphone recorded the default input instead of the camera microphone Teams used; the language jumped (English, Spanish, once Russian); one person came out as two voices; the transcript showed one line per phrase, once one word per line; the floating text ran under the footer, Ambos could not be chosen, no visible summary button; the view needed scrolling on a large monitor. Four fixers then worked in parallel. Their logs:
+
+### Crashes, shared-screen helper, microphone device, noise suppression
+
+##### log-device1
+
+##### 1. App crash after a recording (floating window) - fixed (device check needed)
+- tauri-nspanel's `to_window` (src/panel.rs, v2.1) restores the original class with `object_setClass`, calls `set_released_when_closed(false)` ("Tauri/Tao retains the native window and releases it during close. AppKit must not release the same window independently"), then closes. We did neither.
+- Fix: new `FloatingWindow::restore` (macos adapter keeps the original class of the window it swapped); `floating::close` runs it on the main thread, then `destroy()`. Both messages run in order on the main thread.
+- All adapter calls (`float`, `present`, `restore`) run inside `objc2::exception::catch` (objc2 feature `exception` added in Cargo.toml); an exception becomes `floatingWindowFailed` plus a stderr line.
+- Tests: exception becomes a code (real NSArray exception). Class round-trip test makes an NSWindow; off the main thread AppKit raises, so the test returns early there (it is not proof on the test thread). Device check: record, stop, wait 20 s, confirm no crash.
+
+##### 2. Screen helper crash - fixed
+- Windows are now filtered by `isOnScreen` and `onDisplay` (frame non-empty and meets a display, Classify.swift, tested). Before each `SCContentFilter(desktopIndependentWindow:)` (begin and read) `stillOnScreen` re-reads the window from the window server (`CGWindowListCopyWindowInfo` on-screen flag and bounds, active displays). A failing check forgets the window and sends `nowindow`.
+- Rust: the retry already waited 30 s (matches the ~30 s crashes, not a tight loop). It now doubles per consecutive failure up to 300 s (`retry_after`, test).
+- Device check: Teams call with shared screen.
+
+##### 3. Microphone follows the program's input - fixed (device check)
+- SDK header AudioHardware.h: `kAudioProcessPropertyDevices` = "devices currently used by the process for input or for output; the scope selects the input or output list". Helper reads it (input scope) for a process of the followed bundles that runs input; binds the AVAudioEngine input unit to that device (`kAudioOutputUnitProperty_CurrentDevice`, as before); falls back to the default input; polls every 2 s (no property event for it) and rebuilds on change; default-input watch kept.
+- Helper event `input {name, followed}` -> `Event::Input` -> `Recording.input` (device name only, bounded, control characters dropped). The webview (other fixer) must show "Micrófono: <input>" from `recording.input`; not done in `src/`.
+- Device check: Brio in Teams, default input another device.
+
+##### 4. Noise suppression (owner follow-up) - done
+- Crate docs (`webrtc-audio-processing-config` 2.1): `NoiseSuppression.level` Low/Moderate/High/VeryHigh, "higher level reduces noise at the expense of higher speech distortion"; default Moderate. HPF: `HighPassFilter` full band. AGC: `GainController` 1/2, optional; no recommendation for speech-to-text.
+- Chosen: HPF (already on) + noise suppression Moderate on the microphone; AGC off (raises noise between words, transcriber is level-robust; my judgment, not from docs). Meeting channel is the far end (`analyze_render_frame` only), so it is never filtered. With headphones a second processor (HPF + NS, no AEC) cleans the microphone, because AEC would cut the person's words. Test changed: headphones case keeps more energy than the speakers case (the old test asserted a bit-exact mic).
+
+##### 5. Research: process tap vs virtual audio driver
+- Our approach (Core Audio process tap, macOS 14.2+): Apple's sample "Capturing system audio with Core Audio taps" - tap as input of an aggregate device, per-process or global, optional mute; needs `NSAudioCaptureUsageDescription`; prompt "System Audio Recording" at first start. No driver, no admin, no user routing. Sandbox/notarization normal. Works with whatever speaker the person uses; Teams plays unchanged (no added latency, no echo path change). Microphone is a separate capture (needs microphone permission).
+- Virtual device (BlackHole README, github.com/ExistentialAudio/BlackHole): HAL plug-in in `/Library/Audio/Plug-Ins/HAL`, needs admin (sudo / pkg), restart or `killall coreaudiod`, signed and notarized pkg; GPLv3 or commercial license. User must build a Multi-Output device (to keep hearing) with drift correction, set it as the speaker in Teams, and an Aggregate for the microphone; wrong clock source (AirPods) causes glitches; volume keys do not work on a Multi-Output device. README: "zero additional latency" (not measured), but the multi-output/aggregate adds drift correction; an echo/feedback loop is possible if the mic path includes the virtual device. It breaks when the person changes devices.
+- Apple today: taps are the documented way to capture app/system audio (replacing the need for drivers on 14.2+); audio driver plug-ins are for products that must present a device. Privacy: the system shows the orange/purple recording indicator and the System Audio Recording permission for taps; a driver gives no per-app consent, only the microphone indicator when the app reads its input.
+- Recommendation: keep the process tap. Fewer install steps, no admin, per-program, consent shown by the system. The virtual device only helps below macOS 14.2 (our minimum is 12, so older systems get the whole-system fallback of the app, if any; not changed).
+
+
+### Language set and voices
+
+##### device2 log (language, voices, one-word lines)
+
+##### 1. Language (fixed)
+- `meetings_wire::language::Guard` (pure, tested): per chunk, Whisper language detection (`lang_detect`) restricted to the allowed set; argmax inside the set only; the language sticks. Switch only when another allowed language has >= 0.8 of the in-set probability on two chunks in a row, or on one chunk >= 12 s. Chunks < 2 s never change it. One allowed language = forced. The decode is always forced to the chosen language (never "auto"), so no Russian and no translation.
+- Setting `spokenLanguage`: auto (es+en) / es / en / pair + `spokenPair` (two of es en pt fr de it ca nl pl ja). Old "mixed" reads as auto. UI: select + two language selects (collapse). Storytelling section 9 row added. State of the guard lives in the helper per session (one per meeting, shared by both channels); a helper restart re-establishes it.
+- Cost: one extra encoder pass (language detect) per chunk when the set has 2+ languages.
+
+##### 2. Voices (fixed, no tuning by decision of the owner)
+- Embedding model: `wespeaker_en_voxceleb_resnet34_LM.onnx` (sherpa-onnx release `speaker-recongition-models`, sha256 e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012, 26_530_550 bytes), the embedding of pyannote/speaker-diarization-3.1. models.rs entry switched.
+- Clustering: pyannote 3.1 config.yaml (read via public copies, the official repo is gated: ivrit-ai/pyannote-speaker-diarization-3.1, collinbarnwell/...): AgglomerativeClustering, method centroid, threshold 0.7045654963945799, min_cluster_size 12; code semantics from pyannote/audio/pipelines/clustering.py (unit vectors, scipy centroid linkage Euclidean, fcluster distance cut, small clusters (< min(12, max(1, 10 %))) join the nearest large by cosine distance). community-1 uses VBx + PLDA: not available in sherpa-onnx, not taken.
+- sherpa-onnx FastClustering is complete linkage on 1-cos (fast-clustering.cc): a different cut, so NOT used across chunks. Inside one chunk the helper keeps sherpa's documented default (`FastClusteringConfig::default()`).
+- `voices.rs`: live nearest-centroid join inside the threshold, merge of converging voices (older id stays; segments rewritten in vault, event re-sent with same ids), sounds < 2 s speech never create a voice, final pass (`Book::finish`) = the complete pyannote method over all embeddings; label of a cluster = the live id with most speech in it (names given live stay). `Transcription::finish` rewrites segments (not those the person moved) and stores final voiceprints.
+- (b) Whole-meeting sherpa diarization is not possible: no audio is stored. The final pass re-clusters the stored embeddings instead.
+- (c) `voices::identify(embedding, &[Enrolled]) -> Option<Identified>` and `same_voice_similarity()` (~0.752 cosine): enrolled prints (owner "Tu") vs per-segment embeddings, any channel; the later enrollment task must feed per-segment embeddings (the helper gives one per voice per chunk today; for a room mic with several people call the helper with voices=true on that channel too).
+- Not measured on AMI/VoxPopuli by owner decision (benchmark scripts removed). Device check: listen to a real multi-person call; within-chunk split uses sherpa default threshold 0.5 (complete linkage), may over-split a speaker inside a long chunk; the final pass repairs it across chunks only when the sound was measured.
+- Real-model tests after the change (M3, ~/.cache/lazy-worker-poc): MIX mic clip WER 0.0 %, RTF 0.114 (was 0.138); MEETING two voices WER 0.0 %, RTF 0.266 (was 0.252), speakers v1 / v2 distinct; noise test passes. Before = same tests before the change, from this session.
+- Known leftovers: auto-merged voice ids keep stale voiceprint records in the vault (newest per id wins); a name given to a voice that is later merged away is not carried (naming does not know auto merges).
+
+##### 3. One word per line (fixed, cause hypothesis)
+- Cause (not reproduced, no log of that meeting): every Whisper segment became a segment at once, and the chunker cuts speech at short pauses, so a sentence split into 1-2 word chunks/phrases ("Bueno", "entonces") came out as one line each.
+- Fix: `Ledger::join`: a phrase of < 3 words joins the next phrase of the same speaker (gap <= 3 s) inside a chunk; a short last phrase is held per channel and joins the next chunk's first phrase, or goes alone after 4 s on the meeting clock (`release`) or at the end (`flush`). Ids are given after the join.
+
+
+### Floating window, summary instructions, layout
+
+##### device3 log (webview, summary prompt, layout)
+
+1. Floating bottom fade: fixed. `.float-scroll` has bottom padding and a 22 px mask fade; compact keeps its top fade too (floating.css).
+2. Update summary button: fixed. Summary column button now shows icon + words (`.float-refresh`) in every size; the text mode has an icon button (with tip) in the bar. The bar one hides when a summary column shows.
+3. "Ambos" could not be turned on: cause was `button.disabled` for Both whenever size != expanded (floating.ts render). Fixed: choosing Both from Compacto/Minimo sends size "expanded" too, so the native window grows. Removed `liveBothNeedsRoom` strings. Device check: native `setMeetingWindow` must resize on size "expanded" (floating.rs, other fixer's file; not read by me).
+4. Summary prompt: `prompt.rs` split into editable `DEFAULT_INSTRUCTIONS` (role, what each section holds, owner/due only when said) and `fixed()` (data delimiters, citation rules, language, JSON shape, no invention). `Style { language, instructions }` replaces the language argument. New setting `summaryInstructions: Option<String>` (None = original, max 4000 chars, validated), `MeetingsState.summaryInstructions` carries the original for "Restaurar original". Window `src/meeting-instructions.ts` + Ajustes > Inteligencia row. Tests: custom text reaches the request and fixed parts stay (summary and merge), blank = original, bounds.
+5. Layout: wide view is exactly `main` height (style.css); library column, lib-main (dashboard/document/live) and the settings panel scroll inside themselves with bottom room and a fade (meetings.css, meeting-library.css). Checked in the browser preview at 1920x1080 and 1440x700 (main did not scroll; inner areas did). 2560x1440 and WebKit not checked.
+
+
+### Transcript as paragraphs
+
+##### device4: transcript as paragraphs
+
+Fixed. Grouping lives in `src/transcript-paragraphs.ts` (pure; `npm run test:web`, 7 tests). `turnsOf` now returns paragraphs: new one on speaker change or a pause over 4 s (a fragment of 2 words or fewer never starts one for a pause). Lines are inline `span.turn-line[data-segment]` inside one `p.turn-text`; the head shows the speaker and the start time. Live view, floating window (all modes; Compacto is a CSS window over the last paragraphs), and the document panel share `transcriptDrawer`. `export.rs` `paragraphs` ports the same rules for copy and export (test added).
+
+Not checked: WebKit rendering (checked in the Chromium preview only).
+
+
