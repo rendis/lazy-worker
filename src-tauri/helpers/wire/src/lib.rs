@@ -14,6 +14,8 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
+pub mod llm;
+
 pub const SAMPLE_RATE: u32 = 16_000;
 /// The longest chunk of audio a request may hold. Whisper reads 30 s windows; longer audio breaks it.
 pub const MAX_CHUNK_SECONDS: usize = 30;
@@ -127,7 +129,7 @@ pub fn read_frame(reader: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
     Ok(Some((header[0], payload)))
 }
 
-fn bad(why: &'static str) -> io::Error {
+pub(crate) fn bad(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 

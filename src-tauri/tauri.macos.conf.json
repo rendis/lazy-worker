@@ -12,7 +12,8 @@
     "externalBin": [
       "binaries/activity-helper",
       "binaries/meeting-capture-helper",
-      "binaries/meetings-models"
+      "binaries/meetings-models",
+      "binaries/meetings-llm"
     ],
     "macOS": {
       "minimumSystemVersion": "12.0",
