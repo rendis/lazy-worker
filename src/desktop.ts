@@ -320,7 +320,7 @@ export type MeetingsSettings = {
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
 export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
-export type MeetingModelKind = "transcription" | "local" | "embedding" | "screens";
+export type MeetingModelKind = "transcription" | "voices" | "local" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. `needsSetup` is true until the owner registers the GitHub app of Lazy Worker. No token reaches the view. */
@@ -331,7 +331,7 @@ export type MeetingsState = {
   reason: "processor" | "systemVersion" | "system" | null;
   detecting: boolean;
   recording: { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean } | null;
-  models: { transcription: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState; screens: MeetingsModelState };
+  models: { transcription: MeetingsModelState; voices: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState; screens: MeetingsModelState };
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean };
@@ -390,7 +390,28 @@ export type { LiveItem, LiveSegment, LiveSummary };
 /** A voice that this device knows. Its name came from the person or from a meeting, so it is shown as text only. */
 export type MeetingVoice = { id: string; name: string };
 /** The reading of the person's own voice ("Tu voz"): where it is, how loud they are, and why it failed (a message key). */
-export type VoiceReading = { state: "idle" | "asking" | "listening" | "working" | "done" | "failed"; level: number; seconds: number; total: number; error: string | null };
+/** The input that can record: a stable id (what the person's choice is kept by) and its name. */
+export type VoiceInput = { id: string; name: string };
+/**
+ * How the window of "Tu voz" stands. `ready`: the input is open and its level shows, nothing is kept. A reading that ends
+ * without a voiceprint goes back to `ready` with its `error`. `failed`: the microphone cannot be used.
+ */
+export type VoiceReading = {
+  state: "idle" | "asking" | "ready" | "recording" | "working" | "done" | "failed";
+  level: number;
+  /** Seconds recorded, and how many hold speech. */
+  seconds: number;
+  speech: number;
+  total: number;
+  /** The seconds of speech that a reading needs. */
+  enough: number;
+  error: string | null;
+  inputs: VoiceInput[];
+  /** The input in use (`null`: the system's default). */
+  device: string | null;
+  /** The input that the person chose is gone, so the default is in use. */
+  gone: boolean;
+};
 export type ActivityAccessibility = "granted" | "required" | "unsupported" | "unavailable";
 
 export type DeviceKind = "laptop" | "desktop";
@@ -931,7 +952,8 @@ let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 type PreviewModel = { name: string; bytes: number; seconds: number; ready: boolean; moved: number; running: number | undefined };
 const previewModelsReady = previewQuery.get("meetings") === "models-ready";
 const previewModels: Record<MeetingModelKind, PreviewModel> = {
-  transcription: { name: "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD", bytes: 1_657_998_983, seconds: 3, ready: true, moved: 0, running: undefined },
+  transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: 3, ready: true, moved: 0, running: undefined },
+  voices: { name: "pyannote 3.0 · WeSpeaker ResNet34 · Silero VAD", bytes: 34_132_848, seconds: 1, ready: true, moved: 0, running: undefined },
   local: { name: "Gemma 4 E4B", bytes: 8_031_237_344, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
   embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: 2, ready: previewModelsReady, moved: 0, running: undefined },
   screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
@@ -958,7 +980,12 @@ let previewMeetings: PreviewLibrary | undefined;
 /** The voices that the sample device knows from earlier meetings. */
 const previewKnownVoices = sampleKnownVoices.map(voice => ({ ...voice }));
 /** The sample device's own voice and glossary, and when the sample reading began (it takes six seconds, not thirty). */
-const previewMyVoice: { enrolled: boolean; began: number | undefined } = { enrolled: false, began: undefined };
+/** The sample reading takes this long (a real one takes 30 s). */
+const PREVIEW_READING = 6;
+const previewVoiceInputs: VoiceInput[] = [{ id: "built-in", name: "MacBook Pro Microphone" }, { id: "usb", name: "USB headset" }, { id: "desk", name: "Desk speakerphone" }];
+const previewMyVoice: { enrolled: boolean; open: boolean; device: string | null; started: number | undefined; recording: number | undefined; error: string | null; gone: boolean } = {
+  enrolled: false, open: false, device: null, started: undefined, recording: undefined, error: null, gone: false,
+};
 let previewGlossary: string[] = ["Kubernetes", "Laura Pérez"];
 let previewLocked = previewQuery.get("meetings") === "locked";
 const previewLibrary = (): PreviewLibrary => {
@@ -1999,6 +2026,7 @@ export const desktop = {
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
         transcription: previewModel("transcription"),
+        voices: previewModel("voices"),
         local: previewModel("local"),
         embedding: previewModel("embedding"),
         screens: previewModel("screens"),
@@ -2203,25 +2231,73 @@ export const desktop = {
     if (native) return !!(await call<{ enrolled: boolean }>("getMyMeetingVoice")).enrolled;
     return previewMyVoice.enrolled;
   },
-  /** Starts the reading: the app listens to the microphone alone for a short time. Poll `watchMyMeetingVoice`. */
+  /** Opens the microphone of the window on this input (`null`: the default), or changes it. It stays open until `closeMyMeetingVoice`. */
+  async openMyMeetingVoice(device: string | null): Promise<void> {
+    if (native) return call("openMyMeetingVoice", { device });
+    if (!previewMyVoice.open) {
+      previewMyVoice.started = Date.now();
+      previewMyVoice.gone = false;
+      previewMyVoice.error = null;
+    }
+    previewMyVoice.open = true;
+    // Choosing an input again ends the "gone" note, as the app does.
+    if (device !== previewMyVoice.device) previewMyVoice.gone = false;
+    previewMyVoice.device = device;
+    previewMyVoice.recording = undefined;
+  },
+  /** Begins the reading on the open microphone. Poll `watchMyMeetingVoice`. */
   async startMyMeetingVoice(): Promise<void> {
     if (native) return call("startMyMeetingVoice");
-    previewMyVoice.began = Date.now();
+    previewMyVoice.recording = Date.now();
+    previewMyVoice.error = null;
+  },
+  /** Ends the reading early, once there is enough speech. */
+  async finishMyMeetingVoice(): Promise<void> {
+    if (native) return call("finishMyMeetingVoice");
+    if (previewMyVoice.recording !== undefined) previewMyVoice.recording = Date.now() - PREVIEW_READING * 1000;
+  },
+  /** Closes the microphone of the window. */
+  async closeMyMeetingVoice(): Promise<void> {
+    if (native) return call("closeMyMeetingVoice");
+    previewMyVoice.open = false;
+    previewMyVoice.recording = undefined;
   },
   async watchMyMeetingVoice(): Promise<VoiceReading> {
     if (native) return call("watchMyMeetingVoice");
+    // The sample window: three inputs. "USB headset" lets a reading end with too little speech, "Desk speakerphone"
+    // cannot be opened, and a remembered input that is not in the list is gone.
     const total = 30;
-    if (previewMyVoice.began === undefined) return { state: "idle", level: 0, seconds: 0, total, error: null };
-    const elapsed = (Date.now() - previewMyVoice.began) / 1000;
-    if (elapsed < 6) return { state: "listening", level: 0.35 + 0.3 * Math.abs(Math.sin(elapsed * 3)), seconds: (elapsed / 6) * total, total, error: null };
-    if (elapsed < 7) return { state: "working", level: 0, seconds: total, total, error: null };
+    const base = { total, enough: 10, inputs: previewVoiceInputs, device: previewMyVoice.device, gone: false, speech: 0, seconds: 0, level: 0, error: null };
+    if (!previewMyVoice.open) return { ...base, state: "idle" };
+    if (previewMyVoice.device !== null && !previewVoiceInputs.some(input => input.id === previewMyVoice.device)) {
+      previewMyVoice.device = null;
+      previewMyVoice.gone = true;
+    }
+    const since = (Date.now() - (previewMyVoice.started ?? Date.now())) / 1000;
+    const shared = { ...base, device: previewMyVoice.device, gone: previewMyVoice.gone };
+    if (since < 1) return { ...shared, state: "asking" };
+    if (previewMyVoice.device === "desk") return { ...shared, state: "failed", error: "meetingsMicrophoneUnavailable" };
+    const wave = 0.3 + 0.3 * Math.abs(Math.sin(since * 3));
+    if (previewMyVoice.recording === undefined) return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
+    const elapsed = (Date.now() - previewMyVoice.recording) / 1000;
+    if (elapsed < PREVIEW_READING) {
+      const seconds = (elapsed / PREVIEW_READING) * total;
+      return { ...shared, state: "recording", level: wave, seconds, speech: seconds * 0.9 };
+    }
+    if (elapsed < PREVIEW_READING + 1) return { ...shared, state: "working", seconds: total, speech: total * 0.9 };
+    previewMyVoice.recording = undefined;
+    if (previewMyVoice.device === "usb") {
+      previewMyVoice.error = "meetingVoiceTooShort";
+      return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
+    }
     previewMyVoice.enrolled = true;
-    previewMyVoice.began = undefined;
-    return { state: "done", level: 0, seconds: total, total, error: null };
+    previewMyVoice.open = false;
+    return { ...shared, state: "done" };
   },
+  /** Drops the reading that runs. The microphone stays open. */
   async cancelMyMeetingVoice(): Promise<void> {
     if (native) return call("cancelMyMeetingVoice");
-    previewMyVoice.began = undefined;
+    previewMyVoice.recording = undefined;
   },
   async deleteMyMeetingVoice(): Promise<void> {
     if (native) return call("deleteMyMeetingVoice");

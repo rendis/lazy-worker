@@ -1,5 +1,5 @@
-import { desktop, type VoiceReading } from "./desktop";
-import { collapse, fill, h, icon, labels, setText, tipped } from "./dom";
+import { desktop, type VoiceInput, type VoiceReading } from "./desktop";
+import { collapse, fill, h, icon, labels, note, setText, tipped } from "./dom";
 import { messages, type Message } from "./messages";
 import { mountWindow } from "./windows";
 
@@ -17,8 +17,11 @@ type Host = {
   enabled(): boolean;
 };
 
-/** How often the window asks the app how the reading goes. */
+/** How often the window asks the app how the reading goes. It is also how the app knows the window is still there. */
 const WATCH_EVERY = 150;
+/** Where this viewer keeps the input it chose last (its id and its name, to say so when it is gone). */
+const INPUT_STORE = "lw-my-voice-input";
+const emptyReading: VoiceReading = { state: "idle", level: 0, seconds: 0, speech: 0, total: 30, enough: 10, error: null, inputs: [], device: null, gone: false };
 
 export function mountMyVoice(host: Host) {
   const t = host.translate;
@@ -77,78 +80,197 @@ export function mountMyVoice(host: Host) {
   const shell = document.getElementById("meetings-myvoice-window")!;
   const intro = document.getElementById("meetings-myvoice-intro")!;
   const text = document.getElementById("meetings-myvoice-text")!;
+  const input = document.getElementById("meetings-myvoice-input") as HTMLSelectElement;
   const level = document.getElementById("meetings-myvoice-level")!;
   const meter = document.getElementById("meetings-myvoice-meter")!;
-  const progress = document.getElementById("meetings-myvoice-progress")!;
-  const status = document.getElementById("meetings-myvoice-status")!;
+  const cancel = document.getElementById("meetings-myvoice-cancel") as HTMLButtonElement;
+  const finish = document.getElementById("meetings-myvoice-finish") as HTMLButtonElement;
   const start = document.getElementById("meetings-myvoice-start") as HTMLButtonElement;
+  const done = document.getElementById("meetings-myvoice-done") as HTMLButtonElement;
   const startText = start.querySelector<HTMLElement>("span")!;
-  const dialog = mountWindow(shell, document.getElementById("meetings-myvoice-close") ?? undefined, {
-    // Closing while it listens stops the reading: nothing of it is kept.
-    onClose: () => {
-      window.clearInterval(timer);
-      if (reading && ["asking", "listening"].includes(reading.state)) void desktop.cancelMyMeetingVoice().catch(() => {});
-      reading = undefined;
-      void load();
-    },
-  });
 
-  /** Shows how the reading goes: the text stays, the meter and the bar move, and the button follows the state. */
-  function show(): void {
-    const total = reading?.total ?? 30;
-    setText(intro, fill(t("meetingsVoiceIntro"), { seconds: total }));
-    setText(text, t("meetingsVoiceText"));
-    const state = reading?.state ?? "idle";
-    const busy = state === "asking" || state === "listening" || state === "working";
-    level.style.setProperty("--level", String(state === "listening" ? Math.min(1, Math.max(0, reading?.level ?? 0)) : 0));
-    progress.style.setProperty("--progress", String(Math.min(1, (reading?.seconds ?? 0) / total)));
-    meter.setAttribute("aria-valuenow", String(Math.round((reading?.level ?? 0) * 100)));
-    const line =
-      state === "asking" ? t("meetingsVoiceAsking")
-      : state === "listening" ? fill(t("meetingsVoiceListening"), { seconds: Math.floor(reading?.seconds ?? 0), total })
-      : state === "working" ? t("meetingsVoiceWorking")
-      : state === "done" ? t("meetingsVoiceSaved")
-      : state === "failed" ? t(reading?.error && reading.error in messages.en ? reading.error as Message : "meetingAudioFailed")
-      : "";
-    setText(status, line);
-    status.dataset.state = state;
-    start.disabled = busy || !host.enabled();
-    start.hidden = state === "done";
-    setText(startText, t(state === "failed" ? "meetingsVoiceAgain" : "meetingsVoiceStart"));
+  // One element for the progress of a reading: what it does, how many seconds, and a bar that turns green when there is
+  // enough speech to finish (the mark is where that happens).
+  const progressLabel = h("span", {});
+  const progressCount = h("strong", {});
+  const track = h("span", { class: "meetings-myvoice-track", "aria-hidden": "true" }, h("span", {}), h("i", {}));
+  const progressBox = collapse(h("div", { class: "meetings-myvoice-progress", role: "progressbar", "aria-valuemin": "0" },
+    h("div", { class: "meetings-myvoice-progress-line" }, progressLabel, progressCount), track));
+  document.getElementById("meetings-myvoice-progress")!.replaceWith(progressBox.root);
+  const status = note();
+  status.root.classList.add("meetings-myvoice-status");
+  document.getElementById("meetings-myvoice-status")!.replaceWith(status.root);
+  const notice = note(true);
+  document.getElementById("meetings-myvoice-notice")!.replaceWith(notice.root);
+
+  /** The input the person chose last, kept on this device for the next reading. */
+  const remembered = (): VoiceInput | null => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(INPUT_STORE) ?? "null");
+      const entry = value as { id?: unknown; name?: unknown } | null;
+      return entry && typeof entry.id === "string" && typeof entry.name === "string" ? { id: entry.id, name: entry.name } : null;
+    } catch {
+      return null;
+    }
+  };
+  const remember = (choice: VoiceInput | null): void => {
+    try {
+      if (choice) localStorage.setItem(INPUT_STORE, JSON.stringify(choice));
+      else localStorage.removeItem(INPUT_STORE);
+    } catch {
+      // Without storage the choice only lasts for this window.
+    }
+  };
+
+  let listed = "";
+  let goneName = "";
+  /** Shows the inputs that can record, and the one in use. The list changes only when an input comes or goes. */
+  function showInputs(now: VoiceReading): void {
+    const key = JSON.stringify(now.inputs);
+    if (key !== listed) {
+      listed = key;
+      input.replaceChildren(h("option", { value: "" }, t("meetingsVoiceDefaultInput")), ...now.inputs.map(entry => h("option", { value: entry.id }, entry.name)));
+    }
+    const wanted = now.device ?? "";
+    if (input.value !== wanted && [...input.options].some(option => option.value === wanted)) input.value = wanted;
   }
+
+  /** Shows how the window stands: the text stays, the level and the bar move, and the buttons follow the state. */
+  function show(): void {
+    const now: VoiceReading = reading ?? { state: "idle", level: 0, seconds: 0, speech: 0, total: 30, enough: 10, error: null, inputs: [], device: null, gone: false };
+    const { state, total, enough } = now;
+    const recording = state === "recording";
+    const working = state === "working";
+    const busy = recording || working;
+    setText(intro, t("meetingsVoiceIntro"));
+    setText(text, t("meetingsVoiceText"));
+    showInputs(now);
+    input.disabled = busy || state === "done" || !host.enabled();
+    const listening = state === "ready" || recording;
+    level.style.setProperty("--level", String(listening ? Math.min(1, Math.max(0, now.level)) : 0));
+    meter.setAttribute("aria-valuenow", String(Math.round((listening ? now.level : 0) * 100)));
+
+    // The chosen input is gone: say so once, and forget the choice so the next reading starts on the default.
+    if (now.gone && goneName === "") {
+      const last = remembered();
+      goneName = last?.name ?? "";
+      // Only a choice that is not in the list is forgotten, never one the person just made.
+      if (last && !now.inputs.some(entry => entry.id === last.id)) remember(null);
+    }
+    if (!now.gone) goneName = "";
+    notice.set(now.gone ? fill(t("meetingsVoiceGone"), { name: goneName || "?" }) : "");
+
+    progressBox.set(busy);
+    if (busy) {
+      const seconds = Math.min(total, Math.floor(now.seconds));
+      setText(progressLabel, t(working ? "meetingsVoiceWorking" : "meetingsVoiceRecording"));
+      setText(progressCount, fill(t("meetingsVoiceCount"), { seconds, total }));
+      progressBox.root.querySelector<HTMLElement>(".meetings-myvoice-progress")!.setAttribute("aria-valuenow", String(seconds));
+      progressBox.root.querySelector<HTMLElement>(".meetings-myvoice-progress")!.setAttribute("aria-valuemax", String(total));
+      track.style.setProperty("--progress", String(Math.min(1, now.seconds / total)));
+      track.style.setProperty("--mark", `${(enough / total) * 100}%`);
+      track.toggleAttribute("data-enough", now.speech >= enough);
+    }
+
+    const failure = state === "failed" || (state === "ready" && now.error !== null);
+    const line =
+      failure ? t(now.error && now.error in messages.en ? now.error as Message : "meetingAudioFailed")
+      : state === "asking" ? t("meetingsVoiceAsking")
+      : state === "recording" ? (now.speech >= enough ? t("meetingsVoiceEnough") : fill(t("meetingsVoiceNeedMore"), { seconds: Math.max(1, Math.ceil(enough - now.speech)) }))
+      : state === "done" ? t("meetingsVoiceSaved")
+      : state === "ready" ? t("meetingsVoiceReady")
+      : "";
+    status.set(line);
+    status.text.dataset.state = state === "done" ? "done" : failure ? "failed" : "";
+
+    const visible = { start: ["idle", "asking", "ready", "failed"], cancel: ["recording"], finish: ["recording"], done: ["done"] };
+    for (const [button, states] of [[start, visible.start], [cancel, visible.cancel], [finish, visible.finish], [done, visible.done]] as const) {
+      const on = states.includes(state);
+      button.toggleAttribute("data-off", !on);
+      button.inert = !on;
+    }
+    start.disabled = state === "asking" || !host.enabled();
+    finish.disabled = !(recording && now.speech >= enough);
+    setText(startText, t(failure ? "meetingsVoiceAgain" : "meetingsVoiceStart"));
+  }
+
+  const stopWatching = (): void => window.clearInterval(timer);
 
   async function watch(): Promise<void> {
     try {
       reading = await desktop.watchMyMeetingVoice();
     } catch (error) {
-      window.clearInterval(timer);
+      stopWatching();
       host.fail(error);
       return;
     }
     show();
+    // The microphone closes by itself when a reading is saved or cannot go on: nothing more to watch.
     if (reading.state === "done" || reading.state === "failed") {
-      window.clearInterval(timer);
+      stopWatching();
       if (reading.state === "done") void load();
     }
   }
 
-  start.addEventListener("click", () => {
-    desktop.startMyMeetingVoice().then(() => {
-      reading = { state: "asking", level: 0, seconds: 0, total: reading?.total ?? 30, error: null };
-      show();
-      window.clearInterval(timer);
+  /** Opens the microphone on the input in use (the remembered one the first time) and watches it until the window closes. */
+  function listen(device: string | null): void {
+    desktop.openMyMeetingVoice(device).then(() => {
+      stopWatching();
       timer = window.setInterval(() => void watch(), WATCH_EVERY);
+      void watch();
     }).catch((error: unknown) => {
       // A recording that runs, or a vault that is locked, tells the person in the window itself.
-      reading = { state: "failed", level: 0, seconds: 0, total: reading?.total ?? 30, error: typeof error === "string" ? error : null };
+      reading = { ...(reading ?? emptyReading), state: "failed", error: typeof error === "string" ? error : null };
+      show();
+    });
+  }
+
+  const dialog = mountWindow(shell, document.getElementById("meetings-myvoice-close") ?? undefined, {
+    // Closing the window closes the microphone: nothing of a reading that runs is kept.
+    onClose: () => {
+      stopWatching();
+      void desktop.closeMyMeetingVoice().catch(() => {});
+      reading = undefined;
+      void load();
+    },
+    // Escape drops a reading that runs and stays; with nothing to drop it closes the window.
+    escape: () => {
+      if (reading?.state === "recording") {
+        void desktop.cancelMyMeetingVoice().catch(() => {});
+        return true;
+      }
+      return reading?.state === "working";
+    },
+  });
+
+  input.addEventListener("change", () => {
+    const choice = input.value === "" ? null : { id: input.value, name: input.selectedOptions[0]?.textContent ?? "" };
+    remember(choice);
+    goneName = "";
+    // Also after a microphone that failed: it opens again on the new input, and the window watches it again.
+    listen(choice?.id ?? null);
+  });
+  cancel.addEventListener("click", () => void desktop.cancelMyMeetingVoice().catch((error: unknown) => host.fail(error)));
+  finish.addEventListener("click", () => void desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error)));
+  done.addEventListener("click", () => dialog.close());
+  start.addEventListener("click", () => {
+    // A microphone that failed is opened again; one that is open starts the reading.
+    if (!reading || reading.state === "failed" || reading.state === "idle") {
+      listen(remembered()?.id ?? null);
+      return;
+    }
+    desktop.startMyMeetingVoice().catch((error: unknown) => {
+      reading = { ...reading!, state: "failed", error: typeof error === "string" ? error : null };
       show();
     });
   });
 
   record.addEventListener("click", () => {
     reading = undefined;
+    goneName = "";
     show();
     dialog.open(record, start);
+    listen(remembered()?.id ?? null);
   });
 
   // --- The state -----------------------------------------------------------------------------------------------------
