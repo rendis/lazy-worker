@@ -45,6 +45,14 @@ const TICK: Duration = Duration::from_millis(500);
 pub const READ_EVERY: Duration = Duration::from_secs(4);
 /// A helper that could not start is tried again after this.
 const RETRY: Duration = Duration::from_secs(30);
+/// The longest wait between two tries after a helper that keeps failing.
+const RETRY_MAX: Duration = Duration::from_secs(300);
+
+/// The wait before the next try after `failures` in a row for one recording: it doubles from `RETRY` up to `RETRY_MAX`,
+/// so a helper that ends again and again is not started every half minute for the whole call.
+fn retry_after(failures: u32) -> Duration {
+    RETRY.saturating_mul(1u32 << failures.saturating_sub(1).min(4)).min(RETRY_MAX)
+}
 /// A cut that the platform never answers (no picture and no `Dropped`) frees the way for the next one after this.
 const KEEP_WAIT: Duration = Duration::from_secs(5);
 /// A reading that was asked for and never came back is forgotten after this, so the next one is stamped right.
@@ -135,6 +143,7 @@ impl Screens {
         // The recording that a session failed for, so a broken helper is not started again every half second, and the
         // person is told once.
         let mut failed: Option<(String, Instant)> = None;
+        let mut failures = 0u32;
         let mut told_denied: Option<String> = None;
         loop {
             let settings = self.settings();
@@ -150,13 +159,15 @@ impl Screens {
             };
             let Some(current) = following.as_mut() else {
                 match failed.as_ref() {
-                    Some((meeting, at)) if *meeting == watch.id && at.elapsed() < RETRY => thread::sleep(TICK),
+                    Some((meeting, at)) if *meeting == watch.id && at.elapsed() < retry_after(failures) => thread::sleep(TICK),
                     _ => match self.follow(&watch, &settings) {
                         Ok(started) => following = Some(started),
                         Err(code) => {
                             if failed.as_ref().is_none_or(|(meeting, _)| *meeting != watch.id) {
                                 self.warn(code);
+                                failures = 0;
                             }
+                            failures += 1;
                             failed = Some((watch.id.clone(), Instant::now()));
                         }
                     },
@@ -165,6 +176,7 @@ impl Screens {
             };
             if let Some(message) = current.session.receive(TICK) {
                 if matches!(message, Message::Ended) {
+                    failures = if failed.as_ref().is_some_and(|(meeting, _)| *meeting == current.meeting) { failures + 1 } else { 1 };
                     failed = Some((current.meeting.clone(), Instant::now()));
                     following = None;
                     continue;

@@ -8,7 +8,19 @@ import Foundation
         if got != want { failed += 1; print("FAIL \(what): got \(got ?? "nil"), want \(want ?? "nil")") }
     }
 
+    static func checkFlag(_ got: Bool, _ want: Bool, _ what: String) {
+        if got != want { failed += 1; print("FAIL \(what): got \(got), want \(want)") }
+    }
+
     static func main() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let window = CGRect(x: 100, y: 100, width: 800, height: 600)
+        checkFlag(onDisplay(frame: window, onScreen: true, displays: [screen]), true, "a window on the display")
+        checkFlag(onDisplay(frame: CGRect(x: 1400, y: 900, width: 800, height: 600), onScreen: true, displays: [screen]), true, "a window half off the display")
+        checkFlag(onDisplay(frame: window, onScreen: false, displays: [screen]), false, "a window that is not on screen")
+        checkFlag(onDisplay(frame: CGRect(x: 5000, y: 100, width: 800, height: 600), onScreen: true, displays: [screen]), false, "a window beside every display")
+        checkFlag(onDisplay(frame: .zero, onScreen: true, displays: [screen]), false, "an empty frame")
+        checkFlag(onDisplay(frame: window, onScreen: true, displays: []), false, "no display")
         let browsers: Set<String> = ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser"]
         let cases: [(String, String, Double, Double, String?)] = [
             ("us.zoom.xos", "Zoom Meeting", 1280, 720, "zoom"),

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // Pure functions of the helper's screen mode: which window is a meeting, and which color marks the speaker. They use
@@ -98,4 +99,12 @@ func isMark(_ layout: String, _ r: Int, _ g: Int, _ b: Int) -> Bool {
     case "teams": return color.h >= 234 && color.h <= 262 && color.s >= 0.35 && color.v >= 0.45
     default: return false
     }
+}
+
+/// Whether a window can be given to `SCContentFilter(desktopIndependentWindow:)`: it is on screen, it has a size, and
+/// its frame meets a display. The system asserts (and ends the helper) for a window that fails this, which Teams keeps
+/// as hidden windows. `displays` are the frames of the active displays in the same (global, top-left) coordinates.
+func onDisplay(frame: CGRect, onScreen: Bool, displays: [CGRect]) -> Bool {
+    guard onScreen, frame.width >= 1, frame.height >= 1, !frame.isNull, !frame.isInfinite else { return false }
+    return displays.contains { !$0.intersection(frame).isEmpty }
 }
