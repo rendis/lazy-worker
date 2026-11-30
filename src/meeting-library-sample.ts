@@ -45,6 +45,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
       pictures: [
         { id: 1, atMs: 30_000, mime: "image/webp", width: 640, height: 360 },
         { id: 2, atMs: 100_000, mime: "image/webp", width: 640, height: 360 },
+        { id: 3, atMs: 140_000, mime: "image/webp", width: 640, height: 360 },
       ],
       summary: summary({
         decisions: [item("Lanzamiento el 15 de enero, si los precios están listos", [2, 3])],
@@ -131,9 +132,9 @@ export function previewPicture(id: number): string {
     context.fillRect(0, 0, 640, 360);
     context.fillStyle = "#24303a";
     context.font = "700 34px sans-serif";
-    context.fillText(id === 1 ? "Plan del primer trimestre" : "Precios y licencias", 36, 78);
+    context.fillText(id === 1 ? "Plan del primer trimestre" : id === 2 ? "Precios y licencias" : "Siguientes pasos", 36, 78);
     context.font = "22px sans-serif";
-    const bullets = id === 1 ? ["Lanzamiento el 15 de enero", "Precios por revisar", "Guion de soporte"] : ["Plan básico: 9 USD", "Plan anual: -20 %", "Soporte por chat"];
+    const bullets = id === 1 ? ["Lanzamiento el 15 de enero", "Precios por revisar", "Guion de soporte"] : id === 2 ? ["Plan básico: 9 USD", "Plan anual: -20 %", "Soporte por chat"] : ["Demo al cliente", "Acta al equipo", "Revisión de precios"];
     bullets.forEach((line, at) => context.fillText(`• ${line}`, 52, 150 + at * 46));
     context.fillStyle = "#c8643c";
     context.fillRect(36, 96, 120, 4);
@@ -224,6 +225,13 @@ export class PreviewLibrary {
       m.edited = false;
       m.tasks = (m.summary?.tasks ?? []).map(t => ({ text: t.text, owner: t.owner, due: t.due, done: false, sources: t.sources, unsourced: t.unsourced }));
     }
+  }
+
+  /** A pass of the summary: it ends a few seconds later with the summary marked as new. */
+  regenerate(id: string): void {
+    const m = this.meetings.find(known => known.id === id);
+    if (!m?.summary) throw "meetingNotFound";
+    window.setTimeout(() => { if (m.summary) m.summary.updatedAt += 1; }, 5000);
   }
 
   delete(id: string): void {

@@ -1,10 +1,12 @@
 import "./meeting-document.css";
-import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingTask } from "./desktop";
-import { collapse, fill, h, icon, labels, setAttribute, setText, tipped } from "./dom";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings, type MeetingTask } from "./desktop";
+import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText, tipped } from "./dom";
 import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
-import { clock, markedIds, speakerColor, speakerName, transcriptDrawer, turnsOf, type LiveSegment } from "./meeting-live";
+import { clock, markedIds, progressOf, speakerColor, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
 import { askRow, mountPopover } from "./menus";
@@ -27,6 +29,8 @@ type Host = {
   /** True in a window that controls another device: the document is read only and has no menu. */
   remote: boolean;
   folders(): MeetingFolder[];
+  /** The settings of Meetings: "Regenerar resumen" starts from the engine that they name. */
+  settings(): MeetingsSettings;
   /** "‹ Reuniones": back to the list the person came from. */
   back(): void;
   /** The properties changed, or the meeting is gone: the library reads its list again. */
@@ -42,6 +46,22 @@ const QUOTE_LINES = 3;
 /** A picture counts for a line that began up to this long before the picture was kept (a slide changes as it is spoken of). */
 const PICTURE_LAG_MS = 5000;
 const QUOTE_PICTURES = 2;
+/** How many thumbnails show under one item of the summary. */
+const ITEM_PICTURES = 3;
+/** The transcript panel: its width is the person's own choice at this viewer, kept in the browser's storage. */
+const PANEL_STORE = "lazy-worker-meetings-transcript-width";
+const PANEL_DEFAULT = 400;
+const PANEL_MIN = 280;
+const PANEL_MAX = 900;
+/** The document keeps at least this much of the width beside the transcript, and the divider takes its own. */
+const DOC_MIN = 360;
+const DIVIDER = 10;
+const PANEL_STEP = 24;
+
+type Effort = "low" | "medium" | "high";
+const EFFORTS: [Effort, Message][] = [["low", "docEffortLow"], ["medium", "docEffortMedium"], ["high", "docEffortHigh"]];
+/** An engine to choose in "Regenerar resumen". A provider server needs its model. */
+type EngineOption = { key: string; label: string; engine: MeetingEngine };
 const POLL_MS = 3000;
 const POLL_LIMIT = 40;
 
@@ -293,6 +313,50 @@ export function mountMeetingDocument(host: Host) {
 
   // --- The summary -------------------------------------------------------------------------------------------------
 
+  // The summary header: its title and "Regenerar resumen", which opens a small form under it (engine, model, effort).
+  const regenButton = h("button", { type: "button", class: "access-action outline doc-regen-button" }, icon("refresh-cw"), bind(h("span"), "docRegenerate"));
+  const summaryHead = h("div", { class: "doc-summary-head" }, bind(h("h2"), "docSummary"), regenButton);
+  const engineSelect = h("select", { "aria-label": t("docRegenEngine") });
+  const modelInput = h("input", { class: "doc-regen-model", type: "text", maxlength: "100", autocomplete: "off", spellcheck: "false", "aria-label": t("docRegenModel") });
+  const effortButtons = EFFORTS.map(([value, key]) => {
+    const button = h("button", { type: "button", "aria-pressed": "false" }, bind(h("span"), key));
+    button.addEventListener("click", () => {
+      effort = value;
+      drawEffort();
+    });
+    return [value, button] as const;
+  });
+  const effortGroup = h("div", { class: "segments doc-regen-effort", role: "group", "aria-label": t("docRegenEffort"), "data-fit": true }, ...effortButtons.map(([, button]) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+  const regenRun = h("button", { type: "button", class: "access-action doc-regen-run" }, icon("sparkles"), bind(h("span"), "docRegenRun"));
+  const askQuestion = h("span", { class: "doc-regen-question", role: "alert" }, bind(h("span"), "docRegenAsk"));
+  const askYes = h("button", { type: "button", class: "access-action doc-regen-yes" }, icon("check"), bind(h("span"), "docYes"));
+  const askNo = h("button", { type: "button", class: "access-action outline" }, icon("x"), bind(h("span"), "docNo"));
+  const askBox = collapse(h("div", { class: "doc-regen-ask" }, askQuestion, askYes, askNo));
+  const field = (key: Message, control: HTMLElement) => h("label", { class: "doc-regen-field" }, bind(h("span", { class: "doc-regen-label" }), key), control);
+  const modelField = field("docRegenModel", modelInput);
+  const regenFields = h("div", { class: "doc-regen-fields" },
+    field("docRegenEngine", h("span", { class: "group-by-control" }, engineSelect, icon("chevron-down"))), modelField,
+    h("div", { class: "doc-regen-field" }, bind(h("span", { class: "doc-regen-label" }), "docRegenEffort"), effortGroup));
+  const regenForm = collapse(h("div", { class: "doc-regen" }, regenFields, h("div", { class: "doc-regen-actions" }, regenRun), askBox.root));
+  const regenDisclosure = mountDisclosure(regenButton, regenForm.root);
+  let engineOptions: EngineOption[] = [];
+  let effort: Effort = "low";
+
+  // The progress of the pass, from the stages that the work says (`meeting-summary` events), in the bar of the live view.
+  const progressWords = h("span", { class: "live-progress-words", role: "status" });
+  const progressFill = h("span", { class: "live-progress-fill" });
+  const progressBar = h("span", { class: "live-progress-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, progressFill);
+  const progress = collapse(h("div", { class: "live-progress doc-progress" }, progressWords, progressBar));
+  function drawProgress(stage?: SummaryStage): void {
+    const value = stage ? Math.round(progressOf(stage) * 100) : 5;
+    const words = stage ? stageWords(stage, t) : t("liveStageSending");
+    setText(progressWords, words);
+    progressBar.setAttribute("aria-valuenow", String(value));
+    progressBar.setAttribute("aria-label", words);
+    progressFill.style.setProperty("--progress", `${value}%`);
+  }
+  let failedPass = false;
+
   const status = h("p", { class: "doc-status", role: "status", hidden: true });
   const statusText = h("span");
   const makeSummary = h("button", { type: "button", class: "access-action outline doc-make-summary" }, icon("sparkles"), bind(h("span"), "docMakeSummary"));
@@ -309,6 +373,7 @@ export function mountMeetingDocument(host: Host) {
   });
   const tasksList = mountTasks({
     translate: t, refreshIcons: host.refreshIcons, editable,
+    strip: ids => strip(ids, ITEM_PICTURES),
     changed: next => {
       tasks = next;
       if (meeting) meeting.tasks = next;
@@ -317,7 +382,7 @@ export function mountMeetingDocument(host: Host) {
   });
   const tasksSection = h("section", { class: "doc-section doc-section-tasks" }, bind(h("h2"), "docTasks"), tasksList.root);
   // Decisiones, Pendientes, Preguntas abiertas, Puntos clave, as in the mockup.
-  const ordered = [sections[0], tasksSection, sections[1], sections[2]];
+  const ordered = [summaryHead, regenForm.root, progress.root, status, sections[0], tasksSection, sections[1], sections[2]];
 
   const notes = h("textarea", { class: "doc-notes", rows: "3", spellcheck: "true", "aria-labelledby": "doc-notes-title" });
   notes.addEventListener("input", () => {
@@ -329,14 +394,15 @@ export function mountMeetingDocument(host: Host) {
   track(() => { notes.placeholder = t("docNotesPlaceholder"); });
   const notesSection = h("section", { class: "doc-section doc-section-notes" }, bind(h("h2", { id: "doc-notes-title" }), "docNotes"), notes);
 
-  const article = h("article", { class: "doc" }, title, suggestBox.root, properties, status, ...ordered, notesSection);
+  const article = h("article", { class: "doc" }, title, suggestBox.root, properties, ...ordered, notesSection);
   // The title and the notes grow with their text, and again when the width of the document changes (the transcript opens beside it).
-  new ResizeObserver(() => {
+  // It grows on the next frame: a change of height inside the callback would loop the observer.
+  new ResizeObserver(() => requestAnimationFrame(() => {
     if (article.offsetParent !== null) {
       grow(title);
       grow(notes);
     }
-  }).observe(article);
+  })).observe(article);
 
   // --- The transcript panel ----------------------------------------------------------------------------------------
 
@@ -344,8 +410,9 @@ export function mountMeetingDocument(host: Host) {
   const transcriptEmpty = h("p", { class: "doc-transcript-empty setting-note", hidden: true });
   const panelClose = h("button", { type: "button", class: "icon-button", "aria-label": t("close") }, icon("x"));
   track(() => panelClose.setAttribute("aria-label", t("close")));
+  const expand = h("button", { type: "button", class: "access-action outline doc-expand", "aria-pressed": "false" }, icon("maximize-2"), icon("minimize-2"), h("span"));
   const panel = h("aside", { class: "doc-transcript", "aria-labelledby": "doc-transcript-title", inert: true },
-    h("div", { class: "doc-transcript-head" }, bind(h("h2", { id: "doc-transcript-title" }), "docTranscript"), panelClose),
+    h("div", { class: "doc-transcript-head" }, bind(h("h2", { id: "doc-transcript-title" }), "docTranscript"), h("span", { class: "doc-transcript-tools" }, expand, panelClose)),
     h("div", { class: "doc-transcript-scroll" }, transcriptList, transcriptEmpty));
   const drawTranscript = transcriptDrawer(transcriptList);
   const viewer = pictureViewer({ translate: t });
@@ -353,11 +420,75 @@ export function mountMeetingDocument(host: Host) {
   function setPanel(open: boolean): void {
     panel.toggleAttribute("data-open", open);
     panel.inert = !open;
+    divider.inert = !open;
     setAttribute(transcriptToggle, "aria-pressed", String(open));
     layout.toggleAttribute("data-panel", open);
+    if (!open) setWide(false);
   }
+  /** "Ampliar": the transcript takes the whole area and the document steps aside; the same button restores it. */
+  function setWide(on: boolean): void {
+    if (on === layout.hasAttribute("data-wide")) return;
+    layout.toggleAttribute("data-wide", on);
+    article.inert = on;
+    if (on) closeQuote();
+    setAttribute(expand, "aria-pressed", String(on));
+    setText(expand.querySelector("span")!, t(on ? "docRestore" : "docExpand"));
+  }
+  track(() => setText(expand.querySelector("span")!, t(expand.getAttribute("aria-pressed") === "true" ? "docRestore" : "docExpand")));
   transcriptToggle.addEventListener("click", () => setPanel(!panel.hasAttribute("data-open")));
   panelClose.addEventListener("click", () => setPanel(false));
+  expand.addEventListener("click", () => setWide(!layout.hasAttribute("data-wide")));
+
+  // The divider between the document and the transcript: drag it, or use the arrow keys. The width is kept for this viewer.
+  const divider = h("div", { class: "doc-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0", inert: true, "aria-label": t("docDivider") });
+  track(() => divider.setAttribute("aria-label", t("docDivider")));
+  const widthLimit = () => Math.max(PANEL_MIN, Math.min(PANEL_MAX, layout.clientWidth - DOC_MIN - DIVIDER));
+  let panelWidth = (() => {
+    try {
+      const saved = Number(localStorage.getItem(PANEL_STORE));
+      return Number.isFinite(saved) && saved >= PANEL_MIN ? saved : PANEL_DEFAULT;
+    } catch {
+      return PANEL_DEFAULT;
+    }
+  })();
+  function setWidth(width: number, keep = false): void {
+    panelWidth = Math.round(Math.max(PANEL_MIN, Math.min(widthLimit(), width)));
+    layout.style.setProperty("--transcript-width", `${panelWidth}px`);
+    divider.setAttribute("aria-valuenow", String(panelWidth));
+    divider.setAttribute("aria-valuemin", String(PANEL_MIN));
+    divider.setAttribute("aria-valuemax", String(widthLimit()));
+    if (!keep) return;
+    try {
+      localStorage.setItem(PANEL_STORE, String(panelWidth));
+    } catch {
+      // The width is only forgotten.
+    }
+  }
+  divider.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || layout.hasAttribute("data-wide")) return;
+    event.preventDefault();
+    divider.setPointerCapture(event.pointerId);
+    layout.setAttribute("data-dragging", "");
+  });
+  divider.addEventListener("pointermove", event => {
+    if (!divider.hasPointerCapture(event.pointerId)) return;
+    setWidth(layout.getBoundingClientRect().right - event.clientX - DIVIDER / 2);
+  });
+  const endDrag = (event: PointerEvent) => {
+    if (!divider.hasPointerCapture(event.pointerId)) return;
+    divider.releasePointerCapture(event.pointerId);
+    layout.removeAttribute("data-dragging");
+    setWidth(panelWidth, true);
+  };
+  divider.addEventListener("pointerup", endDrag);
+  divider.addEventListener("pointercancel", endDrag);
+  divider.addEventListener("dblclick", () => setWidth(PANEL_DEFAULT, true));
+  divider.addEventListener("keydown", event => {
+    const by = event.key === "ArrowLeft" ? PANEL_STEP : event.key === "ArrowRight" ? -PANEL_STEP : 0;
+    if (by === 0 || layout.hasAttribute("data-wide")) return;
+    event.preventDefault();
+    setWidth(panelWidth + by, true);
+  });
 
   function drawSegments(): void {
     if (!meeting) return;
@@ -379,7 +510,7 @@ export function mountMeetingDocument(host: Host) {
       } : undefined,
       pictures: meeting.pictures.length === 0 ? undefined : {
         list: meeting.pictures, url: picture => desktop.meetingPictureUrl(meeting!.id, picture.id), caption: picture => pictureCaption(t, picture),
-        open: picture => viewer.open(desktop.meetingPictureUrl(meeting!.id, picture.id), pictureCaption(t, picture)),
+        open: picture => openPicture(picture),
       },
     });
   }
@@ -441,7 +572,7 @@ export function mountMeetingDocument(host: Host) {
       closeQuote();
       showLines(found.map(line => line.id));
     });
-    const slot = picturesOf(found);
+    const slot = thumbnails(picturesOf(found, QUOTE_PICTURES), "doc-quote-pictures", true);
     quote.replaceChildren(...lines, found.length > 0 ? see : "", ...(slot ? [slot] : []));
     const box = marker.getBoundingClientRect();
     const frame = layout.getBoundingClientRect();
@@ -453,24 +584,43 @@ export function mountMeetingDocument(host: Host) {
 
   /**
    * The pictures of the shared screens that were on show when the cited lines were said: for each line the latest picture
-   * kept up to a few seconds after it started. At most two, each one a button that opens it large.
+   * kept up to a few seconds after it started, oldest first, at most `limit`.
    */
-  function picturesOf(lines: LiveSegment[]): HTMLElement | undefined {
-    if (!meeting || meeting.summaryOnly) return undefined;
-    const shown = new Map<number, (typeof meeting.pictures)[number]>();
+  function picturesOf(lines: LiveSegment[], limit: number): MeetingPicture[] {
+    if (!meeting || meeting.summaryOnly) return [];
+    const shown = new Map<number, MeetingPicture>();
     for (const line of lines) {
       const latest = meeting.pictures.filter(picture => picture.atMs <= line.startMs + PICTURE_LAG_MS).sort((a, b) => b.atMs - a.atMs)[0];
       if (latest) shown.set(latest.id, latest);
     }
-    const chosen = [...shown.values()].sort((a, b) => a.atMs - b.atMs).slice(0, QUOTE_PICTURES);
-    if (chosen.length === 0) return undefined;
-    return h("div", { class: "doc-quote-pictures" }, ...chosen.map(picture => {
-      const url = desktop.meetingPictureUrl(meeting!.id, picture.id);
-      const image = h("img", { src: url, alt: t("pictureAlt"), decoding: "async", loading: "lazy" });
-      const button = h("button", { type: "button", class: "doc-quote-picture", "aria-label": t("pictureOpen") }, image, h("span", {}, pictureCaption(t, picture)));
-      button.addEventListener("click", () => viewer.open(url, pictureCaption(t, picture), button));
+    return [...shown.values()].sort((a, b) => a.atMs - b.atMs).slice(0, limit);
+  }
+
+  /** The large picture of the viewer, with the other pictures of the meeting one step away (buttons and arrow keys). */
+  function openPicture(picture: MeetingPicture, from?: HTMLElement): void {
+    if (!meeting) return;
+    const id = meeting.id;
+    const all = [...meeting.pictures].sort((a, b) => a.atMs - b.atMs);
+    viewer.openAt(all.map(known => ({ url: desktop.meetingPictureUrl(id, known.id), words: pictureCaption(t, known) })), Math.max(0, all.findIndex(known => known.id === picture.id)), from);
+  }
+
+  /** A row of thumbnails, each a button that opens the viewer at it. */
+  function thumbnails(chosen: MeetingPicture[], className: string, captioned: boolean): HTMLElement | undefined {
+    if (!meeting || chosen.length === 0) return undefined;
+    const id = meeting.id;
+    return h("div", { class: className, contenteditable: "false" }, ...chosen.map(picture => {
+      const image = h("img", { src: desktop.meetingPictureUrl(id, picture.id), alt: "", decoding: "async", loading: "lazy" });
+      const words = pictureCaption(t, picture);
+      const button = h("button", { type: "button", class: "doc-thumb", "aria-label": `${t("pictureOpen")}: ${words}` }, image, captioned ? h("span", {}, words) : false);
+      button.addEventListener("click", () => openPicture(picture, button));
       return button;
     }));
+  }
+
+  /** Under an item of the summary: the screens shared at the moments that it cites. */
+  function strip(ids: number[], limit: number): HTMLElement | undefined {
+    const lines = ids.map(id => segments.get(id)).filter((line): line is LiveSegment => !!line);
+    return thumbnails(picturesOf(lines, limit), "doc-item-pictures", false);
   }
 
   const holdQuote = () => window.clearTimeout(quoteTimer);
@@ -495,31 +645,29 @@ export function mountMeetingDocument(host: Host) {
     if (quoteFor && !quote.contains(event.target as Node) && !(event.target as Element).closest?.(".source-marker")) closeQuote();
   });
 
-  const layout = h("div", { class: "doc-layout" }, article, panel, quote);
+  const layout = h("div", { class: "doc-layout" }, article, divider, panel, quote);
+  // The transcript may take the whole width (`--layout-width`), so the panel and the document grow and shrink in pixels.
+  new ResizeObserver(() => {
+    layout.style.setProperty("--layout-width", `${layout.clientWidth}px`);
+    setWidth(panelWidth);
+  }).observe(layout);
   const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
   const root = h("div", { class: "doc-view", hidden: true }, top, layout);
 
   // --- The menu ----------------------------------------------------------------------------------------------------
 
-  const menuPopover = mountPopover(menuButton, menu, { onClose: () => { rows.forEach(row => row.reset()); showMenu(); } });
+  const menuPopover = mountPopover(menuButton, menu, { onClose: () => rows.forEach(row => row.reset()) });
   const failed = (error: unknown) => host.fail(error);
   const rows: { reset(): void }[] = [];
 
-  /** Shows the menu: the actions, or the folders for "Mover a carpeta". */
-  function showMenu(view: "actions" | "move" = "actions"): void {
+  /**
+   * Shows the menu. It holds only what the page does not show: the folder is a property under the title and "Regenerar
+   * resumen" is a button of the summary, so neither is here.
+   */
+  function showMenu(): void {
     rows.length = 0;
     if (!meeting) return;
     const id = meeting.id;
-    if (view === "move") {
-      const backRow = h("button", { type: "button", class: "menu-item menu-back" }, icon("chevron-left"), h("span", {}, t("docMove")));
-      backRow.addEventListener("click", () => showMenu());
-      menu.replaceChildren(backRow, h("hr", { class: "menu-rule" }), ...folderList(meeting.folder, folder => {
-        menuPopover.close();
-        moveTo(folder);
-      }));
-      host.refreshIcons();
-      return;
-    }
     const copy = h("button", { type: "button", class: "menu-item" }, icon("copy"), h("span", {}, t("docCopy")));
     copy.addEventListener("click", async () => {
       try {
@@ -533,8 +681,6 @@ export function mountMeetingDocument(host: Host) {
         failed(error);
       }
     });
-    const move = h("button", { type: "button", class: "menu-item" }, icon("folder-input"), h("span", {}, t("docMove")), icon("chevron-right"));
-    move.addEventListener("click", () => showMenu("move"));
     const ask = (glyph: string, label: Message, question: Message, run: () => Promise<void>, danger = false, needsAsk?: () => boolean) => {
       const row = askRow({ glyph, label: t(label), question: t(question), yes: t("docYes"), no: t("docNo"), danger, needsAsk, run, fail: failed });
       rows.push(row);
@@ -545,12 +691,6 @@ export function mountMeetingDocument(host: Host) {
       await desktop.exportMeeting(id, host.language());
       menuPopover.close();
     });
-    const redo = ask("refresh-cw", "docRedo", "docRedoAsk", async () => {
-      menuPopover.close();
-      await flush();
-      await desktop.updateMeeting(id, { resetSummary: true });
-      await summarize(true);
-    }, false, () => !!meeting?.edited);
     const keep = ask("scissors", "docKeepSummary", "docKeepAsk", async () => {
       menuPopover.close();
       await flush();
@@ -565,7 +705,7 @@ export function mountMeetingDocument(host: Host) {
       await desktop.deleteMeeting(id);
       host.gone();
     }, true);
-    menu.replaceChildren(copy, exporting, move, ...(meeting.summaryOnly ? [] : [redo]), h("hr", { class: "menu-rule" }), ...(meeting.summaryOnly ? [] : [keep]), remove);
+    menu.replaceChildren(copy, exporting, h("hr", { class: "menu-rule" }), ...(meeting.summaryOnly ? [] : [keep]), remove);
     host.refreshIcons();
   }
 
@@ -592,7 +732,7 @@ export function mountMeetingDocument(host: Host) {
       editors.set(section, sectionEditor(box, saved?.[section] ?? fromSummary(meeting.summary, section), editable, t(SECTION_TITLES[section]), () => {
         docDirty = true;
         queue({});
-      }));
+      }, ids => strip(ids, ITEM_PICTURES)));
     }
     host.refreshIcons();
   }
@@ -601,10 +741,100 @@ export function mountMeetingDocument(host: Host) {
     if (!meeting) return;
     const writing = poll !== 0;
     const none = !meeting.summary && !meeting.summaryDoc && !meeting.summaryOnly;
-    status.hidden = !(writing || none);
-    setText(statusText, t(writing ? "docSummaryWorking" : "docNoSummary"));
-    makeSummary.hidden = writing || !editable || meeting.segments.length === 0;
+    // While a pass works the bar says where it is. Without a summary, or after a pass that failed, the line says so.
+    const line = failedPass && !writing ? "liveSummaryFailed" : none && !writing ? "docNoSummary" : undefined;
+    status.hidden = line === undefined;
+    if (line) setText(statusText, t(line));
+    progress.set(writing);
+    makeSummary.hidden = writing || !editable || meeting.segments.length === 0 || line === undefined;
+    regenButton.hidden = !editable || meeting.summaryOnly || meeting.segments.length === 0;
+    regenButton.disabled = writing;
+    if (writing || regenButton.hidden) regenDisclosure.set(false);
   }
+
+  /** The engines to choose from: this device, the plans that are signed in, and the provider servers. */
+  async function loadEngines(): Promise<void> {
+    const [state, servers] = await Promise.all([desktop.getMeetingsState(), desktop.getProviderServers()]);
+    const options: EngineOption[] = [{ key: "local", label: t("meetingsEngineLocal"), engine: { kind: "local" } }];
+    if (state.plans.chatgpt.signedIn) options.push({ key: "plan:chatgpt", label: t("meetingsEngineChatgpt"), engine: { kind: "plan", plan: "chatgpt" } });
+    if (state.plans.copilot.signedIn) options.push({ key: "plan:copilot", label: t("meetingsEngineCopilot"), engine: { kind: "plan", plan: "copilot" } });
+    for (const server of servers) options.push({ key: `server:${server.id}`, label: server.name, engine: { kind: "provider", server: server.id, model: "" } });
+    engineOptions = options;
+    engineSelect.replaceChildren(...options.map(option => h("option", { value: option.key }, option.label)));
+    // It starts from what Settings use for the summary: the engine, its model, and how much it thinks.
+    const saved = host.settings() as MeetingsSettings & { summary?: { engine: MeetingEngine; effort?: Effort | null } };
+    const profile = saved.summary ?? { engine: saved.engine, effort: null };
+    const current = profile.engine;
+    const key = current.kind === "local" ? "local" : current.kind === "plan" ? `plan:${current.plan}` : `server:${current.server}`;
+    engineSelect.value = options.some(option => option.key === key) ? key : options[0].key;
+    modelInput.value = (current.kind === "provider" || current.kind === "plan") && engineSelect.value === key ? (current as { model?: string | null }).model ?? "" : "";
+    effort = profile.effort ?? "low";
+    drawEffort();
+    drawEngine();
+  }
+  function drawEngine(): void {
+    const local = engineSelect.value === "local";
+    modelField.hidden = local;
+    modelInput.placeholder = t("docRegenModelAuto");
+  }
+  function drawEffort(): void {
+    for (const [value, button] of effortButtons) setAttribute(button, "aria-pressed", String(value === effort));
+  }
+  engineSelect.addEventListener("change", () => {
+    modelInput.value = "";
+    drawEngine();
+  });
+  regenButton.addEventListener("click", () => {
+    askBox.set(false);
+    regenRun.disabled = false;
+    if (regenDisclosure.open) void loadEngines().catch(failed);
+  });
+  regenRun.addEventListener("click", () => {
+    // A summary that exists is replaced with its edits: the person confirms in place.
+    askBox.set(true);
+    regenRun.disabled = true;
+    askYes.focus({ preventScroll: true });
+  });
+  askNo.addEventListener("click", () => {
+    askBox.set(false);
+    regenRun.disabled = false;
+    regenRun.focus({ preventScroll: true });
+  });
+  askYes.addEventListener("click", () => {
+    askBox.set(false);
+    regenRun.disabled = false;
+    regenerate().catch((error: unknown) => failed(error));
+  });
+  askBox.root.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    askNo.click();
+  });
+
+  /** Writes the summary again with the engine of the form, and watches it as `summarize` does. The edits go. */
+  async function regenerate(): Promise<void> {
+    if (!meeting) return;
+    const id = meeting.id;
+    const option = engineOptions.find(known => known.key === engineSelect.value) ?? engineOptions[0];
+    const model = modelInput.value.trim();
+    await flush();
+    regenDisclosure.set(false);
+    if (meeting.summaryDoc || meeting.edited) await desktop.updateMeeting(id, { resetSummary: true });
+    await summarize({ engine: option.engine, ...(option.engine.kind !== "local" && model ? { model } : {}), effort }, true);
+  }
+
+  /** The words of the work of this pass reach the bar. A pass that failed stops the wait. */
+  function onSummaryEvent(event: SummaryEvent): void {
+    if (!meeting || event.meeting !== meeting.id || poll === 0) return;
+    if (event.kind === "stage") drawProgress({ stage: event.stage, part: event.part, of: event.of });
+    else if (event.kind === "state" && event.state === "failed") {
+      failedPass = true;
+      window.clearInterval(poll);
+      poll = 0;
+      showStatus();
+    }
+  }
+  if (isTauri()) void listen<SummaryEvent>("meeting-summary", event => onSummaryEvent(event.payload));
 
   /** Shows what the vault holds of a meeting, with new editors for the summary. */
   function show(next: MeetingDocument): void {
@@ -635,12 +865,18 @@ export function mountMeetingDocument(host: Host) {
     show(await desktop.getMeeting(meeting.id));
   }
 
-  /** Asks for the summary and watches for it: the meeting is read again every few seconds until the summary changes. */
-  async function summarize(afterReset = false): Promise<void> {
+  /**
+   * Asks for the summary and watches for it: the meeting is read again every few seconds until the summary changes. With
+   * `again` the engine, model and effort are the ones the person chose in the form, and the model's summary shows at once.
+   */
+  async function summarize(again?: { engine: MeetingEngine; model?: string; effort: Effort }, afterReset = false): Promise<void> {
     if (!meeting) return;
     const id = meeting.id;
     const before = meeting.summary?.updatedAt ?? 0;
-    await desktop.updateMeetingSummary(id);
+    failedPass = false;
+    drawProgress();
+    if (again) await desktop.regenerateMeetingSummary(id, again);
+    else await desktop.updateMeetingSummary(id);
     window.clearInterval(poll);
     polls = 0;
     poll = window.setInterval(async () => {
@@ -658,7 +894,7 @@ export function mountMeetingDocument(host: Host) {
         stop();
       }
     }, POLL_MS);
-    // "Rehacer" shows the model's summary again at once, with the edits gone.
+    // After a reset the model's summary shows at once, with the edits gone.
     if (afterReset) await reload();
     showStatus();
     function stop(): void {
@@ -677,6 +913,8 @@ export function mountMeetingDocument(host: Host) {
       poll = 0;
       closeQuote();
       setPanel(false);
+      failedPass = false;
+      regenDisclosure.set(false);
       const next = await desktop.getMeeting(id);
       root.hidden = false;
       pending = {};

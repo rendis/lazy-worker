@@ -2048,6 +2048,12 @@ export const desktop = {
     if (native) return call("updateMeetingSummary", { id });
     previewGate("updateMeetingSummary");
   },
+  /** Writes the summary of a past meeting again with the engine, model and effort chosen for this one pass (Local-only). */
+  async regenerateMeetingSummary(id: string, options: { engine?: MeetingEngine; model?: string; effort?: "low" | "medium" | "high" }): Promise<void> {
+    if (native) return call("regenerateMeetingSummary", { id, ...options });
+    previewGate("regenerateMeetingSummary");
+    previewLibraryOpen().regenerate(id);
+  },
   /** Makes the recovery phrase of the vault (24 words, shown once) and unlocks the vault first if the person has to. */
   async createMeetingRecoveryPhrase(): Promise<string> {
     if (native) return call("createMeetingRecoveryPhrase");

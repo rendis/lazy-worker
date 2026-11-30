@@ -12,7 +12,9 @@
  * Source: https://tiptap.dev/docs/editor/getting-started/install/vanilla-javascript (Editor, StarterKit) and
  * https://tiptap.dev/docs/editor/extensions/custom-extensions (a custom inline atom node).
  */
-import { Editor, mergeAttributes, Node, type JSONContent } from "@tiptap/core";
+import { Editor, Extension, mergeAttributes, Node, type JSONContent } from "@tiptap/core";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import type { LiveItem, LiveSummary } from "./meeting-live";
 
@@ -45,6 +47,41 @@ const Source = Node.create({
   },
 });
 
+/** What shows under an item: the thumbnails of the screens shared at the moments it cites, or nothing. */
+export type ItemStrip = (ids: number[]) => HTMLElement | undefined;
+
+/**
+ * A widget under each list item that cites lines of the transcript (a ProseMirror decoration, so the editor keeps its own
+ * DOM): `strip` makes it from the ids of the item's source markers. A widget with the same key keeps its element.
+ * Source: https://prosemirror.net/docs/ref/#view.Decoration^widget
+ */
+const itemStrips = (strip: ItemStrip) => Extension.create({
+  name: "itemStrips",
+  addProseMirrorPlugins() {
+    const has = new Map<string, boolean>();
+    return [new Plugin({
+      key: new PluginKey("itemStrips"),
+      props: {
+        decorations: state => {
+          const widgets: Decoration[] = [];
+          state.doc.descendants((node, pos) => {
+            if (node.type.name !== "listItem") return;
+            const ids: number[] = [];
+            node.descendants(child => {
+              if (child.type.name === "source") ids.push(...(child.attrs.ids as number[]));
+            });
+            if (ids.length === 0) return;
+            const key = ids.join(",");
+            if (!has.has(key)) has.set(key, strip(ids) !== undefined);
+            if (has.get(key)) widgets.push(Decoration.widget(pos + node.nodeSize - 1, () => strip(ids)!, { key: `strip:${key}`, side: 1, ignoreSelection: true }));
+          });
+          return DecorationSet.create(state.doc, widgets);
+        },
+      },
+    })];
+  },
+});
+
 export type SectionEditor = {
   editor: Editor;
   blocks(): JSONContent[];
@@ -55,7 +92,7 @@ export type SectionEditor = {
  * One editor for one section, in `host`. `onEdit` runs for each change that the person makes, never for the first
  * content. With `editable` false (a window that reads another device's meeting) nobody can type.
  */
-export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable: boolean, label: string, onEdit: () => void): SectionEditor {
+export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable: boolean, label: string, onEdit: () => void, strip?: ItemStrip): SectionEditor {
   const editor = new Editor({
     element: host,
     editable,
@@ -66,6 +103,7 @@ export function sectionEditor(host: HTMLElement, blocks: JSONContent[], editable
         link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow", target: null } },
       }),
       Source,
+      ...(strip ? [itemStrips(strip)] : []),
     ],
     content: { type: "doc", content: blocks.length > 0 ? blocks : [emptyList()] },
     editorProps: { attributes: { class: "doc-prose", "aria-label": label, role: "textbox", "aria-multiline": "true", spellcheck: "true" } },

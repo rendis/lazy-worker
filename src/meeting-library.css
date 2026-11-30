@@ -132,7 +132,7 @@
 .lib-tag-dot { flex: none; width: 9px; height: 9px; margin-inline: 3px; border-radius: 50%; background: var(--tag-color); }
 
 /* --- The search --------------------------------------------------------------------------------------------------------- */
-.lib-main { min-width: 0; min-height: 0; display: grid; gap: var(--space-l); align-content: start; padding-bottom: var(--scroll-end); overflow: hidden auto; mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade); }
+.lib-main { min-width: 0; min-height: 0; display: grid; gap: var(--space-l); align-content: start; padding: 0 8px var(--scroll-end); overflow: hidden auto; mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade); }
 .lib-search-row { display: flex; align-items: center; gap: var(--space-s); }
 .lib-search {
   display: flex;
@@ -150,15 +150,16 @@
 .lib-search-input { flex: 1; min-width: 0; height: 38px; padding: 0; border: 0; background: transparent; font-size: var(--text-m); }
 .lib-search-input:focus-visible { outline: none; }
 .lib-search-clear { width: 26px; height: 26px; }
-.lib-funnel-box { position: relative; display: inline-flex; }
 .lib-funnel[data-active] { color: var(--choice); }
 .lib-funnel[data-active]::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--choice); }
 .lib-funnel { position: relative; }
-.lib-filters { top: calc(100% + 6px); right: 0; z-index: 3; display: grid; gap: 10px; width: 300px; padding: 14px; }
+/* The filters unfold under the search box (a `.collapse`) and push the list down. */
+.lib-find { display: grid; min-width: 0; }
+.lib-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 22px; padding: 14px 4px 6px; }
 .lib-filter { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 10px; font-size: var(--text-s); font-weight: 600; }
 .lib-filter .group-by-control { max-width: 100%; }
 .lib-filter input[type="date"] { min-width: 0; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; }
-.lib-filter-clear { justify-self: end; }
+.lib-filter-clear { grid-column: 1 / -1; justify-self: end; }
 
 /* --- The dashboard and the lists ----------------------------------------------------------------------------------------- */
 .lib-content { display: grid; gap: 4px; align-content: start; min-width: 0; }

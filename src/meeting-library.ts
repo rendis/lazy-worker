@@ -2,11 +2,10 @@ import "./meeting-library.css";
 import {
   desktop, type MeetingFilter, type MeetingFolder, type MeetingItem, type MeetingLibrary, type MeetingTask, type MeetingsSettings, type MeetingsState, type SearchAnswer,
 } from "./desktop";
-import { disclosure, fill, h, icon, labels, setAttribute, setCollapse, setText, tipped } from "./dom";
+import { collapse, disclosure, fill, h, icon, labels, mountDisclosure, setAttribute, setCollapse, setText, tipped } from "./dom";
 import { formatBytes } from "./files";
 import { mountMeetingDocument } from "./meeting-document";
 import { messages, type Language, type Message } from "./messages";
-import { mountPopover } from "./menus";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "./time";
 
 /**
@@ -494,18 +493,21 @@ export function mountLibrary(host: Host) {
     clear.setAttribute("aria-label", t("close"));
   });
   const funnel = h("button", { type: "button", class: "icon-button lib-funnel", "aria-label": t("libFilters") }, icon("funnel"));
-  const filterPanel = h("div", { class: "lib-filters", role: "dialog" });
+  // The filters unfold under the search box and push the list down; they fold back on the same button.
+  const filterPanel = h("div", { class: "lib-filters", role: "group", "aria-label": t("libFilters") });
   const funnelTip = tipped(funnel, t("libFilters"));
-  const funnelBox = h("span", { class: "lib-funnel-box" }, funnelTip, filterPanel);
+  const filterBox = collapse(filterPanel);
   track(() => {
     funnelTip.dataset.tip = t("libFilters");
     funnel.setAttribute("aria-label", t("libFilters"));
+    filterPanel.setAttribute("aria-label", t("libFilters"));
   });
-  const filterPopover = mountPopover(funnel, filterPanel);
+  mountDisclosure(funnel, filterBox.root);
   // The toggle of the left column sits in the main area, so it stays where the person left it when the column is closed.
   const columnToggle = h("button", { type: "button", class: "icon-button lib-column-toggle", "aria-controls": "lib-column" }, icon("panel-left-close"), icon("panel-left-open"));
   const columnTip = tipped(columnToggle, t("libColumnClose"));
-  const searchRow = h("div", { class: "lib-search-row" }, columnTip, searchBox, funnelBox);
+  const searchRow = h("div", { class: "lib-search-row" }, columnTip, searchBox, funnelTip);
+  const find = h("div", { class: "lib-find" }, searchRow, filterBox.root);
 
   const filtering = () => Object.values(filter).some(value => value !== undefined && value !== "");
 
@@ -625,14 +627,14 @@ export function mountLibrary(host: Host) {
   const content = h("div", { class: "lib-content" });
   const doc = mountMeetingDocument({
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: host.fail, remote: host.remote,
-    folders: () => data.folders,
+    folders: () => data.folders, settings: host.settings,
     back: () => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom),
     changed: () => void reload().catch(() => {}),
     gone: () => {
       void reload().then(() => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom));
     },
   });
-  const main = h("div", { class: "lib-main" }, searchRow, content, host.live.root, doc.root);
+  const main = h("div", { class: "lib-main" }, find, content, host.live.root, doc.root);
   const root = h("div", { class: "lib" }, column, main, lockScreen);
 
   /** Opens or closes the left column: the grid animates it (`--motion-move`), and a closed column takes no focus. */
@@ -826,7 +828,7 @@ export function mountLibrary(host: Host) {
     root.toggleAttribute("data-locked", shown);
     column.hidden = shown;
     main.hidden = shown;
-    searchRow.hidden = shown;
+    find.hidden = shown;
     content.hidden = shown || view.kind === "meeting" || view.kind === "live";
     host.live.root.hidden = shown || view.kind !== "live";
     doc.root.hidden = shown || view.kind !== "meeting";

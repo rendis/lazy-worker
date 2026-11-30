@@ -14,6 +14,8 @@ type Host = {
   editable: boolean;
   /** Runs after each change, with the items that have text. The document saves them a moment later. */
   changed(tasks: MeetingTask[]): void;
+  /** The thumbnails of the screens shared at the moments that an item cites, shown under it. */
+  strip?(ids: number[]): HTMLElement | undefined;
 };
 
 const empty = (): MeetingTask => ({ text: "", owner: null, due: null, done: false, sources: [], unsourced: false });
@@ -40,7 +42,7 @@ export function mountTasks(host: Host) {
     const marker = task.sources.length > 0 || task.unsourced
       ? h("sup", { class: "source-marker", "data-sources": task.sources.join(","), ...(task.sources.length === 0 ? { "data-unsourced": "" } : {}) }, task.sources.length > 0 ? String(task.sources.length) : "?")
       : false;
-    const item = h("li", { class: "doc-task", "data-done": String(task.done) }, check, text, owner, due, marker || undefined, tipped(remove, t("docTaskRemove")));
+    const item = h("li", { class: "doc-task", "data-done": String(task.done) }, check, text, owner, due, marker || undefined, tipped(remove, t("docTaskRemove")), (task.sources.length > 0 ? host.strip?.(task.sources) : undefined) ?? undefined);
 
     check.addEventListener("click", () => {
       task.done = !task.done;
