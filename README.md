@@ -60,6 +60,16 @@ Each tool does one job. Select a tool to watch Miga, the wind-up helper, show th
       <p><a href="docs/user-guide.md#proxy">Watch it in the user guide →</a></p>
     </td>
   </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <!-- The poster of the Meetings clip is owed (`npm run export -- meetings`): add it here as the other cards have. -->
+      <h3>Meetings</h3>
+      <p>Follows your meetings on this device: who said what, the shared screens, and a private summary. Needs Apple silicon and macOS 14.2.</p>
+      <p><a href="docs/user-guide.md#meetings">See how in the user guide →</a></p>
+    </td>
+    <td width="33%" valign="top"></td>
+    <td width="33%" valign="top"></td>
+  </tr>
 </table>
 
 <br>
@@ -106,6 +116,24 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Hub bridge: passes on what another computer it controls has on, so one controlled computer can use a provider server or Pass-through of another. The hub opens every connection, and the key stays on the computer that serves it.
 
 > Lazy Worker lets one of your devices reach the internet through another device you own (Pass-through). Use it only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
+
+**Meetings**
+
+- Follows a meeting and writes it down on this device. It hears the meeting app and your microphone, tells the voices apart, and keeps no audio. It needs an Apple silicon chip and macOS 14.2 or later.
+- Asks before it records when Zoom, Meet or Teams opens the microphone. A notice that closes by itself counts as "Not now". It can record automatically if you choose that. A Record button and a menu bar item start a recording at any time. Only the person at the device starts one.
+- Shows a floating window while it records: the text, the running summary, or both, in three sizes. It never takes the keyboard focus and hides itself when you share your screen. Mark a moment, pause, stop or update the summary from it.
+- Transcribes Spanish, English and mixed speech with a model that runs on this device, in a program with no network access. Voices stay apart: you are "You", and the others are named from the meeting window or by you.
+- Keeps the shared screens, cut to their area and only when they change. It never keeps people, and never sends pictures to the AI engine.
+- Writes a running summary and a final summary whose items link to the lines they come from. Choose how often it updates, and its language.
+- Uses the AI engine you choose: your ChatGPT or Copilot plan, a provider with your own key (the same list as AI Proxy, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
+- Opens each meeting as a document you can edit, with your own notes. Put meetings in folders and tags, search them by meaning or by words, and see the pending items of all of them.
+- Copies a summary or exports a meeting as Markdown. Delete a meeting, or keep only its summary.
+- Keeps every meeting in one encrypted store on this device, with its key in the Keychain. Touch ID opens it, it locks with the screen or after 10 minutes idle, and a 24-word recovery phrase restores it.
+- Keeps transcripts always, or for 30 or 7 days, and then only the summary.
+- Covers its windows while another app captures the screen, and never hides the macOS microphone indicator.
+- Lets a paired device read your meetings only with the Meetings permission, which is off by default.
+
+> You are responsible for how you record. Many places and workplaces need everyone's consent before a meeting is recorded, and a plan you sign in with has its own terms. Tell the others, follow the law and the rules that apply to you, and use your plan only where its terms allow it.
 
 **Devices**
 
@@ -217,7 +245,7 @@ Install Lazy Worker on this Mac.
 Tell me when the setup guide is on screen. Do not grant any permission for me.
 ```
 
-Lazy Worker runs on macOS 12 or later. Activity and Hide while sharing need the Accessibility permission. The [user guide](docs/user-guide.md#accessibility) shows how to grant it.
+Lazy Worker runs on macOS 12 or later. Meetings needs an Apple silicon chip and macOS 14.2 or later. Activity and Hide while sharing need the Accessibility permission. The [user guide](docs/user-guide.md#accessibility) shows how to grant it.
 
 <br>
 
@@ -225,6 +253,7 @@ Lazy Worker runs on macOS 12 or later. Activity and Hide while sharing need the 
 
 - **No account.** Your settings stay on your Mac.
 - **No keystrokes.** Activity reads how long your Mac has been idle. It records nothing you type.
+- **Your meetings stay on this device.** Meetings keeps no audio, encrypts everything it keeps, and sends only text to the AI engine you choose. It downloads its models only when you ask.
 - **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it, and only for the paired computers whose access level allows it, over SSH.
 
 <br>

@@ -6,6 +6,7 @@
 - [Activity](#activity)
 - [Caffeinate](#caffeinate)
 - [AI](#ai): [Proxy](#proxy)
+- [Meetings](#meetings)
 - [Devices](#devices)
 - [Security](#security)
 - [Notifications](#notifications)
@@ -147,6 +148,72 @@ The hub also passes on what the other computers it controls have on. For example
 - The hub needs **Control** on both computers. When the iMac turns **Control** off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another device ended**.
 - To keep it from one computer, open its **Share** tab on the hub and select **Customize**. Each server of another computer shows there with **From iMac, through this device**.
 - A computer never gets its own servers back through the hub.
+
+## Meetings
+
+<!-- The clip of Meetings is owed: make it with the clay workshop (`npm run export -- meetings`) and put it here, as the other tools do. -->
+
+Meetings follows a meeting on this device and keeps a private record of it: who said what, the screens that were shared, and a summary whose items link to the lines they come from. The audio is never saved and never sent anywhere. Everything that is kept is encrypted on this device.
+
+It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other device the section says so and does nothing.
+
+**You are responsible for how you record.** Many places require everyone in a meeting to agree before it is recorded, and some meeting services and workplaces have their own rules. Tell the others, and get their consent where the law or the rules require it. Lazy Worker asks you before it records and never starts by itself unless you choose that, but it cannot know the rules that apply to you. When you use your ChatGPT or Copilot plan as the AI engine, you are also responsible for following the terms of that plan.
+
+### Set it up
+
+1. Open **Meetings**, then **Settings**. In **Intelligence**, press **Download** next to **Transcription**. It is about 1.7 GB, downloaded once, and every download is checked against a fixed checksum.
+2. Choose the **AI engine** on the same tab. It puts the text in order and writes the summary. See [Choose the AI engine](#choose-the-ai-engine).
+3. Record once. macOS asks for the microphone, and for the audio of the meeting app. Allow both. Without them there is nothing to transcribe.
+4. Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
+
+### Record a meeting
+
+- **Press Record** in the header, or choose **Record Meeting** in the menu bar, at any time. This is how you record a call the app did not detect, or a meeting in a room.
+- **Turn on the power button** to let Meetings watch for calls. When Zoom, Meet or Teams opens the microphone, a notice asks **Record** or **Not now**. It shows nothing of the meeting, so it is safe on a shared screen. It closes by itself after 20 seconds as **Not now**, so a missed notice never records. A video that only plays sound never asks. For a call in a browser, the notice adds that all the audio of that browser is heard.
+- **Record automatically**, under **General**, starts without asking. Choose it only when you are sure you tell the others.
+- Only you, at this device, can start a recording. Another device never can.
+
+macOS keeps showing its microphone and audio indicators while a recording runs. Meetings never hides them.
+
+The floating window opens when a recording starts and never takes the keyboard focus. Choose **Text**, **Summary** or **Both**, and **Expanded**, **Compact** or **Minimal**. Point to it to see the controls: mark a moment (marked moments always reach the summary), pause, stop, open the meeting in the app, hide the window, and update the summary now. It hides itself when you share your screen. Your own voice is **You**. The other voices are **Person 1**, **Person 2** and so on, until you name them.
+
+Pause stops the listening and keeps the meeting open, for a part that must not be recorded. With headphones the microphone and the meeting are kept apart. Without them, Meetings removes the echo of the speakers from your microphone.
+
+### Read, search and organize
+
+The **Meetings** tab lists what is recording now, the recent meetings, your folders, and your tags. Drag a meeting or a folder to move it. The dashboard shows today's meetings, the pending items of all your meetings, and the weeks before.
+
+The search box finds by meaning, so "when do we launch" finds "the launch is on January 15". A small model on this device builds the index, which stays inside the encrypted store. Filters for folder, tag, person and dates are behind the funnel icon.
+
+A meeting opens as a document. Edit the title, the properties, and the summary like text. Hover a small source marker to see the lines an item comes from, and open them in the transcript. Your notes are yours: the model never touches them. **Redo the summary** asks first when you edited it. The **…** menu copies the summary, exports it, moves the meeting, keeps only its summary, or deletes it. The last two ask in place and cannot be undone. Export writes a Markdown file and says that the file leaves the encrypted store.
+
+### Shared screens and voice names
+
+With **Shared screens** on, Meetings keeps a picture of what is shared, cut to its area, each time it changes. It never keeps the people: it drops camera tiles, the speaker view, the gallery, a share that shows the meeting app, and any frame it is unsure of. The pictures are encrypted with the meeting and never go to the AI engine. This needs Screen Recording.
+
+A voice with no name shows as **Person 1** with a dashed outline. When Meetings read a name highlighted on the meeting window while that voice spoke (Zoom and Meet), the voice asks **Is it Laura?** with the proof. **Yes** names it, **No** stops proposing that name, and **Other name** lets you type. Two voices with the same name become one. Names are kept as voiceprints only on this device. Teams is not read: type the names.
+
+### Choose the AI engine
+
+Transcription always runs on this device. The engine only gets the text of the meeting, never the audio and never a picture.
+
+- **With your plan:** ChatGPT, or Copilot. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it.
+- **Your providers:** the same list as [Proxy](#proxy), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
+- **On this device:** Gemma 4 E4B, about 8 GB, downloaded once. Nothing leaves the device. Turn on **If the engine does not answer, use this device** so a meeting is never left without a summary.
+
+With a cloud engine, the text of the meeting goes to that provider. Under **Connection**, **Output** chooses whether that connection leaves directly or through another of your devices. Use that only where you are allowed to.
+
+**Running summary** sets when the summary updates by itself: every 5 minutes, every 10 minutes, at the end, or on request. A cloud engine uses your plan or your key each time.
+
+### Keep it private
+
+- Meetings live in one encrypted store on this device. The key is in the Keychain. No transcript, picture or note is written anywhere else, and none appears in a notification, a window title or a log.
+- **Ask for Touch ID to open Meetings** (on by default) keeps them closed. Choose **Ask again** when the screen locks or after 10 minutes idle. The store always stays open while you record.
+- **Recovery phrase** gives you 24 words. Without them, if you lose this device you lose the meetings. They are shown once.
+- **Keep transcripts** keeps them always, or for 30 or 7 days. After that, only the summary stays: the transcript, the pictures and the voiceprints of that meeting are erased and the store is written again with a new key. A meeting that has no summary yet keeps its transcript. It runs when the store is open, never while you record.
+- **Hide when the screen is recorded** covers Meetings when another app captures the screen. The first two or three frames can still be captured before the cover shows.
+- **Known voices** lists the voices Meetings named on this device. Rename or delete them there.
+- Another device can read your meetings only if you give it the **Meetings** permission, and it never sees a live transcript.
 
 ## Devices
 
