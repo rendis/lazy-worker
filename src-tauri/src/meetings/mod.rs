@@ -78,6 +78,8 @@ pub struct Recording {
     pub app: Option<&'static str>,
     /// The program is a browser, which gives all its audio as one.
     pub browser: bool,
+    /// A title that the summary proposed for the meeting, which waits for the person's yes.
+    pub suggested_title: Option<String>,
 }
 
 /// What the Meetings view reads about this device: whether it supports meetings and why not, whether detection is
@@ -210,9 +212,14 @@ impl Meetings {
         self.recorder.set_detecting(self.detecting.is_some());
     }
 
+    /// The recording that runs, with the title that its summary proposed.
+    pub fn recording(&self) -> Option<Recording> {
+        self.recorder.recording().map(|recording| Recording { suggested_title: self.vault.suggested_title(&recording.id), ..recording })
+    }
+
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS }
     }
 }
 

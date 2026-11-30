@@ -612,7 +612,7 @@ struct Live {
 pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
     let (recording, vault, screens) = {
         let tools = controller.lock().map_err(|_| "workerUnavailable")?;
-        (tools.meetings.recorder().recording(), tools.meetings.vault(), tools.meetings.screens())
+        (tools.meetings.recording(), tools.meetings.vault(), tools.meetings.screens())
     };
     let window = window_state(app);
     let Some(current) = recording else {
