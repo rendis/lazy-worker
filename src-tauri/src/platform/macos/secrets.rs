@@ -2,7 +2,11 @@
 //! The Keychain gives the app that made the item access to it and asks before any other app reads it.
 //!
 //! The data protection keychain would add `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, but it needs a
-//! `keychain-access-groups` entitlement: without it `SecItemAdd` fails with -34018 (see `providers/keys.rs`).
+//! `keychain-access-groups` entitlement: without it `SecItemAdd` fails with -34018 (see `providers/keys.rs`). Apple's
+//! TN3137 says those entitlements need a provisioning profile, which a Developer ID app does not ship.
+//!
+//! Limit: the file-based keychain guards an item with an access list of apps, not with Touch ID. The Touch ID check of
+//! Meetings (`UserVerification`) guards the app: it gates when the app reads the vault key, not the key at rest.
 
 use crate::platform::{Code, Secret, SecretName, SecretStore};
 use security_framework::{

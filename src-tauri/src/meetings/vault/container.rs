@@ -46,8 +46,11 @@ const T_DATA: u8 = 2;
 pub const FAILED: Code = "vaultFailed";
 /// The key does not open this vault.
 pub const WRONG_KEY: Code = "vaultKeyWrong";
-/// A record in the middle of the file does not authenticate. The file is left as it is.
+/// A record does not authenticate or does not open. The file is left as it is.
 pub const CORRUPT: Code = "vaultCorrupt";
+/// The file is damaged in the middle. What comes before the damage opens and reads; nothing is written, and nothing
+/// is deleted, so the person (or a later version) can still recover the rest.
+pub const READ_ONLY: Code = "vaultReadOnly";
 pub const NO_MEETING: Code = "meetingNotFound";
 pub const TOO_LARGE: Code = "vaultTooLarge";
 
@@ -78,6 +81,8 @@ pub struct Rewrite<'a> {
     pub recovery: Option<Recovery>,
     /// Gives one meeting a new meeting key and keeps only the records of these sub kinds.
     pub rekey: Option<(u64, &'a [u8])>,
+    /// Sub kinds whose newer record replaces the older ones: only the newest of each stays in the new file.
+    pub supersede: &'a [u8],
 }
 
 pub struct Container {
@@ -94,6 +99,10 @@ pub struct Container {
     next_seq: BTreeMap<u64, u64>,
     /// Bytes cut from a torn last record when the vault opened.
     pub torn_bytes: u64,
+    /// Where the first record that cannot be trusted starts. The container reads what is before it and writes nothing.
+    damaged_at: Option<u64>,
+    /// A rewrite failed after the rename: this state no longer matches the file. The vault locks and opens again.
+    broken: bool,
 }
 
 fn build_header(key: &SecretKey, recovery: Option<&Recovery>) -> Vec<u8> {
@@ -112,8 +121,10 @@ fn build_header(key: &SecretKey, recovery: Option<&Recovery>) -> Vec<u8> {
     header
 }
 
-fn sync_dir(dir: &Path) -> Result<(), Code> {
-    io_failed(File::open(dir).and_then(|directory| directory.sync_all()))
+/// Makes a rename or a new file durable. With `durable` the drive is asked to flush too (`F_FULLFSYNC`, as SQLite does
+/// for its directory): a plain `fsync` can leave a rename undone after a power loss.
+fn sync_dir(dir: &Path, durable: bool) -> Result<(), Code> {
+    io_failed(File::open(dir).and_then(|directory| platform::sync(&directory, durable)))
 }
 
 pub fn exists(dir: &Path) -> bool {
@@ -150,7 +161,53 @@ impl Container {
             deleted: BTreeSet::new(),
             next_seq: BTreeMap::new(),
             torn_bytes: 0,
+            damaged_at: None,
+            broken: false,
         }
+    }
+
+    /// Whether the file is damaged in the middle. It reads up to the damage and takes no write.
+    pub fn is_damaged(&self) -> bool {
+        self.damaged_at.is_some()
+    }
+
+    /// Marks this container as no longer matching its file, so the vault closes it and opens the file again.
+    pub fn mark_broken(&mut self) {
+        self.broken = true;
+    }
+
+    /// Whether a rewrite failed after the rename, so the caller must close this container and open the file again.
+    pub fn is_broken(&self) -> bool {
+        self.broken
+    }
+
+    fn writable(&self) -> Result<(), Code> {
+        if self.broken {
+            return Err(FAILED);
+        }
+        if self.damaged_at.is_some() {
+            return Err(READ_ONLY);
+        }
+        Ok(())
+    }
+
+    /// The bytes of records that a newer record of a replaced kind made useless, and that a rewrite would drop.
+    pub fn superseded_bytes(&self, supersede: &[u8]) -> u64 {
+        let newest = self.newest_of(supersede);
+        self.entries.iter().filter(|entry| self.is_superseded(entry, &newest)).map(|entry| entry.total).sum()
+    }
+
+    fn newest_of(&self, supersede: &[u8]) -> BTreeMap<(u64, u8), u64> {
+        let mut newest: BTreeMap<(u64, u8), u64> = BTreeMap::new();
+        for entry in self.entries.iter().filter(|entry| entry.kind == T_DATA && supersede.contains(&entry.sub) && !self.deleted.contains(&entry.meeting)) {
+            let seq = newest.entry((entry.meeting, entry.sub)).or_default();
+            *seq = (*seq).max(entry.seq);
+        }
+        newest
+    }
+
+    fn is_superseded(&self, entry: &Entry, newest: &BTreeMap<(u64, u8), u64>) -> bool {
+        entry.kind == T_DATA && !self.deleted.contains(&entry.meeting) && newest.get(&(entry.meeting, entry.sub)).is_some_and(|seq| entry.seq < *seq)
     }
 
     /// Makes an empty vault. It fails when a file is already there.
@@ -163,7 +220,7 @@ impl Container {
         let file = io_failed(platform::open_private(&dir.join(FILE_NAME), true))?;
         io_failed(platform::write_at(&file, &build_header(&key, recovery), 0))?;
         io_failed(platform::sync(&file, durable))?;
-        sync_dir(dir)?;
+        sync_dir(dir, durable)?;
         Ok(Self::blank(file, dir, key, durable))
     }
 
@@ -213,33 +270,43 @@ impl Container {
         self.key_at.clear();
         self.deleted.clear();
         self.next_seq.clear();
+        self.damaged_at = None;
         let len = self.file_len()?;
         let mut offset = HEADER_LEN;
         let mut prefix = [0u8; 4 + HEADER_SEALED];
         while offset < len {
             let rest = len - offset;
             let mut total = 0u64;
-            let header = if rest >= prefix.len() as u64 {
+            let mut header = None;
+            if rest >= prefix.len() as u64 {
                 io_failed(platform::read_at(&self.file, &mut prefix, offset))?;
                 total = 4 + u32::from_le_bytes(prefix[..4].try_into().map_err(|_| FAILED)?) as u64;
-                if total <= rest && total >= RECORD_EXTRA as u64 {
-                    crypto::open(&self.key, &crypto::header_aad(offset), &prefix[4..]).ok()
-                } else {
-                    None
+                header = crypto::open(&self.key, &crypto::header_aad(offset), &prefix[4..]).ok();
+            }
+            // The file only appends, so a write that a crash cut is the last record, and a cut record has these marks:
+            // too few bytes to hold its header, a header that is whole and a body that reaches past the end, a length
+            // that a writer could have made and that reaches past the end, or a tail of zeros (after a power loss the
+            // file can reach its new length before the data). Anything else that does not authenticate is damage.
+            let torn = match &header {
+                Some(header) => {
+                    // The header is authenticated and carries the length of the body: the prefix must agree with it.
+                    let body_len = u32::from_le_bytes(header[18..22].try_into().map_err(|_| FAILED)?) as u64;
+                    if total != 4 + HEADER_SEALED as u64 + body_len || total < RECORD_EXTRA as u64 {
+                        self.damaged_at = Some(offset);
+                        break;
+                    }
+                    total > rest
                 }
-            } else {
-                None
+                None => rest < prefix.len() as u64 || (total > rest && Self::plausible_total(total)) || self.zeros_from(offset, rest)?,
             };
-            let Some(header) = header else {
-                // The file only appends, so a write that a crash cut is the last record: it reaches the end of the
-                // file or past it. A complete record in the middle that fails is damage, and nothing is cut.
-                // A tail of zeros is a torn one too: after a power loss the file can reach its new length before the data.
-                if total != 0 && total < rest && !self.zeros_from(offset, rest)? {
-                    return Err(CORRUPT);
-                }
+            if torn {
                 self.torn_bytes = rest;
                 io_failed(self.file.set_len(offset))?;
                 io_failed(platform::sync(&self.file, self.durable))?;
+                break;
+            }
+            let Some(header) = header else {
+                self.damaged_at = Some(offset);
                 break;
             };
             let entry = Entry {
@@ -269,7 +336,10 @@ impl Container {
                     let next = self.next_seq.entry(entry.meeting).or_insert(0);
                     *next = (*next).max(entry.seq + 1);
                 }
-                _ => return Err(CORRUPT),
+                _ => {
+                    self.damaged_at = Some(offset);
+                    break;
+                }
             }
             self.entries.push(entry);
             offset += total;
@@ -280,6 +350,12 @@ impl Container {
         }
         self.end = offset.min(self.file_len()?);
         Ok(())
+    }
+
+    /// Whether a writer could have made a record of this stored size: a whole number of blocks, no larger than one
+    /// record can be. A length that a flipped bit made fails this most of the time.
+    fn plausible_total(total: u64) -> bool {
+        total % crypto::PAD_TO as u64 == 0 && total >= RECORD_EXTRA as u64 && total <= (MAX_RECORD + RECORD_EXTRA + crypto::PAD_TO) as u64
     }
 
     fn read_body(&self, entry: &Entry) -> Result<Vec<u8>, Code> {
@@ -313,6 +389,7 @@ impl Container {
     /// Seals and writes one record with a single write, then syncs. When it returns, a killed process loses nothing
     /// of it, and with `durable` neither does a power loss.
     fn write_record(&mut self, kind: u8, sub: u8, meeting: u64, seq: u64, body: &[u8]) -> Result<Entry, Code> {
+        self.writable()?;
         let offset = self.end;
         let header = Self::seal_header(&self.key, offset, kind, sub, meeting, seq, body.len());
         let record = Self::record_bytes(&header, body);
@@ -386,6 +463,7 @@ impl Container {
     /// Destroys the key of a meeting: its body in the key record is overwritten with random bytes and synced. From
     /// here on no record of the meeting can be opened. `rewrite` then drops them from the file.
     pub fn destroy_meeting(&mut self, meeting: u64) -> Result<(), Code> {
+        self.writable()?;
         let entry = *self.key_at.get(&meeting).ok_or(NO_MEETING)?;
         let start = 4 + HEADER_SEALED as u64;
         let mut noise = vec![0u8; (entry.total - start) as usize];
@@ -407,29 +485,38 @@ impl Container {
     /// old one. The old file is whole until the rename, and a crash before it leaves a `.compact` file of ciphertext
     /// that the next open drops. Nothing is decrypted into a file: a body is copied as it is, except the key records
     /// (sealed again with the new vault key) and the records of a re-keyed meeting.
+    ///
+    /// Order, as SQLite and `man fsync` ask for it on macOS: the new file is written and flushed with `F_FULLFSYNC`,
+    /// renamed, and the directory is flushed the same way. Only then does the caller change the Keychain, so the old
+    /// vault key is there until the new file is durable. After the rename this container holds the new file and key
+    /// at once; if a step after it fails, the container is marked broken and the caller closes it and opens the file again.
     pub fn rewrite(&mut self, plan: Rewrite) -> Result<(), Code> {
+        self.writable()?;
         let temporary_path = self.dir.join(COMPACT_NAME);
         let _ = std::fs::remove_file(&temporary_path);
         let temporary = io_failed(platform::open_private(&temporary_path, true))?;
-        let result = self.rewrite_into(&temporary, &plan);
+        let result = self.rewrite_into(&temporary, &plan).and_then(|()| io_failed(platform::sync(&temporary, self.durable)));
         if result.is_err() {
             drop(temporary);
             let _ = std::fs::remove_file(&temporary_path);
             return result;
         }
-        io_failed(platform::sync(&temporary, self.durable))?;
         io_failed(std::fs::rename(&temporary_path, &self.path))?;
-        sync_dir(&self.dir)?;
         self.file = temporary;
         self.key = plan.key;
-        self.scan()
+        self.broken = true;
+        sync_dir(&self.dir, self.durable)?;
+        self.scan()?;
+        self.broken = false;
+        Ok(())
     }
 
     fn rewrite_into(&self, temporary: &File, plan: &Rewrite) -> Result<(), Code> {
         io_failed(platform::write_at(temporary, &build_header(&plan.key, plan.recovery.as_ref()), 0))?;
         let new_meeting_key = plan.rekey.map(|_| SecretKey::random());
+        let newest = self.newest_of(plan.supersede);
         let mut at = HEADER_LEN;
-        for entry in self.entries.iter().filter(|entry| !self.deleted.contains(&entry.meeting)) {
+        for entry in self.entries.iter().filter(|entry| !self.deleted.contains(&entry.meeting) && !self.is_superseded(entry, &newest)) {
             let body = self.read_body(entry)?;
             let rekeyed = matches!(plan.rekey, Some((meeting, _)) if meeting == entry.meeting);
             let body = match entry.kind {
@@ -471,9 +558,15 @@ impl Container {
     pub fn write_torn_tail(&mut self, bytes: usize) -> Result<(), Code> {
         let mut junk = vec![0u8; bytes];
         crypto::random(&mut junk);
-        junk[..4].copy_from_slice(&(8192u32).to_le_bytes());
+        junk[..4].copy_from_slice(&(8188u32).to_le_bytes());
         io_failed(platform::write_at(&self.file, &junk, self.end))?;
         io_failed(platform::sync(&self.file, self.durable))
+    }
+
+    /// Where the first record of a meeting starts in the file (test hook).
+    #[cfg(test)]
+    pub fn first_offset_of(&self, meeting: u64) -> Option<u64> {
+        self.entries.iter().find(|entry| entry.meeting == meeting).map(|entry| entry.offset)
     }
 
     /// The sealed bodies of the records of a meeting as they are on disk (test hook).

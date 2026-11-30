@@ -27,6 +27,10 @@ pub const EMBEDDINGS: u8 = 10;
 /// meeting window showed (S7). Goes with the transcript when only the summary is kept.
 pub const VOICES: u8 = 11;
 
+/// The kinds whose newer record replaces the older ones. A rewrite keeps only the newest of each, so text that the
+/// person edited away does not stay in the file under the meeting's key.
+pub const REPLACED: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES, MARKS, VOICES, EMBEDDINGS, FOLDERS];
+
 /// What stays of a meeting when only its summary is kept.
 /// The vectors of search go: some were made from the transcript, and search makes new ones from what stays.
 pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES];
