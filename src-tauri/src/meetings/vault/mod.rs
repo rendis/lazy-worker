@@ -41,7 +41,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub use records::{Meeting, Meta, PictureInfo, Proposal, Segment, Voiceprint, Voices, VoicesView};
+pub use records::{Formatted, Meeting, Meta, PictureInfo, Proposal, Segment, Voiceprint, Voices, VoicesView};
 
 /// The vault has a recovery phrase and the Keychain no longer holds its key: a new file would lose the phrase without
 /// saying so. The person makes a new phrase first.
@@ -512,6 +512,11 @@ impl Vault {
         self.append(id, records::SEGMENT, &records::encode(segment))
     }
 
+    /// The formatted text of phrases, apart from the real text: the segments stay what was heard.
+    pub fn append_formatted(&self, id: &str, lines: &[records::Formatted]) -> Result<(), Code> {
+        lines.iter().try_for_each(|line| self.append(id, records::FORMATTED, &records::encode(line)))
+    }
+
     /// Replaces the summary. Its shape belongs to the summary stage. The pending items of the meeting follow it until
     /// the person edits them.
     pub fn put_summary(&self, id: &str, summary: &Value) -> Result<(), Code> {
@@ -671,9 +676,11 @@ impl Vault {
             let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             let mut segments: BTreeMap<u64, Segment> = BTreeMap::new();
             let mut pictures: BTreeMap<u64, PictureInfo> = BTreeMap::new();
+            let mut formatted: BTreeMap<u64, records::Formatted> = BTreeMap::new();
             let (mut summary, mut summary_doc, mut notes, mut marks, mut voices) = (None, None, String::new(), Vec::new(), Voices::default());
-            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS, records::VOICES])? {
+            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS, records::VOICES, records::FORMATTED])? {
                 match sub {
+                    records::FORMATTED => formatted.extend(records::decode::<records::Formatted>(&data).map(|line| (line.id, line))),
                     records::SEGMENT => segments.extend(records::decode::<Segment>(&data).map(|segment| (segment.id, segment))),
                     records::SUMMARY => summary = records::decode::<Value>(&data),
                     records::SUMMARY_DOC => summary_doc = Some(String::from_utf8_lossy(&data).into_owned()).filter(|doc| !doc.is_empty()),
@@ -685,7 +692,7 @@ impl Vault {
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, voices: voices.view() })
+            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, formatted: formatted.into_values().collect(), summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, voices: voices.view() })
         })
     }
 

@@ -369,10 +369,10 @@ fn main() {
                     let _ = sender.emit_to("main", "meeting-transcript", &event);
                     let _ = sender.emit_to(meetings::floating::LABEL, "meeting-transcript", event);
                 }));
-                // Lines that the formatting made go the way of the transcript, so a view replaces them by id.
+                // Formatted lines go the way of the transcript as `{"kind": "formatted", "meeting", "lines": [{"id", "text"}]}`:
+                // a view shows the text in place of the line with that id and keeps the real text for the sources.
                 summaries.set_events(Arc::new(move |event| match event {
-                    meetings::summary::Event::Segments { meeting, segments } => {
-                        let event = meetings::transcribe::Event::Segments { meeting, segments };
+                    event @ meetings::summary::Event::Formatted { .. } => {
                         let _ = handle.emit_to("main", "meeting-transcript", &event);
                         let _ = handle.emit_to(meetings::floating::LABEL, "meeting-transcript", event);
                     }

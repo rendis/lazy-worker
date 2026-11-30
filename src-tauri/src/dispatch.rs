@@ -502,9 +502,15 @@ pub enum Request {
     /// The answer to the prompt that detection shows: record this meeting, or not now.
     AnswerMeetingPrompt { record: bool },
     SaveMeetingsSettings { settings: meetings::Settings },
-    SetMeetingEngine { engine: meetings::settings::Engine },
-    /// Checks that the engine answers before a meeting needs it.
-    TestMeetingEngine,
+    /// Saves the profile (engine, model and effort) of a job: `role` is `format` or `summary`.
+    SetMeetingEngine { role: meetings::settings::Role, profile: meetings::settings::Profile },
+    /// Checks that the engine of a job answers before a meeting needs it.
+    TestMeetingEngine { role: meetings::settings::Role },
+    /// The models that a plan (`plan`) or a provider server (`server`) lists for the account, with the efforts each takes.
+    ListMeetingModels { plan: Option<meetings::settings::Plan>, server: Option<String> },
+    /// "Regenerar resumen": the final summary of a finished meeting again, with the saved Resumen profile where a field is
+    /// left out. The summary that the person edited stays.
+    RegenerateMeetingSummary { id: String, engine: Option<meetings::settings::Engine>, model: Option<String>, effort: Option<meetings::settings::Effort> },
     /// Starts the sign-in of a plan (a device code, or GitHub's), and answers the code that the person types.
     StartMeetingPlanSignIn { plan: meetings::settings::Plan },
     CancelMeetingPlanSignIn,
@@ -795,12 +801,14 @@ impl Request {
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
-            | Self::TestMeetingEngine
+            | Self::TestMeetingEngine { .. }
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
+            | Self::RegenerateMeetingSummary { .. }
+            | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
@@ -1015,12 +1023,14 @@ impl Request {
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
-            | Self::TestMeetingEngine
+            | Self::TestMeetingEngine { .. }
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
+            | Self::RegenerateMeetingSummary { .. }
+            | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
@@ -1245,12 +1255,14 @@ impl Request {
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
-            | Self::TestMeetingEngine
+            | Self::TestMeetingEngine { .. }
             | Self::StartMeetingPlanSignIn { .. }
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
+            | Self::RegenerateMeetingSummary { .. }
+            | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
@@ -1427,6 +1439,8 @@ fn floating_may(request: &Request) -> bool {
             | Request::PauseMeetingRecording { .. }
             | Request::StopMeetingRecording
             | Request::UpdateMeetingSummary { .. }
+            | Request::RegenerateMeetingSummary { .. }
+            | Request::ListMeetingModels { .. }
             | Request::SetMeetingWindow { .. }
             | Request::HideMeetingWindow
             | Request::OpenMeetingInApp { .. }
@@ -2720,12 +2734,14 @@ async fn run(
         | Request::AnswerMeetingPrompt { .. }
         | Request::SaveMeetingsSettings { .. }
         | Request::SetMeetingEngine { .. }
-        | Request::TestMeetingEngine
+        | Request::TestMeetingEngine { .. }
         | Request::StartMeetingPlanSignIn { .. }
         | Request::CancelMeetingPlanSignIn
         | Request::PollMeetingPlanSignIn
         | Request::SignOutMeetingPlan { .. }
         | Request::UpdateMeetingSummary { .. }
+            | Request::RegenerateMeetingSummary { .. }
+            | Request::ListMeetingModels { .. }
         | Request::DownloadMeetingModel { .. }
         | Request::UnlockMeetings
         | Request::LockMeetings
@@ -3890,8 +3906,10 @@ mod tests {
             json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
             json!({"command": "answerMeetingPrompt", "args": {"record": true}}),
             json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
-            json!({"command": "setMeetingEngine", "args": {"engine": {"kind": "local"}}}),
-            json!({"command": "testMeetingEngine"}),
+            json!({"command": "setMeetingEngine", "args": {"role": "format", "profile": {"engine": {"kind": "local"}}}}),
+            json!({"command": "testMeetingEngine", "args": {"role": "summary"}}),
+            json!({"command": "listMeetingModels", "args": {"plan": "chatgpt"}}),
+            json!({"command": "regenerateMeetingSummary", "args": {"id": "m1"}}),
             json!({"command": "startMeetingPlanSignIn", "args": {"plan": "chatgpt"}}),
             json!({"command": "openMeetingPlanPage", "args": {"plan": "copilot"}}),
             json!({"command": "cancelMeetingPlanSignIn"}),
@@ -3944,12 +3962,12 @@ mod tests {
     #[test]
     fn another_device_never_reads_the_settings_of_meetings() {
         let mut preferences = Preferences::default();
-        preferences.meetings.engine = meetings::settings::Engine::Plan { plan: meetings::settings::Plan::Chatgpt };
+        preferences.meetings.summary.engine = meetings::settings::Engine::Plan { plan: meetings::settings::Plan::Chatgpt, model: None };
         preferences.meetings.fallback_local = true;
         let remote = preferences_view(&preferences, CONTROL).unwrap();
         assert_eq!(remote["meetings"], json(meetings::Settings::default()).unwrap());
         let local = preferences_view(&preferences, Origin::Local).unwrap();
-        assert_eq!(local["meetings"]["engine"], json!({"kind": "plan", "plan": "chatgpt"}));
+        assert_eq!(local["meetings"]["summary"]["engine"], json!({"kind": "plan", "plan": "chatgpt"}));
     }
 
     #[test]
