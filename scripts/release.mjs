@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { meetingHelpers, signMeetingHelpers } from "./sign-helpers.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const identifier = "com.rendis.lazyworker";
@@ -254,6 +255,8 @@ for (const { arch, triple } of targets) {
   const app = path.join(stage, arch, "Lazy Worker.app");
   fs.mkdirSync(path.dirname(app), { recursive: true });
   run("ditto", [built, app]);
+  // Tauri signed the Meetings helpers again without their entitlements. Sign them with their own, then the app.
+  signMeetingHelpers(app, local.signingIdentity);
 
   if (plist(app, "CFBundleShortVersionString") !== version) fail(`the ${arch} app is not version ${version}.`);
   if (plist(app, "CFBundleIdentifier") !== identifier) fail(`the ${arch} app has another identifier.`);
@@ -269,6 +272,21 @@ for (const { arch, triple } of targets) {
     if (loosened.length) fail(`${name} for ${arch} has entitlements that weaken the hardened runtime: ${loosened.join(", ")}.`);
     if (!/minos 12\.0/.test(run("xcrun", ["vtool", "-show-build", binary], { quiet: true }))) {
       fail(`${name} for ${arch} does not target macOS 12.0.`);
+    }
+  }
+  // The Meetings helpers hold exactly their own entitlements: the sandbox for the two model helpers, the microphone for the capture
+  // helper. Neither loosens the hardened runtime. They target macOS 14.2, and Intel gets stubs of the model helpers.
+  for (const helper of meetingHelpers) {
+    const binary = path.join(app, "Contents/MacOS", helper.name);
+    const details = report("codesign", "-dv", "--verbose=4", binary);
+    if (!details.includes(`Authority=${local.signingIdentity}`)) fail(`${helper.name} for ${arch} lacks the Developer ID signature.`);
+    if (!/CodeDirectory.*runtime/.test(details)) fail(`${helper.name} for ${arch} lacks the hardened runtime.`);
+    if (!/Info\.plist entries=/.test(details)) fail(`${helper.name} for ${arch} lost its embedded Info.plist.`);
+    if (!details.includes(`Identifier=${helper.identifier}\n`)) fail(`${helper.name} for ${arch} has another identifier.`);
+    const entitlements = run("codesign", ["-d", "--entitlements", "-", "--xml", binary], { quiet: true });
+    const held = [...entitlements.matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]).sort();
+    if (JSON.stringify(held) !== JSON.stringify([...helper.allowed].sort())) {
+      fail(`${helper.name} for ${arch} must hold exactly ${helper.allowed.join(", ")}, and holds ${held.join(", ") || "none"}.`);
     }
   }
   console.log(`${arch}: version, identifier, architecture, signature, hardened runtime, entitlements and macOS 12.0 verified.`);
