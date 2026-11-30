@@ -10,8 +10,14 @@
 .meetings { --scroll-end: 28px; --scroll-fade: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); min-height: 0; }
 .meetings-shown { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: var(--space-s); height: 100%; min-height: 0; }
 .meetings-shown .tab-panels { height: 100%; min-height: 0; }
-.meetings-settings { min-height: 0; max-height: 100%; padding-bottom: var(--scroll-end); overflow: hidden auto; mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade); }
-.meetings-card { --tab-panel-height: 0px; padding: 14px 20px 8px; }
+/* Settings is one surface, as the Settings view: the sub-tab bar, then a content area that fills the height of the window and is the
+   same for every sub-tab. Each panel scrolls inside itself, and a change of sub-tab only crossfades. */
+.meetings-settings { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.meetings-settings > .tab-panels { flex: 1; height: auto; min-height: 0; }
+.meetings-settings > .tab-panels > .tab-panel {
+  position: absolute; inset: 0; padding-bottom: var(--scroll-end); overflow: hidden auto;
+  mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade);
+}
 .meetings-panel { padding-top: 2px; }
 
 /* A row with its note under its name, as in the mockups. */
