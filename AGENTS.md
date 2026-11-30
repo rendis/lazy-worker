@@ -197,6 +197,12 @@
 - Reach onnxruntime from the models helper only through `ort-sys` with `disable-linking`, so the program keeps the one copy that sherpa-onnx links.
 - Make a panel with tabs fill the available height of the view and never size to its content; each panel scrolls inside itself.
 - Open a microphone once for as long as its window or recording lasts, and let only a deliberate change (another input) set it up again: a rebuild on every engine notice or poll makes the system's microphone indicator blink. In the capture helper, `Microphone` skips a rebuild while the engine runs on the wanted device, never sets the device it already uses, and fails after four set-ups in ten seconds. "Tu voz" never assumes the default input: the person picks it (`src/meeting-my-voice.ts`, kept per viewer), and a window that stops polling for 10 s closes the microphone (`meetings/voice.rs`).
+- Run a Meetings model download through `ModelStore` and stop it only through `pause` (keeps the `.part`, Resume is `download` again) or `cancel` (deletes it); ask in the row before Cancel and Delete (`src/meetings-models.ts`), and say what stops working when a model in use goes.
+- Keep the live-summary interval in seconds (`liveSummarySeconds`, 0 off, 30 to 14400); a setting that changes unit migrates in `Settings::migrate`, never in the webview.
+- Name the suggested model and effort in every Meetings profile (`State.suggested`), and let Restablecer sugerido set both.
+- Keep the voiceprint of the person only in the vault (`OWNER_VOICE`) and never answer it to the webview; `getMyMeetingVoice` says only whether one exists. Reading happens through `meetings/voice.rs` with `Source::Microphone`, and the audio is dropped when the measure returns.
+- Give Whisper the glossary only as `set_initial_prompt` (<= 300 bytes, only when not empty) and the formatting prompt as an untrusted part; never add a base list, a list per field of work, or words from a meeting or a shared screen.
+- Put `data-tip` on an element that is never dimmed: a tip takes the opacity of what draws it. `.tip`/`.reason` carriers dim their children (style.css), never themselves.
 
 ## Building views
 
