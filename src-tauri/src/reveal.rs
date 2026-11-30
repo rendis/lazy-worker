@@ -87,6 +87,20 @@ fn reveal(app: &AppHandle, label: &str, creation: Option<u64>) {
     }
 }
 
+/// After a system prompt that the person started from this window (Touch ID, the account password), brings it back
+/// to the front on the main thread: the prompt took the focus, and macOS gives it to the previous regular app when it
+/// closes, because this is a menu bar app. The caller only asks while the window had the focus, so a window that a
+/// presentation hides is never shown here.
+pub fn refocus(app: &AppHandle, label: &str) {
+    let handle = app.clone();
+    let label = label.to_owned();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(&label) {
+            let _ = show(&window);
+        }
+    });
+}
+
 /// Shows and focuses a window, unless its page has not painted yet. Then it shows when it does.
 pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
     let may_show = window
