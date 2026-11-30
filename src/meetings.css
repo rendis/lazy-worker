@@ -18,13 +18,33 @@
   position: absolute; inset: 0; padding-bottom: var(--scroll-end); overflow: hidden auto;
   mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade);
 }
-.meetings-panel { padding-top: 2px; }
+.meetings-panel { padding: var(--space-xs) var(--space-s) var(--space-l); }
+.meetings-intro { margin: 0 2px var(--space-s); max-width: 70ch; }
 
 /* A row with its note under its name, as in the mockups. */
-.meetings-row { min-height: 60px; }
-.option-text { display: grid; gap: 2px; min-width: 0; }
+.meetings-row { min-height: 68px; padding-block: var(--space-m); gap: var(--space-l); }
+.option-text { display: grid; gap: var(--space-xs); min-width: 0; }
 .option-text .setting-label, .option-text .setting-note { min-width: 0; }
-.meetings-sub-row { padding-inline-start: 32px; }
+/* A row whose control is wide: the choice sits under the words, as wide as it needs. */
+.meetings-wide-row > .meetings-wide { grid-column: 2 / -1; display: grid; justify-items: start; gap: var(--space-m); min-width: 0; }
+.meetings-wide .collapse { justify-self: stretch; }
+.meetings-wide .segments { max-width: 100%; }
+.meetings-custom-every { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding-top: var(--space-xs); }
+.meetings-custom-every .setting-note { flex-basis: 100%; }
+
+/* A model of the Models tab: its words, a bar while it downloads, and the question of Cancel or Delete under it. */
+.meetings-model-row { align-items: start; }
+.meetings-model-row > .lucide, .meetings-model-row > .meetings-end { margin-top: 2px; }
+.meetings-name-tip { min-width: 0; max-width: 100%; }
+.meetings-model .meetings-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meetings-model-line[data-status="downloading"], .meetings-model-line[data-status="paused"] { color: var(--text); font-weight: 600; }
+.meetings-bar { display: block; height: 5px; margin-top: var(--space-xs); overflow: hidden; border-radius: 2px; background: var(--track); }
+.meetings-bar > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--choice); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform .4s linear; }
+.meetings-bar[data-paused="true"] > span { opacity: .45; }
+.meetings-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding: var(--space-m) 2px var(--space-m) calc(20px + var(--space-l)); border-bottom: 1px solid var(--hairline); }
+.meetings-confirm > .lucide { flex: none; width: 16px; height: 16px; color: var(--pending-color); }
+.meetings-confirm-text { flex: 1 1 260px; min-width: 0; color: var(--text); }
+.meetings-confirm-yes { color: var(--pending-color); }
 .meetings-end { display: flex; align-items: center; gap: 12px; }
 .meetings-choice .lucide { flex: none; width: 15px; height: 15px; }
 .meetings-row .access-action[hidden] { display: none; }
@@ -41,8 +61,8 @@
 .meetings-engine-button .lucide { flex: none; }
 .meetings-engine-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.meetings-cloud-note { display: flex; align-items: flex-start; gap: 8px; padding: 14px 2px 6px; }
-.meetings-cloud-note .lucide { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.meetings-cloud-note { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-s); padding: var(--space-m) 2px var(--space-s); }
+.meetings-cloud-note > span { flex: 1 1 0; min-width: 0; }.meetings-cloud-note .lucide { flex: none; width: 16px; height: 16px; margin-top: 1px; }
 
 /* The library placeholder and the state of a device that cannot follow meetings: one icon, one line, one note. */
 .meetings-empty, .meetings-state {
@@ -89,7 +109,9 @@
 .meetings-radio { width: 15px; height: 15px; border: 1.5px solid var(--secondary); border-radius: 50%; transition: border-color .16s ease, box-shadow .16s ease; }
 .meetings-engine-item[aria-checked="true"] .meetings-radio { border-color: var(--choice); box-shadow: inset 0 0 0 3px var(--surface, transparent), inset 0 0 0 8px var(--choice); }
 .meetings-engine-item[aria-disabled="true"] .meetings-radio { opacity: .35; }
-.meetings-item-name, .meetings-engine-item .setting-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meetings-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A description wraps in full, so nothing of it is cut. */
+.meetings-engine-item .setting-note { min-width: 0; overflow-wrap: anywhere; }
 .meetings-item-end { display: inline-flex; align-items: center; gap: 12px; color: var(--secondary); font-size: var(--text-s); font-weight: 600; white-space: nowrap; }
 .meetings-state-mark { display: inline-flex; align-items: center; gap: 6px; }
 .meetings-state-dot { width: 8px; height: 8px; border: 1.5px solid var(--secondary); border-radius: 50%; }

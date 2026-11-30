@@ -446,6 +446,7 @@ const meetings = mountMeetings({
   language: preferredLanguage,
   refreshIcons: renderIcons,
   remote: !!remote,
+  openDevices: () => document.querySelector<HTMLButtonElement>(".sidebar [data-view=\"devices\"]")?.click(),
   update: apply => updatePreference("meetings", {
     key: "meetingsSettings",
     apply: current => ({ ...current, meetings: apply(current.meetings) }),

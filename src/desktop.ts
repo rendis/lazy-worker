@@ -296,8 +296,8 @@ export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[] 
 export type MeetingsSettings = {
   onStart: "ask" | "record";
   floatingMode: "text" | "summary" | "both";
-  /** Minutes between the updates of the running summary; 0 is off. */
-  liveSummaryMinutes: number;
+  /** Seconds between the updates of the running summary, from 30; 0 is off. */
+  liveSummarySeconds: number;
   sharedScreens: boolean;
   proposeNames: boolean;
   summaryLanguage: "asSpoken" | "es" | "en";
@@ -318,8 +318,9 @@ export type MeetingsSettings = {
   relock: "screenLock" | "idle10";
   keepTranscripts: "always" | "days30" | "days7";
 };
-/** `bytes` is the size of the download and `done` how much has arrived. `error` is the message key of the last download that failed. */
-export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "ready"; bytes: number; done: number; error: string | null };
+/** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
+export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
+export type MeetingModelKind = "transcription" | "local" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
 /** The plans that sign in inside the app. `needsSetup` is true until the owner registers the GitHub app of Lazy Worker. No token reaches the view. */
@@ -336,6 +337,8 @@ export type MeetingsState = {
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean };
   /** The original text of the summary instructions. */
   summaryInstructions: string;
+  /** The model that each plan suggests for each job. */
+  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string> };
 };
 /** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
 export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
@@ -616,7 +619,7 @@ export const defaults: Preferences = {
   meetings: {
     onStart: "ask",
     floatingMode: "both",
-    liveSummaryMinutes: 10,
+    liveSummarySeconds: 600,
     sharedScreens: true,
     proposeNames: true,
     summaryLanguage: "asSpoken",
@@ -922,13 +925,32 @@ let previewRecording: number | undefined;
 /** The plans of a sample device: ChatGPT signs in four seconds after the code shows, and Copilot needs the app that is not registered. */
 const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: false };
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
-/** When the sample download of the local model began, and whether the model is there. `?meetings=models-ready` has it already. */
-let previewLocalStarted: number | undefined;
-let previewLocalDone = false;
-let previewEmbeddingStarted: number | undefined;
-let previewEmbeddingDone = false;
-let previewScreensStarted: number | undefined;
-let previewScreensDone = false;
+/** The sample models: `?meetings=models-ready` has them all. A download of the sample takes 2 s (3 s for Gemma) and can be paused, cancelled and deleted. */
+type PreviewModel = { name: string; bytes: number; seconds: number; ready: boolean; moved: number; running: number | undefined };
+const previewModelsReady = previewQuery.get("meetings") === "models-ready";
+const previewModels: Record<MeetingModelKind, PreviewModel> = {
+  transcription: { name: "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD", bytes: 1_657_998_983, seconds: 3, ready: true, moved: 0, running: undefined },
+  local: { name: "Gemma 4 E4B", bytes: 8_031_237_344, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
+  embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: 2, ready: previewModelsReady, moved: 0, running: undefined },
+  screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
+};
+function previewModel(kind: MeetingModelKind): MeetingsModelState {
+  const model = previewModels[kind];
+  const { name, bytes } = model;
+  if (model.running !== undefined) {
+    const moved = Math.min(bytes, model.moved + Math.floor(bytes * (Date.now() - model.running) / (model.seconds * 1000)));
+    if (moved >= bytes) { model.ready = true; model.moved = 0; model.running = undefined; }
+    else return { name, status: "downloading", bytes, done: moved, disk: moved, error: null };
+  }
+  if (model.ready) return { name, status: "ready", bytes, done: bytes, disk: bytes, error: null };
+  return { name, status: model.moved > 0 ? "paused" : "missing", bytes, done: model.moved, disk: model.moved, error: null };
+}
+function previewModelStop(kind: MeetingModelKind, keep: boolean): void {
+  const model = previewModels[kind];
+  const now = previewModel(kind);
+  model.running = undefined;
+  model.moved = keep && now.status !== "ready" ? now.done : 0;
+}
 /** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting. */
 let previewMeetings: PreviewLibrary | undefined;
 /** The voices that the sample device knows from earlier meetings. */
@@ -945,26 +967,6 @@ const previewLibraryOpen = (): PreviewLibrary => {
   if (previewLocked) throw "meetingsLocked";
   return previewLibrary();
 };
-function previewEmbeddingModel(): MeetingsModelState {
-  const bytes = 333_590_944;
-  if (previewEmbeddingStarted !== undefined) {
-    const done = Math.min(1, (Date.now() - previewEmbeddingStarted) / 2000);
-    if (done >= 1) { previewEmbeddingDone = true; previewEmbeddingStarted = undefined; }
-    else return { name: "EmbeddingGemma 300M", status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
-  }
-  return previewEmbeddingDone || previewQuery.get("meetings") === "models-ready" ? { name: "EmbeddingGemma 300M", status: "ready", bytes, done: bytes, error: null } : { name: "EmbeddingGemma 300M", status: "missing", bytes, done: 0, error: null };
-}
-function previewScreensModel(): MeetingsModelState {
-  const bytes = 3_000_000_000;
-  const name = "Qwen3-VL 4B · YuNet";
-  if (previewScreensStarted !== undefined) {
-    const done = Math.min(1, (Date.now() - previewScreensStarted) / 2000);
-    if (done >= 1) { previewScreensDone = true; previewScreensStarted = undefined; }
-    else return { name, status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
-  }
-  return previewScreensDone || previewQuery.get("meetings") === "models-ready" ? { name, status: "ready", bytes, done: bytes, error: null } : { name, status: "missing", bytes, done: 0, error: null };
-}
-const previewLocalSeconds = 3;
 function previewPlanState(): MeetingsPlans {
   if (previewFlow && Date.now() - previewFlow.startedAt >= 4000) {
     previewPlans[previewFlow.plan] = true;
@@ -974,15 +976,6 @@ function previewPlanState(): MeetingsPlans {
     ? { plan: previewFlow.plan, userCode: previewFlow.plan === "chatgpt" ? "ABCD-1234" : "WXYZ-5678", url: previewFlow.plan === "chatgpt" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device", failed: null, secondsLeft: 900 }
     : null;
   return { chatgpt: { signedIn: previewPlans.chatgpt, needsSetup: false }, copilot: { signedIn: false, needsSetup: true }, flow };
-}
-function previewLocalModel(): MeetingsModelState {
-  const bytes = 8_031_237_344;
-  if (previewLocalStarted !== undefined) {
-    const done = Math.min(1, (Date.now() - previewLocalStarted) / (previewLocalSeconds * 1000));
-    if (done >= 1) { previewLocalDone = true; previewLocalStarted = undefined; }
-    else return { name: "Gemma 4 E4B", status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
-  }
-  return previewLocalDone || previewQuery.get("meetings") === "models-ready" ? { name: "Gemma 4 E4B", status: "ready", bytes, done: bytes, error: null } : { name: "Gemma 4 E4B", status: "missing", bytes, done: 0, error: null };
 }
 
 /** `?meetings=processor` or `?meetings=system-version` shows a device that cannot follow meetings. */
@@ -2000,11 +1993,12 @@ export const desktop = {
       summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- decisions: what the people agreed or settled.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them.\n- questions: what stayed open.\n- keyPoints: the facts and arguments that matter.",
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
-        transcription: { name: "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD", status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },
-        local: previewLocalModel(),
-        embedding: previewEmbeddingModel(),
-        screens: previewScreensModel(),
+        transcription: previewModel("transcription"),
+        local: previewModel("local"),
+        embedding: previewModel("embedding"),
+        screens: previewModel("screens"),
       },
+      suggested: { format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" } },
       plans: previewPlanState(),
     };
   },
@@ -2020,12 +2014,30 @@ export const desktop = {
     previewGate("stopMeetingRecording");
     previewRecording = undefined;
   },
-  async downloadMeetingModel(model: "transcription" | "local" | "embedding" | "screens"): Promise<void> {
+  /** Starts a model download, or goes on with a paused one from where its file ends. */
+  async downloadMeetingModel(model: MeetingModelKind): Promise<void> {
     if (native) return call("downloadMeetingModel", { model });
     previewGate("downloadMeetingModel");
-    if (model === "local") previewLocalStarted = Date.now();
-    if (model === "embedding") previewEmbeddingStarted = Date.now();
-    if (model === "screens") previewScreensStarted = Date.now();
+    previewModels[model].running = Date.now();
+  },
+  /** Stops a download and keeps its unfinished file. */
+  async pauseMeetingModel(model: MeetingModelKind): Promise<void> {
+    if (native) return call("pauseMeetingModel", { model });
+    previewGate("pauseMeetingModel");
+    previewModelStop(model, true);
+  },
+  /** Stops a download, paused or running, and deletes its unfinished file. */
+  async cancelMeetingModel(model: MeetingModelKind): Promise<void> {
+    if (native) return call("cancelMeetingModel", { model });
+    previewGate("cancelMeetingModel");
+    previewModelStop(model, false);
+  },
+  /** Deletes a downloaded model to free its space. */
+  async deleteMeetingModel(model: MeetingModelKind): Promise<void> {
+    if (native) return call("deleteMeetingModel", { model });
+    previewGate("deleteMeetingModel");
+    previewModelStop(model, false);
+    previewModels[model].ready = false;
   },
   /** Asks the engine of a job one short question. Answers how long it took, in milliseconds. */
   async testMeetingEngine(role: MeetingRole): Promise<{ millis: number }> {
@@ -2042,6 +2054,8 @@ export const desktop = {
     return [
       { id: "fast-model", name: "Fast model", efforts: [] },
       { id: "main-model", name: "Main model", efforts: ["low", "medium", "high"] },
+      { id: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["low", "medium", "high"] },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high"] },
     ];
   },
   /** Starts the sign-in of a plan and answers the code that the person types. The app waits for them and finishes by itself. */
@@ -2127,7 +2141,7 @@ export const desktop = {
     if (native) return call("searchMeetings", { query, filter });
     previewGate("searchMeetings");
     if (query.trim() === "") return { hits: [], meaning: false, pending: 0 };
-    return previewLibraryOpen().search(query, filter, previewEmbeddingModel().status === "ready");
+    return previewLibraryOpen().search(query, filter, previewModel("embedding").status === "ready");
   },
   async updateMeeting(id: string, change: MeetingChange): Promise<void> {
     if (native) return call("updateMeeting", { id, change });

@@ -7,6 +7,7 @@ import { fill, h, icon, setText } from "./dom";
 import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
 import { errorKey, ModelPicker, recommendedModels } from "./providers";
+import { iconAction, percent } from "./meetings-models";
 import { mountWindow } from "./windows";
 
 /**
@@ -172,7 +173,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const selected = current.kind === "local";
     let end: HTMLElement | string;
     if (local?.status === "ready") end = t("meetingsEngineReady");
-    else if (local?.status === "downloading") end = fill(t("meetingsEngineDownloading"), { percent: Math.floor(100 * local.done / Math.max(1, local.bytes)) });
+    else if (local?.status === "downloading" || local?.status === "paused") {
+      // The download can stop and go on here; cancelling it, which deletes the file, asks in Models.
+      const paused = local.status === "paused";
+      const control = iconAction(paused ? "play" : "pause", t(paused ? "meetingsModelResume" : "meetingsModelPause"), () => {
+        void (paused ? desktop.downloadMeetingModel("local") : desktop.pauseMeetingModel("local")).then(() => host.refresh()).catch(host.fail);
+      });
+      end = h("span", { class: "meetings-item-end" }, fill(t(paused ? "meetingsEnginePaused" : "meetingsEngineDownloading"), { percent: percent(local) }), control.closest<HTMLElement>(".tip") ?? control);
+    }
     else {
       const download = h("button", { type: "button", class: "access-action outline" }, icon("download"), h("span", {}, fill(t("meetingsEngineDownload"), { size: size(local?.bytes ?? 0) })));
       download.addEventListener("click", () => download.disabled || void desktop.downloadMeetingModel("local").then(() => host.refresh()).catch(host.fail));
