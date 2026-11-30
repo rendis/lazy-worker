@@ -190,6 +190,12 @@ fn clean(text: &str) -> String {
 
 /// What Whisper heard in a chunk, decoded in `language`.
 fn decode(state: &mut WhisperState, language: &'static str, samples: &[f32]) -> Result<Vec<Phrase>, &'static str> {
+    decode_with(state, language, samples, false)
+}
+
+/// `quick` is the provisional reading of a phrase that is still being said: one segment, no timestamps, so the decoder
+/// does the least work (the settings of whisper.cpp's `stream` example).
+fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32], quick: bool) -> Result<Vec<Phrase>, &'static str> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_language(Some(language));
     params.set_n_threads(WHISPER_THREADS as i32);
@@ -203,6 +209,10 @@ fn decode(state: &mut WhisperState, language: &'static str, samples: &[f32]) -> 
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
+    if quick {
+        params.set_single_segment(true);
+        params.set_no_timestamps(true);
+    }
     state.full(params, samples).map_err(|_| "meetingsTranscribeFailed")?;
     let mut phrases = Vec::new();
     for segment in state.as_iter() {
@@ -242,6 +252,35 @@ fn write_down(state: &mut WhisperState, guard: &mut Guard, language: Language, s
     let code = allowed.iter().find(|code| **code == chosen).ok_or("meetingsTranscribeFailed")?;
     let code: &'static str = whisper_rs::get_lang_id(code).and_then(whisper_rs::get_lang_str).ok_or("meetingsTranscribeFailed")?;
     decode(state, code, samples)
+}
+
+/// A provisional reading: the words of the audio so far, in the language of the meeting. It leaves the guard alone, so
+/// a guess on a few seconds never moves the language of the meeting. Before the first final chunk sets a language, the
+/// best of the allowed ones reads it.
+fn provisional(engine: &mut Engine, language: Language, samples: Vec<f32>) -> Result<Heard, &'static str> {
+    let Some((mut samples, offset)) = speech_only(&engine.activity, &samples) else { return Ok(Heard::default()) };
+    if samples.len() < MIN_SAMPLES {
+        samples.resize(MIN_SAMPLES, 0.0);
+    }
+    let allowed = language.allowed();
+    let chosen = match engine.guard.current().filter(|current| allowed.iter().any(|code| code == current)) {
+        Some(current) => current.to_owned(),
+        None if allowed.len() == 1 => allowed[0].clone(),
+        None => language_scores(&mut engine.whisper, &allowed, &samples)
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(code, _)| code)
+            .or_else(|| allowed.first().cloned())
+            .ok_or("meetingsTranscribeFailed")?,
+    };
+    let code: &'static str = whisper_rs::get_lang_id(&chosen).and_then(whisper_rs::get_lang_str).ok_or("meetingsTranscribeFailed")?;
+    let mut phrases = decode_with(&mut engine.whisper, code, &samples, true)?;
+    let offset_ms = offset as u64 * 1000 / u64::from(SAMPLE_RATE);
+    for phrase in &mut phrases {
+        phrase.start_ms += offset_ms;
+        phrase.end_ms += offset_ms;
+    }
+    Ok(Heard { phrases, voices: Vec::new() })
 }
 
 fn embed(embedder: &SpeakerEmbeddingExtractor, audio: &[f32]) -> Vec<f32> {
@@ -420,6 +459,10 @@ fn main() {
         let reply = match request {
             Request::Quit => break,
             Request::Transcribe { language, voices } => match handle(&mut engine, language, voices, samples) {
+                Ok(heard) => Answer::Heard(heard),
+                Err(code) => Answer::Failed { code: code.into() },
+            },
+            Request::Provisional { language } => match provisional(&mut engine, language, samples) {
                 Ok(heard) => Answer::Heard(heard),
                 Err(code) => Answer::Failed { code: code.into() },
             },

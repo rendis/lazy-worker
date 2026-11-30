@@ -107,6 +107,17 @@ impl Chunker {
         chunk
     }
 
+    /// The phrase that is being said now: where it starts on the meeting clock, its audio so far, and how much of it is
+    /// voiced (in ms). None between phrases. Nothing is cut: the chunk still ends at its pause. A provisional reading
+    /// takes this (`Transcription` reads it every `STEP`), so the words show while the speaker still speaks.
+    pub fn open_phrase(&self) -> Option<(u64, &[f32], usize)> {
+        if !self.speaking {
+            return None;
+        }
+        let first = self.first.saturating_sub(PRE_ROLL_MS * SAMPLES_PER_MS);
+        Some(((self.start + first as u64) / SAMPLES_PER_MS as u64, &self.buffer[first..], self.voiced_hops * 10))
+    }
+
     fn reset(&mut self, at: u64) {
         self.buffer.clear();
         self.start = at;
@@ -240,6 +251,25 @@ mod tests {
         assert!(first.0 <= 3000 && first.0 >= 2500 && first.1 >= 5000 && first.1 <= 5700, "{first:?}");
         assert!(second.0 <= 6500 && second.0 >= 6000 && second.1 >= 9500 && second.1 <= 10_200, "{second:?}");
         assert!(chunks.iter().all(|chunk| chunk.samples.len() < 4 * RATE));
+    }
+
+    #[test]
+    fn the_phrase_that_is_being_said_can_be_read_before_it_ends() {
+        let audio = signal(&[(1.0, false), (3.0, true), (1.0, false)]);
+        let mut chunker = Chunker::default();
+        let mut seen = Vec::new();
+        for (i, frame) in audio.chunks(RATE / 50).enumerate() {
+            assert!(chunker.push(i as u64 * 20, frame).is_empty() || i * 20 >= 4000);
+            if let Some((start, samples, voiced)) = chunker.open_phrase() {
+                seen.push((i as u64 * 20, start, samples.len() / (RATE / 1000), voiced));
+            }
+        }
+        // It opens about a second after the speech starts, and its audio grows with the speech.
+        let first = seen.first().expect("the open phrase is visible");
+        assert!(first.0 >= 1000 && first.0 <= 1200 && first.1 >= 600 && first.1 <= 1000, "{first:?}");
+        assert!(seen.iter().any(|(at, _, length, voiced)| *at >= 3500 && *length >= 2800 && *voiced >= 2500), "{seen:?}");
+        // After the pause the phrase is closed.
+        assert!(chunker.open_phrase().is_none());
     }
 
     #[test]

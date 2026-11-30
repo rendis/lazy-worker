@@ -115,11 +115,22 @@ fn quit() -> Vec<u8> {
 
 impl Listening for Session {
     fn hear(&mut self, samples: &[f32], language: Language, voices: bool) -> Result<Heard, Code> {
-        let bytes = encode_request(&Request::Transcribe { language, voices }, samples).map_err(|_| FAILED)?;
+        // A helper that does not answer in time is killed by the link, and the caller opens a new session.
+        self.ask_heard(&Request::Transcribe { language, voices }, samples, HEAR_WAIT)
+    }
+
+    fn hear_now(&mut self, samples: &[f32], language: Language) -> Result<String, Code> {
+        let heard = self.ask_heard(&Request::Provisional { language }, samples, HEAR_WAIT)?;
+        Ok(heard.phrases.iter().map(|phrase| phrase.text.as_str()).collect::<Vec<_>>().join(" "))
+    }
+}
+
+impl Session {
+    fn ask_heard(&mut self, request: &Request, samples: &[f32], wait: Duration) -> Result<Heard, Code> {
+        let bytes = encode_request(request, samples).map_err(|_| FAILED)?;
         let mut frame = Vec::with_capacity(bytes.len() + 5);
         write_frame(&mut frame, REQUEST, &bytes).map_err(|_| FAILED)?;
-        // A helper that does not answer in time is killed by the link, and the caller opens a new session.
-        match self.link.ask(frame, HEAR_WAIT) {
+        match self.link.ask(frame, wait) {
             Some(Answer::Heard(heard)) => Ok(heard),
             Some(Answer::Failed { code }) => Err(if code == LOAD_FAILED { LOAD_FAILED } else { FAILED }),
             _ => Err(FAILED),

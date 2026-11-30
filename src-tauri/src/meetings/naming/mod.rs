@@ -187,7 +187,8 @@ impl Naming {
                 self.refresh(meeting);
             }
             transcribe::Event::State { meeting, state: "done" } => self.finish(meeting),
-            transcribe::Event::State { .. } => {}
+            // Provisional text is for the views only: it is never counted, kept or summarized.
+            transcribe::Event::State { .. } | transcribe::Event::Partial { .. } => {}
         }
     }
 
