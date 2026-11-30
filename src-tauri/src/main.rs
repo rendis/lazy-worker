@@ -500,8 +500,10 @@ fn main() {
                 notifications::install(app.handle());
                 app.handle().clone()
             };
+            let mut seconds = 0u64;
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(1));
+                seconds += 1;
                 let Some(controller) = clock.upgrade() else {
                     break;
                 };
@@ -517,6 +519,11 @@ fn main() {
                 drop(tools);
                 // The vault locks when the screen locks, or after the idle time that the person chose.
                 vault.tick(settings.require_touch_id, settings.relock);
+                // "Guardar transcripciones": once a minute, an open vault drops the transcript of one meeting that is past its time.
+                if seconds % 60 == 0 {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
+                    vault.expire(settings.keep_transcripts, now);
+                }
                 #[cfg(target_os = "macos")]
                 {
                     tray::refresh(&tray_app);

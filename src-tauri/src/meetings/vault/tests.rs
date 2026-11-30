@@ -2,6 +2,7 @@
 //! They use only fake platform adapters (no Keychain, no Touch ID prompt) and real files in a folder of their own.
 
 use super::*;
+use crate::meetings::settings::Retention;
 use crate::platform::{fake, VERIFY_DENIED};
 use serde_json::json;
 use std::{fs, path::Path, sync::atomic::Ordering, time::Duration};
@@ -162,6 +163,40 @@ fn the_vault_locks_when_the_screen_locks_or_after_the_idle_time_but_not_during_a
     f.activity.locked.store(true, Ordering::SeqCst);
     f.vault.tick(true, Relock::ScreenLock);
     assert!(f.vault.state().locked, "the screen lock locks the vault with either choice");
+}
+
+#[test]
+fn old_transcripts_go_after_the_time_the_person_chose_and_the_summary_stays() {
+    let f = Fixture::new("retention");
+    assert!(!f.vault.expire(Retention::Days7, 1_000_000_000), "a locked vault is never opened by it");
+    let open = f.open();
+    let spoken = marker("spoken");
+    let day = 86_400;
+    let make = |title: &str, started_at: u64, summary: bool| {
+        let id = open.0.create_meeting(Meta { title: title.into(), started_at, seconds: 600, ..Meta::default() }).unwrap();
+        f.vault.append_segment(&id, &segment(1, 0, &spoken)).unwrap();
+        if summary {
+            f.vault.put_summary(&id, &json!({"text": "kept"})).unwrap();
+        }
+        id
+    };
+    let now = 100 * day;
+    let old = make("old", now - 40 * day, true);
+    let recent = make("recent", now - 10 * day, true);
+    let unsummarized = make("unsummarized", now - 50 * day, false);
+
+    assert!(!f.vault.expire(Retention::Always, now), "the default keeps everything");
+    assert!(f.vault.expire(Retention::Days30, now));
+    assert!(!f.vault.expire(Retention::Days30, now), "the others are not due");
+    assert!(f.vault.read(&old).unwrap().segments.is_empty() && f.vault.read(&old).unwrap().summary.is_some());
+    assert_eq!(f.vault.read(&recent).unwrap().segments.len(), 1, "ten days is inside 30");
+    assert_eq!(f.vault.read(&unsummarized).unwrap().segments.len(), 1, "a meeting with no summary keeps its transcript");
+
+    assert!(f.vault.expire(Retention::Days7, now));
+    assert!(f.vault.read(&recent).unwrap().segments.is_empty());
+    assert!(!f.vault.expire(Retention::Days7, now));
+    let _recording = f.vault.recording();
+    assert!(!f.vault.expire(Retention::Days7, now + 100 * day), "a recording runs");
 }
 
 #[test]
