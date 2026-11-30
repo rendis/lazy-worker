@@ -223,6 +223,7 @@ dependencies = [
  "libc",
  "llama-cpp-2",
  "meetings-wire",
+ "serde_json",
 ]
 
 [[package]]

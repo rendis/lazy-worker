@@ -390,7 +390,7 @@ impl MeetingAudio for Unsupported {
 }
 
 impl MeetingScreen for Unsupported {
-    fn open(&self) -> Result<Box<dyn ScreenSession>, Code> {
+    fn open(&self, _: Option<crate::platform::meeting_screen::ScreenModels>) -> Result<Box<dyn ScreenSession>, Code> {
         Err(UNSUPPORTED)
     }
 }

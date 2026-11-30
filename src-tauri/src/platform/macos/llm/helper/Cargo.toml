@@ -13,7 +13,9 @@ license = "MIT"
 [dependencies]
 meetings-wire = { path = "../../../../../helpers/wire" }
 # llama.cpp with Metal, linked statically (the helper loads no file after it starts).
-llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["metal"] }
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["metal", "mtmd"] }
+# The answer of the vision model is JSON text from outside.
+serde_json = "1"
 libc = "0.2"
 
 [profile.release]

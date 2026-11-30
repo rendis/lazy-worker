@@ -13,8 +13,8 @@
 //   {"cmd":"watch","bundles":[..],"browsers":[..],"pictures":true}   find the window of those programs
 //   {"cmd":"read"}                                                    one reading of the window now (frame 0)
 //   {"cmd":"keep","frame":N,"x":..,"y":..,"w":..,"h":..}               the cut of frame N (fractions of the window)
-//   {"cmd":"analyze","frame":N}                                       the model's look at frame N
-//   {"cmd":"screen","frame":N,"x":..,"y":..,"w":..,"h":..}             the face gate on the cut of frame N
+//   {"cmd":"analyze","frame":N}                                       the model's look at frame N: the frame goes to the app as kind 6
+//   {"cmd":"screen","frame":N,"x":..,"y":..,"w":..,"h":..}             the face gate on the cut of frame N: the cut goes to the app as kind 7
 //   {"cmd":"stop"}  {"cmd":"quit"}
 // Helper to app:
 //   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"denied"|"failed"|"dropped"(frame), "analysis"(frame, answer: {shared, people, box} or none), "faces"(frame, scores or none)}. "dropped" answers a
@@ -23,6 +23,9 @@
 //   kind 3: a look (JSON) of a reading for a name (frame 0): frame, layout, w, h, faces, tiles, texts [{t, r}], highlight. Rectangles are
 //           [x, y, w, h] as fractions of the window from its top left.
 //   kind 4: a picture: frame u64, width u32, height u32, then red, green, blue, alpha bytes.
+//   kind 6: the frame for the vision model, in the shape of a picture (at most 1024 wide, 1024 by 768 pixels). Kind 7: the cut of a frame for
+//           the face gate (at most 1280 wide, 1300000 pixels). The models run in the app's helpers, not here: this program only
+//           reads the window. The app answers its own caller, so nothing but a failure to cut sends an `analysis` or `faces` event here.
 
 import CoreGraphics
 import CoreImage
@@ -404,18 +407,50 @@ final class ScreenWatcher {
         wire.send(kind: 5, payload, droppable: true)
     }
 
-    /// The app asks the model about a frame. No model is part of this program yet: the answer is "no answer", and the app
-    /// keeps nothing. The frame is pinned for the model and for the cut that may follow.
+    /// The app asks the model about a frame. The frame is pinned for the model and for the cut that may follow, and a copy of
+    /// at most 1024 pixels wide goes to the app, whose helper holds the model. A frame that is gone has no answer.
     func analyze(frame: UInt64) {
         work.async {
             if let held = self.held, held.number == frame { self.pinned = held }
-            wire.event(["event": "analysis", "frame": frame])
+            guard let pinned = self.pinned, pinned.number == frame, let bytes = rgbaBytes(pinned.image, maxWidth: 1024, maxPixels: 1024 * 768) else {
+                wire.event(["event": "analysis", "frame": frame])
+                return
+            }
+            wire.send(kind: 6, Self.picture(frame: frame, bytes), droppable: false)
         }
     }
 
-    /// The face gate on the cut of a frame. No detector is part of this program yet: "cannot look", so the app drops the frame.
-    func screen(frame: UInt64) {
-        work.async { wire.event(["event": "faces", "frame": frame]) }
+    /// The face gate on the cut of a frame: the cut itself goes to the app (at most 1280 pixels wide), whose detector looks
+    /// for faces. The frame stays pinned for the `keep` that follows when the gate is clear.
+    func screen(frame: UInt64, area: CGRect) {
+        work.async {
+            guard let held = [self.pinned, self.held].compactMap({ $0 }).first(where: { $0.number == frame }),
+                  let cut = Self.cut(held.image, area), let bytes = rgbaBytes(cut, maxWidth: 1280, maxPixels: 1_300_000) else {
+                wire.event(["event": "faces", "frame": frame])
+                return
+            }
+            wire.send(kind: 7, Self.picture(frame: frame, bytes), droppable: false)
+        }
+    }
+
+    /// The part of an image that `area` (fractions from the top left) names, or nothing when it is too small to be a picture.
+    private static func cut(_ image: CGImage, _ area: CGRect) -> CGImage? {
+        let width = Double(image.width)
+        let height = Double(image.height)
+        let rect = CGRect(x: (area.minX * width).rounded(), y: (area.minY * height).rounded(), width: (area.width * width).rounded(), height: (area.height * height).rounded())
+            .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard rect.width >= 8, rect.height >= 8 else { return nil }
+        return image.cropping(to: rect)
+    }
+
+    /// The payload of a picture: the frame, the size, then red, green, blue, alpha.
+    private static func picture(frame: UInt64, _ bytes: (data: Data, width: Int, height: Int)) -> Data {
+        var payload = Data(capacity: 16 + bytes.data.count)
+        withUnsafeBytes(of: frame.littleEndian) { payload.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt32(bytes.width).littleEndian) { payload.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt32(bytes.height).littleEndian) { payload.append(contentsOf: $0) }
+        payload.append(bytes.data)
+        return payload
     }
 
     /// The app wants the cut of a frame. Only that area leaves this program, and the frame is dropped.
@@ -426,20 +461,11 @@ final class ScreenWatcher {
             guard let held = found else { wire.event(["event": "dropped", "frame": frame]); return }
             self.held = nil
             self.pinned = nil
-            let width = Double(held.image.width)
-            let height = Double(held.image.height)
-            let rect = CGRect(x: (area.minX * width).rounded(), y: (area.minY * height).rounded(), width: (area.width * width).rounded(), height: (area.height * height).rounded())
-                .intersection(CGRect(x: 0, y: 0, width: width, height: height))
-            guard rect.width >= 8, rect.height >= 8, let cut = held.image.cropping(to: rect), let bytes = rgbaBytes(cut) else {
+            guard let cut = Self.cut(held.image, area), let bytes = rgbaBytes(cut) else {
                 wire.event(["event": "dropped", "frame": frame])
                 return
             }
-            var payload = Data(capacity: 16 + bytes.data.count)
-            withUnsafeBytes(of: frame.littleEndian) { payload.append(contentsOf: $0) }
-            withUnsafeBytes(of: UInt32(bytes.width).littleEndian) { payload.append(contentsOf: $0) }
-            withUnsafeBytes(of: UInt32(bytes.height).littleEndian) { payload.append(contentsOf: $0) }
-            payload.append(bytes.data)
-            wire.send(kind: 4, payload, droppable: false)
+            wire.send(kind: 4, Self.picture(frame: frame, bytes), droppable: false)
         }
     }
 
@@ -509,7 +535,15 @@ func screenMain() {
         case "analyze":
             if let frame = (command["frame"] as? NSNumber)?.uint64Value { watcher.analyze(frame: frame) }
         case "screen":
-            if let frame = (command["frame"] as? NSNumber)?.uint64Value { watcher.screen(frame: frame) }
+            guard let frame = (command["frame"] as? NSNumber)?.uint64Value,
+                  let x = (command["x"] as? NSNumber)?.doubleValue, let y = (command["y"] as? NSNumber)?.doubleValue,
+                  let w = (command["w"] as? NSNumber)?.doubleValue, let h = (command["h"] as? NSNumber)?.doubleValue,
+                  x >= 0, y >= 0, w > 0, h > 0, x + w <= 1.0001, y + h <= 1.0001 else {
+                // A cut that is not one has no gate: the app drops the frame.
+                if let frame = (command["frame"] as? NSNumber)?.uint64Value { wire.event(["event": "faces", "frame": frame]) }
+                return
+            }
+            watcher.screen(frame: frame, area: CGRect(x: x, y: y, width: w, height: h))
         case "stop":
             watcher.stop()
         case "quit":

@@ -11,13 +11,18 @@
 //! - Voice activity: the Silero VAD model that the same releases carry (`asr-models/silero_vad.onnx`), which tells speech
 //!   from noise before Whisper hears a chunk.
 //!
+//! - Shared screens: Qwen3-VL 4B Instruct (Q4_K_M with its Q8_0 projector) from `Qwen/Qwen3-VL-4B-Instruct-GGUF`, which
+//!   says whether a window shows shared content and where, and the YuNet face detector (`face_detection_yunet_2023mar.onnx`
+//!   of OpenCV Zoo, MIT), the gate that drops a picture with a face. Both at pinned commits. They come when the person
+//!   turns on shared screens, and they load only while a recording with shared screens runs.
+//!
 //! A download writes `<file>.part`, checks size and hash, then renames, so a half file never counts. A download that is
 //! cut (a stall, a lost connection) leaves its `.part`, and the next try asks the host for the rest with `Range`; the
 //! hash of the whole file decides at the end. Before a recording the app checks each file once more through the
 //! descriptor that it hands to the helper (`open`), and a file that does not match is deleted.
 
 use super::model::{ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
-use crate::platform::{Code, ModelFiles};
+use crate::platform::{meeting_screen::ScreenModels, Code, ModelFiles};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -120,6 +125,36 @@ pub const EMBEDDING: Item = Item {
 
 pub const EMBEDDING_FILES: [&Item; 1] = [&EMBEDDING];
 
+/// Qwen3-VL 4B Instruct, Q4_K_M: the model that reads a frame of a meeting window. Commit `1cd86afb` of the official
+/// repository, read on 30 Nov 2026 (the hash is the one that Hugging Face lists for the file).
+pub const SCREEN_VISION: Item = Item {
+    file: "screens/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+    url: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+    sha256: "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a",
+    size: 2_497_281_664,
+    archive: None,
+};
+
+/// The projector that lets Qwen3-VL read a picture (Q8_0), from the same commit.
+pub const SCREEN_PROJECTOR: Item = Item {
+    file: "screens/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+    url: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+    sha256: "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d",
+    size: 453_974_304,
+    archive: None,
+};
+
+/// YuNet, the face detector of the gate, from OpenCV Zoo at commit `3cc26e7f`.
+pub const SCREEN_FACES: Item = Item {
+    file: "screens/face_detection_yunet_2023mar.onnx",
+    url: "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
+    sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    size: 232_589,
+    archive: None,
+};
+
+pub const SCREEN_FILES: [&Item; 3] = [&SCREEN_VISION, &SCREEN_PROJECTOR, &SCREEN_FACES];
+
 /// The names of the models behind each row, one source for every place that shows them. Transcription stands for the
 /// four files of `TRANSCRIPTION`.
 pub fn name(kind: ModelKind) -> &'static str {
@@ -127,6 +162,7 @@ pub fn name(kind: ModelKind) -> &'static str {
         ModelKind::Transcription => "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD",
         ModelKind::Local => "Gemma 4 E4B",
         ModelKind::Embedding => "EmbeddingGemma 300M",
+        ModelKind::Screens => "Qwen3-VL 4B · YuNet",
     }
 }
 
@@ -135,6 +171,7 @@ fn items(kind: ModelKind) -> &'static [&'static Item] {
         ModelKind::Transcription => &TRANSCRIPTION,
         ModelKind::Local => &LOCAL_FILES,
         ModelKind::Embedding => &EMBEDDING_FILES,
+        ModelKind::Screens => &SCREEN_FILES,
     }
 }
 
@@ -203,7 +240,7 @@ impl ModelStore {
 
     pub fn state(&self) -> Models {
         let shared = self.shared.lock().unwrap();
-        Models { transcription: self.model_state(&shared, ModelKind::Transcription), local: self.model_state(&shared, ModelKind::Local), embedding: self.model_state(&shared, ModelKind::Embedding) }
+        Models { transcription: self.model_state(&shared, ModelKind::Transcription), local: self.model_state(&shared, ModelKind::Local), embedding: self.model_state(&shared, ModelKind::Embedding), screens: self.model_state(&shared, ModelKind::Screens) }
     }
 
     /// Starts the download of the models of `kind` in the background. The state shows its progress. A download
@@ -306,6 +343,12 @@ impl ModelStore {
     /// wrong file is deleted.
     pub fn open_embedding(&self) -> Result<File, Code> {
         self.open_checked(&EMBEDDING)
+    }
+
+    /// Opens the three files of shared screens for the helpers, each checked against its hash through the same
+    /// descriptor. A wrong file is deleted. `MISSING` when the person has not downloaded them: pictures then stay off.
+    pub fn open_screens(&self) -> Result<ScreenModels, Code> {
+        Ok(ScreenModels { vision: self.open_checked(&SCREEN_VISION)?, projector: self.open_checked(&SCREEN_PROJECTOR)?, faces: self.open_checked(&SCREEN_FACES)? })
     }
 
     /// A test double of the model of search: a sparse file of the pinned size that counts as checked.

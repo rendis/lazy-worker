@@ -31,7 +31,7 @@ use super::{
     vault::{PictureInfo, Vault},
 };
 use crate::platform::{
-    meeting_screen::{Analysis, Command, Event as ScreenEvent, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenSession, Thumb},
+    meeting_screen::{Analysis, Command, Event as ScreenEvent, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenModels, ScreenSession, Thumb},
     Code,
 };
 use change::{Fingerprint, Fingerprinter, Kept, Verdict};
@@ -69,6 +69,9 @@ const READ_WAIT: Duration = Duration::from_secs(15);
 
 /// The message key of a missing permission to read windows.
 pub const DENIED: Code = "meetingsScreenDenied";
+/// The models of the pictures are not on this device (the store says `meetingsModelsMissing`): the person downloads them in the settings.
+pub const MODELS_MISSING: Code = "meetingsScreenModelsMissing";
+const MODELS_MISSING_FILES: Code = super::models::MISSING;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -105,6 +108,8 @@ pub enum Status {
 type Events = Arc<dyn Fn(Event) + Send + Sync>;
 type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
 type Warn = Arc<dyn Fn(Code) + Send + Sync>;
+/// Opens the model files of the pictures, or says which are missing. `Ok(None)` for no models at all (tests).
+type Models = Arc<dyn Fn() -> Result<Option<ScreenModels>, Code> + Send + Sync>;
 
 pub struct Screens {
     screen: Arc<dyn MeetingScreen>,
@@ -114,6 +119,7 @@ pub struct Screens {
     settings: Mutex<Reading>,
     events: Mutex<Events>,
     warn: Mutex<Warn>,
+    models: Mutex<Models>,
     status: Mutex<(String, Status)>,
     analyze_every: Mutex<Duration>,
 }
@@ -168,6 +174,7 @@ impl Screens {
             settings: Mutex::new(Arc::new(Settings::default)),
             events: Mutex::new(Arc::new(|_| {})),
             warn: Mutex::new(Arc::new(|_| {})),
+            models: Mutex::new(Arc::new(|| Ok(None))),
             status: Mutex::default(),
             analyze_every: Mutex::new(ANALYZE_EVERY),
         });
@@ -187,6 +194,11 @@ impl Screens {
 
     pub fn set_events(&self, events: Events) {
         *self.events.lock().unwrap() = events;
+    }
+
+    /// Where the model files of the pictures come from. Without them (or when they are missing) no picture is ever kept.
+    pub fn set_models(&self, models: Models) {
+        *self.models.lock().unwrap() = models;
     }
 
     pub fn set_warning(&self, warn: Warn) {
@@ -303,7 +315,20 @@ impl Screens {
     }
 
     fn follow(&self, watch: &Watching, settings: &Settings) -> Result<Following, Code> {
-        let session = self.screen.open()?;
+        // The models only matter for pictures. A missing file is told once, and the session still serves the names.
+        let models = if settings.shared_screens {
+            let opened = (self.models.lock().unwrap().clone())();
+            match opened {
+                Ok(models) => models,
+                Err(code) => {
+                    self.warn(if code == MODELS_MISSING_FILES { MODELS_MISSING } else { code });
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let session = self.screen.open(models)?;
         session.send(Command::Watch { apps: watch.apps.clone(), browsers: watch.browsers.clone(), pictures: settings.shared_screens })?;
         Ok(Following {
             key: (watch.id.clone(), settings.shared_screens, settings.propose_names),

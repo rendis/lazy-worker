@@ -9,7 +9,7 @@ use crate::platform::{
 };
 use super::helper_link::Link;
 use meetings_wire::{
-    llm::{read_answer, write_request, LlmAnswer, LlmRequest, MAX_EMBED_TEXTS, MAX_OUTPUT_TOKENS},
+    llm::{read_answer, write_look, write_request, LlmAnswer, LlmRequest, MAX_EMBED_TEXTS, MAX_OUTPUT_TOKENS},
     FIRST_MODEL_FD,
 };
 use std::{
@@ -57,33 +57,39 @@ struct Helper;
 
 impl LanguageModel for Helper {
     fn open(&self, model: File) -> Result<Box<dyn Writing>, Code> {
-        Ok(Box::new(start(model, None)?))
+        Ok(Box::new(start(&[&model], None)?))
     }
 
     fn open_embedding(&self, model: File) -> Result<Box<dyn Embedding>, Code> {
-        Ok(Box::new(start(model, Some("embed"))?))
+        Ok(Box::new(start(&[&model], Some("embed"))?))
     }
 }
 
-/// Starts the helper on `model`. With `mode` it loads the model as that kind (`embed`), with none as a model that writes.
-fn start(model: File, mode: Option<&str>) -> Result<Session, Code> {
+/// Starts the helper on `models`, which arrive as descriptors 3 and up in this order. With `mode` it loads them as that kind
+/// (`embed`, `vision`), with none as a model that writes.
+fn start(models: &[&File], mode: Option<&str>) -> Result<Session, Code> {
     let program = program().ok_or(UNSUPPORTED)?;
-    // A copy above the number that the helper gets, so no copy sits on it.
-    // SAFETY: duplicates a descriptor that the caller holds; the new one is close-on-exec and owned here.
-    let copy = unsafe { libc::fcntl(model.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10) };
-    if copy < 0 {
-        return Err(LOAD_FAILED);
-    }
-    // SAFETY: `copy` is a fresh descriptor that nothing else owns.
-    let held = unsafe { OwnedFd::from_raw_fd(copy) };
-    let source = held.as_raw_fd();
+    // Copies above the numbers that the helper gets, so no copy sits on one of them.
+    let held = models
+        .iter()
+        .map(|model| {
+            // SAFETY: duplicates a descriptor that the caller holds; the new one is close-on-exec and owned here.
+            let copy = unsafe { libc::fcntl(model.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10) };
+            // SAFETY: `copy` is a fresh descriptor that nothing else owns.
+            (copy >= 0).then(|| unsafe { OwnedFd::from_raw_fd(copy) })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(LOAD_FAILED)?;
+    let sources: Vec<i32> = held.iter().map(AsRawFd::as_raw_fd).collect();
     let mut command = crate::spawn::command(program);
     command.env_clear().args(mode).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    // SAFETY: the closure makes a system call only. `dup2` gives the model its fixed number, without close-on-exec.
+    // SAFETY: the closure makes system calls only. `dup2` gives each model its fixed number, without close-on-exec.
     unsafe {
         command.pre_exec(move || {
-            if libc::dup2(source, FIRST_MODEL_FD) < 0 {
-                return Err(std::io::Error::last_os_error());
+            for (index, source) in sources.iter().enumerate() {
+                if libc::dup2(*source, FIRST_MODEL_FD + index as i32) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -149,5 +155,37 @@ impl Drop for Session {
     /// A helper that does not end when asked is killed. Its model goes with it.
     fn drop(&mut self) {
         self.link.stop(frame(&LlmRequest::Quit).unwrap_or_default());
+    }
+}
+
+/// What Qwen3-VL said of a picture, as the helper checked it: `rect` is `[x, y, width, height]` as fractions.
+pub struct Seen {
+    pub shared: bool,
+    pub people: bool,
+    pub rect: Option<[f32; 4]>,
+}
+
+/// The vision model of shared screens, loaded in a helper of its own (`vision` mode). It keeps no picture.
+pub struct Eyes {
+    session: Session,
+}
+
+/// A picture that is not read in this time is dropped: a helper that takes longer is stuck, and is killed.
+const LOOK_WAIT: Duration = Duration::from_secs(120);
+
+/// Loads Qwen3-VL (`vision`) and its projector. It waits for the model, so it takes seconds.
+pub fn open_eyes(vision: &File, projector: &File) -> Result<Eyes, Code> {
+    Ok(Eyes { session: start(&[vision, projector], Some("vision"))? })
+}
+
+impl Eyes {
+    /// Reads one picture of `width` by `height` pixels of red, green, blue.
+    pub fn look(&mut self, width: u32, height: u32, rgb: &[u8]) -> Result<Seen, Code> {
+        let mut bytes = Vec::with_capacity(rgb.len() + 13);
+        write_look(&mut bytes, width, height, rgb).map_err(|_| FAILED)?;
+        match self.session.link.ask(bytes, LOOK_WAIT) {
+            Some(LlmAnswer::Seen { shared, people, rect }) => Ok(Seen { shared, people, rect }),
+            _ => Err(FAILED),
+        }
     }
 }

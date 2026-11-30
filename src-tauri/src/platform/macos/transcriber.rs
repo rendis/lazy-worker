@@ -144,3 +144,57 @@ impl Drop for Session {
         self.link.stop(quit());
     }
 }
+
+/// The face detector of shared screens, loaded in the model helper's `faces` mode (YuNet through the onnxruntime that
+/// helper already links). It answers scores only and keeps no picture.
+pub struct Faces {
+    link: Link<Answer>,
+}
+
+/// A picture that is not scanned in this time is dropped, and the helper is killed.
+const SCAN_WAIT: Duration = Duration::from_secs(30);
+
+/// Loads YuNet from its file.
+pub fn open_faces(model: &std::fs::File) -> Result<Faces, Code> {
+    let program = program().ok_or(UNSUPPORTED)?;
+    let held = dup_above(model.as_raw_fd()).map_err(|_| LOAD_FAILED)?;
+    let source = held.as_raw_fd();
+    let mut command = crate::spawn::command(program);
+    command.env_clear().arg("faces").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // SAFETY: the closure makes a system call only. `dup2` gives the model its fixed number, without close-on-exec.
+    unsafe {
+        command.pre_exec(move || if libc::dup2(source, FIRST_MODEL_FD) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+    let child = command.spawn().map_err(|_| LOAD_FAILED)?;
+    drop(held);
+    let mut link = Link::new(child, |payload| read_answer(payload).ok()).map_err(|mut child| {
+        let _ = child.kill();
+        LOAD_FAILED
+    })?;
+    match link.first(LOAD_WAIT) {
+        Some(Answer::Ready { sandboxed: true }) => Ok(Faces { link }),
+        Some(Answer::Ready { sandboxed: false }) => {
+            link.stop(quit());
+            Err(UNSAFE)
+        }
+        _ => Err(LOAD_FAILED),
+    }
+}
+
+impl Faces {
+    /// The score of each face in a picture of `width` by `height` pixels of red, green, blue, the highest first.
+    pub fn scan(&mut self, width: u32, height: u32, rgb: &[u8]) -> Result<Vec<f32>, Code> {
+        let mut frame = Vec::with_capacity(rgb.len() + 13);
+        meetings_wire::encode_pixels(width, height, rgb).and_then(|payload| write_frame(&mut frame, meetings_wire::PIXELS, &payload)).map_err(|_| FAILED)?;
+        match self.link.ask(frame, SCAN_WAIT) {
+            Some(Answer::Faces { scores }) => Ok(scores),
+            _ => Err(FAILED),
+        }
+    }
+}
+
+impl Drop for Faces {
+    fn drop(&mut self) {
+        self.link.stop(quit());
+    }
+}

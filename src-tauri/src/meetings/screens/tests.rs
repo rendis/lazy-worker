@@ -62,6 +62,11 @@ fn cut(frame: u64) -> Picture {
 
 /// A recording of Zoom with the settings, and a window that plays `script`.
 fn fixture(shared_screens: bool, propose_names: bool, script: Vec<Message>) -> Fixture {
+    fixture_with(shared_screens, propose_names, script, None)
+}
+
+/// The same, with the answer of the store of models (`None`: no models, no complaint).
+fn fixture_with(shared_screens: bool, propose_names: bool, script: Vec<Message>, models: Option<Code>) -> Fixture {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let folder = Folder(std::env::temp_dir().join(format!("lw-screens-{}-{nanos}-{}", std::process::id(), COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
     let system = fake::system();
@@ -73,6 +78,9 @@ fn fixture(shared_screens: bool, propose_names: bool, script: Vec<Message>) -> F
     let screen = Arc::new(fake::MeetingScreen::scripted(script));
     let screens = Screens::start(screen.clone(), recorder.clone(), vault.clone(), naming.clone());
     screens.set_analyze_every(Duration::ZERO);
+    if let Some(code) = models {
+        screens.set_models(Arc::new(move || Err(code)));
+    }
     let reading = Settings { shared_screens, propose_names, ..Settings::default() };
     screens.set_settings(Arc::new(move || reading.clone()));
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -246,4 +254,16 @@ fn a_missing_permission_is_said_once_and_nothing_is_read() {
     assert!(f.statuses.lock().unwrap().contains(&Status::Denied));
     assert_eq!(f.screens.status(&f.meeting), Status::Denied);
     f.recorder.stop();
+}
+
+#[test]
+fn missing_screen_models_are_told_once_and_the_session_still_opens() {
+    let f = fixture_with(true, false, Vec::new(), Some(crate::meetings::models::MISSING));
+    wait_for("the warning", || !f.warnings.lock().unwrap().is_empty());
+    assert_eq!(f.warnings.lock().unwrap().as_slice(), ["meetingsScreenModelsMissing"]);
+    wait_for("the watch", || f.screen.commands.all().iter().any(|command| matches!(command, Command::Watch { pictures: true, .. })));
+    // Without the setting there is nothing to download, so there is no complaint either.
+    let quiet = fixture_with(false, true, Vec::new(), Some(crate::meetings::models::MISSING));
+    wait_for("the watch", || !quiet.screen.commands.all().is_empty());
+    assert!(quiet.warnings.lock().unwrap().is_empty());
 }
