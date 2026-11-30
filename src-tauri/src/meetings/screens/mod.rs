@@ -238,7 +238,7 @@ impl Screens {
         if look.frame == 0 {
             let asked = current.reading.take().map(|(at_ms, _)| at_ms);
             if let (true, Some(name), Some(at_ms)) = (current.names, reading::highlighted_name(&look), asked.or_else(|| self.clock(&current.meeting))) {
-                self.naming.sighted(&current.meeting, at_ms, &name, if look.layout == Layout::Meet { "meet" } else { "zoom" });
+                self.naming.sighted(&current.meeting, at_ms, &name, match look.layout { Layout::Meet => "meet", Layout::Teams => "teams", _ => "zoom" });
             }
             return;
         }
@@ -269,7 +269,7 @@ impl Screens {
 
     /// Asks the platform for one reading of the window, now and then, while a voice still waits for a name.
     fn read_names(&self, current: &mut Following) {
-        if !current.names || !matches!(current.layout, Some(Layout::Zoom | Layout::Meet)) || current.last_read.elapsed() < READ_EVERY {
+        if !current.names || !matches!(current.layout, Some(Layout::Zoom | Layout::Meet | Layout::Teams)) || current.last_read.elapsed() < READ_EVERY {
             return;
         }
         current.last_read = Instant::now();

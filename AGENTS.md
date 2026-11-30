@@ -218,3 +218,4 @@ Build every screen from these shared components. Change a component, never a cop
 - Publish with `npm run release -- <version> --summary "<one line>"`, from a clean `main`. It sets the version, builds and notarizes both architectures, rehearses the update from the last release, and leaves a draft on GitHub. Rehearse a change to the release steps with `npm run release -- --dry-run`.
 - Keep the release steps in `scripts/release.mjs`. Keep local names, such as the signing identity, in `.release.local.json`, which git ignores.
 - Keep `scripts/release-verifier` on the `tauri` and `tauri-plugin-updater` versions the app ships.
+- Keep the pure window and speaker-ring rules of the capture helper in `src-tauri/native/capture/Classify.swift`, and run them with `npm run test:capture` after a change to a title pattern or a hue.

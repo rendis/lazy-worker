@@ -719,3 +719,20 @@ Commits: c573f91 (W1, W3, W4), 77937bc (W5), 7cbb46e (W2, W6 guard, banner, sign
 
 Verified by: `cargo test` (993 passed; 1 failure in the other fixer's area, `meetings::transcribe::real_tests::the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech`), `npm run build`, `npm run check:platform` (exit 0), `node scripts/check-meeting-leak.mjs` (storage guard ok, Playwright part skipped).
 
+
+## Teams, Meet and Zoom, app and web (2026-11-30)
+
+Built: `src-tauri/native/capture/Classify.swift` (pure window classifier and speaker-ring hues, tested by `npm run test:capture`, `tests/ClassifyTests.swift`); `Screen.swift` calls it. Teams desktop (`com.microsoft.teams2`, `com.microsoft.teams`): any window of 480x320 or more whose title does not start with a main-window section (`Chat | ... | Microsoft Teams`, Calendar, Activity, in English and Spanish). Teams web: a browser tab titled `... | Microsoft Teams`, same section rule. Meet: `Meet - ...` tab in any browser, not a Docs or YouTube page. Zoom web: a tab that names Zoom and a meeting word. Teams rule (`rule.rs`): top 18% and bottom 10% left out, and a frame whose right side shows chat or roster words is dropped whole; faces and tile grids already drop. Teams names: indigo hue 234-262 (`isMark`), label read as in Zoom and Meet, same voting.
+
+Needs `meetings/detect.rs`: `teams` is still `app(...)` with `shares: false`, so the watcher never gets the Teams ids. Change it to `meeting_app(...)` and fix its doc comment (the owner of that file does it).
+
+Verified by: `npm run test:capture` (28 title cases, 11 hue cases), `swiftc -typecheck -target arm64-apple-macosx14.2`, `cargo test`, `npm run build`, `npm run check:platform`.
+
+Device checks (first guesses, not confirmed on a real call):
+1. Teams call window title: pop-out and call inside the main window. A call that shows in the main window under a section title (`Calendar | ...`) is not found by design; check which title it gets.
+2. Teams web tab title in a call, and the Teams window titles in Spanish.
+3. Teams speaker ring hue (234-262, s 0.35, v 0.45) in light and dark themes; tune `isMark`.
+4. Teams name label position (bottom left of the tile) and the `(Guest)` or `(External)` suffix.
+5. Teams side pane: chat and roster words in the real language of the app (`TEAMS_PANE` in `rule.rs`).
+6. Zoom web client tab title; Safari and Firefox window titles for a Meet tab.
+7. The Teams chat window open beside a call: no picture of it.

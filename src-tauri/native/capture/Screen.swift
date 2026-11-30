@@ -3,7 +3,7 @@
 // that is the app's rule (`meetings::screens::rule`). It reads what the system's own tools can read:
 //   - the window, found by its id (ScreenCaptureKit), and watched one frame a second while it changes;
 //   - faces, rectangles of the size of a tile, and lines of text with their places (Vision);
-//   - the tile that Zoom or Meet marks as the one that speaks (a thin border of one color).
+//   - the tile that Zoom, Meet or Teams marks as the one that speaks (a thin border of one color).
 // The pixels stay here, in memory: the latest frame that changed, until the app asks for a cut of it (`keep`) or the next
 // frame replaces it. A reading for a name (`read`) takes one picture of the window, reads it, and drops it at once.
 // Nothing is written to a file, and no title of a window leaves this program.
@@ -37,13 +37,6 @@ let preGate = 0.005
 
 let gridWidth = 96
 let gridHeight = 54
-
-/// Words that say a window of Zoom is a meeting (and not its home window with the chat and the contacts), in the
-/// languages of Zoom's interface: a title in another language is not found, and no layout, picture or name follows.
-let zoomMeetingWords = [
-    "meeting", "webinar", "reunión", "reunion", "seminario", "reunião", "réunion", "besprechung", "riunione", "vergadering",
-    "spotkanie", "toplantı", "встреча", "собрание", "会议", "會議", "会議", "ミーティング", "회의", "미팅",
-]
 
 // MARK: - the grid
 
@@ -125,31 +118,6 @@ func describe(_ image: CGImage, accurate: Bool, tiles wantTiles: Bool, faces wan
 }
 
 // MARK: - the mark of the speaker
-
-/// Hue, saturation and value of a pixel, in 0...1 (hue in degrees).
-func hsv(_ r: Int, _ g: Int, _ b: Int) -> (h: Double, s: Double, v: Double) {
-    let (red, green, blue) = (Double(r) / 255, Double(g) / 255, Double(b) / 255)
-    let high = max(red, green, blue)
-    let low = min(red, green, blue)
-    let delta = high - low
-    guard delta > 0 else { return (0, 0, high) }
-    var hue: Double
-    if high == red { hue = 60 * ((green - blue) / delta).truncatingRemainder(dividingBy: 6) }
-    else if high == green { hue = 60 * ((blue - red) / delta + 2) }
-    else { hue = 60 * ((red - green) / delta + 4) }
-    if hue < 0 { hue += 360 }
-    return (hue, high == 0 ? 0 : delta / high, high)
-}
-
-/// Whether a pixel has the color that a layout draws around the tile of the speaker: Zoom green, Meet blue.
-func isMark(_ layout: String, _ r: Int, _ g: Int, _ b: Int) -> Bool {
-    let color = hsv(r, g, b)
-    switch layout {
-    case "zoom": return color.h >= 100 && color.h <= 150 && color.s >= 0.55 && color.v >= 0.45
-    case "meet": return color.h >= 200 && color.h <= 232 && color.s >= 0.45 && color.v >= 0.6
-    default: return false
-    }
-}
 
 /// The tile whose thin border has the mark's color, as fractions of the window from its top left. Long horizontal and
 /// vertical runs of that color that meet make a border. A filled shape (a green button) makes runs that are stacked
@@ -254,20 +222,6 @@ func rgbaBytes(_ image: CGImage, maxWidth limit: Int? = nil, maxPixels: Int = ma
 }
 
 // MARK: - the window
-
-/// How the window of a program is told apart from the others of the same program. A title is read here and never sent.
-func layoutOf(_ window: SCWindow, browsers: Set<String>) -> String? {
-    guard let bundle = window.owningApplication?.bundleIdentifier else { return nil }
-    let title = (window.title ?? "").lowercased()
-    if bundle == "us.zoom.xos" || bundle.hasPrefix("us.zoom.xos.") {
-        return zoomMeetingWords.contains { title.contains($0) } ? "zoom" : nil
-    }
-    if browsers.contains(where: { bundle == $0 || bundle.hasPrefix($0 + ".") }) {
-        // A Meet page is titled "Meet - abc-defg-hij". No other page of a browser is a meeting.
-        return title.hasPrefix("meet -") || title.hasPrefix("meet –") || title.hasPrefix("meet:") ? "meet" : nil
-    }
-    return nil
-}
 
 final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     private let handle: (CGImage) -> Void
@@ -377,7 +331,7 @@ final class ScreenWatcher {
                         self.bundles.contains { app.bundleIdentifier == $0 || app.bundleIdentifier.hasPrefix($0 + ".") }
                     } == true
                 }
-                let found = candidates.compactMap { window in layoutOf(window, browsers: self.browsers).map { (window, $0) } }
+                let found = candidates.compactMap { window in classifyWindow(bundle: window.owningApplication?.bundleIdentifier ?? "", title: window.title ?? "", width: window.frame.width, height: window.frame.height, browsers: self.browsers).map { (window, $0) } }
                     .max { $0.0.frame.width * $0.0.frame.height < $1.0.frame.width * $1.0.frame.height }
                 if let found, let window = self.window, found.0.windowID == window.windowID {
                     // The same window: follow it when it was resized, since the picture is scaled to the size the stream

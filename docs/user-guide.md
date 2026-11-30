@@ -189,9 +189,9 @@ A meeting opens as a document. Edit the title, the properties, and the summary l
 
 ### Shared screens and voice names
 
-With **Shared screens** on, Meetings keeps a picture of what is shared, cut to its area, each time it changes. It never keeps the people: it drops camera tiles, the speaker view, the gallery, a share that shows the meeting app, and any frame it is unsure of. The pictures are encrypted with the meeting and never go to the AI engine. This needs Screen Recording.
+With **Shared screens** on, Meetings keeps a picture of what is shared, cut to its area, each time it changes. It never keeps the people: it drops camera tiles, the speaker view, the gallery, a share that shows the meeting app, and any frame it is unsure of. It works for Microsoft Teams, Google Meet and Zoom, in the app or in a browser (Chrome, Safari, Firefox, Edge, Brave, Arc). In Teams it keeps only the stage and drops any frame that shows the chat or the people list. The pictures are encrypted with the meeting and never go to the AI engine. This needs Screen Recording.
 
-A voice with no name shows as **Person 1** with a dashed outline. When Meetings read a name highlighted on the meeting window while that voice spoke (Zoom and Meet), the voice asks **Is it Laura?** with the proof. **Yes** names it, **No** stops proposing that name, and **Other name** lets you type. Two voices with the same name become one. Names are kept as voiceprints only on this device. Teams is not read: type the names. Zoom is read only when its window uses one of the languages Meetings knows (English, Spanish and the other main ones); in another language, type the names.
+A voice with no name shows as **Person 1** with a dashed outline. When Meetings read a name highlighted on the meeting window while that voice spoke (Teams, Meet and Zoom, in the app or in a browser), the voice asks **Is it Laura?** with the proof. **Yes** names it, **No** stops proposing that name, and **Other name** lets you type. Two voices with the same name become one. Names are kept as voiceprints only on this device. Teams and Zoom are found by their window titles in English, Spanish and the other main languages; in another language, type the names.
 
 ### Choose the AI engine
 

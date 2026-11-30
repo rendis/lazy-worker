@@ -53,7 +53,9 @@ fn chrome(layout: Layout) -> (f32, f32) {
         Layout::Zoom => (0.06, 0.10),
         // A browser window also has its tab strip and address bar above the page.
         Layout::Meet => (0.12, 0.12),
-        Layout::Teams => (0.08, 0.10),
+        // Teams (the app, or a tab): its toolbar is at the top, and in a browser the tab strip is above it. Strict, so a
+        // little of the stage is lost rather than any of the controls kept.
+        Layout::Teams => (0.18, 0.10),
         Layout::Other => (0.08, 0.10),
     }
 }
@@ -64,6 +66,9 @@ pub fn decide(look: &Look) -> Decision {
     }
     // The app's banner for the person who shares is a sure sign that this window shows the call, wherever it is.
     if look.texts.iter().any(|line| says_sharing(&line.text)) {
+        return Decision::Drop(Dropped::MeetingApp);
+    }
+    if look.layout == Layout::Teams && teams_side_pane(look) {
         return Decision::Drop(Dropped::MeetingApp);
     }
     let (top, bottom) = chrome(look.layout);
@@ -151,6 +156,20 @@ const CONTROLS: &[&str] = &[
     "mute", "unmute", "start video", "stop video", "participants", "reactions", "raise hand", "leave", "end meeting", "share screen", "breakout rooms", "chat",
     "silenciar", "activar sonido", "iniciar video", "detener video", "participantes", "reacciones", "levantar la mano", "salir", "finalizar", "compartir pantalla", "salas", "chat",
 ];
+
+/// What the chat and the roster of Teams print. The window of Teams holds them beside the stage, so a frame with
+/// their words on the right is not the stage: it is dropped whole. The first four are the chat alone.
+const TEAMS_PANE: &[&str] = &[
+    "type a message", "escribe un mensaje", "meeting chat", "chat de la reunion", "in this meeting", "en esta reunion", "invited", "invitados", "waiting in lobby", "en la sala de espera",
+    "organizer", "organizador", "attendee", "asistente", "presenter", "presentador", "search people", "buscar personas", "people", "personas", "send a message", "enviar un mensaje",
+];
+
+/// Whether the right of the window looks like the chat or the roster of Teams. Drop when in doubt.
+fn teams_side_pane(look: &Look) -> bool {
+    let right: Vec<String> = look.texts.iter().filter(|line| line.rect.center().0 >= 0.66).map(|line| fold(&line.text)).collect();
+    let named = TEAMS_PANE.iter().filter(|phrase| right.iter().any(|line| line.contains(*phrase))).count();
+    named >= 2 || right.iter().any(|line| TEAMS_PANE[..4].iter().any(|phrase| line.contains(phrase)))
+}
 
 fn says_sharing(text: &str) -> bool {
     let text = fold(text);
@@ -292,6 +311,40 @@ mod tests {
         let mut frame = look(slide());
         frame.faces = vec![Rect::new(0.55, 0.2, 0.08, 0.15), Rect::new(0.75, 0.2, 0.08, 0.15)];
         assert_eq!(decide(&frame), Decision::Drop(Dropped::Faces));
+    }
+
+    fn teams(texts: Vec<Text>) -> Look {
+        Look { layout: Layout::Teams, ..look(texts) }
+    }
+
+    #[test]
+    fn a_teams_stage_is_cut_inside_its_toolbar_and_tab_strip() {
+        let Decision::Keep(area) = decide(&teams(slide())) else { panic!("kept") };
+        assert!(area.y >= 0.18 && area.bottom() <= 0.90 + 1e-4, "{area:?}");
+    }
+
+    #[test]
+    fn a_teams_frame_with_its_chat_or_roster_is_dropped_whole() {
+        let mut chat = teams(slide());
+        chat.texts.extend([text("Meeting chat", 0.75, 0.25), text("Type a message", 0.74, 0.85)]);
+        assert_eq!(decide(&chat), Decision::Drop(Dropped::MeetingApp));
+        let mut roster = teams(slide());
+        roster.texts.extend([text("En esta reunión", 0.75, 0.2), text("Laura Méndez Organizador", 0.75, 0.3)]);
+        assert_eq!(decide(&roster), Decision::Drop(Dropped::MeetingApp));
+        // One roster word on the left is the slide's own text.
+        let mut slide_with_word = teams(slide());
+        slide_with_word.texts.push(text("People first", 0.1, 0.65));
+        assert!(matches!(decide(&slide_with_word), Decision::Keep(_)));
+    }
+
+    #[test]
+    fn a_teams_frame_with_a_face_or_a_tile_grid_is_dropped() {
+        let mut face = teams(slide());
+        face.faces = vec![Rect::new(0.40, 0.30, 0.15, 0.25)];
+        assert_eq!(decide(&face), Decision::Drop(Dropped::Faces));
+        let mut grid = teams(vec![text("LM", 0.15, 0.3), text("CV", 0.5, 0.3), text("PR", 0.15, 0.65), text("Laura Méndez", 0.1, 0.45)]);
+        grid.tiles = vec![Rect::new(0.05, 0.2, 0.4, 0.3), Rect::new(0.5, 0.2, 0.4, 0.3), Rect::new(0.05, 0.55, 0.4, 0.3), Rect::new(0.5, 0.55, 0.4, 0.3)];
+        assert!(matches!(decide(&grid), Decision::Drop(_)));
     }
 
     #[test]

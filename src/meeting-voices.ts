@@ -40,7 +40,7 @@ export type VoiceCase = {
 const QUOTE_CHARS = 140;
 
 /** The program whose window showed a name, as the person calls it. */
-const programName = (program: string): string => (program === "meet" ? "Meet" : "Zoom");
+const programName = (program: string): string => (program === "meet" ? "Meet" : program === "teams" ? "Teams" : "Zoom");
 
 /** The two longest lines that a voice said, cut to a short quote. */
 export function quotesOf(turns: readonly Turn[], voice: string): string[] {

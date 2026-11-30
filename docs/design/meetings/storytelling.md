@@ -106,6 +106,7 @@ When someone shares a screen, the transcript shows a line "Laura comparte su pan
 What is kept and what is not:
 - **Kept:** the shared content only, cut to its area (the participant strip around it is left out), and only when it changes.
 - **Never kept:** camera tiles, the speaker view, the gallery, and a share that shows the meeting app itself.
+- **Which programs:** Microsoft Teams, Google Meet and Zoom, as desktop apps and in a browser (Chrome, Safari, Firefox, Edge, Brave, Arc). The app finds the call window by its program and its title, in English and Spanish, and never reads the main window of Teams with its chats. In Teams the window also holds the chat and the roster, so a frame with their words, a face or a tile grid is dropped whole, and only the stage is cut.
 - How the app tells them apart, on the device and with macOS's own tools: the meeting app's share layout, face detection (a frame that is mostly faces is dropped) and text detection (slides and documents are mostly text). A frame in doubt is dropped.
 - Pictures are stored as WebP (a standard format every platform and webview reads), encrypted in the vault like the text, are never sent to the AI engine, and go with the meeting when it is deleted or reduced to its summary.
 
@@ -127,7 +128,7 @@ A document, in the style of Obsidian with a rich text editor.
 
 ## 8. Naming voices
 
-A voice the app does not know shows as "Persona 1" with a dashed outline. Click it: a small popover asks "¿Es Laura Méndez?" when the app read that name highlighted on the meeting screen while the voice spoke (Zoom and Meet; on Teams the user types the name). The proof is text: how often the name was seen, and two things the voice said. **Sí** names it; **No** stops proposing that name; **Otro nombre** lets the user type it. Two voices given the same name become one. A named voice is known in later meetings, and stays on this device.
+A voice the app does not know shows as "Persona 1" with a dashed outline. Click it: a small popover asks "¿Es Laura Méndez?" when the app read that name highlighted on the meeting screen while the voice spoke (Teams, Meet and Zoom, in the app or in a browser: the tile that the program rings, indigo in Teams, blue in Meet, green in Zoom, and the name written on it). The proof is text: how often the name was seen, and two things the voice said. **Sí** names it; **No** stops proposing that name; **Otro nombre** lets the user type it. Two voices given the same name become one. A named voice is known in later meetings, and stays on this device.
 
 ## 9. Settings
 

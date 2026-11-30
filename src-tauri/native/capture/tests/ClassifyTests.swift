@@ -1,0 +1,58 @@
+import Foundation
+
+// Run: npm run test:capture. Window titles are fixtures; the real ones are device checks.
+@main struct ClassifyTests {
+    static var failed = 0
+
+    static func check(_ got: String?, _ want: String?, _ what: String) {
+        if got != want { failed += 1; print("FAIL \(what): got \(got ?? "nil"), want \(want ?? "nil")") }
+    }
+
+    static func main() {
+        let browsers: Set<String> = ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser"]
+        let cases: [(String, String, Double, Double, String?)] = [
+            ("us.zoom.xos", "Zoom Meeting", 1280, 720, "zoom"),
+            ("us.zoom.xos", "Reunión de Zoom", 1280, 720, "zoom"),
+            ("us.zoom.xos", "Zoom Workplace", 900, 600, nil),
+            ("com.microsoft.teams2", "Weekly sync | Microsoft Teams", 1100, 700, "teams"),
+            ("com.microsoft.teams2", "Sincronización semanal | Microsoft Teams", 1100, 700, "teams"),
+            ("com.microsoft.teams2", "Chat | Pedro Ruiz | Microsoft Teams", 1400, 900, nil),
+            ("com.microsoft.teams2", "Calendario | Microsoft Teams", 1400, 900, nil),
+            ("com.microsoft.teams2", "Microsoft Teams", 600, 400, nil),
+            ("com.microsoft.teams2", "Weekly sync | Microsoft Teams", 320, 200, nil),
+            ("com.microsoft.teams2", "", 1100, 700, nil),
+            ("com.microsoft.teams", "Meeting with Laura | Microsoft Teams", 1000, 700, "teams"),
+            ("com.google.Chrome", "Meet - abc-defg-hij - Google Chrome", 1440, 900, "meet"),
+            ("com.apple.Safari", "Meet – abc-defg-hij", 1440, 900, "meet"),
+            ("org.mozilla.firefox", "Meet - abc-defg-hij — Mozilla Firefox", 1440, 900, "meet"),
+            ("com.google.Chrome", "Meet - Docs - Google Docs", 1440, 900, nil),
+            ("com.google.Chrome", "meet notes - Google Docs", 1440, 900, nil),
+            ("com.google.Chrome", "Meet the team - YouTube", 1440, 900, nil),
+            ("com.google.Chrome", "Google Meet", 1440, 900, nil),
+            ("com.google.Chrome", "Weekly sync | Microsoft Teams - Google Chrome", 1440, 900, "teams"),
+            ("com.apple.Safari", "Chat | Microsoft Teams", 1440, 900, nil),
+            ("org.mozilla.firefox", "Reunión semanal | Microsoft Teams — Mozilla Firefox", 1440, 900, "teams"),
+            ("com.google.Chrome", "Zoom Meeting - Google Chrome", 1440, 900, "zoom"),
+            ("com.microsoft.edgemac", "Reunión de Zoom", 1440, 900, "zoom"),
+            ("com.google.Chrome", "Zoom meeting tips - YouTube", 1440, 900, nil),
+            ("com.google.Chrome", "Inbox - Gmail", 1440, 900, nil),
+            ("com.brave.Browser", "Meet - abc-defg-hij", 1440, 900, "meet"),
+            ("com.apple.Notes", "Meet - abc-defg-hij", 1440, 900, nil),
+            ("com.tinyspeck.slackmacgap", "Weekly sync | Microsoft Teams", 1440, 900, nil),
+        ]
+        for (bundle, title, w, h, want) in cases {
+            check(classifyWindow(bundle: bundle, title: title, width: w, height: h, browsers: browsers), want, "\(bundle) \"\(title)\" \(Int(w))x\(Int(h))")
+        }
+        // The ring of the speaker: Teams indigo is Teams only, green is Zoom only, blue is Meet only.
+        let hues: [(String, Int, Int, Int, Bool)] = [
+            ("teams", 0x5B, 0x5F, 0xC7, true), ("teams", 0x62, 0x64, 0xA7, true), ("teams", 0x7F, 0x85, 0xF5, true),
+            ("teams", 0x1A, 0x73, 0xE8, false), ("teams", 0x20, 0xC0, 0x40, false), ("teams", 0x80, 0x80, 0x80, false), ("teams", 0xC0, 0x30, 0x80, false),
+            ("zoom", 0x5B, 0x5F, 0xC7, false), ("zoom", 0x2D, 0xC8, 0x4D, true), ("meet", 0x5B, 0x5F, 0xC7, false), ("meet", 0x1A, 0x73, 0xE8, true),
+        ]
+        for (layout, r, g, b, want) in hues {
+            check(isMark(layout, r, g, b) ? "mark" : nil, want ? "mark" : nil, "\(layout) \(r),\(g),\(b)")
+        }
+        print(failed == 0 ? "ok" : "\(failed) failed")
+        exit(failed == 0 ? 0 : 1)
+    }
+}
