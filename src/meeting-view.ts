@@ -1,6 +1,6 @@
 import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
-import { collapse, fill, h, icon, setAttribute, setText } from "./dom";
+import { collapse, fill, h, icon, setAttribute, setText, tipped } from "./dom";
 import {
   ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
@@ -83,9 +83,14 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     render();
     setTimeout(render, 1700);
   });
-  const pauseLabel = action("pause", "livePause", async () => {
-    await bridge.pause(!model.recording?.paused);
-    await poll();
+  // Pause and resume are universal icons: an icon button with a tip that follows the state.
+  const pauseButton = h("button", { type: "button", class: "icon-button live-pause", "aria-label": t("livePause") }, icon("pause"), icon("play"));
+  const pauseTip = tipped(pauseButton, t("livePause"));
+  pauseButton.addEventListener("click", () => {
+    (async () => {
+      await bridge.pause(!model.recording?.paused);
+      await poll();
+    })().catch((error: unknown) => host.fail(error));
   });
   const stop = action("square", "liveStop", async () => {
     await flushNotes();
@@ -98,7 +103,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     bridge.show().catch((error: unknown) => host.fail(error));
   });
   const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
-  const top = h("div", { class: "live-top" }, title, h("span", { class: "live-actions" }, windowTip, mark.root, pauseLabel.root, stop.root));
+  const top = h("div", { class: "live-top" }, title, h("span", { class: "live-actions" }, windowTip, mark.root, pauseTip, stop.root));
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestText = h("span", { class: "live-suggest-text" });
@@ -338,12 +343,13 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     progress.draw(model, working);
     setText(age, working ? t("liveUpdating") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) host.refreshIcons();
-    setText(pauseLabel.word, t(paused ? "liveResume" : "livePause"));
-    pauseLabel.root.dataset.paused = String(paused);
-    pauseLabel.root.querySelector("svg, i")?.setAttribute("data-lucide", paused ? "play" : "pause");
+    const pauseWords = t(paused ? "liveResume" : "livePause");
+    pauseButton.dataset.paused = String(paused);
+    pauseButton.setAttribute("aria-label", pauseWords);
+    pauseTip.dataset.tip = pauseWords;
     setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMark"));
     mark.root.dataset.done = String(Date.now() < markedUntil);
-    for (const button of [mark.root, pauseLabel.root, stop.root]) button.disabled = !recording;
+    for (const button of [mark.root, pauseButton, stop.root]) button.disabled = !recording;
   }
 
   /** Saves the notes to the vault, when the person changed them. */

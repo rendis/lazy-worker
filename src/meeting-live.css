@@ -90,3 +90,5 @@
 .live-original[aria-pressed="true"] { background: var(--choice-wash-strong, rgba(154, 89, 70, .16)); color: var(--text, inherit); border-color: var(--choice, #9a5946); }
 .live-original:focus-visible { outline: 1.5px solid var(--choice, #9a5946); outline-offset: 1px; }
 .float-heading-row .live-original { align-self: center; }
+.live-pause .lucide:nth-of-type(2), .live-pause[data-paused="true"] .lucide:nth-of-type(1) { display: none; }
+.live-pause[data-paused="true"] .lucide:nth-of-type(2) { display: inline-block; }

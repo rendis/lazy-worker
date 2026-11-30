@@ -416,10 +416,15 @@ export function mountMeetingDocument(host: Host) {
   const transcriptList = h("div", { class: "doc-transcript-list", role: "log", "aria-live": "off" });
   const transcriptEmpty = h("p", { class: "doc-transcript-empty setting-note", hidden: true });
   const panelClose = h("button", { type: "button", class: "icon-button", "aria-label": t("close") }, icon("x"));
-  track(() => panelClose.setAttribute("aria-label", t("close")));
-  const expand = h("button", { type: "button", class: "access-action outline doc-expand", "aria-pressed": "false" }, icon("maximize-2"), icon("minimize-2"), h("span"));
+  const closeTip = tipped(panelClose, t("close"));
+  track(() => {
+    panelClose.setAttribute("aria-label", t("close"));
+    closeTip.dataset.tip = t("close");
+  });
+  const expand = h("button", { type: "button", class: "icon-button doc-expand", "aria-pressed": "false", "aria-label": t("docExpand") }, icon("maximize-2"), icon("minimize-2"));
+  const expandTip = tipped(expand, t("docExpand"));
   const panel = h("aside", { class: "doc-transcript", "aria-labelledby": "doc-transcript-title", inert: true },
-    h("div", { class: "doc-transcript-head" }, bind(h("h2", { id: "doc-transcript-title" }), "docTranscript"), h("span", { class: "doc-transcript-tools" }, expand, panelClose)),
+    h("div", { class: "doc-transcript-head" }, bind(h("h2", { id: "doc-transcript-title" }), "docTranscript"), h("span", { class: "doc-transcript-tools" }, expandTip, closeTip)),
     h("div", { class: "doc-transcript-scroll" }, transcriptList, transcriptEmpty));
   const drawTranscript = transcriptDrawer(transcriptList);
   const viewer = pictureViewer({ translate: t });
@@ -439,9 +444,14 @@ export function mountMeetingDocument(host: Host) {
     article.inert = on;
     if (on) closeQuote();
     setAttribute(expand, "aria-pressed", String(on));
-    setText(expand.querySelector("span")!, t(on ? "docRestore" : "docExpand"));
+    drawExpandWords();
   }
-  track(() => setText(expand.querySelector("span")!, t(expand.getAttribute("aria-pressed") === "true" ? "docRestore" : "docExpand")));
+  function drawExpandWords(): void {
+    const words = t(expand.getAttribute("aria-pressed") === "true" ? "docRestore" : "docExpand");
+    expand.setAttribute("aria-label", words);
+    expandTip.dataset.tip = words;
+  }
+  track(drawExpandWords);
   transcriptToggle.addEventListener("click", () => setPanel(!panel.hasAttribute("data-open")));
   panelClose.addEventListener("click", () => setPanel(false));
   expand.addEventListener("click", () => setWide(!layout.hasAttribute("data-wide")));

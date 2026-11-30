@@ -790,13 +790,14 @@ export function mountLibrary(host: Host) {
       const words = downloading
         ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * embedding.done / Math.max(1, embedding.bytes)) })
         : fill(t("libWordsOnly"), { size: formatBytes(embedding.bytes, host.language()) });
-      const get = h("button", { type: "button", class: "access-action outline" }, icon("download"), h("span", {}, t("meetingsDownload")));
-      get.hidden = downloading;
+      const get = h("button", { type: "button", class: "icon-button" }, icon("download"));
+      const getTip = tipped(get, t("meetingsDownload"));
+      getTip.hidden = downloading;
       get.disabled = !editable;
       get.addEventListener("click", () => {
         desktop.downloadMeetingModel("embedding").then(() => poll()).catch(host.fail);
       });
-      notes.push(h("p", { class: "lib-note", role: "status" }, icon("info"), h("span", {}, words), get));
+      notes.push(h("p", { class: "lib-note", role: "status" }, icon("info"), h("span", {}, words), getTip));
     } else if (answer && answer.pending > 0 && query.trim() !== "") {
       notes.push(h("p", { class: "lib-note", role: "status" }, icon("loader-circle"), h("span", {}, fill(t("libIndexing"), { n: answer.pending }))));
     }
