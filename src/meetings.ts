@@ -170,6 +170,32 @@ export function mountMeetings(host: Host) {
     const screens = row("monitor", "meetingsSharedScreens", "meetingsSharedScreensNote", undefined, "label");
     screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens }))));
 
+    // The models of shared screens: the row opens only while the switch is on and they are not all there.
+    const screenModels = row("download", "meetingsScreenModels", "meetingsScreenModelsNote");
+    dynamicNote(screenModels.note!, "meetingsScreenModelsNote", () => ({ size: size(state?.models.screens.bytes ?? 0), model: state?.models.screens.name ?? "" }));
+    const screenStatus = h("span", { class: "meetings-model-status", "aria-live": "polite" });
+    const downloadScreens = action("download", "meetingsDownload", async () => {
+      await desktop.downloadMeetingModel("screens");
+      await api.refresh();
+    });
+    screenModels.root.append(h("span", { class: "meetings-end" }, downloadScreens, screenStatus));
+    const screenModelsBox = h("div", { class: "collapse", inert: true }, h("div", {}, screenModels.root));
+    renders.push(() => {
+      const current = state?.models.screens;
+      const model = current?.status ?? "missing";
+      screenStatus.dataset.status = model;
+      const words = model === "ready" ? t("meetingsModelReady")
+        : model === "downloading" ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * (current?.done ?? 0) / Math.max(1, current?.bytes ?? 1)) })
+        : t(current?.error ? (current.error as Message) : "meetingsScreenModelsMissingRow");
+      screenStatus.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"), h("span", {}, words));
+      downloadScreens.hidden = model !== "missing";
+      downloadScreens.disabled = !enabled;
+      const open = settings.sharedScreens && model !== "ready";
+      screenModelsBox.toggleAttribute("data-open", open);
+      screenModelsBox.inert = !open;
+      host.refreshIcons();
+    });
+
     const names = row("id-card", "meetingsVoiceNames", "meetingsVoiceNamesNote", undefined, "label");
     names.root.append(toggle(names.label, () => settings.proposeNames, proposeNames => change(current => ({ ...current, proposeNames }))));
 
@@ -214,7 +240,7 @@ export function mountMeetings(host: Host) {
     dynamicNote(known.note!, "meetingsKnownVoicesNote", () => ({ n: voices }));
     const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
     known.root.append(manage);
-    general.append(start.root, floating.root, live.root, screens.root, names.root, spoken.root, pairBox, language.root, known.root);
+    general.append(start.root, floating.root, live.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, known.root);
   }
 
   // --- Intelligence --------------------------------------------------------------------------------------------------
@@ -699,7 +725,7 @@ export function mountMeetings(host: Host) {
       picker.update();
       // A download shows its progress, so the state is read again while one runs.
       window.clearTimeout(pollTimer);
-      if (state.models.transcription.status === "downloading" || state.models.embedding.status === "downloading") pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
+      if (state.models.transcription.status === "downloading" || state.models.embedding.status === "downloading" || state.models.screens.status === "downloading") pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
     },
   };
   return api;
