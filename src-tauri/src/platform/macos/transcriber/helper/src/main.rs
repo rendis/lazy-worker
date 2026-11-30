@@ -16,7 +16,7 @@
 //! `meetings-wire` frames.
 
 use meetings_wire::{
-    check_answer, decode_request, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Voice, FIRST_MODEL_FD,
+    check_answer, decode_request, language::Guard, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Voice, FIRST_MODEL_FD,
     REQUEST, SAMPLE_RATE,
 };
 use sherpa_onnx::{
@@ -109,6 +109,8 @@ struct Engine {
     diarizer: OfflineSpeakerDiarization,
     embedder: SpeakerEmbeddingExtractor,
     activity: VoiceActivityDetector,
+    /// The language of the meeting, kept across chunks and channels.
+    guard: Guard,
 }
 
 fn load() -> Result<Engine, &'static str> {
@@ -155,7 +157,7 @@ fn load() -> Result<Engine, &'static str> {
         VAD_BUFFER_SECONDS,
     )
     .ok_or("meetingsModelLoadFailed")?;
-    Ok(Engine { whisper, diarizer, embedder, activity })
+    Ok(Engine { whisper, diarizer, embedder, activity, guard: Guard::default() })
 }
 
 /// Marks that Whisper writes for what is not speech, in the brackets of `clean`.
@@ -186,10 +188,10 @@ fn clean(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What Whisper heard in a chunk, decoded in `language` (none lets it decide), and the language it settled on.
-fn decode(state: &mut WhisperState, language: Option<&'static str>, samples: &[f32]) -> Result<(Vec<Phrase>, Option<String>), &'static str> {
+/// What Whisper heard in a chunk, decoded in `language`.
+fn decode(state: &mut WhisperState, language: &'static str, samples: &[f32]) -> Result<Vec<Phrase>, &'static str> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some(language.unwrap_or("auto")));
+    params.set_language(Some(language));
     params.set_n_threads(WHISPER_THREADS as i32);
     // Each chunk stands alone: what came before is not context, so one wrong chunk cannot start a loop (p1).
     params.set_no_context(true);
@@ -202,7 +204,6 @@ fn decode(state: &mut WhisperState, language: Option<&'static str>, samples: &[f
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
     state.full(params, samples).map_err(|_| "meetingsTranscribeFailed")?;
-    let heard = language.map(str::to_owned).or_else(|| whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned));
     let mut phrases = Vec::new();
     for segment in state.as_iter() {
         let text = clean(&segment.to_str_lossy().map_err(|_| "meetingsTranscribeFailed")?);
@@ -213,39 +214,34 @@ fn decode(state: &mut WhisperState, language: Option<&'static str>, samples: &[f
             start_ms: segment.start_timestamp().max(0) as u64 * 10,
             end_ms: segment.end_timestamp().max(0) as u64 * 10,
             text,
-            language: heard.clone(),
+            language: Some(language.to_owned()),
             voice: None,
         });
     }
-    Ok((phrases, heard))
+    Ok(phrases)
 }
 
-/// Spanish or English, whichever the model finds more likely for this chunk.
-fn spanish_or_english(state: &mut WhisperState, samples: &[f32]) -> Option<&'static str> {
-    state.pcm_to_mel(samples, WHISPER_THREADS).ok()?;
-    let (_, probabilities) = state.lang_detect(0, WHISPER_THREADS).ok()?;
-    let probability = |code| whisper_rs::get_lang_id(code).and_then(|id| probabilities.get(id as usize)).copied().unwrap_or(0.0);
-    Some(if probability("es") >= probability("en") { "es" } else { "en" })
-}
-
-fn write_down(state: &mut WhisperState, language: Language, samples: &[f32]) -> Result<Vec<Phrase>, &'static str> {
-    match language {
-        Language::Es => decode(state, Some("es"), samples).map(|(phrases, _)| phrases),
-        Language::En => decode(state, Some("en"), samples).map(|(phrases, _)| phrases),
-        Language::Auto => decode(state, None, samples).map(|(phrases, _)| phrases),
-        // Spanish and English only. The model decides first, which costs one pass over the audio. Only a chunk that it
-        // takes for a third language is decoded again, in whichever of the two fits more.
-        Language::Mixed => {
-            let (phrases, heard) = decode(state, None, samples)?;
-            if matches!(heard.as_deref(), Some("es" | "en")) {
-                return Ok(phrases);
-            }
-            match spanish_or_english(state, samples) {
-                Some(chosen) => decode(state, Some(chosen), samples).map(|(phrases, _)| phrases),
-                None => Ok(phrases),
-            }
-        }
+/// The probability that the model gives each allowed language for this chunk (one pass of its language detection).
+fn language_scores(state: &mut WhisperState, allowed: &[String], samples: &[f32]) -> Vec<(String, f32)> {
+    if state.pcm_to_mel(samples, WHISPER_THREADS).is_err() {
+        return Vec::new();
     }
+    let Ok((_, probabilities)) = state.lang_detect(0, WHISPER_THREADS) else { return Vec::new() };
+    allowed
+        .iter()
+        .filter_map(|code| whisper_rs::get_lang_id(code).and_then(|id| probabilities.get(id as usize)).map(|p| (code.clone(), *p)))
+        .collect()
+}
+
+/// Writes the chunk down in one language of the allowed set. The guard keeps the language of the meeting, so the model
+/// is never left to wander (a phrase in Russian) and never forced into the wrong language (it would translate).
+fn write_down(state: &mut WhisperState, guard: &mut Guard, language: Language, samples: &[f32], seconds: f32) -> Result<Vec<Phrase>, &'static str> {
+    let allowed = language.allowed();
+    let scores = if allowed.len() > 1 { language_scores(state, &allowed, samples) } else { Vec::new() };
+    let chosen = guard.choose(&allowed, &scores, seconds).ok_or("meetingsTranscribeFailed")?;
+    let code = allowed.iter().find(|code| **code == chosen).ok_or("meetingsTranscribeFailed")?;
+    let code: &'static str = whisper_rs::get_lang_id(code).and_then(whisper_rs::get_lang_str).ok_or("meetingsTranscribeFailed")?;
+    decode(state, code, samples)
 }
 
 fn embed(embedder: &SpeakerEmbeddingExtractor, audio: &[f32]) -> Vec<f32> {
@@ -303,14 +299,14 @@ fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f3
     if samples.len() < MIN_SAMPLES {
         samples.resize(MIN_SAMPLES, 0.0);
     }
-    let Engine { whisper, diarizer, embedder, .. } = engine;
+    let Engine { whisper, diarizer, embedder, guard, .. } = engine;
     let (phrases, separated) = thread::scope(|scope| {
         // The voices run on the processor while Whisper runs on the GPU.
         let voices_job = scope.spawn(|| {
             let engine = EngineRef { diarizer, embedder };
             voices.then(|| separate(&engine, &samples))
         });
-        let phrases = write_down(whisper, language, &samples);
+        let phrases = write_down(whisper, guard, language, &samples, seconds as f32 / 1000.0);
         (phrases, voices_job.join().unwrap_or(None))
     });
     let mut phrases = phrases?;

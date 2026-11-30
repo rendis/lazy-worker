@@ -34,7 +34,7 @@ fn chunk(start_ms: u64, seconds: usize) -> Chunk {
 #[test]
 fn a_segment_keeps_its_id_and_takes_the_meeting_clock() {
     let mut ledger = Ledger::default();
-    let heard = Heard { phrases: vec![phrase(500, 2500, "Hola a todos", None), phrase(2600, 9000, "Empezamos", None)], voices: vec![] };
+    let heard = Heard { phrases: vec![phrase(500, 2500, "Hola a todos", None), phrase(2600, 9000, "Empezamos con el primer punto", None)], voices: vec![] };
     let first = ledger.segments(Speaker::You, &chunk(60_000, 5), heard);
     assert_eq!(first.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2]);
     assert_eq!((first[0].start_ms, first[0].end_ms), (60_500, 62_500));
@@ -42,16 +42,16 @@ fn a_segment_keeps_its_id_and_takes_the_meeting_clock() {
     assert_eq!(first[1].end_ms, 65_000);
     assert!(first.iter().all(|s| s.speaker.as_deref() == Some(YOU)));
     // The next chunk goes on from the last id, whatever channel it came from.
-    let more = ledger.segments(Speaker::Others, &chunk(70_000, 3), Heard { phrases: vec![phrase(0, 1000, "Buenos días", None)], voices: vec![] });
+    let more = ledger.segments(Speaker::Others, &chunk(70_000, 3), Heard { phrases: vec![phrase(0, 1000, "Buenos días a todos los presentes", None)], voices: vec![] });
     assert_eq!(more[0].id, 3);
 }
 
 #[test]
 fn a_looping_model_and_empty_phrases_leave_one_segment() {
     let mut ledger = Ledger::default();
-    let heard = Heard { phrases: vec![phrase(0, 900, "Gracias.", None), phrase(900, 1800, "Gracias.", None), phrase(1800, 2000, "  ", None), phrase(2000, 3000, "Ya.", None)], voices: vec![] };
+    let heard = Heard { phrases: vec![phrase(0, 900, "Gracias a todos por venir.", None), phrase(900, 1800, "Gracias a todos por venir.", None), phrase(1800, 2000, "  ", None), phrase(2000, 3000, "Ya empezamos con el orden del día.", None)], voices: vec![] };
     let segments = ledger.segments(Speaker::You, &chunk(0, 4), heard);
-    assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["Gracias.", "Ya."]);
+    assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["Gracias a todos por venir.", "Ya empezamos con el orden del día."]);
     assert_eq!(segments.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2]);
 }
 
@@ -59,17 +59,18 @@ fn a_looping_model_and_empty_phrases_leave_one_segment() {
 fn the_voices_of_the_meeting_keep_their_name_from_one_chunk_to_the_next() {
     let mut ledger = Ledger::default();
     // In the chunk, the helper calls the first voice 0 and the second 1.
-    let first = Heard { phrases: vec![phrase(0, 2000, "Uno", Some(0)), phrase(2000, 4000, "Dos", Some(1))], voices: vec![voice(0, 0), voice(1, 3)] };
+    let first = Heard { phrases: vec![phrase(0, 2000, "Uno de los puntos", Some(0)), phrase(2000, 4000, "Dos de los puntos", Some(1))], voices: vec![voice(0, 0), voice(1, 3)] };
     let a = ledger.segments(Speaker::Others, &chunk(0, 5), first);
     assert_eq!(a.iter().map(|s| s.speaker.clone().unwrap()).collect::<Vec<_>>(), vec!["v1", "v2"]);
     assert_eq!(ledger.new_voices, vec![0, 1]);
     // In the next chunk the numbers change, and the sounds do not.
-    let second = Heard { phrases: vec![phrase(0, 2000, "Tres", Some(0))], voices: vec![voice(0, 3)] };
+    let second = Heard { phrases: vec![phrase(0, 2000, "Tres de los puntos", Some(0))], voices: vec![voice(0, 3)] };
     let b = ledger.segments(Speaker::Others, &chunk(5000, 3), second);
     assert_eq!(b[0].speaker.as_deref(), Some("v2"));
     // A phrase of a voice too short to measure belongs to who spoke last.
     let third = Heard { phrases: vec![phrase(0, 500, "Sí", Some(5))], voices: vec![Voice { id: 5, speech_ms: 300, embedding: vec![] }] };
-    let c = ledger.segments(Speaker::Others, &chunk(9000, 1), third);
+    assert!(ledger.segments(Speaker::Others, &chunk(9000, 1), third).is_empty(), "a word alone waits for the next phrase");
+    let c = ledger.flush();
     assert_eq!(c[0].speaker.as_deref(), Some("v2"));
 }
 
@@ -83,7 +84,8 @@ fn what_the_meeting_said_at_the_same_time_is_not_written_again_as_the_person() {
     assert!(ledger.segments(Speaker::You, &chunk(10_100, 5), echo).is_empty());
     // The person answers with other words, or with one word that the meeting also used: both stay.
     let answer = Heard { phrases: vec![phrase(4200, 6000, "Perfecto, lo preparo yo", None), phrase(6000, 6500, "Presupuesto", None)], voices: vec![] };
-    let kept = ledger.segments(Speaker::You, &chunk(10_000, 7), answer);
+    let mut kept = ledger.segments(Speaker::You, &chunk(10_000, 7), answer);
+    kept.extend(ledger.flush());
     assert_eq!(kept.len(), 2);
     // The same words long after are the person's own.
     let later = Heard { phrases: vec![phrase(0, 4000, "Mañana revisamos el presupuesto del trimestre", None)], voices: vec![] };
@@ -93,10 +95,10 @@ fn what_the_meeting_said_at_the_same_time_is_not_written_again_as_the_person() {
 #[test]
 fn the_microphone_is_never_a_voice_of_the_meeting() {
     let mut ledger = Ledger::default();
-    let heard = Heard { phrases: vec![phrase(0, 1000, "Hola", Some(0))], voices: vec![voice(0, 1)] };
+    let heard = Heard { phrases: vec![phrase(0, 1000, "Hola a todos los presentes", Some(0))], voices: vec![voice(0, 1)] };
     let segments = ledger.segments(Speaker::You, &chunk(0, 2), heard);
     assert_eq!(segments[0].speaker.as_deref(), Some(YOU));
-    assert!(ledger.book.voices().is_empty());
+    assert_eq!(ledger.book.voices().count(), 0);
 }
 
 struct Fixture {
@@ -200,13 +202,13 @@ fn a_recording_becomes_segments_in_the_vault_and_events_for_the_live_view() {
 #[test]
 fn the_language_of_the_setting_reaches_the_model() {
     let f = fixture(|_, _, _| Heard::default(), null_files());
-    f.transcription.set_settings(Arc::new(|| Settings { spoken_language: super::super::settings::SpokenLanguage::Mixed, ..Settings::default() }));
+    f.transcription.set_settings(Arc::new(|| Settings { spoken_language: super::super::settings::SpokenLanguage::Pair, spoken_pair: ["pt".into(), "fr".into()], ..Settings::default() }));
     let id = meeting(&f.vault);
     let sink = (f.transcription.consumer())(&id);
     talk(&sink, Speaker::You, 0, 1.0, 1.5);
     sink.send(Signal::Ended { at_ms: 3000 }).unwrap();
     wait_done(&f);
-    assert_eq!(f.transcriber.heard.lock().unwrap().iter().map(|(_, language, _)| *language).collect::<Vec<_>>(), vec![Language::Mixed]);
+    assert_eq!(f.transcriber.heard.lock().unwrap().iter().map(|(_, language, _)| *language).collect::<Vec<_>>(), vec![Language::Pair(*b"pt", *b"fr")]);
 }
 
 #[test]
@@ -241,4 +243,59 @@ fn a_pause_of_the_recording_ends_the_chunk_in_progress() {
     let segments = f.vault.read(&id).unwrap().segments;
     assert_eq!(segments.len(), 2);
     assert!(segments[0].start_ms < 2000 && segments[1].start_ms >= 29_500, "{:?}", segments.iter().map(|s| s.start_ms).collect::<Vec<_>>());
+}
+
+#[test]
+fn short_phrases_never_come_out_one_word_to_a_line() {
+    let mut ledger = Ledger::default();
+    // The model cut one sentence into words, and a short answer follows from another person.
+    let heard = Heard {
+        phrases: vec![phrase(0, 400, "Bueno", Some(0)), phrase(400, 800, "entonces", Some(0)), phrase(800, 2400, "empecemos con el presupuesto", Some(0)), phrase(2500, 2900, "Sí", Some(1))],
+        voices: vec![voice(0, 0), voice(1, 3)],
+    };
+    let out = ledger.segments(Speaker::Others, &chunk(0, 3), heard);
+    assert_eq!(out.iter().map(|s| (s.speaker.as_deref().unwrap(), s.text.as_str(), s.start_ms)).collect::<Vec<_>>(), vec![("v1", "Bueno entonces empecemos con el presupuesto", 0)]);
+    assert_eq!(out[0].end_ms, 2400);
+    // The short answer waits. The same person goes on in the next chunk: it joins that phrase.
+    let next = Heard { phrases: vec![phrase(0, 1500, "claro que sí", Some(0))], voices: vec![voice(0, 3)] };
+    let more = ledger.segments(Speaker::Others, &chunk(3000, 2), next);
+    assert_eq!(more.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["Sí claro que sí"]);
+    assert_eq!(more[0].start_ms, 2500);
+    assert!(ledger.flush().is_empty());
+    // A phrase that waits too long goes alone: nobody spoke after it.
+    let alone = Heard { phrases: vec![phrase(0, 500, "Gracias", Some(0))], voices: vec![voice(0, 0)] };
+    assert!(ledger.segments(Speaker::Others, &chunk(20_000, 1), alone).is_empty());
+    assert!(ledger.release(23_000).is_empty());
+    assert_eq!(ledger.release(25_000).iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["Gracias"]);
+}
+
+#[test]
+fn the_final_pass_gives_a_person_who_was_split_live_one_label() {
+    // The helper hears the same person under two sounds that are far apart, and then sounds between them. The live
+    // book made two voices; the final transcript has one.
+    let f = fixture(
+        |samples, _, _| {
+            let n = (samples.len() / 16_000) as u64;
+            // The sound depends on the length of the chunk, which the test sets: 2 s, 3 s -> two sounds; 4 s -> in between.
+            let angle = match n { 2 => 0.0f32, 3 => 1.1, _ => 0.55 };
+            let mut embedding = vec![0.0; 8];
+            embedding[0] = angle.cos();
+            embedding[1] = angle.sin();
+            Heard { phrases: vec![phrase(0, 1500, "esta es una frase de prueba", Some(0))], voices: vec![Voice { id: 0, speech_ms: 4000, embedding }] }
+        },
+        null_files(),
+    );
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    let mut at = 0;
+    for seconds in [2.0, 3.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0] {
+        talk(&sink, Speaker::Others, at, seconds, 1.5);
+        at += (seconds * 1000.0) as u64 + 1500;
+    }
+    sink.send(Signal::Ended { at_ms: at }).unwrap();
+    wait_done(&f);
+    let labels: std::collections::BTreeSet<String> = f.vault.read(&id).unwrap().segments.iter().filter_map(|s| s.speaker.clone()).collect();
+    assert_eq!(labels.into_iter().collect::<Vec<_>>(), vec!["v1"], "one person, one label");
+    let prints = f.vault.voiceprints(Some(&id)).unwrap();
+    assert!(prints.iter().any(|p| p.id == "v1"));
 }

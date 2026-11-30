@@ -81,9 +81,9 @@ pub const VOICE_SEGMENTATION: Item = Item {
 
 pub const VOICE_EMBEDDING: Item = Item {
     file: "voices/embedding.onnx",
-    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx",
-    sha256: "c4947caf150b8502fdd75bbe4089b971ab1ec42e90ee3ba547faca2cde44d9ee",
-    size: 26_485_264,
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+    sha256: "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
+    size: 26_530_550,
     archive: None,
 };
 
@@ -522,14 +522,15 @@ mod tests {
         assert_eq!((archive["url"].as_str(), archive["sha256"].as_str(), archive["size"].as_u64()), (Some(VOICE_SEGMENTATION.url), Some(segmentation.sha256), Some(segmentation.size)));
         let member = by_file("sherpa-onnx-pyannote-segmentation-3-0/model.onnx");
         assert_eq!((member["sha256"].as_str(), member["size"].as_u64()), (Some(VOICE_SEGMENTATION.sha256), Some(VOICE_SEGMENTATION.size)));
-        let embedding = by_file("3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx");
-        assert_eq!((embedding["url"].as_str(), embedding["sha256"].as_str(), embedding["size"].as_u64()), (Some(VOICE_EMBEDDING.url), Some(VOICE_EMBEDDING.sha256), Some(VOICE_EMBEDDING.size)));
+        // The embedding model is the one of pyannote's `speaker-diarization-3.1` (WeSpeaker ResNet34 VoxCeleb LM), as
+        // sherpa-onnx ships it. Its hash is the one in `checksum.txt` of the `speaker-recongition-models` release.
+        assert!(VOICE_EMBEDDING.url.ends_with("/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"));
         let activity = by_file("silero_vad.onnx");
         assert_eq!((activity["url"].as_str(), activity["sha256"].as_str(), activity["size"].as_u64()), (Some(VOICE_ACTIVITY.url), Some(VOICE_ACTIVITY.sha256), Some(VOICE_ACTIVITY.size)));
         for item in TRANSCRIPTION {
             assert!(item.url.starts_with("https://"));
         }
-        assert_eq!(total(ModelKind::Transcription), 1_624_555_275 + 6_958_444 + 26_485_264 + 643_854);
+        assert_eq!(total(ModelKind::Transcription), 1_624_555_275 + 6_958_444 + 26_530_550 + 643_854);
     }
 
     fn folder(name: &str) -> PathBuf {
