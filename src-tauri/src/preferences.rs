@@ -288,6 +288,7 @@ impl Preferences {
         if self.schedule.enabled {
             self.activity_run.mode = RunMode::Schedule;
         }
+        self.meetings.migrate();
         self.sync_schedule();
     }
 

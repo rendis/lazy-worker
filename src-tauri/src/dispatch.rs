@@ -520,6 +520,12 @@ pub enum Request {
     /// "Actualizar resumen": updates the running summary of a meeting that runs, or writes the final one again.
     UpdateMeetingSummary { id: String },
     DownloadMeetingModel { model: meetings::model::ModelKind },
+    /// Stops a model download and keeps its unfinished file; Download goes on from there.
+    PauseMeetingModel { model: meetings::model::ModelKind },
+    /// Stops a model download and deletes its unfinished file.
+    CancelMeetingModel { model: meetings::model::ModelKind },
+    /// Deletes a downloaded model to free its space.
+    DeleteMeetingModel { model: meetings::model::ModelKind },
     UnlockMeetings,
     LockMeetings,
     CreateMeetingRecoveryPhrase,
@@ -810,6 +816,9 @@ impl Request {
             | Self::RegenerateMeetingSummary { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
+            | Self::PauseMeetingModel { .. }
+            | Self::CancelMeetingModel { .. }
+            | Self::DeleteMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
             | Self::CreateMeetingRecoveryPhrase
@@ -1032,6 +1041,9 @@ impl Request {
             | Self::RegenerateMeetingSummary { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
+            | Self::PauseMeetingModel { .. }
+            | Self::CancelMeetingModel { .. }
+            | Self::DeleteMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
             | Self::CreateMeetingRecoveryPhrase
@@ -1264,6 +1276,9 @@ impl Request {
             | Self::RegenerateMeetingSummary { .. }
             | Self::ListMeetingModels { .. }
             | Self::DownloadMeetingModel { .. }
+            | Self::PauseMeetingModel { .. }
+            | Self::CancelMeetingModel { .. }
+            | Self::DeleteMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
             | Self::CreateMeetingRecoveryPhrase
@@ -2743,6 +2758,9 @@ async fn run(
             | Request::RegenerateMeetingSummary { .. }
             | Request::ListMeetingModels { .. }
         | Request::DownloadMeetingModel { .. }
+        | Request::PauseMeetingModel { .. }
+        | Request::CancelMeetingModel { .. }
+        | Request::DeleteMeetingModel { .. }
         | Request::UnlockMeetings
         | Request::LockMeetings
         | Request::CreateMeetingRecoveryPhrase
@@ -3930,6 +3948,9 @@ mod tests {
             json!({"command": "signOutMeetingPlan", "args": {"plan": "copilot"}}),
             json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
             json!({"command": "downloadMeetingModel", "args": {"model": "local"}}),
+            json!({"command": "pauseMeetingModel", "args": {"model": "local"}}),
+            json!({"command": "cancelMeetingModel", "args": {"model": "local"}}),
+            json!({"command": "deleteMeetingModel", "args": {"model": "local"}}),
             json!({"command": "unlockMeetings"}),
             json!({"command": "lockMeetings"}),
             json!({"command": "createMeetingRecoveryPhrase"}),

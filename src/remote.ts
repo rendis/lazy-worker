@@ -46,7 +46,7 @@ const localOnly = new Set([
   // Recording, the vault, the settings, and every change to a meeting belong to the person at the device.
   "getMeetingsState", "startMeetingRecording", "stopMeetingRecording", "pauseMeetingRecording", "markMeetingMoment",
   "getMeetingLive", "setMeetingWindow", "showMeetingWindow", "hideMeetingWindow", "openMeetingInApp", "openMeetingAudioSettings",
-  "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "testMeetingEngine", "startMeetingPlanSignIn", "cancelMeetingPlanSignIn", "pollMeetingPlanSignIn", "signOutMeetingPlan", "updateMeetingSummary", "regenerateMeetingSummary", "listMeetingModels", "downloadMeetingModel",
+  "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "testMeetingEngine", "startMeetingPlanSignIn", "cancelMeetingPlanSignIn", "pollMeetingPlanSignIn", "signOutMeetingPlan", "updateMeetingSummary", "regenerateMeetingSummary", "listMeetingModels", "downloadMeetingModel", "pauseMeetingModel", "cancelMeetingModel", "deleteMeetingModel",
   "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "saveMeetingFolders", "copyMeeting", "exportMeeting",
   "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker", "rejectMeetingName",
 ]);
