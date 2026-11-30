@@ -140,11 +140,24 @@ func audioProcesses() -> [AudioProcess] {
     }
 }
 
-/// Calls `change` after the property of an object changes, on the main queue.
-func watch(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ change: @escaping () -> Void) {
-    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    AudioObjectAddPropertyListenerBlock(object, &address, DispatchQueue.main) { _, _ in change() }
+/// Calls `change` after the property of an object changes, on the main queue, until `remove` is called.
+final class Watch {
+    private let object: AudioObjectID
+    private var address: AudioObjectPropertyAddress
+    private let block: AudioObjectPropertyListenerBlock
+
+    init(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ change: @escaping () -> Void) {
+        self.object = object
+        address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        block = { _, _ in change() }
+        AudioObjectAddPropertyListenerBlock(object, &address, DispatchQueue.main, block)
+    }
+
+    func remove() {
+        AudioObjectRemovePropertyListenerBlock(object, &address, DispatchQueue.main, block)
+    }
 }
+
 
 // MARK: - what this device does with its audio
 
@@ -164,8 +177,11 @@ func builtIn(_ device: AudioObjectID) -> Bool {
     transport(device) == kAudioDeviceTransportTypeBuiltIn
 }
 
-/// Whether the output goes to headphones, so the microphone cannot hear the meeting. The headphone jack of a
-/// Mac, a Bluetooth device, or a device that calls itself a headset or headphones.
+/// Whether the output goes to headphones, so the microphone cannot hear the meeting. Only what the system says for
+/// sure counts: the headphone jack of a Mac, or a device that calls itself headphones, a headset or earbuds. A
+/// Bluetooth or USB device without such a name may be a speaker or a speakerphone, and the microphone hears those,
+/// so it counts as speakers. Cancelling the echo with real headphones costs little; not cancelling with speakers
+/// writes the meeting twice.
 func outputIsHeadphones() -> Bool {
     let device = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
     guard device != kAudioObjectUnknown else { return false }
@@ -173,9 +189,8 @@ func outputIsHeadphones() -> Bool {
         let source = property(device, kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput, UInt32(0))
         return source == 0x6864_706E  // 'hdpn', the headphone jack
     }
-    let kind = transport(device)
-    if kind == kAudioDeviceTransportTypeBluetooth || kind == kAudioDeviceTransportTypeBluetoothLE { return true }
     let name = (stringProperty(device, kAudioObjectPropertyName) ?? "").lowercased()
+    if ["speaker", "soundbar", "homepod", "boombox"].contains(where: { name.contains($0) }) { return false }
     return ["headphone", "headset", "airpods", "earbuds", "earpods", "buds"].contains { name.contains($0) }
 }
 
@@ -186,25 +201,37 @@ final class To16k {
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private var converter: AVAudioConverter?
     private var source: AVAudioFormat?
+    // The buffers stay between calls (this runs on an audio thread about a hundred times a second) and grow when needed.
+    private var monoBuffer: AVAudioPCMBuffer?
+    private var resultBuffer: AVAudioPCMBuffer?
 
     func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
         let frames = Int(buffer.frameLength)
         guard frames > 0, let channels = buffer.floatChannelData else { return [] }
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false)!
-        guard let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength), let out = mono.floatChannelData?[0] else { return [] }
+        if source?.sampleRate != buffer.format.sampleRate || converter == nil {
+            let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false)!
+            source = format
+            converter = AVAudioConverter(from: format, to: target)
+            monoBuffer = nil
+            resultBuffer = nil
+        }
+        guard let format = source, let converter else { return [] }
+        if (monoBuffer?.frameCapacity ?? 0) < buffer.frameLength {
+            monoBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength)
+        }
+        guard let mono = monoBuffer, let out = mono.floatChannelData?[0] else { return [] }
         let count = Int(buffer.format.channelCount)
         let stride = buffer.stride
         for i in 0..<frames {
             out[i] = count > 1 ? (channels[0][i * stride] + channels[1][i * stride]) / 2 : channels[0][i * stride]
         }
         mono.frameLength = buffer.frameLength
-        if source != format {
-            source = format
-            converter = AVAudioConverter(from: format, to: target)
-        }
-        guard let converter else { return [] }
         let capacity = AVAudioFrameCount(Double(frames) * 16000 / format.sampleRate) + 64
-        guard let result = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return [] }
+        if (resultBuffer?.frameCapacity ?? 0) < capacity {
+            resultBuffer = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
+        }
+        guard let result = resultBuffer else { return [] }
+        result.frameLength = 0
         var fed = false
         var error: NSError?
         converter.convert(to: result, error: &error) { _, status in
@@ -229,22 +256,39 @@ final class Microphone {
     private var observer: NSObjectProtocol?
     private var retry: DispatchSourceTimer?
     private var running = false
+    private var deviceWatch: Watch?
+    private var pending: DispatchWorkItem?
 
     func start() {
         running = true
         install()
-        watch(system, kAudioHardwarePropertyDefaultInputDevice) { [weak self] in
-            guard let self, self.running else { return }
-            wire.event(["event": "rebuilt", "channel": "microphone", "reason": "deviceChange"])
-            self.install()
-        }
+        deviceWatch = Watch(system, kAudioHardwarePropertyDefaultInputDevice) { [weak self] in self?.again("deviceChange") }
     }
 
     func stop() {
         running = false
+        deviceWatch?.remove()
+        deviceWatch = nil
+        pending?.cancel()
+        pending = nil
         retry?.cancel()
         retry = nil
         teardown()
+    }
+
+    /// Sets the engine up again soon. A new engine can post its own change, and a Bluetooth headset posts several in
+    /// a row, so the requests of the next 300 ms count as one.
+    private func again(_ reason: String) {
+        guard running else { return }
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.running else { return }
+            self.pending = nil
+            wire.event(["event": "rebuilt", "channel": "microphone", "reason": reason])
+            self.install()
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     private func teardown() {
@@ -270,9 +314,7 @@ final class Microphone {
         }
         // A Bluetooth headset changes profile when its microphone opens: the engine stops and needs the new format.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            guard let self, self.running else { return }
-            wire.event(["event": "rebuilt", "channel": "microphone", "reason": "configuration"])
-            self.install()
+            self?.again("configuration")
         }
         do {
             try engine.start()
@@ -309,10 +351,17 @@ final class Tap {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "capture.tap")
+    // The I/O block writes these on its queue and the timer reads them on the main queue.
+    private let lock = NSLock()
     private var lastAudio = Date()
+    private var heard = false
     private var builtAt = Date.distantPast
+    /// How long no callback may last before the tap is built again. It doubles while nothing arrives after a rebuild,
+    /// so a target that plays nothing is not rebuilt in a loop, and goes back to the start when audio arrives.
+    private var silenceWait = 1.5
     private var processIDs: [AudioObjectID] = []
     private var timer: DispatchSourceTimer?
+    private var deviceWatch: Watch?
     private var lastFailure = ""
     private let bundles: [String]?  // nil: every program but ours
 
@@ -320,7 +369,7 @@ final class Tap {
 
     func start() {
         build()
-        watch(system, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.rebuild("deviceChange") }
+        deviceWatch = Watch(system, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.rebuild("deviceChange") }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 1, repeating: 0.5)
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -331,6 +380,8 @@ final class Tap {
     func stop() {
         timer?.cancel()
         timer = nil
+        deviceWatch?.remove()
+        deviceWatch = nil
         teardown()
     }
 
@@ -345,12 +396,17 @@ final class Tap {
     }
 
     private func tick() {
-        if bundles != nil {
-            let now = targets().sorted()
-            if now != processIDs.sorted() { return rebuild("processes") }
-        }
+        // Both scopes: a program of ours that starts to play later must stay out of "Others" too.
+        if targets().sorted() != processIDs.sorted() { return rebuild("processes") }
         if tapID == kAudioObjectUnknown { return rebuild("retry") }
-        if Date().timeIntervalSince(builtAt) > 1.5 && Date().timeIntervalSince(lastAudio) > 1.0 { rebuild("silence") }
+        lock.lock()
+        let last = lastAudio, wasHeard = heard
+        lock.unlock()
+        if wasHeard { silenceWait = 1.5 }
+        if Date().timeIntervalSince(builtAt) > silenceWait && Date().timeIntervalSince(last) > 1.0 {
+            silenceWait = min(silenceWait * 2, 30)
+            rebuild("silence")
+        }
     }
 
     private func rebuild(_ reason: String) {
@@ -375,7 +431,8 @@ final class Tap {
         var status = AudioHardwareCreateProcessTap(description, &tapID)
         guard status == noErr else { tapID = AudioObjectID(kAudioObjectUnknown); return report("tapFailed") }
 
-        let output = defaultDevice(kAudioHardwarePropertyDefaultSystemOutputDevice)
+        // The device that the meeting plays through: the same one that the listener above and the route watch.
+        let output = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
         guard let outputUID = stringProperty(output, kAudioDevicePropertyDeviceUID) else { teardown(); return report("noOutput") }
         let aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Lazy Worker meeting audio",
@@ -394,13 +451,19 @@ final class Tap {
         guard let format = AVAudioFormat(streamDescription: &description16) else { teardown(); return report("tapFailed") }
         status = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { [weak self] _, input, time, _, _ in
             guard let self, let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input) else { return }
+            self.lock.lock()
             self.lastAudio = Date()
+            self.heard = true
+            self.lock.unlock()
             let samples = self.converter.convert(buffer)
             if !samples.isEmpty { wire.audio(channel: 1, host: hostNanoseconds(time.pointee.mHostTime), samples: samples) }
         }
         guard status == noErr, AudioDeviceStart(aggregateID, procID) == noErr else { teardown(); return report("tapFailed") }
         builtAt = Date()
+        lock.lock()
         lastAudio = Date()
+        heard = false
+        lock.unlock()
         lastFailure = ""
     }
 
@@ -463,26 +526,36 @@ final class Session {
     private var microphone: Microphone?
     private var tap: Tap?
 
+    /// Each capture and each stop starts a new generation. The answer to the microphone prompt can come late, after
+    /// a stop or another capture, and then it must start nothing.
+    private var generation = 0
+
     func capture(scope: String, bundles: [String]) {
         stop()
+        let current = generation
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
-            begin(scope: scope, bundles: bundles)
+            begin(current, scope: scope, bundles: bundles, microphone: true)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { granted in
-                DispatchQueue.main.async {
-                    if granted { self.begin(scope: scope, bundles: bundles) } else { wire.event(["event": "failed", "channel": "microphone", "code": "microphoneDenied"]) }
-                }
+                DispatchQueue.main.async { self.begin(current, scope: scope, bundles: bundles, microphone: granted) }
             }
         default:
-            wire.event(["event": "failed", "channel": "microphone", "code": "microphoneDenied"])
+            begin(current, scope: scope, bundles: bundles, microphone: false)
         }
     }
 
-    private func begin(scope: String, bundles: [String]) {
-        let microphone = Microphone()
-        microphone.start()
-        self.microphone = microphone
+    /// Starts what the person allowed. The meeting does not need the microphone permission (it has its own,
+    /// System Audio Recording), so a refusal of the microphone still leaves "Others" to transcribe.
+    private func begin(_ current: Int, scope: String, bundles: [String], microphone allowed: Bool) {
+        guard current == generation else { return }
+        if allowed {
+            let microphone = Microphone()
+            microphone.start()
+            self.microphone = microphone
+        } else {
+            wire.event(["event": "failed", "channel": "microphone", "code": "microphoneDenied"])
+        }
         let tap = Tap(bundles: scope == "apps" ? bundles : nil)
         tap.start()
         self.tap = tap
@@ -490,6 +563,7 @@ final class Session {
     }
 
     func stop() {
+        generation += 1
         microphone?.stop()
         microphone = nil
         tap?.stop()

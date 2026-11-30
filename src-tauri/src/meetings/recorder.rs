@@ -39,6 +39,12 @@ const TICK: Duration = Duration::from_millis(100);
 
 pub const BUSY: Code = "meetingRecordingBusy";
 pub const WARN_MICROPHONE_CUT: Code = "meetingsMicrophoneCut";
+/// The echo canceller does not work, so the meeting may be transcribed twice, once as the person.
+pub const WARN_ECHO: Code = "meetingsEchoFailed";
+/// The meeting plays but its channel stays at exact zero: System Audio Recording may not be allowed.
+pub const WARN_AUDIO_SILENT: Code = "meetingsAudioSilent";
+/// How long a playing program may give exact silence before that warning.
+const SILENT_AFTER: Duration = Duration::from_secs(20);
 
 /// What the recorder needs from the app around it. The words and the windows are the app's.
 pub trait Host: Send + Sync {
@@ -161,6 +167,11 @@ impl Recorder {
 
     fn settings(&self) -> Settings {
         (self.settings.lock().unwrap().clone())()
+    }
+
+    /// Opens System Settings where the person allows the audio of the meeting to be recorded.
+    pub fn open_audio_settings(&self) -> Result<(), Code> {
+        self.audio.open_permission_settings()
     }
 
     pub fn recording(&self) -> Option<Recording> {
@@ -331,6 +342,40 @@ struct Live {
     /// A chunk after a pause says where the clock is, once.
     resuming: bool,
     quiet_since: Option<Instant>,
+    /// The person was told that the echo canceller does not work.
+    echo_warned: bool,
+    hearing: Hearing,
+}
+
+/// Whether the meeting channel has made any sound since the capture began.
+struct Hearing {
+    since: Instant,
+    heard: bool,
+    told: bool,
+}
+
+impl Hearing {
+    fn new(now: Instant) -> Self {
+        Self { since: now, heard: false, told: false }
+    }
+
+    /// Looks at a chunk of the meeting. True when the first sound comes after the person was told it was silent.
+    fn hear(&mut self, samples: &[f32]) -> bool {
+        if self.heard || !samples.iter().any(|sample| sample.abs() > 1e-6) {
+            return false;
+        }
+        self.heard = true;
+        std::mem::take(&mut self.told)
+    }
+
+    /// True once: the program plays, and the meeting channel has stayed at exact zero for `SILENT_AFTER`.
+    fn silent(&mut self, now: Instant, plays: bool) -> bool {
+        if self.heard || self.told || !plays || now.saturating_duration_since(self.since) < SILENT_AFTER {
+            return false;
+        }
+        self.told = true;
+        true
+    }
 }
 
 struct Engine {
@@ -441,10 +486,10 @@ impl Engine {
             Some(active) => active.id.clone(),
             None => return,
         };
-        let canceller: Box<dyn EchoCanceller> = match Aec3::new() {
-            Ok(canceller) => Box::new(canceller),
+        let (canceller, echo_broken): (Box<dyn EchoCanceller>, bool) = match Aec3::new() {
+            Ok(canceller) => (Box::new(canceller), false),
             // A device where the engine cannot start still records. A little echo is better than no recording.
-            Err(_) => Box::new(Passthrough),
+            Err(_) => (Box::new(Passthrough), true),
         };
         let mut pipeline = Pipeline::new(canceller);
         pipeline.set_route(self.route);
@@ -452,7 +497,10 @@ impl Engine {
         if self.session.send(Command::Capture(source)).is_err() {
             return self.fail("meetingAudioFailed");
         }
-        self.live = Some(Live { pipeline, sink, resuming: false, quiet_since: None });
+        self.live = Some(Live { pipeline, sink, resuming: false, quiet_since: None, echo_warned: echo_broken, hearing: Hearing::new(Instant::now()) });
+        if echo_broken {
+            self.warn(WARN_ECHO);
+        }
         if self.route.microphone_is_cut() {
             self.warn(WARN_MICROPHONE_CUT);
         }
@@ -514,6 +562,14 @@ impl Engine {
                 }
                 signals.extend(live.pipeline.push(channel, at_ns, &samples));
                 Self::emit(&live.sink, signals);
+                let echo_failed = live.pipeline.echo_failed() && !std::mem::replace(&mut live.echo_warned, true);
+                let sound_came = channel == Channel::Meeting && live.hearing.hear(&samples);
+                if echo_failed {
+                    self.warn(WARN_ECHO);
+                }
+                if sound_came {
+                    self.clear_warning(WARN_AUDIO_SILENT);
+                }
             }
             Message::Event(event) => self.event(event),
             Message::Ended => {}
@@ -557,7 +613,9 @@ impl Engine {
         };
         if let Some(live) = self.live.as_mut() {
             if let Some(app) = started_by {
-                match (found == Some(app), live.quiet_since) {
+                // A person who is muted may close the microphone of the program, so only a program with no audio at
+                // all (input or output), or one that is gone, ends the recording.
+                match (detect::has_audio(&self.processes, app), live.quiet_since) {
                     (true, _) => live.quiet_since = None,
                     (false, None) => live.quiet_since = Some(Instant::now()),
                     (false, Some(_)) => {}
@@ -581,6 +639,40 @@ impl Engine {
         }
         if self.live.as_ref().and_then(|live| live.quiet_since).is_some_and(|since| since.elapsed() >= END_GRACE) {
             self.end();
+        }
+        self.check_silence();
+    }
+
+    /// The program of the meeting plays but nothing reaches the meeting channel: macOS gives the process tap no sound
+    /// when System Audio Recording is not allowed, and says nothing. There is no call that checks it, so this says
+    /// "may" and names the setting.
+    fn check_silence(&mut self) {
+        let (paused, app) = {
+            let shared = self.recorder.shared.lock().unwrap();
+            let Some(active) = shared.recording.as_ref() else { return };
+            (active.paused.is_some(), active.app)
+        };
+        let plays = match app {
+            Some(app) => self.processes.iter().any(|process| process.output && app.runs(process)),
+            None => self.processes.iter().any(|process| process.output),
+        };
+        let Some(live) = self.live.as_mut() else { return };
+        if !paused && live.hearing.silent(Instant::now(), plays) {
+            self.warn(WARN_AUDIO_SILENT);
+        }
+    }
+
+    /// Takes a warning away once what caused it is over.
+    fn clear_warning(&mut self, code: Code) {
+        let cleared = match self.recorder.shared.lock().unwrap().recording.as_mut() {
+            Some(active) if active.warning == Some(code) => {
+                active.warning = None;
+                true
+            }
+            _ => false,
+        };
+        if cleared {
+            self.recorder.host().changed();
         }
     }
 

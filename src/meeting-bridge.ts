@@ -33,6 +33,8 @@ export type Bridge = {
   openInApp(id: string): Promise<void>;
   hide(): Promise<void>;
   show(): Promise<void>;
+  /** Opens System Settings where the person allows Lazy Worker to record system audio. */
+  openAudioSettings(): Promise<void>;
   setWindow(change: { mode?: FloatingMode; size?: FloatingSize }): Promise<WindowState>;
   /** Saves the notes of the meeting in the vault. */
   saveNotes(id: string, notes: string): Promise<void>;
@@ -65,6 +67,7 @@ function nativeBridge(): Bridge {
     openInApp: id => call("openMeetingInApp", { id }),
     hide: () => call("hideMeetingWindow"),
     show: () => call("showMeetingWindow"),
+    openAudioSettings: () => call("openMeetingAudioSettings"),
     setWindow: change => call("setMeetingWindow", change),
     saveNotes: (id, notes) => call("updateMeeting", { id, change: { notes } }),
     ready: () => call("windowReady"),
@@ -157,6 +160,7 @@ function previewBridge(options: PreviewOptions): Bridge {
     async openInApp() {},
     async hide() {},
     async show() {},
+    async openAudioSettings() {},
     async setWindow(change) {
       frame = { ...frame, ...change };
       return frame;

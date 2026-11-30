@@ -137,6 +137,8 @@ button { font: inherit; color: inherit; }
 .float-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--float-line); }
 .float-status { margin: 6px 0 0; font-size: 12px; opacity: .78; }
 .float-status[hidden] { display: none; }
+.float-audio-settings { align-self: flex-start; margin-top: 6px; }
+.float-audio-settings[hidden] { display: none; }
 
 /* Compact: only the turns, the oldest fading at the top. */
 .float[data-size="compact"] .float-column { padding-block-start: 6px; }

@@ -80,6 +80,12 @@ pub fn meeting_in(processes: &[AudioProcess]) -> Option<&'static KnownApp> {
     KNOWN.iter().find(|known| processes.iter().any(|process| process.input && known.runs(process)))
 }
 
+/// Whether the program still has audio open, in either direction. A program that the person muted may close its
+/// microphone and still play the meeting, so only this (and not the input alone) says that the call is over.
+pub fn has_audio(processes: &[AudioProcess], app: &KnownApp) -> bool {
+    processes.iter().any(|process| (process.input || process.output) && app.runs(process))
+}
+
 /// What the caller does after it showed the detector a new list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
@@ -198,6 +204,16 @@ mod tests {
     fn a_known_program_with_the_microphone_open_is_a_meeting() {
         assert_eq!(meeting_in(&[process("us.zoom.xos", true, true)]), Some(zoom()));
         assert_eq!(meeting_in(&[process("com.microsoft.teams2", true, false)]).map(|app| app.key), Some("teams"));
+    }
+
+    #[test]
+    fn a_muted_call_that_still_plays_is_not_over_and_a_program_with_no_audio_is() {
+        let zoom = zoom();
+        assert!(has_audio(&[process("us.zoom.xos", true, false)], zoom));
+        assert!(has_audio(&[process("us.zoom.xos", false, true)], zoom), "muted: the microphone closed, the meeting plays");
+        assert!(!has_audio(&[process("us.zoom.xos", false, false)], zoom));
+        assert!(!has_audio(&[process("com.google.Chrome", true, true)], zoom), "another program's audio is not this call");
+        assert!(!has_audio(&[], zoom));
     }
 
     #[test]

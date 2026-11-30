@@ -97,4 +97,9 @@ pub trait AudioSession: Send + Sync {
 pub trait MeetingAudio: Send + Sync {
     /// Opens a session. It starts by watching which programs use audio; `Command::Capture` starts the capture.
     fn open(&self) -> Result<Box<dyn AudioSession>, Code>;
+
+    /// Shows where the person allows this program to record the audio of other programs. It changes nothing.
+    fn open_permission_settings(&self) -> Result<(), Code> {
+        Err("unsupported")
+    }
 }

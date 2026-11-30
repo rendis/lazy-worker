@@ -93,8 +93,12 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const transcript = h("div", { class: "float-transcript", role: "log", "aria-live": "off" });
   const transcriptScroll = h("div", { class: "float-scroll" }, transcript);
   const status = h("p", { class: "float-status", role: "status" });
+  const audioSettings = h("button", { type: "button", class: "float-view float-audio-settings", hidden: true }, h("span", {}, t("meetingsAudioSettings")));
+  audioSettings.addEventListener("click", () => {
+    bridge.openAudioSettings().catch(() => undefined);
+  });
   const transcriptColumn = h("section", { class: "float-column", "data-column": "text", "aria-label": t("liveTranscript") },
-    h("h2", { class: "float-heading" }, t("liveTranscript")), transcriptScroll, status);
+    h("h2", { class: "float-heading" }, t("liveTranscript")), transcriptScroll, status, audioSettings);
 
   const summaryBody = h("div", { class: "float-summary" });
   const refreshButton = control("refresh-cw", "liveRefresh", () => model.meeting ? bridge.refreshSummary(model.meeting) : undefined);
@@ -174,6 +178,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     const note = warning();
     setText(status, note);
     status.hidden = note === "";
+    audioSettings.hidden = recording?.warning !== "meetingsAudioSilent" || paused;
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) createIcons({ icons: ICONS, attrs: ICON_ATTRS });
     // The refresh button and the age of the summary.
     const working = model.working.running || model.working.final;

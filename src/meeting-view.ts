@@ -103,8 +103,13 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const transcript = h("div", { class: "live-transcript", role: "log", "aria-live": "off" });
   const scroll = h("div", { class: "live-scroll" }, transcript);
   const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
+  // The one warning that has a place to go: System Settings, where the person allows the audio of the meeting.
+  const audioSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, t("meetingsAudioSettings"));
+  audioSettings.addEventListener("click", () => {
+    bridge.openAudioSettings().catch((error: unknown) => host.fail(error));
+  });
   const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
-    h("h2", { id: "live-transcript-title" }, t("liveTranscript")), scroll, listening);
+    h("h2", { id: "live-transcript-title" }, t("liveTranscript")), scroll, listening, audioSettings);
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
@@ -223,6 +228,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       : code && code in messages.en ? t(code as Message)
       : model.transcription && states[model.transcription] ? t(states[model.transcription]) : t("liveListening");
     setText(listening.lastElementChild as HTMLElement, note);
+    audioSettings.hidden = code !== "meetingsAudioSilent" || paused;
     listening.dataset.paused = String(paused || model.transcription === "unavailable");
     const working = model.working.running || model.working.final;
     refresh.disabled = working || !model.meeting;

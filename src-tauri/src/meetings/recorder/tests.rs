@@ -268,3 +268,20 @@ fn a_device_that_cannot_open_audio_ends_the_recording_and_keeps_no_empty_meeting
     // The empty meeting goes right after the recording ends, so the library is read once it has.
     wait_for("the empty meeting to go", || fixture.vault.list(&Filter::default()).unwrap().meetings.is_empty());
 }
+
+#[test]
+fn a_playing_program_with_an_exact_zero_channel_is_reported_once_and_sound_takes_the_report_back() {
+    let start = Instant::now();
+    let mut hearing = Hearing::new(start);
+    let later = |seconds| start + Duration::from_secs(seconds);
+    assert!(!hearing.silent(later(19), true), "too early");
+    assert!(!hearing.silent(later(30), false), "the program plays nothing, so nothing is wrong");
+    assert!(hearing.silent(later(30), true));
+    assert!(!hearing.silent(later(31), true), "once");
+    assert!(!hearing.hear(&[0.0; 160]), "zeros are no sound");
+    assert!(hearing.hear(&[0.0, 0.02]), "the first sound after the report clears it");
+    assert!(!hearing.hear(&[0.5]));
+    let mut quiet_then_loud = Hearing::new(start);
+    assert!(!quiet_then_loud.hear(&[0.3]), "sound before the report needs no clearing");
+    assert!(!quiet_then_loud.silent(later(60), true), "a channel that was heard is never silent");
+}
