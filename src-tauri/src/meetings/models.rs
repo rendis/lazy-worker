@@ -4,6 +4,8 @@
 //! - Speech: Whisper large-v3-turbo (ggml), from `ggerganov/whisper.cpp` at a pinned commit (`poc/meetings/p1-models`).
 //! - The local engine: Gemma 4 E4B (Q8_0 text model, no picture file), from `ggml-org/gemma-4-E4B-it-GGUF` at the commit
 //!   that `poc/meetings/p1-models/models.lock` pins. It comes only when the person picks it as the engine or the fallback.
+//! - Search: EmbeddingGemma 300M (Q8_0), from `ggml-org/embeddinggemma-300M-GGUF` at a pinned commit. It comes when the
+//!   person turns on search by meaning.
 //! - Voices: the pyannote segmentation model and the 3D-Speaker ERes2Net embedding model, from the official
 //!   `k2-fsa/sherpa-onnx` releases (`poc/meetings/p8-speaker-names`). The segmentation model comes in a `tar.bz2`.
 //!
@@ -88,10 +90,23 @@ pub const LOCAL: Item = Item {
 
 pub const LOCAL_FILES: [&Item; 1] = [&LOCAL];
 
+/// EmbeddingGemma 300M, which finds meetings by meaning (`meetings::search`). The official ggml-org repository at the
+/// commit that the lock file pins. Ungated.
+pub const EMBEDDING: Item = Item {
+    file: "search/embeddinggemma-300M-Q8_0.gguf",
+    url: "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12/embeddinggemma-300M-Q8_0.gguf",
+    sha256: "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+    size: 333_590_944,
+    archive: None,
+};
+
+pub const EMBEDDING_FILES: [&Item; 1] = [&EMBEDDING];
+
 fn items(kind: ModelKind) -> &'static [&'static Item] {
     match kind {
         ModelKind::Transcription => &TRANSCRIPTION,
         ModelKind::Local => &LOCAL_FILES,
+        ModelKind::Embedding => &EMBEDDING_FILES,
     }
 }
 
@@ -139,6 +154,11 @@ impl ModelStore {
         self.has(ModelKind::Local)
     }
 
+    /// Whether the model of search is on this device.
+    pub fn embedding_ready(&self) -> bool {
+        self.has(ModelKind::Embedding)
+    }
+
     fn has(&self, kind: ModelKind) -> bool {
         items(kind).iter().all(|item| self.present(item))
     }
@@ -155,7 +175,7 @@ impl ModelStore {
 
     pub fn state(&self) -> Models {
         let shared = self.shared.lock().unwrap();
-        Models { transcription: self.model_state(&shared, ModelKind::Transcription), local: self.model_state(&shared, ModelKind::Local) }
+        Models { transcription: self.model_state(&shared, ModelKind::Transcription), local: self.model_state(&shared, ModelKind::Local), embedding: self.model_state(&shared, ModelKind::Embedding) }
     }
 
     /// Starts the download of the models of `kind` in the background. The state shows its progress. A download
@@ -233,6 +253,23 @@ impl ModelStore {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let file = File::create(&path).unwrap();
         file.set_len(LOCAL.size).unwrap();
+        let meta = file.metadata().unwrap();
+        self.shared.lock().unwrap().verified.insert(path, (meta.len(), meta.modified().unwrap()));
+    }
+
+    /// Opens the model of search for the helper, after checking it against its hash through the same descriptor. A
+    /// wrong file is deleted.
+    pub fn open_embedding(&self) -> Result<File, Code> {
+        self.open_checked(&EMBEDDING)
+    }
+
+    /// A test double of the model of search: a sparse file of the pinned size that counts as checked.
+    #[cfg(test)]
+    pub fn pretend_embedding(&self) {
+        let path = self.path(&EMBEDDING);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = File::create(&path).unwrap();
+        file.set_len(EMBEDDING.size).unwrap();
         let meta = file.metadata().unwrap();
         self.shared.lock().unwrap().verified.insert(path, (meta.len(), meta.modified().unwrap()));
     }
@@ -443,6 +480,23 @@ mod tests {
         assert_eq!(store.state().local.status, ModelStatus::Missing);
         assert_eq!(store.state().local.bytes, LOCAL_BYTES);
         assert_eq!(store.open_local().err(), Some(MISSING));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_search_model_is_the_one_the_lock_file_pins_and_is_missing_until_it_is_there() {
+        let p1 = lock("poc/meetings/p1-models/models.lock");
+        let gemma = p1["files"].as_array().unwrap().iter().find(|f| f["file"] == "embeddinggemma-300m/embeddinggemma-300M-Q8_0.gguf").unwrap();
+        assert_eq!((gemma["url"].as_str(), gemma["sha256"].as_str(), gemma["size"].as_u64()), (Some(EMBEDDING.url), Some(EMBEDDING.sha256), Some(EMBEDDING.size)));
+        let dir = folder("embedding");
+        let store = ModelStore::new(dir.clone());
+        assert_eq!(store.state().embedding.status, ModelStatus::Missing);
+        assert_eq!(store.state().embedding.bytes, EMBEDDING.size);
+        assert!(!store.embedding_ready());
+        assert_eq!(store.open_embedding().err(), Some(MISSING));
+        store.pretend_embedding();
+        assert!(store.embedding_ready());
+        assert_eq!(store.state().embedding.status, ModelStatus::Ready);
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -22,6 +22,7 @@ pub mod floating;
 pub mod model;
 pub mod models;
 pub mod recorder;
+pub mod search;
 pub mod settings;
 pub mod summary;
 pub mod transcribe;
@@ -93,6 +94,7 @@ pub struct Meetings {
     transcription: Arc<transcribe::Transcription>,
     engines: Arc<engine::Engines>,
     summaries: Arc<summary::Summaries>,
+    search: Arc<search::Search>,
     /// When detection turned on.
     detecting: Option<Instant>,
 }
@@ -113,14 +115,20 @@ impl Meetings {
         let files = models.clone();
         let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
         recorder.set_consumer(transcription.consumer());
+        let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
-        Self { support, vault, recorder, models, transcription, engines, summaries, detecting: None }
+        Self { support, vault, recorder, models, transcription, engines, summaries, search, detecting: None }
     }
 
     /// The engines of the summaries. A caller clones it and works with no lock of the app held: a call waits for a service.
     pub fn engines(&self) -> Arc<engine::Engines> {
         self.engines.clone()
+    }
+
+    /// Search of the library. A caller clones it and works with no lock of the app held.
+    pub fn search(&self) -> Arc<search::Search> {
+        self.search.clone()
     }
 
     /// The summaries of recordings. The app gives them their settings, their events and their warnings.
@@ -284,10 +292,12 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
         }
         // The library.
         ListMeetings { filter } => json(readable(controller)?.list(&filter)?),
-        // S6 builds the search; until then it finds nothing.
-        SearchMeetings { query, filter: _filter } => {
+        // Words and meaning together (`search`). The model of meaning is optional: without it the answer is words only.
+        SearchMeetings { query, filter } => {
             text(&query)?;
-            json(Vec::<model::Item>::new())
+            let search = controller.lock().map_err(|_| "workerUnavailable")?.meetings.search();
+            readable(controller)?;
+            json(search.search(&query, &filter)?)
         }
         GetMeeting { id: meeting } => {
             id(&meeting)?;

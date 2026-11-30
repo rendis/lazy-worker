@@ -507,4 +507,7 @@ impl LanguageModel for Unsupported {
     fn open(&self, _: std::fs::File) -> Result<Box<dyn Writing>, Code> {
         Err(UNSUPPORTED)
     }
+    fn open_embedding(&self, _: std::fs::File) -> Result<Box<dyn crate::platform::Embedding>, Code> {
+        Err(UNSUPPORTED)
+    }
 }

@@ -109,6 +109,8 @@ pub struct ModelState {
 pub struct Models {
     pub transcription: ModelState,
     pub local: ModelState,
+    /// EmbeddingGemma: the meaning side of search.
+    pub embedding: ModelState,
 }
 
 /// What a model download is for.
@@ -119,6 +121,8 @@ pub enum ModelKind {
     Transcription,
     /// Gemma 4 E4B: the engine on this device, or the fallback.
     Local,
+    /// EmbeddingGemma 300M: finds meetings by meaning.
+    Embedding,
 }
 
 #[cfg(test)]

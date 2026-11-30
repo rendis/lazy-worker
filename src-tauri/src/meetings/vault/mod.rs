@@ -18,6 +18,7 @@
 mod container;
 mod crypto;
 mod records;
+pub mod search;
 
 use crate::{
     meetings::{
@@ -106,6 +107,8 @@ pub struct Vault {
     gate: Mutex<()>,
     inner: Mutex<Option<Unlocked>>,
     recordings: Arc<AtomicUsize>,
+    /// The passages that search decrypted, in memory only. `lock` clears them.
+    search: search::Index,
 }
 
 pub fn id_of(meeting: u64) -> String {
@@ -130,7 +133,7 @@ fn stored_key(secrets: &dyn SecretStore, name: SecretName) -> Result<Option<Secr
 impl Vault {
     /// The vault under `dir` (a folder inside the app's config folder, made 0700 at the first unlock).
     pub fn new(dir: PathBuf, secrets: Arc<dyn SecretStore>, verification: Arc<dyn UserVerification>, activity: Arc<dyn SessionActivity>) -> Self {
-        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)) }
+        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), search: search::Index::default() }
     }
 
     /// A vault whose appends sync like a process kill needs, not like a power loss (the tests use it).
@@ -180,6 +183,8 @@ impl Vault {
         if let Ok(mut inner) = self.inner.lock() {
             *inner = None;
         }
+        // After the vault lock is let go: a search refresh holds the index and waits for the vault.
+        self.search.clear();
     }
 
     /// Locks when the screen locks, or after the idle time of "after 10 minutes idle". Never during a recording:

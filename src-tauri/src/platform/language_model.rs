@@ -22,6 +22,17 @@ pub trait LanguageModel: Send + Sync {
     /// Loads the model from its file, already opened and checked by the caller. It waits for the model, so it takes
     /// seconds.
     fn open(&self, model: File) -> Result<Box<dyn Writing>, Code>;
+
+    /// Loads an embedding model from its file, with the same care as `open`.
+    fn open_embedding(&self, model: File) -> Result<Box<dyn Embedding>, Code>;
+}
+
+/// An embedding model: turns text into a vector of length 1 whose direction says what the text is about, so the
+/// dot product of two vectors is their similarity.
+pub trait Embedding: Send {
+    /// One vector for each text, in order, all of the same width. A text is plain text, never markup, and a text
+    /// longer than the model reads is cut. At most `meetings_wire::llm::MAX_EMBED_TEXTS` texts a call.
+    fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, Code>;
 }
 
 pub trait Writing: Send {

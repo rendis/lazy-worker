@@ -104,7 +104,7 @@ pub use session_activity::SessionActivity;
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::Terminal;
-pub use language_model::{LanguageModel, Part as PromptPart, Writing};
+pub use language_model::{Embedding, LanguageModel, Part as PromptPart, Writing};
 #[allow(unused_imports)]
 pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, Transcriber, Voice};
 pub use user_session::UserSession;
