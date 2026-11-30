@@ -46,7 +46,7 @@ The user opens "Reuniones" for the first time. A short setup, built on the same 
 - "Grabar automáticamente" is a setting, chosen calmly, not a button here.
 - For a meeting in a browser, the prompt adds: "Se escuchará todo el audio de Chrome", because macOS gives the browser's audio as a whole.
 
-**With detection off**, nothing asks. The **● Grabar** button next to the power button, and the same item in the menu bar icon, start a recording at any time: a call the app did not detect, or an in-person meeting.
+**With detection off**, nothing asks. The **● Grabar** button next to the power button, and the same item in the menu bar icon, start a recording at any time: a call the app did not detect, or an in-person meeting. Grabar looks at the programs that use audio: when exactly one known meeting program (or a browser in a call) has the microphone open, or, with none, plays audio, it records that program, so shared screens, names and the end of its call follow it, and the live view says "Siguiendo Teams". With none or several, it records the whole device's audio ("Todo el audio del dispositivo").
 
 ## 3. The floating window (during the meeting)
 
