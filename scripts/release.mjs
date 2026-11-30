@@ -76,7 +76,6 @@ function plist(app, key) {
   return run("plutil", ["-extract", key, "raw", path.join(app, "Contents/Info.plist")], { quiet: true });
 }
 
-/** Output of a tool that reports on standard error, such as `codesign -dv`. */
 /** Entitlements that let another process change the app's code, so the app and its helper never carry them. */
 const unsafeEntitlements = [
   "com.apple.security.cs.allow-jit",
@@ -87,6 +86,7 @@ const unsafeEntitlements = [
   "com.apple.security.get-task-allow",
 ];
 
+/** Output of a tool that reports on standard error, such as `codesign -dv`. */
 function report(command, ...args) {
   return run("sh", ["-c", 'exec "$@" 2>&1', "sh", command, ...args], { quiet: true, allowFailure: true }) ?? "";
 }
@@ -281,6 +281,10 @@ for (const { arch, triple } of targets) {
     const details = report("codesign", "-dv", "--verbose=4", binary);
     if (!details.includes(`Authority=${local.signingIdentity}`)) fail(`${helper.name} for ${arch} lacks the Developer ID signature.`);
     if (!/CodeDirectory.*runtime/.test(details)) fail(`${helper.name} for ${arch} lacks the hardened runtime.`);
+    if (run("lipo", ["-archs", binary], { quiet: true }) !== arch) fail(`${helper.name} for ${arch} has another architecture.`);
+    if (!/minos 14\.2\b/.test(run("xcrun", ["vtool", "-show-build", binary], { quiet: true }))) {
+      fail(`${helper.name} for ${arch} does not target macOS 14.2.`);
+    }
     if (!/Info\.plist entries=/.test(details)) fail(`${helper.name} for ${arch} lost its embedded Info.plist.`);
     if (!details.includes(`Identifier=${helper.identifier}\n`)) fail(`${helper.name} for ${arch} has another identifier.`);
     const entitlements = run("codesign", ["-d", "--entitlements", "-", "--xml", binary], { quiet: true });
@@ -289,7 +293,7 @@ for (const { arch, triple } of targets) {
       fail(`${helper.name} for ${arch} must hold exactly ${helper.allowed.join(", ")}, and holds ${held.join(", ") || "none"}.`);
     }
   }
-  console.log(`${arch}: version, identifier, architecture, signature, hardened runtime, entitlements and macOS 12.0 verified.`);
+  console.log(`${arch}: version, identifier, architecture, signature, hardened runtime, entitlements and macOS 12.0 (the Meetings helpers 14.2) verified.`);
 
   step(`Notarize ${arch}`);
   const upload = path.join(stage, `notarize-${arch}.zip`);
