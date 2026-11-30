@@ -6,7 +6,7 @@
 //!   that `poc/meetings/p1-models/models.lock` pins. It comes only when the person picks it as the engine or the fallback.
 //! - Search: EmbeddingGemma 300M (Q8_0), from `ggml-org/embeddinggemma-300M-GGUF` at a pinned commit. It comes when the
 //!   person turns on search by meaning.
-//! - Voices: the pyannote segmentation model and the 3D-Speaker ERes2Net embedding model, from the official
+//! - Voices: the pyannote segmentation model and the WeSpeaker ResNet34 embedding model, from the official
 //!   `k2-fsa/sherpa-onnx` releases (`poc/meetings/p8-speaker-names`). The segmentation model comes in a `tar.bz2`.
 //! - Voice activity: the Silero VAD model that the same releases carry (`asr-models/silero_vad.onnx`), which tells speech
 //!   from noise before Whisper hears a chunk.
@@ -159,11 +159,12 @@ pub const SCREEN_FACES: Item = Item {
 
 pub const SCREEN_FILES: [&Item; 3] = [&SCREEN_VISION, &SCREEN_PROJECTOR, &SCREEN_FACES];
 
-/// The names of the models behind each row, one source for every place that shows them. Transcription stands for the
-/// four files of `TRANSCRIPTION`.
+/// The names of the models behind each row, one source for every place that shows them. Voices stand for the three
+/// files of `VOICES`.
 pub fn name(kind: ModelKind) -> &'static str {
     match kind {
-        ModelKind::Transcription => "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD",
+        ModelKind::Transcription => "Whisper large-v3 turbo",
+        ModelKind::Voices => "pyannote 3.0 · WeSpeaker ResNet34 · Silero VAD",
         ModelKind::Local => "Gemma 4 E4B",
         ModelKind::Embedding => "EmbeddingGemma 300M",
         ModelKind::Screens => "Qwen3-VL 4B · YuNet",
@@ -173,14 +174,16 @@ pub fn name(kind: ModelKind) -> &'static str {
 fn items(kind: ModelKind) -> &'static [&'static Item] {
     match kind {
         ModelKind::Transcription => &TRANSCRIPTION,
+        ModelKind::Voices => &VOICES,
         ModelKind::Local => &LOCAL_FILES,
         ModelKind::Embedding => &EMBEDDING_FILES,
         ModelKind::Screens => &SCREEN_FILES,
     }
 }
 
-/// Everything that "Transcription" in the settings stands for, in the order that the helper takes the files.
-pub const TRANSCRIPTION: [&Item; 4] = [&SPEECH, &VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY];
+/// What "Transcription" and "Voices" in the settings stand for. The helper takes the four files in this order: Whisper, then the voices.
+pub const TRANSCRIPTION: [&Item; 1] = [&SPEECH];
+pub const VOICES: [&Item; 3] = [&VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY];
 
 /// What a download moves over the network: the archive when there is one.
 fn transfer_size(item: &Item) -> u64 {
@@ -248,7 +251,7 @@ impl ModelStore {
 
     pub fn state(&self) -> Models {
         let shared = self.shared.lock().unwrap();
-        Models { transcription: self.model_state(&shared, ModelKind::Transcription), local: self.model_state(&shared, ModelKind::Local), embedding: self.model_state(&shared, ModelKind::Embedding), screens: self.model_state(&shared, ModelKind::Screens) }
+        Models { transcription: self.model_state(&shared, ModelKind::Transcription), voices: self.model_state(&shared, ModelKind::Voices), local: self.model_state(&shared, ModelKind::Local), embedding: self.model_state(&shared, ModelKind::Embedding), screens: self.model_state(&shared, ModelKind::Screens) }
     }
 
     /// The bytes that unfinished downloads of `kind` hold on disk.
@@ -385,7 +388,7 @@ impl ModelStore {
     /// Opens the four files for the helper, after checking each against its hash through the same descriptor. A file
     /// that is there but wrong is deleted, so the person downloads it again.
     pub fn open(&self) -> Result<ModelFiles, Code> {
-        let mut files = TRANSCRIPTION.iter().map(|item| self.open_checked(item)).collect::<Result<Vec<_>, _>>()?.into_iter();
+        let mut files = TRANSCRIPTION.iter().chain(&VOICES).map(|item| self.open_checked(item)).collect::<Result<Vec<_>, _>>()?.into_iter();
         match (files.next(), files.next(), files.next(), files.next()) {
             (Some(speech), Some(voice_segmentation), Some(voice_embedding), Some(voice_activity)) => {
                 Ok(ModelFiles { speech, voice_segmentation, voice_embedding, voice_activity })
@@ -647,10 +650,11 @@ mod tests {
         assert!(VOICE_EMBEDDING.url.ends_with("/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"));
         let activity = by_file("silero_vad.onnx");
         assert_eq!((activity["url"].as_str(), activity["sha256"].as_str(), activity["size"].as_u64()), (Some(VOICE_ACTIVITY.url), Some(VOICE_ACTIVITY.sha256), Some(VOICE_ACTIVITY.size)));
-        for item in TRANSCRIPTION {
+        for item in TRANSCRIPTION.iter().chain(&VOICES) {
             assert!(item.url.starts_with("https://"));
         }
-        assert_eq!(total(ModelKind::Transcription), 1_624_555_275 + 6_958_444 + 26_530_550 + 643_854);
+        assert_eq!(total(ModelKind::Transcription), 1_624_555_275);
+        assert_eq!(total(ModelKind::Voices), 6_958_444 + 26_530_550 + 643_854);
     }
 
     fn folder(name: &str) -> PathBuf {

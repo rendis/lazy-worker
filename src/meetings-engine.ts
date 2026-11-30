@@ -11,9 +11,11 @@ import { iconAction, percent } from "./meetings-models";
 import { mountWindow } from "./windows";
 
 /**
- * The window that picks the AI engine (mockups 12 to 15): the plans that sign in inside the app, the provider servers
- * that Proxy also lists, Gemma 4 E4B on this device, and "Agregar proveedor" with the catalog of Proxy. It has four
- * views that swap in the one window: the list, the catalog, the form of a provider, and the sign-in of a plan.
+ * The window that adds an AI engine (mockups 13 to 15): the catalog of Proxy with the plans that sign in inside the app,
+ * the form of a provider, and the sign-in of a plan. The engines that exist are chosen in the task rows of the Meetings
+ * settings (`meetings.ts`), which open this window only to add one, to sign in to a plan, or to ask the model of a
+ * server that has none yet. It has three views that swap in the one window: the catalog, the form of a provider, and the
+ * sign-in of a plan.
  *
  * It sends nothing of its own: a provider is saved through the same requests as Proxy's form (`saveProviderServer`,
  * `setProviderKey`, `testProvider`), so a provider added here appears in Proxy with the same key in the Keychain. A key is
@@ -37,7 +39,7 @@ export type EnginePickerHost = {
   reloadServers(): Promise<void>;
 };
 
-type View = "list" | "add" | "form" | "plan";
+type View = "add" | "form" | "plan";
 type Checked = { ok: boolean; models: string[]; error: Message | null; seconds: number };
 
 /** What the form of one provider holds while it is open. An existing server asks only for its model. */
@@ -59,7 +61,7 @@ type Form = {
 
 /** The model that the person used with each server of Proxy, so choosing it again needs no search. */
 const remembered = "lazy-worker.meetings.models";
-function rememberedModels(): Record<string, string> {
+export function rememberedModels(): Record<string, string> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(remembered) ?? "{}");
     return value && typeof value === "object" ? value as Record<string, string> : {};
@@ -67,7 +69,7 @@ function rememberedModels(): Record<string, string> {
     return {};
   }
 }
-function remember(server: string, model: string): void {
+export function remember(server: string, model: string): void {
   try {
     localStorage.setItem(remembered, JSON.stringify({ ...rememberedModels(), [server]: model }));
   } catch {
@@ -75,7 +77,7 @@ function remember(server: string, model: string): void {
   }
 }
 
-const planGlyph: Record<MeetingPlan, string> = { chatgpt: "openai", copilot: "githubcopilot" };
+export const planGlyph: Record<MeetingPlan, string> = { chatgpt: "openai", copilot: "githubcopilot" };
 
 export function mountEnginePicker(host: EnginePickerHost) {
   const t = host.translate;
@@ -84,7 +86,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   const title = document.getElementById("meetings-engine-title")!;
   const back = document.getElementById("meetings-engine-back") as HTMLButtonElement;
   const dialog = mountWindow(shell, document.getElementById("meetings-engine-close") ?? undefined, {
-    escape: () => (view !== "list" ? (leave(), true) : false),
+    escape: () => (view !== "add" ? (leave(), true) : false),
     // What was typed goes with the window: the key, the name, and a sign-in that waits.
     onClose: () => {
       window.clearTimeout(timer);
@@ -95,9 +97,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     },
   });
 
-  let view: View = "list";
-  /** The job whose engine the window picks. */
-  let role: MeetingRole = "summary";
+  let view: View = "add";
+  /** The job that the engine of this window is for: a provider with a model, saved here, becomes its engine. None when the window only adds an engine. */
+  let role: MeetingRole | undefined;
   let templates: ProviderTemplate[] = [];
   let form: Form | undefined;
   let planShown: MeetingPlan | undefined;
@@ -111,113 +113,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   function heading(text: string): void {
     setText(title, text);
-    back.hidden = view === "list";
+    back.hidden = view === "add";
     back.setAttribute("aria-label", t("meetingsEngineBack"));
-  }
-
-  // --- The list ------------------------------------------------------------------------------------------------------
-
-  /** A line of the list: a radio, a mark, the name, and what is at its end. */
-  function item(glyph: HTMLElement, name: string, end: HTMLElement | string | undefined, selected: boolean, pick?: () => void, note?: string): HTMLElement {
-    const label = h("span", { class: "option-text" }, h("span", { class: "setting-label meetings-item-name" }, name), note && h("span", { class: "setting-note" }, note));
-    const content = [h("span", { class: "meetings-radio", "aria-hidden": "true" }), glyph, label, end === undefined ? undefined : typeof end === "string" ? h("span", { class: "meetings-item-end" }, end) : end];
-    const root = h("div", { class: "meetings-engine-item", role: "radio", "aria-checked": String(selected), tabindex: pick ? "0" : "-1" }, ...content);
-    if (pick) {
-      root.addEventListener("click", event => {
-        if (!(event.target as HTMLElement).closest("button")) pick();
-      });
-      root.addEventListener("keydown", event => {
-        if ((event.key === "Enter" || event.key === " ") && event.target === root) {
-          event.preventDefault();
-          pick();
-        }
-      });
-    }
-    if (!pick) root.setAttribute("aria-disabled", "true");
-    return root;
-  }
-
-  const group = (name: Message, note: Message | undefined, ...items: (HTMLElement | undefined)[]) =>
-    h("section", { class: "meetings-engine-group", role: "radiogroup", "aria-label": t(name) },
-      h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t(name)), note && h("span", { class: "meetings-group-note" }, t(note))), ...items);
-
-  /** The state of a plan at a glance: a green dot and the word when it is connected, a hollow dot when it is not. */
-  const stateMark = (on: boolean, text: Message) => h("span", { class: "meetings-state-mark", "data-on": String(on) }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), t(text));
-
-  function planRow(plan: MeetingPlan, current: MeetingEngine): HTMLElement {
-    const state = host.state()?.plans[plan];
-    const selected = current.kind === "plan" && current.plan === plan;
-    const name = t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot");
-    const short = name.split(" · ")[0];
-    if (state?.signedIn) {
-      const out = h("button", { type: "button", class: "text-link meetings-sign-out" }, t("meetingsPlanSignOut"));
-      out.addEventListener("click", () => {
-        void desktop.signOutMeetingPlan(plan).then(() => host.refresh()).then(() => show("list")).catch(host.fail);
-      });
-      return item(anyIcon(planGlyph[plan]), short, h("span", { class: "meetings-item-end" }, selected ? undefined : out, stateMark(true, "meetingsPlanConnected")), selected, () => host.choose(role, { kind: "plan", plan }), t("meetingsPlanYourPlan"));
-    }
-    if (state?.needsSetup) {
-      // Never a dead end: the row is dimmed and its tip says why.
-      const tip = h("span", { class: "tip meetings-item-end", tabindex: "0", "data-tip": t("meetingsPlanNeedsSetupTip") }, icon("info"), t("meetingsPlanNeedsSetup"));
-      const row = item(anyIcon(planGlyph[plan]), short, tip, false);
-      row.dataset.dim = "";
-      return row;
-    }
-    const signIn = h("button", { type: "button", class: "access-action outline" }, icon("log-in"), h("span", {}, t("meetingsPlanSignIn")));
-    signIn.addEventListener("click", () => startSignIn(plan));
-    return item(anyIcon(planGlyph[plan]), short, h("span", { class: "meetings-item-end" }, stateMark(false, "meetingsPlanNotConnected"), signIn), false, () => startSignIn(plan), t("meetingsPlanYourPlan"));
-  }
-
-  function localRow(current: MeetingEngine): HTMLElement {
-    const local = host.state()?.models.local;
-    const selected = current.kind === "local";
-    let end: HTMLElement | string;
-    if (local?.status === "ready") end = t("meetingsEngineReady");
-    else if (local?.status === "downloading" || local?.status === "paused") {
-      // The download can stop and go on here; cancelling it, which deletes the file, asks in Models.
-      const paused = local.status === "paused";
-      const control = iconAction(paused ? "play" : "pause", t(paused ? "meetingsModelResume" : "meetingsModelPause"), () => {
-        void (paused ? desktop.downloadMeetingModel("local") : desktop.pauseMeetingModel("local")).then(() => host.refresh()).catch(host.fail);
-      });
-      end = h("span", { class: "meetings-item-end" }, fill(t(paused ? "meetingsEnginePaused" : "meetingsEngineDownloading"), { percent: percent(local) }), control.closest<HTMLElement>(".tip") ?? control);
-    }
-    else {
-      const download = h("button", { type: "button", class: "access-action outline" }, icon("download"), h("span", {}, fill(t("meetingsEngineDownload"), { size: size(local?.bytes ?? 0) })));
-      download.addEventListener("click", () => download.disabled || void desktop.downloadMeetingModel("local").then(() => host.refresh()).catch(host.fail));
-      end = download;
-    }
-    return item(icon("cpu"), local?.name ?? "", end, selected, () => {
-      if (local?.status === "missing") void desktop.downloadMeetingModel("local").then(() => host.refresh()).catch(host.fail);
-      host.choose(role, { kind: "local" });
-    }, fill(t("meetingsEngineLocalNote"), { model: local?.name ?? "" }));
-  }
-
-  function serverRow(server: ProviderServerState, current: MeetingEngine): HTMLElement {
-    const entry = templateOf(server.template);
-    const needsKey = entry?.needsKey ?? true;
-    const usable = !needsKey || server.hasKey;
-    const end = !usable ? t("meetingsEngineNoKey") : server.template === "other" ? t("meetingsEngineCustomName") : needsKey ? t("meetingsEngineKeyInKeychain") : undefined;
-    const selected = current.kind === "provider" && current.server === server.id;
-    return item(anyIcon(server.icon), server.name, end, selected, usable ? () => openExisting(server) : undefined);
-  }
-
-  function showList(): void {
-    view = "list";
-    heading(t(role === "format" ? "meetingsEnginePickFormat" : "meetingsEnginePickSummary"));
-    const current = host.engine(role);
-    const about = h("p", { class: "setting-note meetings-engine-about" }, t("meetingsEnginePickNote"));
-    const disclaimer = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), h("span", {}, t("meetingsPlanDisclaimer")));
-    const add = h("button", { type: "button", class: "meetings-engine-add" }, icon("plus"), h("span", {}, t("meetingsEngineAdd")));
-    add.addEventListener("click", () => showAdd());
-    const servers = host.servers();
-    body.replaceChildren(
-      about,
-      group("meetingsEnginePlans", undefined, planRow("chatgpt", current), planRow("copilot", current), disclaimer),
-      ...(servers.length ? [group("meetingsEngineKeys", "meetingsEngineKeysNote", ...servers.map(server => serverRow(server, current)))] : []),
-      group("meetingsEngineOnDevice", undefined, localRow(current)),
-      add,
-    );
-    host.refreshIcons();
   }
 
   // --- The catalog ---------------------------------------------------------------------------------------------------
@@ -263,7 +160,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     desktop.startMeetingPlanSignIn(plan).then(() => host.refresh()).then(() => view === "plan" && show("plan")).catch((error: unknown) => {
       signing = undefined;
       host.fail(error);
-      show("list");
+      dialog.close();
     });
   }
 
@@ -293,6 +190,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
     } else if (host.state()?.plans[plan].signedIn) {
       parts.push(h("p", { class: "setting-note meetings-plan-state" }, icon("circle-check"), h("span", {}, t("meetingsPlanDone"))));
     }
+    // The token of a plan is not an official API, so the person reads this where they sign in.
+    parts.push(h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), h("span", {}, t("meetingsPlanDisclaimer"))));
     body.replaceChildren(...parts);
     host.refreshIcons();
   }
@@ -315,8 +214,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function openExisting(server: ProviderServerState): void {
     const template = templateOf(server.template) ?? { id: server.template, name: server.name, icon: server.icon, anthropicUrl: server.anthropicUrl, responsesUrl: server.responsesUrl, models: { opus: "", sonnet: "", haiku: "", codex: "" }, modelList: [], needsKey: true, workspace: false, keyHeader: server.keyHeader, extraEnv: [], family: null, plan: null };
     form = blank(template, server);
-    const current = host.engine(role);
-    form.model = current.kind === "provider" && current.server === server.id ? current.model : rememberedModels()[server.id] ?? "";
+    const current = role ? host.engine(role) : undefined;
+    form.model = current?.kind === "provider" && current.server === server.id ? current.model : rememberedModels()[server.id] ?? "";
     showForm();
     void check();
   }
@@ -392,10 +291,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
         if (typed) await desktop.setProviderKey(id, typed);
       }
       remember(id, current.model);
-      host.choose(role, { kind: "provider", server: id, model: current.model });
+      if (role) host.choose(role, { kind: "provider", server: id, model: current.model });
       current.key = "";
       await host.reloadServers();
-      show("list");
+      dialog.close();
     } catch (error) {
       current.error = errorKey(error, "saveFailed");
       current.busy = false;
@@ -407,7 +306,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   function showForm(): void {
     const current = form;
-    if (!current) return show("list");
+    if (!current) return show("add");
     view = "form";
     const { template, existing } = current;
     const custom = template.id === "other";
@@ -518,46 +417,38 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   function show(next: View): void {
     window.clearTimeout(timer);
-    if (next === "list") showList();
-    else if (next === "add") showAdd();
+    if (next === "add") showAdd();
     else if (next === "plan") showPlan();
     else showForm();
     keepReading();
   }
 
-  /** While a sign-in waits or a download runs, the state is read again, and the window follows it. */
+  /** While a sign-in waits, the state is read again, and the window follows it. A sign-in that ended well closes it. */
   function keepReading(): void {
     window.clearTimeout(timer);
     if (!dialog.isOpen()) return;
     const state = host.state();
     const waiting = state?.plans.flow && !state.plans.flow.failed;
-    const downloading = state?.models.local.status === "downloading";
-    if (!waiting && !downloading && !(signing && view === "plan")) return;
+    if (!waiting && !(signing && view === "plan")) return;
     timer = window.setTimeout(() => {
       host.refresh().then(() => {
         if (!dialog.isOpen()) return;
         const plans = host.state()?.plans;
-        // A sign-in that ended well chooses the plan and goes back to the list.
         if (signing && plans?.[signing].signedIn && !plans.flow) {
-          const plan = signing;
           signing = undefined;
-          host.choose(role, { kind: "plan", plan });
-          show("list");
+          dialog.close();
           return;
         }
-        if (view === "list" || view === "plan") show(view);
+        if (view === "plan") show(view);
         else keepReading();
       }).catch(() => keepReading());
     }, 1000);
   }
 
-  /** One step back: from a form to the catalog, from the rest to the list. A sign-in that waits is given up. */
+  /** One step back: from a form of the catalog to the catalog, from the rest out of the window. A sign-in that waits is given up. */
   function leave(): void {
-    if (view === "plan" && signing) {
-      signing = undefined;
-      void desktop.cancelMeetingPlanSignIn().catch(() => {});
-    }
-    show(view === "form" && !form?.existing ? "add" : "list");
+    if (view === "form" && !form?.existing) show("add");
+    else dialog.close();
   }
   back.addEventListener("click", leave);
   // The person signs in on a page outside the app. When this window gets the focus back, they may have just finished: ask the service now.
@@ -566,21 +457,35 @@ export function mountEnginePicker(host: EnginePickerHost) {
     void desktop.pollMeetingPlanSignIn().catch(() => {});
   });
 
+  /** Opens the window on a view; the catalog of providers loads first. */
+  function openWith(from: HTMLElement, forRole: MeetingRole | undefined, first: () => void): void {
+    trigger = from;
+    role = forRole;
+    form = undefined;
+    dialog.open(from, undefined);
+    void (async () => {
+      if (templates.length === 0) templates = await desktop.getProviderTemplates().catch(() => []);
+      await host.reloadServers();
+      first();
+    })();
+  }
+
   return {
-    open(from: HTMLElement, forRole: MeetingRole): void {
-      trigger = from;
-      role = forRole;
-      void (async () => {
-        if (templates.length === 0) templates = await desktop.getProviderTemplates().catch(() => []);
-        await host.reloadServers();
-        form = undefined;
-        show("list");
-      })();
-      dialog.open(from, undefined);
+    /** "Agregar motor": the catalog of plans and providers. */
+    openAdd(from: HTMLElement): void {
+      openWith(from, undefined, () => show("add"));
     },
-    /** The state or the servers changed while the window is open: the list shows them. */
+    /** The sign-in of a plan. */
+    openSignIn(from: HTMLElement, plan: MeetingPlan): void {
+      openWith(from, undefined, () => startSignIn(plan));
+    },
+    /** The model of a server that Proxy lists: its form asks for the model, and the job gets the engine when it is saved. */
+    openServer(from: HTMLElement, forRole: MeetingRole, server: ProviderServerState): void {
+      openWith(from, forRole, () => openExisting(server));
+    },
+    /** The state or the servers changed while the window is open: the sign-in shows it. */
     update(): void {
-      if (dialog.isOpen() && (view === "list" || view === "plan")) show(view);
+      if (dialog.isOpen() && (view === "add" || view === "plan")) show(view);
     },
     /** Sets every word again after a change of language. */
     retranslate(): void {
