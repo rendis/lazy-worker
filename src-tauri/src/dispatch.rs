@@ -548,9 +548,14 @@ pub enum Request {
     RenameMeetingVoice { id: String, name: String },
     DeleteMeetingVoice { id: String },
     /// "Tu voz": whether this device keeps the voiceprint of the person, the reading of a short text to the microphone that
-    /// makes it (`Watch` is the progress of the reading), and its removal. Every one is Local-only: a voiceprint never leaves.
+    /// makes it, and its removal. Every one is Local-only: a voiceprint never leaves. `Open` opens the window's microphone
+    /// on the input that the person chose (`None`: the system's default) and again to change it; the microphone stays open
+    /// until `Close`. `Start` begins the reading, `Finish` ends it early, `Cancel` drops it, and `Watch` is the progress.
     GetMyMeetingVoice,
+    OpenMyMeetingVoice { device: Option<String> },
     StartMyMeetingVoice,
+    FinishMyMeetingVoice,
+    CloseMyMeetingVoice,
     WatchMyMeetingVoice,
     CancelMyMeetingVoice,
     DeleteMyMeetingVoice,
@@ -843,7 +848,10 @@ impl Request {
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::GetMyMeetingVoice
+            | Self::OpenMyMeetingVoice { .. }
             | Self::StartMyMeetingVoice
+            | Self::FinishMyMeetingVoice
+            | Self::CloseMyMeetingVoice
             | Self::WatchMyMeetingVoice
             | Self::CancelMyMeetingVoice
             | Self::DeleteMyMeetingVoice
@@ -1073,7 +1081,10 @@ impl Request {
             | Self::ExportMeeting { .. }
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
+            | Self::OpenMyMeetingVoice { .. }
             | Self::StartMyMeetingVoice
+            | Self::FinishMyMeetingVoice
+            | Self::CloseMyMeetingVoice
             | Self::CancelMyMeetingVoice
             | Self::DeleteMyMeetingVoice
             | Self::SaveMeetingGlossary { .. }
@@ -1320,7 +1331,10 @@ impl Request {
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::GetMyMeetingVoice
+            | Self::OpenMyMeetingVoice { .. }
             | Self::StartMyMeetingVoice
+            | Self::FinishMyMeetingVoice
+            | Self::CloseMyMeetingVoice
             | Self::WatchMyMeetingVoice
             | Self::CancelMyMeetingVoice
             | Self::DeleteMyMeetingVoice
@@ -2808,7 +2822,10 @@ async fn run(
         | Request::RenameMeetingVoice { .. }
         | Request::DeleteMeetingVoice { .. }
         | Request::GetMyMeetingVoice
+        | Request::OpenMyMeetingVoice { .. }
         | Request::StartMyMeetingVoice
+        | Request::FinishMyMeetingVoice
+        | Request::CloseMyMeetingVoice
         | Request::WatchMyMeetingVoice
         | Request::CancelMyMeetingVoice
         | Request::DeleteMyMeetingVoice

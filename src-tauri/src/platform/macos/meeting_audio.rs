@@ -8,7 +8,7 @@
 //!   JSON event. A frame of another kind, or an event this app does not know, is skipped.
 
 use crate::platform::{
-    meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, MicrophoneAccess, Route, Source},
+    meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, InputDevice, MeetingAudio, Message, MicrophoneAccess, Route, Source},
     Code,
 };
 use serde_json::Value;
@@ -27,6 +27,8 @@ use std::{
 pub const MAX_FRAME: usize = 1 << 20;
 /// The most processes one list of the helper may hold.
 const MAX_PROCESSES: usize = 512;
+/// The most input devices one list of the helper may hold.
+const MAX_INPUTS: usize = 64;
 /// Messages that wait for the reader. A full queue slows the helper, which then drops audio, never memory.
 const QUEUE: usize = 256;
 /// How long the helper has to end after it is asked.
@@ -178,7 +180,8 @@ fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
 fn encode(command: &Command) -> Vec<u8> {
     let json = match command {
         Command::Capture(Source::Everything) => serde_json::json!({ "cmd": "capture", "scope": "global" }),
-        Command::Capture(Source::Microphone) => serde_json::json!({ "cmd": "capture", "scope": "microphone" }),
+        Command::Capture(Source::Microphone(None)) => serde_json::json!({ "cmd": "capture", "scope": "microphone" }),
+        Command::Capture(Source::Microphone(Some(device))) => serde_json::json!({ "cmd": "capture", "scope": "microphone", "device": device }),
         Command::Capture(Source::Apps(apps)) => serde_json::json!({ "cmd": "capture", "scope": "apps", "bundles": apps }),
         Command::Stop => serde_json::json!({ "cmd": "stop" }),
     };
@@ -251,6 +254,20 @@ fn event(payload: &[u8]) -> Option<Event> {
         "ready" => Some(Event::Ready),
         "started" => Some(Event::Started),
         "route" => Some(Event::Route(Route { headphones: flag("headphones"), lid_closed: flag("lidClosed"), built_in_microphone: flag("builtInMicrophone") })),
+        "inputs" => {
+            // Names come from devices (a camera, a headset): bounded, with no control characters, and a bounded list.
+            let list = value["list"].as_array()?;
+            let devices = list
+                .iter()
+                .take(MAX_INPUTS)
+                .filter_map(|entry| {
+                    let id = entry["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 255)?.to_owned();
+                    let name: String = entry["name"].as_str()?.chars().filter(|c| !c.is_control()).take(80).collect();
+                    Some(InputDevice { id, name: if name.is_empty() { "?".into() } else { name } })
+                })
+                .collect();
+            Some(Event::Inputs(devices))
+        }
         "rebuilt" => Some(Event::Rebuilt(channel_named(value["channel"].as_str()?)?)),
         "input" => {
             // A name comes from a device (a camera, a headset): bounded, with no control characters.
@@ -261,6 +278,7 @@ fn event(payload: &[u8]) -> Option<Event> {
             let code = match value["code"].as_str()? {
                 "microphoneDenied" => "meetingsMicrophoneDenied",
                 "microphoneUnavailable" => "meetingsMicrophoneUnavailable",
+                "inputGone" => "meetingVoiceInputGone",
                 "meetingSilent" => "meetingsAudioSilent",
                 // The program of the meeting has no audio yet. The helper tries again by itself.
                 "noProcess" => return None,
@@ -329,6 +347,8 @@ mod tests {
         bytes.extend(json(r#"{"event":"processes","list":[{"pid":42,"bundle":"us.zoom.xos","input":true,"output":false}]}"#));
         bytes.extend(json(r#"{"event":"rebuilt","channel":"meeting","reason":"silence"}"#));
         bytes.extend(json("{\"event\":\"input\",\"name\":\"Brio\\u0007\",\"followed\":true}"));
+        bytes.extend(json("{\"event\":\"inputs\",\"list\":[{\"id\":\"BuiltInMic\",\"name\":\"Micr\\u00f3fono\\u0007\"},{\"id\":\"\",\"name\":\"x\"}]}"));
+        bytes.extend(json(r#"{"event":"failed","channel":"microphone","code":"inputGone"}"#));
         bytes.extend(json(r#"{"event":"failed","channel":"microphone","code":"microphoneDenied"}"#));
         bytes.extend(json(r#"{"event":"failed","channel":"meeting","code":"aggregateFailed"}"#));
         bytes.extend(json(r#"{"event":"failed","channel":"meeting","code":"meetingSilent"}"#));
@@ -345,6 +365,8 @@ mod tests {
                 Event::Processes(vec![AudioProcess { pid: 42, app: "us.zoom.xos".into(), input: true, output: false }]),
                 Event::Rebuilt(Channel::Meeting),
                 Event::Input { name: "Brio".into(), followed: true },
+                Event::Inputs(vec![InputDevice { id: "BuiltInMic".into(), name: "Micr\u{f3}fono".into() }]),
+                Event::Failed(Channel::Microphone, "meetingVoiceInputGone"),
                 Event::Failed(Channel::Microphone, "meetingsMicrophoneDenied"),
                 Event::Failed(Channel::Meeting, FAILED),
                 Event::Failed(Channel::Meeting, "meetingsAudioSilent"),
@@ -394,7 +416,9 @@ mod tests {
         assert_eq!(stop, serde_json::json!({ "cmd": "stop" }));
         let everything: Value = serde_json::from_slice(&encode(&Command::Capture(Source::Everything))[5..]).unwrap();
         assert_eq!(everything["scope"], "global");
-        let microphone: Value = serde_json::from_slice(&encode(&Command::Capture(Source::Microphone))[5..]).unwrap();
+        let microphone: Value = serde_json::from_slice(&encode(&Command::Capture(Source::Microphone(None)))[5..]).unwrap();
         assert_eq!(microphone, serde_json::json!({ "cmd": "capture", "scope": "microphone" }));
+        let chosen: Value = serde_json::from_slice(&encode(&Command::Capture(Source::Microphone(Some("BuiltInMic".into()))))[5..]).unwrap();
+        assert_eq!(chosen, serde_json::json!({ "cmd": "capture", "scope": "microphone", "device": "BuiltInMic" }));
     }
 }

@@ -12,13 +12,14 @@
 // App to helper, kind 1: a JSON command.
 //   {"cmd":"capture","scope":"global"}                      every program but Lazy Worker
 //   {"cmd":"capture","scope":"apps","bundles":["us.zoom.xos"]}   the audio processes of those bundles
-//   {"cmd":"capture","scope":"microphone"}                  the microphone alone, no tap (the person records their own voice)
+//   {"cmd":"capture","scope":"microphone","device":"<UID>"} the microphone alone, no tap (the person records their own voice);
+//                                                           "device" is optional: the input the person chose (else the default)
 //   {"cmd":"stop"}                                       stop capturing, keep watching
 //   {"cmd":"quit"}                                          end (closing the input does the same)
 // Helper to app, kind 1: audio. Payload: channel u8 (0 microphone, 1 meeting), host time in nanoseconds
 //   u64 (the same clock for both channels), then 16 kHz mono float32 samples, little endian.
 // Helper to app, kind 2: a JSON event.
-//   ready, processes, route, started, rebuilt, failed (see `Events` below).
+//   ready, processes, route, inputs, started, rebuilt, failed (see `Events` below).
 
 import AVFoundation
 import AudioToolbox
@@ -156,6 +157,27 @@ func inputDevice(of bundles: [String]?) -> AudioObjectID? {
     return nil
 }
 
+/// The devices that can record, as (Core Audio UID, name). Names only, never content. The UID survives a restart and a
+/// reconnection, so it is what the person's choice is kept by.
+func inputDevices() -> [(id: String, name: String)] {
+    objects(system, kAudioHardwarePropertyDevices).compactMap { device in
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
+        let list = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { list.deallocate() }
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, list) == noErr else { return nil }
+        let channels = UnsafeMutableAudioBufferListPointer(list.assumingMemoryBound(to: AudioBufferList.self)).reduce(0) { $0 + Int($1.mNumberChannels) }
+        guard channels > 0, let id = stringProperty(device, kAudioDevicePropertyDeviceUID) else { return nil }
+        return (id, String((stringProperty(device, kAudioObjectPropertyName) ?? id).prefix(80)))
+    }
+}
+
+/// The device with this UID, if it is still there.
+func inputDevice(uid: String) -> AudioObjectID? {
+    objects(system, kAudioHardwarePropertyDevices).first { stringProperty($0, kAudioDevicePropertyDeviceUID) == uid }
+}
+
 /// Calls `change` after the property of an object changes, on the main queue, until `remove` is called.
 final class Watch {
     private let object: AudioObjectID
@@ -270,10 +292,18 @@ final class Microphone {
     /// The programs whose input device the microphone follows (the person speaks into the one that the meeting program
     /// uses, which is not always the default), or `nil` to follow the default input device only.
     private let bundles: [String]?
+    /// The device the person chose (its UID), which then replaces the default and the followed program.
+    private let chosen: String?
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var follow: DispatchSourceTimer?
     private var reported = ""
-    init(bundles: [String]?) { self.bundles = bundles }
+    /// When the engine was set up, newest last. Setting it up again and again would open and close the input over and
+    /// over (the system's microphone indicator then blinks), so a run of them ends in a failure instead.
+    private var builds: [Date] = []
+    init(bundles: [String]?, chosen: String? = nil) {
+        self.bundles = bundles
+        self.chosen = chosen
+    }
 
     private var engine = AVAudioEngine()
     private let converter = To16k()
@@ -303,7 +333,8 @@ final class Microphone {
 
     /// The device to record from: the one that the followed program uses, else the default input.
     private func wanted() -> AudioObjectID {
-        inputDevice(of: bundles) ?? defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        if let chosen { return inputDevice(uid: chosen) ?? AudioObjectID(kAudioObjectUnknown) }
+        return inputDevice(of: bundles) ?? defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
     }
 
     func stop() {
@@ -327,6 +358,9 @@ final class Microphone {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.running else { return }
             self.pending = nil
+            // An engine that runs on the device we want needs nothing: a change that it posts about itself (the system
+            // settles its format right after it starts) must not stop and start the input again.
+            if self.engine.isRunning, self.wanted() == self.device { return }
             wire.event(["event": "rebuilt", "channel": "microphone", "reason": reason])
             self.install()
         }
@@ -343,16 +377,29 @@ final class Microphone {
 
     private func install() {
         teardown()
+        builds = builds.filter { Date().timeIntervalSince($0) < 10 }
+        if builds.count >= 4 {
+            // Four set-ups in ten seconds: something keeps changing the input. Stop instead of blinking the indicator.
+            running = false
+            return fail("microphoneUnavailable")
+        }
+        // A chosen device that is gone is not replaced by another one: the app says so and the person picks again.
+        if chosen != nil, wanted() == kAudioObjectUnknown {
+            running = false
+            return fail("inputGone")
+        }
         engine = AVAudioEngine()
         let input = engine.inputNode
-        var chosen = wanted()
-        device = chosen
-        if let unit = input.audioUnit, chosen != kAudioObjectUnknown {
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &chosen, UInt32(MemoryLayout<AudioObjectID>.size))
+        var device = wanted()
+        self.device = device
+        // The engine already opens the default input device: setting the same device again only makes it post a change.
+        if let unit = input.audioUnit, device != kAudioObjectUnknown, device != defaultDevice(kAudioHardwarePropertyDefaultInputDevice) {
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioObjectID>.size))
         }
+        let current = device
         // Say which input is used (its name, never content), once for each change.
-        let name = String((stringProperty(chosen, kAudioObjectPropertyName) ?? "").prefix(80))
-        let followed = chosen != defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        let name = String((stringProperty(current, kAudioObjectPropertyName) ?? "").prefix(80))
+        let followed = current != defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
         if !name.isEmpty, reported != "\(name)|\(followed)" {
             reported = "\(name)|\(followed)"
             wire.event(["event": "input", "name": name, "followed": followed])
@@ -369,6 +416,7 @@ final class Microphone {
         }
         do {
             try engine.start()
+            builds.append(Date())
             retry?.cancel()
             retry = nil
         } catch {
@@ -541,6 +589,7 @@ final class Tap {
 final class Watcher {
     private var lastProcesses = ""
     private var lastRoute = ""
+    private var lastInputs = ""
 
     func start() {
         let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -564,6 +613,9 @@ final class Watcher {
             "builtInMicrophone": input != kAudioObjectUnknown && builtIn(input),
         ]
         if let key = key(route), key != lastRoute { lastRoute = key; wire.event(route) }
+        // The devices that can record, so the person can pick one (names only).
+        let inputs: [String: Any] = ["event": "inputs", "list": inputDevices().map { ["id": $0.id, "name": $0.name] }]
+        if let key = key(inputs), key != lastInputs { lastInputs = key; wire.event(inputs) }
     }
 
     private func key(_ object: [String: Any]) -> String? {
@@ -581,27 +633,27 @@ final class Session {
     /// a stop or another capture, and then it must start nothing.
     private var generation = 0
 
-    func capture(scope: String, bundles: [String]) {
+    func capture(scope: String, bundles: [String], device: String? = nil) {
         stop()
         let current = generation
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
-            begin(current, scope: scope, bundles: bundles, microphone: true)
+            begin(current, scope: scope, bundles: bundles, device: device, microphone: true)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { granted in
-                DispatchQueue.main.async { self.begin(current, scope: scope, bundles: bundles, microphone: granted) }
+                DispatchQueue.main.async { self.begin(current, scope: scope, bundles: bundles, device: device, microphone: granted) }
             }
         default:
-            begin(current, scope: scope, bundles: bundles, microphone: false)
+            begin(current, scope: scope, bundles: bundles, device: device, microphone: false)
         }
     }
 
     /// Starts what the person allowed. The meeting does not need the microphone permission (it has its own,
     /// System Audio Recording), so a refusal of the microphone still leaves "Others" to transcribe.
-    private func begin(_ current: Int, scope: String, bundles: [String], microphone allowed: Bool) {
+    private func begin(_ current: Int, scope: String, bundles: [String], device: String?, microphone allowed: Bool) {
         guard current == generation else { return }
         if allowed {
-            let microphone = Microphone(bundles: scope == "apps" ? bundles : nil)
+            let microphone = Microphone(bundles: scope == "apps" ? bundles : nil, chosen: device)
             microphone.start()
             self.microphone = microphone
         } else {
@@ -632,7 +684,8 @@ func handle(_ command: [String: Any]) {
     switch command["cmd"] as? String {
     case "capture":
         let bundles = (command["bundles"] as? [String] ?? []).filter { $0.count <= 255 }
-        session.capture(scope: command["scope"] as? String ?? "apps", bundles: Array(bundles.prefix(32)))
+        let device = (command["device"] as? String).flatMap { $0.count <= 255 ? $0 : nil }
+        session.capture(scope: command["scope"] as? String ?? "apps", bundles: Array(bundles.prefix(32)), device: device)
     case "stop":
         session.stop()
     case "quit":

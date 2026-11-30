@@ -19,6 +19,13 @@ pub enum Channel {
     Meeting,
 }
 
+/// An input that can record: a stable id that the person's choice is kept by, and its name for display (never content).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputDevice {
+    pub id: String,
+    pub name: String,
+}
+
 /// A program that has audio open: the id of its application, and whether it listens or plays now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioProcess {
@@ -54,8 +61,9 @@ pub enum Source {
     Apps(Vec<String>),
     /// Everything the device plays, except this program.
     Everything,
-    /// The microphone alone: nothing of the meeting is captured. For the person who records their own voice.
-    Microphone,
+    /// The microphone alone: nothing of the meeting is captured. For the person who records their own voice. It names
+    /// the input the person chose (`InputDevice::id`), or `None` for the system's default.
+    Microphone(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +80,8 @@ pub enum Event {
     /// The programs that have audio open now. It comes when the list changes.
     Processes(Vec<AudioProcess>),
     Route(Route),
+    /// The inputs that can record now. It comes when the list changes, and once when the session starts.
+    Inputs(Vec<InputDevice>),
     /// The capture runs.
     Started,
     /// The adapter set a channel up again, for example because a headset joined. Some audio may be missing.
