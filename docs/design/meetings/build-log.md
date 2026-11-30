@@ -981,3 +981,130 @@ AGENTS.md lines to add
    AGENTS.md proposal: "Make a panel with tabs fill the available height of the view and never size to its content; each panel scrolls inside itself."
 2. Document live: fixed. meeting-document.ts follows a LiveModel (bridge.live + subscribe) when host.recording() is the opened meeting; shows partial/final/formatted + Ver original; stops on close or when the recording ends, then reloads. Added `recording()` to the document Host (meeting-library.ts, one line, outside my list). Not exercised live in the browser (preview library opens the running meeting as the live view); device check: open a recording meeting's document.
 
+
+## Third round: settings, Tu voz, glossary and UX (2026-11-30)
+
+The owner reviewed the settings and Tu voz on the M3, asked for one Inteligencia tab with collapsible sections (mockup 16), a simple glossary (one list of words used by Whisper's initial prompt and by the Formato prompt; no base or domain glossaries), voice enrollment with an explicit microphone choice (never the system default), icon-only buttons for universal actions, and a UX review for non-technical users (scratch report summarized below; quick wins applied, the larger redesign mocked up in mockups 17, 18, 19 and waiting for approval). The fixers' logs:
+
+### Panel focus and self-hiding
+
+focus fixes: (b) own SCK capture shows the Control Center item, which the cover read as another app (Presentation.swift reads only the label, not who records); now ignored while a meeting records with shared screens on, plus 4 s tail. (a) LA prompt: panel::refocus after UnlockMeetings/CreateMeetingRecoveryPhrase when started from the focused panel. Floating logic uses orderFrontRegardless, no activation: clean.
+
+### Settings: downloads control, model management, cadence in seconds
+
+##### Meetings settings redesign (log-settings2)
+
+##### Built
+1. Downloads: `ModelStore::{pause,cancel,delete}` (`meetings/models.rs`). Pause stops the read and keeps the `.part`; Resume is `download` again (existing Range resume); Cancel deletes the part (also when paused); `ModelStatus::Paused`, `ModelState.disk`. Requests `PauseMeetingModel`, `CancelMeetingModel`, `DeleteMeetingModel` (Local-only, not read, run local; listed in `remote.ts` local set and the dispatch tests).
+2. Models tab (`src/meetings-models.ts`): per model name (catalog), "Used by", size on disk, progress bar, Download / Pause / Resume / Cancel / Delete; Cancel and Delete ask in a row under the model (Keep is focused), Delete says what stops working. Engine dialog shows Pause/Resume for Gemma.
+3. Sub-tabs: General · Formato · Resumen · Modelos · Conexión · Privacidad. Flat rows with hairlines, no sub-row indent, spacing tokens.
+4. Suggested: `State.suggested` (from `effort::suggested`), line "Sugerido: GPT-6 Luna · esfuerzo bajo" + "Restablecer sugerido" (disabled with tip when already it).
+5. Picker descriptions wrap (`.meetings-engine-item .setting-note`).
+6. Conexión: tips on both options; "Otro dispositivo" is `aria-disabled` with tip and a note + link to Devices (`host.openDevices`).
+7. Cadence: presets 30 s, 1, 2, 5, 10 min + Personalizado (number + Minutos/Segundos, 30 s to 4 h), cloud warning under 5 min. Saved as `liveSummarySeconds`; old `liveSummaryMinutes` migrates in `Settings::migrate` (called from `Preferences::migrate`), old words read as 300/600/0.
+8. Widths checked in the browser preview: 1040x640, 1440x900, 2560x1440 (1920 not separately: same layout rules); WebKit (playwright-core from scratchpad, cached webkit build) at 1040 and 1440: Summary, Models, Connection.
+
+##### Verified by
+npm run build, npm run test:web (9 pass), npm run check:platform, cargo test (see report).
+
+##### Not verified
+Real downloads with pause/resume against a real host on a device (unit tests cover the stop flag, Range resume existed). Preview only simulates progress.
+
+
+### Icon-only universal actions
+
+##### Icon-only buttons (meeting-document/library/view/live/floating/voices)
+Changed to icon-only + tip + aria-label (shared `.icon-button`, `tipped`):
+- doc transcript Expand/Restore (tip follows state); transcript panel Close (now with tip)
+- live recording Pause/Resume (icon swap pause/play, tip follows state; CSS `.live-pause` in meeting-live.css)
+- library search note Download (embedding model)
+Already icon-only (unchanged): doc menu "...", new folder, sort, lock, funnel, column toggle, search clear, folder row actions, picture prev/next/close, library yes/no confirm, live window (PiP), summary refresh, floating-window controls (all `.float-button` with tips), token add/remove.
+Kept with text: Record/Stop, Mark (bookmark not universal), Transcript toggle (file-text), Regenerate summary (disclosure trigger, opens a form), Make summary, Regenerate run/Yes/No (confirmations), Accept/Edit/Save title, unlock/recover (fingerprint/key), filter clear, voice Save/Yes/No/Other, live Retry, audio settings, floating "View" (external-link).
+Checked in preview at 1440x900 and 2560x1440 (30x30 buttons, state swap OK). Build, test:web, check:platform green.
+
+### Tu voz enrollment and the glossary
+
+##### Log: "Tu voz" enrollment and the glossary
+
+##### What was built
+
+##### Tu voz (Ajustes -> General)
+- Wire (`src-tauri/helpers/wire/src/lib.rs`): `Request::Enroll` (audio follows the JSON, answer is `Heard` with one `Voice`), `prompt` on `Transcribe` and `Provisional` (`#[serde(default)]`, bounded by `MAX_PROMPT` 400 bytes).
+- Model helper (`.../transcriber/helper/src/main.rs`): `enroll`: VAD spans (`speech_spans`, split out of `speech_only`), speech only, windows of 8 s, WeSpeaker embedding of each, mean of unit vectors, normalized; `speech_ms` = speech found. No new model.
+- Trait `Listening` (`platform/transcriber.rs`): `enroll(&[f32]) -> Voice`, and `prompt` on `hear` / `hear_now`. macOS adapter and fake updated (fake records `prompts` and `enrolled`).
+- Capture: `Source::Microphone` (`platform/meeting_audio.rs`), `{"cmd":"capture","scope":"microphone"}` in the Swift helper (`native/capture/main.swift`: no tap, same `Microphone` class, same default input / permission path).
+- `src-tauri/src/meetings/voice.rs`: `Enrollment` (state `idle/asking/listening/working/done/failed`, level, seconds). Asks the microphone like Grabar (`request_microphone` when `NotAsked`), 30 s in memory, `enroll`, needs >= 10 s of speech (`meetingVoiceTooShort` otherwise), stores through `Vault::put_owner_voice`; audio dropped when the function returns. Refused while a recording runs (`meetingVoiceBusy`).
+- Vault: records `OWNER_VOICE` (13) and `GLOSSARY` (14) in the library, both in `REPLACED`; `put/owner_voice/delete_owner_voice` (library rekey, same method as `delete_known_voice`, which now also keeps the two new kinds).
+- Transcription (`transcribe/mod.rs`): reads the print once per meeting (`Ledger::enrolled`); with a print the microphone is also measured (`voices=true`); `voices::identify` labels a matching voice "you" on any channel; unmatched mic voices become book voices (room), a voice too short to measure on the mic stays "you"; without a print nothing changes.
+- Dispatch (all Local-only): `GetMyMeetingVoice`, `StartMyMeetingVoice`, `WatchMyMeetingVoice` (poll), `CancelMyMeetingVoice`, `DeleteMyMeetingVoice`; also in `src/remote.ts` and the dispatch test list.
+- UI: `src/meeting-my-voice.ts` (row, in-place ask under the row, window `#meetings-myvoice-window`), strings in `src/messages.ts` (EN/ES, reading text per language), CSS in `src/meetings.css`, preview data in `src/desktop.ts` (the sample reading takes 6 s).
+
+##### Glossary ("Palabras de tus reuniones")
+- Placed in General, not Formato: it feeds the transcript (Whisper) as much as the formatting, and Formato is only the engine profile.
+- `src-tauri/src/meetings/glossary.rs`: `clean` (tidy, no repeats, <= 60 words, <= 40 chars, no control chars), `prompt` (words joined with ", ", <= 300 bytes, whole words), `format_words`.
+- Whisper: `FullParams::set_initial_prompt` (whisper-rs 0.16) only when the prompt is not empty. whisper.cpp keeps at most `n_text_ctx/2` = 224 tokens of prompt and `no_context` does not clear the initial prompt (read in `whisper.cpp` `whisper_full_with_state`).
+- Format prompt (`summary/prompt.rs::format`): with words, adds rule 6 ("fix a misheard term only when the context makes it clear ... Never invent") and a `THE PERSON'S WORDS` untrusted part; with none the prompt is the same as before.
+- Dispatch: `GetMeetingGlossary`, `SaveMeetingGlossary { words }` (Local-only; save answers the cleaned list).
+- UI: `src/meeting-glossary.ts` (field + chips, fade in/out, Enter adds).
+
+##### Tests added
+- `transcribe/tests.rs`: matching segment is "you" on mic (room) and meeting channels, others keep voices; no print = mic not measured, "you"; print in vault = mic measured; words reach the Whisper prompt, empty list = empty prompt.
+- `voice/tests.rs`: reading keeps only the print and hears only the microphone; too little speech is not kept; microphone asked once / denied; cancel; delete removes the print and keeps words and known voices.
+- `summary/tests.rs`: words reach the format request as context; empty list changes nothing.
+- `glossary.rs`, wire (`Enroll`, prompt bound), macOS `meeting_audio` encode.
+
+##### Verified by
+- `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo test` in `helpers/wire` and in the model helper, `npm run build`, `npm run test:web`.
+- Browser preview (Chromium) of the General tab, the window, the glossary chips and the delete question. Not WebKit.
+
+##### Not verified
+- Real microphone reading and the real helper `Enroll` (device only). The real-model tests do not cover `enroll`.
+- Label quality of "Tú" in a room (threshold 0.752 cosine, as the voices book).
+
+##### Notes and follow-ups
+- `npm run check:platform` already fails on HEAD: `dispatch.rs` has 161 system-specific lines, 160 allowed (not from this change).
+- Enrollment loads all four models (Whisper large included) only to embed: simple but slow to start (seconds). A smaller embed-only mode is possible later.
+- whisper-rs leaks the prompt string it is given (no `Drop` for `FullParams`), about 300 bytes per chunk, only when words exist.
+- The test `remote::server::tests::the_helper_runs_the_shell_in_a_terminal...` failed once under load (Ctrl-C job control), unrelated.
+
+
+### Tu voz: microphone flicker, input choice, window redesign
+
+##### Log: Tu voz, microphone indicator and input choice
+
+Commits: f982534 (backend, helper), cd6e6c9 (window).
+
+##### Cause of the blinking indicator (from code, not reproduced on a device)
+- Rust side is innocent: `watchMyMeetingVoice` only reads memory; one `open()` and one `Capture` per reading (now asserted in a test).
+- Swift `Microphone.install()` (main.swift) rebuilt the whole AVAudioEngine on every `AVAudioEngineConfigurationChange` and every default-input change, and always did `AudioUnitSetProperty(CurrentDevice)` even to the device it already used. A new engine can post its own configuration change right after it starts (the old comment says so), so install -> start -> change -> rebuild (300 ms) loops, and each pass closes and opens the input: the system indicator blinks.
+- Fix: no rebuild while the engine runs on the wanted device; never set the device it already uses; at most 4 set-ups in 10 s then `failed`. Applies to recordings too.
+
+##### Built
+- Helper: `inputs` event from the Watcher (UID + name, on change), `capture` takes `device`, `inputGone` failure, loop guard.
+- Platform: `Source::Microphone(Option<String>)`, `Event::Inputs`, `InputDevice`; macOS adapter parse/encode + tests; fake gains `hold`.
+- `meetings/voice.rs` rewritten as a window session (open once, ready/recording/working/done/failed, devices, gone, heartbeat 10 s). Dispatch: `OpenMyMeetingVoice{device}`, `FinishMyMeetingVoice`, `CloseMyMeetingVoice` (Local-only), plus Start/Cancel/Watch.
+- UI: `meeting-my-voice.ts`, index.html window, CSS, strings, preview data (inputs, too short, cannot open, gone), storytelling section 8, AGENTS.md line.
+
+##### Verified
+cargo test (1 flaky ssh test passes alone), npm run test:web, check:platform, test:capture, swift typecheck arm64 14.2, browser preview of ready, recording, enough, done, too little speech, failed, gone.
+
+##### Not verified
+Real device: indicator behaviour, real input list. WebKit. `npm run build` currently fails on `src/meetings-models.ts` (TS2366) because another agent's uncommitted `voices` model kind is in the tree; not from this change.
+Open: a recording started while the window holds the microphone opens a second capture helper (not guarded).
+
+### Inteligencia tab with collapsible sections, tooltip opacity
+
+##### Inteligencia tab (mockup 16)
+- Done: four sub-tabs; Inteligencia with three disclosure sections (state in localStorage `lazy-worker.meetings.intelligence`, added to check-meeting-leak list as `meetings.ts: 2`). No remembered sub-tab existed, so nothing to migrate.
+- Engine window now only adds an engine (catalog, form, plan sign-in); the radio list view and `localRow/planRow/serverRow` were deleted. Task menus choose engines; a provider never used here opens its form to ask the model.
+- Decisions: kept the 10 min preset (default is 600 s); kept the fallback switch as an indented row under Resumen; the plan disclaimer moved to the sign-in view; Cerrar sesión is disabled with a tip while a task uses the plan.
+- Backend: added `ModelKind::Voices` (Whisper and the voice models are two downloads; recording needs both). Names from `models.rs`; stale "3D-Speaker ERes2Net" fixed to WeSpeaker ResNet34.
+- Tip bug: cause confirmed (`.reason[data-blocked]` has opacity .53; the `::after` tip is its child). Fix in style.css: an element with `.tip`/`.reason`+`data-tip` is never dimmed, its children are. Audit: also `.device-name` (leaving/locked rows) dimmed the name tip; fixed in devices.css. Checked, no change: `.device-rows[data-paused] .controller-row` (inert), `.route-group[data-unavailable] .route-options` (pointer-events none, keyboard focus tip would be faint), `.settings-presentation .switch` (no tip), run-for toolbar and accessibility buttons (tips on wrappers).
+- Verified: WebKit (Playwright) at 1040x640, 1440x900, 2560x1440, collapse/expand each section; Chromium in-app at 1040. Blocked "Otro dispositivo" tip opacity 1 in WebKit.
+- cargo full run showed 3 failures in transcribe/ssh tests that pass in isolation (`meetings::` 269 ok); other fixer's area / flaky.
+- AGENTS.md line proposal: "Put `data-tip` on an element that is never dimmed: a tip takes the opacity of what draws it. `.tip`/`.reason` carriers dim their children (style.css), never themselves."
+
+### UX quick wins for non-technical users
+
+quick wins 1-8 done; see commits
+

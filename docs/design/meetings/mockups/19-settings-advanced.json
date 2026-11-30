@@ -1,0 +1,13 @@
+{
+  "request": "Real screenshot of the Lazy Worker macOS app, dark theme. Keep exactly the same window chrome, left sidebar, 'Reuniones' title header with the Grabar button, fonts, colors (terracotta accent), row style and spacing as the reference images. All text in Spanish exactly as quoted, crisp, nothing cut off. For a non-technical person: plain words, one clear action per screen. Under the title, the section tabs 'Reuniones' and 'Ajustes' (Ajustes selected), then ONE sub-tab bar with four tabs with icons: 'General', 'Resúmenes', 'Privacidad', 'Avanzado' (selected, terracotta). Below, a flat panel with four collapsible sections, each a small uppercase gray label with a chevron, hairline rows. Section 'DESCARGAS' (open): a gray summary line 'Necesario: 1,7 GB · listo. Opcional: 11,3 GB.'; rows: microphone icon 'Transcripción' gray 'Necesario · Whisper large-v3 turbo · 1,6 GB' green 'Listo'; voices icon 'Separar voces' gray 'Necesario · pyannote 3.0 · WeSpeaker · 50 MB' green 'Listo'; monitor icon 'Pantallas compartidas' gray 'Opcional · Qwen3-VL 4B · YuNet · 3,0 GB' outline button 'Descargar'; search icon 'Buscar por significado' gray 'Opcional · EmbeddingGemma · 334 MB' outline button 'Descargar'; chip icon 'Resúmenes sin internet' gray 'Opcional · Gemma 4 E4B · 8,0 GB' outline button 'Descargar'. Section 'MODELO Y ESFUERZO' (open): row 'Resumen' with three compact menus 'ChatGPT' 'GPT-6.2 Sol' 'Bajo' and a small circular-arrow icon; row 'Ordenar el texto' with 'ChatGPT' 'GPT-6 Luna' 'Bajo' and the same icon. Section 'PALABRAS Y VOCES' (collapsed). Section 'CONEXIÓN' (collapsed).",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ux/03-settings-intelligence.png",
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ux/04-settings-connection.png"
+  ],
+  "size": "2000x1250",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-30T16:56:26"
+}

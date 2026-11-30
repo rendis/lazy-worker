@@ -1,0 +1,13 @@
+{
+  "request": "Real screenshot of the Lazy Worker macOS app, dark theme. Keep exactly the same window chrome, left sidebar, 'Reuniones' title header with the Grabar button, fonts, colors (terracotta accent), row style and spacing as the reference images. All text in Spanish exactly as quoted, crisp, nothing cut off. For a non-technical person: plain words, one clear action per screen. The content area under the Reuniones title shows a centered guided setup card (no other content), about 760 px wide, with a thin step indicator at its top: six small dots, the second filled terracotta, and the text 'Paso 2 de 6'. Card title, large: 'Quién hace los resúmenes'. One gray line under it: 'La transcripción siempre se hace en tu dispositivo. Para el resumen elige una opción; la puedes cambiar después.' Then three big selectable option cards stacked vertically with an icon at left, a bold title and one gray line, the first one selected with a terracotta outline and a check: 1) OpenAI mark, 'Mi plan de ChatGPT', 'Inicia sesión con tu cuenta. Recomendado si ya pagas ChatGPT.'; 2) key icon, 'Una clave de otro servicio', 'OpenRouter, Gemini, Anthropic u otro. Pega la clave y listo.'; 3) laptop icon, 'Solo en este dispositivo', 'Sin internet. Descarga 8 GB y es más lento.'. At the bottom of the card, left a text button 'Saltar por ahora', right a terracotta button 'Continuar'.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ux/01-empty-library.png",
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/.claude/ux/06-engine-add.png"
+  ],
+  "size": "2000x1250",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-30T16:56:15"
+}

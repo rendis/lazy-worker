@@ -1,0 +1,10 @@
+{
+  "request": "Keep the whole image exactly as it is (window chrome, sidebar, header, tabs style, fonts, sizes, colors, row style). Change only: the selected sub-tab is now 'Resúmenes' (terracotta) and 'Avanzado' is unselected. Replace everything below the sub-tab bar with these hairline rows, same row style as the image (line icon at left, bold title, gray line under it, control at right): 1) green check-circle icon 'Los resúmenes están listos', gray 'Usan tu plan de ChatGPT.', outline button 'Cambiar'. 2) sparkles icon 'Quién hace los resúmenes', gray 'Tu plan de ChatGPT · GPT-6.2 Sol', compact menu 'ChatGPT'. 3) clock icon 'Cada cuánto se actualiza el resumen', gray 'Mientras la reunión sigue.', segmented control '30 s' '1 min' (selected terracotta) '5 min' 'Solo al final'. 4) list icon 'Ordenar el texto en vivo', gray 'Pone puntos, mayúsculas y corrige palabras mal oídas.', a switch turned on (terracotta). 5) pencil icon 'Cómo quieres el resumen', gray 'Puedes pedirle más detalle o otro estilo.', outline button 'Editar'. Then a quiet gray line with a small chevron: 'Modelos, esfuerzo y opciones técnicas están en Avanzado'. Empty space below. All text in Spanish exactly as quoted.",
+  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/meetings/mockups/19-settings-advanced.png",
+  "select": null,
+  "references": [],
+  "size": null,
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-30T16:58:26"
+}
