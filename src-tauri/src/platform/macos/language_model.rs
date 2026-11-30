@@ -7,22 +7,21 @@ use crate::platform::{
     language_model::{Completion, Embedding, LanguageModel, Part, Writing},
     Code, UNSUPPORTED,
 };
+use super::helper_link::Link;
 use meetings_wire::{
     llm::{read_answer, write_request, LlmAnswer, LlmRequest, MAX_EMBED_TEXTS, MAX_OUTPUT_TOKENS},
-    read_frame, ANSWER, FIRST_MODEL_FD,
+    FIRST_MODEL_FD,
 };
 use std::{
     fs::File,
-    io::BufReader,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::process::CommandExt,
     },
     path::PathBuf,
-    process::{Child, ChildStdin, Stdio},
-    sync::{mpsc, Arc},
-    thread,
-    time::{Duration, Instant},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
 };
 
 pub const FAILED: Code = "meetingsEngineFailed";
@@ -35,7 +34,6 @@ const LOAD_WAIT: Duration = Duration::from_secs(180);
 const WRITE_WAIT: Duration = Duration::from_secs(900);
 /// A batch of texts to embed takes a second at most. A helper that takes longer is stuck.
 const EMBED_WAIT: Duration = Duration::from_secs(120);
-const END_WAIT: Duration = Duration::from_secs(2);
 
 pub fn adapter() -> Arc<dyn LanguageModel> {
     Arc::new(Helper)
@@ -90,61 +88,40 @@ fn start(model: File, mode: Option<&str>) -> Result<Session, Code> {
             Ok(())
         });
     }
-    let mut child = command.spawn().map_err(|_| LOAD_FAILED)?;
+    let child = command.spawn().map_err(|_| LOAD_FAILED)?;
     drop(held);
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+    let mut link = Link::new(child, |payload| read_answer(payload).ok()).map_err(|mut child| {
         let _ = child.kill();
-        return Err(LOAD_FAILED);
-    };
-    let (sender, answers) = mpsc::sync_channel(1);
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        while let Ok(Some((kind, payload))) = read_frame(&mut reader) {
-            let Some(Ok(answer)) = (kind == ANSWER).then(|| read_answer(&payload)) else { return };
-            if sender.send(answer).is_err() {
-                return;
-            }
+        LOAD_FAILED
+    })?;
+    match link.first(LOAD_WAIT) {
+        Some(LlmAnswer::Ready { sandboxed: true }) => Ok(Session { link }),
+        Some(LlmAnswer::Ready { sandboxed: false }) => {
+            link.stop(frame(&LlmRequest::Quit).unwrap_or_default());
+            Err(UNSAFE)
         }
-    });
-    let session = Session { stdin: Some(stdin), answers, child };
-    match session.answers.recv_timeout(LOAD_WAIT) {
-        Ok(LlmAnswer::Ready { sandboxed: true }) => Ok(session),
-        Ok(LlmAnswer::Ready { sandboxed: false }) => Err(UNSAFE),
         _ => Err(LOAD_FAILED),
     }
 }
 
 struct Session {
-    stdin: Option<ChildStdin>,
-    answers: mpsc::Receiver<LlmAnswer>,
-    child: Child,
+    link: Link<LlmAnswer>,
 }
 
-impl Session {
-    fn stop(&mut self) {
-        if let Some(mut pipe) = self.stdin.take() {
-            let _ = write_request(&mut pipe, &LlmRequest::Quit);
-        }
-        let started = Instant::now();
-        while started.elapsed() < END_WAIT {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+/// One request as the frame that goes down the pipe.
+fn frame(request: &LlmRequest) -> Result<Vec<u8>, Code> {
+    let mut bytes = Vec::new();
+    write_request(&mut bytes, request).map_err(|_| FAILED)?;
+    Ok(bytes)
 }
 
 impl Writing for Session {
     fn complete(&mut self, parts: &[Part], max_tokens: u32) -> Result<Completion, Code> {
-        let pipe = self.stdin.as_mut().ok_or(FAILED)?;
         let request = LlmRequest::Complete { parts: parts.to_vec(), max_tokens: max_tokens.min(MAX_OUTPUT_TOKENS) };
-        write_request(pipe, &request).map_err(|_| FAILED)?;
-        match self.answers.recv_timeout(WRITE_WAIT) {
-            Ok(LlmAnswer::Done { text, prompt_tokens, output_tokens }) => Ok(Completion { text, prompt_tokens, output_tokens }),
-            Ok(LlmAnswer::Failed { code }) => Err(if code == "meetingsEngineTooLong" { "meetingsEngineTooLong" } else { FAILED }),
+        // A helper that does not answer in time is killed by the link, and the caller opens a new session.
+        match self.link.ask(frame(&request)?, WRITE_WAIT) {
+            Some(LlmAnswer::Done { text, prompt_tokens, output_tokens }) => Ok(Completion { text, prompt_tokens, output_tokens }),
+            Some(LlmAnswer::Failed { code }) => Err(if code == "meetingsEngineTooLong" { "meetingsEngineTooLong" } else { FAILED }),
             _ => Err(FAILED),
         }
     }
@@ -157,10 +134,8 @@ impl Embedding for Session {
         }
         let mut vectors = Vec::with_capacity(texts.len());
         for chunk in texts.chunks(MAX_EMBED_TEXTS) {
-            let pipe = self.stdin.as_mut().ok_or(FAILED)?;
-            write_request(pipe, &LlmRequest::Embed { texts: chunk.to_vec() }).map_err(|_| FAILED)?;
-            match self.answers.recv_timeout(EMBED_WAIT) {
-                Ok(LlmAnswer::Embedded { dim, vectors: flat }) if flat.len() == dim as usize * chunk.len() => {
+            match self.link.ask(frame(&LlmRequest::Embed { texts: chunk.to_vec() })?, EMBED_WAIT) {
+                Some(LlmAnswer::Embedded { dim, vectors: flat }) if flat.len() == dim as usize * chunk.len() => {
                     vectors.extend(flat.chunks(dim as usize).map(<[f32]>::to_vec));
                 }
                 _ => return Err(FAILED),
@@ -173,6 +148,6 @@ impl Embedding for Session {
 impl Drop for Session {
     /// A helper that does not end when asked is killed. Its model goes with it.
     fn drop(&mut self) {
-        self.stop();
+        self.link.stop(frame(&LlmRequest::Quit).unwrap_or_default());
     }
 }
