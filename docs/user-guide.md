@@ -391,7 +391,7 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 
 ## Notifications
 
-The bell at the right of the title bar shows what is new or waiting for you: messages and files from the mailbox, problems that a view reports, a device that stopped controlling this one, and a new version. Its badge counts them. The menu bar icon shows a dot at its top right, and its menu has a line that opens the bell. While a tool runs, the key of the icon turns terracotta.
+The bell at the right of the title bar shows what is new or waiting for you: messages and files from the mailbox, problems that a view reports, remote access that accepts passwords, a device that stopped controlling this one, and a new version. Its badge counts them. The menu bar icon shows a dot at its top right, and its menu has a line that opens the bell. While a tool runs, the key of the icon turns terracotta.
 
 The bell is not a history: it shows how things are now, and you never need to clear it. News goes away once you have seen it, when you close the bell, or when you open its place (for example the mailbox of that device). Something that is still true stays until it ends: a problem goes when it is fixed, and a new version has one item, for the newest version, which goes once you update. **Clear all** empties the bell after you confirm.
 

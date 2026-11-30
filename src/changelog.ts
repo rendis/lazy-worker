@@ -14,8 +14,10 @@ export const releases: readonly Release[] = [
     version: "0.9.2",
     date: "2026-11-30",
     changes: [
-      { en: "When remote access is on but any password can log in, its button says Protect remote access instead of Turn on.",
-        es: "Cuando el acceso remoto está encendido pero cualquier contraseña puede entrar, su botón dice Proteger el acceso remoto en vez de Activar." },
+      { en: "When remote access is on but any password can log in, its button says Protect remote access, with a shield, instead of Turn on.",
+        es: "Cuando el acceso remoto está encendido pero cualquier contraseña puede entrar, su botón dice Proteger el acceso remoto, con un escudo, en vez de Activar." },
+      { en: "The bell warns while remote access accepts passwords, and takes you to Access. The warning goes once it is protected or off.",
+        es: "La campana avisa mientras el acceso remoto acepta contraseñas y te lleva a Acceso. El aviso se va cuando lo proteges o lo apagas." },
     ],
   },
   {
