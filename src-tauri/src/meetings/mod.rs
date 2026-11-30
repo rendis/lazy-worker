@@ -275,6 +275,10 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().cancel();
             Ok(Value::Null)
         }
+        PollMeetingPlanSignIn => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().poll_now();
+            Ok(Value::Null)
+        }
         SignOutMeetingPlan { plan } => {
             controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().sign_out(plan);
             Ok(Value::Null)

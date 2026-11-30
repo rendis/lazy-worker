@@ -21,7 +21,7 @@ pub mod prompt;
 
 use super::{
     engine::{Engines, Writer, TOO_LONG},
-    settings::{Engine as Choice, LiveSummary, Settings},
+    settings::{Engine as Choice, Settings},
     transcribe,
     vault::{Segment, Vault},
 };
@@ -115,12 +115,8 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn period(live: LiveSummary) -> Option<Duration> {
-    match live {
-        LiveSummary::Every5 => Some(Duration::from_secs(5 * 60)),
-        LiveSummary::Every10 => Some(Duration::from_secs(10 * 60)),
-        LiveSummary::AtEnd | LiveSummary::OnDemand => None,
-    }
+fn period(minutes: u32) -> Option<Duration> {
+    (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
 }
 
 impl Summaries {
@@ -256,7 +252,7 @@ impl Summaries {
                 let mut state = track.state.lock().unwrap();
                 (std::mem::take(&mut state.request), state.last_summary.elapsed(), state.segments.keys().any(|id| !state.summarized.contains(id)))
             };
-            if request || (fresh && period(settings.live_summary).is_some_and(|every| since >= every)) {
+            if request || (fresh && period(settings.live_summary_minutes).is_some_and(|every| since >= every)) {
                 if !own_engine {
                     let _ = self.format(meeting, track);
                 }

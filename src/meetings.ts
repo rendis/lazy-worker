@@ -143,9 +143,25 @@ export function mountMeetings(host: Host) {
       () => settings.floatingMode, floatingMode => change(current => ({ ...current, floatingMode }))).root);
 
     const live = row("history", "meetingsLiveSummary", "meetingsLiveSummaryNote");
-    live.root.append(choice(live.label, [
-      ["every5", "meetingsEvery5", "clock"], ["every10", "meetingsEvery10", "clock"], ["atEnd", "meetingsAtEnd", "check"], ["onDemand", "meetingsOnDemand", "hand"],
-    ] as const, () => settings.liveSummary, liveSummary => change(current => ({ ...current, liveSummary }))).root);
+    // Off, or an interval in minutes. "Actualizar resumen" and the end of the meeting update the summary either way.
+    let lastInterval = 10;
+    const minutes = h("input", { class: "field run-for-duration", type: "number", min: "1", max: "240", step: "1", inputmode: "numeric", "aria-label": "Minutes" });
+    const unit = bind(h("span", { class: "setting-note" }), "runForMinutes");
+    const setMinutes = (value: number) => change(current => ({ ...current, liveSummaryMinutes: value }));
+    minutes.addEventListener("change", () => {
+      const value = Math.min(240, Math.max(1, Math.round(minutes.valueAsNumber) || lastInterval));
+      lastInterval = value;
+      minutes.value = String(value);
+      setMinutes(value);
+    });
+    const liveChoice = choice(live.label, [["off", "meetingsLiveOff", "hand"], ["every", "meetingsLiveEvery", "timer"]] as const,
+      () => (settings.liveSummaryMinutes > 0 ? "every" : "off"), value => setMinutes(value === "off" ? 0 : lastInterval));
+    renders.push(() => {
+      if (settings.liveSummaryMinutes > 0) lastInterval = settings.liveSummaryMinutes;
+      if (document.activeElement !== minutes) minutes.value = String(lastInterval);
+      minutes.disabled = !enabled || settings.liveSummaryMinutes === 0;
+    });
+    live.root.append(h("div", { class: "meetings-end" }, liveChoice.root, h("div", { class: "run-for-timer" }, minutes, unit)));
 
     const screens = row("monitor", "meetingsSharedScreens", "meetingsSharedScreensNote", undefined, "label");
     screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens }))));
@@ -179,7 +195,7 @@ export function mountMeetings(host: Host) {
   const cloudNote = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), bind(h("span"), "meetingsCloudNote"));
   {
     const transcription = row("mic", "meetingsTranscription", "meetingsTranscriptionNote");
-    dynamicNote(transcription.note!, "meetingsTranscriptionNote", () => ({ size: size(state?.models.transcription.bytes ?? 0) }));
+    dynamicNote(transcription.note!, "meetingsTranscriptionNote", () => ({ size: size(state?.models.transcription.bytes ?? 0), model: state?.models.transcription.name ?? "" }));
     const status = h("span", { class: "meetings-model-status" });
     const download = action("download", "meetingsDownload", async () => {
       await desktop.downloadMeetingModel("transcription");
@@ -215,7 +231,7 @@ export function mountMeetings(host: Host) {
     });
 
     const fallback = row("shield-check", "meetingsFallback", "meetingsFallbackNote");
-    dynamicNote(fallback.note!, "meetingsFallbackNote", () => ({ size: size(state?.models.local.bytes ?? 0) }));
+    dynamicNote(fallback.note!, "meetingsFallbackNote", () => ({ size: size(state?.models.local.bytes ?? 0), model: state?.models.local.name ?? "" }));
     const localReady = () => state?.models.local.status === "ready";
     const downloadLocal = action("download", "meetingsDownload", () => desktop.downloadMeetingModel("local"));
     renders.push(() => {
@@ -227,7 +243,7 @@ export function mountMeetings(host: Host) {
 
     // The model that finds meetings by meaning: it runs on this device, and its index stays in the vault.
     const search = row("search", "meetingsSearchModel", "meetingsSearchModelNote");
-    dynamicNote(search.note!, "meetingsSearchModelNote", () => ({ size: size(state?.models.embedding.bytes ?? 0) }));
+    dynamicNote(search.note!, "meetingsSearchModelNote", () => ({ size: size(state?.models.embedding.bytes ?? 0), model: state?.models.embedding.name ?? "" }));
     const searchStatus = h("span", { class: "meetings-model-status", "aria-live": "polite" });
     const downloadSearch = action("download", "meetingsDownload", async () => {
       await desktop.downloadMeetingModel("embedding");
@@ -392,7 +408,7 @@ export function mountMeetings(host: Host) {
 
   function engineLabel(engine: MeetingEngine): [string, string] {
     switch (engine.kind) {
-      case "local": return ["cpu", t("meetingsEngineLocal")];
+      case "local": return ["cpu", `${t("meetingsEngineLocal")} · ${state?.models.local.name ?? ""}`];
       case "plan": return engine.plan === "chatgpt" ? ["message-square", t("meetingsEngineChatgpt")] : ["bot", t("meetingsEngineCopilot")];
       case "provider": return ["server", fill(t("meetingsEngineProvider"), { name: servers.find(server => server.id === engine.server)?.name ?? engine.server, model: engine.model })];
     }

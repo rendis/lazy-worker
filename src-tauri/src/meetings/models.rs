@@ -120,6 +120,16 @@ pub const EMBEDDING: Item = Item {
 
 pub const EMBEDDING_FILES: [&Item; 1] = [&EMBEDDING];
 
+/// The names of the models behind each row, one source for every place that shows them. Transcription stands for the
+/// four files of `TRANSCRIPTION`.
+pub fn name(kind: ModelKind) -> &'static str {
+    match kind {
+        ModelKind::Transcription => "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD",
+        ModelKind::Local => "Gemma 4 E4B",
+        ModelKind::Embedding => "EmbeddingGemma 300M",
+    }
+}
+
 fn items(kind: ModelKind) -> &'static [&'static Item] {
     match kind {
         ModelKind::Transcription => &TRANSCRIPTION,
@@ -188,7 +198,7 @@ impl ModelStore {
             _ if self.has(kind) => (ModelStatus::Ready, bytes),
             _ => (ModelStatus::Missing, 0),
         };
-        ModelState { status, bytes, done, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
+        ModelState { name: name(kind), status, bytes, done, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
     }
 
     pub fn state(&self) -> Models {

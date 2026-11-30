@@ -25,15 +25,28 @@ pub enum FloatingMode {
     Both,
 }
 
-/// When the running summary updates by itself. "Actualizar resumen" always updates it now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LiveSummary {
-    Every5,
-    #[default]
-    Every10,
-    AtEnd,
-    OnDemand,
+/// The longest interval of the running summary, in minutes.
+pub const LIVE_SUMMARY_MAX: u32 = 240;
+
+/// The running summary used to be a choice of words. A file that still has one reads as the nearest interval: "every5"
+/// and "every10" as 5 and 10 minutes, "atEnd" and "onDemand" as off (the final summary and "Actualizar resumen" work
+/// either way, so both meant the same).
+fn live_minutes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Minutes(u32),
+        Old(String),
+    }
+    match Saved::deserialize(deserializer)? {
+        Saved::Minutes(minutes) => Ok(minutes),
+        Saved::Old(old) => match old.as_str() {
+            "every5" => Ok(5),
+            "every10" => Ok(10),
+            "atEnd" | "onDemand" => Ok(0),
+            _ => Err(serde::de::Error::custom("unknown live summary")),
+        },
+    }
 }
 
 /// The language of the summary. The transcript keeps the language of each phrase either way.
@@ -126,7 +139,9 @@ pub struct Settings {
     // General
     pub on_start: OnStart,
     pub floating_mode: FloatingMode,
-    pub live_summary: LiveSummary,
+    /// Minutes between the updates of the running summary; 0 is off (only "Actualizar resumen" and the end update it).
+    #[serde(alias = "liveSummary", deserialize_with = "live_minutes")]
+    pub live_summary_minutes: u32,
     /// Keep pictures of shared screens. Never of people.
     pub shared_screens: bool,
     /// Read the highlighted name on the meeting window to propose voice names.
@@ -153,7 +168,7 @@ impl Default for Settings {
         Self {
             on_start: OnStart::default(),
             floating_mode: FloatingMode::default(),
-            live_summary: LiveSummary::default(),
+            live_summary_minutes: 10,
             shared_screens: true,
             propose_names: true,
             summary_language: SummaryLanguage::default(),
@@ -177,6 +192,9 @@ impl Settings {
     /// checked where it is used (S5), because it can go away later.
     pub fn validate(&self) -> Result<(), &'static str> {
         self.engine.validate()?;
+        if self.live_summary_minutes > LIVE_SUMMARY_MAX {
+            return Err("saveFailed");
+        }
         if let Output::Device { device } = &self.output {
             word(device)?;
         }
@@ -213,7 +231,7 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.on_start, OnStart::Ask);
         assert_eq!(settings.floating_mode, FloatingMode::Both);
-        assert_eq!(settings.live_summary, LiveSummary::Every10);
+        assert_eq!(settings.live_summary_minutes, 10);
         assert!(settings.shared_screens && settings.propose_names);
         assert_eq!(settings.summary_language, SummaryLanguage::AsSpoken);
         assert_eq!(settings.spoken_language, SpokenLanguage::Auto);
@@ -241,8 +259,16 @@ mod tests {
         assert_eq!(value["engine"], json!({"kind": "provider", "server": "p-kimi", "model": "kimi-k2"}));
         assert_eq!(value["keepTranscripts"], "days7");
         assert_eq!(value["spokenLanguage"], "mixed");
-        assert_eq!(value["liveSummary"], "every10");
+        assert_eq!(value["liveSummaryMinutes"], 10);
         assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), chosen);
+    }
+
+    #[test]
+    fn an_old_running_summary_choice_reads_as_the_nearest_interval() {
+        let read = |old: &str| serde_json::from_value::<Settings>(json!({"liveSummary": old})).unwrap().live_summary_minutes;
+        assert_eq!((read("every5"), read("every10"), read("atEnd"), read("onDemand")), (5, 10, 0, 0));
+        assert_eq!(serde_json::from_value::<Settings>(json!({"liveSummaryMinutes": 0})).unwrap().live_summary_minutes, 0);
+        assert!(Settings { live_summary_minutes: LIVE_SUMMARY_MAX + 1, ..Settings::default() }.validate().is_err());
     }
 
     #[test]
