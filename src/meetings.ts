@@ -565,9 +565,8 @@ export function mountMeetings(host: Host) {
 
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
-  const settingsCard = h("div", { class: "settings-preferences meetings-card" });
   const settingsTabs = tabset({
-    id: "meetings-settings", label: t("meetingsTabSettings"), translate: t, natural: true,
+    id: "meetings-settings", label: t("meetingsTabSettings"), translate: t,
     tabs: [
       { id: "general", title: "settingsGeneral", panel: general, icon: "settings" },
       { id: "intelligence", title: "meetingsTabIntelligence", panel: intelligence, icon: "sparkles" },
@@ -575,7 +574,6 @@ export function mountMeetings(host: Host) {
       { id: "privacy", title: "settingsPrivacy", panel: privacy, icon: "shield" },
     ],
   });
-  settingsCard.append(settingsTabs.bar, settingsTabs.panels);
 
   // While a meeting runs, "En curso" in the library shows the live view. A window that controls another device never
   // shows it: the live text belongs to the person at the device.
@@ -592,7 +590,7 @@ export function mountMeetings(host: Host) {
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
     settings: () => settings, live,
   });
-  const settingsPanel = h("div", { class: "meetings-settings" }, settingsCard);
+  const settingsPanel = h("div", { class: "meetings-settings" }, settingsTabs.bar, settingsTabs.panels);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   settingsPanel.hidden = host.remote;
   const tabs = tabset({
