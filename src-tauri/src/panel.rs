@@ -233,6 +233,17 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
     crate::reveal::show(&window(app)?)
 }
 
+/// After a system prompt that the person started from the panel (Touch ID, the account password), brings the panel
+/// back to the front. The prompt took the focus, and macOS gives it to the previous regular app when it closes,
+/// because this is a menu bar app. It goes through `show`, so a hidden panel stays hidden and a panel that has
+/// not painted yet waits.
+pub fn refocus(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = show(&handle);
+    });
+}
+
 pub fn hide_for_presentation(app: &AppHandle) -> tauri::Result<bool> {
     let panel = window(app)?;
     let visible = panel.is_visible()?;

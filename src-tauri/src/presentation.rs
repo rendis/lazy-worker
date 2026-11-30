@@ -40,6 +40,8 @@ struct Watch {
     // Dropping it ends the watch.
     _guard: Box<dyn platform::Watching>,
     session: Arc<()>,
+    /// The last thing told to the watch about this app's own capture.
+    own: bool,
 }
 
 pub fn refresh(app: &AppHandle) {
@@ -54,6 +56,7 @@ fn update(app: &AppHandle) {
     };
     let preferences = tools.activity.preferences();
     let recording = tools.meetings.recorder().recording().is_some();
+    let own = captures_itself(recording, &preferences.meetings);
     drop(tools);
     let want = Want { everything: preferences.hide_while_sharing, meetings: preferences.meetings.hide_on_capture && recording };
 
@@ -71,6 +74,13 @@ fn update(app: &AppHandle) {
             Err(error) => eprintln!("Could not start the presentation monitor: {error}"),
         }
     }
+    // The item of the system cannot say who captures: while this app reads shared screens, it is ignored.
+    if let Some(watch) = presentation.watch.as_mut() {
+        if watch.own != own {
+            watch._guard.own_capture(own);
+            watch.own = own;
+        }
+    }
     // A meeting window that is not covered by the system either: its pictures never reach a capture of the screen.
     floating::protect(app, preferences.meetings.hide_on_capture);
     if presentation.main_protected != want.meetings {
@@ -78,6 +88,13 @@ fn update(app: &AppHandle) {
         set_main_protected(app, want.meetings);
     }
     presentation.update_visibility(app);
+}
+
+/// Whether this app captures the screen itself: while a meeting records (paused or not) and its shared screens or
+/// names from them are on, the capture helper holds a ScreenCaptureKit stream, which the system shows as "Screen
+/// Recording is in use". The cover must not take that for another program.
+fn captures_itself(recording: bool, settings: &crate::meetings::Settings) -> bool {
+    recording && (settings.shared_screens || settings.propose_names)
 }
 
 /// Whether the panel is hidden or about to be. A page that paints then waits (`reveal`), and the tray does not show it.
@@ -107,7 +124,7 @@ fn start(app: &AppHandle) -> Result<Watch, platform::Code> {
         let hidden = event.map(|cover| cover == platform::Cover::Covered);
         dispatch(&handle, &reader_session, hidden);
     }))?;
-    Ok(Watch { _guard: guard, session })
+    Ok(Watch { _guard: guard, session, own: false })
 }
 
 fn dispatch(app: &AppHandle, session: &Arc<()>, hidden: Option<bool>) {
@@ -194,5 +211,14 @@ mod tests {
         assert!(state.covering());
         state.hidden = false;
         assert!(!state.covering());
+    }
+
+    #[test]
+    fn the_app_reads_its_own_capture_only_while_a_meeting_records_with_screens_on() {
+        let on = crate::meetings::Settings { shared_screens: true, propose_names: false, ..Default::default() };
+        let off = crate::meetings::Settings { shared_screens: false, propose_names: false, ..Default::default() };
+        assert!(captures_itself(true, &on));
+        assert!(!captures_itself(false, &on));
+        assert!(!captures_itself(true, &off));
     }
 }

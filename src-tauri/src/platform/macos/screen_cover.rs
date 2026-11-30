@@ -1,16 +1,17 @@
 //! The macOS adapter of `ScreenCover`: the Activity helper's `--monitor-presentation` mode (`native/Presentation.swift`),
 //! which reads the Control Center menu extra "Screen Recording is in use" through Accessibility (p5) and the sharing
 //! bars of the browsers. It prints `hidden` and `visible`. It never prompts: without the permission it stays idle.
-//! Closing its standard input ends it.
+//! The lines "own" and "free" on its standard input say that this app captures the screen itself, so the item (which
+//! cannot say who captures) is ignored meanwhile. Closing its standard input ends it.
 
 use crate::platform::{
     screen_cover::{Cover, Report, ScreenCover, Watching},
     Code,
 };
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     process::{ChildStdin, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
 };
 
@@ -24,10 +25,16 @@ struct Helper;
 
 /// The helper ends when this drops and its standard input closes.
 struct Running {
-    _input: ChildStdin,
+    input: Mutex<ChildStdin>,
 }
 
-impl Watching for Running {}
+impl Watching for Running {
+    fn own_capture(&self, on: bool) {
+        if let Ok(mut input) = self.input.lock() {
+            let _ = input.write_all(if on { b"own\n" } else { b"free\n" }).and_then(|()| input.flush());
+        }
+    }
+}
 
 impl ScreenCover for Helper {
     fn watch(&self, mut report: Report) -> Result<Box<dyn Watching>, Code> {
@@ -54,6 +61,6 @@ impl ScreenCover for Helper {
             report(None);
             let _ = child.wait();
         });
-        Ok(Box::new(Running { _input: input }))
+        Ok(Box::new(Running { input: Mutex::new(input) }))
     }
 }

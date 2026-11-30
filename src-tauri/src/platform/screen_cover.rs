@@ -19,7 +19,12 @@ pub enum Cover {
 pub type Report = Box<dyn FnMut(Option<Cover>) + Send>;
 
 /// A watch that runs. Dropping it ends it.
-pub trait Watching: Send {}
+pub trait Watching: Send {
+    /// Tells the watch that this app captures the screen itself (on or off). The system item cannot say who captures, so
+    /// while it is on the adapter ignores that item and reacts to the other sources only: a capture by another program at
+    /// the same time is then not covered by it.
+    fn own_capture(&self, _on: bool) {}
+}
 
 pub trait ScreenCover: Send + Sync {
     /// Starts watching. The reports come from a thread of the adapter.
