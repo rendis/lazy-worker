@@ -265,5 +265,6 @@ fn a_device_that_cannot_open_audio_ends_the_recording_and_keeps_no_empty_meeting
     fixture.recorder.start(Source::Everything, None).unwrap();
     wait_for("the failure", || fixture.recorder.recording().is_none());
     assert_eq!(fixture.recorder.error(), Some("meetingAudioFailed"));
-    assert!(fixture.vault.list(&Filter::default()).unwrap().meetings.is_empty());
+    // The empty meeting goes right after the recording ends, so the library is read once it has.
+    wait_for("the empty meeting to go", || fixture.vault.list(&Filter::default()).unwrap().meetings.is_empty());
 }

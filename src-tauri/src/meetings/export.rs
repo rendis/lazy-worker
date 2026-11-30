@@ -222,6 +222,7 @@ mod tests {
             segments: vec![Segment { id: 1, start_ms: 65_000, end_ms: 70_000, speaker: Some("v2".into()), text: "Yes,\nthe 15th".into() }],
             summary: Some(json!({"decisions": [{"text": "Launch on the 15th", "sources": [1]}], "tasks": [], "questions": [], "keyPoints": []})),
             summary_doc: doc.map(|doc| doc.to_string()),
+            edited: false,
             notes: "Check margins".into(),
             pictures: Vec::new(),
             marks: Vec::new(),
