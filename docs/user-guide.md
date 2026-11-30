@@ -162,7 +162,7 @@ Each device you control shows if it is online. Lazy Worker checks every few seco
 
 Do this on each device that others will control.
 
-1. Under **This device**, select **Turn on remote access**.
+1. Under **This device**, select **Turn on remote access**. If macOS already has remote login on without this protection, so that any password can try to log in, the button says **Protect remote access** instead, and it does the same.
 2. Enter your administrator password when macOS asks. Lazy Worker never sees it.
 
 This turns on Remote Login for your user and limits it to keys. Nobody can log in with a password. The row then shows the real state, for example **Only paired keys can log in**.

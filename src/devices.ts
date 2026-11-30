@@ -1230,10 +1230,13 @@ export function mountDevices(host: Host) {
         accessNote.toggleAttribute("data-warning", warn);
         setTip(accessInfo, t("remoteAccessHelp"));
         setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
+        // Remote Login that macOS already has on, without our protection, needs protecting, not turning on.
+        const unprotected = needsTurnOn && remote.remoteLogin === "on";
         fadeText(enableLabel, t(outdated ? (enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
+          : unprotected ? (enabling ? "remoteAccessProtecting" : "remoteAccessProtect")
           : enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
         setHidden(enableTip, !needsTurnOn && !outdated);
-        setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : "remoteAccessEnableTip"));
+        setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : unprotected ? "remoteAccessProtectTip" : "remoteAccessEnableTip"));
         setTip(passwords.root, t("remoteAccessDisableTip"));
         if (enable.disabled !== enabling) enable.disabled = enabling;
         enable.toggleAttribute("data-attention", !enabling);
