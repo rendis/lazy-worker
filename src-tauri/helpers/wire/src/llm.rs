@@ -10,6 +10,10 @@ use std::io::{self, Read, Write};
 pub const MAX_OUTPUT_TOKENS: u32 = 4096;
 /// The longest text an answer may hold.
 pub const MAX_TEXT: usize = 256 * 1024;
+/// The most texts one `Embed` request may carry, the longest of them (bytes), and the widest vector an answer may hold.
+pub const MAX_EMBED_TEXTS: usize = 32;
+pub const MAX_EMBED_TEXT: usize = 16 * 1024;
+pub const MAX_EMBED_DIM: usize = 4096;
 
 /// A part of a prompt. A trusted part is ours (instructions); its special tokens are read as special tokens.
 /// An untrusted part comes from a meeting (speech, text on a screen): it is tokenized with special tokens off,
@@ -25,6 +29,9 @@ pub struct Part {
 pub enum LlmRequest {
     /// Writes the answer to one user turn made of `parts`, in the chat format of the model, with its reasoning off.
     Complete { parts: Vec<Part>, max_tokens: u32 },
+    /// Makes one vector for each text, with the model of an embedding session (the helper started for it). A text is
+    /// plain text: it is tokenized with special tokens off.
+    Embed { texts: Vec<String> },
     /// The helper ends.
     Quit,
 }
@@ -35,6 +42,8 @@ pub enum LlmAnswer {
     /// The model is loaded. `sandboxed` says that the helper tried to open a network socket and the system refused.
     Ready { sandboxed: bool },
     Done { text: String, prompt_tokens: u32, output_tokens: u32 },
+    /// The vectors of an `Embed` request, one after the other: `vectors` holds `dim` numbers for each text, each vector of length 1.
+    Embedded { dim: u32, vectors: Vec<f32> },
     /// A request failed. `code` is a message key of the webview.
     Failed { code: String },
 }
@@ -60,6 +69,12 @@ pub fn read_request(reader: &mut impl Read) -> io::Result<Option<LlmRequest>> {
             return Err(bad("request"));
         }
     }
+    if let LlmRequest::Embed { texts } = &request {
+        let size: usize = texts.iter().map(String::len).sum();
+        if texts.is_empty() || texts.len() > MAX_EMBED_TEXTS || size > MAX_FRAME || texts.iter().any(|text| text.len() > MAX_EMBED_TEXT) {
+            return Err(bad("request"));
+        }
+    }
     Ok(Some(request))
 }
 
@@ -68,6 +83,12 @@ pub fn read_answer(payload: &[u8]) -> io::Result<LlmAnswer> {
     let answer: LlmAnswer = serde_json::from_slice(payload).map_err(|_| bad("answer"))?;
     if matches!(&answer, LlmAnswer::Done { text, .. } if text.len() > MAX_TEXT) {
         return Err(bad("answer"));
+    }
+    if let LlmAnswer::Embedded { dim, vectors } = &answer {
+        let dim = *dim as usize;
+        if dim == 0 || dim > MAX_EMBED_DIM || vectors.is_empty() || vectors.len() > dim * MAX_EMBED_TEXTS || vectors.len() % dim != 0 {
+            return Err(bad("answer"));
+        }
     }
     Ok(answer)
 }
@@ -96,6 +117,26 @@ mod tests {
         let mut wrong_kind = Vec::new();
         write_frame(&mut wrong_kind, ANSWER, b"{}").unwrap();
         assert!(read_request(&mut wrong_kind.as_slice()).is_err());
+    }
+
+    #[test]
+    fn an_embed_request_and_its_answer_are_bounded() {
+        let ask = |texts: Vec<String>| {
+            let mut bytes = Vec::new();
+            write_request(&mut bytes, &LlmRequest::Embed { texts }).unwrap();
+            read_request(&mut bytes.as_slice())
+        };
+        assert!(ask(vec!["hola".into()]).is_ok());
+        assert!(ask(vec![]).is_err());
+        assert!(ask(vec!["x".into(); MAX_EMBED_TEXTS + 1]).is_err());
+        assert!(ask(vec!["x".repeat(MAX_EMBED_TEXT + 1)]).is_err());
+        let answer = |dim: u32, count: usize| read_answer(&serde_json::to_vec(&LlmAnswer::Embedded { dim, vectors: vec![0.5; count] }).unwrap());
+        assert!(answer(4, 8).is_ok());
+        assert!(answer(0, 8).is_err());
+        assert!(answer(4, 7).is_err(), "not a whole number of vectors");
+        assert!(answer(4, 0).is_err());
+        assert!(answer(4, 4 * MAX_EMBED_TEXTS + 4).is_err());
+        assert!(answer(MAX_EMBED_DIM as u32 + 1, MAX_EMBED_DIM + 1).is_err());
     }
 
     #[test]

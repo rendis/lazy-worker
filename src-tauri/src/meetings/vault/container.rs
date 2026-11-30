@@ -340,6 +340,17 @@ impl Container {
         self.keys.keys().copied().collect()
     }
 
+    /// For each meeting, the sequence number of its newest data record of one of the given sub kinds. A change to any of
+    /// them raises it, so the search index tells what to read again without decrypting anything.
+    pub fn newest(&self, subs: &[u8]) -> BTreeMap<u64, u64> {
+        let mut newest = BTreeMap::new();
+        for entry in self.entries.iter().filter(|entry| entry.kind == T_DATA && subs.contains(&entry.sub)) {
+            let seq: &mut u64 = newest.entry(entry.meeting).or_default();
+            *seq = (*seq).max(entry.seq);
+        }
+        newest
+    }
+
     pub fn has_meeting(&self, meeting: u64) -> bool {
         self.keys.contains_key(&meeting)
     }

@@ -18,9 +18,14 @@ pub const PICTURE: u8 = 5;
 pub const VOICEPRINT: u8 = 6;
 pub const FOLDERS: u8 = 7;
 pub const MARKS: u8 = 8;
+/// The summary as the person edited it (rich text, S6). The model's summary stays in `SUMMARY`.
+pub const SUMMARY_DOC: u8 = 9;
+/// The passage vectors of the search index (S6), with the digest of the text they were made from.
+pub const EMBEDDINGS: u8 = 10;
 
 /// What stays of a meeting when only its summary is kept.
-pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, NOTES];
+/// The vectors of search go: some were made from the transcript, and search makes new ones from what stays.
+pub const SUMMARY_KEEPS: &[u8] = &[META, SUMMARY, SUMMARY_DOC, NOTES];
 
 /// The properties of a meeting: its line in the library.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
