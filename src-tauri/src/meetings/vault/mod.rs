@@ -23,7 +23,7 @@ pub mod search;
 use crate::{
     meetings::{
         model::{Change, Filter, Folder, Library, Task},
-        settings::Relock,
+        settings::{Relock, Retention},
     },
     platform::{self, Code, SecretName, SecretStore, SessionActivity, UserVerification},
 };
@@ -204,6 +204,40 @@ impl Vault {
         if is_open && (self.activity.screen_locked() || (relock == Relock::Idle10 && self.activity.idle_seconds() >= IDLE_SECONDS)) {
             self.lock();
         }
+    }
+
+    /// "Guardar transcripciones": keeps only the summary of one meeting that is older than the person chose, and returns
+    /// whether it did. Its transcript, pictures and voiceprints go the way "keep only the summary" sends them (the vault
+    /// key rotates). One meeting a call, because each one rewrites the file; the caller asks again until it says no.
+    /// A meeting with no summary yet keeps everything: nothing would be left of it. Nothing happens while a recording
+    /// runs or while the vault is locked, so it never asks for Touch ID by itself. `now` is seconds since the Unix epoch.
+    pub fn expire(&self, keep: Retention, now: u64) -> bool {
+        let days: u64 = match keep {
+            Retention::Always => return false,
+            Retention::Days30 => 30,
+            Retention::Days7 => 7,
+        };
+        if self.recordings.load(Ordering::SeqCst) > 0 {
+            return false;
+        }
+        let due = self
+            .with(|unlocked| {
+                let old: Vec<u64> = unlocked
+                    .index
+                    .iter()
+                    .filter(|(_, meta)| !meta.summary_only && meta.started_at.saturating_add(meta.seconds).saturating_add(days * 86_400) <= now)
+                    .map(|(meeting, _)| *meeting)
+                    .collect();
+                for meeting in old {
+                    if !unlocked.container.read(meeting, &[records::SUMMARY])?.is_empty() {
+                        return Ok(Some(id_of(meeting)));
+                    }
+                }
+                Ok(None)
+            })
+            .ok()
+            .flatten();
+        due.is_some_and(|id| self.keep_only_summary(&id).is_ok())
     }
 
     /// Holds the vault open for one recording.
