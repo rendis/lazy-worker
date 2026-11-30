@@ -64,7 +64,7 @@ fn main() {
 
         // The capture helper of Meetings is its own program: the process tap and the window capture need macOS 14.2, and the app and the
         // activity helper keep 12.0. Its Info.plist holds the words macOS shows when it asks for the microphone.
-        let capture_target = format!("{architecture}-apple-macosx14.2");
+        let capture_target = format!("{architecture}-apple-macosx{MEETINGS_MINIMUM}");
         let status = Command::new("xcrun")
             .args(["swiftc", "-O", "-target", &capture_target])
             .arg("-module-cache-path")
@@ -110,6 +110,9 @@ fn main() {
     .expect("Could not run the Tauri build");
 }
 
+/// The macOS that the Meetings helpers need.
+const MEETINGS_MINIMUM: &str = "14.2";
+
 /// A helper of Meetings that runs models in a sandbox with no network: the model helper (Whisper and the voice models,
 /// `src/platform/macos/transcriber/helper`) and the local engine (Gemma through llama.cpp, `src/platform/macos/llm/helper`).
 /// Each builds with its own cargo run, because it carries its own copy of ggml and needs macOS 14.2. The sandbox
@@ -143,6 +146,10 @@ fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon:
                 cargo.env_remove(name);
             }
         }
+        // Cargo reads `.cargo/config.toml` from the folder it runs in (this one, so the repository's, which says 12.0), not
+        // from the helper's own folder. The deployment target of rustc and of the C and C++ builds (`cc`) is set here, so the
+        // helper is built for macOS 14.2 whatever the files above it say.
+        cargo.env("MACOSX_DEPLOYMENT_TARGET", MEETINGS_MINIMUM);
         assert!(cargo.status().expect("Could not run cargo").success(), "Could not build a Meetings helper");
         fs::copy(format!("{folder}/target/release/{}", spec.program), &helper).expect("Could not copy a Meetings helper");
         let status = Command::new("codesign")
@@ -154,7 +161,7 @@ fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon:
         assert!(status.success(), "Could not sign a Meetings helper");
     } else {
         let mut compiler = Command::new("cc")
-            .args(["-x", "c", "-arch", "x86_64", "-", "-o"])
+            .args(["-x", "c", "-arch", "x86_64", "-mmacosx-version-min=14.2", "-", "-o"])
             .arg(&helper)
             .stdin(std::process::Stdio::piped())
             .spawn()

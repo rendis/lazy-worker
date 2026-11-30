@@ -44,7 +44,22 @@ function sign(target, identity, extra) {
     { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 }
 
+/** The entitlement keys that the app holds now. Signing it again without `--entitlements` would drop them. */
+function appEntitlements(app) {
+  try {
+    const xml = execFileSync("codesign", ["-d", "--entitlements", "-", "--xml", app], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return [...xml.matchAll(/<key>([^<]+)<\/key>/g)].map((match) => match[1]);
+  } catch {
+    return [];
+  }
+}
+
 export function signMeetingHelpers(app, identity = "-") {
+  const held = appEntitlements(app);
+  if (held.length > 0) {
+    // The app holds none today. If it ever does, pass them again here; a silent loss would only show at run time.
+    throw new Error(`The app holds entitlements (${held.join(", ")}) that signing it again would drop. Pass them in sign-helpers.mjs.`);
+  }
   for (const helper of meetingHelpers) {
     sign(path.join(app, "Contents/MacOS", helper.name), identity,
       ["-i", helper.identifier, "--entitlements", path.join(root, helper.entitlements)]);

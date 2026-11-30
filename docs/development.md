@@ -16,7 +16,7 @@ This guide covers running, building, and releasing Lazy Worker. To propose a cha
 
 ## Run locally
 
-Install Node.js 22.12 or newer, Rust stable, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. macOS needs the Xcode command-line tools, including Swift, `cmake` (`brew install cmake`), which builds whisper.cpp inside the model helper of Meetings (`src-tauri/src/platform/macos/transcriber/helper`, built by `src-tauri/build.rs`; its first build downloads the static sherpa-onnx libraries, about 100 MB), and `meson` and `ninja` (`brew install meson ninja`), which build the echo canceller of Meetings. The first build of that library downloads the source of abseil, pinned by hash; `.cargo/config.toml` makes it link statically and target macOS 12.
+Install Node.js 22.12 or newer, Rust stable, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. macOS needs the Xcode command-line tools, including Swift, `cmake` (`brew install cmake`), which builds whisper.cpp inside the model helper of Meetings (`src-tauri/src/platform/macos/transcriber/helper`, built by `src-tauri/build.rs`; its first build downloads the static sherpa-onnx libraries, about 100 MB), and `meson` and `ninja` (`brew install meson ninja`), which build the echo canceller of Meetings. The first build of that library downloads the source of abseil, pinned by hash; `.cargo/config.toml` makes it link statically and target macOS 12. `build.rs` runs cargo for the two model helpers from `src-tauri`, so Cargo reads that file and not the helper's own; it sets `MACOSX_DEPLOYMENT_TARGET=14.2` for them itself. Check with `otool -l <helper> | grep -A4 LC_BUILD_VERSION` (`minos 14.2`).
 
 ```sh
 npm ci
@@ -68,7 +68,7 @@ Run it on a clean `main`. It does these steps in order and stops at the first on
 1. Checks the branch, the tools, the signing identity, both Rust targets, and that the updater key matches the last release.
 2. Runs the build and the tests.
 3. Sets the version in the five files that hold it and commits.
-4. Builds Apple silicon and Intel with Developer ID, signs the three Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target.
+4. Builds Apple silicon and Intel with Developer ID, signs the three Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target (the Meetings helpers: architecture and macOS 14.2).
 5. Notarizes and staples each app.
 6. Packages each one as a notarized disk image and a ZIP for manual installation. The disk image opens on a window with Miga, the app, and the Applications folder; its picture and layout are in `scripts/disk-image`. It also packages each one as a signed `.app.tar.gz` for the updater, with `latest.json` and `SHA256SUMS.txt`.
 7. Rehearses the update: installs the last published release in a scratch folder and updates it with the real Tauri updater.
