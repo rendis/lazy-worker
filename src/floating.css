@@ -191,3 +191,5 @@ button { font: inherit; color: inherit; }
 /* The bar holds Update summary only where no summary column does (the text mode). */
 .float:not([data-mode="text"]) .float-actions > .float-button:first-child { display: none; }
 .float-button[data-busy="true"]:not(.float-refresh) { opacity: .5; }
+.float-column[data-column="summary"] { grid-template-rows: auto auto minmax(0, 1fr); }
+.float-column .live-progress { padding-block: 2px 4px; }

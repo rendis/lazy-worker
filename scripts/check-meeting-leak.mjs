@@ -44,7 +44,7 @@ async function playwright() {
 
 /** Web storage in the sources of the meeting views: file, number of calls, and what they keep (never meeting content). */
 const STORAGE_USES = {
-  "meeting-library.ts": 2, // folder ids, fold state, sort key
+  "meeting-library.ts": 2, // folder ids, fold state, sort key, side column open
   "meeting-view.ts": 2, // the split between the columns, a number
   "meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
 };

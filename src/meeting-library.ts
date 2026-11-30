@@ -41,7 +41,7 @@ type View =
   | { kind: "meeting"; id: string }
   | { kind: "live" };
 
-const STORE = { open: "lazy-worker-meetings-open", folded: "lazy-worker-meetings-folded", sort: "lazy-worker-meetings-sort" };
+const STORE = { open: "lazy-worker-meetings-open", folded: "lazy-worker-meetings-folded", sort: "lazy-worker-meetings-sort", column: "lazy-worker-meetings-column" };
 const POLL_MS = 3000;
 const SEARCH_DELAY = 250;
 const DRAG_PIXELS = 5;
@@ -96,6 +96,8 @@ export function mountLibrary(host: Host) {
   /** Where "‹ Reuniones" goes back to from a document. */
   let cameFrom: View = { kind: "dashboard" };
   let sort: "folders" | "date" = stored(STORE.sort, "folders");
+  /** The left column (recent, folders, tags) is open. A per-viewer convenience, like the sort key. */
+  let columnOpen = stored<boolean>(STORE.column, true);
   const open = new Set<string>(stored<string[]>(STORE.open, []));
   const folded = new Map<string, boolean>(Object.entries(stored<Record<string, boolean>>(STORE.folded, {})));
   let query = "";
@@ -167,7 +169,7 @@ export function mountLibrary(host: Host) {
   const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
   const foldersBox = h("div", { class: "lib-tree", role: "tree" });
   const tagsBox = h("div", { class: "lib-tags" });
-  const column = h("aside", { class: "lib-column" }, tools,
+  const column = h("aside", { class: "lib-column", id: "lib-column" }, tools,
     h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, recentItem, foldersHead, foldersBox, bind(h("h3", { class: "lib-head" }), "libTags"), tagsBox));
   track(() => column.querySelector("nav")!.setAttribute("aria-label", t("meetings")));
 
@@ -191,6 +193,7 @@ export function mountLibrary(host: Host) {
 
   function leaf(item: MeetingItem): HTMLElement {
     const button = h("button", { type: "button", class: "lib-leaf", role: "treeitem", "data-leaf": item.id }, icon("file-text"), h("span", { class: "lib-name" }, item.title || t("docTitlePlaceholder")));
+    if (item.suggestedTitle) button.append(h("span", { class: "lib-suggested", "data-tip": t("libTitleSuggested"), "aria-hidden": "true" }, icon("sparkles")));
     button.title = item.title;
     button.addEventListener("click", () => openMeeting(item.id));
     if (editable) dragger(button, { kind: "meeting", id: item.id }, item.title);
@@ -499,7 +502,10 @@ export function mountLibrary(host: Host) {
     funnel.setAttribute("aria-label", t("libFilters"));
   });
   const filterPopover = mountPopover(funnel, filterPanel);
-  const searchRow = h("div", { class: "lib-search-row" }, searchBox, funnelBox);
+  // The toggle of the left column sits in the main area, so it stays where the person left it when the column is closed.
+  const columnToggle = h("button", { type: "button", class: "icon-button lib-column-toggle", "aria-controls": "lib-column" }, icon("panel-left-close"), icon("panel-left-open"));
+  const columnTip = tipped(columnToggle, t("libColumnClose"));
+  const searchRow = h("div", { class: "lib-search-row" }, columnTip, searchBox, funnelBox);
 
   const filtering = () => Object.values(filter).some(value => value !== undefined && value !== "");
 
@@ -629,6 +635,22 @@ export function mountLibrary(host: Host) {
   const main = h("div", { class: "lib-main" }, searchRow, content, host.live.root, doc.root);
   const root = h("div", { class: "lib" }, column, main, lockScreen);
 
+  /** Opens or closes the left column: the grid animates it (`--motion-move`), and a closed column takes no focus. */
+  function drawColumnState(): void {
+    root.toggleAttribute("data-collapsed", !columnOpen);
+    column.inert = !columnOpen;
+    const word = t(columnOpen ? "libColumnClose" : "libColumnOpen");
+    columnToggle.setAttribute("aria-expanded", String(columnOpen));
+    columnToggle.setAttribute("aria-label", word);
+    columnTip.dataset.tip = word;
+  }
+  columnToggle.addEventListener("click", () => {
+    columnOpen = !columnOpen;
+    store(STORE.column, columnOpen);
+    drawColumnState();
+  });
+  track(drawColumnState);
+
   const emptyState = h("div", { class: "meetings-empty" }, icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"));
 
   function go(next: View): void {
@@ -683,8 +705,10 @@ export function mountLibrary(host: Host) {
     // "2 voces sin nombre", or the general words when something else waits.
     const waitingTip = item.unnamed > 0 ? (item.unnamed === 1 ? t("libUnnamedOne") : fill(t("libUnnamedMany"), { n: item.unnamed })) : t("libWaitingTip");
     const waiting = item.waiting ? h("span", { class: "lib-waiting", "data-tip": waitingTip, tabindex: "0", role: "img", "aria-label": waitingTip }) : false;
+    // A title that the summary proposed and the person has not confirmed: a small mark, with its words as a tip.
+    const suggested = item.suggestedTitle ? h("span", { class: "lib-suggested", "data-tip": t("libTitleSuggested"), tabindex: "0", role: "img", "aria-label": t("libTitleSuggested") }, icon("sparkles")) : false;
     const row = h("button", { type: "button", class: "lib-row" }, icon("calendar"),
-      h("span", { class: "lib-row-text" }, h("span", { class: "lib-row-title" }, item.title || t("docTitlePlaceholder")), h("span", { class: "lib-row-line" }, line)), tags, waiting || undefined);
+      h("span", { class: "lib-row-text" }, h("span", { class: "lib-row-title" }, item.title || t("docTitlePlaceholder")), h("span", { class: "lib-row-line" }, line)), tags, suggested || undefined, waiting || undefined);
     row.addEventListener("click", () => openMeeting(item.id));
     if (editable) dragger(row, { kind: "meeting", id: item.id }, item.title);
     return row;
@@ -799,7 +823,9 @@ export function mountLibrary(host: Host) {
   function render(): void {
     const shown = lock !== null;
     lockScreen.hidden = !shown;
+    root.toggleAttribute("data-locked", shown);
     column.hidden = shown;
+    main.hidden = shown;
     searchRow.hidden = shown;
     content.hidden = shown || view.kind === "meeting" || view.kind === "live";
     host.live.root.hidden = shown || view.kind !== "live";

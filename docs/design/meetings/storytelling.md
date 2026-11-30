@@ -78,7 +78,11 @@ It opens when recording starts, where and as the user left it last time, and nev
 
 Look: Apple's Liquid Glass (macOS 26); before 26, the system's blurred material. When the user shares their screen, or another app captures it, the window hides itself.
 
-At the end: "Reunión guardada · Preparando el resumen…", then "Ver reunión" for a few seconds.
+At the end: "Reunión guardada · Preparando el resumen…", then "Ver reunión". The window fades and closes about 3 seconds after **Detener**.
+
+**Each control acts at once and shows it:** Detener dims its button while the recording saves, and Pausar changes the window the moment it is pressed: the dot turns amber and holds still, the timer dims, and "En pausa" shows beside it (the pill keeps the pause icon). A paused window never closes; the person resumes from it. **Abrir** brings the meeting forward in the app and the floating window steps aside at once; it comes back when the person leaves the app view (the panel hides or loses focus) or from the menu bar item.
+
+**Actualizar resumen** shows its progress: a bar and the stage in words ("Enviando el texto al motor…", "Esperando la respuesta del motor…", "Comprobando las fuentes…", "Parte 2 de 3…", "Uniendo las partes…"). The stages come from the work itself, never from a timer. If it fails, the bar gives way to "No se pudo actualizar el resumen." and **Reintentar**.
 
 ## 4. The Meetings section
 
@@ -99,7 +103,11 @@ At the end: "Reunión guardada · Preparando el resumen…", then "Ver reunión"
 - **Esta semana**, then older weeks.
 - A small dot marks a meeting that waits for the user, for example "2 voces sin nombre".
 
-**Locked**: when the vault is locked, the section shows only "Reuniones protegidas" and a Touch ID button.
+**Locked**: when the vault is locked, the section shows only "Reuniones protegidas" and a Touch ID button, centered in the area both ways.
+
+**The left column folds.** A panel icon at the left of the search box hides and shows the column (it slides over the motion time, takes no focus while hidden, and has a tip and an accessible name). The app remembers the choice in this browser, as a per-viewer convenience.
+
+**A title waits for a yes.** Until the person confirms a title, a small spark beside the meeting in the lists says "Un título sugerido espera tu sí".
 
 ## 5. Shared screens
 
@@ -116,12 +124,15 @@ What is kept and what is not:
 
 It uses the whole window and grows with it.
 - **Top line**: back to Reuniones, red dot, app and timer, folder, tags, and the icons Marcar, Pausar and **Detener**.
-- **Two panes** with a draggable divider: the transcript on the left (speaker labels as in the floating window, "Escuchando…" at the bottom); on the right the running summary written as a document (Acuerdos, Pendientes, Preguntas) and, under it, **Notas**, where the user writes during the meeting.
+- **Suggested title**: under the top line, once the summary has one, "Título sugerido: …" with **Aceptar** and **Editar**. Aceptar gives the meeting that title; Editar opens the title in place with the proposal in it. The summary never sets the title by itself, and a title the person typed is never offered a replacement.
+- **Two panes** with a draggable divider. They take the height that is left in the window, so the page never scrolls: each pane scrolls inside itself. The transcript is on the left (speaker labels as in the floating window, "Escuchando…" at the bottom); on the right two tabs share the column: **Resumen** (the running summary as a document: Acuerdos, Pendientes, Preguntas, with the progress of "Actualizar resumen" above it) and **Notas**, where the user writes during the meeting and which takes the whole height of the column.
+- **Status line** under "Escuchando…": why shared screens and names are read, or not ("Pantalla: siguiendo la ventana de Teams", "esperando el permiso de Grabación de pantalla", "no encuentro la ventana de la llamada", "apagado en Ajustes"). It shows a program's name and a state, never content. When the permission is missing it offers **Abrir Ajustes** at Screen Recording.
+- **Microphone**: pressing Grabar the first time makes the app itself ask for the microphone. If it was refused, the warning "Falta el permiso del micrófono" has **Abrir Ajustes** at the microphone list (also in the floating window).
 
 ## 7. A past meeting
 
 A document, in the style of Obsidian with a rich text editor.
-- **Title**, editable.
+- **Title**, editable. Under it, while the title is still the automatic one, "Título sugerido: …" with **Aceptar** and **Editar** (Editar puts the proposal in the title for the person to change). A title the person typed is never replaced.
 - **Properties** in small type: date and length, people, folder, tags (with "+"). Change any of them in place.
 - **The summary as editable text**: Decisiones, Pendientes (a task list with owner and date), Preguntas abiertas, Puntos clave. Each item has a small source marker; hovering shows the lines it comes from, and "Ver en la transcripción" opens them. The user edits the summary freely; the model never overwrites the user's edits ("Rehacer el resumen" asks first when there are edits).
 - The whole view is as tall as the window. The library column and the document each scroll inside their own area, only when their content needs it, and end in a short fade over a little room, so the last line stops cleanly.
@@ -131,7 +142,7 @@ A document, in the style of Obsidian with a rich text editor.
 
 ## 8. Naming voices
 
-A voice the app does not know shows as "Persona 1" with a dashed outline. Click it: a small popover asks "¿Es Laura Méndez?" when the app read that name highlighted on the meeting screen while the voice spoke (Teams, Meet and Zoom, in the app or in a browser: the tile that the program rings, indigo in Teams, blue in Meet, green in Zoom, and the name written on it). The proof is text: how often the name was seen, and two things the voice said. **Sí** names it; **No** stops proposing that name; **Otro nombre** lets the user type it. Two voices given the same name become one. A named voice is known in later meetings, and stays on this device.
+A voice the app does not know shows as "Persona 1" with a dashed outline. When the app has a proposed name, the transcript label shows that name at once, still dashed and with a small "?" (tip "Por confirmar"); a confirmed name shows plain. Click it: a small popover asks "¿Es Laura Méndez?" when the app read that name highlighted on the meeting screen while the voice spoke (Teams, Meet and Zoom, in the app or in a browser: the tile that the program rings, indigo in Teams, blue in Meet, green in Zoom, and the name written on it). The proof is text: how often the name was seen, and two things the voice said. **Sí** names it; **No** stops proposing that name; **Otro nombre** lets the user type it. Two voices given the same name become one. A named voice is known in later meetings, and stays on this device.
 
 ## 9. Settings
 

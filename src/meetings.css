@@ -159,7 +159,7 @@
 /* The live view of the panel (src/meeting-view.ts), shown in the Reuniones tab while a meeting runs. It uses the whole
    width: a top line, then the transcript, a divider to drag, and the summary with the notes under it. The speaker colors
    and the turns are in meeting-live.css. */
-.live { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-m); }
+.live { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: var(--space-m); }
 .live[hidden] { display: none; }
 .live-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s) var(--space-l); padding-block-end: var(--space-m); border-bottom: 1px solid var(--hairline); }
 .live-title { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-l); }
@@ -177,10 +177,20 @@
 .live-stop { background: var(--choice); color: var(--choice-ink); border-color: transparent; }
 .live-stop:hover:enabled { background: var(--choice-hover); }
 
-.live-panes { --split: 56%; display: grid; grid-template-columns: minmax(240px, var(--split)) 10px minmax(240px, 1fr); height: clamp(420px, calc(100dvh - 250px), 960px); min-height: 0; }
+.live-panes { --split: 56%; display: grid; grid-template-columns: minmax(240px, var(--split)) 10px minmax(240px, 1fr); height: var(--live-height, clamp(420px, calc(100dvh - 250px), 960px)); min-height: 0; }
 .live-pane { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: var(--space-s); }
+.live-footer { display: grid; gap: var(--space-xs, 4px); justify-items: start; }
 .live-pane:first-child { padding-inline-end: var(--space-l); }
-.live-pane-right { grid-template-rows: auto minmax(0, 1fr) auto auto; padding-inline-start: var(--space-l); }
+.live-pane-right { grid-template-rows: auto minmax(0, 1fr); padding-inline-start: var(--space-l); }
+/* The right column: the tab bar with the age and the refresh at its end, and the panel that fills the rest of the height. */
+.live-pane-right .tab-panels { height: 100%; min-height: 0; }
+.live-pane-right .tab-panel:not([hidden]) { height: 100%; }
+.live-tab { display: grid; min-height: 0; gap: var(--space-s); }
+.live-tab-summary { grid-template-rows: auto minmax(0, 1fr); align-content: start; }
+.live-tab-notes { grid-template-rows: minmax(0, 1fr) auto; }
+.live-heading-row .live-tabs { flex: 1 1 0; min-width: 0; width: auto; }
+.live-heading-row .live-age { flex: none; }
+.live-heading-row { align-items: center; }
 .live-pane h2 { margin: 0; font-size: 22px; font-weight: 800; }
 .live-heading-row { display: flex; align-items: baseline; gap: var(--space-m); min-width: 0; }
 .live-heading-row .tip { align-self: center; margin-inline-start: auto; }
@@ -206,15 +216,27 @@
 .live-divider::before { content: ""; position: absolute; inset-block: 0; inset-inline: 4px; background: var(--hairline); border-radius: 1px; transition: background var(--motion-fast); }
 .live-divider:hover::before, .live-divider:focus-visible::before, .live-divider[data-dragging]::before { background: var(--choice); }
 
-.live-notes-head { padding-block-start: var(--space-m); border-top: 1px solid var(--hairline); }
 .live-notes-state { margin-inline-start: auto; font-size: var(--text-xs); color: var(--secondary); }
-.live-notes { box-sizing: border-box; width: 100%; min-height: 120px; max-height: 40vh; padding: 10px 12px; resize: vertical; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; color: var(--text); font: inherit; font-size: var(--text-l); line-height: 1.45; }
+.live-notes { box-sizing: border-box; width: 100%; height: 100%; min-height: 0; padding: 10px 12px; resize: none; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; color: var(--text); font: inherit; font-size: var(--text-l); line-height: 1.45; }
 .live-notes::placeholder { color: var(--secondary); }
 
 /* The live view in the wide Meetings view follows the window height with no cap. */
-[data-view-wide] .live-panes { height: max(420px, calc(100dvh - 250px)); }
+
 
 /* The window of the summary instructions (`src/meeting-instructions.ts`). */
 .meetings-instructions-window { grid-template-rows: auto auto minmax(0, 1fr) auto; width: min(640px, 100%); height: auto; max-height: 100%; gap: 10px; }
 .meetings-instructions-text { box-sizing: border-box; width: 100%; min-height: 220px; resize: none; padding: 10px 12px; font: inherit; font-size: var(--text-s); line-height: 1.5; color: var(--text); background: var(--surface, transparent); border: 1px solid var(--hairline); border-radius: var(--radius-m, 8px); }
 .meetings-instructions-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* The title that the summary proposes, under the top line: the words, and Aceptar / Editar. It opens and closes as a collapse. */
+.live-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding: 2px 0 var(--space-xs, 4px); }
+.live-suggest > .lucide { flex: none; width: 17px; height: 17px; color: var(--choice); }
+.live-suggest-text { min-width: 0; flex: 1 1 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-l); font-weight: 650; }
+.live-suggest-input { flex: 1 1 240px; font-size: var(--text-l); }
+.live-suggest-button .lucide { width: 15px; height: 15px; }
+.live-suggest-text[hidden], .live-suggest-input[hidden], .live-suggest-button[hidden] { display: none; }
+/* The screen watcher's line, with System Settings when its permission is missing. */
+.live-screen { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--secondary); font-size: var(--text-s); }
+.live-screen .lucide { flex: none; width: 15px; height: 15px; }
+.live-screen[data-state="denied"], .live-screen[data-state="failed"] { color: var(--pending-color, var(--choice)); }
+.live-screen-row { display: grid; justify-items: start; gap: 6px; }

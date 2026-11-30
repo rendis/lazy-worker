@@ -1,16 +1,18 @@
 import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
-import { fill, h, icon, setAttribute, setText } from "./dom";
+import { collapse, fill, h, icon, setAttribute, setText } from "./dom";
 import {
-  ago, clock, LiveModel, markedIds, summaryDrawer, transcriptDrawer, type LiveRecording,
+  ago, clock, LiveModel, markedIds, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
+import { tabset } from "./tabs";
 import { messages, type Language, type Message } from "./messages";
 import { desktop } from "./desktop";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 
 /**
  * The live view of the panel (storytelling section 6): the transcript on the left, the running summary on the right
- * with the person's notes under it, and a divider to drag between them. It shows in the Reuniones tab while a meeting
+ * and the person's notes as its other tab, and a divider to drag between them. The panes take the height that is
+ * left under the header (`fit`), so nothing here needs the page to scroll: each pane scrolls inside itself. It shows in the Reuniones tab while a meeting
  * runs ("En curso"), and it never exists in a window that controls another device: a remote window gets no live text
  * (`getMeetingLive` is Local-only).
  *
@@ -98,27 +100,81 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
   const top = h("div", { class: "live-top" }, title, h("span", { class: "live-actions" }, windowTip, mark.root, pauseLabel.root, stop.root));
 
+  // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
+  const suggestText = h("span", { class: "live-suggest-text" });
+  const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, "aria-label": t("liveTitleEdit") });
+  const suggestAccept = h("button", { type: "button", class: "access-action live-suggest-button" }, icon("check"), h("span", {}, t("liveTitleAccept")));
+  const suggestEdit = h("button", { type: "button", class: "access-action outline live-suggest-button" }, icon("pencil"), h("span", {}, t("liveTitleEdit")));
+  const suggestSave = h("button", { type: "button", class: "access-action live-suggest-button", hidden: true }, icon("check"), h("span", {}, t("liveTitleSave")));
+  const suggestBox = collapse(h("div", { class: "live-suggest", role: "status" }, icon("sparkles"), suggestText, suggestInput, suggestAccept, suggestEdit, suggestSave));
+  /** The suggestion that the person answered, so it does not show again while the next read still carries it. */
+  let settledTitle: string | null = null;
+  let editingTitle = false;
+  const settle = (value: string) => {
+    if (!model.meeting) return;
+    settledTitle = model.recording?.suggestedTitle ?? null;
+    editingTitle = false;
+    bridge.setTitle(model.meeting, value).then(() => poll()).catch((error: unknown) => host.fail(error));
+    render();
+  };
+  suggestAccept.addEventListener("click", () => {
+    const suggestion = model.recording?.suggestedTitle;
+    if (suggestion) settle(suggestion);
+  });
+  suggestEdit.addEventListener("click", () => {
+    editingTitle = true;
+    suggestInput.value = model.recording?.suggestedTitle ?? "";
+    render();
+    suggestInput.focus({ preventScroll: true });
+    suggestInput.select();
+  });
+  suggestSave.addEventListener("click", () => {
+    const value = suggestInput.value.replace(/\s+/g, " ").trim();
+    if (value !== "") settle(value);
+  });
+  suggestInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") suggestSave.click();
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      editingTitle = false;
+      render();
+    }
+  });
+
   // --- The panes ---------------------------------------------------------------------------------------------------
 
   const transcript = h("div", { class: "live-transcript", role: "log", "aria-live": "off" });
   const scroll = h("div", { class: "live-scroll" }, transcript);
   const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
-  // The one warning that has a place to go: System Settings, where the person allows the audio of the meeting.
+  // A warning that has a place to go: System Settings, where the person allows the microphone or the audio of the meeting.
   const audioSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, t("meetingsAudioSettings"));
+  let audioPane: "audio" | "microphone" = "audio";
   audioSettings.addEventListener("click", () => {
-    bridge.openAudioSettings().catch((error: unknown) => host.fail(error));
+    (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch((error: unknown) => host.fail(error));
   });
+  // Why shared screens and names are read or not: the state of the watcher, with System Settings when its permission is missing.
+  const screenText = h("span", {});
+  const screenSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, t("meetingsAudioSettings"));
+  screenSettings.addEventListener("click", () => {
+    bridge.openPrivacy("screenRecording").catch((error: unknown) => host.fail(error));
+  });
+  const screenLine = h("p", { class: "live-screen", role: "status" }, icon("monitor"), screenText);
+  const screenBox = collapse(h("div", { class: "live-screen-row" }, screenLine, screenSettings));
   const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
-    h("h2", { id: "live-transcript-title" }, t("liveTranscript")), scroll, listening, audioSettings);
+    h("h2", { id: "live-transcript-title" }, t("liveTranscript")), scroll, h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
   const refresh = h("button", { type: "button", class: "icon-button", "aria-label": t("liveRefresh") }, icon("refresh-cw"));
   refresh.dataset.tip = t("liveRefresh");
-  refresh.addEventListener("click", () => {
+  const askSummary = () => {
     if (model.meeting) bridge.refreshSummary(model.meeting).catch((error: unknown) => host.fail(error));
-  });
-  const notes = h("textarea", { class: "live-notes", rows: "5", spellcheck: "true", placeholder: t("liveNotesPlaceholder"), "aria-labelledby": "live-notes-title" });
+  };
+  refresh.addEventListener("click", askSummary);
+  const refreshTip = h("span", { class: "tip live-refresh-tip", "data-tip-text": "liveRefresh" }, refresh);
+  // The progress of "Actualizar resumen": the stage that the engine work reached, and a retry when it failed.
+  const progress = progressDrawer(t, askSummary);
+  const notes = h("textarea", { class: "live-notes", spellcheck: "true", placeholder: t("liveNotesPlaceholder"), "aria-label": t("liveNotes") });
   const notesState = h("span", { class: "live-notes-state", role: "status" });
   notes.addEventListener("input", () => {
     notesDirty = true;
@@ -127,15 +183,28 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     notesTimer = window.setTimeout(() => void flushNotes().catch((error: unknown) => host.fail(error)), NOTES_DELAY);
   });
   notes.addEventListener("blur", () => void flushNotes().catch((error: unknown) => host.fail(error)));
-  const right = h("section", { class: "live-pane live-pane-right", "aria-labelledby": "live-summary-title" },
-    h("div", { class: "live-heading-row" }, h("h2", { id: "live-summary-title" }, t("liveSummaryLive")), age, h("span", { class: "tip live-refresh-tip", "data-tip-text": "liveRefresh" }, refresh)),
-    h("div", { class: "live-scroll live-summary-scroll" }, summaryBody),
-    h("div", { class: "live-heading-row live-notes-head" }, h("h2", { id: "live-notes-title" }, t("liveNotes")), notesState),
-    notes);
+  // Summary and notes share the right column as two tabs, so the notes are always one press away and never under the page's fold.
+  const summaryPanel = h("div", { class: "live-tab live-tab-summary" }, progress.root, h("div", { class: "live-scroll live-summary-scroll" }, summaryBody));
+  const notesPanel = h("div", { class: "live-tab live-tab-notes" }, notes, notesState);
+  const rightTabs = tabset({
+    id: "live", label: t("liveSummaryLive"), translate: t, natural: false, className: "live-tabs", initial: "summary",
+    tabs: [
+      { id: "summary", title: "liveTabSummary", panel: summaryPanel, icon: "list-checks" },
+      { id: "notes", title: "liveTabNotes", panel: notesPanel, icon: "notebook-pen" },
+    ],
+    onSelect: id => {
+      refreshTip.hidden = id !== "summary";
+      age.hidden = id !== "summary";
+      if (id === "notes") window.setTimeout(() => notes.focus({ preventScroll: true }), 320);
+    },
+  });
+  const right = h("section", { class: "live-pane live-pane-right", "aria-label": t("liveSummaryLive") },
+    h("div", { class: "live-heading-row" }, rightTabs.bar, age, refreshTip),
+    rightTabs.panels);
 
   const divider = h("div", { class: "live-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0", "aria-label": t("liveDivider") });
   const panes = h("div", { class: "live-panes" }, left, divider, right);
-  const root = h("div", { class: "live", hidden: true }, top, panes);
+  const root = h("div", { class: "live", hidden: true }, top, suggestBox.root, panes);
   root.setAttribute("aria-label", t("liveInProgress"));
 
   let split = savedSplit();
@@ -175,6 +244,18 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     place(split + step, true);
   });
 
+  // The panes take the height that is left in the window under their top edge, so the page never scrolls for them.
+  function fit(): void {
+    if (root.hidden) return;
+    // The area that scrolls around the live view (the library's main area, or `main`) ends where the panes must end.
+    const area = root.closest<HTMLElement>(".lib-main") ?? document.querySelector("main") ?? document.documentElement;
+    const space = Math.min(window.innerHeight, area.getBoundingClientRect().bottom) - panes.getBoundingClientRect().top - (parseFloat(getComputedStyle(area).paddingBottom) || 0);
+    panes.style.setProperty("--live-height", `${Math.max(320, Math.floor(space))}px`);
+  }
+  window.addEventListener("resize", fit);
+  new ResizeObserver(fit).observe(top);
+  new ResizeObserver(fit).observe(suggestBox.root);
+
   // The list follows the newest turn unless the person scrolls back; it follows again when they stop touching it.
   let following = true;
   let touched = 0;
@@ -209,7 +290,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
         const voice = turn.speaker;
         if (!voice || !model.meeting) return;
         voices.open(head, {
-          meeting: model.meeting, voice, label: head.querySelector(".turn-name")?.textContent ?? voice, name: model.names.get(voice) ?? null,
+          meeting: model.meeting, voice, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
           proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.turns, voice),
           applied: next => model.voicesEvent({ kind: "voices", meeting: model.meeting!, voices: next }),
         });
@@ -231,11 +312,27 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
           recording.input ? fill(t("liveMicrophone"), { name: recording.input }) : ""].filter(Boolean).join(" · ")
       : t("liveListening");
     setText(listening.lastElementChild as HTMLElement, note);
-    audioSettings.hidden = code !== "meetingsAudioSilent" || paused;
+    audioPane = code === "meetingsMicrophoneDenied" ? "microphone" : "audio";
+    audioSettings.hidden = (code !== "meetingsAudioSilent" && code !== "meetingsMicrophoneDenied") || paused;
+    // The screen watcher: why shared screens and names are read, or not. Nothing but the state and a program's name.
+    const screen = screenWords(model.screen, t);
+    if (screen !== "") setText(screenText, screen);
+    screenBox.set(screen !== "");
+    screenLine.dataset.state = model.screen.state;
+    screenSettings.hidden = model.screen.state !== "denied";
+    // The title that the summary proposed.
+    const suggestion = recording?.suggestedTitle && recording.suggestedTitle !== settledTitle ? recording.suggestedTitle : null;
+    if (suggestion) setText(suggestText, fill(t("liveTitleSuggested"), { title: suggestion }));
+    suggestBox.set(suggestion !== null);
+    suggestText.hidden = editingTitle;
+    suggestInput.hidden = !editingTitle;
+    suggestAccept.hidden = suggestEdit.hidden = editingTitle;
+    suggestSave.hidden = !editingTitle;
     listening.dataset.paused = String(paused || model.transcription === "unavailable");
     const working = model.working.running || model.working.final;
     refresh.disabled = working || !model.meeting;
     refresh.dataset.busy = String(working);
+    progress.draw(model, working);
     setText(age, working ? t("liveUpdating") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) host.refreshIcons();
     setText(pauseLabel.word, t(paused ? "liveResume" : "livePause"));
@@ -271,8 +368,15 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     readAt = Date.now();
     if (!notesDirty) notes.value = state.notes;
     unsubscribe = await bridge.subscribe({
-      transcript: event => model.transcript(event), summary: event => model.summaryEvent(event), window: () => {},
-      voices: event => model.voicesEvent(event), picture: event => model.pictureEvent(event),
+      transcript: event => model.transcript(event),
+      summary: event => {
+        model.summaryEvent(event);
+        // A new summary may carry a new title proposal: read it now, not at the next poll.
+        if (event.kind === "summary") poll().catch(() => {});
+      },
+      window: () => {},
+      picture: event => model.pictureEvent(event),
+      voices: event => model.voicesEvent(event),
     });
     following = true;
     render();
@@ -307,12 +411,14 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       if (on) {
         await begin();
         host.refreshIcons();
+        requestAnimationFrame(fit);
       } else {
         await flushNotes().catch(() => {});
         end();
       }
     },
     retranslate(): void {
+      rightTabs.retranslate();
       render();
     },
   };

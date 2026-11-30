@@ -1,6 +1,6 @@
 import "./meeting-document.css";
 import { desktop, type MeetingChange, type MeetingDocument, type MeetingFolder, type MeetingTask } from "./desktop";
-import { h, icon, labels, setAttribute, setText, tipped } from "./dom";
+import { collapse, fill, h, icon, labels, setAttribute, setText, tipped } from "./dom";
 import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
@@ -145,6 +145,34 @@ export function mountMeetingDocument(host: Host) {
     title.placeholder = t("docTitlePlaceholder");
     title.setAttribute("aria-label", t("docTitle"));
   });
+
+  // The title that the summary proposed, while the title is still the automatic one: the person accepts it or edits it.
+  // It never replaces a title by itself, and one that the person typed is never offered a replacement.
+  const suggestText = h("span", { class: "doc-suggest-text" });
+  const suggestAccept = h("button", { type: "button", class: "access-action doc-suggest-button" }, icon("check"), bind(h("span"), "liveTitleAccept"));
+  const suggestEdit = h("button", { type: "button", class: "access-action outline doc-suggest-button" }, icon("pencil"), bind(h("span"), "liveTitleEdit"));
+  const suggestBox = collapse(h("div", { class: "doc-suggest", role: "status" }, icon("sparkles"), suggestText, suggestAccept, suggestEdit));
+  suggestBox.root.hidden = !editable;
+  suggestAccept.addEventListener("click", () => {
+    const suggestion = meeting?.suggestedTitle;
+    if (!suggestion) return;
+    title.value = suggestion;
+    grow(title);
+    queue({ title: suggestion });
+    void flush();
+  });
+  suggestEdit.addEventListener("click", () => {
+    // The title field opens with the proposal in it. Nothing is saved until the person changes it.
+    if (meeting?.suggestedTitle) title.value = meeting.suggestedTitle;
+    grow(title);
+    title.focus({ preventScroll: true });
+    title.select();
+  });
+  function showSuggestion(): void {
+    const suggestion = editable ? meeting?.suggestedTitle ?? null : null;
+    if (suggestion) setText(suggestText, fill(t("liveTitleSuggested"), { title: suggestion }));
+    suggestBox.set(suggestion !== null);
+  }
 
   const dateValue = h("span", { class: "doc-prop-value" });
 
@@ -301,7 +329,7 @@ export function mountMeetingDocument(host: Host) {
   track(() => { notes.placeholder = t("docNotesPlaceholder"); });
   const notesSection = h("section", { class: "doc-section doc-section-notes" }, bind(h("h2", { id: "doc-notes-title" }), "docNotes"), notes);
 
-  const article = h("article", { class: "doc" }, title, properties, status, ...ordered, notesSection);
+  const article = h("article", { class: "doc" }, title, suggestBox.root, properties, status, ...ordered, notesSection);
   // The title and the notes grow with their text, and again when the width of the document changes (the transcript opens beside it).
   new ResizeObserver(() => {
     if (article.offsetParent !== null) {
@@ -592,6 +620,7 @@ export function mountMeetingDocument(host: Host) {
       grow(notes);
     }
     showProperties();
+    showSuggestion();
     mountEditors();
     tasksList.set(next.tasks);
     drawSegments();
