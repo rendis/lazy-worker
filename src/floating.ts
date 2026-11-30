@@ -5,7 +5,6 @@ import {
   AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, RefreshCw, Square, createIcons,
 } from "lucide";
 import { createBridge, type Bridge } from "./meeting-bridge";
-import { sampleNames } from "./meeting-sample";
 import { fill, h, icon, setText } from "./dom";
 import {
   ago, clock, LiveModel, markedIds, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState,
@@ -39,7 +38,6 @@ const POLL_MS = 2000;
 export function mountFloating(root: HTMLElement, bridge: Bridge, language: Language, preview = false) {
   const t = (key: Message): string => messages[language][key] ?? messages.en[key];
   const model = new LiveModel();
-  if (new URLSearchParams(location.search).has("names")) model.names = sampleNames;
 
   let layout: WindowState = { look: null, size: "expanded", mode: "both" };
   let lastSize: Exclude<FloatingSize, "minimal"> = "expanded";
@@ -283,6 +281,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     await bridge.subscribe({
       transcript: event => model.transcript(event),
       summary: event => model.summaryEvent(event),
+      // The floating window shows the names that the person gave. It never shows a proposal, a popover, or a picture.
+      voices: event => model.voicesEvent(event),
       window: next => {
         layout = { ...layout, look: next.look };
         render();

@@ -8,6 +8,7 @@ import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { setHidden } from "./motion";
 import { tabset } from "./tabs";
+import { mountKnownVoices } from "./meeting-known-voices";
 import { mountWindow } from "./windows";
 
 /**
@@ -161,11 +162,8 @@ export function mountMeetings(host: Host) {
 
     const known = row("users", "meetingsKnownVoices", "meetingsKnownVoicesNote");
     dynamicNote(known.note!, "meetingsKnownVoicesNote", () => ({ n: voices }));
-    // The voices are managed in S7.
-    const manage = action("settings", "meetingsManage", () => {});
-    manage.disabled = true;
-    const manageTip = bind(h("span", { class: "tip" }, manage), "meetingsLater", "data-tip");
-    known.root.append(manageTip);
+    const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
+    known.root.append(manage);
     general.append(start.root, floating.root, live.root, screens.root, names.root, spoken.root, language.root, known.root);
   }
 
@@ -375,6 +373,10 @@ export function mountMeetings(host: Host) {
     for (const apply of renders) apply();
   }
 
+  // --- The known voices window ----------------------------------------------------------------------------------------
+
+  const knownVoices = mountKnownVoices({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), changed: () => void api.refresh().catch(() => {}) });
+
   // --- The engine window --------------------------------------------------------------------------------------------
 
   function engineLabel(engine: MeetingEngine): [string, string] {
@@ -499,6 +501,7 @@ export function mountMeetings(host: Host) {
       settingsTabs.retranslate();
       tabs.retranslate();
       library.retranslate();
+      knownVoices.retranslate();
       picker.retranslate();
       for (const apply of renders) apply();
       showSupport();

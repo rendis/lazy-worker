@@ -164,7 +164,7 @@
 .live-stop:hover:enabled { background: var(--choice-hover); }
 
 .live-panes { --split: 56%; display: grid; grid-template-columns: minmax(240px, var(--split)) 10px minmax(240px, 1fr); height: clamp(420px, calc(100dvh - 250px), 960px); min-height: 0; }
-.live-pane { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: var(--space-s); }
+.live-pane { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: var(--space-s); }
 .live-pane:first-child { padding-inline-end: var(--space-l); }
 .live-pane-right { grid-template-rows: auto minmax(0, 1fr) auto auto; padding-inline-start: var(--space-l); }
 .live-pane h2 { margin: 0; font-size: 22px; font-weight: 800; }

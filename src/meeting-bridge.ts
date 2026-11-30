@@ -5,13 +5,17 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FloatingMode, FloatingSize, LiveRecording, LiveState, SummaryEvent, TranscriptEvent, WindowState } from "./meeting-live";
-import { sampleSegments, sampleSummary } from "./meeting-sample";
+import type { FloatingMode, FloatingSize, LiveRecording, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
+import { sampleNames, sampleSegments, sampleSummary } from "./meeting-sample";
 
 export type Handlers = {
   transcript(event: TranscriptEvent): void;
   summary(event: SummaryEvent): void;
   window(state: WindowState): void;
+  /** The names of the voices changed. Optional: a view that does not show names leaves it out. */
+  voices?(event: VoicesEvent): void;
+  /** A picture of a shared screen was kept. */
+  picture?(event: PictureEvent): void;
 };
 
 export type Bridge = {
@@ -49,6 +53,8 @@ function nativeBridge(): Bridge {
         listen<TranscriptEvent>("meeting-transcript", event => handlers.transcript(event.payload)),
         listen<SummaryEvent>("meeting-summary", event => handlers.summary(event.payload)),
         listen<WindowState>("meeting-window", event => handlers.window(event.payload)),
+        listen<VoicesEvent>("meeting-voices", event => handlers.voices?.(event.payload)),
+        listen<PictureEvent>("meeting-picture", event => handlers.picture?.(event.payload)),
       ]);
       return () => stops.forEach(stop => stop());
     },
@@ -96,13 +102,21 @@ function previewBridge(options: PreviewOptions): Bridge {
   };
   const sent = new Set<number>();
   let summarySent = 0;
+  /** Someone shares a slide at 12 s of the sample. */
+  const slide = { id: 1, atMs: 12_000, mime: "image/webp", width: 640, height: 360 };
+  let slideSent = false;
   const timers: ReturnType<typeof setInterval>[] = [];
   return {
     async live() {
       const current = await recording();
       const lines = sampleSegments(seconds(), options.marker);
       lines.forEach(line => sent.add(line.id));
-      return { recording: current, window: frame, segments: lines, summary: sampleSummary(seconds()), marks: [...marks], notes: "" };
+      // `?names` shows the sample with the voices named. Without it v1 waits for a name with a proposal from the window.
+      const named = new URLSearchParams(location.search).has("names");
+      const voices: LiveVoices = named
+        ? { names: Object.fromEntries(sampleNames), known: [], proposals: {} }
+        : { names: {}, known: [], proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } };
+      return { recording: current, window: frame, segments: lines, summary: sampleSummary(seconds()), marks: [...marks], notes: "", voices, pictures: seconds() >= 14 ? (slideSent = true, [slide]) : [] };
     },
     recording,
     async subscribe(handlers) {
@@ -111,6 +125,10 @@ function previewBridge(options: PreviewOptions): Bridge {
         if (fresh.length > 0 && paused === null) {
           fresh.forEach(line => sent.add(line.id));
           handlers.transcript({ kind: "segments", meeting, segments: fresh });
+        }
+        if (!slideSent && seconds() >= 14 && paused === null) {
+          slideSent = true;
+          handlers.picture?.({ kind: "picture", meeting, picture: slide });
         }
         const summary = sampleSummary(seconds());
         const size = (summary?.decisions.length ?? 0) + (summary?.tasks.length ?? 0) + (summary?.questions.length ?? 0);

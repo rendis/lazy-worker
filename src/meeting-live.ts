@@ -25,6 +25,12 @@ export type LiveSummary = {
   droppedSources: number;
   updatedAt: number;
 };
+/** A name that the meeting window showed for a voice, and how often: the question that the person answers. */
+export type LiveProposal = { name: string; votes: number; of: number; program: string };
+/** The names of the voices of a meeting, the voices that took their name from an earlier meeting, and the open proposals. */
+export type LiveVoices = { names: Record<string, string>; known: string[]; proposals: Record<string, LiveProposal> };
+/** A picture of a shared screen: when it was shown, in milliseconds on the meeting clock. The view loads it by its id. */
+export type LivePicture = { id: number; atMs: number; mime: string; width: number; height: number };
 export type LiveRecording = { id: string; seconds: number; paused: boolean; warning: string | null };
 export type FloatingMode = "text" | "summary" | "both";
 export type FloatingSize = "expanded" | "compact" | "minimal";
@@ -38,11 +44,15 @@ export type LiveState = {
   summary: LiveSummary | null;
   marks: number[];
   notes: string;
+  voices: LiveVoices;
+  pictures: LivePicture[];
 };
 export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "done";
 export type TranscriptEvent =
   | { kind: "segments"; meeting: string; segments: LiveSegment[] }
   | { kind: "state"; meeting: string; state: TranscriptState };
+export type VoicesEvent = { kind: "voices"; meeting: string; voices: LiveVoices };
+export type PictureEvent = { kind: "picture"; meeting: string; picture: LivePicture };
 export type SummaryEvent =
   | { kind: "state"; meeting: string; pass: "format" | "running" | "final"; state: "working" | "done" | "failed"; code: string | null }
   | { kind: "summary"; meeting: string; summary: LiveSummary };
@@ -118,6 +128,9 @@ export class LiveModel {
   marks: number[] = [];
   notes = "";
   names: Names = new Map();
+  /** The names that the meeting window showed, which wait for a yes. */
+  proposals: ReadonlyMap<string, LiveProposal> = new Map();
+  pictures: LivePicture[] = [];
   /** The state of the transcription (`loading`, `behind`, ...) that the view says in words. */
   transcription: TranscriptState | null = null;
   /** The summary passes that work now. */
@@ -142,6 +155,9 @@ export class LiveModel {
       this.segments.clear();
       this.summary = null;
       this.summaryAt = null;
+      this.names = new Map();
+      this.proposals = new Map();
+      this.pictures = [];
       this.transcription = null;
       this.working = { format: false, running: false, final: false };
     }
@@ -154,6 +170,26 @@ export class LiveModel {
     }
     this.marks = state.marks;
     this.notes = state.notes;
+    this.setVoices(state.voices);
+    this.pictures = state.pictures ?? [];
+    this.changed();
+  }
+
+  private setVoices(voices: LiveVoices | undefined): void {
+    if (!voices) return;
+    this.names = new Map(Object.entries(voices.names));
+    this.proposals = new Map(Object.entries(voices.proposals));
+  }
+
+  voicesEvent(event: VoicesEvent): void {
+    if (event.meeting !== this.meeting && this.meeting !== null) return;
+    this.setVoices(event.voices);
+    this.changed();
+  }
+
+  pictureEvent(event: PictureEvent): void {
+    if (event.meeting !== this.meeting && this.meeting !== null) return;
+    if (!this.pictures.some(known => known.id === event.picture.id)) this.pictures = [...this.pictures, event.picture];
     this.changed();
   }
 
@@ -227,30 +263,116 @@ export function reconcile<T>(
   }
 }
 
-export type TranscriptOptions = { translate: (key: Message) => string; names: Names; marked: ReadonlySet<number>; last?: number };
+/** Where a picture of a shared screen shows in the transcript: its address, its words, and what a press on it does. */
+export type PictureOptions = {
+  list: readonly LivePicture[];
+  url(picture: LivePicture): string;
+  caption(picture: LivePicture): string;
+  open(picture: LivePicture): void;
+};
+
+export type TranscriptOptions = {
+  translate: (key: Message) => string;
+  names: Names;
+  marked: ReadonlySet<number>;
+  last?: number;
+  /** The names that wait for a yes: the voice shows with a dashed outline and a mark. */
+  proposals?: ReadonlyMap<string, LiveProposal>;
+  /** A voice was pressed. Without it the names are not buttons (the floating window, a window that only reads). */
+  onVoice?: (turn: Turn, head: HTMLElement) => void;
+  pictures?: PictureOptions;
+};
+
+type Entry = { kind: "turn"; turn: Turn } | { kind: "picture"; picture: LivePicture };
+
+/** The turns, with each picture before the first turn that began after it was shown. */
+function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[]): Entry[] {
+  const later = [...pictures].sort((a, b) => a.atMs - b.atMs || a.id - b.id);
+  const entries: Entry[] = [];
+  for (const turn of turns) {
+    while (later.length > 0 && later[0].atMs <= turn.segments[0].startMs) entries.push({ kind: "picture", picture: later.shift()! });
+    entries.push({ kind: "turn", turn });
+  }
+  for (const picture of later) entries.push({ kind: "picture", picture });
+  return entries;
+}
+
+/** A voice that has no name yet: the app has a number for it, and the page says "Persona n". */
+const unnamed = (speaker: string | null, names: Names): boolean => speaker !== null && speaker !== "you" && /^v\d+$/.test(speaker) && !names.has(speaker);
 
 /** The transcript as turns: the speaker on its own line, a colored dot and the name, the words below. */
 export function transcriptDrawer(container: HTMLElement) {
-  const turns = new Map<string, HTMLElement>();
+  const elements = new Map<string, HTMLElement>();
   /** The elements of the lines of each turn, so a formatted line replaces its raw one in place. */
   const lines = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
+  /** What the press on a head needs: the turn it shows now, and what to do. */
+  const pressed = new WeakMap<HTMLElement, { turn: Turn; press?: (turn: Turn, head: HTMLElement) => void }>();
   return (all: readonly Turn[], options: TranscriptOptions): void => {
-    const shown = options.last === undefined ? all : all.slice(-options.last);
+    const turns = options.last === undefined ? all : all.slice(-options.last);
+    const entries = options.pictures ? entriesOf(turns, options.pictures.list) : turns.map((turn): Entry => ({ kind: "turn", turn }));
     reconcile(
-      container, shown, turn => String(turn.key),
-      turn => {
+      container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : `p${entry.picture.id}`,
+      entry => {
+        if (entry.kind === "picture") {
+          const figure = h("figure", { class: "turn-picture" }, h("figcaption", {}), h("button", { type: "button", class: "turn-picture-button" }, h("img", { alt: "", decoding: "async" })));
+          return figure;
+        }
         const dot = h("span", { class: "turn-dot", "aria-hidden": "true" });
         const name = h("span", { class: "turn-name" });
-        const element = h("div", { class: "turn" }, h("div", { class: "turn-head" }, dot, name), h("div", { class: "turn-text" }));
-        element.dataset.turn = String(turn.key);
+        const head = h("div", { class: "turn-head" }, dot, name);
+        head.addEventListener("click", () => {
+          const known = pressed.get(head);
+          if (known?.press) known.press(known.turn, head);
+        });
+        head.addEventListener("keydown", event => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          const known = pressed.get(head);
+          if (known?.press) known.press(known.turn, head);
+        });
+        const element = h("div", { class: "turn" }, head, h("div", { class: "turn-text" }));
+        element.dataset.turn = String(entry.turn.key);
         lines.set(element, new Map());
         return element;
       },
-      (element, turn) => {
+      (element, entry) => {
+        if (entry.kind === "picture") {
+          const { picture } = entry;
+          const shown = options.pictures!;
+          const caption = shown.caption(picture);
+          const text = element.querySelector("figcaption")!;
+          if (text.textContent !== caption) text.textContent = caption;
+          const image = element.querySelector("img")!;
+          const url = shown.url(picture);
+          if (image.getAttribute("src") !== url) image.setAttribute("src", url);
+          image.alt = options.translate("pictureAlt");
+          const button = element.querySelector("button")!;
+          button.setAttribute("aria-label", options.translate("pictureOpen"));
+          (button as HTMLButtonElement).onclick = () => shown.open(picture);
+          element.dataset.picture = String(picture.id);
+          element.style.setProperty("--picture-ratio", picture.width > 0 && picture.height > 0 ? `${picture.width} / ${picture.height}` : "16 / 9");
+          return;
+        }
+        const { turn } = entry;
         element.querySelector<HTMLElement>(".turn-dot")!.style.setProperty("--speaker", speakerColor(turn.speaker));
         const name = element.querySelector<HTMLElement>(".turn-name")!;
         const label = speakerName(turn.speaker, options.translate, options.names);
         if (name.textContent !== label) name.textContent = label;
+        // A voice that the person can name is a button: it shows dashed until it has a name, with a mark when a name waits.
+        const head = element.querySelector<HTMLElement>(".turn-head")!;
+        const press = options.onVoice && turn.speaker !== null && turn.speaker !== "you" ? options.onVoice : undefined;
+        pressed.set(head, { turn, press });
+        head.toggleAttribute("data-unnamed", unnamed(turn.speaker, options.names));
+        head.toggleAttribute("data-proposed", turn.speaker !== null && !!options.proposals?.has(turn.speaker) && !options.names.has(turn.speaker));
+        if (press) {
+          head.setAttribute("role", "button");
+          head.tabIndex = 0;
+          head.setAttribute("aria-label", `${label} · ${options.translate("voiceRename")}`);
+        } else {
+          head.removeAttribute("role");
+          head.removeAttribute("tabindex");
+          head.removeAttribute("aria-label");
+        }
         reconcile(
           element.querySelector<HTMLElement>(".turn-text")!, turn.segments, segment => String(segment.id),
           () => h("p", { class: "turn-line" }),
@@ -263,7 +385,7 @@ export function transcriptDrawer(container: HTMLElement) {
           lines.get(element)!,
         );
       },
-      turns,
+      elements,
     );
   };
 }

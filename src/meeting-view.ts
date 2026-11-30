@@ -5,7 +5,8 @@ import {
   ago, clock, LiveModel, markedIds, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
 import { messages, type Language, type Message } from "./messages";
-import { sampleNames } from "./meeting-sample";
+import { desktop } from "./desktop";
+import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 
 /**
  * The live view of the panel (storytelling section 6): the transcript on the left, the running summary on the right
@@ -48,7 +49,6 @@ function savedSplit(): number {
 export function mountLiveView(host: Host, bridge: Bridge = createBridge({ recording: host.previewRecording })) {
   const t = host.translate;
   const model = new LiveModel();
-  if (new URLSearchParams(location.search).has("names")) model.names = sampleNames;
   let readAt = Date.now();
   let shown = false;
   let poller = 0;
@@ -180,6 +180,9 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   });
 
   const drawTranscript = transcriptDrawer(transcript);
+  // A voice is named from here too (mockup 03): the popover opens over the transcript, and the names come back as an event.
+  const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, left);
+  const viewer = pictureViewer({ translate: t });
   const drawSummary = summaryDrawer(summaryBody);
 
   // --- State -------------------------------------------------------------------------------------------------------
@@ -195,7 +198,22 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     setText(word, t("liveInProgress"));
     setText(timer, clock(seconds()));
     root.dataset.paused = String(!!recording?.paused);
-    drawTranscript(model.turns, { translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks) });
+    drawTranscript(model.turns, {
+      translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks), proposals: model.proposals,
+      onVoice: (turn, head) => {
+        const voice = turn.speaker;
+        if (!voice || !model.meeting) return;
+        voices.open(head, {
+          meeting: model.meeting, voice, label: head.querySelector(".turn-name")?.textContent ?? voice, name: model.names.get(voice) ?? null,
+          proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.turns, voice),
+          applied: next => model.voicesEvent({ kind: "voices", meeting: model.meeting!, voices: next }),
+        });
+      },
+      pictures: {
+        list: model.pictures, url: picture => desktop.meetingPictureUrl(model.meeting ?? "", picture.id), caption: picture => pictureCaption(t, picture),
+        open: picture => viewer.open(desktop.meetingPictureUrl(model.meeting ?? "", picture.id), pictureCaption(t, picture)),
+      },
+    });
     if (following) scroll.scrollTo({ top: bottom() });
     const paused = !!recording?.paused;
     const states: Record<string, Message> = { loading: "liveStateLoading", behind: "liveStateBehind", unavailable: "liveStateUnavailable" };
@@ -243,7 +261,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     model.load(state);
     readAt = Date.now();
     if (!notesDirty) notes.value = state.notes;
-    unsubscribe = await bridge.subscribe({ transcript: event => model.transcript(event), summary: event => model.summaryEvent(event), window: () => {} });
+    unsubscribe = await bridge.subscribe({
+      transcript: event => model.transcript(event), summary: event => model.summaryEvent(event), window: () => {},
+      voices: event => model.voicesEvent(event), picture: event => model.pictureEvent(event),
+    });
     following = true;
     render();
     window.clearInterval(poller);

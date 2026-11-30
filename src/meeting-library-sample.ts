@@ -1,5 +1,5 @@
 /** A sample library for the browser preview of the Meetings section. The app never reads this. */
-import type { MeetingChange, MeetingDocument, MeetingFilter, MeetingFolder, MeetingItem, MeetingLibrary, SearchAnswer, SearchHit } from "./desktop";
+import type { MeetingChange, MeetingDocument, MeetingFilter, MeetingFolder, MeetingItem, MeetingLibrary, MeetingVoices, SearchAnswer, SearchHit } from "./desktop";
 import type { LiveItem, LiveSummary } from "./meeting-live";
 
 const item = (text: string, sources: number[], extra: Partial<LiveItem> = {}): LiveItem => ({ text, owner: null, due: null, sources, unsourced: false, ...extra });
@@ -22,8 +22,9 @@ export function sampleMeetings(now: number): MeetingDocument[] {
   today.setHours(0, 0, 0, 0);
   const at = (days: number, hour: number, minute = 0) => Math.floor(today.getTime() / 1000) - days * DAY + hour * 3600 + minute * 60;
   const make = (n: number, meeting: Partial<MeetingDocument> & Pick<MeetingDocument, "title" | "startedAt" | "seconds">): MeetingDocument => ({
-    id: n.toString(16).padStart(16, "0"), app: "zoom", folder: null, tags: [], people: [], waiting: false, tasks: [],
-    summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], ...meeting,
+    id: n.toString(16).padStart(16, "0"), app: "zoom", folder: null, tags: [], people: [], waiting: false, unnamed: 0, tasks: [],
+    summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [],
+    voices: { names: {}, known: [], proposals: {} }, ...meeting,
   });
   const planLines = lines([
     ["v1", "Buenas, ¿empezamos? Hoy toca cerrar el plan del primer trimestre."],
@@ -38,7 +39,13 @@ export function sampleMeetings(now: number): MeetingDocument[] {
   return [
     make(1, {
       title: "Revisión del plan Q1", startedAt: at(0, 10), seconds: 45 * 60, folder: "f-launch", tags: ["producto", "q1"], people: ["Carlos Vega", "Laura Méndez", "Pedro Ruiz"],
-      notes: "Revisar con finanzas el margen del plan básico antes del viernes.", segments: planLines, waiting: true,
+      notes: "Revisar con finanzas el margen del plan básico antes del viernes.", segments: planLines, waiting: true, unnamed: 1,
+      // Zoom showed Laura's name on v2 seven of the eight times it spoke; the person named the other two voices.
+      voices: { names: { v1: "Carlos Vega", v3: "Pedro Ruiz" }, known: ["v3"], proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } },
+      pictures: [
+        { id: 1, atMs: 30_000, mime: "image/webp", width: 640, height: 360 },
+        { id: 2, atMs: 100_000, mime: "image/webp", width: 640, height: 360 },
+      ],
       summary: summary({
         decisions: [item("Lanzamiento el 15 de enero, si los precios están listos", [2, 3])],
         questions: [item("¿Quién presenta la demo al cliente?", [6, 7])],
@@ -105,6 +112,37 @@ export function sampleMeetings(now: number): MeetingDocument[] {
   ];
 }
 
+/** The voices that the sample device knows. The preview shares the list with the settings window. */
+export const sampleKnownVoices: { id: string; name: string }[] = ["Laura Méndez", "Carlos Vega", "Pedro Ruiz", "Marta Ríos"].map((name, at) => ({ id: `${at + 1}`.padStart(16, "0"), name }));
+
+const previewKnown = (name: string) => sampleKnownVoices.find(voice => fold(voice.name) === fold(name));
+
+const pictures = new Map<number, string>();
+
+/** A sample slide as an address that the preview can load. The app never calls this: it loads pictures from the vault. */
+export function previewPicture(id: number): string {
+  let url = pictures.get(id);
+  if (!url) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 360;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#fbfaf7";
+    context.fillRect(0, 0, 640, 360);
+    context.fillStyle = "#24303a";
+    context.font = "700 34px sans-serif";
+    context.fillText(id === 1 ? "Plan del primer trimestre" : "Precios y licencias", 36, 78);
+    context.font = "22px sans-serif";
+    const bullets = id === 1 ? ["Lanzamiento el 15 de enero", "Precios por revisar", "Guion de soporte"] : ["Plan básico: 9 USD", "Plan anual: -20 %", "Soporte por chat"];
+    bullets.forEach((line, at) => context.fillText(`• ${line}`, 52, 150 + at * 46));
+    context.fillStyle = "#c8643c";
+    context.fillRect(36, 96, 120, 4);
+    url = canvas.toDataURL("image/png");
+    pictures.set(id, url);
+  }
+  return url;
+}
+
 export const sampleFolders: MeetingFolder[] = [
   { id: "f-launch", name: "Lanzamiento Q1", parent: null },
   { id: "f-clients", name: "Clientes", parent: null },
@@ -121,8 +159,8 @@ export class PreviewLibrary {
   meetings = sampleMeetings(Math.floor(Date.now() / 1000));
   folders: MeetingFolder[] = [...sampleFolders];
 
-  private item({ id, title, startedAt, seconds, app, folder, tags, people, waiting, tasks }: MeetingDocument): MeetingItem {
-    return { id, title, startedAt, seconds, app, folder, tags, people, waiting, tasks };
+  private item({ id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks }: MeetingDocument): MeetingItem {
+    return { id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks };
   }
 
   /** A folder and the folders under it. */
@@ -188,6 +226,45 @@ export class PreviewLibrary {
   delete(id: string): void {
     if (!this.meetings.some(m => m.id === id)) throw "meetingNotFound";
     this.meetings = this.meetings.filter(m => m.id !== id);
+  }
+
+  /** The person named a voice. A name that another voice has makes the two one: the lines of the second become the first's. */
+  name(id: string, voice: string, name: string): MeetingVoices {
+    const m = this.meetings.find(known => known.id === id);
+    if (!m) throw "meetingNotFound";
+    const clean = name.trim();
+    if (clean === "" || /[\u0000-\u001f]/.test(clean) || clean.length > 60) throw "badRequest";
+    const same = Object.entries(m.voices.names).find(([other, known]) => other !== voice && fold(known) === fold(clean))?.[0];
+    const target = same ?? voice;
+    if (same) {
+      for (const line of m.segments) if (line.speaker === voice) line.speaker = same;
+      delete m.voices.names[voice];
+    }
+    m.voices.names[target] = clean;
+    m.voices.known = m.voices.known.filter(known => known !== target && known !== voice);
+    delete m.voices.proposals[voice];
+    delete m.voices.proposals[target];
+    if (!m.people.some(known => fold(known) === fold(clean))) m.people = [...m.people, clean];
+    this.unnamed(m);
+    const known = previewKnown(clean);
+    if (!known) sampleKnownVoices.push({ id: `k${sampleKnownVoices.length + 1}`.padEnd(16, "0"), name: clean });
+    return structuredClone(m.voices);
+  }
+
+  /** "No": the proposal for a voice goes. */
+  reject(id: string, voice: string): MeetingVoices {
+    const m = this.meetings.find(known => known.id === id);
+    if (!m) throw "meetingNotFound";
+    delete m.voices.proposals[voice];
+    return structuredClone(m.voices);
+  }
+
+  /** The voices with something to say and no name. */
+  private unnamed(m: MeetingDocument): void {
+    const said = new Map<string, number>();
+    for (const line of m.segments) if (line.speaker && line.speaker !== "you") said.set(line.speaker, (said.get(line.speaker) ?? 0) + 1);
+    m.unnamed = [...said].filter(([voice, count]) => count >= 3 && !m.voices.names[voice]).length;
+    m.waiting = m.unnamed > 0;
   }
 
   keepOnlySummary(id: string): void {

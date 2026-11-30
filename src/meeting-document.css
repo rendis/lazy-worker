@@ -169,6 +169,9 @@
 .doc-quote-who::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: var(--speaker, var(--speaker-none)); }
 .doc-quote-time { color: var(--secondary); }
 .doc-quote-none { color: var(--secondary); }
+.doc-quote-pictures { display: flex; gap: 8px; margin-top: 8px; }
+.doc-quote-picture { display: grid; gap: 3px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--secondary); font-size: 11px; text-align: start; cursor: zoom-in; }
+.doc-quote-picture img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--hairline); border-radius: var(--radius-s); background: var(--panel); }
 .doc-quote-link { padding: 0; border: 0; background: transparent; color: var(--choice); font-size: var(--text-s); font-weight: 650; text-decoration: underline; }
 
 /* The transcript, beside the document: its width opens over a short time and the document recenters with it. */

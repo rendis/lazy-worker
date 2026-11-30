@@ -904,6 +904,27 @@
           <button type="button" class="access-action outline" id="meetings-phrase-done"><i data-lucide="check"></i><span data-text="meetingsPhraseDone">I wrote it down</span></button>
         </section>
       </div>
+      <div class="log-overlay" id="meetings-voices-window" inert>
+        <section class="log-window meetings-voices-window" role="dialog" aria-labelledby="meetings-voices-title">
+          <header>
+            <i data-lucide="users"></i>
+            <h2 id="meetings-voices-title" data-text="meetingsKnownVoices">Known voices</h2>
+            <button type="button" class="icon-button" id="meetings-voices-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <div class="known-voices" id="meetings-voices-list"></div>
+          <p class="setting-note" data-text="knownNote"></p>
+        </section>
+      </div>
+      <div class="log-overlay" id="meetings-picture-window" inert>
+        <section class="log-window meetings-picture-window" role="dialog" aria-labelledby="meetings-picture-title">
+          <header>
+            <i data-lucide="monitor"></i>
+            <h2 id="meetings-picture-title" data-text="pictureTitle">Shared screen</h2>
+            <button type="button" class="icon-button" id="meetings-picture-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <img alt="" />
+        </section>
+      </div>
       <div class="log-overlay" id="files-explorer-window" inert>
         <section class="log-window files-explorer-window" role="dialog" aria-labelledby="files-explorer-title">
           <header>

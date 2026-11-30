@@ -33,6 +33,16 @@
 .turn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
 .turn-text { display: grid; gap: 2px; padding-inline-start: 17px; }
 .turn-line { position: relative; margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
+/* A voice that has no name yet shows its words with a dashed outline. A press on it names it, so it shows it can be pressed. */
+.turn-head[data-unnamed] .turn-name, .turn-head[data-proposed] .turn-name { padding: 0 8px; border: 1px dashed var(--line); border-radius: 9px; }
+.turn-head[data-proposed] .turn-name { border-color: var(--choice, #9a5946); }
+.turn-head[role="button"] { cursor: pointer; border-radius: var(--radius-s, 6px); }
+.turn-head[role="button"]:hover .turn-name { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+/* A picture of a shared screen, at its moment of the meeting, between the turns. */
+.turn-picture { display: grid; gap: 4px; margin: 6px 0; padding-inline-start: 17px; }
+.turn-picture figcaption { color: var(--secondary); font-size: var(--text-s, 12px); }
+.turn-picture-button { display: block; width: min(100%, 300px); padding: 0; border: 1px solid var(--hairline, var(--line)); border-radius: var(--radius-m, 8px); background: var(--panel); overflow: hidden; cursor: zoom-in; }
+.turn-picture-button img { display: block; width: 100%; aspect-ratio: var(--picture-ratio, 16 / 9); object-fit: contain; background: var(--panel); }
 /* A marked moment keeps a thin bar at the side, in the color of the app. */
 .turn-line[data-marked]::before { content: ""; position: absolute; inset-block: 3px; inset-inline-start: -10px; width: 3px; border-radius: 2px; background: var(--choice, #9a5946); }
 
