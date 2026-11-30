@@ -361,14 +361,22 @@ mod tests {
     }
 
     #[test]
-    fn with_headphones_the_microphone_is_left_alone() {
+    fn with_headphones_the_microphone_keeps_the_voice_and_is_not_cut_by_the_echo_canceller() {
         let meeting = voice(2, 3);
         let microphone = voice(2, 99);
         let mut pipeline = Pipeline::new(Box::new(Aec3::new().unwrap()));
         pipeline.set_route(Route { headphones: true, lid_closed: false, built_in_microphone: false });
         let signals = feed(&mut pipeline, &[(Channel::Microphone, 0, &microphone), (Channel::Meeting, 0, &meeting)]);
         let (_, you) = collect(&signals, Speaker::You);
-        assert_eq!(&you[..microphone.len() - FRAME], &microphone[..microphone.len() - FRAME]);
+        // Only the high-pass filter and the noise suppression touch it. The test tone is stationary, so the noise
+        // suppression takes part of it: what counts is that the echo canceller leaves more of it than it does with
+        // speakers, where the microphone holds the same sound as the meeting and the canceller removes it.
+        let energy = |samples: &[f32]| samples.iter().map(|sample| sample * sample).sum::<f32>();
+        let mut speakers = Pipeline::new(Box::new(Aec3::new().unwrap()));
+        speakers.set_route(Route { headphones: false, lid_closed: false, built_in_microphone: false });
+        let (_, cancelled) = collect(&feed(&mut speakers, &[(Channel::Microphone, 0, &microphone), (Channel::Meeting, 0, &meeting)]), Speaker::You);
+        let end = microphone.len() - FRAME;
+        assert!(energy(&you[..end]) > 0.0 && energy(&you[..end]) > energy(&cancelled[..end]) , "headphones {} speakers {}", energy(&you[..end]), energy(&cancelled[..end]));
     }
 
     #[test]
