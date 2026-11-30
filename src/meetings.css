@@ -19,25 +19,17 @@
   mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade);
 }
 .meetings-panel { padding: var(--space-xs) var(--space-s) var(--space-l); }
-.meetings-intro { margin: 0 2px var(--space-s); max-width: 70ch; }
 
 /* A row with its note under its name, as in the mockups. */
 .meetings-row { min-height: 68px; padding-block: var(--space-m); gap: var(--space-l); }
 .option-text { display: grid; gap: var(--space-xs); min-width: 0; }
 .option-text .setting-label, .option-text .setting-note { min-width: 0; }
-/* A row whose control is wide: the choice sits under the words, as wide as it needs. */
-.meetings-wide-row > .meetings-wide { grid-column: 2 / -1; display: grid; justify-items: start; gap: var(--space-m); min-width: 0; }
-.meetings-wide .collapse { justify-self: stretch; }
-.meetings-wide .segments { max-width: 100%; }
 .meetings-custom-every { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding-top: var(--space-xs); }
 .meetings-custom-every .setting-note { flex-basis: 100%; }
 
-/* A model of the Models tab: its words, a bar while it downloads, and the question of Cancel or Delete under it. */
-.meetings-model-row { align-items: start; }
-.meetings-model-row > .lucide, .meetings-model-row > .meetings-end { margin-top: 2px; }
+/* A model of "Modelos en este dispositivo": its words, its state and actions at the end, and the question of Cancel or Delete under it. */
 .meetings-name-tip { min-width: 0; max-width: 100%; }
 .meetings-model .meetings-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meetings-model-line[data-status="downloading"], .meetings-model-line[data-status="paused"] { color: var(--text); font-weight: 600; }
 .meetings-bar { display: block; height: 5px; margin-top: var(--space-xs); overflow: hidden; border-radius: 2px; background: var(--track); }
 .meetings-bar > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--choice); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform .4s linear; }
 .meetings-bar[data-paused="true"] > span { opacity: .45; }
@@ -49,7 +41,7 @@
 .meetings-choice .lucide { flex: none; width: 15px; height: 15px; }
 .meetings-row .access-action[hidden] { display: none; }
 
-.meetings-model-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-s); font-weight: 650; color: var(--secondary); }
+.meetings-model-status { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-s); font-weight: 650; color: var(--secondary); }
 .meetings-model-status[data-status="ready"] { color: var(--online); }
 .meetings-model-status .lucide { width: 16px; height: 16px; }
 
@@ -57,9 +49,6 @@
 .meetings-row .group-by-control { max-width: 320px; }
 .meetings-row .group-by-control select { max-width: 100%; text-overflow: ellipsis; }
 
-.meetings-engine-button { max-width: 280px; }
-.meetings-engine-button .lucide { flex: none; }
-.meetings-engine-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .meetings-cloud-note { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-s); padding: var(--space-m) 2px var(--space-s); }
 .meetings-cloud-note > span { flex: 1 1 0; min-width: 0; }.meetings-cloud-note .lucide { flex: none; width: 16px; height: 16px; margin-top: 1px; }
@@ -78,66 +67,16 @@
 .meetings-empty .setting-note, .meetings-state .setting-note { max-width: 52ch; }
 .meetings-state[hidden], .meetings-shown[hidden] { display: none; }
 
-/* The window that picks the engine (`src/meetings-engine.ts`): a list of radios in groups, the catalog of Proxy, a form, and the code of
+/* The window that picks the engine (`src/meetings-engine.ts`): the catalog of Proxy, a form, and the code of
    a sign-in. It uses the window, the chips and the rows of the app; only what they do not have is here. */
 .meetings-engine-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: 100%; }
 .log-window header #meetings-engine-back { margin-inline-start: 0; }
 .meetings-engine-body { display: grid; align-content: start; gap: 4px; min-height: 0; padding-inline-end: 2px; overflow: hidden auto; }
 .meetings-engine-about { margin: 0 0 4px; }
-.meetings-engine-group { display: grid; }
 .meetings-group-head { display: flex; align-items: baseline; gap: 10px; margin: 12px 2px 2px; }
 .meetings-group-head::after { content: ""; flex: 1; order: 1; align-self: center; border-top: 1px solid var(--hairline); }
-.meetings-group-note { order: 2; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--secondary); }
-.meetings-engine-item {
-  display: grid;
-  grid-template-columns: 16px 20px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--hairline);
-  border-radius: 8px;
-  transition: background-color var(--motion-quick, .16s) ease;
-}
-.meetings-engine-item[tabindex="0"] { cursor: pointer; }
-.meetings-engine-item[aria-checked="true"] { background: var(--choice-wash); }
-.meetings-engine-item:hover:not([aria-disabled="true"]) { background: var(--glass); }
-.meetings-engine-item[aria-checked="true"]:hover { background: var(--choice-wash-strong); }
-.meetings-engine-item[aria-disabled="true"] { cursor: default; }
-.meetings-engine-item > :is(.lucide, .brand-icon) { width: 18px; height: 18px; color: var(--text); }
-.meetings-engine-item > .lucide { color: var(--secondary); }
-.meetings-radio { width: 15px; height: 15px; border: 1.5px solid var(--secondary); border-radius: 50%; transition: border-color .16s ease, box-shadow .16s ease; }
-.meetings-engine-item[aria-checked="true"] .meetings-radio { border-color: var(--choice); box-shadow: inset 0 0 0 3px var(--surface, transparent), inset 0 0 0 8px var(--choice); }
-.meetings-engine-item[aria-disabled="true"] .meetings-radio { opacity: .35; }
 .meetings-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A description wraps in full, so nothing of it is cut. */
-.meetings-engine-item .setting-note { min-width: 0; overflow-wrap: anywhere; }
 .meetings-item-end { display: inline-flex; align-items: center; gap: 12px; color: var(--secondary); font-size: var(--text-s); font-weight: 600; white-space: nowrap; }
-.meetings-state-mark { display: inline-flex; align-items: center; gap: 6px; }
-.meetings-state-dot { width: 8px; height: 8px; border: 1.5px solid var(--secondary); border-radius: 50%; }
-.meetings-state-mark[data-on="true"] { color: var(--online); font-weight: 700; }
-.meetings-state-mark[data-on="true"] .meetings-state-dot { border-color: var(--online); background: var(--online); }
-.meetings-engine-item[data-dim] > :not(.meetings-item-end) { opacity: .5; }
-.meetings-engine-item[data-dim] .meetings-item-end .lucide { width: 14px; height: 14px; }
-.meetings-item-end .tip { display: inline-flex; align-items: center; gap: 6px; }
-.meetings-sign-out { font-weight: 600; }
-.meetings-engine-add {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-  min-height: 44px;
-  padding: 6px 8px;
-  border: 0;
-  border-top: 1px solid var(--hairline);
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font-weight: 650;
-  text-align: start;
-}
-.meetings-engine-add:hover { background: var(--glass); }
-.meetings-engine-add .lucide { width: 18px; height: 18px; }
 .meetings-catalog { margin-top: 12px; }
 .meetings-plan-chip { min-width: 150px; justify-content: space-between; }
 .meetings-plan-chip .lucide:last-child { margin-inline-start: auto; }
@@ -308,3 +247,53 @@
 .meetings-glossary-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meetings-glossary-chip .icon-button { width: 22px; height: 22px; }
 .meetings-glossary-chip .icon-button .lucide { width: 13px; height: 13px; }
+
+/* The Intelligence tab: three folding sections in one flat panel. Each name is a trigger in capitals with its chevron. */
+.meetings-section + .meetings-section { margin-top: var(--space-l); }
+.meetings-section-head { margin: 0; font-size: inherit; font-weight: inherit; }
+.meetings-section-trigger {
+  display: inline-flex; align-items: center; gap: var(--space-s); margin: var(--space-s) 0 var(--space-xs); padding: var(--space-xs) 2px;
+  border: 0; border-radius: var(--radius-s, 6px); background: transparent; color: var(--secondary);
+  font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase;
+}
+.meetings-section-trigger:hover { color: var(--text); }
+.meetings-rows > :last-child { border-bottom: 1px solid var(--hairline); }
+.meetings-rows > .collapse > div > .meetings-sub-row, .meetings-rows > .collapse > div > .meetings-cloud-note { border-bottom: 0; }
+
+/* A control that shares a line with others fades and gives up its room over a short time, so the others glide. A hidden one
+   clips itself and takes no input. */
+.meetings-slot { max-width: 420px; opacity: 1; transition: max-width var(--selection-duration) var(--selection-easing), opacity var(--motion-fade-in) ease; }
+.meetings-slot[data-hidden] { max-width: 0; overflow: hidden; opacity: 0; pointer-events: none; margin-inline: -6px; transition-duration: var(--selection-duration), var(--motion-fade-out); }
+
+/* An engine: a plan, a provider of Proxy, or the row that adds one. */
+.meetings-add-row { width: 100%; border-top: 0; border-inline: 0; border-radius: 0; background: transparent; color: inherit; text-align: start; }
+.meetings-add-row:hover:enabled { background: var(--glass); }
+.meetings-row[data-dim] > :not(.meetings-end) { opacity: .5; }
+.meetings-row .meetings-item-end { color: var(--secondary); font-size: var(--text-s); font-weight: 600; white-space: nowrap; }
+.meetings-row .meetings-item-end .lucide { width: 14px; height: 14px; }
+/* The state of a plan: a green dot and its word when it is connected, a hollow dot when it is not. */
+.meetings-state-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: var(--text-s); font-weight: 600; white-space: nowrap; }
+.meetings-state-dot { flex: none; width: 8px; height: 8px; border: 1.5px solid var(--secondary); border-radius: 50%; }
+.meetings-state-mark[data-on="true"] { color: var(--online); }
+.meetings-state-mark[data-on="true"] .meetings-state-dot, .meetings-model-status .meetings-state-dot { border-color: var(--online); background: var(--online); }
+
+/* A task: its name and what it does with the suggested values, then three menus and the way back to the suggestion. */
+.meetings-task-controls { gap: var(--space-s); justify-content: end; }
+.meetings-task-controls .meetings-menu { flex: 0 1 auto; min-width: 0; }
+.meetings-menu select { width: 100%; }
+.meetings-task-controls .meetings-menu:nth-child(1) { width: 168px; }
+.meetings-task-controls .meetings-menu:nth-child(2) { width: 178px; }
+.meetings-task-controls .meetings-menu:nth-child(3) { width: 104px; }
+.meetings-task-row .setting-note { overflow-wrap: anywhere; }
+/* A line under a task has no icon: it lines up with the name above. */
+.meetings-sub-row { min-height: 52px; }
+.meetings-sub-row .setting-label { font-size: 13px; }
+.meetings-cadence { max-width: 100%; }
+.meetings-rows > .collapse .meetings-custom-every { padding: var(--space-xs) 2px var(--space-m) calc(20px + var(--space-m)); }
+.meetings-rows > .collapse > div > .meetings-cloud-note { padding-inline-start: calc(20px + var(--space-m)); }
+
+/* A model that downloads: the bar and its percent sit with the buttons at the end. */
+.meetings-progress { display: inline-flex; align-items: center; gap: var(--space-m); }
+.meetings-progress .meetings-bar { width: 170px; margin: 0; }
+.meetings-percent { min-width: 3.2ch; font-size: var(--text-s); font-weight: 650; text-align: end; font-variant-numeric: tabular-nums; }
+.meetings-model-row .meetings-item-name { max-width: 100%; }

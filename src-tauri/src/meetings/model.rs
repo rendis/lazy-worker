@@ -178,6 +178,7 @@ pub struct ModelState {
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Models {
     pub transcription: ModelState,
+    pub voices: ModelState,
     pub local: ModelState,
     /// EmbeddingGemma: the meaning side of search.
     pub embedding: ModelState,
@@ -191,6 +192,8 @@ pub struct Models {
 pub enum ModelKind {
     /// Whisper large-v3-turbo: the transcription, always on this device.
     Transcription,
+    /// The voice models: who speaks (segmentation and embedding) and when someone speaks (activity).
+    Voices,
     /// Gemma 4 E4B: the engine on this device, or the fallback.
     Local,
     /// EmbeddingGemma 300M: finds meetings by meaning.

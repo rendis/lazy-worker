@@ -1,12 +1,12 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "./desktop";
-import { collapse, fill, h, icon, setText, tipped } from "./dom";
+import { collapse, fill, h, icon, note, setText, tipped } from "./dom";
 import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
 
 /**
- * The Models tab of the Meetings settings: every model that Meetings downloads, with what uses it, what it takes on
- * this disk, its download (start, pause, resume, cancel) and its deletion. A model on this list is a public file, and
- * its name comes from the catalog of the app, so every text here is set as text.
+ * The "Modelos en este dispositivo" section of the Meetings settings: every model that Meetings downloads, with what it is
+ * for and its size, and at the end its state and actions (download, pause, resume, cancel, delete). A model on this list is
+ * a public file, and its name comes from the catalog of the app, so every text here is set as text.
  *
  * It sends only `downloadMeetingModel`, `pauseMeetingModel`, `cancelMeetingModel` and `deleteMeetingModel`, which only
  * the person at the device may send. Cancel and Delete ask in the row before they act.
@@ -26,12 +26,20 @@ export type ModelsHost = {
   refresh(): Promise<void>;
 };
 
-const kinds: readonly { kind: MeetingModelKind; glyph: string }[] = [
-  { kind: "transcription", glyph: "mic" },
-  { kind: "local", glyph: "cpu" },
-  { kind: "screens", glyph: "monitor" },
-  { kind: "embedding", glyph: "search" },
+/** The models in the order of the section, each with its icon and the one line that says what it is for. */
+const kinds: readonly { kind: MeetingModelKind; glyph: string; purpose: Message }[] = [
+  { kind: "transcription", glyph: "mic", purpose: "meetingsPurposeTranscription" },
+  { kind: "voices", glyph: "audio-lines", purpose: "meetingsPurposeVoices" },
+  { kind: "screens", glyph: "monitor", purpose: "meetingsPurposeScreens" },
+  { kind: "embedding", glyph: "search", purpose: "meetingsPurposeSearch" },
+  { kind: "local", glyph: "cpu", purpose: "meetingsPurposeLocal" },
 ];
+
+/** Shows or hides a control that shares a line with others, over a short time and without moving what stays. */
+export function setSlot(node: HTMLElement, on: boolean): void {
+  node.toggleAttribute("data-hidden", !on);
+  node.inert = !on;
+}
 
 /** What a percent of a download is, from 0 to 100. */
 export const percent = (model: MeetingsModelState) => Math.floor(100 * model.done / Math.max(1, model.bytes));
@@ -39,7 +47,8 @@ export const percent = (model: MeetingsModelState) => Math.floor(100 * model.don
 /** The jobs that use a model now, as message keys. */
 export function usedBy(kind: MeetingModelKind, settings: MeetingsSettings): Message[] {
   switch (kind) {
-    case "transcription": return ["meetingsUseTranscription"];
+    case "transcription":
+    case "voices": return ["meetingsUseTranscription"];
     case "local": return [
       ...(settings.format.engine.kind === "local" ? ["meetingsUseFormat" as const] : []),
       ...(settings.summary.engine.kind === "local" ? ["meetingsUseSummary" as const] : []),
@@ -62,8 +71,7 @@ export function mountModels(host: ModelsHost) {
   const t = host.translate;
   const size = (bytes: number) => formatBytes(bytes, host.language());
   const list = (uses: Message[]) => uses.map(key => t(key)).join(", ");
-  const panel = h("div", { class: "meetings-panel" });
-  panel.append(h("p", { class: "setting-note meetings-intro" }, t("meetingsModelsAbout")));
+  const panel = h("div", { class: "meetings-models" });
 
   /** A request of a row that the person sent; the row waits for the state to change before it takes input again. */
   const waiting = new Map<MeetingModelKind, MeetingsModelState["status"]>();
@@ -76,13 +84,16 @@ export function mountModels(host: ModelsHost) {
     });
   };
 
-  const rows = kinds.map(({ kind, glyph }) => {
+  const rows = kinds.map(({ kind, glyph, purpose }) => {
     const name = h("span", { class: "setting-label meetings-item-name" });
     const nameTip = h("span", { class: "tip meetings-name-tip" }, name);
-    const uses = h("span", { class: "setting-note" });
-    const status = h("span", { class: "setting-note meetings-model-line", "aria-live": "polite" });
+    const about = h("span", { class: "setting-note" });
+    // Why a download failed, until the next one starts.
+    const failure = note(true);
     const bar = h("span", { class: "meetings-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, h("span", {}));
-    const barBox = collapse(bar);
+    const percentText = h("span", { class: "meetings-percent" });
+    const progress = h("span", { class: "meetings-slot meetings-progress" }, bar, percentText);
+    const ready = h("span", { class: "meetings-slot meetings-model-status", "data-status": "ready" }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), h("span", {}));
 
     const download = h("button", { type: "button", class: "access-action outline" }, icon("download"), h("span", {}, t("meetingsDownload")));
     download.addEventListener("click", () => send(kind, () => desktop.downloadMeetingModel(kind)));
@@ -93,9 +104,11 @@ export function mountModels(host: ModelsHost) {
     const tips = [pause, resume, cancel, remove].map(button => button.closest<HTMLElement>(".tip")!);
     const [pauseTip, resumeTip, cancelTip, removeTip] = tips;
 
-    const end = h("span", { class: "meetings-end" }, download, pauseTip, resumeTip, cancelTip, removeTip);
+    const slots = [progress, ready, download, pauseTip, resumeTip, cancelTip, removeTip];
+    for (const slot of slots) slot.classList.add("meetings-slot");
+    const end = h("span", { class: "meetings-end" }, ...slots);
     const row = h("div", { class: "setting-row meetings-row meetings-model-row" }, icon(glyph),
-      h("span", { class: "option-text" }, nameTip, uses, status, barBox.root), end);
+      h("span", { class: "option-text" }, nameTip, about, failure.root), end);
 
     // The question of Cancel and Delete sits under the row, so the row keeps its place and its words.
     const question = h("span", { class: "setting-note meetings-confirm-text" });
@@ -143,6 +156,7 @@ export function mountModels(host: ModelsHost) {
     /** The words that do not depend on the state. */
     const words = () => {
       setText(download.querySelector("span")!, t("meetingsDownload"));
+      setText(ready.lastElementChild as HTMLElement, t("meetingsModelReady"));
       for (const [button, key] of [[pause, "meetingsModelPause"], [resume, "meetingsModelResume"], [cancel, "meetingsModelCancel"], [remove, "meetingsModelDelete"]] as const) {
         button.setAttribute("aria-label", t(key));
         button.closest(".tip")?.setAttribute("data-tip", t(key));
@@ -155,25 +169,20 @@ export function mountModels(host: ModelsHost) {
       const busy = waiting.has(kind) || !host.enabled();
       setText(name, model.name);
       nameTip.setAttribute("data-tip", model.name);
-      const used = usedBy(kind, host.settings());
-      setText(uses, used.length ? fill(t("meetingsUsedBy"), { uses: list(used) }) : t("meetingsUsedByNone"));
-      const line = fill(t(model.status === "ready" ? "meetingsModelOnDevice" : model.status === "missing" ? "meetingsModelToDownload"
-        : model.status === "paused" ? "meetingsModelPausedBytes" : "meetingsModelDownloadingBytes"),
-      { size: size(model.status === "ready" ? model.disk : model.bytes), percent: percent(model), done: size(model.done) });
-      // A download that failed says why, until the next one starts.
-      setText(status, model.status === "missing" && model.error ? t(model.error as Message) : line);
-      status.dataset.status = model.status;
+      setText(about, `${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
+      failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";
-      barBox.set(moving);
       bar.setAttribute("aria-valuenow", String(percent(model)));
       bar.dataset.paused = String(model.status === "paused");
       bar.style.setProperty("--progress", String(model.done / Math.max(1, model.bytes)));
-      const show = (node: HTMLElement, on: boolean) => { node.hidden = !on; };
-      show(download, model.status === "missing");
-      show(pauseTip, model.status === "downloading");
-      show(resumeTip, model.status === "paused");
-      show(cancelTip, moving);
-      show(removeTip, model.status === "ready");
+      setText(percentText, `${percent(model)}%`);
+      setSlot(progress, moving);
+      setSlot(ready, model.status === "ready");
+      setSlot(download, model.status === "missing");
+      setSlot(pauseTip, model.status === "downloading");
+      setSlot(resumeTip, model.status === "paused");
+      setSlot(cancelTip, moving);
+      setSlot(removeTip, model.status === "ready");
       for (const button of [download, pause, resume, cancel, remove]) button.disabled = busy;
       // The question goes when the model it asks about has changed under it.
       if (asking && ((asking === "cancel" && !moving) || (asking === "delete" && model.status !== "ready"))) {
@@ -192,10 +201,9 @@ export function mountModels(host: ModelsHost) {
   }
 
   return {
-    panel,
+    root: panel,
     render,
     retranslate(): void {
-      setText(panel.querySelector<HTMLElement>(".meetings-intro")!, t("meetingsModelsAbout"));
       for (const row of rows) row.words();
       render();
     },

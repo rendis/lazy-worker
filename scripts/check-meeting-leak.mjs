@@ -47,6 +47,7 @@ const STORAGE_USES = {
   "meeting-library.ts": 2, // folder ids, fold state, sort key, side column open
   "meeting-view.ts": 2, // the split between the columns, a number
   "meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
+  "meetings.ts": 2, // which Intelligence sections are folded (section ids and flags)
 };
 const STORAGE_API = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.(open|match))\b/g;
 
