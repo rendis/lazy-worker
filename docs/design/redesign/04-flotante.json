@@ -1,0 +1,12 @@
+{
+  "request": "Product design mockup, a full macOS desktop screenshot at 16:10. IMPORTANT: Lazy Worker's main window is NOT visible and there is NO Lazy Worker sidebar anywhere. The screen shows the macOS menu bar at the top and a soft blurred wallpaper. A generic video-call app window (a different app, plain gray-white UI, no real brand name or logo) fills most of the screen: it shows a shared slide titled 'Plan Q1' with a simple bar chart, a strip of four small participant tiles with soft illustrated avatars at the bottom, and round call controls. Floating ABOVE that window in the top right corner of the screen is a small compact frosted-glass panel that belongs to Lazy Worker, about 380 px wide, rounded 18 px, with a subtle shadow, using the same coral accent, typography and calm style as the reference image: header with a coral dot 'Grabando · 12:41' and two tiny icon buttons; the last three lines of live transcript with small colored speaker names 'Laura', 'Tú', 'Diego'; a thin divider; 'Resumen' with two short bullets; bottom: coral pill 'Detener' and quiet text button 'Marcar'. All text in Spanish exactly as quoted.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/redesign/01-inicio.png"
+  ],
+  "size": "2000x1250",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-30T18:25:23"
+}
