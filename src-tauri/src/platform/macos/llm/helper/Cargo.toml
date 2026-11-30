@@ -1,0 +1,24 @@
+[package]
+name = "meetings-llm"
+version = "0.1.0"
+edition = "2021"
+description = "The local engine of Meetings: Gemma 4 E4B through llama.cpp, in a sandbox with no network"
+license = "MIT"
+
+# The helper builds on its own: the app's build script runs cargo here and signs the result with the sandbox.
+# It is not the model helper of S3 (`../transcriber/helper`): llama.cpp and whisper.cpp each carry a copy of ggml,
+# and two copies in one program clash.
+[workspace]
+
+[dependencies]
+meetings-wire = { path = "../../../../../helpers/wire" }
+# llama.cpp with Metal, linked statically (the helper loads no file after it starts).
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["metal"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "debuginfo"
+codegen-units = 4
+panic = "abort"

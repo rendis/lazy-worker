@@ -35,6 +35,7 @@ pub fn system() -> System {
         meeting_support: meeting_support(),
         meeting_audio: meeting_audio(),
         transcriber: transcriber(),
+        language_model: language_model(),
         verification: verification(),
         session_activity: session_activity(),
         install: install(),
@@ -88,6 +89,9 @@ pub fn meeting_support() -> Arc<dyn MeetingSupport> {
     Arc::new(Unsupported)
 }
 pub fn meeting_audio() -> Arc<dyn MeetingAudio> {
+    Arc::new(Unsupported)
+}
+pub fn language_model() -> Arc<dyn LanguageModel> {
     Arc::new(Unsupported)
 }
 pub fn transcriber() -> Arc<dyn Transcriber> {
@@ -469,5 +473,11 @@ pub mod secure {
     }
     pub fn core_dump_limit() -> (u64, u64) {
         (u64::MAX, u64::MAX)
+    }
+}
+
+impl LanguageModel for Unsupported {
+    fn open(&self, _: std::fs::File) -> Result<Box<dyn Writing>, Code> {
+        Err(UNSUPPORTED)
     }
 }

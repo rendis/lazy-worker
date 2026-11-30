@@ -21,6 +21,7 @@ mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
+mod language_model;
 mod transcriber;
 mod user_session;
 mod verification;
@@ -50,6 +51,7 @@ pub fn system() -> System {
         meeting_support,
         meeting_audio: meeting_audio::adapter(),
         transcriber: transcriber::adapter(),
+        language_model: language_model::adapter(),
         verification: verification::adapter(),
         session_activity: session_activity::adapter(),
         install: install::adapter(),

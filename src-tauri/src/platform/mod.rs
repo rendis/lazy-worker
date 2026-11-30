@@ -34,6 +34,7 @@ mod session_activity;
 mod settings;
 mod ssh_server;
 mod terminal;
+mod language_model;
 mod transcriber;
 mod user_session;
 mod verification;
@@ -97,6 +98,7 @@ pub use session_activity::SessionActivity;
 pub use settings::{Pane, SystemSettings};
 pub use ssh_server::{RemoteLoginFacts, SshServer};
 pub use terminal::Terminal;
+pub use language_model::{LanguageModel, Part as PromptPart, Writing};
 #[allow(unused_imports)]
 pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, Transcriber, Voice};
 pub use user_session::UserSession;
@@ -183,6 +185,7 @@ pub struct System {
     pub meeting_support: Arc<dyn MeetingSupport>,
     pub meeting_audio: Arc<dyn MeetingAudio>,
     pub transcriber: Arc<dyn Transcriber>,
+    pub language_model: Arc<dyn LanguageModel>,
     pub verification: Arc<dyn UserVerification>,
     pub session_activity: Arc<dyn SessionActivity>,
     pub install: Arc<dyn Install>,

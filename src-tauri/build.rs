@@ -18,6 +18,12 @@ fn main() {
         "src/platform/macos/transcriber/helper/build.rs",
         "src/platform/macos/transcriber/helper/Info.plist",
         "src/platform/macos/transcriber/helper/sandbox.entitlements",
+        "src/platform/macos/llm/helper/src",
+        "src/platform/macos/llm/helper/Cargo.toml",
+        "src/platform/macos/llm/helper/Cargo.lock",
+        "src/platform/macos/llm/helper/build.rs",
+        "src/platform/macos/llm/helper/Info.plist",
+        "src/platform/macos/llm/helper/sandbox.entitlements",
         "helpers/wire/src",
         "helpers/wire/Cargo.toml",
     ] {
@@ -79,7 +85,19 @@ fn main() {
             .expect("Could not run swiftc");
         assert!(status.success(), "Could not compile the macOS meeting capture helper");
 
-        model_helper(&target, &binaries, architecture == "arm64");
+        let apple_silicon = architecture == "arm64";
+        sandboxed_helper(&Helper {
+            folder: "src/platform/macos/transcriber/helper",
+            program: "meetings-models",
+            identifier: "com.rendis.lazyworker.models",
+            variable: "MEETINGS_MODELS_HELPER",
+        }, &target, &binaries, apple_silicon);
+        sandboxed_helper(&Helper {
+            folder: "src/platform/macos/llm/helper",
+            program: "meetings-llm",
+            identifier: "com.rendis.lazyworker.llm",
+            variable: "MEETINGS_LLM_HELPER",
+        }, &target, &binaries, apple_silicon);
     }
 
     // App commands are allowed per window through capabilities, not for every window.
@@ -90,18 +108,27 @@ fn main() {
     .expect("Could not run the Tauri build");
 }
 
-/// The model helper of Meetings (`src/platform/macos/transcriber/helper`): Whisper and the voice models in a sandbox with no network.
-/// It builds with its own cargo run, because it carries whisper.cpp and sherpa-onnx and needs macOS 14.2. The sandbox
+/// A helper of Meetings that runs models in a sandbox with no network: the model helper (Whisper and the voice models,
+/// `src/platform/macos/transcriber/helper`) and the local engine (Gemma through llama.cpp, `src/platform/macos/llm/helper`).
+/// Each builds with its own cargo run, because it carries its own copy of ggml and needs macOS 14.2. The sandbox
 /// entitlement and the identifier are set with `codesign`, as `poc/meetings/p4-helper` did, so a test or `cargo run` finds
 /// a helper that is already sandboxed. Meetings runs on Apple silicon only: Intel gets a stub, so the bundle has the file.
 /// Tauri signs the helper again when it bundles, which drops the entitlement: the release step signs it with
-/// `src/platform/macos/transcriber/helper/sandbox.entitlements` after the bundle (see the build log of S3), and the app refuses
-/// a helper that is not sandboxed.
-fn model_helper(target: &str, binaries: &Path, apple_silicon: bool) {
-    let helper = binaries.join(format!("meetings-models-{target}"));
+/// `<folder>/sandbox.entitlements` after the bundle (see the build log of S3), and the app refuses a helper that is not
+/// sandboxed.
+struct Helper {
+    folder: &'static str,
+    program: &'static str,
+    identifier: &'static str,
+    variable: &'static str,
+}
+
+fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon: bool) {
+    let folder = spec.folder;
+    let helper = binaries.join(format!("{}-{target}", spec.program));
     if apple_silicon {
         let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-        cargo.args(["build", "--release", "--manifest-path", "src/platform/macos/transcriber/helper/Cargo.toml"]);
+        cargo.args(["build", "--release", "--manifest-path", &format!("{folder}/Cargo.toml")]);
         // The helper is its own build: nothing of the app's build reaches it.
         for name in env::vars_os().filter_map(|(name, _)| name.into_string().ok()) {
             let own = (name.starts_with("CARGO_") && name != "CARGO_HOME")
@@ -114,14 +141,15 @@ fn model_helper(target: &str, binaries: &Path, apple_silicon: bool) {
                 cargo.env_remove(name);
             }
         }
-        assert!(cargo.status().expect("Could not run cargo").success(), "Could not build the Meetings model helper");
-        fs::copy("src/platform/macos/transcriber/helper/target/release/meetings-models", &helper).expect("Could not copy the Meetings model helper");
+        assert!(cargo.status().expect("Could not run cargo").success(), "Could not build a Meetings helper");
+        fs::copy(format!("{folder}/target/release/{}", spec.program), &helper).expect("Could not copy a Meetings helper");
         let status = Command::new("codesign")
-            .args(["--force", "--sign", "-", "-i", "com.rendis.lazyworker.models", "--entitlements", "src/platform/macos/transcriber/helper/sandbox.entitlements"])
+            .args(["--force", "--sign", "-", "-i", spec.identifier, "--entitlements"])
+            .arg(format!("{folder}/sandbox.entitlements"))
             .arg(&helper)
             .status()
             .expect("Could not run codesign");
-        assert!(status.success(), "Could not sign the Meetings model helper");
+        assert!(status.success(), "Could not sign a Meetings helper");
     } else {
         let mut compiler = Command::new("cc")
             .args(["-x", "c", "-arch", "x86_64", "-", "-o"])
@@ -130,8 +158,8 @@ fn model_helper(target: &str, binaries: &Path, apple_silicon: bool) {
             .spawn()
             .expect("Could not run cc");
         std::io::Write::write_all(compiler.stdin.as_mut().expect("cc input"), b"int main(void) { return 1; }\n").expect("Could not write the stub");
-        assert!(compiler.wait().expect("cc").success(), "Could not build the Meetings model helper stub");
+        assert!(compiler.wait().expect("cc").success(), "Could not build a Meetings helper stub");
     }
-    let absolute = fs::canonicalize(&helper).expect("The Meetings model helper is not there");
-    println!("cargo:rustc-env=MEETINGS_MODELS_HELPER={}", absolute.display());
+    let absolute = fs::canonicalize(&helper).expect("A Meetings helper is not there");
+    println!("cargo:rustc-env={}={}", spec.variable, absolute.display());
 }
