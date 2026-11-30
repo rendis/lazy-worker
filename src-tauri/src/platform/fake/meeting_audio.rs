@@ -16,6 +16,8 @@ pub struct MeetingAudio {
     /// What the fake system says about the microphone, and how many times the person was asked.
     pub microphone: Mutex<MicrophoneAccess>,
     pub asked: std::sync::atomic::AtomicUsize,
+    /// While `true` the session plays no audio (events still come): a test lets it start when the domain is ready for it.
+    pub hold: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for MeetingAudio {
@@ -26,7 +28,7 @@ impl Default for MeetingAudio {
 
 impl MeetingAudio {
     pub fn scripted(messages: Vec<Message>) -> Self {
-        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default(), microphone: Mutex::new(MicrophoneAccess::Allowed), asked: Default::default() }
+        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default(), microphone: Mutex::new(MicrophoneAccess::Allowed), asked: Default::default(), hold: Arc::default() }
     }
 
     /// Replays two recordings as one session: `chunk_ms` of each channel in turn, on one clock that starts at
@@ -62,13 +64,14 @@ impl Intent for MeetingAudio {
 
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
         let script = self.script.lock().unwrap().take().ok_or("meetingAudioFailed")?;
-        Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone() }))
+        Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone(), hold: self.hold.clone() }))
     }
 }
 
 struct Session {
     script: Mutex<VecDeque<Message>>,
     commands: Arc<Calls<Command>>,
+    hold: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AudioSession for Session {
@@ -78,7 +81,12 @@ impl AudioSession for Session {
     }
 
     fn receive(&self, wait: Duration) -> Option<Message> {
-        let next = self.script.lock().unwrap().pop_front();
+        let held = self.hold.load(std::sync::atomic::Ordering::SeqCst);
+        let next = {
+            let mut script = self.script.lock().unwrap();
+            // Held audio waits; the events before it still come.
+            if held && matches!(script.front(), Some(Message::Audio { .. })) { None } else { script.pop_front() }
+        };
         if next.is_none() {
             std::thread::sleep(wait.min(Duration::from_millis(5)));
         }

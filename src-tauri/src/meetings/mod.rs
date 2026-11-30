@@ -481,7 +481,10 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         // "Tu voz": whether a voiceprint is kept, the reading, and its removal. The voiceprint itself is never answered.
         GetMyMeetingVoice => json(serde_json::json!({ "enrolled": readable(controller)?.owner_voice()?.is_some() })),
-        StartMyMeetingVoice => {
+        OpenMyMeetingVoice { device } => {
+            if device.as_deref().is_some_and(|device| device.is_empty() || device.len() > 255 || device.chars().any(char::is_control)) {
+                return Err("badRequest");
+            }
             let (voice, recorder) = {
                 let tools = controller.lock().map_err(|_| "workerUnavailable")?;
                 if !tools.meetings.state().supported {
@@ -495,7 +498,19 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             }
             // The vault opens first, which may ask for Touch ID, so the voiceprint has somewhere to go.
             readable(controller)?;
-            voice.start()?;
+            voice.open(device)?;
+            Ok(Value::Null)
+        }
+        StartMyMeetingVoice => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().start()?;
+            Ok(Value::Null)
+        }
+        FinishMyMeetingVoice => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().finish();
+            Ok(Value::Null)
+        }
+        CloseMyMeetingVoice => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().close();
             Ok(Value::Null)
         }
         WatchMyMeetingVoice => json(controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().progress()),

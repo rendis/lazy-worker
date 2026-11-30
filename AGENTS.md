@@ -196,6 +196,7 @@
 - Run the screen models only through `platform/macos/meeting_screen.rs`: Qwen3-VL in `meetings-llm vision`, YuNet in `meetings-models faces` (fixed 640x640 input, tiles for large pictures); load on the first picture, unload when idle, answer `no answer` on any failure so the core drops the frame.
 - Reach onnxruntime from the models helper only through `ort-sys` with `disable-linking`, so the program keeps the one copy that sherpa-onnx links.
 - Make a panel with tabs fill the available height of the view and never size to its content; each panel scrolls inside itself.
+- Open a microphone once for as long as its window or recording lasts, and let only a deliberate change (another input) set it up again: a rebuild on every engine notice or poll makes the system's microphone indicator blink. In the capture helper, `Microphone` skips a rebuild while the engine runs on the wanted device, never sets the device it already uses, and fails after four set-ups in ten seconds. "Tu voz" never assumes the default input: the person picks it (`src/meeting-my-voice.ts`, kept per viewer), and a window that stops polling for 10 s closes the microphone (`meetings/voice.rs`).
 
 ## Building views
 

@@ -652,7 +652,7 @@ impl Engine {
                     active.input = Some((name, followed));
                 }
             }
-            Event::Ready | Event::Started | Event::Rebuilt(_) => {}
+            Event::Ready | Event::Started | Event::Rebuilt(_) | Event::Inputs(_) => {}
         }
     }
 
