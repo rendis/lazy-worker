@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit",
-    "test:web": "node --test src/transcript-paragraphs.test.ts src/voice-input.test.ts",
+    "test:web": "node --test src/transcript-paragraphs.test.ts src/voice-input.test.ts src/messages.test.ts",
     "check:platform": "sh scripts/check-platform-leaks.sh",
     "test:capture": "sh scripts/test-capture.sh",
     "check:leak": "node scripts/check-meeting-leak.mjs",
