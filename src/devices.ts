@@ -1238,6 +1238,14 @@ export function mountDevices(host: Host) {
         setHidden(enableTip, !needsTurnOn && !outdated);
         setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : unprotected ? "remoteAccessProtectTip" : "remoteAccessEnableTip"));
         setTip(passwords.root, t("remoteAccessDisableTip"));
+        // Protecting or updating keeps it on, so its icon is the shield of Access; turning on is power.
+        // The icon library swaps each `<i>` for an `<svg>` that keeps its `data-lucide`, so read it from the button.
+        const wantIcon = unprotected || outdated ? "shield-check" : "power";
+        const shownIcon = enable.firstElementChild;
+        if (shownIcon && shownIcon.getAttribute("data-lucide") !== wantIcon) {
+          shownIcon.replaceWith(icon(wantIcon));
+          host.refreshIcons();
+        }
         if (enable.disabled !== enabling) enable.disabled = enabling;
         enable.toggleAttribute("data-attention", !enabling);
         enable.setAttribute("aria-busy", String(enabling));
@@ -3558,5 +3566,11 @@ export function mountDevices(host: Host) {
 
   // A device that controlled this one may end its own access from there.
   void desktop.onPeersChanged(() => void refresh());
-  return { refresh, render, reset, readMailboxes };
+  /** Opens this device on its Access tab, with the focus on the way to turn on or protect remote access. */
+  function showAccess(): void {
+    setOpen("this", true);
+    revealAccess?.();
+  }
+
+  return { refresh, render, reset, readMailboxes, showAccess };
 }
