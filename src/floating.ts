@@ -270,7 +270,11 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     render();
   }
 
-  // The whole window is a drag handle, except its buttons and the list.
+  // The whole window is a drag handle, except its buttons and the list (Tauri: `startDragging` from a primary press).
+  frame.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest("button, a, input, textarea, .float-scroll")) return;
+    void bridge.drag().catch(() => {});
+  });
   frame.addEventListener("pointerenter", () => frame.setAttribute("data-hover", ""));
   frame.addEventListener("pointerleave", () => frame.removeAttribute("data-hover"));
   frame.addEventListener("pointermove", () => frame.setAttribute("data-hover", ""), { passive: true });
