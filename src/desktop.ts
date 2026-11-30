@@ -294,8 +294,12 @@ export type MeetingsSettings = {
   sharedScreens: boolean;
   proposeNames: boolean;
   summaryLanguage: "asSpoken" | "es" | "en";
-  /** What people speak in the meetings: the transcription listens for it. `mixed` is Spanish and English switching. */
-  spokenLanguage: "auto" | "es" | "en" | "mixed";
+  /** The person's own instructions for the summary; `null` is the original text (`MeetingsState.summaryInstructions`). */
+  summaryInstructions: string | null;
+  /** What people speak in the meetings: the transcription writes only in these languages. `auto` is Spanish and English. */
+  spokenLanguage: "auto" | "es" | "en" | "pair";
+  /** The two languages of `pair` (Whisper codes). */
+  spokenPair: [string, string];
   engine: MeetingEngine;
   fallbackLocal: boolean;
   output: { kind: "direct" } | { kind: "device"; device: string };
@@ -320,6 +324,8 @@ export type MeetingsState = {
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean };
+  /** The original text of the summary instructions. */
+  summaryInstructions: string;
 };
 /** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
 export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
@@ -602,7 +608,9 @@ export const defaults: Preferences = {
     sharedScreens: true,
     proposeNames: true,
     summaryLanguage: "asSpoken",
+    summaryInstructions: null,
     spokenLanguage: "auto",
+    spokenPair: ["es", "en"],
     engine: { kind: "local" },
     fallbackLocal: false,
     output: { kind: "direct" },
@@ -1964,6 +1972,7 @@ export const desktop = {
       supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
       recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
       vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false },
+      summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- decisions: what the people agreed or settled.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them.\n- questions: what stayed open.\n- keyPoints: the facts and arguments that matter.",
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
         transcription: { name: "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD", status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },

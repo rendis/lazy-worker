@@ -3,12 +3,16 @@ import { desktop, defaults, type ActivityAccessibility, type MeetingEngine, type
 import { fill, h, icon, labels, setAttribute, setText } from "./dom";
 import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
+
+/** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
+const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker } from "./meetings-engine";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { setHidden } from "./motion";
 import { tabset } from "./tabs";
+import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountWindow } from "./windows";
 
@@ -171,8 +175,35 @@ export function mountMeetings(host: Host) {
 
     const spoken = row("languages", "meetingsSpokenLanguage", "meetingsSpokenLanguageNote");
     spoken.root.append(select(spoken.label, [
-      ["auto", "meetingsSpokenAuto"], ["es", "meetingsLanguageEs"], ["en", "meetingsLanguageEn"], ["mixed", "meetingsSpokenMixed"],
+      ["auto", "meetingsSpokenAuto"], ["es", "meetingsLanguageEs"], ["en", "meetingsLanguageEn"], ["pair", "meetingsSpokenPair"],
     ] as const, () => settings.spokenLanguage, spokenLanguage => change(current => ({ ...current, spokenLanguage }))));
+    // The two languages of "Two languages", named in the language of the interface.
+    const pairRow = row("languages", "meetingsSpokenPairRow", undefined);
+    pairRow.root.classList.add("meetings-sub-row");
+    const pairNames = () => new Intl.DisplayNames([host.language()], { type: "language" });
+    const pairSelect = (at: 0 | 1) => {
+      const control = h("select", { "aria-labelledby": pairRow.label.id });
+      for (const code of spokenPairable) control.append(h("option", { value: code }));
+      control.addEventListener("change", () => change(current => {
+        const spokenPair: [string, string] = [...current.spokenPair];
+        spokenPair[at] = control.value;
+        return { ...current, spokenPair };
+      }));
+      renders.push(() => {
+        const names = pairNames();
+        [...control.options].forEach(option => { option.textContent = names.of(option.value) ?? option.value; });
+        if (control.value !== settings.spokenPair[at] && document.activeElement !== control) control.value = settings.spokenPair[at];
+        control.disabled = !enabled;
+      });
+      return h("span", { class: "group-by-control" }, control, icon("chevron-down"));
+    };
+    pairRow.root.append(pairSelect(0), pairSelect(1));
+    const pairBox = h("div", { class: "collapse", inert: true }, h("div", {}, pairRow.root));
+    renders.push(() => {
+      const open = settings.spokenLanguage === "pair";
+      pairBox.toggleAttribute("data-open", open);
+      pairBox.inert = !open;
+    });
 
     const language = row("globe", "meetingsSummaryLanguage", "meetingsSummaryLanguageNote");
     language.root.append(select(language.label, [
@@ -183,7 +214,7 @@ export function mountMeetings(host: Host) {
     dynamicNote(known.note!, "meetingsKnownVoicesNote", () => ({ n: voices }));
     const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
     known.root.append(manage);
-    general.append(start.root, floating.root, live.root, screens.root, names.root, spoken.root, language.root, known.root);
+    general.append(start.root, floating.root, live.root, screens.root, names.root, spoken.root, pairBox, language.root, known.root);
   }
 
   // --- Intelligence --------------------------------------------------------------------------------------------------
@@ -270,7 +301,13 @@ export function mountMeetings(host: Host) {
       cloud.toggleAttribute("data-open", open);
       cloud.inert = !open;
     });
-    intelligence.append(transcription.root, search.root, engine.root, fallback.root, cloud);
+    const instructions = row("scroll-text", "meetingsInstructions", "meetingsInstructionsNote");
+    const editInstructions: HTMLButtonElement = action("pencil", "meetingsInstructionsEdit", () => summaryInstructions.open(editInstructions));
+    instructions.root.append(editInstructions);
+    renders.push(() => {
+      editInstructions.disabled = !enabled;
+    });
+    intelligence.append(transcription.root, search.root, engine.root, instructions.root, fallback.root, cloud);
   }
 
   // --- Connection ----------------------------------------------------------------------------------------------------
@@ -403,6 +440,14 @@ export function mountMeetings(host: Host) {
   // --- The known voices window ----------------------------------------------------------------------------------------
 
   const knownVoices = mountKnownVoices({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), changed: () => void api.refresh().catch(() => {}) });
+
+  // --- The summary instructions window ----------------------------------------------------------------------------------
+
+  const summaryInstructions = mountInstructions({
+    saved: () => settings.summaryInstructions,
+    original: () => state?.summaryInstructions ?? "",
+    save: summaryInstructions => change(current => ({ ...current, summaryInstructions })),
+  });
 
   // --- The engine window --------------------------------------------------------------------------------------------
 

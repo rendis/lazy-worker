@@ -71,6 +71,9 @@ pub struct Recording {
     pub paused: bool,
     /// Something that stops the recording from hearing the person or the meeting, as a message key.
     pub warning: Option<&'static str>,
+    /// The name of the input device of the microphone ("Brio"), as the system calls it, so the live view says which one
+    /// the person is heard on. It follows the input device of the meeting program.
+    pub input: Option<String>,
     /// The program that the recording follows (Teams, Chrome), or `None` for the audio of the whole device.
     pub app: Option<&'static str>,
     /// The program is a browser, which gives all its audio as one.
@@ -91,6 +94,8 @@ pub struct State {
     pub plans: engine::plans::PlansState,
     /// Whether the vault exists, is locked, and has a recovery phrase.
     pub vault: vault::VaultState,
+    /// The original text of the summary instructions, which "Restaurar original" brings back.
+    pub summary_instructions: &'static str,
 }
 
 pub struct Meetings {
@@ -207,7 +212,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recorder.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS }
     }
 }
 

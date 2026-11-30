@@ -915,6 +915,21 @@
           <p class="setting-note" data-text="knownNote"></p>
         </section>
       </div>
+      <div class="log-overlay" id="meetings-instructions-window" inert>
+        <section class="log-window meetings-instructions-window" role="dialog" aria-labelledby="meetings-instructions-title">
+          <header>
+            <i data-lucide="sparkles"></i>
+            <h2 id="meetings-instructions-title" data-text="meetingsInstructions">Summary instructions</h2>
+            <button type="button" class="icon-button" id="meetings-instructions-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <p class="setting-note" data-text="meetingsInstructionsAbout"></p>
+          <textarea id="meetings-instructions-text" class="meetings-instructions-text" rows="12" maxlength="4000" spellcheck="false"></textarea>
+          <footer class="meetings-instructions-actions">
+            <button type="button" class="access-action outline" id="meetings-instructions-reset" data-text="meetingsInstructionsReset">Restore original</button>
+            <button type="button" class="access-action" id="meetings-instructions-save" data-text="meetingsInstructionsSave">Save</button>
+          </footer>
+        </section>
+      </div>
       <div class="log-overlay" id="meetings-picture-window" inert>
         <section class="log-window meetings-picture-window" role="dialog" aria-labelledby="meetings-picture-title">
           <header>

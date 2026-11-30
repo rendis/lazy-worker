@@ -4,24 +4,26 @@
 .lib {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 0 var(--space-l);
-  align-items: start;
+  height: 100%;
+  min-height: 0;
 }
 .lib > .lib-lock, .lib > .meetings-state { grid-column: 1 / -1; }
 
 /* --- The column ------------------------------------------------------------------------------------------------------- */
 .lib-column {
-  position: sticky;
-  top: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 6px;
-  max-height: calc(100vh - 150px);
-  min-height: 220px;
+  min-height: 0;
   padding-inline-end: var(--space-m);
+  padding-bottom: var(--scroll-end);
   border-inline-end: 1px solid var(--hairline);
   overflow: hidden auto;
+  mask-image: var(--scroll-fade);
+  -webkit-mask-image: var(--scroll-fade);
 }
 .lib-column[data-dragging] { -webkit-user-select: none; user-select: none; }
 .lib-tools { display: flex; align-items: center; gap: 2px; padding-bottom: 4px; }
@@ -115,7 +117,7 @@
 .lib-tag-dot { flex: none; width: 9px; height: 9px; margin-inline: 3px; border-radius: 50%; background: var(--tag-color); }
 
 /* --- The search --------------------------------------------------------------------------------------------------------- */
-.lib-main { min-width: 0; display: grid; gap: var(--space-l); align-content: start; }
+.lib-main { min-width: 0; min-height: 0; display: grid; gap: var(--space-l); align-content: start; padding-bottom: var(--scroll-end); overflow: hidden auto; mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade); }
 .lib-search-row { display: flex; align-items: center; gap: var(--space-s); }
 .lib-search {
   display: flex;

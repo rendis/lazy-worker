@@ -131,7 +131,10 @@ button { font: inherit; color: inherit; }
 .float-heading-row .float-button[data-busy="true"] svg { animation: float-spin 1s linear infinite; }
 @keyframes float-spin { to { transform: rotate(360deg); } }
 .float-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: italic; opacity: .65; }
-.float-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
+.float-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; padding-bottom: 14px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
+.float-heading-row .float-refresh { display: inline-flex; align-items: center; width: auto; gap: 6px; padding: 0 8px; font-size: 12px; font-weight: 650; opacity: 1; }
+.float-heading-row .float-refresh span { white-space: nowrap; }
+.float-heading-row .float-refresh[data-busy="true"] svg { animation: float-spin 1s linear infinite; }
 .float-scroll::-webkit-scrollbar { width: 7px; }
 .float-scroll::-webkit-scrollbar-track { background: transparent; }
 .float-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--float-line); }
@@ -143,7 +146,7 @@ button { font: inherit; color: inherit; }
 /* Compact: only the turns, the oldest fading at the top. */
 .float[data-size="compact"] .float-column { padding-block-start: 6px; }
 .float[data-size="compact"] .float-column > .float-heading, .float[data-size="compact"] [data-column="summary"] .float-heading { display: none; }
-.float[data-size="compact"] .float-scroll { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30px); mask-image: linear-gradient(to bottom, transparent 0, #000 30px); }
+.float[data-size="compact"] .float-scroll { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30px, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, transparent 0, #000 30px, #000 calc(100% - 22px), transparent); }
 
 /* Minimal: a pill with the red dot, the time and a small waveform. */
 .float[data-size="minimal"] { grid-template-rows: minmax(0, 1fr); }
@@ -172,3 +175,6 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* The bar holds Update summary only where no summary column does (the text mode). */
+.float:not([data-mode="text"]) .float-actions > .float-button:first-child { display: none; }
