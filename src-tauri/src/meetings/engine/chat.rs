@@ -63,8 +63,9 @@ const CHATGPT_ORIGINATOR: &str = "codex_cli_rs";
 const CHATGPT_AGENT: &str = "codex_cli_rs/0.0.0 (Unknown 0; unknown) unknown";
 /// Read 2026-11-29 on https://docs.litellm.ai/docs/providers/chatgpt (the page names `gpt-6.1-sol` and `gpt-6-luna`). A plan
 /// may not offer them: the call then fails with `meetingsEngineFailed`, and the list of the plan (`Chat::list_models`) shows
-/// what it offers. They are the suggested picks of `effort::suggested_model`; the person's own choice is saved.
-pub const CHATGPT_MODEL: &str = "gpt-6.1-sol";
+/// what it offers. They are the suggested picks of `effort::suggested_model`; the person's own choice is saved. The owner
+/// chose Sol 6.2 with low effort for Resumen (2026-11-30); `gpt-6.2-sol` is in the OpenAI template (`providers/templates.rs`).
+pub const CHATGPT_MODEL: &str = "gpt-6.2-sol";
 pub const CHATGPT_FAST_MODEL: &str = "gpt-6-luna";
 /// What the Codex client sends with its model list (`GET /models?client_version=`).
 const CHATGPT_CLIENT_VERSION: &str = "0.0.0";

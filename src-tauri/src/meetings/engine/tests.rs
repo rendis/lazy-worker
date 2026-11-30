@@ -787,7 +787,7 @@ fn the_chatgpt_plan_gets_the_model_of_its_job_and_the_effort_as_codex_sends_it()
     let seen: Vec<Value> = api.requests().iter().map(Seen::json).collect();
     assert_eq!((seen[0]["model"].clone(), seen[0]["reasoning"]["effort"].clone()), (json!("gpt-6-luna"), json!("low")));
     assert_eq!((seen[1]["model"].clone(), seen[1]["reasoning"]["effort"].clone()), (json!("gpt-6.2-sol"), json!("low")));
-    assert_eq!((seen[2]["model"].clone(), seen[2].get("reasoning").is_none()), (json!("gpt-6.1-sol"), true));
+    assert_eq!((seen[2]["model"].clone(), seen[2].get("reasoning").is_none()), (json!("gpt-6.2-sol"), true));
 }
 
 #[test]
