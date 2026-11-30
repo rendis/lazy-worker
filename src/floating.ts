@@ -60,6 +60,14 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     return button;
   }
 
+  /** A primary action keeps its word beside its icon; the tip says more. */
+  function withWord(button: HTMLButtonElement, key: Message): HTMLElement {
+    const word = h("span", { class: "float-button-word" }, t(key));
+    button.classList.add("float-button-with-word");
+    button.append(word);
+    return word;
+  }
+
   const dot = h("span", { class: "float-dot", "aria-hidden": "true" });
   const timer = h("time", { class: "float-time" });
   const waveform = h("span", { class: "float-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span")));
@@ -79,8 +87,9 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   // (the press shows at once: the stage events of the engine work move the bar, and the button spins while it works)
   const barRefresh = control("refresh-cw", "liveRefresh", refresh);
   const markButton = control("bookmark", "liveMark", () => mark());
+  const markWord = withWord(markButton, "liveMarkWord");
   const pauseButton = control("pause", "livePause", () => pause(), "play");
-  const stopButton = control("square", "liveStop", async () => {
+  const stopButton = control("square", "liveStopTip", async () => {
     // The press shows at once: the button dims while the recording ends and saves.
     stopButton.dataset.busy = "true";
     stopButton.disabled = true;
@@ -91,6 +100,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       await poll();
     }
   });
+  withWord(stopButton, "liveStop");
   const openButton = control("external-link", "liveOpen", () => open());
   const hideButton = control("eye-off", "liveHide", () => bridge.hide());
   const sizeButton = control("minimize-2", "liveSizeCompact", () => choose({ size: next(layout.size) }), "maximize-2", "minus");
@@ -232,6 +242,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     for (const button of [markButton, pauseButton, stopButton, pillPause]) button.disabled = ended || !recording;
     markButton.dataset.done = String(Date.now() < markedUntil);
     markButton.dataset.tipKey = Date.now() < markedUntil ? "liveMarked" : "liveMark";
+    setText(markWord, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
     saved.hidden = !ended;
     // The window closes a few seconds after the end: it fades during the last of them (`float-leave`).
     if (ended && frame.dataset.leaving === undefined) frame.dataset.leaving = "";

@@ -86,6 +86,7 @@ button { font: inherit; color: inherit; }
   transition: background var(--motion-fast) var(--easing), opacity var(--motion-fast) var(--easing), color var(--motion-fast) var(--easing);
 }
 .float-button svg { width: 16px; height: 16px; }
+.float-button-with-word { width: auto; grid-auto-flow: column; gap: 6px; padding: 0 9px; font: inherit; font-size: var(--text-sm, 12px); font-weight: 600; color: inherit; }
 .float-button:hover:enabled { opacity: 1; background: var(--float-line); }
 .float-button:disabled { opacity: .35; cursor: default; }
 .float-button[aria-pressed="true"] { opacity: 1; background: var(--choice); color: var(--choice-ink); }

@@ -27,12 +27,12 @@ export type ModelsHost = {
 };
 
 /** The models in the order of the section, each with its icon and the one line that says what it is for. */
-const kinds: readonly { kind: MeetingModelKind; glyph: string; purpose: Message }[] = [
-  { kind: "transcription", glyph: "mic", purpose: "meetingsPurposeTranscription" },
-  { kind: "voices", glyph: "audio-lines", purpose: "meetingsPurposeVoices" },
-  { kind: "screens", glyph: "monitor", purpose: "meetingsPurposeScreens" },
-  { kind: "embedding", glyph: "search", purpose: "meetingsPurposeSearch" },
-  { kind: "local", glyph: "cpu", purpose: "meetingsPurposeLocal" },
+const kinds: readonly { kind: MeetingModelKind; glyph: string; purpose: Message; needed: boolean }[] = [
+  { kind: "transcription", glyph: "mic", purpose: "meetingsPurposeTranscription", needed: true },
+  { kind: "voices", glyph: "audio-lines", purpose: "meetingsPurposeVoices", needed: true },
+  { kind: "screens", glyph: "monitor", purpose: "meetingsPurposeScreens", needed: false },
+  { kind: "embedding", glyph: "search", purpose: "meetingsPurposeSearch", needed: false },
+  { kind: "local", glyph: "cpu", purpose: "meetingsPurposeLocal", needed: false },
 ];
 
 /** Shows or hides a control that shares a line with others, over a short time and without moving what stays. */
@@ -84,7 +84,17 @@ export function mountModels(host: ModelsHost) {
     });
   };
 
-  const rows = kinds.map(({ kind, glyph, purpose }) => {
+  // The total size, and one button for what Meetings needs to start: the transcription and the voices.
+  const totalText = h("span", { class: "setting-note meetings-models-total" });
+  const downloadNeeded = h("button", { type: "button", class: "access-action meetings-slot" }, icon("download"), h("span", {}, t("meetingsDownloadNeeded")));
+  downloadNeeded.addEventListener("click", () => {
+    for (const { kind, needed } of kinds) {
+      if (needed && host.models()?.[kind].status === "missing") send(kind, () => desktop.downloadMeetingModel(kind));
+    }
+  });
+  panel.append(h("div", { class: "setting-row meetings-row meetings-models-head" }, icon("download"), h("span", { class: "option-text" }, totalText), downloadNeeded));
+
+  const rows = kinds.map(({ kind, glyph, purpose, needed }) => {
     const name = h("span", { class: "setting-label meetings-item-name" });
     const nameTip = h("span", { class: "tip meetings-name-tip" }, name);
     const about = h("span", { class: "setting-note" });
@@ -169,7 +179,7 @@ export function mountModels(host: ModelsHost) {
       const busy = waiting.has(kind) || !host.enabled();
       setText(name, model.name);
       nameTip.setAttribute("data-tip", model.name);
-      setText(about, `${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
+      setText(about, `${t(needed ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
       failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";
       bar.setAttribute("aria-valuenow", String(percent(model)));
@@ -194,8 +204,17 @@ export function mountModels(host: ModelsHost) {
   });
 
   for (const row of rows) row.words();
+  setText(downloadNeeded.querySelector("span")!, t("meetingsDownloadNeeded"));
 
   function render(): void {
+    const models = host.models();
+    if (models) {
+      const sum = (only: boolean) => kinds.filter(({ needed }) => !only || needed).reduce((total, { kind }) => total + models[kind].bytes, 0);
+      setText(totalText, fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(sum(true)) }));
+      const missing = kinds.some(({ kind, needed }) => needed && models[kind].status === "missing");
+      setSlot(downloadNeeded, missing);
+      downloadNeeded.disabled = !host.enabled();
+    }
     for (const row of rows) row.render();
     host.refreshIcons();
   }
@@ -204,6 +223,7 @@ export function mountModels(host: ModelsHost) {
     root: panel,
     render,
     retranslate(): void {
+      setText(downloadNeeded.querySelector("span")!, t("meetingsDownloadNeeded"));
       for (const row of rows) row.words();
       render();
     },

@@ -1,6 +1,6 @@
 import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
-import { collapse, fill, h, icon, setAttribute, setText, tipped } from "./dom";
+import { collapse, fill, h, icon, labels, setAttribute, setText, tipped } from "./dom";
 import {
   ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
@@ -48,9 +48,19 @@ function savedSplit(): number {
   }
 }
 
+const HINT_KEY = "lazy-worker.meetings.nameHintSeen";
+
 export function mountLiveView(host: Host, bridge: Bridge = createBridge({ recording: host.previewRecording })) {
   const t = host.translate;
+  const { bind, retranslate: retranslateWords } = labels(t);
   const model = new LiveModel();
+  let hintSeen = (() => {
+    try {
+      return localStorage.getItem(HINT_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })();
   let readAt = Date.now();
   let shown = false;
   let poller = 0;
@@ -68,7 +78,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
 
   /** A button with an icon and a word, as the header actions of the app draw them. */
   function action(glyph: string, key: Message, run: () => Promise<void>, kind = ""): { root: HTMLButtonElement; word: HTMLElement } {
-    const label = h("span", {}, t(key));
+    const label = bind(h("span", {}), key);
     const root = h("button", { type: "button", class: `access-action live-action ${kind || "outline"}` }, icon(glyph), label);
     root.addEventListener("click", () => {
       run().catch((error: unknown) => host.fail(error));
@@ -76,7 +86,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     return { root, word: label };
   }
 
-  const mark = action("bookmark", "liveMark", async () => {
+  /** The words of a button that says more in its tip: a hover or the keyboard focus opens it. */
+  const withTip = (button: HTMLElement, key: Message) => h("span", { class: "tip", "data-tip-text": key }, button);
+
+  const mark = action("bookmark", "liveMarkWord", async () => {
     await bridge.mark();
     model.mark(Math.round(seconds() * 1000));
     markedUntil = Date.now() + 1600;
@@ -84,8 +97,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     setTimeout(render, 1700);
   });
   // Pause and resume are universal icons: an icon button with a tip that follows the state.
-  const pauseButton = h("button", { type: "button", class: "icon-button live-pause", "aria-label": t("livePause") }, icon("pause"), icon("play"));
-  const pauseTip = tipped(pauseButton, t("livePause"));
+  const pauseButton = h("button", { type: "button", class: "icon-button live-pause" }, icon("pause"), icon("play"));
+  const pauseTip = h("span", { class: "tip" }, pauseButton);
   pauseButton.addEventListener("click", () => {
     (async () => {
       await bridge.pause(!model.recording?.paused);
@@ -97,20 +110,20 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     await host.stop();
     await poll();
   }, "live-stop");
-  const windowButton = h("button", { type: "button", class: "icon-button live-window-button", "aria-label": t("liveShowWindow") }, icon("picture-in-picture-2"));
-  windowButton.dataset.tip = t("liveShowWindow");
+  const windowButton = bind(h("button", { type: "button", class: "icon-button live-window-button" }, icon("picture-in-picture-2")), "liveShowWindow", "aria-label");
   windowButton.addEventListener("click", () => {
     bridge.show().catch((error: unknown) => host.fail(error));
   });
   const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
-  const top = h("div", { class: "live-top" }, title, h("span", { class: "live-actions" }, windowTip, mark.root, pauseTip, stop.root));
+  const top = h("div", { class: "live-top" }, title, h("span", { class: "live-actions" }, windowTip, withTip(mark.root, "liveMark"), pauseTip, withTip(stop.root, "liveStopTip")));
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestText = h("span", { class: "live-suggest-text" });
-  const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, "aria-label": t("liveTitleEdit") });
-  const suggestAccept = h("button", { type: "button", class: "access-action live-suggest-button" }, icon("check"), h("span", {}, t("liveTitleAccept")));
-  const suggestEdit = h("button", { type: "button", class: "access-action outline live-suggest-button" }, icon("pencil"), h("span", {}, t("liveTitleEdit")));
-  const suggestSave = h("button", { type: "button", class: "access-action live-suggest-button", hidden: true }, icon("check"), h("span", {}, t("liveTitleSave")));
+  const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, });
+  bind(suggestInput, "liveTitleEdit", "aria-label");
+  const suggestAccept = h("button", { type: "button", class: "access-action live-suggest-button" }, icon("check"), bind(h("span", {}), "liveTitleAccept"));
+  const suggestEdit = h("button", { type: "button", class: "access-action outline live-suggest-button" }, icon("pencil"), bind(h("span", {}), "liveTitleEdit"));
+  const suggestSave = h("button", { type: "button", class: "access-action live-suggest-button", hidden: true }, icon("check"), bind(h("span", {}), "liveTitleSave"));
   const suggestBox = collapse(h("div", { class: "live-suggest", role: "status" }, icon("sparkles"), suggestText, suggestInput, suggestAccept, suggestEdit, suggestSave));
   /** The suggestion that the person answered, so it does not show again while the next read still carries it. */
   let settledTitle: string | null = null;
@@ -152,14 +165,16 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const scroll = h("div", { class: "live-scroll" }, transcript);
   const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
   // A warning that has a place to go: System Settings, where the person allows the microphone or the audio of the meeting.
-  const audioSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, t("meetingsAudioSettings"));
+  const audioSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, "");
+  bind(audioSettings, "meetingsAudioSettings");
   let audioPane: "audio" | "microphone" = "audio";
   audioSettings.addEventListener("click", () => {
     (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch((error: unknown) => host.fail(error));
   });
   // Why shared screens and names are read or not: the state of the watcher, with System Settings when its permission is missing.
   const screenText = h("span", {});
-  const screenSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, t("meetingsAudioSettings"));
+  const screenSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, "");
+  bind(screenSettings, "meetingsAudioSettings");
   screenSettings.addEventListener("click", () => {
     bridge.openPrivacy("screenRecording").catch((error: unknown) => host.fail(error));
   });
@@ -167,13 +182,14 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const screenBox = collapse(h("div", { class: "live-screen-row" }, screenLine, screenSettings));
   // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
   const original = originalToggle(model, t);
+  // The first time an unnamed voice shows, one line says how to name it. It goes once the person opens a name.
+  const nameHint = collapse(h("p", { class: "setting-note live-name-hint" }, icon("info"), bind(h("span"), "liveNameHint")));
   const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
-    h("div", { class: "live-pane-head" }, h("h2", { id: "live-transcript-title" }, t("liveTranscript")), original.root), scroll, h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
+    h("div", { class: "live-pane-head" }, bind(h("h2", { id: "live-transcript-title" }), "liveTranscript"), original.root), nameHint.root, scroll, h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
-  const refresh = h("button", { type: "button", class: "icon-button", "aria-label": t("liveRefresh") }, icon("refresh-cw"));
-  refresh.dataset.tip = t("liveRefresh");
+  const refresh = bind(h("button", { type: "button", class: "icon-button" }, icon("refresh-cw")), "liveRefresh", "aria-label");
   const askSummary = () => {
     if (model.meeting) bridge.refreshSummary(model.meeting).catch((error: unknown) => host.fail(error));
   };
@@ -181,7 +197,9 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const refreshTip = h("span", { class: "tip live-refresh-tip", "data-tip-text": "liveRefresh" }, refresh);
   // The progress of "Actualizar resumen": the stage that the engine work reached, and a retry when it failed.
   const progress = progressDrawer(t, askSummary);
-  const notes = h("textarea", { class: "live-notes", spellcheck: "true", placeholder: t("liveNotesPlaceholder"), "aria-label": t("liveNotes") });
+  const notes = h("textarea", { class: "live-notes", spellcheck: "true", });
+  bind(notes, "liveNotesPlaceholder", "placeholder");
+  bind(notes, "liveNotes", "aria-label");
   const notesState = h("span", { class: "live-notes-state", role: "status" });
   notes.addEventListener("input", () => {
     notesDirty = true;
@@ -205,14 +223,16 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       if (id === "notes") window.setTimeout(() => notes.focus({ preventScroll: true }), 320);
     },
   });
-  const right = h("section", { class: "live-pane live-pane-right", "aria-label": t("liveSummaryLive") },
+  const right = h("section", { class: "live-pane live-pane-right" },
     h("div", { class: "live-heading-row" }, rightTabs.bar, age, refreshTip),
     rightTabs.panels);
+  bind(right, "liveSummaryLive", "aria-label");
 
-  const divider = h("div", { class: "live-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0", "aria-label": t("liveDivider") });
+  const divider = h("div", { class: "live-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0" });
+  bind(divider, "liveDivider", "aria-label");
   const panes = h("div", { class: "live-panes" }, left, divider, right);
   const root = h("div", { class: "live", hidden: true }, top, suggestBox.root, panes);
-  root.setAttribute("aria-label", t("liveInProgress"));
+  bind(root, "liveInProgress", "aria-label");
 
   let split = savedSplit();
   const place = (value: number, keep = false) => {
@@ -297,6 +317,12 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       onVoice: (turn, head) => {
         const voice = turn.speaker;
         if (!voice || !model.meeting) return;
+        hintSeen = true;
+        try {
+          localStorage.setItem(HINT_KEY, "1");
+        } catch {
+          // Without storage the line shows again next time.
+        }
         voices.open(head, {
           meeting: model.meeting, voice, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
           proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.settledTurns, voice),
@@ -308,6 +334,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
         open: picture => viewer.open(desktop.meetingPictureUrl(model.meeting ?? "", picture.id), pictureCaption(t, picture)),
       },
     });
+    nameHint.set(!hintSeen && model.turns.some(turn => turn.speaker && turn.speaker !== "you" && !model.names.has(turn.speaker)));
     if (following) scroll.scrollTo({ top: bottom() });
     const paused = !!recording?.paused;
     const states: Record<string, Message> = { loading: "liveStateLoading", behind: "liveStateBehind", unavailable: "liveStateUnavailable" };
@@ -347,7 +374,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     pauseButton.dataset.paused = String(paused);
     pauseButton.setAttribute("aria-label", pauseWords);
     pauseTip.dataset.tip = pauseWords;
-    setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMark"));
+    setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
     mark.root.dataset.done = String(Date.now() < markedUntil);
     for (const button of [mark.root, pauseButton, stop.root]) button.disabled = !recording;
   }
@@ -427,6 +454,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       }
     },
     retranslate(): void {
+      retranslateWords();
       rightTabs.retranslate();
       render();
     },

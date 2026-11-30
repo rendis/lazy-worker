@@ -297,3 +297,9 @@
 .meetings-progress .meetings-bar { width: 170px; margin: 0; }
 .meetings-percent { min-width: 3.2ch; font-size: var(--text-s); font-weight: 650; text-align: end; font-variant-numeric: tabular-nums; }
 .meetings-model-row .meetings-item-name { max-width: 100%; }
+.meetings-important { color: var(--text); font-weight: 600; }
+.meetings-label-line { display: flex; align-items: center; gap: 6px; }
+.meetings-label-line .option-info { display: inline-grid; }
+.meetings-readiness { display: flex; align-items: center; gap: var(--space-s); padding: var(--space-s) var(--space-m); border: 1px solid var(--line); border-radius: var(--radius-m, 10px); }
+.meetings-readiness > span { flex: 1 1 0; min-width: 0; font-weight: 600; }
+.meetings-readiness .lucide { flex: none; width: 16px; height: 16px; color: var(--accent, currentColor); }
