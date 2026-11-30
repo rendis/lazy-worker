@@ -285,7 +285,14 @@ export type Statuses = Record<ToolId, Status>;
 
 /** The settings of Meetings, as `meetings::Settings` keeps them in the preferences. Only the person at the device changes them. */
 export type MeetingPlan = "chatgpt" | "copilot";
-export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: MeetingPlan } | { kind: "provider"; server: string; model: string };
+/** `model` of a plan is left out for the suggested one of the job. */
+export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: MeetingPlan; model?: string } | { kind: "provider"; server: string; model: string };
+export type MeetingEffort = "low" | "medium" | "high";
+/** An engine and how much it thinks (`null`: the model's own). The two jobs each have one: `format` (live formatting) and `summary`. */
+export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | null };
+export type MeetingRole = "format" | "summary";
+/** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
+export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[] };
 export type MeetingsSettings = {
   onStart: "ask" | "record";
   floatingMode: "text" | "summary" | "both";
@@ -300,7 +307,10 @@ export type MeetingsSettings = {
   spokenLanguage: "auto" | "es" | "en" | "pair";
   /** The two languages of `pair` (Whisper codes). */
   spokenPair: [string, string];
-  engine: MeetingEngine;
+  /** Live formatting of the transcript. */
+  format: MeetingProfile;
+  /** The running summary, the final summary and the title. An older file called it `engine`. */
+  summary: MeetingProfile;
   fallbackLocal: boolean;
   output: { kind: "direct" } | { kind: "device"; device: string };
   hideOnCapture: boolean;
@@ -613,7 +623,8 @@ export const defaults: Preferences = {
     summaryInstructions: null,
     spokenLanguage: "auto",
     spokenPair: ["es", "en"],
-    engine: { kind: "local" },
+    format: { engine: { kind: "local" }, effort: null },
+    summary: { engine: { kind: "local" }, effort: null },
     fallbackLocal: false,
     output: { kind: "direct" },
     hideOnCapture: true,
@@ -2002,12 +2013,22 @@ export const desktop = {
     if (model === "local") previewLocalStarted = Date.now();
     if (model === "embedding") previewEmbeddingStarted = Date.now();
   },
-  /** Asks the engine of the settings one short question. Answers how long it took, in milliseconds. */
-  async testMeetingEngine(): Promise<{ millis: number }> {
-    if (native) return call("testMeetingEngine");
+  /** Asks the engine of a job one short question. Answers how long it took, in milliseconds. */
+  async testMeetingEngine(role: MeetingRole): Promise<{ millis: number }> {
+    if (native) return call("testMeetingEngine", { role });
     previewGate("testMeetingEngine");
     await new Promise(resolve => setTimeout(resolve, 600));
     return { millis: 640 };
+  },
+  /** The models that a plan or a provider server lists for the account, with the efforts each one takes. */
+  async listMeetingModels(from: { plan: MeetingPlan } | { server: string }): Promise<MeetingModel[]> {
+    if (native) return call("listMeetingModels", from);
+    previewGate("listMeetingModels");
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return [
+      { id: "fast-model", name: "Fast model", efforts: [] },
+      { id: "main-model", name: "Main model", efforts: ["low", "medium", "high"] },
+    ];
   },
   /** Starts the sign-in of a plan and answers the code that the person types. The app waits for them and finishes by itself. */
   async startMeetingPlanSignIn(plan: MeetingPlan): Promise<MeetingPlanFlow> {

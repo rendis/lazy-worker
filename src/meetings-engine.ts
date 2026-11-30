@@ -1,5 +1,5 @@
 import {
-  desktop, type MeetingEngine, type MeetingPlan, type MeetingsState, type ProviderServer, type ProviderServerState, type ProviderTemplate,
+  desktop, type MeetingEngine, type MeetingPlan, type MeetingRole, type MeetingsState, type ProviderServer, type ProviderServerState, type ProviderTemplate,
   type ProviderTest,
 } from "./desktop";
 import { anyIcon } from "./cards";
@@ -24,9 +24,10 @@ export type EnginePickerHost = {
   language(): Language;
   refreshIcons(): void;
   fail(error: unknown): void;
-  engine(): MeetingEngine;
-  /** Saves the engine with the rest of the settings. */
-  choose(engine: MeetingEngine): void;
+  /** The engine of a job: `format` (live formatting) or `summary`. */
+  engine(role: MeetingRole): MeetingEngine;
+  /** Saves the engine of a job with the rest of the settings. */
+  choose(role: MeetingRole, engine: MeetingEngine): void;
   state(): MeetingsState | undefined;
   /** Reads the state of the device again, which a sign-in or a download changes. */
   refresh(): Promise<void>;
@@ -94,6 +95,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
   });
 
   let view: View = "list";
+  /** The job whose engine the window picks. */
+  let role: MeetingRole = "summary";
   let templates: ProviderTemplate[] = [];
   let form: Form | undefined;
   let planShown: MeetingPlan | undefined;
@@ -150,7 +153,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       out.addEventListener("click", () => {
         void desktop.signOutMeetingPlan(plan).then(() => host.refresh()).then(() => show("list")).catch(host.fail);
       });
-      return item(anyIcon(planGlyph[plan]), short, h("span", { class: "meetings-item-end" }, selected ? undefined : out, stateMark(true, "meetingsPlanConnected")), selected, () => host.choose({ kind: "plan", plan }), t("meetingsPlanYourPlan"));
+      return item(anyIcon(planGlyph[plan]), short, h("span", { class: "meetings-item-end" }, selected ? undefined : out, stateMark(true, "meetingsPlanConnected")), selected, () => host.choose(role, { kind: "plan", plan }), t("meetingsPlanYourPlan"));
     }
     if (state?.needsSetup) {
       // Never a dead end: the row is dimmed and its tip says why.
@@ -177,7 +180,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     }
     return item(icon("cpu"), local?.name ?? "", end, selected, () => {
       if (local?.status === "missing") void desktop.downloadMeetingModel("local").then(() => host.refresh()).catch(host.fail);
-      host.choose({ kind: "local" });
+      host.choose(role, { kind: "local" });
     }, fill(t("meetingsEngineLocalNote"), { model: local?.name ?? "" }));
   }
 
@@ -192,8 +195,8 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   function showList(): void {
     view = "list";
-    heading(t("meetingsEngine"));
-    const current = host.engine();
+    heading(t(role === "format" ? "meetingsEnginePickFormat" : "meetingsEnginePickSummary"));
+    const current = host.engine(role);
     const about = h("p", { class: "setting-note meetings-engine-about" }, t("meetingsEnginePickNote"));
     const disclaimer = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), h("span", {}, t("meetingsPlanDisclaimer")));
     const add = h("button", { type: "button", class: "meetings-engine-add" }, icon("plus"), h("span", {}, t("meetingsEngineAdd")));
@@ -304,7 +307,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
   function openExisting(server: ProviderServerState): void {
     const template = templateOf(server.template) ?? { id: server.template, name: server.name, icon: server.icon, anthropicUrl: server.anthropicUrl, responsesUrl: server.responsesUrl, models: { opus: "", sonnet: "", haiku: "", codex: "" }, modelList: [], needsKey: true, workspace: false, keyHeader: server.keyHeader, extraEnv: [], family: null, plan: null };
     form = blank(template, server);
-    const current = host.engine();
+    const current = host.engine(role);
     form.model = current.kind === "provider" && current.server === server.id ? current.model : rememberedModels()[server.id] ?? "";
     showForm();
     void check();
@@ -381,7 +384,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         if (typed) await desktop.setProviderKey(id, typed);
       }
       remember(id, current.model);
-      host.choose({ kind: "provider", server: id, model: current.model });
+      host.choose(role, { kind: "provider", server: id, model: current.model });
       current.key = "";
       await host.reloadServers();
       show("list");
@@ -530,7 +533,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         if (signing && plans?.[signing].signedIn && !plans.flow) {
           const plan = signing;
           signing = undefined;
-          host.choose({ kind: "plan", plan });
+          host.choose(role, { kind: "plan", plan });
           show("list");
           return;
         }
@@ -556,8 +559,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
   });
 
   return {
-    open(from: HTMLElement): void {
+    open(from: HTMLElement, forRole: MeetingRole): void {
       trigger = from;
+      role = forRole;
       void (async () => {
         if (templates.length === 0) templates = await desktop.getProviderTemplates().catch(() => []);
         await host.reloadServers();
