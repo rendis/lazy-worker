@@ -508,6 +508,12 @@ pub enum Request {
     DeleteMeeting { id: String },
     /// Deletes the transcript and the pictures of a meeting and keeps its summary.
     KeepOnlyMeetingSummary { id: String },
+    /// Replaces the user's tree of folders. A folder that goes takes its meetings back to Recientes.
+    SaveMeetingFolders { folders: Vec<meetings::model::Folder> },
+    /// Puts a meeting as text on the pasteboard, marked so that clipboard managers keep it out of their history.
+    CopyMeeting { id: String, language: meetings::export::Language },
+    /// Writes a meeting as a Markdown file in a place that the person chooses in the system's save dialog.
+    ExportMeeting { id: String, language: meetings::export::Language },
     ListMeetingVoices,
     RenameMeetingVoice { id: String, name: String },
     DeleteMeetingVoice { id: String },
@@ -778,6 +784,9 @@ impl Request {
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
+            | Self::SaveMeetingFolders { .. }
+            | Self::CopyMeeting { .. }
+            | Self::ExportMeeting { .. }
             | Self::ListMeetingVoices
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
@@ -989,6 +998,9 @@ impl Request {
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
+            | Self::SaveMeetingFolders { .. }
+            | Self::CopyMeeting { .. }
+            | Self::ExportMeeting { .. }
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::NameMeetingSpeaker { .. }
@@ -1214,6 +1226,9 @@ impl Request {
             | Self::UpdateMeeting { .. }
             | Self::DeleteMeeting { .. }
             | Self::KeepOnlyMeetingSummary { .. }
+            | Self::SaveMeetingFolders { .. }
+            | Self::CopyMeeting { .. }
+            | Self::ExportMeeting { .. }
             | Self::ListMeetingVoices
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
@@ -2638,6 +2653,12 @@ async fn run(
             meetings::floating::open_in_app(app, &id)?;
             Ok(Value::Null)
         }
+        Request::ExportMeeting { id, language } => {
+            if !meetings::model::valid_id(&id) {
+                return Err("badRequest");
+            }
+            meetings::export_to_file(app, controller, &id, language)
+        }
         request @ (Request::GetMeetingsState
         | Request::StartMeetingRecording
         | Request::StopMeetingRecording
@@ -2662,6 +2683,8 @@ async fn run(
         | Request::UpdateMeeting { .. }
         | Request::DeleteMeeting { .. }
         | Request::KeepOnlyMeetingSummary { .. }
+        | Request::SaveMeetingFolders { .. }
+        | Request::CopyMeeting { .. }
         | Request::ListMeetingVoices
         | Request::RenameMeetingVoice { .. }
         | Request::DeleteMeetingVoice { .. }
@@ -3826,6 +3849,9 @@ mod tests {
             json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"title": "x"}}}),
             json!({"command": "deleteMeeting", "args": {"id": "m1"}}),
             json!({"command": "keepOnlyMeetingSummary", "args": {"id": "m1"}}),
+            json!({"command": "saveMeetingFolders", "args": {"folders": []}}),
+            json!({"command": "copyMeeting", "args": {"id": "m1", "language": "es"}}),
+            json!({"command": "exportMeeting", "args": {"id": "m1", "language": "en"}}),
             json!({"command": "listMeetingVoices"}),
             json!({"command": "renameMeetingVoice", "args": {"id": "v1", "name": "Laura"}}),
             json!({"command": "deleteMeetingVoice", "args": {"id": "v1"}}),

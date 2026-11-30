@@ -238,7 +238,7 @@ fn the_library_lists_newest_first_and_the_filter_narrows_it() {
     assert_eq!(titles(Filter { to: Some(150), ..Filter::default() }), ["a"]);
     assert_eq!(f.vault.list(&Filter::default()).unwrap().tags, ["x", "y"]);
 
-    f.vault.update(&a, &Change { title: Some("renamed".into()), folder: Some(String::new()), tags: Some(vec!["z".into()]), notes: Some("n".into()) }).unwrap();
+    f.vault.update(&a, &Change { title: Some("renamed".into()), folder: Some(String::new()), tags: Some(vec!["z".into()]), notes: Some("n".into()), ..Change::default() }).unwrap();
     let meeting = f.vault.read(&a).unwrap();
     assert_eq!((meeting.item.title.as_str(), meeting.item.folder.clone(), meeting.item.tags.clone(), meeting.notes.as_str()), ("renamed", None, vec!["z".to_string()], "n"));
 }
@@ -629,4 +629,75 @@ fn a_kill_during_a_meeting_loses_only_the_last_seconds() {
     assert!(records.len() as u64 >= acked && records.len() as u64 <= acked + 1, "acknowledged {acked}, survived {}", records.len());
     let last = records.last().map(|(_, _, data)| records::decode::<Segment>(data).unwrap().start_ms).unwrap();
     assert!(last >= (acked - 1) * 100, "the last record is at {last} ms");
+}
+
+// ---- the library of S6: edits, tasks, folders ----
+
+#[test]
+fn the_summary_that_the_person_edits_is_kept_and_the_models_next_summary_leaves_it() {
+    let mut f = Fixture::new("edits");
+    let id = f.open().meeting("m");
+    let summary = |text: &str| json!({"live": false, "decisions": [{"text": "model decision", "sources": [1]}], "tasks": [{"text": text, "owner": "Pedro", "sources": [1], "unsourced": false}]});
+    f.vault.put_summary(&id, &summary("Review prices")).unwrap();
+    // Until the person edits the items, they are the model's, and they follow its next summary.
+    assert_eq!(f.vault.read(&id).unwrap().item.tasks.iter().map(|task| task.text.as_str()).collect::<Vec<_>>(), ["Review prices"]);
+    f.vault.put_summary(&id, &summary("Review the new prices")).unwrap();
+    assert_eq!(f.vault.read(&id).unwrap().item.tasks[0].text, "Review the new prices");
+
+    // The person edits the text, a task, the people and the notes: all of it round-trips, also over a restart.
+    let doc = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "my words"}]}]}).to_string();
+    let mut task = f.vault.read(&id).unwrap().item.tasks[0].clone();
+    task.done = true;
+    let change = Change { summary_doc: Some(doc.clone()), tasks: Some(vec![task]), people: Some(vec!["Laura".into()]), notes: Some("notes".into()), ..Change::default() };
+    f.vault.update(&id, &change).unwrap();
+    f.vault.put_summary(&id, &summary("A third summary")).unwrap();
+    f.restart();
+    f.vault.unlock(false).unwrap();
+    let meeting = f.vault.read(&id).unwrap();
+    assert_eq!(meeting.summary_doc.as_deref(), Some(doc.as_str()));
+    assert_eq!((meeting.item.tasks.len(), meeting.item.tasks[0].text.as_str(), meeting.item.tasks[0].done), (1, "Review the new prices", true), "the model leaves the edited items alone");
+    assert_eq!((meeting.item.people.clone(), meeting.notes.as_str()), (vec!["Laura".to_string()], "notes"));
+    assert_eq!(meeting.summary.unwrap()["tasks"][0]["text"], "A third summary", "the model's own summary keeps being written");
+
+    // Asking for the summary again drops the edits and takes the items of the model's summary.
+    f.vault.update(&id, &Change { reset_summary: true, ..Change::default() }).unwrap();
+    let meeting = f.vault.read(&id).unwrap();
+    assert_eq!((meeting.summary_doc, meeting.item.tasks[0].text.as_str(), meeting.item.tasks[0].done), (None, "A third summary", false));
+}
+
+#[test]
+fn deleting_a_folder_sends_its_meetings_back_to_recientes_and_a_meeting_needs_a_folder_that_exists() {
+    let f = Fixture::new("folders");
+    let id = f.open().meeting("m");
+    let folder = |id: &str, parent: Option<&str>| Folder { id: id.into(), name: id.into(), parent: parent.map(str::to_string) };
+    assert_eq!(f.vault.update(&id, &Change { folder: Some("f1".into()), ..Change::default() }).unwrap_err(), crate::meetings::NOT_FOUND);
+    f.vault.put_folders(vec![folder("f1", None), folder("f2", Some("f1"))]).unwrap();
+    f.vault.update(&id, &Change { folder: Some("f2".into()), ..Change::default() }).unwrap();
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().meetings[0].folder.as_deref(), Some("f2"));
+    f.vault.put_folders(vec![folder("f1", None)]).unwrap();
+    assert_eq!(f.vault.list(&Filter::default()).unwrap().meetings[0].folder, None);
+}
+
+#[test]
+fn keeping_only_the_summary_keeps_the_edited_summary_and_the_tasks() {
+    let f = Fixture::new("keep-edits");
+    let id = f.open().meeting("m");
+    f.vault.append_segment(&id, &segment(1, 0, "spoken words")).unwrap();
+    let task = Task { text: "do it".into(), ..Task::default() };
+    f.vault.update(&id, &Change { summary_doc: Some("{\"type\":\"doc\"}".into()), tasks: Some(vec![task]), notes: Some("n".into()), ..Change::default() }).unwrap();
+    f.vault.keep_only_summary(&id).unwrap();
+    let meeting = f.vault.read(&id).unwrap();
+    assert!(meeting.segments.is_empty() && meeting.summary_only);
+    assert_eq!((meeting.summary_doc.as_deref(), meeting.item.tasks.len(), meeting.notes.as_str()), (Some("{\"type\":\"doc\"}"), 1, "n"));
+}
+
+#[test]
+fn a_folder_tree_from_the_webview_is_checked() {
+    let folder = |id: &str, parent: Option<&str>| Folder { id: id.into(), name: "name".into(), parent: parent.map(str::to_string) };
+    assert!(Folder::validate_tree(&[folder("a", None), folder("b", Some("a"))]).is_ok());
+    assert!(Folder::validate_tree(&[folder("a", Some("b")), folder("b", Some("a"))]).is_err(), "a cycle");
+    assert!(Folder::validate_tree(&[folder("a", Some("a"))]).is_err(), "its own parent");
+    assert!(Folder::validate_tree(&[folder("a", Some("missing"))]).is_err());
+    assert!(Folder::validate_tree(&[folder("a", None), folder("a", None)]).is_err(), "two with one id");
+    assert!(Folder::validate_tree(&[Folder { id: "a".into(), name: "  ".into(), parent: None }]).is_err());
 }

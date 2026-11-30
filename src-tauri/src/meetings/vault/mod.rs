@@ -22,7 +22,7 @@ pub mod search;
 
 use crate::{
     meetings::{
-        model::{Change, Filter, Folder, Library},
+        model::{Change, Filter, Folder, Library, Task},
         settings::Relock,
     },
     platform::{self, Code, SecretName, SecretStore, SessionActivity, UserVerification},
@@ -387,9 +387,22 @@ impl Vault {
         self.append(id, records::SEGMENT, &records::encode(segment))
     }
 
-    /// Replaces the summary. Its shape belongs to the summary stage.
+    /// Replaces the summary. Its shape belongs to the summary stage. The pending items of the meeting follow it until
+    /// the person edits them.
     pub fn put_summary(&self, id: &str, summary: &Value) -> Result<(), Code> {
-        self.append(id, records::SUMMARY, &records::encode(summary))
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?;
+            if !meta.tasks_edited {
+                let tasks: Vec<Task> = summary.get("tasks").and_then(|tasks| serde_json::from_value(tasks.clone()).ok()).unwrap_or_default();
+                if tasks != meta.tasks {
+                    let meta = Meta { tasks, ..meta.clone() };
+                    unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+                    unlocked.index.insert(meeting, meta);
+                }
+            }
+            unlocked.container.append(meeting, records::SUMMARY, &records::encode(summary))
+        })
     }
 
     /// Replaces the notes of the meeting.
@@ -427,10 +440,17 @@ impl Vault {
         })
     }
 
-    /// Replaces the user's tree of folders.
+    /// Replaces the user's tree of folders. A meeting whose folder is gone goes back to Recientes (no folder).
     pub fn put_folders(&self, folders: Vec<Folder>) -> Result<(), Code> {
         self.with(|unlocked| {
             unlocked.container.append(LIBRARY, records::FOLDERS, &records::encode(&folders))?;
+            let kept: std::collections::HashSet<&str> = folders.iter().map(|folder| folder.id.as_str()).collect();
+            let orphans: Vec<u64> = unlocked.index.iter().filter(|(_, meta)| meta.folder.as_deref().is_some_and(|folder| !kept.contains(folder))).map(|(meeting, _)| *meeting).collect();
+            for meeting in orphans {
+                let meta = Meta { folder: None, ..unlocked.index[&meeting].clone() };
+                unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+                unlocked.index.insert(meeting, meta);
+            }
             unlocked.folders = folders;
             Ok(())
         })
@@ -470,11 +490,12 @@ impl Vault {
             let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             let mut segments: BTreeMap<u64, Segment> = BTreeMap::new();
             let mut pictures: BTreeMap<u64, PictureInfo> = BTreeMap::new();
-            let (mut summary, mut notes, mut marks) = (None, String::new(), Vec::new());
-            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::NOTES, records::PICTURE, records::MARKS])? {
+            let (mut summary, mut summary_doc, mut notes, mut marks) = (None, None, String::new(), Vec::new());
+            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS])? {
                 match sub {
                     records::SEGMENT => segments.extend(records::decode::<Segment>(&data).map(|segment| (segment.id, segment))),
                     records::SUMMARY => summary = records::decode::<Value>(&data),
+                    records::SUMMARY_DOC => summary_doc = Some(String::from_utf8_lossy(&data).into_owned()).filter(|doc| !doc.is_empty()),
                     records::NOTES => notes = String::from_utf8_lossy(&data).into_owned(),
                     records::MARKS => marks = records::decode::<Vec<u64>>(&data).unwrap_or_default(),
                     _ => pictures.extend(records::decode_picture(&data).map(|(info, _)| (info.id, info))),
@@ -482,7 +503,7 @@ impl Vault {
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, notes, pictures: pictures.into_values().collect(), marks })
+            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, summary_doc, notes, pictures: pictures.into_values().collect(), marks })
         })
     }
 
@@ -500,7 +521,7 @@ impl Vault {
         })
     }
 
-    /// Changes the properties that the library edits, and the notes.
+    /// Changes the properties that the library edits, the notes, and the summary that the person edits.
     pub fn update(&self, id: &str, change: &Change) -> Result<(), Code> {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
@@ -510,14 +531,36 @@ impl Vault {
                 meta.title_auto = false;
             }
             if let Some(folder) = &change.folder {
+                if !folder.is_empty() && !unlocked.folders.iter().any(|known| &known.id == folder) {
+                    return Err(crate::meetings::NOT_FOUND);
+                }
                 meta.folder = Some(folder.clone()).filter(|folder| !folder.is_empty());
             }
             if let Some(tags) = &change.tags {
                 meta.tags = tags.clone();
             }
+            if let Some(people) = &change.people {
+                meta.people = people.clone();
+            }
+            if let Some(tasks) = &change.tasks {
+                meta.tasks = tasks.clone();
+                meta.tasks_edited = true;
+            }
+            if change.reset_summary {
+                // The items come from the model's summary again, and the edited text goes.
+                meta.tasks = match unlocked.container.read(meeting, &[records::SUMMARY])?.pop().and_then(|(_, _, data)| records::decode::<Value>(&data)) {
+                    Some(summary) => summary.get("tasks").and_then(|tasks| serde_json::from_value(tasks.clone()).ok()).unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                meta.tasks_edited = false;
+                unlocked.container.append(meeting, records::SUMMARY_DOC, b"")?;
+            }
             unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
             if let Some(notes) = &change.notes {
                 unlocked.container.append(meeting, records::NOTES, notes.as_bytes())?;
+            }
+            if let Some(doc) = &change.summary_doc {
+                unlocked.container.append(meeting, records::SUMMARY_DOC, doc.as_bytes())?;
             }
             unlocked.index.insert(meeting, meta);
             Ok(())

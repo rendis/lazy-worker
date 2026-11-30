@@ -6,7 +6,7 @@
 //! (the properties, a segment, the summary, the notes) is written again as a new record, and the last one wins, so
 //! the file only ever appends. Everything here is content: it never reaches a log, a title or a notification.
 
-use crate::meetings::model::{Item, Library};
+use crate::meetings::model::{Item, Library, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -47,6 +47,9 @@ pub struct Meta {
     /// The title is the one the recorder made (program and date). The summary replaces it with one made from the
     /// content, once, unless the person changed it first.
     pub title_auto: bool,
+    /// The pending items. Until the person edits them they are the ones of the model's summary.
+    pub tasks: Vec<Task>,
+    pub tasks_edited: bool,
 }
 
 impl Meta {
@@ -61,6 +64,7 @@ impl Meta {
             tags: self.tags.clone(),
             people: self.people.clone(),
             waiting: self.waiting,
+            tasks: self.tasks.clone(),
         }
     }
 }
@@ -106,6 +110,8 @@ pub struct Meeting {
     pub summary_only: bool,
     pub segments: Vec<Segment>,
     pub summary: Option<Value>,
+    /// The summary as the person edited it (Tiptap JSON), when they did.
+    pub summary_doc: Option<String>,
     pub notes: String,
     pub pictures: Vec<PictureInfo>,
     /// The moments that the person marked, in milliseconds on the meeting clock.
