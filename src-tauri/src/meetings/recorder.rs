@@ -243,6 +243,7 @@ impl Recorder {
             people: Vec::new(),
             waiting: false,
             summary_only: false,
+            title_auto: true,
         };
         let id = self.vault.create_meeting(meta.clone())?;
         let mut shared = self.shared.lock().unwrap();

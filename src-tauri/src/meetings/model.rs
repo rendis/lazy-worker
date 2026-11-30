@@ -112,7 +112,7 @@ pub struct Models {
 }
 
 /// What a model download is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelKind {
     /// Whisper large-v3-turbo: the transcription, always on this device.

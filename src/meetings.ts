@@ -1,8 +1,9 @@
 import "./meetings.css";
-import { desktop, defaults, type MeetingEngine, type MeetingsSettings, type MeetingsState } from "./desktop";
+import { desktop, defaults, type MeetingEngine, type MeetingsSettings, type MeetingsState, type ProviderServerState } from "./desktop";
 import { fill, h, icon, labels, setAttribute, setText } from "./dom";
 import { formatBytes } from "./files";
-import type { Language, Message } from "./messages";
+import { messages, type Language, type Message } from "./messages";
+import { mountEnginePicker } from "./meetings-engine";
 import { setHidden } from "./motion";
 import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
@@ -23,10 +24,6 @@ type Host = {
   update(change: (settings: MeetingsSettings) => MeetingsSettings): void;
   /** Shows the notice of a request that failed. */
   fail(error: unknown): void;
-  /** The name of a provider server of this device, for the engine button. */
-  providerName(id: string): string | undefined;
-  /** The provider servers of this device, for the engine window. */
-  providers(): { id: string; name: string }[];
   /** True in a window that controls another device: the settings, recording, and the vault belong to the person there. */
   remote: boolean;
 };
@@ -46,6 +43,8 @@ export function mountMeetings(host: Host) {
   let state: MeetingsState | undefined;
   let voices = 0;
   let devices: Device[] = [];
+  /** The provider servers of this device, which Proxy lists too. The engine button names the one that is chosen. */
+  let servers: ProviderServerState[] = [];
   /** What `render` shows again after a change: the controls and the texts that depend on a value. */
   const renders: (() => void)[] = [];
   let counter = 0;
@@ -277,8 +276,24 @@ export function mountMeetings(host: Host) {
     });
 
     const test = row("activity", "meetingsTest", "meetingsTestNote");
-    const testButton = action("zap", "meetingsTestAction", () => desktop.testMeetingEngine());
-    test.root.append(testButton);
+    // The answer shows next to the button: how long the engine took, or why it did not answer.
+    const testState = h("span", { class: "meetings-model-status", role: "status", "aria-live": "polite" });
+    const testButton = action("zap", "meetingsTestAction", async () => {
+      testState.replaceChildren(icon("loader-circle"), h("span", {}, t("meetingsFormChecking")));
+      testState.dataset.status = "downloading";
+      host.refreshIcons();
+      try {
+        const { millis } = await desktop.testMeetingEngine();
+        testState.dataset.status = "ready";
+        testState.replaceChildren(icon("circle-check"), h("span", {}, fill(t("meetingsTestOk"), { seconds: (millis / 1000).toFixed(1).replace(".", host.language() === "es" ? "," : ".") })));
+      } catch (error) {
+        testState.dataset.status = "missing";
+        const key = typeof error === "string" && error in messages.en ? error as Message : "meetingsEngineFailed";
+        testState.replaceChildren(icon("circle-alert"), h("span", {}, t(key)));
+      }
+      host.refreshIcons();
+    });
+    test.root.append(h("span", { class: "meetings-end" }, testState, testButton));
     renders.push(() => { testButton.disabled = !enabled; });
     connection.append(output.root, deviceBox, test.root, warningBox);
   }
@@ -336,55 +351,32 @@ export function mountMeetings(host: Host) {
     for (const apply of renders) apply();
   }
 
-  // --- The engine window (the picker is S5's) ------------------------------------------------------------------------
-
-  const engineWindow = document.getElementById("meetings-engine-window")!;
-  const engineList = document.getElementById("meetings-engine-body")!;
-  const engineDialog = mountWindow(engineWindow, document.getElementById("meetings-engine-close") ?? undefined);
+  // --- The engine window --------------------------------------------------------------------------------------------
 
   function engineLabel(engine: MeetingEngine): [string, string] {
     switch (engine.kind) {
-      case "local": return ["laptop", t("meetingsEngineLocal")];
+      case "local": return ["cpu", t("meetingsEngineLocal")];
       case "plan": return engine.plan === "chatgpt" ? ["message-square", t("meetingsEngineChatgpt")] : ["bot", t("meetingsEngineCopilot")];
-      case "provider": return ["server", fill(t("meetingsEngineProvider"), { name: host.providerName(engine.server) ?? engine.server, model: engine.model })];
+      case "provider": return ["server", fill(t("meetingsEngineProvider"), { name: servers.find(server => server.id === engine.server)?.name ?? engine.server, model: engine.model })];
     }
   }
 
-  /**
-   * TODO(S5): the real picker: plans that sign in inside the app, the keys of the shared providers list, and a custom
-   * provider (mockups 12 to 15). Until then only this device can be chosen, and the other options show as coming.
-   */
-  function buildEngineList(): void {
-    const item = (glyph: string, name: string, noteText: string | undefined, selected: boolean, soon: boolean, pick?: () => void) => {
-      const button = h("button", { type: "button", class: "meetings-engine-item", "aria-pressed": String(selected) },
-        icon(glyph), h("span", { class: "option-text" }, h("span", { class: "setting-label" }, name), noteText && h("span", { class: "setting-note" }, noteText)),
-        soon ? h("span", { class: "meetings-soon" }, t("meetingsEngineSoon")) : icon("check"));
-      button.disabled = soon;
-      if (pick) button.addEventListener("click", pick);
-      return button;
-    };
-    const group = (title: Message, ...items: HTMLElement[]) =>
-      h("section", { class: "meetings-engine-group" }, h("h3", { class: "section-label" }, t(title)), ...items);
-    const local = settings.engine.kind === "local";
-    engineList.replaceChildren(
-      group("meetingsEnginePlans",
-        item("message-square", t("meetingsEngineChatgpt"), undefined, false, true),
-        item("bot", t("meetingsEngineCopilot"), undefined, false, true)),
-      group("meetingsEngineKeys",
-        ...host.providers().map(server => item("server", server.name, undefined, false, true)),
-        item("plus", t("meetingsEngineCustom"), undefined, false, true)),
-      group("meetingsEngineOnDevice",
-        item("laptop", t("meetingsEngineLocal"), t("meetingsEngineLocalNote"), local, false, () => {
-          change(current => ({ ...current, engine: { kind: "local" } }));
-          engineDialog.close();
-        })),
-    );
-    host.refreshIcons();
-  }
-  engineButton.addEventListener("click", () => {
-    buildEngineList();
-    engineDialog.open(engineButton, engineList.querySelector<HTMLElement>("button:not(:disabled)") ?? undefined);
+  const picker = mountEnginePicker({
+    translate: t,
+    language: host.language,
+    refreshIcons: host.refreshIcons,
+    fail: error => host.fail(error),
+    engine: () => settings.engine,
+    choose: engine => change(current => ({ ...current, engine })),
+    state: () => state,
+    refresh: () => api.refresh(),
+    servers: () => servers,
+    reloadServers: async () => {
+      servers = await desktop.getProviderServers().catch(() => servers);
+      for (const apply of renders) apply();
+    },
   });
+  engineButton.addEventListener("click", () => picker.open(engineButton));
 
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
@@ -468,23 +460,27 @@ export function mountMeetings(host: Host) {
       showRecording();
       settingsTabs.retranslate();
       tabs.retranslate();
+      picker.retranslate();
       for (const apply of renders) apply();
       showSupport();
     },
     /** Reads what only this device knows. A window that controls another device reads none of it. */
     async refresh(): Promise<void> {
       if (host.remote) return;
-      const [nextState, nextVoices, overview] = await Promise.all([
+      const [nextState, nextVoices, overview, nextServers] = await Promise.all([
         desktop.getMeetingsState(),
         desktop.listMeetingVoices().catch(() => []),
         desktop.getDevices().catch(() => undefined),
+        desktop.getProviderServers().catch(() => servers),
       ]);
       state = nextState;
+      servers = nextServers;
       voices = nextVoices.length;
       devices = (overview?.devices ?? []).map(({ id, name }) => ({ id, name }));
       for (const apply of renders) apply();
       showSupport();
       showRecording();
+      picker.update();
       // A download shows its progress, so the state is read again while one runs.
       window.clearTimeout(pollTimer);
       if (state.models.transcription.status === "downloading") pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);

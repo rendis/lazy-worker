@@ -481,6 +481,12 @@ pub enum Request {
     SetMeetingEngine { engine: meetings::settings::Engine },
     /// Checks that the engine answers before a meeting needs it.
     TestMeetingEngine,
+    /// Starts the sign-in of a plan (a device code, or GitHub's), and answers the code that the person types.
+    StartMeetingPlanSignIn { plan: meetings::settings::Plan },
+    CancelMeetingPlanSignIn,
+    SignOutMeetingPlan { plan: meetings::settings::Plan },
+    /// "Actualizar resumen": updates the running summary of a meeting that runs, or writes the final one again.
+    UpdateMeetingSummary { id: String },
     DownloadMeetingModel { model: meetings::model::ModelKind },
     UnlockMeetings,
     LockMeetings,
@@ -747,6 +753,10 @@ impl Request {
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
             | Self::TestMeetingEngine
+            | Self::StartMeetingPlanSignIn { .. }
+            | Self::CancelMeetingPlanSignIn
+            | Self::SignOutMeetingPlan { .. }
+            | Self::UpdateMeetingSummary { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
@@ -949,6 +959,10 @@ impl Request {
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
             | Self::TestMeetingEngine
+            | Self::StartMeetingPlanSignIn { .. }
+            | Self::CancelMeetingPlanSignIn
+            | Self::SignOutMeetingPlan { .. }
+            | Self::UpdateMeetingSummary { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
@@ -1162,6 +1176,10 @@ impl Request {
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
             | Self::TestMeetingEngine
+            | Self::StartMeetingPlanSignIn { .. }
+            | Self::CancelMeetingPlanSignIn
+            | Self::SignOutMeetingPlan { .. }
+            | Self::UpdateMeetingSummary { .. }
             | Self::DownloadMeetingModel { .. }
             | Self::UnlockMeetings
             | Self::LockMeetings
@@ -2564,6 +2582,10 @@ async fn run(
         | Request::SaveMeetingsSettings { .. }
         | Request::SetMeetingEngine { .. }
         | Request::TestMeetingEngine
+        | Request::StartMeetingPlanSignIn { .. }
+        | Request::CancelMeetingPlanSignIn
+        | Request::SignOutMeetingPlan { .. }
+        | Request::UpdateMeetingSummary { .. }
         | Request::DownloadMeetingModel { .. }
         | Request::UnlockMeetings
         | Request::LockMeetings
@@ -3684,6 +3706,10 @@ mod tests {
             json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
             json!({"command": "setMeetingEngine", "args": {"engine": {"kind": "local"}}}),
             json!({"command": "testMeetingEngine"}),
+            json!({"command": "startMeetingPlanSignIn", "args": {"plan": "chatgpt"}}),
+            json!({"command": "cancelMeetingPlanSignIn"}),
+            json!({"command": "signOutMeetingPlan", "args": {"plan": "copilot"}}),
+            json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
             json!({"command": "downloadMeetingModel", "args": {"model": "local"}}),
             json!({"command": "unlockMeetings"}),
             json!({"command": "lockMeetings"}),

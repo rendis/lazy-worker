@@ -359,6 +359,23 @@ impl Vault {
         })
     }
 
+    /// Gives a meeting the title that its summary made, only when the title is still the one the recorder made. Returns
+    /// whether it changed. The person's own title is never replaced.
+    pub fn auto_title(&self, id: &str, title: &str) -> Result<bool, Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            if !meta.title_auto {
+                return Ok(false);
+            }
+            meta.title = title.to_owned();
+            meta.title_auto = false;
+            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            unlocked.index.insert(meeting, meta);
+            Ok(true)
+        })
+    }
+
     /// Adds a phrase of the transcript, or replaces the one with the same id. One record, durable when it returns:
     /// a killed app loses the last few seconds, never more.
     pub fn append_segment(&self, id: &str, segment: &Segment) -> Result<(), Code> {
@@ -479,6 +496,7 @@ impl Vault {
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             if let Some(title) = &change.title {
                 meta.title = title.clone();
+                meta.title_auto = false;
             }
             if let Some(folder) = &change.folder {
                 meta.folder = Some(folder.clone()).filter(|folder| !folder.is_empty());

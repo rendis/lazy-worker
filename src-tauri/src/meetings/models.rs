@@ -2,6 +2,8 @@
 //! repositories, pinned by address and SHA-256, into the app's config folder. They are public files, not meeting data.
 //!
 //! - Speech: Whisper large-v3-turbo (ggml), from `ggerganov/whisper.cpp` at a pinned commit (`poc/meetings/p1-models`).
+//! - The local engine: Gemma 4 E4B (Q8_0 text model, no picture file), from `ggml-org/gemma-4-E4B-it-GGUF` at the commit
+//!   that `poc/meetings/p1-models/models.lock` pins. It comes only when the person picks it as the engine or the fallback.
 //! - Voices: the pyannote segmentation model and the 3D-Speaker ERes2Net embedding model, from the official
 //!   `k2-fsa/sherpa-onnx` releases (`poc/meetings/p8-speaker-names`). The segmentation model comes in a `tar.bz2`.
 //!
@@ -75,6 +77,24 @@ pub const VOICE_EMBEDDING: Item = Item {
     archive: None,
 };
 
+/// Gemma 4 E4B, the local engine (`meetings::engine`). The official ggml-org repository, pinned like the others.
+pub const LOCAL: Item = Item {
+    file: "engine/gemma-4-E4B-it-Q8_0.gguf",
+    url: "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q8_0.gguf",
+    sha256: "49008e7cc7edadf154c8748904a89ee86eb6905d220aac568f6b7b92ca6aa0c6",
+    size: LOCAL_BYTES,
+    archive: None,
+};
+
+pub const LOCAL_FILES: [&Item; 1] = [&LOCAL];
+
+fn items(kind: ModelKind) -> &'static [&'static Item] {
+    match kind {
+        ModelKind::Transcription => &TRANSCRIPTION,
+        ModelKind::Local => &LOCAL_FILES,
+    }
+}
+
 /// Everything that "Transcription" in the settings stands for, in the order that the helper takes the files.
 pub const TRANSCRIPTION: [&Item; 3] = [&SPEECH, &VOICE_SEGMENTATION, &VOICE_EMBEDDING];
 
@@ -83,16 +103,15 @@ fn transfer_size(item: &Item) -> u64 {
     item.archive.as_ref().map_or(item.size, |archive| archive.size)
 }
 
-/// What the "Transcription" row shows as its size.
-pub fn transcription_bytes() -> u64 {
-    TRANSCRIPTION.iter().map(|item| transfer_size(item)).sum()
+fn total(kind: ModelKind) -> u64 {
+    items(kind).iter().map(|item| transfer_size(item)).sum()
 }
 
 #[derive(Default)]
 struct Shared {
-    /// The bytes that the running download has moved, and the bytes it will move.
-    running: Option<(Arc<AtomicU64>, u64)>,
-    failed: Option<Code>,
+    /// What the running download is for, and the bytes it has moved. One download runs at a time.
+    running: Option<(ModelKind, Arc<AtomicU64>)>,
+    failed: HashMap<ModelKind, Code>,
     /// Files that passed the hash check, with the size and time they had then. A change makes the check run again.
     verified: HashMap<PathBuf, (u64, SystemTime)>,
 }
@@ -115,47 +134,51 @@ impl ModelStore {
         fs::metadata(self.path(item)).is_ok_and(|meta| meta.is_file() && meta.len() == item.size)
     }
 
-    /// Whether every file of the transcription is on this device. A file is checked by its hash when it is used.
-    pub fn ready(&self) -> bool {
-        TRANSCRIPTION.iter().all(|item| self.present(item))
+    /// Whether the local engine's model is on this device.
+    pub fn local_ready(&self) -> bool {
+        self.has(ModelKind::Local)
+    }
+
+    fn has(&self, kind: ModelKind) -> bool {
+        items(kind).iter().all(|item| self.present(item))
+    }
+
+    fn model_state(&self, shared: &Shared, kind: ModelKind) -> ModelState {
+        let bytes = total(kind);
+        let (status, done) = match &shared.running {
+            Some((running, done)) if *running == kind => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(bytes)),
+            _ if self.has(kind) => (ModelStatus::Ready, bytes),
+            _ => (ModelStatus::Missing, 0),
+        };
+        ModelState { status, bytes, done, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
     }
 
     pub fn state(&self) -> Models {
         let shared = self.shared.lock().unwrap();
-        let total = transcription_bytes();
-        let (status, done) = match &shared.running {
-            Some((done, _)) => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(total)),
-            None if self.ready() => (ModelStatus::Ready, total),
-            None => (ModelStatus::Missing, 0),
-        };
-        Models {
-            transcription: ModelState { status, bytes: total, done, error: if status == ModelStatus::Missing { shared.failed } else { None } },
-            local: ModelState { status: ModelStatus::Missing, bytes: LOCAL_BYTES, done: 0, error: None },
-        }
+        Models { transcription: self.model_state(&shared, ModelKind::Transcription), local: self.model_state(&shared, ModelKind::Local) }
     }
 
-    /// Starts the download of the transcription models in the background. The state shows its progress. A download
+    /// Starts the download of the models of `kind` in the background. The state shows its progress. A download
     /// that fails leaves its code in the state until the next one starts.
     pub fn download(self: &Arc<Self>, kind: ModelKind) -> Result<(), Code> {
-        if kind != ModelKind::Transcription {
-            return Err(super::NOT_YET);
-        }
-        let missing: Vec<&'static Item> = TRANSCRIPTION.iter().copied().filter(|item| !self.present(item)).collect();
+        let missing: Vec<&'static Item> = items(kind).iter().copied().filter(|item| !self.present(item)).collect();
         let done = Arc::new(AtomicU64::new(0));
         {
             let mut shared = self.shared.lock().unwrap();
             if shared.running.is_some() {
                 return Err(BUSY);
             }
-            shared.failed = None;
-            shared.running = Some((done.clone(), missing.iter().map(|item| transfer_size(item)).sum()));
+            shared.failed.remove(&kind);
+            shared.running = Some((kind, done.clone()));
         }
         let this = self.clone();
         thread::spawn(move || {
             let result = missing.iter().try_for_each(|item| this.fetch(item, &done));
             let mut shared = this.shared.lock().unwrap();
             shared.running = None;
-            shared.failed = result.err();
+            if let Err(code) = result {
+                shared.failed.insert(kind, code);
+            }
         });
         Ok(())
     }
@@ -195,6 +218,23 @@ impl ModelStore {
             (Some(speech), Some(voice_segmentation), Some(voice_embedding)) => Ok(ModelFiles { speech, voice_segmentation, voice_embedding }),
             _ => Err(MISSING),
         }
+    }
+
+    /// Opens the model of the local engine for the helper, after checking it against its hash through the same
+    /// descriptor. A wrong file is deleted.
+    pub fn open_local(&self) -> Result<File, Code> {
+        self.open_checked(&LOCAL)
+    }
+
+    /// A test double of the 8 GB model: a sparse file of the pinned size that counts as checked.
+    #[cfg(test)]
+    pub fn pretend_local(&self) {
+        let path = self.path(&LOCAL);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = File::create(&path).unwrap();
+        file.set_len(LOCAL.size).unwrap();
+        let meta = file.metadata().unwrap();
+        self.shared.lock().unwrap().verified.insert(path, (meta.len(), meta.modified().unwrap()));
     }
 
     fn open_checked(&self, item: &Item) -> Result<File, Code> {
@@ -336,7 +376,7 @@ mod tests {
         for item in TRANSCRIPTION {
             assert!(item.url.starts_with("https://"));
         }
-        assert_eq!(transcription_bytes(), 1_624_555_275 + 6_958_444 + 26_485_264);
+        assert_eq!(total(ModelKind::Transcription), 1_624_555_275 + 6_958_444 + 26_485_264);
     }
 
     fn folder(name: &str) -> PathBuf {
@@ -394,8 +434,15 @@ mod tests {
     }
 
     #[test]
-    fn a_download_of_the_local_engine_waits_for_its_stage() {
-        let store = ModelStore::new(folder("local"));
-        assert_eq!(store.download(ModelKind::Local), Err(super::super::NOT_YET));
+    fn the_local_model_is_the_one_the_lock_file_pins_and_is_missing_until_it_is_there() {
+        let p1 = lock("poc/meetings/p1-models/models.lock");
+        let gemma = p1["files"].as_array().unwrap().iter().find(|f| f["file"] == "gemma-4-e4b/gemma-4-E4B-it-Q8_0.gguf").unwrap();
+        assert_eq!((gemma["url"].as_str(), gemma["sha256"].as_str(), gemma["size"].as_u64()), (Some(LOCAL.url), Some(LOCAL.sha256), Some(LOCAL.size)));
+        let dir = folder("local");
+        let store = ModelStore::new(dir.clone());
+        assert_eq!(store.state().local.status, ModelStatus::Missing);
+        assert_eq!(store.state().local.bytes, LOCAL_BYTES);
+        assert_eq!(store.open_local().err(), Some(MISSING));
+        let _ = fs::remove_dir_all(dir);
     }
 }
