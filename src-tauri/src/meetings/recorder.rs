@@ -66,9 +66,19 @@ fn settings_default() -> Settings {
     Settings::default()
 }
 
+/// A recording that a watcher of the meeting window follows (`Recorder::watching`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Watching {
+    pub id: String,
+    pub apps: Vec<String>,
+    /// The browsers among `apps`: only a page that is a meeting counts there.
+    pub browsers: Vec<String>,
+    /// The meeting clock now, as the marks and the pictures count it.
+    pub at_ms: u64,
+}
+
 struct Active {
     id: String,
-    meta: Meta,
     started: Instant,
     paused: Option<Instant>,
     paused_before: Duration,
@@ -160,6 +170,28 @@ impl Recorder {
             seconds: active.seconds(),
             paused: active.paused.is_some(),
             warning: active.warning,
+        })
+    }
+
+    /// What a watcher of the meeting window needs while a recording runs and is not paused: the meeting, the programs whose
+    /// window it may be (the program that started the recording, or every known program for a call that nothing
+    /// detected), and the meeting clock. `None` otherwise.
+    pub fn watching(&self) -> Option<Watching> {
+        let shared = self.shared.lock().unwrap();
+        let active = shared.recording.as_ref().filter(|active| active.paused.is_none())?;
+        let known: Vec<&'static KnownApp> = match active.app {
+            Some(app) => vec![app],
+            None => detect::KNOWN.iter().collect(),
+        };
+        let known: Vec<&'static KnownApp> = known.into_iter().filter(|app| app.shares).collect();
+        if known.is_empty() {
+            return None;
+        }
+        Some(Watching {
+            id: active.id.clone(),
+            apps: known.iter().flat_map(|app| app.ids()).collect(),
+            browsers: known.iter().filter(|app| app.browser).flat_map(|app| app.ids()).collect(),
+            at_ms: u64::try_from(active.started.elapsed().as_millis()).unwrap_or(u64::MAX),
         })
     }
 
@@ -260,7 +292,7 @@ impl Recorder {
             title_auto: true,
             ..Meta::default()
         };
-        let id = self.vault.create_meeting(meta.clone())?;
+        let id = self.vault.create_meeting(meta)?;
         let mut shared = self.shared.lock().unwrap();
         if shared.recording.is_some() {
             // Another start won the race. This meeting never began, so it goes.
@@ -269,7 +301,7 @@ impl Recorder {
             return Err(BUSY);
         }
         shared.error = None;
-        shared.recording = Some(Active { id, meta, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, marks: Vec::new(), _guard: guard });
+        shared.recording = Some(Active { id, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, marks: Vec::new(), _guard: guard });
         drop(shared);
         self.host().changed();
         Ok(())
@@ -578,10 +610,11 @@ impl Engine {
         Self::emit(&live.sink, signals);
         let _ = self.session.send(Command::Stop);
         let finished = self.recorder.shared.lock().unwrap().recording.take();
-        if let Some(mut active) = finished {
-            active.meta.seconds = active.seconds();
+        if let Some(active) = finished {
+            // Only the length changes. The properties that the naming and the summary wrote meanwhile stay as they are.
+            let seconds = active.seconds();
             // The meeting keeps what it has even when this fails.
-            let _ = self.recorder.vault.put_meta(&active.id, active.meta.clone());
+            let _ = self.recorder.vault.edit_meta(&active.id, |meta| meta.seconds = seconds);
         }
         self.recorder.host().changed();
     }

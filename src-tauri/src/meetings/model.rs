@@ -48,6 +48,8 @@ pub struct Item {
     pub people: Vec<String>,
     /// Something waits for the person, such as voices without a name.
     pub waiting: bool,
+    /// How many voices with something to say have no name yet.
+    pub unnamed: u32,
     /// The pending items of the meeting: the dashboard lists the open ones.
     pub tasks: Vec<Task>,
 }

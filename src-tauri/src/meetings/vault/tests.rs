@@ -186,7 +186,7 @@ fn a_meeting_round_trips_through_a_restart() {
     f.vault.put_summary(&id, &json!({"items": [{"text": "decided", "sources": [1]}]})).unwrap();
     f.vault.put_notes(&id, "old notes").unwrap();
     f.vault.put_notes(&id, "new notes").unwrap();
-    let picture = PictureInfo { id: 7, at_ms: 1500, mime: "image/png".into() };
+    let picture = PictureInfo { id: 7, at_ms: 1500, mime: "image/png".into(), width: 0, height: 0 };
     f.vault.put_picture(&id, &picture, &vec![9u8; 6000]).unwrap();
     f.vault.put_voiceprint(Some(&id), &Voiceprint { id: "v1".into(), name: None, embedding: vec![0.5; 4] }).unwrap();
     f.vault.put_voiceprint(None, &Voiceprint { id: "v1".into(), name: Some("Laura".into()), embedding: vec![0.25; 4] }).unwrap();
@@ -355,7 +355,7 @@ fn keeping_only_the_summary_destroys_the_transcript_the_pictures_and_the_voicepr
     }
     f.vault.put_summary(&target, &json!({"text": "the summary"})).unwrap();
     f.vault.put_notes(&target, "my notes").unwrap();
-    f.vault.put_picture(&target, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into() }, &[3u8; 5000]).unwrap();
+    f.vault.put_picture(&target, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into(), width: 0, height: 0 }, &[3u8; 5000]).unwrap();
     f.vault.put_voiceprint(Some(&target), &Voiceprint { id: "v".into(), name: None, embedding: vec![1.0; 8] }).unwrap();
     let before: Vec<Vec<u8>> = {
         let inner = f.vault.guard().unwrap();
@@ -521,7 +521,7 @@ fn nothing_of_a_meeting_reaches_the_disk_in_plain() {
         f.vault.append_segment(&id, &segment(index, index * 1000, &text)).unwrap();
     }
     f.vault.put_notes(&id, &note).unwrap();
-    f.vault.put_picture(&id, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into() }, picture.as_bytes()).unwrap();
+    f.vault.put_picture(&id, &PictureInfo { id: 1, at_ms: 0, mime: "image/png".into(), width: 0, height: 0 }, picture.as_bytes()).unwrap();
     f.vault.put_summary(&id, &json!({"text": text})).unwrap();
     f.vault.delete(&open.meeting("other")).unwrap();
     f.vault.keep_only_summary(&id).unwrap();

@@ -255,7 +255,18 @@ fn main() {
     }
     // The adapters of this system, built once. Domain types take the fields they need.
     let system = platform::system();
-    let builder = tauri::Builder::default().manage(system);
+    // The pictures of shared screens come from the vault through a scheme of their own, with no copy kept by the web view.
+    let builder = tauri::Builder::default().manage(system).register_asynchronous_uri_scheme_protocol(meetings::screens::protocol::SCHEME, |context, request, responder| {
+        let (app, window, path) = (context.app_handle().clone(), context.webview_label().to_owned(), request.uri().path().to_owned());
+        // The vault may ask for Touch ID or wait on a write, so the answer is made off the thread of the web view.
+        std::thread::spawn(move || {
+            let vault = app.try_state::<Controller>().and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.vault()));
+            responder.respond(match vault {
+                Some(vault) => meetings::screens::protocol::respond(&vault, &window, &path),
+                None => tauri::http::Response::builder().status(404).header("Cache-Control", "no-store").body(Vec::new()).expect("a fixed response"),
+            });
+        });
+    });
     #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(single_instance::plugin())
@@ -289,6 +300,7 @@ fn main() {
                     system.meeting_support.clone(),
                     Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone())),
                     system.meeting_audio.clone(),
+                    system.meeting_screen.clone(),
                     system.transcriber.clone(),
                     system.language_model.clone(),
                     system.secrets.clone(),
@@ -335,6 +347,7 @@ fn main() {
                 });
                 tools.meetings.recorder().set_settings(read.clone());
                 tools.meetings.transcription().set_settings(read.clone());
+                tools.meetings.screens().set_settings(read.clone());
                 tools.meetings.summaries().set_settings(read);
                 tools.meetings.engines().set_source(meetings::engine::Source::reading(&controller));
             }
@@ -344,10 +357,14 @@ fn main() {
                 let transcription = tools.meetings.transcription();
                 let summaries = tools.meetings.summaries();
                 let followed = summaries.clone();
+                let naming = tools.meetings.naming();
+                let named = naming.clone();
                 let sender = handle.clone();
                 transcription.set_events(Arc::new(move |event| {
                     // The summaries follow the transcription: a worker for each meeting.
                     followed.observe(&event);
+                    // So do the names: the voice of each phrase is what the names read on the meeting window count against.
+                    named.heard(&event);
                     // The panel and the floating window of the recording hear the same text.
                     let _ = sender.emit_to("main", "meeting-transcript", &event);
                     let _ = sender.emit_to(meetings::floating::LABEL, "meeting-transcript", event);
@@ -365,6 +382,22 @@ fn main() {
                     }
                 }));
                 let recorder = tools.meetings.recorder();
+                // The names that the person confirmed, and the pictures of shared screens, reach the panel only: the floating
+                // window shows neither pictures nor proposals. Both are content, and never go to a log.
+                let panel = app.handle().clone();
+                naming.set_events(Arc::new(move |event| {
+                    let _ = panel.emit_to("main", "meeting-voices", &event);
+                    let _ = panel.emit_to(meetings::floating::LABEL, "meeting-voices", event);
+                }));
+                let panel = app.handle().clone();
+                let screens = tools.meetings.screens();
+                screens.set_events(Arc::new(move |event| {
+                    let _ = panel.emit_to("main", "meeting-picture", event);
+                }));
+                screens.set_warning(Arc::new({
+                    let recorder = recorder.clone();
+                    move |code| recorder.host().warn(code)
+                }));
                 transcription.set_warning(Arc::new({
                     let recorder = recorder.clone();
                     move |code| recorder.host().warn(code)

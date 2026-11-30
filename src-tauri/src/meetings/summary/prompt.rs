@@ -65,8 +65,19 @@ impl Summary {
     }
 }
 
-/// The label of a speaker in the transcript the engine reads. Names come with the voices of S7.
-fn speaker(segment: &Segment) -> String {
+/// The names that the person gave the voices of the meeting (`Voices::names`), by voice.
+pub type Names = std::collections::BTreeMap<String, String>;
+
+/// A name as the engine reads it in front of a line: one short line of words, with nothing that the line format uses.
+fn label(name: &str) -> String {
+    name.chars().map(|c| if c.is_control() || matches!(c, '[' | ']' | ':') { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
+}
+
+/// The label of a speaker in the transcript the engine reads: the name that the person gave the voice, or "Person n".
+fn speaker(segment: &Segment, names: &Names) -> String {
+    if let Some(name) = segment.speaker.as_deref().and_then(|voice| names.get(voice)).map(|name| label(name)).filter(|name| !name.is_empty()) {
+        return name;
+    }
     match segment.speaker.as_deref() {
         Some("you") => "You".to_owned(),
         Some(voice) => voice.strip_prefix('v').filter(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).map_or_else(|| "Speaker".to_owned(), |number| format!("Person {number}")),
@@ -75,9 +86,9 @@ fn speaker(segment: &Segment) -> String {
 }
 
 /// `[id] speaker: words`, one line per segment, with the id the summary cites.
-pub fn line(segment: &Segment) -> String {
+pub fn line(segment: &Segment, names: &Names) -> String {
     let words = segment.text.replace(['\r', '\n'], " ");
-    format!("[{}] {}: {}", segment.id, speaker(segment), words.trim())
+    format!("[{}] {}: {}", segment.id, speaker(segment, names), words.trim())
 }
 
 /// Cuts lines into windows of at most `budget` characters. A line longer than that is cut.

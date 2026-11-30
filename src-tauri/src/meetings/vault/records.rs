@@ -9,6 +9,7 @@
 use crate::meetings::model::{Item, Library, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub const META: u8 = 1;
 pub const SEGMENT: u8 = 2;
@@ -22,6 +23,9 @@ pub const MARKS: u8 = 8;
 pub const SUMMARY_DOC: u8 = 9;
 /// The passage vectors of the search index (S6), with the digest of the text they were made from.
 pub const EMBEDDINGS: u8 = 10;
+/// The names of the voices of a meeting, the ones that were said no to, the voices that became one, and what the
+/// meeting window showed (S7). Goes with the transcript when only the summary is kept.
+pub const VOICES: u8 = 11;
 
 /// What stays of a meeting when only its summary is kept.
 /// The vectors of search go: some were made from the transcript, and search makes new ones from what stays.
@@ -50,6 +54,8 @@ pub struct Meta {
     /// The pending items. Until the person edits them they are the ones of the model's summary.
     pub tasks: Vec<Task>,
     pub tasks_edited: bool,
+    /// How many voices with something to say have no name yet (S7). `waiting` follows it.
+    pub unnamed: u32,
 }
 
 impl Meta {
@@ -64,6 +70,7 @@ impl Meta {
             tags: self.tags.clone(),
             people: self.people.clone(),
             waiting: self.waiting,
+            unnamed: self.unnamed,
             tasks: self.tasks.clone(),
         }
     }
@@ -90,6 +97,72 @@ pub struct PictureInfo {
     pub id: u64,
     pub at_ms: u64,
     pub mime: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+}
+
+/// The name that the meeting window showed for a voice: how often, out of how many sightings of a name while it spoke.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Proposal {
+    pub name: String,
+    pub votes: u32,
+    pub of: u32,
+    /// The program whose window showed the name: `zoom` or `meet`.
+    #[serde(default)]
+    pub program: String,
+}
+
+/// What the person and the app know about the voices of one meeting. Voice ids are `v1`, `v2`, ... (the book of
+/// `transcribe::voices`). The text of a name is content: it reaches no log, title or notification.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Voices {
+    /// The name of a voice: one that the person gave, or one that a known voice of an earlier meeting gave.
+    pub names: BTreeMap<String, String>,
+    /// The voices whose name came from a known voice, not from a yes of the person. The view says so.
+    pub known: BTreeMap<String, String>,
+    /// Names (as vote keys) that the person said no to for a voice.
+    pub rejected: BTreeMap<String, Vec<String>>,
+    /// A voice that the person made one with another: it speaks as the other from then on.
+    pub merged: BTreeMap<String, String>,
+    pub proposals: BTreeMap<String, Proposal>,
+}
+
+impl Voices {
+    /// The voice that `voice` speaks as: itself, or the one it was merged into.
+    pub fn resolve<'a>(&'a self, voice: &'a str) -> &'a str {
+        let mut at = voice;
+        // A chain never loops, because a merge goes into a voice that was not merged. The bound is a seatbelt.
+        for _ in 0..32 {
+            match self.merged.get(at) {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        at
+    }
+}
+
+/// What the webview reads of the voices of a meeting: names, and the proposals that still wait for a yes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicesView {
+    pub names: BTreeMap<String, String>,
+    pub known: Vec<String>,
+    pub proposals: BTreeMap<String, Proposal>,
+}
+
+impl Voices {
+    pub fn view(&self) -> VoicesView {
+        VoicesView {
+            names: self.names.clone(),
+            known: self.known.keys().cloned().collect(),
+            proposals: self.proposals.iter().filter(|(voice, _)| !self.names.contains_key(*voice) && !self.merged.contains_key(*voice)).map(|(voice, proposal)| (voice.clone(), proposal.clone())).collect(),
+        }
+    }
 }
 
 /// The voice of one person, as numbers. It never leaves the device, so no request returns it.
@@ -118,6 +191,8 @@ pub struct Meeting {
     pub pictures: Vec<PictureInfo>,
     /// The moments that the person marked, in milliseconds on the meeting clock.
     pub marks: Vec<u64>,
+    /// The names of the voices, and the proposals that wait for the person (S7).
+    pub voices: VoicesView,
 }
 
 pub fn encode<T: Serialize>(value: &T) -> Vec<u8> {

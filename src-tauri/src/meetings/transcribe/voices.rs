@@ -21,6 +21,13 @@ pub struct Voice {
     weight: f32,
 }
 
+impl Voice {
+    /// How long this voice has spoken, as far as it counts (about, in milliseconds).
+    pub fn speech_ms(&self) -> u64 {
+        self.weight as u64
+    }
+}
+
 #[derive(Default)]
 pub struct Book {
     voices: Vec<Voice>,

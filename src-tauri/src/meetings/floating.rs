@@ -568,6 +568,10 @@ struct Live {
     summary: Option<Value>,
     marks: Vec<u64>,
     notes: String,
+    /// The names of the voices and the proposals that wait for the person (S7).
+    voices: super::vault::VoicesView,
+    /// The pictures of shared screens so far. Only their places: the panel loads them through the picture scheme.
+    pictures: Vec<super::vault::PictureInfo>,
 }
 
 /// What the live views need when they open: the recording, the lines and the summary so far, the marks and the notes.
@@ -579,10 +583,10 @@ pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static 
     };
     let window = window_state(app);
     let Some(current) = recording else {
-        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), summary: None, marks: Vec::new(), notes: String::new() }).map_err(|_| "workerUnavailable");
+        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), summary: None, marks: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new() }).map_err(|_| "workerUnavailable");
     };
     let meeting = vault.read(&current.id)?;
-    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes })
+    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures })
         .map_err(|_| "workerUnavailable")
 }
 

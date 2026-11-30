@@ -55,7 +55,7 @@ pub fn markdown(meeting: &Meeting, folder: Option<&str>, language: Language, tra
         out.push_str(&format!("## {}\n\n", w.transcript));
         for segment in &meeting.segments {
             let seconds = segment.start_ms / 1000;
-            out.push_str(&format!("**{}** ({:02}:{:02}): {}\n\n", speaker(segment.speaker.as_deref(), w), seconds / 60, seconds % 60, one_line(&segment.text)));
+            out.push_str(&format!("**{}** ({:02}:{:02}): {}\n\n", speaker(segment.speaker.as_deref(), w, &meeting.voices.names), seconds / 60, seconds % 60, one_line(&segment.text)));
         }
     }
     out
@@ -70,7 +70,10 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn speaker(voice: Option<&str>, w: &Words) -> String {
+fn speaker(voice: Option<&str>, w: &Words, names: &std::collections::BTreeMap<String, String>) -> String {
+    if let Some(name) = voice.and_then(|voice| names.get(voice)) {
+        return one_line(name);
+    }
     match voice {
         Some("you") => w.you.to_owned(),
         Some(voice) => match voice.strip_prefix('v').and_then(|number| number.parse::<u32>().ok()) {
@@ -217,7 +220,7 @@ mod tests {
 
     fn meeting(doc: Option<Value>) -> Meeting {
         Meeting {
-            item: Item { id: "1".into(), title: "Plan  Q1".into(), started_at: 0, seconds: 2700, app: None, folder: None, tags: vec!["q1".into()], people: vec!["Laura".into()], waiting: false, tasks: vec![Task { text: "Review prices".into(), owner: Some("Pedro".into()), done: true, ..Task::default() }] },
+            item: Item { id: "1".into(), title: "Plan  Q1".into(), started_at: 0, seconds: 2700, app: None, folder: None, tags: vec!["q1".into()], people: vec!["Laura".into()], waiting: false, unnamed: 0, tasks: vec![Task { text: "Review prices".into(), owner: Some("Pedro".into()), done: true, ..Task::default() }] },
             summary_only: false,
             segments: vec![Segment { id: 1, start_ms: 65_000, end_ms: 70_000, speaker: Some("v2".into()), text: "Yes,\nthe 15th".into() }],
             summary: Some(json!({"decisions": [{"text": "Launch on the 15th", "sources": [1]}], "tasks": [], "questions": [], "keyPoints": []})),
@@ -225,6 +228,7 @@ mod tests {
             edited: false,
             notes: "Check margins".into(),
             pictures: Vec::new(),
+            voices: Default::default(),
             marks: Vec::new(),
         }
     }

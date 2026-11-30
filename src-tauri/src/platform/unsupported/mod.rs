@@ -34,6 +34,7 @@ pub fn system() -> System {
         settings: settings(),
         meeting_support: meeting_support(),
         meeting_audio: meeting_audio(),
+        meeting_screen: Arc::new(Unsupported),
         floating_window: Arc::new(Unsupported),
         screen_cover: Arc::new(Unsupported),
         transcriber: transcriber(),
@@ -379,6 +380,12 @@ impl ScreenCover for Unsupported {
 
 impl MeetingAudio for Unsupported {
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl MeetingScreen for Unsupported {
+    fn open(&self) -> Result<Box<dyn ScreenSession>, Code> {
         Err(UNSUPPORTED)
     }
 }

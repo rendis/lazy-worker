@@ -11,6 +11,7 @@ mod install;
 mod jobs;
 mod login_item;
 mod meeting_audio;
+mod meeting_screen;
 mod meeting_window;
 mod meetings;
 mod notifier;
@@ -37,6 +38,7 @@ pub use install::Install;
 pub use jobs::Jobs;
 pub use login_item::LoginItem;
 pub use meeting_audio::{wav, wav_samples, MeetingAudio};
+pub use meeting_screen::MeetingScreen;
 pub use meeting_window::FloatingWindow;
 pub use meetings::MeetingSupport;
 pub use notifier::{Notifier, Posted};
@@ -78,6 +80,7 @@ pub fn system() -> System {
         settings: Arc::new(SystemSettings::default()),
         meeting_support: Arc::new(MeetingSupport::default()),
         meeting_audio: Arc::new(MeetingAudio::default()),
+        meeting_screen: Arc::new(MeetingScreen::default()),
         floating_window: Arc::new(FloatingWindow::default()),
         screen_cover: Arc::new(ScreenCover::default()),
         transcriber: Arc::new(Transcriber::default()),

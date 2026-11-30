@@ -41,7 +41,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub use records::{Meeting, Meta, PictureInfo, Segment, Voiceprint};
+pub use records::{Meeting, Meta, PictureInfo, Proposal, Segment, Voiceprint, Voices, VoicesView};
 
 /// The vault is locked: unlock it first.
 pub const LOCKED: Code = "meetingsLocked";
@@ -113,6 +113,13 @@ pub struct Vault {
 
 pub fn id_of(meeting: u64) -> String {
     format!("{meeting:016x}")
+}
+
+/// A random id of 16 hex digits, for something that is not a meeting (a known voice).
+pub fn random_id() -> String {
+    let mut bytes = [0u8; 8];
+    crypto::random(&mut bytes);
+    id_of(u64::from_le_bytes(bytes))
 }
 
 /// The meeting that an id names. The library meeting has no id the webview can use.
@@ -426,6 +433,53 @@ impl Vault {
         self.with(|unlocked| unlocked.container.append(meeting, records::VOICEPRINT, &records::encode(voiceprint)))
     }
 
+    /// The names and proposals of the voices of a meeting. The newest record wins.
+    pub fn put_voices(&self, id: &str, voices: &Voices) -> Result<(), Code> {
+        self.append(id, records::VOICES, &records::encode(voices))
+    }
+
+    pub fn voices(&self, id: &str) -> Result<Voices, Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| Ok(unlocked.container.read(meeting, &[records::VOICES])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default()))
+    }
+
+    /// Changes the properties of a meeting with a function, as one record.
+    pub fn edit_meta(&self, id: &str, change: impl FnOnce(&mut Meta)) -> Result<(), Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            change(&mut meta);
+            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            unlocked.index.insert(meeting, meta);
+            Ok(())
+        })
+    }
+
+    /// Forgets a known voice. Its records are in the file under the library's key, and the file keeps every version
+    /// of a record, so the library's records of voices are written again: a new key for the library, the old records
+    /// of voices left out, and the voices that stay appended anew. A crash between the two steps loses the known
+    /// voices, which the person names again; it never keeps the deleted one.
+    pub fn delete_known_voice(&self, voice: &str) -> Result<(), Code> {
+        self.with(|unlocked| {
+            let mut kept = Vec::new();
+            for (_, _, data) in unlocked.container.read(LIBRARY, &[records::VOICEPRINT])? {
+                if let Some(print) = records::decode::<Voiceprint>(&data) {
+                    kept.retain(|known: &Voiceprint| known.id != print.id);
+                    kept.push(print);
+                }
+            }
+            if !kept.iter().any(|print| print.id == voice) {
+                return Err(crate::meetings::NOT_FOUND);
+            }
+            kept.retain(|print| print.id != voice);
+            self.rotate(unlocked, Some((LIBRARY, &[records::FOLDERS])))?;
+            for print in &kept {
+                unlocked.container.append(LIBRARY, records::VOICEPRINT, &records::encode(print))?;
+            }
+            Ok(())
+        })
+    }
+
     /// The voices of a meeting, or the known ones when `id` is none. The newest record of each voice wins.
     pub fn voiceprints(&self, id: Option<&str>) -> Result<Vec<Voiceprint>, Code> {
         let meeting = id.map(meeting_of).transpose()?.unwrap_or(LIBRARY);
@@ -490,20 +544,21 @@ impl Vault {
             let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             let mut segments: BTreeMap<u64, Segment> = BTreeMap::new();
             let mut pictures: BTreeMap<u64, PictureInfo> = BTreeMap::new();
-            let (mut summary, mut summary_doc, mut notes, mut marks) = (None, None, String::new(), Vec::new());
-            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS])? {
+            let (mut summary, mut summary_doc, mut notes, mut marks, mut voices) = (None, None, String::new(), Vec::new(), Voices::default());
+            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::SUMMARY_DOC, records::NOTES, records::PICTURE, records::MARKS, records::VOICES])? {
                 match sub {
                     records::SEGMENT => segments.extend(records::decode::<Segment>(&data).map(|segment| (segment.id, segment))),
                     records::SUMMARY => summary = records::decode::<Value>(&data),
                     records::SUMMARY_DOC => summary_doc = Some(String::from_utf8_lossy(&data).into_owned()).filter(|doc| !doc.is_empty()),
                     records::NOTES => notes = String::from_utf8_lossy(&data).into_owned(),
                     records::MARKS => marks = records::decode::<Vec<u64>>(&data).unwrap_or_default(),
+                    records::VOICES => voices = records::decode(&data).unwrap_or_default(),
                     _ => pictures.extend(records::decode_picture(&data).map(|(info, _)| (info.id, info))),
                 }
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks })
+            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, edited: meta.tasks_edited || summary_doc.is_some(), summary_doc, notes, pictures: pictures.into_values().collect(), marks, voices: voices.view() })
         })
     }
 

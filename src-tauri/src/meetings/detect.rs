@@ -22,19 +22,28 @@ pub struct KnownApp {
     pub apps: &'static [&'static str],
     /// A browser gives all its audio as one, so the whole of it is heard and the question says so.
     pub browser: bool,
+    /// Its window may show a screen that someone shares (S7): the program's meeting window has a layout that the
+    /// watcher knows. A program whose window is also its chat (Teams, Slack, Discord) never counts: a picture of a
+    /// chat is not shared content.
+    pub shares: bool,
 }
 
 const fn app(key: &'static str, name: &'static str, apps: &'static [&'static str]) -> KnownApp {
-    KnownApp { key, name, apps, browser: false }
+    KnownApp { key, name, apps, browser: false, shares: false }
+}
+
+/// A program whose meeting window the watcher of shared screens reads.
+const fn meeting_app(key: &'static str, name: &'static str, apps: &'static [&'static str]) -> KnownApp {
+    KnownApp { key, name, apps, browser: false, shares: true }
 }
 
 const fn browser(key: &'static str, name: &'static str, apps: &'static [&'static str]) -> KnownApp {
-    KnownApp { key, name, apps, browser: true }
+    KnownApp { key, name, apps, browser: true, shares: true }
 }
 
 /// Programs first, then browsers: a call in Zoom while Chrome has a page open names Zoom.
 pub static KNOWN: &[KnownApp] = &[
-    app("zoom", "Zoom", &["us.zoom.xos"]),
+    meeting_app("zoom", "Zoom", &["us.zoom.xos"]),
     app("teams", "Microsoft Teams", &["com.microsoft.teams2", "com.microsoft.teams"]),
     app("webex", "Webex", &["Cisco-Systems.Spark", "com.webex.meetingmanager"]),
     app("slack", "Slack", &["com.tinyspeck.slackmacgap"]),

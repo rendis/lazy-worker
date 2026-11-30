@@ -22,7 +22,9 @@ pub mod export;
 pub mod floating;
 pub mod model;
 pub mod models;
+pub mod naming;
 pub mod recorder;
+pub mod screens;
 pub mod search;
 pub mod settings;
 pub mod summary;
@@ -39,8 +41,6 @@ pub use recorder::Recorder;
 pub use settings::Settings;
 pub use vault::Vault;
 
-/// The answer of a request that a later stage builds. The webview shows `meetingsNotYet`.
-pub const NOT_YET: &str = "meetingsNotYet";
 /// The answer of a request that needs a device that supports meetings.
 pub const UNSUPPORTED: &str = "meetingsUnsupported";
 /// The answer for an id that names no meeting.
@@ -96,6 +96,8 @@ pub struct Meetings {
     engines: Arc<engine::Engines>,
     summaries: Arc<summary::Summaries>,
     search: Arc<search::Search>,
+    naming: Arc<naming::Naming>,
+    screens: Arc<screens::Screens>,
     /// When detection turned on.
     detecting: Option<Instant>,
 }
@@ -106,6 +108,7 @@ impl Meetings {
         support: Arc<dyn platform::MeetingSupport>,
         vault: Arc<Vault>,
         audio: Arc<dyn platform::MeetingAudio>,
+        screen: Arc<dyn platform::MeetingScreen>,
         transcriber: Arc<dyn platform::Transcriber>,
         language_model: Arc<dyn platform::LanguageModel>,
         secrets: Arc<dyn platform::SecretStore>,
@@ -116,10 +119,13 @@ impl Meetings {
         let files = models.clone();
         let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
         recorder.set_consumer(transcription.consumer());
+        let naming = naming::Naming::new(vault.clone());
+        transcription.set_naming(naming.clone());
+        let screens = screens::Screens::start(screen, recorder.clone(), vault.clone(), naming.clone());
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
-        Self { support, vault, recorder, models, transcription, engines, summaries, search, detecting: None }
+        Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, detecting: None }
     }
 
     /// The engines of the summaries. A caller clones it and works with no lock of the app held: a call waits for a service.
@@ -130,6 +136,16 @@ impl Meetings {
     /// Search of the library. A caller clones it and works with no lock of the app held.
     pub fn search(&self) -> Arc<search::Search> {
         self.search.clone()
+    }
+
+    /// The names of voices. A caller clones it and works with no lock of the app held.
+    pub fn naming(&self) -> Arc<naming::Naming> {
+        self.naming.clone()
+    }
+
+    /// The watcher of the meeting window. The app gives it its settings, its events and its warnings.
+    pub fn screens(&self) -> Arc<screens::Screens> {
+        self.screens.clone()
     }
 
     /// The summaries of recordings. The app gives them their settings, their events and their warnings.
@@ -332,22 +348,41 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
             crate::clipboard::write_concealed(&export::summary_markdown(&meeting, language))?;
             Ok(Value::Null)
         }
-        // S7: voices.
-        ListMeetingVoices => json(Vec::<Value>::new()),
+        // Voices: the known ones that later meetings recognize, and the names of one meeting.
+        ListMeetingVoices => {
+            let naming = naming_of(controller)?;
+            readable(controller)?;
+            json(naming.known()?)
+        }
         RenameMeetingVoice { id: voice, name } => {
             id(&voice)?;
             text(&name)?;
-            Err(NOT_YET)
+            let naming = naming_of(controller)?;
+            readable(controller)?;
+            naming.rename_known(&voice, &name)?;
+            Ok(Value::Null)
         }
         DeleteMeetingVoice { id: voice } => {
             id(&voice)?;
-            Err(NOT_YET)
+            let naming = naming_of(controller)?;
+            readable(controller)?;
+            naming.delete_known(&voice)?;
+            Ok(Value::Null)
         }
         NameMeetingSpeaker { meeting, voice, name } => {
             id(&meeting)?;
             id(&voice)?;
             text(&name)?;
-            Err(NOT_YET)
+            let naming = naming_of(controller)?;
+            readable(controller)?;
+            json(naming.name(&meeting, &voice, &name)?)
+        }
+        RejectMeetingName { meeting, voice } => {
+            id(&meeting)?;
+            id(&voice)?;
+            let naming = naming_of(controller)?;
+            readable(controller)?;
+            json(naming.reject(&meeting, &voice)?)
         }
         _ => Err("badRequest"),
     }
@@ -371,6 +406,15 @@ pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str,
     let path = path.into_path().map_err(|_| "badRequest")?;
     std::fs::write(path, export::markdown(&meeting, folder.as_deref(), language, !meeting.summary_only)).map_err(|_| "saveFailed")?;
     Ok(Value::Bool(true))
+}
+
+/// The names of voices. Like the recorder, it works with no lock of the app held.
+fn naming_of(controller: &Controller) -> Result<Arc<naming::Naming>, &'static str> {
+    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    if !tools.meetings.state().supported {
+        return Err(UNSUPPORTED);
+    }
+    Ok(tools.meetings.naming())
 }
 
 /// The recorder of a device that supports meetings.
@@ -415,7 +459,7 @@ mod tests {
     fn meetings(support: Support) -> Meetings {
         let system = fake::system();
         let vault = Vault::new(std::env::temp_dir().join("lw-meetings-unused"), system.secrets.clone(), system.verification, system.session_activity);
-        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.transcriber, system.language_model, system.secrets, std::env::temp_dir().join("lw-meetings-models-unused"))
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.meeting_screen, system.transcriber, system.language_model, system.secrets, std::env::temp_dir().join("lw-meetings-models-unused"))
     }
 
     #[test]
