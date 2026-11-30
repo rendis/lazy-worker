@@ -19,6 +19,11 @@
   --accent-ink: #fff;
   --control-accent: #9a5946;
   --choice: #9a5946;
+  /* Fills of the choice and pending colors at 16%, 20%, 24% and 10%: fixed values, because color-mix() needs Safari 16.2 and the target is 15. */
+  --choice-wash: rgba(154, 89, 70, .16);
+  --choice-wash-strong: rgba(154, 89, 70, .2);
+  --choice-wash-drop: rgba(154, 89, 70, .24);
+  --pending-wash: rgba(130, 74, 55, .1);
   --choice-hover: #a8644f;
   --choice-ink: #fff8f2;
   --hairline: rgba(25, 52, 78, .15);
@@ -66,6 +71,10 @@
   --accent-ink: #222b33;
   --control-accent: #dfa08c;
   --choice: #a9593f;
+  --choice-wash: rgba(169, 89, 63, .16);
+  --choice-wash-strong: rgba(169, 89, 63, .2);
+  --choice-wash-drop: rgba(169, 89, 63, .24);
+  --pending-wash: rgba(237, 183, 138, .1);
   --choice-hover: #b76650;
   --choice-ink: #fff5ee;
   --hairline: rgba(238, 231, 216, .14);
