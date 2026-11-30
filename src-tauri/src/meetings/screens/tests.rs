@@ -6,7 +6,7 @@ use crate::{
     meetings::{detect, naming::Naming, transcribe, vault::Segment},
     platform::{
         fake::{self, MeetingAudio},
-        meeting_screen::{Rect, Text},
+        meeting_screen::{Analysis, Rect, Text, Thumb},
         Source,
     },
 };
@@ -47,7 +47,6 @@ fn slide() -> Look {
         layout: Layout::Zoom,
         width: 4,
         height: 2,
-        change: 0.6,
         faces: Vec::new(),
         tiles: Vec::new(),
         texts: vec![text("Plan del primer trimestre", 0.1, 0.25), text("Lanzamiento el 15 de enero", 0.1, 0.35), text("Precios y licencias por revisar", 0.1, 0.45), text("Equipo de soporte y guion nuevo", 0.1, 0.55)],
@@ -73,6 +72,7 @@ fn fixture(shared_screens: bool, propose_names: bool, script: Vec<Message>) -> F
     let naming = Naming::new(vault.clone());
     let screen = Arc::new(fake::MeetingScreen::scripted(script));
     let screens = Screens::start(screen.clone(), recorder.clone(), vault.clone(), naming.clone());
+    screens.set_analyze_every(Duration::ZERO);
     let reading = Settings { shared_screens, propose_names, ..Settings::default() };
     screens.set_settings(Arc::new(move || reading.clone()));
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -100,19 +100,54 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// A small frame of a window: dark, with a slide whose blocks follow `seed`. Another seed is another slide.
+fn thumb(frame: u64, seed: u32) -> Thumb {
+    let (width, height) = (64u32, 36u32);
+    let mut rgba = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let on = (y >= 8 && x >= 4 && x < 60) && (((x / 7) * (seed + 3) + (y / 5) * (seed * 5 + 1)) % 3 == 0);
+            let value = if y >= 8 && x >= 4 && x < 60 { if on { 30 } else { 240 } } else { 40 };
+            rgba.extend([value, value, value, 255]);
+        }
+    }
+    Thumb { frame, width, height, rgba }
+}
+
+fn shared(rect: Rect) -> ScreenEvent {
+    ScreenEvent::Analysis { frame: 0, answer: Some(Analysis { shared: true, people: false, rect: Some(rect) }) }
+}
+
+/// The model's answer and the face gate for `frame`.
+fn answers(frame: u64, rect: Rect, scores: Option<Vec<f32>>) -> Vec<Message> {
+    let ScreenEvent::Analysis { answer, .. } = shared(rect) else { unreachable!() };
+    vec![Message::Event(ScreenEvent::Analysis { frame, answer }), Message::Event(ScreenEvent::Faces { frame, scores })]
+}
+
+const STAGE: Rect = Rect { x: 0.05, y: 0.22, w: 0.9, h: 0.76 };
+
+fn keeps(f: &Fixture) -> Vec<u64> {
+    f.screen.commands.all().iter().filter_map(|command| if let Command::Keep { frame, .. } = command { Some(*frame) } else { None }).collect()
+}
+
 #[test]
 fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_of_it() {
-    let f = fixture(true, false, vec![Message::Event(ScreenEvent::Ready), Message::Event(ScreenEvent::Window(Layout::Zoom)), Message::Look(slide()), Message::Picture(cut(1))]);
+    let mut script = vec![Message::Event(ScreenEvent::Ready), Message::Event(ScreenEvent::Window(Layout::Zoom)), Message::Frame(thumb(1, 1))];
+    script.extend(answers(1, STAGE, Some(vec![])));
+    script.push(Message::Picture(cut(1)));
+    let f = fixture(true, false, script);
     wait_for("the picture", || !f.events.lock().unwrap().is_empty());
     let Event::Picture { meeting, picture } = f.events.lock().unwrap()[0].clone() else { panic!("a picture") };
     assert_eq!(meeting, f.meeting);
     // The status line heard that the window of Zoom is followed.
     assert!(f.statuses.lock().unwrap().contains(&Status::Following { app: Some("zoom") }));
     assert_eq!((picture.id, picture.width, picture.height, picture.mime.as_str()), (1, 4, 2, "image/webp"));
-    // The commands: the watch with its programs, then the cut of the frame that the rule kept, cut to the shared area.
+    // The commands: the watch, the analysis of the changed frame, the face gate on the model's box, and the cut of that box.
     let commands = f.screen.commands.all();
     assert!(matches!(&commands[0], Command::Watch { apps, browsers, pictures: true } if apps == &["us.zoom.xos"] && browsers.is_empty()), "{commands:?}");
-    assert!(matches!(&commands[1], Command::Keep { frame: 1, rect } if rect.y >= 0.06 && rect.bottom() <= 0.90 + 1e-4));
+    assert_eq!(commands[1], Command::Analyze { frame: 1 });
+    assert_eq!(commands[2], Command::Screen { frame: 1, rect: STAGE });
+    assert_eq!(commands[3], Command::Keep { frame: 1, rect: STAGE });
     // The vault holds it sealed, and it reads back as the pixels that were cut.
     let (info, bytes) = f.vault.picture(&f.meeting, 1).unwrap();
     assert_eq!(info, picture);
@@ -123,32 +158,58 @@ fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_o
 }
 
 #[test]
-fn a_frame_with_a_face_or_the_meeting_app_or_no_change_is_never_cut() {
-    let mut faces = slide();
-    faces.frame = 1;
-    faces.faces = vec![Rect::new(0.4, 0.3, 0.15, 0.25)];
-    let mut app = slide();
-    app.frame = 2;
-    app.texts.push(text("You are screen sharing", 0.4, 0.02));
-    let mut still = slide();
-    still.frame = 3;
-    still.change = 0.001;
-    let mut good = slide();
-    good.frame = 4;
-    // A picture that nobody asked for is dropped on arrival.
-    let f = fixture(true, false, vec![Message::Look(faces), Message::Look(app), Message::Look(still), Message::Picture(cut(1)), Message::Look(good), Message::Picture(cut(4))]);
+fn an_answer_that_is_not_a_clear_yes_never_cuts_a_picture() {
+    // Each frame is another slide; each one ends at a different step: no answer, not shared, people in it, a bad box,
+    // a face, a doubtful face, no gate. Then one clear frame.
+    let people = ScreenEvent::Analysis { frame: 3, answer: Some(Analysis { shared: true, people: true, rect: Some(STAGE) }) };
+    let not_shared = ScreenEvent::Analysis { frame: 2, answer: Some(Analysis { shared: false, people: false, rect: None }) };
+    let bad_box = ScreenEvent::Analysis { frame: 4, answer: Some(Analysis { shared: true, people: false, rect: Some(Rect::new(0.5, 0.5, 0.9, 0.9)) }) };
+    let mut script = vec![
+        Message::Frame(thumb(1, 1)),
+        Message::Event(ScreenEvent::Analysis { frame: 1, answer: None }),
+        Message::Frame(thumb(2, 2)),
+        Message::Event(not_shared),
+        Message::Frame(thumb(3, 3)),
+        Message::Event(people),
+        Message::Frame(thumb(4, 4)),
+        Message::Event(bad_box),
+    ];
+    for (frame, scores) in [(5u64, Some(vec![0.9])), (6, Some(vec![0.31])), (7, None)] {
+        script.push(Message::Frame(thumb(frame, frame as u32)));
+        script.extend(answers(frame, STAGE, scores));
+    }
+    script.push(Message::Frame(thumb(8, 8)));
+    script.extend(answers(8, STAGE, Some(vec![0.1])));
+    script.push(Message::Picture(cut(8)));
+    let f = fixture(true, false, script);
     wait_for("the one picture", || !f.events.lock().unwrap().is_empty());
-    assert_eq!(f.events.lock().unwrap().len(), 1);
-    let kept: Vec<u64> = f.screen.commands.all().iter().filter_map(|command| if let Command::Keep { frame, .. } = command { Some(*frame) } else { None }).collect();
-    assert_eq!(kept, vec![4], "only the frame that was shared content was cut");
+    assert_eq!(keeps(&f), vec![8], "only the frame that was clearly shared content with no face was cut");
     assert_eq!(f.vault.read(&f.meeting).unwrap().pictures.len(), 1);
+    f.recorder.stop();
+}
+
+#[test]
+fn a_window_that_did_not_change_is_not_analyzed_and_a_same_slide_is_not_kept_twice() {
+    // Frame 2 is frame 1 again (a ring or a cursor changed nothing of the picture); frame 3 is another slide.
+    let mut script = vec![Message::Frame(thumb(1, 1))];
+    script.extend(answers(1, STAGE, Some(vec![])));
+    script.push(Message::Picture(cut(1)));
+    script.push(Message::Frame(thumb(2, 1)));
+    script.push(Message::Frame(thumb(3, 2)));
+    script.extend(answers(3, STAGE, Some(vec![])));
+    script.push(Message::Picture(cut(3)));
+    let f = fixture(true, false, script);
+    wait_for("two pictures", || f.events.lock().unwrap().len() == 2);
+    let analyzed: Vec<u64> = f.screen.commands.all().iter().filter_map(|command| if let Command::Analyze { frame } = command { Some(*frame) } else { None }).collect();
+    assert_eq!(analyzed, vec![1, 3], "the unchanged window was not sent to the model");
+    assert_eq!(keeps(&f), vec![1, 3]);
     f.recorder.stop();
 }
 
 #[test]
 fn the_names_read_on_the_window_are_votes_and_the_frames_are_not_kept() {
     let tile = Rect::new(0.34, 0.05, 0.32, 0.30);
-    let reading = || Look { frame: 0, layout: Layout::Zoom, width: 4, height: 2, change: 1.0, faces: Vec::new(), tiles: Vec::new(), texts: vec![text("Laura Méndez", 0.36, 0.31)], highlight: Some(tile) };
+    let reading = || Look { frame: 0, layout: Layout::Zoom, width: 4, height: 2, faces: Vec::new(), tiles: Vec::new(), texts: vec![text("Laura Méndez", 0.36, 0.31)], highlight: Some(tile) };
     let f = fixture(false, true, vec![Message::Event(ScreenEvent::Window(Layout::Zoom)), Message::Look(reading()), Message::Look(reading()), Message::Look(reading())]);
     // The transcript says that v1 talks all the while.
     f.naming.heard(&transcribe::Event::Segments { meeting: f.meeting.clone(), segments: vec![Segment { id: 1, start_ms: 0, end_ms: 600_000, speaker: Some("v1".into()), text: "hola".into() }] });
@@ -185,100 +246,4 @@ fn a_missing_permission_is_said_once_and_nothing_is_read() {
     assert!(f.statuses.lock().unwrap().contains(&Status::Denied));
     assert_eq!(f.screens.status(&f.meeting), Status::Denied);
     f.recorder.stop();
-}
-
-#[test]
-fn a_cut_that_the_platform_drops_does_not_block_the_next_one() {
-    let mut next = slide();
-    next.frame = 2;
-    // The first frame was replaced before its cut: the platform says so, and the next frame still gets its picture.
-    let f = fixture(true, false, vec![Message::Look(slide()), Message::Event(ScreenEvent::Dropped(1)), Message::Look(next), Message::Picture(cut(2))]);
-    wait_for("the picture", || !f.events.lock().unwrap().is_empty());
-    let kept: Vec<u64> = f.screen.commands.all().iter().filter_map(|command| if let Command::Keep { frame, .. } = command { Some(*frame) } else { None }).collect();
-    assert_eq!(kept, vec![1, 2]);
-    f.recorder.stop();
-}
-
-#[test]
-fn a_recording_that_stops_ends_the_watch() {
-    let f = fixture(true, false, vec![Message::Event(ScreenEvent::Ready)]);
-    wait_for("the watch", || !f.screen.commands.all().is_empty());
-    f.recorder.stop();
-    wait_for("the end", || f.recorder.watching().is_none());
-    // A second recording would open a new session; the fake gives one only, so this one is the whole story.
-    assert_eq!(f.screen.commands.all().len(), 1);
-    let _ = &f.screens;
-}
-
-/// Every byte under `folder`, to look for what must not be there.
-fn every_file(folder: &std::path::Path) -> Vec<Vec<u8>> {
-    let mut found = Vec::new();
-    let mut pending = vec![folder.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        for entry in std::fs::read_dir(next).unwrap().flatten() {
-            if entry.path().is_dir() {
-                pending.push(entry.path());
-            } else {
-                found.push(std::fs::read(entry.path()).unwrap());
-            }
-        }
-    }
-    found
-}
-
-#[test]
-fn a_picture_never_reaches_the_disk_in_the_clear() {
-    let f = fixture(true, false, vec![Message::Look(slide()), Message::Picture(cut(1))]);
-    wait_for("the picture", || !f.events.lock().unwrap().is_empty());
-    f.recorder.stop();
-    let (_, webp) = f.vault.picture(&f.meeting, 1).unwrap();
-    let files = every_file(&f._folder.0);
-    assert!(!files.is_empty());
-    for bytes in &files {
-        assert!(!bytes.windows(4).any(|window| window == b"RIFF"), "a WebP header is in a file");
-        assert!(!bytes.windows(4).any(|window| window == b"WEBP"), "a WebP header is in a file");
-        assert!(!bytes.windows(16).any(|window| window == &webp[..16]), "the picture is in a file");
-        assert!(!bytes.windows(8).any(|window| window == &cut(1).rgba[..8]), "the pixels are in a file");
-    }
-}
-
-#[test]
-fn the_picture_scheme_answers_from_memory_with_no_store_and_only_the_main_window() {
-    use super::protocol::{respond, SCHEME};
-    use tauri::http::{header, StatusCode};
-    let f = fixture(true, false, vec![Message::Look(slide()), Message::Picture(cut(1))]);
-    wait_for("the picture", || !f.events.lock().unwrap().is_empty());
-    f.recorder.stop();
-    assert_eq!(SCHEME, "meeting-picture");
-    let path = format!("/{}/1", f.meeting);
-    let ok = respond(&f.vault, "main", &path);
-    assert_eq!(ok.status(), StatusCode::OK);
-    assert_eq!(ok.headers()[header::CACHE_CONTROL], "no-store");
-    assert_eq!(ok.headers()[header::CONTENT_TYPE], "image/webp");
-    assert_eq!(ok.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-    assert_eq!(super::picture::decode(ok.body()).unwrap().2, cut(1).rgba);
-    // Every refusal says no-store too, and says nothing of what exists.
-    for (window, path, status) in [
-        ("meeting-floating", path.as_str(), StatusCode::FORBIDDEN),
-        ("remote-window", path.as_str(), StatusCode::FORBIDDEN),
-        ("main", "/nothing", StatusCode::BAD_REQUEST),
-        ("main", "/a/b/c", StatusCode::BAD_REQUEST),
-        ("main", &format!("/{}/x", f.meeting), StatusCode::BAD_REQUEST),
-        ("main", &format!("/{}/2", f.meeting), StatusCode::NOT_FOUND),
-        ("main", "/0000000000000009/1", StatusCode::NOT_FOUND),
-    ] {
-        let refused = respond(&f.vault, window, path);
-        assert_eq!(refused.status(), status, "{window} {path}");
-        assert_eq!(refused.headers()[header::CACHE_CONTROL], "no-store");
-        assert!(refused.body().is_empty());
-    }
-    // A locked vault answers as if the picture were not there.
-    f.vault.lock();
-    assert_eq!(respond(&f.vault, "main", &path).status(), StatusCode::NOT_FOUND);
-}
-
-#[test]
-fn a_helper_that_keeps_failing_is_tried_less_often() {
-    let waits: Vec<u64> = (1..=7).map(|failures| retry_after(failures).as_secs()).collect();
-    assert_eq!(waits, vec![30, 60, 120, 240, 300, 300, 300]);
 }

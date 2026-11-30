@@ -2,10 +2,13 @@
 //!
 //! While a meeting is recorded (and not paused), one thread watches the window of the meeting program through the
 //! platform (`MeetingScreen`):
-//! - **Pictures** (setting "Pantallas compartidas"): the platform sends a description of each frame that changed
-//!   (faces, tiles, text, how much changed), `rule::decide` says whether it is shared content, and only then the platform
-//!   cuts the shared area out of the frame it holds. The cut becomes a WebP picture sealed in the vault. A frame that is
-//!   dropped is gone: it is never cut, never encoded and never written.
+//! - **Pictures** (setting "Pantallas compartidas"): the platform sends a small picture of each frame, `change` hashes it
+//!   (a perceptual hash), and only a window that changed is analyzed by the platform's vision model (`Command::Analyze`).
+//!   `rule` takes its answer as untrusted data: shared content, no people, a box inside the window. The platform then
+//!   looks for faces in that cut (`Command::Screen`, the gate: a face, a doubtful score or no answer drops the frame),
+//!   `change` says whether the cut is a new picture, and only then the platform cuts the area out of the frame it holds.
+//!   The cut becomes a WebP picture sealed in the vault. A frame that is dropped is gone: it is never cut, encoded or
+//!   written.
 //! - **Names** (setting "Proponer nombres de voces", Zoom and Meet): every few seconds the window is read once, the
 //!   name on the tile that the program marks is a sighting for `naming`, and the frame is gone at once.
 //! The pictures never go to the AI engine, and nothing here reaches a log, a title or a notification. The system's
@@ -15,6 +18,7 @@
 //! The thread owns its session. It opens one when a recording that may show a screen runs, and ends it when the
 //! recording stops or pauses, or when both settings are off.
 
+pub mod change;
 pub mod picture;
 pub mod protocol;
 pub mod reading;
@@ -27,10 +31,10 @@ use super::{
     vault::{PictureInfo, Vault},
 };
 use crate::platform::{
-    meeting_screen::{Command, Event as ScreenEvent, Layout, Look, MeetingScreen, Message, Picture, ScreenSession},
+    meeting_screen::{Analysis, Command, Event as ScreenEvent, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenSession, Thumb},
     Code,
 };
-use rule::Decision;
+use change::{Fingerprint, Fingerprinter, Kept, Verdict};
 use serde::Serialize;
 use std::{
     sync::{Arc, Mutex},
@@ -55,6 +59,11 @@ fn retry_after(failures: u32) -> Duration {
 }
 /// A cut that the platform never answers (no picture and no `Dropped`) frees the way for the next one after this.
 const KEEP_WAIT: Duration = Duration::from_secs(5);
+/// The least time between two analyses of the window: a model takes seconds, and a window that keeps changing is not
+/// worth a call for each change. The newest frame waits for the time.
+pub const ANALYZE_EVERY: Duration = Duration::from_secs(3);
+/// The model and the face gate may take a while (the first call loads the model).
+const ANALYZE_WAIT: Duration = Duration::from_secs(90);
 /// A reading that was asked for and never came back is forgotten after this, so the next one is stamped right.
 const READ_WAIT: Duration = Duration::from_secs(15);
 
@@ -106,6 +115,16 @@ pub struct Screens {
     events: Mutex<Events>,
     warn: Mutex<Warn>,
     status: Mutex<(String, Status)>,
+    analyze_every: Mutex<Duration>,
+}
+
+/// A frame that waits for the model or for the face gate.
+struct Pending {
+    thumb: Thumb,
+    /// The shared area, once the model gave it.
+    area: Option<Rect>,
+    at_ms: u64,
+    since: Instant,
 }
 
 /// What the thread holds for the recording it follows.
@@ -120,6 +139,17 @@ struct Following {
     next_picture: u64,
     /// The frame that was asked for, the clock at that moment, and the time of the ask.
     keeping: Option<(u64, u64, Instant)>,
+    /// What changed lately: the hasher, the newest frame that waits for the next analysis, the hash of the last window
+    /// that was analyzed, and when.
+    hasher: Fingerprinter,
+    latest: Option<Thumb>,
+    analyzed: Option<Fingerprint>,
+    analyzed_at: Instant,
+    /// The frame in analysis or at the face gate.
+    pending: Option<Pending>,
+    /// The pictures kept lately, the hash of the one in flight, and the older ones that it replaces.
+    kept: Kept,
+    in_flight: Option<(Fingerprint, Vec<usize>)>,
     /// The meeting clock and the time at which the reading in flight was asked: the sighting is of that moment, not of the
     /// moment the reading (a shot and a text pass) comes back.
     reading: Option<(u64, Instant)>,
@@ -139,6 +169,7 @@ impl Screens {
             events: Mutex::new(Arc::new(|_| {})),
             warn: Mutex::new(Arc::new(|_| {})),
             status: Mutex::default(),
+            analyze_every: Mutex::new(ANALYZE_EVERY),
         });
         let worker = this.clone();
         thread::Builder::new().name("meeting-screens".into()).spawn(move || worker.run()).ok();
@@ -147,6 +178,11 @@ impl Screens {
 
     pub fn set_settings(&self, settings: Reading) {
         *self.settings.lock().unwrap() = settings;
+    }
+
+    /// The least time between two analyses (tests shorten it).
+    pub fn set_analyze_every(&self, every: Duration) {
+        *self.analyze_every.lock().unwrap() = every;
     }
 
     pub fn set_events(&self, events: Events) {
@@ -261,6 +297,7 @@ impl Screens {
                 }
                 self.handle(current, message);
             }
+            self.advance(current);
             self.read_names(current);
         }
     }
@@ -277,6 +314,13 @@ impl Screens {
             layout: None,
             next_picture: 1,
             keeping: None,
+            hasher: Fingerprinter::default(),
+            latest: None,
+            analyzed: None,
+            analyzed_at: Instant::now() - ANALYZE_EVERY,
+            pending: None,
+            kept: Kept::default(),
+            in_flight: None,
             reading: None,
             // The first reading waits a little: the window may not be there yet.
             last_read: Instant::now() - READ_EVERY + Duration::from_secs(1),
@@ -312,6 +356,13 @@ impl Screens {
                     current.keeping = None;
                 }
             }
+            Message::Event(ScreenEvent::Analysis { frame, answer }) => self.analysis(current, frame, answer.as_ref()),
+            Message::Event(ScreenEvent::Faces { frame, scores }) => self.faces(current, frame, scores.as_deref()),
+            Message::Frame(thumb) => {
+                if current.pictures {
+                    current.latest = Some(thumb);
+                }
+            }
             // Said once for the recording: a stream that keeps failing is tried again every few seconds.
             Message::Event(ScreenEvent::Failed(code)) => {
                 if !std::mem::replace(&mut current.told_failed, true) {
@@ -333,17 +384,53 @@ impl Screens {
             }
             return;
         }
+    }
+
+    /// Takes the newest frame when nothing is in analysis and the time is up: a window that changed is analyzed.
+    fn advance(&self, current: &mut Following) {
         if current.keeping.is_some_and(|(.., since)| since.elapsed() >= KEEP_WAIT) {
             current.keeping = None;
         }
-        if !current.pictures || current.keeping.is_some() {
+        if current.pending.as_ref().is_some_and(|pending| pending.since.elapsed() >= ANALYZE_WAIT) {
+            current.pending = None;
+        }
+        if !current.pictures || current.pending.is_some() || current.keeping.is_some() || current.analyzed_at.elapsed() < *self.analyze_every.lock().unwrap() {
             return;
         }
-        if let Decision::Keep(rect) = rule::decide(&look) {
-            let Some(at_ms) = self.clock(&current.meeting) else { return };
-            if current.session.send(Command::Keep { frame: look.frame, rect }).is_ok() {
-                current.keeping = Some((look.frame, at_ms, Instant::now()));
-            }
+        let Some(thumb) = current.latest.take() else { return };
+        let Some(hash) = current.hasher.of(&thumb, None) else { return };
+        if current.analyzed.as_ref().is_some_and(|last| hash.distance(last) < change::TRIGGER) {
+            return;
+        }
+        let Some(at_ms) = self.clock(&current.meeting) else { return };
+        if current.session.send(Command::Analyze { frame: thumb.frame }).is_ok() {
+            current.analyzed = Some(hash);
+            current.analyzed_at = Instant::now();
+            current.pending = Some(Pending { thumb, area: None, at_ms, since: Instant::now() });
+        }
+    }
+
+    /// The model's answer: the area to look for faces in, or the end of this frame.
+    fn analysis(&self, current: &mut Following, frame: u64, answer: Option<&Analysis>) {
+        let Some(pending) = current.pending.as_mut().filter(|pending| pending.area.is_none() && pending.thumb.frame == frame) else { return };
+        match rule::shared_area(answer) {
+            Ok(area) if current.session.send(Command::Screen { frame, rect: area }).is_ok() => pending.area = Some(area),
+            _ => current.pending = None,
+        }
+    }
+
+    /// The face gate's answer: a clear cut that is a new picture is asked for; anything else ends the frame.
+    fn faces(&self, current: &mut Following, frame: u64, scores: Option<&[f32]>) {
+        let Some(pending) = current.pending.take().filter(|pending| pending.area.is_some() && pending.thumb.frame == frame) else { return };
+        let Some(area) = pending.area else { return };
+        if rule::faces_clear(scores).is_err() {
+            return;
+        }
+        let Some(cut) = current.hasher.of(&pending.thumb, Some(area)) else { return };
+        let Verdict::New { similar } = current.kept.judge(&cut, Instant::now()) else { return };
+        if current.session.send(Command::Keep { frame, rect: area }).is_ok() {
+            current.keeping = Some((frame, pending.at_ms, Instant::now()));
+            current.in_flight = Some((cut, similar));
         }
     }
 
@@ -353,6 +440,9 @@ impl Screens {
         let Some(bytes) = picture::encode(&cut.rgba, cut.width, cut.height) else { return };
         let info = PictureInfo { id: current.next_picture, at_ms, mime: picture::MIME.to_owned(), width: cut.width, height: cut.height };
         if self.vault.put_picture(&current.meeting, &info, &bytes).is_ok() {
+            if let Some((hash, similar)) = current.in_flight.take() {
+                current.kept.record(hash, &similar, Instant::now());
+            }
             current.next_picture += 1;
             (self.events.lock().unwrap().clone())(Event::Picture { meeting: current.meeting.clone(), picture: info });
         }
