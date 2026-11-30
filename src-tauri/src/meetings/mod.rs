@@ -45,6 +45,8 @@ pub use vault::Vault;
 pub const UNSUPPORTED: &str = "meetingsUnsupported";
 /// The answer for an id that names no meeting.
 pub const NOT_FOUND: &str = "meetingNotFound";
+/// The answer to a device that reads the meeting that is still recording: its transcript is never live there.
+pub const RECORDING: &str = "meetingRecording";
 
 /// The state of the tool for the header and for Tools, in the shape of every tool's status. The tool is on while
 /// meeting detection is on. A recording does not need it.
@@ -221,7 +223,7 @@ fn id(id: &str) -> Result<(), &'static str> {
 /// Answers a `Meetings*` request. Dispatch has already checked the access: starting, stopping and configuring are
 /// Local-only, and the library is read by a device with `Capability::Meetings`. Every request runs on the device of
 /// the window that sent it. A stage that is not built answers `NOT_YET`.
-pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static str> {
+pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Value, &'static str> {
     use Request::*;
     match request {
         GetMeetingsState => json(controller.lock().map_err(|_| "workerUnavailable")?.meetings.state()),
@@ -308,16 +310,27 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
             Ok(Value::Null)
         }
         // The library.
-        ListMeetings { filter } => json(readable(controller)?.list(&filter)?),
+        ListMeetings { filter } => {
+            let mut library = readable(controller)?.list(&filter)?;
+            if let Some(live) = hidden_from(remote, controller)? {
+                library.meetings.retain(|item| item.id != live);
+            }
+            json(library)
+        }
         // Words and meaning together (`search`). The model of meaning is optional: without it the answer is words only.
         SearchMeetings { query, filter } => {
             text(&query)?;
             let search = controller.lock().map_err(|_| "workerUnavailable")?.meetings.search();
             readable(controller)?;
-            json(search.search(&query, &filter)?)
+            let mut answer = search.search(&query, &filter)?;
+            if let Some(live) = hidden_from(remote, controller)? {
+                answer.hits.retain(|hit| hit.item.id != live);
+            }
+            json(answer)
         }
         GetMeeting { id: meeting } => {
             id(&meeting)?;
+            refuse_live(hidden_from(remote, controller)?.as_deref(), &meeting)?;
             json(readable(controller)?.read(&meeting)?)
         }
         UpdateMeeting { id: meeting, change } => {
@@ -427,6 +440,25 @@ fn recorder_of(controller: &Controller) -> Result<Arc<Recorder>, &'static str> {
 }
 
 /// The vault and the settings, read under the lock of the app, which is released before the caller works.
+/// The meeting that a remote reader must not see: the one that records now. The person at this device sees it.
+fn hidden_from(remote: bool, controller: &Controller) -> Result<Option<String>, &'static str> {
+    if !remote {
+        return Ok(None);
+    }
+    let recorder = controller.lock().map_err(|_| "workerUnavailable")?.meetings.recorder();
+    Ok(hidden(remote, recorder.recording().map(|recording| recording.id)))
+}
+
+/// The meeting to keep from a reader: the live one, for a remote origin only.
+fn hidden(remote: bool, live: Option<String>) -> Option<String> {
+    live.filter(|_| remote)
+}
+
+/// A remote reader is refused the live meeting.
+fn refuse_live(hidden: Option<&str>, meeting: &str) -> Result<(), &'static str> {
+    if hidden == Some(meeting) { Err(RECORDING) } else { Ok(()) }
+}
+
 fn vault_of(controller: &Controller) -> Result<(Arc<Vault>, Settings), &'static str> {
     let tools = controller.lock().map_err(|_| "workerUnavailable")?;
     Ok((tools.meetings.vault(), tools.activity.preferences().meetings))
@@ -478,6 +510,17 @@ mod tests {
         assert_eq!(old.status().mode, "off");
         assert!(!old.status().supported);
         assert_eq!(old.state().reason, Some(Reason::SystemVersion));
+    }
+
+    #[test]
+    fn only_a_remote_origin_is_kept_from_the_meeting_that_records() {
+        let live = || Some("m1".to_owned());
+        assert_eq!(hidden(true, live()), live());
+        assert_eq!(hidden(false, live()), None);
+        assert_eq!(hidden(true, None), None);
+        assert_eq!(refuse_live(hidden(true, live()).as_deref(), "m1"), Err(RECORDING));
+        assert_eq!(refuse_live(hidden(true, live()).as_deref(), "m2"), Ok(()));
+        assert_eq!(refuse_live(hidden(false, live()).as_deref(), "m1"), Ok(()));
     }
 
     #[test]
