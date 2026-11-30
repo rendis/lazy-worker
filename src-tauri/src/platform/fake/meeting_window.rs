@@ -10,12 +10,13 @@ pub struct FloatingWindow {
     pub look: Look,
     pub dressed: AtomicUsize,
     /// Each call to show (`true`) or hide (`false`).
+    pub restored: AtomicUsize,
     pub shown: std::sync::Mutex<Vec<bool>>,
 }
 
 impl Default for FloatingWindow {
     fn default() -> Self {
-        Self { look: Look::Glass, dressed: AtomicUsize::new(0), shown: Default::default() }
+        Self { look: Look::Glass, dressed: AtomicUsize::new(0), restored: AtomicUsize::new(0), shown: Default::default() }
     }
 }
 
@@ -27,6 +28,11 @@ impl platform::FloatingWindow for FloatingWindow {
 
     fn present(&self, _: Native, visible: bool) -> Result<(), Code> {
         self.shown.lock().unwrap().push(visible);
+        Ok(())
+    }
+
+    fn restore(&self, _: Native) -> Result<(), Code> {
+        self.restored.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 }
