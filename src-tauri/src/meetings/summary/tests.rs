@@ -108,8 +108,14 @@ fn the_final_summary_cites_lines_that_exist_and_gives_the_meeting_its_title() {
     assert_eq!(summary.tasks[0].sources, vec![3]);
     assert!(summary.questions[0].unsourced && summary.questions[0].sources.is_empty());
     assert_eq!(summary.dropped_sources, 2);
-    // The title came from the content, once.
-    assert_eq!(read.item.title, "Lanzamiento de enero");
+    // The title is proposed from the content, never applied: the automatic one stays until the person accepts.
+    assert_eq!(read.item.title, "zoom 2026-11-29 10:00");
+    assert_eq!(read.item.suggested_title.as_deref(), Some("Lanzamiento de enero"));
+    // Accepting it sets the title, clears `title_auto` and the proposal; a later summary proposes nothing.
+    f.vault.update(&id, &crate::meetings::model::Change { title: Some("Lanzamiento de enero".into()), ..Default::default() }).unwrap();
+    let accepted = f.vault.read(&id).unwrap().item;
+    assert_eq!((accepted.title.as_str(), accepted.suggested_title.as_deref()), ("Lanzamiento de enero", None));
+    assert!(!f.vault.suggest_title(&id, "Otro título").unwrap(), "an accepted title is not offered a replacement");
     // The engine got the transcript lines with their ids, as data, and was asked for Spanish.
     let body = service.requests()[0].json();
     let user = body["messages"][1]["content"].as_str().unwrap();
@@ -120,7 +126,8 @@ fn the_final_summary_cites_lines_that_exist_and_gives_the_meeting_its_title() {
     f.vault.update(&own, &crate::meetings::model::Change { title: Some("Mi título".into()), ..Default::default() }).unwrap();
     f.summaries.update(&own).unwrap();
     wait_for(&f, |events| events.iter().filter(|e| matches!(e, Event::State { pass: "final", state: "done", .. })).count() == 2);
-    assert_eq!(f.vault.read(&own).unwrap().item.title, "Mi título");
+    let typed = f.vault.read(&own).unwrap().item;
+    assert_eq!((typed.title.as_str(), typed.suggested_title), ("Mi título", None));
 }
 
 trait Tap: Sized {
@@ -185,6 +192,12 @@ fn a_long_meeting_is_summarized_in_parts_and_the_parts_are_merged() {
     let summary: Summary = serde_json::from_value(f.vault.read(&id).unwrap().summary.unwrap()).unwrap();
     assert_eq!(summary.decisions[0].sources, vec![1, 3]);
     assert_eq!(summary.dropped_sources, 1);
+    // The progress bar hears each stage when the work reaches it: part 1 of 2, part 2 of 2, then the merge.
+    let stages: Vec<(&str, Option<u32>, Option<u32>)> = f.events.lock().unwrap().iter()
+        .filter_map(|e| match e { Event::Stage { stage, part, of, .. } => Some((*stage, *part, *of)), _ => None })
+        .filter(|(stage, ..)| matches!(*stage, "part" | "merging"))
+        .collect();
+    assert_eq!(stages, vec![("part", Some(1), Some(2)), ("part", Some(2), Some(2)), ("merging", None, None)]);
 }
 
 #[test]
@@ -212,7 +225,7 @@ fn a_meeting_that_runs_gets_a_running_summary_on_request_and_a_final_one_at_the_
     wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done", .. })));
     let done: Summary = serde_json::from_value(f.vault.read(&id).unwrap().summary.unwrap()).unwrap();
     assert!(!done.live);
-    assert_eq!(f.vault.read(&id).unwrap().item.title, "Lanzamiento de enero");
+    assert_eq!(f.vault.read(&id).unwrap().item.suggested_title.as_deref(), Some("Lanzamiento de enero"));
 }
 
 #[test]

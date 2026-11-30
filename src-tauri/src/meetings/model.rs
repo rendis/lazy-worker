@@ -52,6 +52,8 @@ pub struct Item {
     pub unnamed: u32,
     /// The pending items of the meeting: the dashboard lists the open ones.
     pub tasks: Vec<Task>,
+    /// A title that the summary made from the content, while the title is still the recorder's. It waits for a yes.
+    pub suggested_title: Option<String>,
 }
 
 /// A folder of the user's own tree. `parent` is the id of another folder, or none at the top.
