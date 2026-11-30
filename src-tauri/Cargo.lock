@@ -2365,6 +2365,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "tokio-util",
+ "unicode-normalization",
  "webrtc-audio-processing",
  "webrtc-audio-processing-config",
  "yamux",

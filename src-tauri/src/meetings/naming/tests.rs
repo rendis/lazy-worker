@@ -102,7 +102,7 @@ fn a_yes_names_the_voice_the_meeting_and_the_people_and_a_no_stops_that_name() {
     // "No" to Pedro for v2: no proposal is left for it.
     let view = f.naming.reject(&id, "v2").unwrap();
     assert!(!view.proposals.contains_key("v2"));
-    assert_eq!(f.vault.voices(&id).unwrap().rejected["v2"], vec!["pedro rui".to_owned()]);
+    assert_eq!(f.vault.voices(&id).unwrap().rejected["v2"], vec!["pedro ruiz".to_owned()]);
     // A typed name does the rest.
     f.naming.name(&id, "v2", "Pedro Ruiz").unwrap();
     let meeting = f.vault.read(&id).unwrap();

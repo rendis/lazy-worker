@@ -15,7 +15,8 @@
 //   {"cmd":"keep","frame":N,"x":..,"y":..,"w":..,"h":..}               the cut of frame N (fractions of the window)
 //   {"cmd":"stop"}  {"cmd":"quit"}
 // Helper to app:
-//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"denied"|"failed"}
+//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"denied"|"failed"|"dropped"(frame)}. "dropped" answers a
+//           `keep` that sends no picture, so the app does not wait for it.
 //   kind 3: a look (JSON): frame, layout, w, h, change, faces, tiles, texts [{t, r}], highlight. Rectangles are
 //           [x, y, w, h] as fractions of the window from its top left.
 //   kind 4: a picture: frame u64, width u32, height u32, then red, green, blue, alpha bytes.
@@ -37,8 +38,12 @@ let preGate = 0.005
 let gridWidth = 96
 let gridHeight = 54
 
-/// Words that say a window of Zoom is a meeting (and not its home window with the chat and the contacts).
-let zoomMeetingWords = ["meeting", "webinar", "reunión", "reunion", "seminario"]
+/// Words that say a window of Zoom is a meeting (and not its home window with the chat and the contacts), in the
+/// languages of Zoom's interface: a title in another language is not found, and no layout, picture or name follows.
+let zoomMeetingWords = [
+    "meeting", "webinar", "reunión", "reunion", "seminario", "reunião", "réunion", "besprechung", "riunione", "vergadering",
+    "spotkanie", "toplantı", "встреча", "собрание", "会议", "會議", "会議", "ミーティング", "회의", "미팅",
+]
 
 // MARK: - the grid
 
@@ -93,6 +98,10 @@ func describe(_ image: CGImage, accurate: Bool, tiles wantTiles: Bool, faces wan
     let text = VNRecognizeTextRequest()
     text.recognitionLevel = accurate ? .accurate : .fast
     text.usesLanguageCorrection = false
+    // The default (1/32 of the height) ignores a tile label, which is 1/70 of the height or less. A name is read small;
+    // a frame for pictures only needs where the text is, so it keeps a higher bar and a lower cost.
+    text.minimumTextHeight = accurate ? 0.008 : 0.01
+    if accurate { text.automaticallyDetectsLanguage = true }
     requests.append(text)
     let faces = VNDetectFaceRectanglesRequest()
     if wantFaces { requests.append(faces) }
@@ -260,11 +269,18 @@ func layoutOf(_ window: SCWindow, browsers: Set<String>) -> String? {
     return nil
 }
 
-final class StreamOutput: NSObject, SCStreamOutput {
+final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     private let handle: (CGImage) -> Void
+    private let stopped: (SCStream, Error) -> Void
     private let images = CIContext()
 
-    init(_ handle: @escaping (CGImage) -> Void) { self.handle = handle }
+    init(_ handle: @escaping (CGImage) -> Void, stopped: @escaping (SCStream, Error) -> Void) {
+        self.handle = handle
+        self.stopped = stopped
+    }
+
+    /// The system ended the stream (the permission was taken back, the window closed, the person pressed stop).
+    func stream(_ stream: SCStream, didStopWithError error: Error) { stopped(stream, error) }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sample.isValid, let pixels = CMSampleBufferGetImageBuffer(sample) else { return }
@@ -298,6 +314,7 @@ final class ScreenWatcher {
     /// What the last kept picture looked like: where, and its grid, so only a change of that content counts.
     private var baseline: (area: CGRect, grid: [UInt8])?
     private var busy = false
+    private var listFailed = false
 
     func watch(bundles: [String], browsers: [String], pictures: Bool) {
         work.async {
@@ -343,17 +360,39 @@ final class ScreenWatcher {
     /// Looks for the window of the meeting, and follows it when it changes.
     private func refresh() {
         guard running else { return }
-        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, _ in
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
             self.work.async {
                 guard self.running else { return }
-                let candidates = (content?.windows ?? []).filter { window in
+                // A refusal is not "no window": say so (once), and look again.
+                guard let content else {
+                    if error != nil, !self.listFailed {
+                        self.listFailed = true
+                        wire.event(["event": "failed", "code": "listFailed"])
+                    }
+                    return
+                }
+                self.listFailed = false
+                let candidates = content.windows.filter { window in
                     window.windowLayer == 0 && window.frame.width >= 300 && window.frame.height >= 200 && window.owningApplication.map { app in
                         self.bundles.contains { app.bundleIdentifier == $0 || app.bundleIdentifier.hasPrefix($0 + ".") }
                     } == true
                 }
                 let found = candidates.compactMap { window in layoutOf(window, browsers: self.browsers).map { (window, $0) } }
                     .max { $0.0.frame.width * $0.0.frame.height < $1.0.frame.width * $1.0.frame.height }
-                if found?.0.windowID == self.window?.windowID { return }
+                if let found, let window = self.window, found.0.windowID == window.windowID {
+                    // The same window: follow it when it was resized, since the picture is scaled to the size the stream
+                    // was configured for and the fractions of the app would no longer match the window.
+                    if abs(found.0.frame.width - window.frame.width) >= 1 || abs(found.0.frame.height - window.frame.height) >= 1 {
+                        self.endStream()
+                        self.window = found.0
+                        self.held = nil
+                        self.lastSent = nil
+                        self.baseline = nil
+                        if self.pictures { self.begin(found.0) }
+                    }
+                    return
+                }
+                if found == nil && self.window == nil { return }
                 self.endStream()
                 self.held = nil
                 self.lastSent = nil
@@ -373,16 +412,27 @@ final class ScreenWatcher {
     private func begin(_ window: SCWindow) {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let configuration = SCStreamConfiguration()
-        // Twice the points (a retina window) keeps the text of a slide sharp, up to 2880 pixels wide.
-        let scale = min(2.0, 2880.0 / max(1, window.frame.width))
-        configuration.width = Int(window.frame.width * scale)
-        configuration.height = Int(window.frame.height * scale)
+        let size = pixelSize(of: filter, window: window)
+        configuration.width = size.width
+        configuration.height = size.height
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = false
         configuration.queueDepth = 3
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
-        let output = StreamOutput { [weak self] image in self?.work.async { self?.frame(image) } }
+        let output = StreamOutput({ [weak self] image in self?.work.async { self?.frame(image) } }, stopped: { [weak self] stopped, _ in
+            self?.work.async {
+                // Only the stream that is running now: one that this program ended itself is not a failure. The window is
+                // forgotten so that the next look for it opens a new stream.
+                guard let self, self.running, self.stream === stopped else { return }
+                self.endStream()
+                self.window = nil
+                self.held = nil
+                self.lastSent = nil
+                self.baseline = nil
+                wire.event(["event": "failed", "code": "streamFailed"])
+            }
+        })
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: "screen.frames"))
             stream.startCapture { error in
@@ -393,6 +443,15 @@ final class ScreenWatcher {
         } catch {
             wire.event(["event": "failed", "code": "streamFailed"])
         }
+    }
+
+    /// The pixels of the window: its size in points times the system's scale for it (twice on a retina display), at most
+    /// 2880 wide so the text of a slide stays sharp without a huge frame.
+    private func pixelSize(of filter: SCContentFilter, window: SCWindow) -> (width: Int, height: Int) {
+        let info = SCShareableContent.info(for: filter)
+        let points = info.contentRect.width > 0 && info.contentRect.height > 0 ? info.contentRect.size : window.frame.size
+        let scale = min(CGFloat(max(1, info.pointPixelScale)), 2880 / max(1, points.width))
+        return (max(1, Int(points.width * scale)), max(1, Int(points.height * scale)))
     }
 
     /// A frame of the watched window arrived.
@@ -428,13 +487,17 @@ final class ScreenWatcher {
     /// The app wants the cut of a frame. Only that area leaves this program, and the frame is dropped.
     func keep(frame: UInt64, area: CGRect) {
         work.async {
-            guard let held = self.held, held.number == frame else { return }
+            // Whatever stops the cut, the app is told, so it does not wait for a picture that never comes.
+            guard let held = self.held, held.number == frame else { wire.event(["event": "dropped", "frame": frame]); return }
             self.held = nil
             let width = Double(held.image.width)
             let height = Double(held.image.height)
             let rect = CGRect(x: (area.minX * width).rounded(), y: (area.minY * height).rounded(), width: (area.width * width).rounded(), height: (area.height * height).rounded())
                 .intersection(CGRect(x: 0, y: 0, width: width, height: height))
-            guard rect.width >= 8, rect.height >= 8, let cut = held.image.cropping(to: rect), let bytes = rgbaBytes(cut) else { return }
+            guard rect.width >= 8, rect.height >= 8, let cut = held.image.cropping(to: rect), let bytes = rgbaBytes(cut) else {
+                wire.event(["event": "dropped", "frame": frame])
+                return
+            }
             self.baseline = (area, held.grid)
             var payload = Data(capacity: 16 + bytes.data.count)
             withUnsafeBytes(of: frame.littleEndian) { payload.append(contentsOf: $0) }
@@ -452,11 +515,12 @@ final class ScreenWatcher {
             self.readingNow = true
             let layout = self.layout
             let configuration = SCStreamConfiguration()
-            let scale = min(2.0, 2880.0 / max(1, window.frame.width))
-            configuration.width = Int(window.frame.width * scale)
-            configuration.height = Int(window.frame.height * scale)
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let size = self.pixelSize(of: filter, window: window)
+            configuration.width = size.width
+            configuration.height = size.height
             configuration.showsCursor = false
-            SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration) { image, _ in
+            SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
                 guard let image else { self.work.async { self.readingNow = false }; return }
                 DispatchQueue.global(qos: .utility).async {
                     let described = describe(image, accurate: true, tiles: false, faces: false)
