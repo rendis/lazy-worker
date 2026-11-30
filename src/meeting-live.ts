@@ -10,6 +10,7 @@
  */
 import type { Message } from "./messages";
 import { fill, h, icon } from "./dom";
+import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 
 /** A line of the transcript, as `meetings::vault::Segment` sends it. A new event with the same id replaces it. */
 export type LiveSegment = { id: number; startMs: number; endMs: number; speaker: string | null; text: string };
@@ -103,18 +104,11 @@ export function ago(seconds: number): string {
 
 // --- The model -------------------------------------------------------------------------------------------------------
 
-/** A run of consecutive lines of one speaker. Its key is the id of its first line. */
-export type Turn = { key: number; speaker: string | null; segments: LiveSegment[] };
+/** A paragraph: consecutive lines of one speaker with no long pause (`transcript-paragraphs.ts`). Its key is the id of its first line. */
+export type Turn = Paragraph<LiveSegment>;
 
 export function turnsOf(segments: Iterable<LiveSegment>): Turn[] {
-  const ordered = [...segments].sort((a, b) => a.startMs - b.startMs || a.id - b.id);
-  const turns: Turn[] = [];
-  for (const segment of ordered) {
-    const last = turns[turns.length - 1];
-    if (last && last.speaker === segment.speaker) last.segments.push(segment);
-    else turns.push({ key: segment.id, speaker: segment.speaker, segments: [segment] });
-  }
-  return turns;
+  return paragraphsOf(segments);
 }
 
 export type Pass = { format: boolean; running: boolean; final: boolean };
@@ -319,7 +313,7 @@ export function transcriptDrawer(container: HTMLElement) {
         }
         const dot = h("span", { class: "turn-dot", "aria-hidden": "true" });
         const name = h("span", { class: "turn-name" });
-        const head = h("div", { class: "turn-head" }, dot, name);
+        const head = h("div", { class: "turn-head" }, dot, name, h("time", { class: "turn-time" }));
         head.addEventListener("click", () => {
           const known = pressed.get(head);
           if (known?.press) known.press(known.turn, head);
@@ -330,7 +324,7 @@ export function transcriptDrawer(container: HTMLElement) {
           const known = pressed.get(head);
           if (known?.press) known.press(known.turn, head);
         });
-        const element = h("div", { class: "turn" }, head, h("div", { class: "turn-text" }));
+        const element = h("div", { class: "turn" }, head, h("p", { class: "turn-text" }));
         element.dataset.turn = String(entry.turn.key);
         lines.set(element, new Map());
         return element;
@@ -362,6 +356,9 @@ export function transcriptDrawer(container: HTMLElement) {
         const head = element.querySelector<HTMLElement>(".turn-head")!;
         const press = options.onVoice && turn.speaker !== null && turn.speaker !== "you" ? options.onVoice : undefined;
         pressed.set(head, { turn, press });
+        const time = clock(turn.startMs / 1000);
+        const stamp = element.querySelector<HTMLElement>(".turn-time")!;
+        if (stamp.textContent !== time) stamp.textContent = time;
         head.toggleAttribute("data-unnamed", unnamed(turn.speaker, options.names));
         head.toggleAttribute("data-proposed", turn.speaker !== null && !!options.proposals?.has(turn.speaker) && !options.names.has(turn.speaker));
         if (press) {
@@ -373,11 +370,13 @@ export function transcriptDrawer(container: HTMLElement) {
           head.removeAttribute("tabindex");
           head.removeAttribute("aria-label");
         }
+        // The lines of a paragraph are inline spans, so a new line appends to the open paragraph and a formatted one
+        // replaces its raw one in place. Each keeps its id for the markers, the quotes and the jumps.
         reconcile(
-          element.querySelector<HTMLElement>(".turn-text")!, turn.segments, segment => String(segment.id),
-          () => h("p", { class: "turn-line" }),
-          (line, segment) => {
-            if (line.textContent !== segment.text) line.textContent = segment.text;
+          element.querySelector<HTMLElement>(".turn-text")!, turn.segments.map((segment, index) => ({ segment, text: turn.texts[index] })), item => String(item.segment.id),
+          () => h("span", { class: "turn-line" }),
+          (line, { segment, text }) => {
+            if (line.textContent !== text) line.textContent = text;
             // The document of a past meeting finds a cited line by its id.
             line.dataset.segment = String(segment.id);
             line.toggleAttribute("data-marked", options.marked.has(segment.id));

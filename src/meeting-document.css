@@ -191,7 +191,7 @@
 .doc-transcript-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 8px 20px; }
 .doc-transcript-head h2 { font-size: var(--text-l); font-weight: 750; }
 .doc-transcript-scroll { max-height: calc(100vh - 210px); padding: 0 12px 24px 20px; overflow-y: auto; }
-.doc-transcript .turn-line[data-cited] { margin-inline: -6px; padding: 1px 6px; border-radius: var(--radius-s); background: var(--choice-wash-strong); }
+.doc-transcript .turn-line[data-cited] { padding: 1px 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: var(--radius-s); background: var(--choice-wash-strong); }
 .doc-transcript-empty { padding: 8px 0; }
 
 @media (max-width: 1100px) {

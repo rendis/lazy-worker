@@ -53,9 +53,9 @@ pub fn markdown(meeting: &Meeting, folder: Option<&str>, language: Language, tra
     }
     if transcript && !meeting.segments.is_empty() {
         out.push_str(&format!("## {}\n\n", w.transcript));
-        for segment in &meeting.segments {
-            let seconds = segment.start_ms / 1000;
-            out.push_str(&format!("**{}** ({:02}:{:02}): {}\n\n", speaker(segment.speaker.as_deref(), w, &meeting.voices.names), seconds / 60, seconds % 60, one_line(&segment.text)));
+        for (voice, start_ms, text) in paragraphs(&meeting.segments) {
+            let seconds = start_ms / 1000;
+            out.push_str(&format!("**{}** ({:02}:{:02}): {}\n\n", speaker(voice.as_deref(), w, &meeting.voices.names), seconds / 60, seconds % 60, text));
         }
     }
     out
@@ -64,6 +64,48 @@ pub fn markdown(meeting: &Meeting, folder: Option<&str>, language: Language, tra
 /// Only the summary and the pending items, for "Copiar resumen".
 pub fn summary_markdown(meeting: &Meeting, language: Language) -> String {
     format!("# {}\n\n{}", one_line(&meeting.item.title), summary(meeting, language))
+}
+
+/// A pause longer than this between two lines of one speaker starts a new paragraph. Same rules as `src/transcript-paragraphs.ts`.
+const PAUSE_MS: u64 = 4000;
+/// A line of this many words or fewer is a fragment, which joins the open paragraph.
+const SHORT_WORDS: usize = 2;
+
+/// The transcript as paragraphs of one speaker: (voice, start in ms, text).
+fn paragraphs(segments: &[crate::meetings::vault::Segment]) -> Vec<(Option<String>, u64, String)> {
+    let mut ordered: Vec<_> = segments.iter().filter(|segment| !segment.text.trim().is_empty()).collect();
+    ordered.sort_by_key(|segment| (segment.start_ms, segment.id));
+    let mut out: Vec<(Option<String>, u64, String)> = Vec::new();
+    let mut previous_end = 0;
+    for segment in ordered {
+        let text = one_line(&segment.text);
+        let pause = segment.start_ms.saturating_sub(previous_end) > PAUSE_MS;
+        match out.last_mut() {
+            Some((voice, _, shown)) if *voice == segment.speaker && !(pause && text.split_whitespace().count() > SHORT_WORDS) => {
+                let joined = join_text(shown, &text);
+                shown.push_str(&joined);
+            }
+            _ => out.push((segment.speaker.clone(), segment.start_ms, text)),
+        }
+        previous_end = segment.end_ms;
+    }
+    out
+}
+
+/// `next` as it shows after `previous`: its join space, and a capital after a sentence end when the model gave a lowercase.
+fn join_text(previous: &str, next: &str) -> String {
+    let previous = previous.trim_end();
+    let mut shown = next.to_owned();
+    let ends_sentence = previous.trim_end_matches(['"', '\'', ')', ']', '»', '”', '’']).ends_with(['.', '!', '?', '…']);
+    if ends_sentence {
+        if let Some((at, letter)) = shown.char_indices().find(|(_, c)| c.is_alphabetic()) {
+            if letter.is_lowercase() {
+                shown.replace_range(at..at + letter.len_utf8(), &letter.to_uppercase().collect::<String>());
+            }
+        }
+    }
+    let closing = shown.starts_with([',', '.', ';', ':', '!', '?', '…', ')', ']', '}', '»', '”', '’', '%']);
+    if closing || previous.ends_with(['(', '[', '{', '¿', '¡', '«', '“', '‘']) { shown } else { format!(" {shown}") }
 }
 
 fn one_line(text: &str) -> String {
@@ -243,6 +285,20 @@ mod tests {
         assert!(text.contains("## Notes\n\nCheck margins"));
         assert!(text.contains("**Person 2** (01:05): Yes, the 15th"));
         assert!(!markdown(&meeting(None), None, Language::Es, false).contains("Transcripción"));
+    }
+
+    #[test]
+    fn the_transcript_exports_as_paragraphs_per_speaker() {
+        let line = |id: u64, start_ms: u64, speaker: &str, text: &str| Segment { id, start_ms, end_ms: start_ms + 500, speaker: Some(speaker.into()), text: text.into() };
+        let mut m = meeting(None);
+        m.segments = vec![
+            line(1, 0, "you", "Hola"), line(2, 600, "you", ", todos."), line(3, 1200, "you", "vamos"), line(4, 1800, "you", "a empezar"),
+            line(5, 2400, "v1", "Sí."), line(6, 20_000, "v1", "Otra idea que llega mucho después."), line(7, 21_000, "v1", "ok"),
+        ];
+        let text = markdown(&m, None, Language::En, true);
+        assert!(text.contains("**You** (00:00): Hola, todos. Vamos a empezar\n\n"), "{text}");
+        assert!(text.contains("**Person 1** (00:02): Sí.\n\n"), "{text}");
+        assert!(text.contains("**Person 1** (00:20): Otra idea que llega mucho después. Ok\n\n"), "{text}");
     }
 
     #[test]
