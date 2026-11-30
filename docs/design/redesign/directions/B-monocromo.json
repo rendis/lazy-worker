@@ -1,0 +1,10 @@
+{
+  "request": "Product design mockup of a macOS desktop app. Direction B 'Monocromo': ultra-minimal, black and white with a single electric-blue accent, inspired by tools like Linear and Raycast. Narrow icon-only sidebar rail on the left (icons with tooltips, labels hidden), very thin hairline separators, no cards and no shadows, small precise typography (Inter), dense but airy. At the top center a command bar 'Escribe qué quieres hacer… ⌘K'. The status items are single text lines with a small blue dot. The three actions are listed as keyboard-friendly rows with shortcuts on the right ('⌘R', '⌘D', '⌘I'). Recent meetings as a crisp table with columns. Light theme, white background. Same content in Spanish exactly as quoted: app name 'Lazy Worker'; navigation 'Inicio' (selected), 'Reuniones', 'Despierto', 'IA', 'Dispositivos', 'Ajustes'; a greeting 'Buenas tardes'; a status 'Tu equipo está despierto · Quedan 42 min' with 'Detener'; a status 'Claude Code · Abierto a través de Estudio' with 'Conectado'; three actions 'Grabar una reunión', 'Mantener despierto', 'Abrir una app de IA'; recent meetings 'Revisión del lanzamiento · Hoy 10:00 · 2 pendientes', 'Plan de la semana · Ayer', 'Prueba del nuevo registro · Jueves'. Full macOS app window at 16:10, high-fidelity, crisp legible text, nothing cut off, no extra invented text.",
+  "edit": null,
+  "select": null,
+  "references": [],
+  "size": "2000x1250",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-30T19:02:35"
+}

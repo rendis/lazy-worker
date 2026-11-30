@@ -1,0 +1,10 @@
+{
+  "request": "Product design mockup of a macOS desktop app. Direction A 'Cristal': dark, immersive, premium. The whole window is deep navy-black with a soft blurred aurora gradient (indigo, teal, a touch of warm orange) behind frosted Liquid Glass panels. Navigation is a slim floating glass pill bar at the top center with icons and labels, not a sidebar. Big elegant thin greeting typography. Status shown as two glowing glass widgets with live progress rings (a ring showing 42 min left). The three actions are large square glass tiles with luminous line icons. Recent meetings as a minimal glass list. Very modern, like a premium Apple-design concept, calm but striking. Same content in Spanish exactly as quoted: app name 'Lazy Worker'; navigation 'Inicio' (selected), 'Reuniones', 'Despierto', 'IA', 'Dispositivos', 'Ajustes'; a greeting 'Buenas tardes'; a status 'Tu equipo está despierto · Quedan 42 min' with 'Detener'; a status 'Claude Code · Abierto a través de Estudio' with 'Conectado'; three actions 'Grabar una reunión', 'Mantener despierto', 'Abrir una app de IA'; recent meetings 'Revisión del lanzamiento · Hoy 10:00 · 2 pendientes', 'Plan de la semana · Ayer', 'Prueba del nuevo registro · Jueves'. Full macOS app window at 16:10, high-fidelity, crisp legible text, nothing cut off, no extra invented text.",
+  "edit": null,
+  "select": null,
+  "references": [],
+  "size": "2000x1250",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-30T19:02:29"
+}
