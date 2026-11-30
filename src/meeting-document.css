@@ -1,0 +1,197 @@
+/* A past meeting as a document (`src/meeting-document.ts`, mockup 02): one column of text that grows with the window, with the
+   transcript in a panel beside it. No boxes inside boxes: the structure comes from whitespace, hairlines and type. */
+
+.doc-view { display: grid; gap: 4px; min-width: 0; }
+.doc-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); padding-bottom: 8px; border-bottom: 1px solid var(--hairline); }
+.doc-back { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 2px; border: 0; border-radius: var(--radius-m); background: transparent; font-size: var(--text-l); font-weight: 650; }
+.doc-back:hover { background: var(--glass); }
+.doc-back .lucide { width: 18px; height: 18px; color: var(--secondary); }
+.doc-top-end { display: flex; align-items: center; gap: var(--space-s); }
+.doc-transcript-button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--choice); }
+.doc-menu-box, .doc-folder-box { position: relative; display: inline-flex; }
+
+/* The menu and the folder list are popovers of the app. A row that asks keeps its place: its question takes the place of
+   its words, and wraps inside the row. */
+.doc-menu { top: calc(100% + 6px); right: 0; z-index: 4; display: grid; gap: 1px; width: 300px; padding: 6px; }
+.doc-folder-panel { top: calc(100% + 4px); left: 0; z-index: 4; display: grid; gap: 1px; width: 260px; max-height: 300px; padding: 6px; overflow-y: auto; }
+.doc-folder-panel.popover[data-open] { max-height: 300px; }
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px 6px calc(10px + var(--depth, 0) * 14px);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-m);
+  text-align: start;
+}
+.menu-item:hover { background: var(--glass); }
+.menu-item .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.menu-item > .menu-name, .menu-item > span:not(.lucide) { flex: 1; min-width: 0; }
+.menu-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-back { font-weight: 650; }
+.menu-rule { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--hairline); }
+.menu-row { display: grid; }
+.menu-row > * { grid-area: 1 / 1; min-width: 0; }
+.menu-ask {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--pending-color) 10%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast);
+}
+.menu-question { min-width: 0; font-size: var(--text-xs); line-height: 1.3; }
+.menu-row[data-asking] > .menu-ask { opacity: 1; visibility: visible; transition-delay: 0s; }
+.menu-row[data-asking] > .menu-item { opacity: 0; }
+.menu-row[data-danger="true"] .menu-item { color: var(--pending-color); }
+.menu-row[data-danger="true"] .menu-item .lucide { color: inherit; }
+
+/* The page: a title as large as the app's titles, the properties in small type, then the sections. */
+.doc-layout { position: relative; display: flex; align-items: flex-start; gap: 0; min-width: 0; }
+.doc { flex: 1 1 auto; min-width: 0; max-width: 760px; margin-inline: auto; padding: 28px var(--space-m) 80px; }
+.doc-title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-title);
+  font-weight: 750;
+  letter-spacing: -.045em;
+  line-height: 1.1;
+  resize: none;
+  overflow: hidden;
+}
+.doc-title:focus-visible { outline: none; }
+.doc-title::placeholder { color: var(--secondary); }
+
+.doc-props { display: grid; gap: 0; margin: 14px 0 6px; padding-bottom: 14px; border-bottom: 1px solid var(--hairline); }
+.doc-prop { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; min-height: 36px; font-size: var(--text-m); }
+.doc-prop-label { display: flex; align-items: center; gap: 10px; color: var(--secondary); }
+.doc-prop-label .lucide { width: 16px; height: 16px; }
+.doc-prop-value { min-width: 0; }
+.doc-tokens-box { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-width: 0; }
+.doc-tokens { display: contents; }
+.doc-token { position: relative; display: inline-flex; align-items: center; margin-inline-end: 6px; }
+.doc-token:not(:last-child)::after { content: ","; color: var(--secondary); }
+.doc-token-add { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
+/* The x of a word floats over its corner, so it never moves the words around it. */
+.doc-token-x {
+  position: absolute; top: -7px; right: -5px; display: grid; place-items: center; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--panel); box-shadow: 0 0 0 1px var(--line); color: var(--secondary); opacity: 0; transition: opacity var(--motion-fast) ease;
+}
+.doc-token:is(:hover, :focus-within) .doc-token-x { opacity: 1; }
+.doc-token-x:hover, .doc-token-add:hover { color: var(--text); }
+.doc-token-add:hover { background: var(--glass); }
+.doc-token-x .lucide { width: 10px; height: 10px; }
+.doc-token-add .lucide { width: 14px; height: 14px; }
+.doc-token-input { width: 130px; padding: 2px 6px; border: 1px solid var(--choice); border-radius: var(--radius-s); background: transparent; font-size: var(--text-m); }
+.doc-token-input:focus-visible { outline: none; }
+.doc-folder-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 6px 3px 0; border: 0; border-radius: var(--radius-s); background: transparent; font-size: var(--text-m); }
+.doc-folder-button:enabled:hover { background: var(--glass); }
+.doc-folder-button .lucide { width: 14px; height: 14px; color: var(--secondary); }
+.doc-folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.doc-status { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; padding: 10px 12px; border-radius: var(--radius-m); background: var(--glass); font-size: var(--text-s); color: var(--secondary); }
+.doc-status .lucide { flex: none; width: 16px; height: 16px; }
+.doc-status > span { flex: 1; min-width: 0; }
+
+.doc-section { margin-top: 26px; }
+.doc-section h2 { margin-bottom: 6px; font-size: 24px; font-weight: 750; letter-spacing: -.03em; }
+
+/* The summary editor (Tiptap, ProseMirror). Its page styles are here, because the app's policy lets no code add a style. */
+.doc-editor .ProseMirror { position: relative; outline: none; white-space: pre-wrap; word-wrap: break-word; font-size: var(--text-l); line-height: 1.55; }
+.doc-editor .ProseMirror p { margin: 0; }
+.doc-editor .ProseMirror ul { margin: 0; padding-inline-start: 24px; }
+.doc-editor .ProseMirror li { margin: 4px 0; padding-inline-start: 2px; }
+.doc-editor .ProseMirror li::marker { color: var(--secondary); }
+.doc-editor .ProseMirror a { color: var(--choice); text-decoration: underline; }
+.doc-editor .ProseMirror-selectednode { outline: 1.5px solid var(--focus); }
+.source-marker {
+  display: inline-block;
+  min-width: 17px;
+  margin-inline-start: 5px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+  vertical-align: super;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.source-marker:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--choice); }
+.source-marker[data-unsourced] { box-shadow: inset 0 0 0 1px var(--hairline); border-style: dashed; opacity: .75; }
+
+/* The pending items. */
+.doc-tasks { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.doc-task { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 36px; border-radius: var(--radius-s); }
+.doc-task input { min-width: 0; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; font-size: var(--text-l); text-overflow: ellipsis; }
+.doc-task input:hover:enabled { border-color: var(--hairline); }
+.doc-task input:focus-visible { outline: none; border-color: var(--choice); }
+.doc-task .doc-task-text { flex: 1 1 220px; }
+.doc-task .doc-task-by { flex: 0 1 120px; font-size: var(--text-s); color: var(--secondary); }
+.doc-task .doc-task-due { flex-basis: 90px; }
+.doc-task[data-done="true"] .doc-task-text { text-decoration: line-through; color: var(--secondary); }
+.doc-task .source-marker { margin: 0; }
+.doc-task-remove { opacity: 0; }
+.doc-task:is(:hover, :focus-within) .doc-task-remove { opacity: 1; }
+.doc-check { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
+.doc-check:enabled:hover { color: var(--text); }
+.doc-check .lucide { width: 20px; height: 20px; }
+[data-done="true"] > .doc-check, .doc-check[aria-checked="true"] { color: var(--online); }
+.doc-add-task { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 4px; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: var(--text-m); }
+.doc-add-task:hover { color: var(--text); background: var(--glass); }
+.doc-add-task .lucide { width: 16px; height: 16px; }
+
+.doc-notes { display: block; width: 100%; min-height: 76px; padding: 4px 0; border: 0; border-bottom: 1px solid var(--hairline); background: transparent; font-size: var(--text-l); line-height: 1.55; resize: none; overflow: hidden; }
+.doc-notes:focus-visible { outline: none; border-bottom-color: var(--choice); }
+.doc-notes::placeholder { color: var(--secondary); }
+
+/* The quote that a source marker shows: the lines it cites, and the way into the transcript. */
+.doc-quote { position: absolute; z-index: 5; width: 360px; max-width: calc(100% - 16px); padding: 10px 12px; font-size: var(--text-s); line-height: 1.45; }
+.doc-quote-line { margin: 0 0 4px; }
+.doc-quote-who { font-weight: 700; }
+.doc-quote-who::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: var(--speaker, var(--speaker-none)); }
+.doc-quote-time { color: var(--secondary); }
+.doc-quote-none { color: var(--secondary); }
+.doc-quote-link { padding: 0; border: 0; background: transparent; color: var(--choice); font-size: var(--text-s); font-weight: 650; text-decoration: underline; }
+
+/* The transcript, beside the document: its width opens over a short time and the document recenters with it. */
+.doc-transcript {
+  position: sticky;
+  top: 0;
+  flex: none;
+  width: 0;
+  max-height: calc(100vh - 150px);
+  overflow: hidden;
+  border-inline-start: 1px solid transparent;
+  opacity: 0;
+  transition: width var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+.doc-transcript[data-open] { width: 400px; border-inline-start-color: var(--hairline); opacity: 1; }
+.doc-transcript > * { width: 400px; }
+.doc-transcript-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 8px 20px; }
+.doc-transcript-head h2 { font-size: var(--text-l); font-weight: 750; }
+.doc-transcript-scroll { max-height: calc(100vh - 210px); padding: 0 12px 24px 20px; overflow-y: auto; }
+.doc-transcript .turn-line[data-cited] { margin-inline: -6px; padding: 1px 6px; border-radius: var(--radius-s); background: color-mix(in srgb, var(--choice) 20%, transparent); }
+.doc-transcript-empty { padding: 8px 0; }
+
+@media (max-width: 1100px) {
+  .doc-transcript[data-open] { width: 320px; }
+  .doc-transcript > * { width: 320px; }
+}

@@ -256,6 +256,8 @@ export function transcriptDrawer(container: HTMLElement) {
           () => h("p", { class: "turn-line" }),
           (line, segment) => {
             if (line.textContent !== segment.text) line.textContent = segment.text;
+            // The document of a past meeting finds a cited line by its id.
+            line.dataset.segment = String(segment.id);
             line.toggleAttribute("data-marked", options.marked.has(segment.id));
           },
           lines.get(element)!,

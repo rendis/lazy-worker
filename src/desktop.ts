@@ -11,6 +11,8 @@ import {
   type FileListing, type FilesGrant, type FilesGranted, type PrivacyCheck, type FilesMode, type FilesScope, type FileShare, type Transfer,
 } from "./files";
 import { isLinkError, PROTOCOL, refusal, type Session, type Viewer } from "./remote";
+import type { LiveItem, LiveSegment, LiveSummary } from "./meeting-live";
+import { PreviewLibrary } from "./meeting-library-sample";
 import claudeIcon from "./assets/apps/claude.svg";
 import notesIcon from "./assets/apps/notes.svg";
 import safariIcon from "./assets/apps/safari.svg";
@@ -313,11 +315,49 @@ export type MeetingsState = {
   reason: "processor" | "systemVersion" | "system" | null;
   detecting: boolean;
   recording: { id: string; seconds: number; paused: boolean; warning: string | null } | null;
-  models: { transcription: MeetingsModelState; local: MeetingsModelState };
+  models: { transcription: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState };
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists. */
   vault: { exists: boolean; locked: boolean; recovery: boolean };
 };
+/** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
+export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
+/** A meeting as a line of the library (`meetings::model::Item`). Its text came from a meeting, so the view shows it as text only. */
+export type MeetingItem = {
+  id: string; title: string; startedAt: number; seconds: number; app: string | null; folder: string | null; tags: string[]; people: string[];
+  /** Something waits for the person, such as voices without a name. */
+  waiting: boolean; tasks: MeetingTask[];
+};
+export type MeetingFolder = { id: string; name: string; parent: string | null };
+export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]; tags: string[] };
+/** The filters behind the funnel icon. Times are seconds since the Unix epoch. */
+export type MeetingFilter = { folder?: string; tag?: string; person?: string; from?: number; to?: number };
+/** A change to a meeting. A field that is left out stays. An empty `folder` takes the meeting out of its folder. */
+export type MeetingChange = {
+  title?: string; folder?: string; tags?: string[]; people?: string[]; notes?: string;
+  /** The summary as the person edited it (Tiptap JSON). Empty goes back to the summary of the model. */
+  summaryDoc?: string; tasks?: MeetingTask[];
+  /** The edits go, and the items come from the summary of the model again. */
+  resetSummary?: boolean;
+};
+export type MeetingPicture = { id: number; atMs: number; mime: string };
+/** A meeting with everything the document shows (`meetings::vault::Meeting`). */
+export type MeetingDocument = MeetingItem & {
+  /** Only the summary is kept: the transcript and the pictures are gone. */
+  summaryOnly: boolean;
+  segments: LiveSegment[];
+  summary: LiveSummary | null;
+  summaryDoc: string | null;
+  /** The person edited the summary or its items. */
+  edited: boolean;
+  notes: string;
+  pictures: MeetingPicture[];
+  marks: number[];
+};
+export type SearchHit = { item: MeetingItem; kind: "title" | "properties" | "summary" | "notes" | "transcript"; snippet: string; segment: number | null; meaning: boolean };
+/** `meaning` says the query was also read by meaning, and `pending` how many meetings wait for the index. */
+export type SearchAnswer = { hits: SearchHit[]; meaning: boolean; pending: number };
+export type { LiveItem, LiveSegment, LiveSummary };
 /** A voice that this device knows. Its name came from the person or from a meeting, so it is shown as text only. */
 export type MeetingVoice = { id: string; name: string };
 export type ActivityAccessibility = "granted" | "required" | "unsupported" | "unavailable";
@@ -856,6 +896,31 @@ let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 /** When the sample download of the local model began, and whether the model is there. `?meetings=models-ready` has it already. */
 let previewLocalStarted: number | undefined;
 let previewLocalDone = false;
+let previewEmbeddingStarted: number | undefined;
+let previewEmbeddingDone = false;
+/** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting. */
+let previewMeetings: PreviewLibrary | undefined;
+let previewLocked = previewQuery.get("meetings") === "locked";
+const previewLibrary = (): PreviewLibrary => {
+  if (!previewMeetings) {
+    previewMeetings = new PreviewLibrary();
+    if (previewQuery.get("meetings") === "empty") previewMeetings.meetings = [];
+  }
+  return previewMeetings;
+};
+const previewLibraryOpen = (): PreviewLibrary => {
+  if (previewLocked) throw "meetingsLocked";
+  return previewLibrary();
+};
+function previewEmbeddingModel(): MeetingsModelState {
+  const bytes = 333_590_944;
+  if (previewEmbeddingStarted !== undefined) {
+    const done = Math.min(1, (Date.now() - previewEmbeddingStarted) / 2000);
+    if (done >= 1) { previewEmbeddingDone = true; previewEmbeddingStarted = undefined; }
+    else return { status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
+  }
+  return previewEmbeddingDone || previewQuery.get("meetings") === "models-ready" ? { status: "ready", bytes, done: bytes, error: null } : { status: "missing", bytes, done: 0, error: null };
+}
 const previewLocalSeconds = 3;
 function previewPlanState(): MeetingsPlans {
   if (previewFlow && Date.now() - previewFlow.startedAt >= 4000) {
@@ -1888,11 +1953,12 @@ export const desktop = {
     return {
       supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
       recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
-      vault: { exists: false, locked: false, recovery: previewRecovery },
+      vault: { exists: true, locked: previewLocked, recovery: previewRecovery },
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
         transcription: { status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },
         local: previewLocalModel(),
+        embedding: previewEmbeddingModel(),
       },
       plans: previewPlanState(),
     };
@@ -1909,10 +1975,11 @@ export const desktop = {
     previewGate("stopMeetingRecording");
     previewRecording = undefined;
   },
-  async downloadMeetingModel(model: "transcription" | "local"): Promise<void> {
+  async downloadMeetingModel(model: "transcription" | "local" | "embedding"): Promise<void> {
     if (native) return call("downloadMeetingModel", { model });
     previewGate("downloadMeetingModel");
     if (model === "local") previewLocalStarted = Date.now();
+    if (model === "embedding") previewEmbeddingStarted = Date.now();
   },
   /** Asks the engine of the settings one short question. Answers how long it took, in milliseconds. */
   async testMeetingEngine(): Promise<{ millis: number }> {
@@ -1952,14 +2019,67 @@ export const desktop = {
   /** Opens the vault: Touch ID or the account password when Settings ask for it. */
   async unlockMeetings(): Promise<void> {
     if (native) return call("unlockMeetings");
+    previewLocked = false;
   },
   async lockMeetings(): Promise<void> {
     if (native) return call("lockMeetings");
+    previewLocked = true;
   },
   /** Opens a vault whose key is gone from the Keychain, with the 24 words of its recovery phrase. */
   async recoverMeetings(phrase: string): Promise<void> {
     if (native) return call("recoverMeetings", { phrase });
     previewGate("recoverMeetings");
+    previewLocked = false;
+  },
+  /** The meetings that the filter keeps, newest first, with the folders and the tags. A locked vault answers `meetingsLocked`. */
+  async listMeetings(filter: MeetingFilter = {}): Promise<MeetingLibrary> {
+    if (native) return call("listMeetings", { filter });
+    previewGate("listMeetings");
+    return previewLibraryOpen().list(filter);
+  },
+  async getMeeting(id: string): Promise<MeetingDocument> {
+    if (native) return call("getMeeting", { id });
+    previewGate("getMeeting");
+    return previewLibraryOpen().get(id);
+  },
+  /** One search over words and meaning. An empty query finds nothing. */
+  async searchMeetings(query: string, filter: MeetingFilter = {}): Promise<SearchAnswer> {
+    if (native) return call("searchMeetings", { query, filter });
+    previewGate("searchMeetings");
+    if (query.trim() === "") return { hits: [], meaning: false, pending: 0 };
+    return previewLibraryOpen().search(query, filter, previewEmbeddingModel().status === "ready");
+  },
+  async updateMeeting(id: string, change: MeetingChange): Promise<void> {
+    if (native) return call("updateMeeting", { id, change });
+    previewGate("updateMeeting");
+    previewLibraryOpen().update(id, change);
+  },
+  async deleteMeeting(id: string): Promise<void> {
+    if (native) return call("deleteMeeting", { id });
+    previewGate("deleteMeeting");
+    previewLibraryOpen().delete(id);
+  },
+  async keepOnlyMeetingSummary(id: string): Promise<void> {
+    if (native) return call("keepOnlyMeetingSummary", { id });
+    previewGate("keepOnlyMeetingSummary");
+    previewLibraryOpen().keepOnlySummary(id);
+  },
+  /** Replaces the tree of folders. A meeting whose folder is gone goes back to Recientes. */
+  async saveMeetingFolders(folders: MeetingFolder[]): Promise<void> {
+    if (native) return call("saveMeetingFolders", { folders });
+    previewGate("saveMeetingFolders");
+    previewLibraryOpen().saveFolders(folders);
+  },
+  /** Puts the summary of a meeting on the pasteboard as text that clipboard managers skip. The app builds the text. */
+  async copyMeeting(id: string, language: Language): Promise<void> {
+    if (native) return call("copyMeeting", { id, language });
+    previewGate("copyMeeting");
+  },
+  /** Asks where to save in the system's dialog, then writes the meeting there as Markdown. Answers whether a file was written. */
+  async exportMeeting(id: string, language: Language): Promise<boolean> {
+    if (native) return !!(await call("exportMeeting", { id, language }));
+    previewGate("exportMeeting");
+    return true;
   },
   async listMeetingVoices(): Promise<MeetingVoice[]> {
     if (native) return call("listMeetingVoices");

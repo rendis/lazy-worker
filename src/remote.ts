@@ -47,7 +47,7 @@ const localOnly = new Set([
   "getMeetingsState", "startMeetingRecording", "stopMeetingRecording", "pauseMeetingRecording", "markMeetingMoment",
   "getMeetingLive", "setMeetingWindow", "showMeetingWindow", "hideMeetingWindow", "openMeetingInApp",
   "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "testMeetingEngine", "startMeetingPlanSignIn", "cancelMeetingPlanSignIn", "signOutMeetingPlan", "updateMeetingSummary", "downloadMeetingModel",
-  "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary",
+  "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "saveMeetingFolders", "copyMeeting", "exportMeeting",
   "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker",
 ]);
 /**

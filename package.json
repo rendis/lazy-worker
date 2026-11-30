@@ -15,6 +15,9 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
+    "@tiptap/core": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
     "lucide": "^0.577.0"
   },
   "devDependencies": {

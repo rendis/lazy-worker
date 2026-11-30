@@ -124,3 +124,26 @@ export function formatLimit(seconds: number): string {
   if (total >= MINUTE && total % MINUTE === 0) return `${total / MINUTE} min`;
   return `${total} s`;
 }
+
+/** The hour and minute of a moment, such as `10:00`. It has 5 characters. */
+export function formatHourMinute(epochSeconds: number, locale: string): string {
+  return new Date(epochSeconds * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+/** A day without the year, such as `28 nov`. Its longest text has 7 characters (`28 sept`) in Spanish. */
+export function formatShortDay(epochSeconds: number, locale: string): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString(locale, { day: "numeric", month: "short" });
+}
+
+/** When a meeting started, such as `28 nov 2026 · 10:00`. Its longest text has 20 characters (`28 sept 2026 · 10:00`). */
+export function formatMeetingDate(epochSeconds: number, locale: string): string {
+  const day = new Date(epochSeconds * 1000).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+  return `${day} · ${formatHourMinute(epochSeconds, locale)}`;
+}
+
+/** How long a meeting lasted: `45 min`, or `1 h 05 min` from one hour on. A meeting never shows less than `1 min`. Its longest text has 11 characters (`23 h 59 min`): reserve `MEETING_LENGTH_WIDTH`. */
+export function formatMeetingLength(seconds: number): string {
+  const minutes = Math.max(1, Math.round(whole(seconds) / MINUTE));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${pad(minutes % 60)} min`;
+}
+export const MEETING_LENGTH_WIDTH = 11;
