@@ -349,6 +349,8 @@ impl Host for MeetingHost {
 
     fn changed(&self) {
         crate::tray::refresh(&self.0);
+        // The floating window opens with a recording and stays a while after it.
+        crate::meetings::floating::sync(&self.0);
     }
 }
 

@@ -76,6 +76,11 @@ fn reveal(app: &AppHandle, label: &str, creation: Option<u64>) {
     if label == "main" && crate::presentation::is_hidden(app) {
         return;
     }
+    // The floating window of a meeting shows without taking focus, and the app stays where it was.
+    if label == crate::meetings::floating::LABEL {
+        crate::meetings::floating::present(app);
+        return;
+    }
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.show();
         let _ = window.set_focus();

@@ -1,0 +1,702 @@
+//! The floating window of a recording (stage S4): a small window over the call that shows the live transcript, the
+//! running summary, or both, and the controls of the recording.
+//!
+//! - It is a Tauri window of its own, `meeting-floating`, with its page `floating.html` (not the panel's page), so it
+//!   shows meeting content only here and in the panel. It is made through the rules of `reveal` (hidden, `created`
+//!   before it is built) and shows through `reveal::present`, which never takes focus.
+//! - Everything that keeps the page from leaving a trace is in `OPTIONS` and in the adapter of `platform::FloatingWindow`:
+//!   the web view has no persistent store (`incognito`), the system never saves the window for restoring, its title is
+//!   the fixed `TITLE`, it never takes focus, floats on every Space, and cannot be captured while "hide if the screen
+//!   is recorded" is on (`protect`). A test pins `OPTIONS` (`p7-webview/RESULTS.md`).
+//! - The window opens when a recording starts and closes `END_SHOW` after it ends, where and as big as the person left
+//!   it (`meeting-window.json`: only geometry, never content). "Ocultar" hides it while the recording goes on, and the
+//!   menu bar item brings it back. A capture of the screen hides it (`cover`, driven by `presentation`).
+//! - Content reaches it as events (`meeting-transcript`, `meeting-summary`) and one read (`live`). A window that
+//!   controls another device never gets either: those requests are Local-only.
+
+use super::{
+    settings::FloatingMode,
+    vault::Segment,
+    Recording,
+};
+use crate::{
+    platform::{self, Look, Native},
+    reveal, Controller,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{
+    window::Color, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
+
+pub const LABEL: &str = "meeting-floating";
+const PAGE: &str = "floating.html";
+/// The title of the window. It never holds content: the system shows it in Mission Control and window lists.
+pub const TITLE: &str = "Lazy Worker";
+const FILE: &str = "meeting-window.json";
+/// The event that tells the page which material it got.
+const EVENT: &str = "meeting-window";
+/// How long the window stays after the recording ends, for "Reunión guardada" and "Ver reunión".
+const END_SHOW: Duration = Duration::from_secs(20);
+/// How long the window must stay where it is before it is saved and snapped.
+const SETTLE: Duration = Duration::from_millis(400);
+/// A corner closer than this many points pulls the window in, and the margin it keeps from the edges.
+const SNAP: f64 = 48.0;
+const MARGIN: f64 = 14.0;
+
+/// What the window is made with. `incognito` keeps the web view off the disk, and the rest keeps it out of the way.
+/// The system never saves it for restoring (`restorable = false` in the adapter).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Options {
+    pub incognito: bool,
+    pub focusable: bool,
+    pub always_on_top: bool,
+    pub all_workspaces: bool,
+    pub decorations: bool,
+    pub resizable: bool,
+    pub transparent: bool,
+    pub skip_taskbar: bool,
+    pub title: &'static str,
+}
+
+pub const OPTIONS: Options = Options {
+    incognito: true,
+    focusable: false,
+    always_on_top: true,
+    all_workspaces: true,
+    decorations: false,
+    resizable: true,
+    transparent: true,
+    skip_taskbar: true,
+    title: TITLE,
+};
+
+/// The three sizes of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Size {
+    /// Tall enough to read both columns.
+    #[default]
+    Expanded,
+    /// The last five turns.
+    Compact,
+    /// A pill: the red dot, the timer and a small waveform.
+    Minimal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+struct Dims {
+    width: f64,
+    height: f64,
+}
+
+impl Size {
+    fn standard(self) -> Dims {
+        match self {
+            Self::Expanded => Dims { width: 660.0, height: 420.0 },
+            Self::Compact => Dims { width: 340.0, height: 400.0 },
+            Self::Minimal => Dims { width: 200.0, height: 46.0 },
+        }
+    }
+
+    /// The least the window can be so its controls and words keep their lines.
+    fn least(self) -> Dims {
+        match self {
+            Self::Expanded => Dims { width: 500.0, height: 280.0 },
+            Self::Compact => Dims { width: 280.0, height: 220.0 },
+            Self::Minimal => Dims { width: 150.0, height: 40.0 },
+        }
+    }
+}
+
+/// The part of a screen where a window may sit, in logical points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Area {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// What is kept between recordings: where the window was, its size, and how big each size was.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+struct Saved {
+    x: Option<f64>,
+    y: Option<f64>,
+    size: Size,
+    expanded: Option<Dims>,
+    compact: Option<Dims>,
+    minimal: Option<Dims>,
+}
+
+impl Saved {
+    fn read(path: &Path) -> Self {
+        std::fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+    }
+
+    fn dims(&self, size: Size) -> Option<Dims> {
+        match size {
+            Size::Expanded => self.expanded,
+            Size::Compact => self.compact,
+            Size::Minimal => self.minimal,
+        }
+    }
+
+    fn set_dims(&mut self, size: Size, dims: Dims) {
+        match size {
+            Size::Expanded => self.expanded = Some(dims),
+            Size::Compact => self.compact = Some(dims),
+            Size::Minimal => self.minimal = Some(dims),
+        }
+    }
+}
+
+/// Writes the geometry through the private file helper of the platform: mode 0600, no content in it.
+fn write(path: &Path, saved: &Saved) {
+    let Ok(data) = serde_json::to_vec(saved) else { return };
+    if let Ok(mut file) = platform::open_private(path, false) {
+        let _ = file.set_len(0);
+        let _ = file.write_all(&data);
+    }
+}
+
+/// The saved size of a size, between its least and the screen.
+fn fit(size: Size, saved: Option<Dims>, area: Area) -> Dims {
+    let wanted = saved.unwrap_or_else(|| size.standard());
+    let least = size.least();
+    Dims { width: wanted.width.min(area.width).max(least.width), height: wanted.height.min(area.height).max(least.height) }
+}
+
+/// Moves a window back inside the area, then pulls it into a corner that it is close to.
+fn place(position: (f64, f64), dims: Dims, area: Area) -> (f64, f64) {
+    let left = area.x + MARGIN;
+    let top = area.y + MARGIN;
+    let right = (area.x + area.width - dims.width - MARGIN).max(left);
+    let bottom = (area.y + area.height - dims.height - MARGIN).max(top);
+    let (mut x, mut y) = (position.0.clamp(area.x, (area.x + area.width - dims.width).max(area.x)), position.1.clamp(area.y, (area.y + area.height - dims.height).max(area.y)));
+    let near_x = if (x - left).abs() <= (right - x).abs() { left } else { right };
+    let near_y = if (y - top).abs() <= (bottom - y).abs() { top } else { bottom };
+    if (x - near_x).abs() <= SNAP && (y - near_y).abs() <= SNAP {
+        (x, y) = (near_x, near_y);
+    }
+    (x, y)
+}
+
+/// The corner of a screen where the window opens when it has never been moved: the top right.
+fn first_position(dims: Dims, area: Area) -> (f64, f64) {
+    ((area.x + area.width - dims.width - MARGIN).max(area.x), area.y + MARGIN + 28.0)
+}
+
+/// What the periodic check does about the window.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Open,
+    Close,
+    Nothing,
+}
+
+/// A window opens for a recording that the person did not hide it for, and closes `END_SHOW` after the recording ends.
+fn decide(recording: Option<&str>, open: bool, hidden_for: Option<&str>, ended_for: Option<Duration>) -> Step {
+    match (recording, open) {
+        (Some(id), false) if hidden_for != Some(id) => Step::Open,
+        (None, true) if ended_for.is_some_and(|ended| ended >= END_SHOW) => Step::Close,
+        _ => Step::Nothing,
+    }
+}
+
+/// What the page shows about its own window.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowState {
+    pub look: Option<Look>,
+    pub size: Size,
+    pub mode: FloatingMode,
+}
+
+struct Inner {
+    hidden_for: Option<String>,
+    ended_since: Option<Instant>,
+    look: Option<Look>,
+    size: Size,
+    mode: FloatingMode,
+    saved: Saved,
+    covered: bool,
+    protected: bool,
+}
+
+impl Default for Inner {
+    fn default() -> Self {
+        Self { hidden_for: None, ended_since: None, look: None, size: Size::default(), mode: FloatingMode::default(), saved: Saved::default(), covered: false, protected: true }
+    }
+}
+
+/// The state of the window, kept by the app.
+#[derive(Default)]
+pub struct Floating {
+    inner: Mutex<Inner>,
+    /// Each move or resize gets a number, and only the last one of a drag settles.
+    settles: AtomicU64,
+}
+
+fn state(app: &AppHandle) -> Arc<Floating> {
+    app.state::<Arc<Floating>>().inner().clone()
+}
+
+fn window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window(LABEL)
+}
+
+fn area(app: &AppHandle, window: Option<&WebviewWindow>) -> Area {
+    let monitor = window
+        .and_then(|window| window.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .or_else(|| app.get_webview_window("main").and_then(|main| main.current_monitor().ok().flatten()));
+    match monitor {
+        Some(monitor) => {
+            let scale = monitor.scale_factor();
+            let (position, size) = (monitor.work_area().position.to_logical::<f64>(scale), monitor.work_area().size.to_logical::<f64>(scale));
+            Area { x: position.x, y: position.y, width: size.width, height: size.height }
+        }
+        None => Area { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 },
+    }
+}
+
+/// The window state that the page reads.
+pub fn window_state(app: &AppHandle) -> WindowState {
+    let floating = state(app);
+    let inner = floating.inner.lock().unwrap();
+    WindowState { look: inner.look, size: inner.size, mode: inner.mode }
+}
+
+/// Runs `run` with the native window, on the thread that owns windows.
+fn with_native(window: &WebviewWindow, run: impl FnOnce(Native) + Send + 'static) {
+    let _ = platform::with_native(window, run);
+}
+
+/// Shows the window at the front, without focus, unless a capture or the person hides it.
+pub fn present(app: &AppHandle) {
+    let Some(window) = window(app) else { return };
+    let floating = state(app);
+    let hidden = {
+        let inner = floating.inner.lock().unwrap();
+        inner.covered || inner.hidden_for.is_some()
+    };
+    if hidden {
+        return;
+    }
+    let system = app.state::<platform::System>().floating_window.clone();
+    with_native(&window, move |native| {
+        let _ = system.present(native, true);
+    });
+}
+
+fn conceal(app: &AppHandle) {
+    let Some(window) = window(app) else { return };
+    let system = app.state::<platform::System>().floating_window.clone();
+    with_native(&window, move |native| {
+        let _ = system.present(native, false);
+    });
+}
+
+/// "Ocultar": the window goes away and the recording goes on.
+pub fn hide(app: &AppHandle) {
+    let id = app.state::<Controller>().lock().ok().and_then(|tools| tools.meetings.recorder().recording()).map(|recording| recording.id);
+    state(app).inner.lock().unwrap().hidden_for = id.or(Some(String::new()));
+    conceal(app);
+}
+
+/// The window comes back: from the menu bar, or from the panel. A window that was closed opens again.
+pub fn show(app: &AppHandle) {
+    state(app).inner.lock().unwrap().hidden_for = None;
+    if window(app).is_some() {
+        present(app);
+    } else {
+        sync(app);
+    }
+}
+
+/// Whether the person hid a window that is still there, so the menu bar offers to show it.
+pub fn hidden(app: &AppHandle) -> bool {
+    window(app).is_some() && state(app).inner.lock().unwrap().hidden_for.is_some()
+}
+
+/// A capture of the screen hides the window, and the end of it shows the window again.
+pub fn cover(app: &AppHandle, covered: bool) {
+    state(app).inner.lock().unwrap().covered = covered;
+    if covered {
+        conceal(app);
+    } else {
+        present(app);
+    }
+}
+
+/// Whether the window can be captured by the system. With "hide if the screen is recorded" on it cannot.
+pub fn protect(app: &AppHandle, protect: bool) {
+    let floating = state(app);
+    {
+        let mut inner = floating.inner.lock().unwrap();
+        if inner.protected == protect {
+            return;
+        }
+        inner.protected = protect;
+    }
+    if let Some(window) = window(app) {
+        let _ = window.set_content_protected(protect);
+    }
+}
+
+/// Closes the window.
+pub fn close(app: &AppHandle) {
+    if let Some(window) = window(app) {
+        let _ = window.destroy();
+    }
+    let floating = state(app);
+    let mut inner = floating.inner.lock().unwrap();
+    inner.ended_since = None;
+    inner.hidden_for = None;
+}
+
+/// Opens or closes the window for the recording that runs, and keeps it for a while after the recording ends. The app
+/// calls it when the recording changes and once a second.
+pub fn sync(app: &AppHandle) {
+    // A busy app is read again at the next tick: a recording that cannot be read now is not one that ended.
+    let controller = app.state::<Controller>();
+    let Ok(tools) = controller.try_lock() else { return };
+    let recording = tools.meetings.recorder().recording().map(|recording| recording.id);
+    drop(tools);
+    let floating = state(app);
+    let open = window(app).is_some();
+    let step = {
+        let mut inner = floating.inner.lock().unwrap();
+        match (&recording, open) {
+            (Some(_), _) => inner.ended_since = None,
+            (None, true) => {
+                inner.ended_since.get_or_insert_with(Instant::now);
+            }
+            (None, false) => inner.ended_since = None,
+        }
+        decide(recording.as_deref(), open, inner.hidden_for.as_deref(), inner.ended_since.map(|since| since.elapsed()))
+    };
+    match step {
+        Step::Open => {
+            if let Err(error) = open_window(app) {
+                eprintln!("Could not open the meeting window: {error}");
+            }
+        }
+        Step::Close => close(app),
+        Step::Nothing => {}
+    }
+}
+
+fn theme(chosen: crate::preferences::Theme) -> Option<Theme> {
+    use crate::preferences::Theme as Chosen;
+    match chosen {
+        Chosen::Dark => Some(Theme::Dark),
+        Chosen::Light => Some(Theme::Light),
+        Chosen::System => None,
+    }
+}
+
+/// Builds the window, hidden, and dresses it. It shows when its page has painted (`reveal`).
+fn open_window(app: &AppHandle) -> Result<(), String> {
+    let preferences = app.state::<Controller>().lock().map(|tools| tools.activity.preferences()).unwrap_or_default();
+    let settings = preferences.meetings.clone();
+    let floating = state(app);
+    let path = app.path().app_config_dir().ok().map(|directory| directory.join(FILE));
+    let (saved, protected) = {
+        let mut inner = floating.inner.lock().unwrap();
+        inner.saved = path.as_deref().map(Saved::read).unwrap_or_default();
+        inner.size = inner.saved.size;
+        // Both columns need the room of the expanded size: a smaller one opens on the transcript.
+        inner.mode = if inner.size != Size::Expanded && settings.floating_mode == FloatingMode::Both { FloatingMode::Text } else { settings.floating_mode };
+        inner.look = None;
+        inner.covered = false;
+        inner.protected = settings.hide_on_capture;
+        (inner.saved, inner.protected)
+    };
+    let area = area(app, None);
+    let size = saved.size;
+    let dims = fit(size, saved.dims(size), area);
+    let (x, y) = match (saved.x, saved.y) {
+        (Some(x), Some(y)) => place((x, y), dims, area),
+        _ => first_position(dims, area),
+    };
+    let least = size.least();
+    let language = if crate::preferences::speaks_spanish(preferences.language) { "es" } else { "en" };
+    // The window shows when its page has painted. It is built before anything can report.
+    reveal::created(app, LABEL);
+    let theme = theme(preferences.theme);
+    let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(format!("{PAGE}?lang={language}").into()))
+        .title(OPTIONS.title)
+        .inner_size(dims.width, dims.height)
+        .min_inner_size(least.width, least.height)
+        .position(x, y)
+        .decorations(OPTIONS.decorations)
+        .resizable(OPTIONS.resizable)
+        .transparent(OPTIONS.transparent)
+        .always_on_top(OPTIONS.always_on_top)
+        .visible_on_all_workspaces(OPTIONS.all_workspaces)
+        .skip_taskbar(OPTIONS.skip_taskbar)
+        .focusable(OPTIONS.focusable)
+        .focused(false)
+        .accept_first_mouse(true)
+        .incognito(OPTIONS.incognito)
+        .content_protected(protected)
+        .visible(false)
+        // The glass material is the canvas, so the first frame is clear.
+        .background_color(Color(0, 0, 0, 0));
+    if let Some(theme) = theme {
+        builder = builder.theme(Some(theme));
+    }
+    let window = builder.build().map_err(|error| error.to_string())?;
+    let (handle, floating_system) = (app.clone(), app.state::<platform::System>().floating_window.clone());
+    with_native(&window, move |native| {
+        // AppKit refuses these calls off the main thread; the closure runs on it.
+        let look = floating_system.float(native).unwrap_or(Look::Plain);
+        let floating = state(&handle);
+        floating.inner.lock().unwrap().look = Some(look);
+        let _ = handle.emit_to(LABEL, EVENT, window_state(&handle));
+    });
+    follow(&window, path);
+    Ok(())
+}
+
+/// Keeps what the person does to the window: where it is and how big, snapped to a corner when it is close to one.
+fn follow(window: &WebviewWindow, path: Option<PathBuf>) {
+    let (app, target) = (window.app_handle().clone(), window.clone());
+    window.on_window_event(move |event| {
+        let settle = matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
+        if !settle {
+            return;
+        }
+        let floating = state(&app);
+        let number = floating.settles.fetch_add(1, Ordering::SeqCst) + 1;
+        let (app, target, path) = (app.clone(), target.clone(), path.clone());
+        thread::spawn(move || {
+            thread::sleep(SETTLE);
+            let floating = state(&app);
+            if floating.settles.load(Ordering::SeqCst) != number {
+                return;
+            }
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || settled(&handle, &target, path.as_deref()));
+        });
+    });
+}
+
+/// The window stopped moving: keep it inside the screen, pull it into a close corner, and save where it is.
+fn settled(app: &AppHandle, window: &WebviewWindow, path: Option<&Path>) {
+    let Ok(scale) = window.scale_factor() else { return };
+    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else { return };
+    let (position, size) = (position.to_logical::<f64>(scale), size.to_logical::<f64>(scale));
+    let dims = Dims { width: size.width, height: size.height };
+    let area = area(app, Some(window));
+    let (x, y) = place((position.x, position.y), dims, area);
+    if (x - position.x).abs() > 0.5 || (y - position.y).abs() > 0.5 {
+        let _ = window.set_position(LogicalPosition::new(x, y));
+    }
+    let floating = state(app);
+    let saved = {
+        let mut inner = floating.inner.lock().unwrap();
+        let size = inner.size;
+        inner.saved.x = Some(x);
+        inner.saved.y = Some(y);
+        inner.saved.size = size;
+        inner.saved.set_dims(size, dims);
+        inner.saved
+    };
+    if let Some(path) = path {
+        write(path, &saved);
+    }
+}
+
+/// The page chose a mode, a size, or both. A new size gives the window the size it had last time.
+pub fn set_layout(app: &AppHandle, mode: Option<FloatingMode>, size: Option<Size>) -> WindowState {
+    let floating = state(app);
+    let changed = {
+        let mut inner = floating.inner.lock().unwrap();
+        if let Some(mode) = mode {
+            inner.mode = mode;
+        }
+        let changed = size.filter(|&size| size != inner.size);
+        if let Some(size) = changed {
+            inner.size = size;
+        }
+        changed.map(|size| (size, inner.saved))
+    };
+    if let (Some((size, saved)), Some(window)) = (changed, window(app)) {
+        let handle = app.clone();
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let area = area(&handle, Some(&target));
+            let dims = fit(size, saved.dims(size), area);
+            let least = size.least();
+            // The least first, so a window that is smaller than the old least can shrink.
+            let _ = target.set_min_size(Some(LogicalSize::new(least.width.min(dims.width), least.height.min(dims.height))));
+            let _ = target.set_size(LogicalSize::new(dims.width, dims.height));
+            let _ = target.set_min_size(Some(LogicalSize::new(least.width, least.height)));
+            // The window keeps its top left corner, and stays inside the screen.
+            if let (Ok(scale), Ok(position)) = (target.scale_factor(), target.outer_position()) {
+                let position = position.to_logical::<f64>(scale);
+                let (x, y) = place((position.x, position.y), dims, area);
+                let _ = target.set_position(LogicalPosition::new(x, y));
+            }
+        });
+    }
+    window_state(app)
+}
+
+/// A line of the transcript, as the live views get it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Live {
+    recording: Option<Recording>,
+    window: WindowState,
+    segments: Vec<Segment>,
+    summary: Option<Value>,
+    marks: Vec<u64>,
+    notes: String,
+}
+
+/// What the live views need when they open: the recording, the lines and the summary so far, the marks and the notes.
+/// Later changes arrive as events.
+pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
+    let (recording, vault) = {
+        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        (tools.meetings.recorder().recording(), tools.meetings.vault())
+    };
+    let window = window_state(app);
+    let Some(current) = recording else {
+        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), summary: None, marks: Vec::new(), notes: String::new() }).map_err(|_| "workerUnavailable");
+    };
+    let meeting = vault.read(&current.id)?;
+    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes })
+        .map_err(|_| "workerUnavailable")
+}
+
+/// "Abrir": brings the panel forward on the meeting. The panel listens for the event and opens it.
+pub fn open_in_app(app: &AppHandle, id: &str) -> Result<(), &'static str> {
+    let main = app.get_webview_window("main").ok_or("workerUnavailable")?;
+    reveal::show(&main).map_err(|_| "workerUnavailable")?;
+    let _ = app.emit_to("main", "meeting-open", json!({ "id": id }));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Area = Area { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 };
+
+    #[test]
+    fn the_window_keeps_no_trace_on_the_disk_and_no_content_in_its_title() {
+        // The options that p7 proved: no persistent web store, no saved restoration (the adapter), a fixed title.
+        assert_eq!(
+            OPTIONS,
+            Options {
+                incognito: true,
+                focusable: false,
+                always_on_top: true,
+                all_workspaces: true,
+                decorations: false,
+                resizable: true,
+                transparent: true,
+                skip_taskbar: true,
+                title: "Lazy Worker",
+            }
+        );
+        assert!(OPTIONS.title.chars().all(|c| c.is_ascii_alphabetic() || c == ' '));
+        // The page of the window never writes to web storage: the state lives in memory and the vault.
+        for source in [include_str!("../../../src/floating.ts"), include_str!("../../../src/meeting-live.ts")] {
+            for api in ["localStorage", "sessionStorage", "indexedDB", "caches.", "document.cookie", "history.pushState", "history.replaceState"] {
+                assert!(!source.contains(api), "the meeting page uses {api}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_geometry_file_holds_numbers_and_reads_back() {
+        let path = std::env::temp_dir().join(format!("lw-meeting-window-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut saved = Saved { x: Some(10.0), y: Some(30.0), ..Saved::default() };
+        saved.set_dims(Size::Compact, Dims { width: 300.0, height: 250.0 });
+        write(&path, &saved);
+        assert_eq!(Saved::read(&path), saved);
+        // A shorter file after a longer one leaves nothing of the old.
+        write(&path, &Saved::default());
+        assert_eq!(Saved::read(&path), Saved::default());
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(Saved::read(&path), Saved::default());
+    }
+
+    #[test]
+    fn a_saved_size_stays_between_its_least_and_the_screen() {
+        let huge = Some(Dims { width: 9000.0, height: 9000.0 });
+        let tiny = Some(Dims { width: 10.0, height: 10.0 });
+        assert_eq!(fit(Size::Expanded, huge, SCREEN), Dims { width: 1440.0, height: 875.0 });
+        assert_eq!(fit(Size::Expanded, tiny, SCREEN), Size::Expanded.least());
+        assert_eq!(fit(Size::Compact, None, SCREEN), Size::Compact.standard());
+    }
+
+    #[test]
+    fn a_window_near_a_corner_snaps_to_it_and_one_in_the_open_stays() {
+        let dims = Dims { width: 340.0, height: 400.0 };
+        // Near the top left corner.
+        assert_eq!(place((20.0, 50.0), dims, SCREEN), (MARGIN, SCREEN.y + MARGIN));
+        // Near the bottom right corner.
+        let (right, bottom) = (SCREEN.width - dims.width - MARGIN, SCREEN.y + SCREEN.height - dims.height - MARGIN);
+        assert_eq!(place((right - 20.0, bottom - 15.0), dims, SCREEN), (right, bottom));
+        // In the middle of the screen, nothing moves it.
+        assert_eq!(place((600.0, 300.0), dims, SCREEN), (600.0, 300.0));
+        // One that sits off the screen comes back inside.
+        let (x, y) = place((5000.0, -400.0), dims, SCREEN);
+        assert!(x + dims.width <= SCREEN.width && y >= SCREEN.y);
+        // Near an edge but not a corner: it stays.
+        assert_eq!(place((20.0, 300.0), dims, SCREEN), (20.0, 300.0));
+    }
+
+    #[test]
+    fn the_first_window_opens_at_the_top_right() {
+        let dims = Size::Expanded.standard();
+        let (x, y) = first_position(dims, SCREEN);
+        assert_eq!(x + dims.width + MARGIN, SCREEN.width);
+        assert!(y > SCREEN.y);
+    }
+
+    #[test]
+    fn the_window_opens_for_a_recording_and_closes_a_while_after_it_ends() {
+        // A recording with no window opens one, unless the person hid the window for that recording.
+        assert_eq!(decide(Some("a"), false, None, None), Step::Open);
+        assert_eq!(decide(Some("a"), false, Some("a"), None), Step::Nothing);
+        // A new recording is not the one that was hidden.
+        assert_eq!(decide(Some("b"), false, Some("a"), None), Step::Open);
+        // A window that exists stays while recording.
+        assert_eq!(decide(Some("a"), true, None, None), Step::Nothing);
+        // After the end it stays for "Reunión guardada" and then closes.
+        assert_eq!(decide(None, true, None, Some(Duration::from_secs(3))), Step::Nothing);
+        assert_eq!(decide(None, true, None, Some(END_SHOW)), Step::Close);
+        assert_eq!(decide(None, false, None, None), Step::Nothing);
+    }
+
+    #[test]
+    fn the_window_is_dressed_through_the_platform_and_shown_without_focus() {
+        use crate::platform::fake;
+        let system = fake::system();
+        let native = Native { window: std::ptr::null_mut(), view: std::ptr::null_mut() };
+        assert_eq!(system.floating_window.float(native).unwrap(), Look::Glass);
+        system.floating_window.present(native, true).unwrap();
+        system.floating_window.present(native, false).unwrap();
+    }
+}

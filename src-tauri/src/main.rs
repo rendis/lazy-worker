@@ -263,6 +263,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init());
     let app = builder
         .manage(reveal::Reveal::default())
+        .manage(Arc::new(meetings::floating::Floating::default()))
         .setup(|app| {
             let system = app.state::<platform::System>().inner().clone();
             let directory = app.path().app_config_dir()?;
@@ -347,15 +348,20 @@ fn main() {
                 transcription.set_events(Arc::new(move |event| {
                     // The summaries follow the transcription: a worker for each meeting.
                     followed.observe(&event);
-                    let _ = sender.emit_to("main", "meeting-transcript", event);
+                    // The panel and the floating window of the recording hear the same text.
+                    let _ = sender.emit_to("main", "meeting-transcript", &event);
+                    let _ = sender.emit_to(meetings::floating::LABEL, "meeting-transcript", event);
                 }));
                 // Lines that the formatting made go the way of the transcript, so a view replaces them by id.
                 summaries.set_events(Arc::new(move |event| match event {
                     meetings::summary::Event::Segments { meeting, segments } => {
-                        let _ = handle.emit_to("main", "meeting-transcript", meetings::transcribe::Event::Segments { meeting, segments });
+                        let event = meetings::transcribe::Event::Segments { meeting, segments };
+                        let _ = handle.emit_to("main", "meeting-transcript", &event);
+                        let _ = handle.emit_to(meetings::floating::LABEL, "meeting-transcript", event);
                     }
                     other => {
-                        let _ = handle.emit_to("main", "meeting-summary", other);
+                        let _ = handle.emit_to("main", "meeting-summary", &other);
+                        let _ = handle.emit_to(meetings::floating::LABEL, "meeting-summary", other);
                     }
                 }));
                 let recorder = tools.meetings.recorder();
@@ -481,6 +487,7 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 {
                     tray::refresh(&tray_app);
+                    meetings::floating::sync(&tray_app);
                     presentation::refresh(&tray_app);
                     single_instance::reopen_if_requested(&tray_app);
                 }

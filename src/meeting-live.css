@@ -1,0 +1,47 @@
+/* What the two live views share (the floating window and the live view of the panel): the speaker palette, the turns
+   of the transcript, and the running summary as a document. `speakerColor` in src/meeting-live.ts names these colors, so
+   a person has the same one in both. */
+:root {
+  --speaker-you: #7b4fe0;
+  --speaker-1: #2f7de1;
+  --speaker-2: #1f9d66;
+  --speaker-3: #d68a00;
+  --speaker-4: #e0457b;
+  --speaker-5: #139fb0;
+  --speaker-6: #e5603a;
+  --speaker-7: #7aa02b;
+  --speaker-8: #5a63d8;
+  --speaker-none: #8a96a3;
+}
+
+:root[data-theme="dark"] {
+  --speaker-you: #a98af5;
+  --speaker-1: #6aa5f2;
+  --speaker-2: #4fc18d;
+  --speaker-3: #f0b030;
+  --speaker-4: #f27fa5;
+  --speaker-5: #4fc4d3;
+  --speaker-6: #f1865f;
+  --speaker-7: #a3c85a;
+  --speaker-8: #8d94ee;
+  --speaker-none: #a3afba;
+}
+
+.turn { display: grid; gap: 2px; padding-block: 6px; }
+.turn-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.turn-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--speaker, var(--speaker-none)); }
+.turn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.turn-text { display: grid; gap: 2px; padding-inline-start: 17px; }
+.turn-line { position: relative; margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
+/* A marked moment keeps a thin bar at the side, in the color of the app. */
+.turn-line[data-marked]::before { content: ""; position: absolute; inset-block: 3px; inset-inline-start: -10px; width: 3px; border-radius: 2px; background: var(--choice, #9a5946); }
+
+.summary-section { display: grid; gap: 4px; padding-block: 6px; }
+.summary-section h3 { margin: 0; font-size: 1em; font-weight: 700; }
+.summary-section ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.summary-section li { display: flex; align-items: baseline; gap: 8px; line-height: 1.4; overflow-wrap: anywhere; }
+.summary-section li::before { content: ""; flex: none; align-self: center; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .55; }
+.summary-section li.summary-task::before { display: none; }
+.summary-section li .lucide { flex: none; align-self: center; width: 13px; height: 13px; opacity: .65; }
+.summary-detail { opacity: .7; white-space: nowrap; }
+.live-empty { margin: 0; opacity: .65; line-height: 1.4; }

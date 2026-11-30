@@ -4,6 +4,7 @@ import { fill, h, icon, labels, setAttribute, setText } from "./dom";
 import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
 import { mountEnginePicker } from "./meetings-engine";
+import { mountLiveView } from "./meeting-view";
 import { setHidden } from "./motion";
 import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
@@ -392,8 +393,20 @@ export function mountMeetings(host: Host) {
   });
   settingsCard.append(settingsTabs.bar, settingsTabs.panels);
 
-  const library = h("div", { class: "meetings-empty" },
+  const empty = h("div", { class: "meetings-empty" },
     icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"));
+  // While a meeting runs, the live view takes the place of the library ("En curso"). A window that controls another
+  // device never shows it: the live text belongs to the person at the device.
+  const live = mountLiveView({
+    translate: t,
+    language: host.language,
+    refreshIcons: host.refreshIcons,
+    recordingChanged: () => void api.refresh().catch(() => {}),
+    stop: () => desktop.stopMeetingRecording(),
+    fail: error => host.fail(error),
+    previewRecording: async () => (await desktop.getMeetingsState()).recording,
+  });
+  const library = h("div", { class: "meetings-library" }, live.root, empty);
   const settingsPanel = h("div", { class: "meetings-settings" }, settingsCard);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   settingsPanel.hidden = host.remote;
@@ -422,6 +435,9 @@ export function mountMeetings(host: Host) {
     recordTip.dataset.tipText = on ? "meetingsStopTip" : "meetingsRecordTip";
     setText(recordText, t(on ? "meetingsStop" : "meetingsRecord"));
     setAttribute(record, "aria-pressed", String(on));
+    const live_on = on && !host.remote;
+    empty.hidden = live_on;
+    live.show(live_on).catch((error: unknown) => host.fail(error));
   }
 
   record.addEventListener("click", () => {
@@ -460,6 +476,7 @@ export function mountMeetings(host: Host) {
       showRecording();
       settingsTabs.retranslate();
       tabs.retranslate();
+      live.retranslate();
       picker.retranslate();
       for (const apply of renders) apply();
       showSupport();

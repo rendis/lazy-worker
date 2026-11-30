@@ -1,0 +1,172 @@
+/* The floating window of a recording (src/floating.ts). It floats over a call, so it is clear: the material of the
+   system (Liquid Glass on macOS 26, the blurred material before) is drawn by the app behind this transparent page, and
+   `data-look` says which one it got. Nothing here needs the keyboard: the window never takes focus. */
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color-scheme: light;
+  --easing: cubic-bezier(.22, .7, .36, 1);
+  --motion-fast: .16s;
+  --motion-fade-in: .18s;
+  --radius: 16px;
+  --float-line: rgba(25, 52, 78, .16);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --float-line: rgba(238, 231, 216, .18);
+}
+
+html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
+body { color: var(--text); font-size: 14px; line-height: 1.4; -webkit-font-smoothing: antialiased; cursor: default; }
+/* Nothing in the window is selected or copied: the system's copy would put the rich text of the meeting on the
+   pasteboard (p7). The window has no copy action and no context menu. */
+.float, .float * { -webkit-user-select: none; user-select: none; }
+button { font: inherit; color: inherit; }
+
+.float {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .26);
+}
+
+/* With no material (a system without one), the window is solid. A browser preview fakes the blur. */
+.float[data-look="plain"] { background: var(--panel); box-shadow: inset 0 0 0 1px var(--float-line); }
+.float[data-look="glass"], .float[data-look="blur"] { background: rgba(255, 255, 255, .06); }
+:root[data-theme="dark"] .float[data-look="glass"], :root[data-theme="dark"] .float[data-look="blur"] { background: rgba(18, 22, 27, .14); }
+:root[data-preview] body { background: radial-gradient(circle at 20% 15%, #9ec3ea, transparent 55%), radial-gradient(circle at 85% 70%, #f0b8cf, transparent 55%), linear-gradient(135deg, #7ea3cf, #d9b9b4 60%, #e9d3a6); }
+:root[data-preview][data-theme="dark"] body { background: radial-gradient(circle at 20% 15%, #2c4a6b, transparent 55%), radial-gradient(circle at 85% 70%, #5a3550, transparent 55%), linear-gradient(135deg, #1d2a3a, #3a2d3a 60%, #3b3426); }
+:root[data-preview] .float[data-look="glass"], :root[data-preview] .float[data-look="blur"] {
+  background: rgba(250, 248, 244, .52);
+  -webkit-backdrop-filter: blur(26px) saturate(1.5);
+  backdrop-filter: blur(26px) saturate(1.5);
+}
+:root[data-preview][data-theme="dark"] .float[data-look="glass"], :root[data-preview][data-theme="dark"] .float[data-look="blur"] { background: rgba(30, 36, 43, .55); }
+
+/* --- The bar ------------------------------------------------------------------------------------------------------ */
+.float-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 8px 0 14px; border-bottom: 1px solid var(--float-line); }
+.float-rec { display: inline-flex; align-items: center; gap: 8px; flex: none; font-weight: 650; font-variant-numeric: tabular-nums; }
+.float-time { min-width: 7ch; }
+.float-dot { width: 10px; height: 10px; border-radius: 50%; background: #f03a2a; animation: float-pulse 2.4s ease-in-out infinite; }
+.float[data-paused="true"] .float-dot, .float[data-ended="true"] .float-dot { background: var(--secondary); animation: none; }
+@keyframes float-pulse { 50% { opacity: .45; } }
+
+.float-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--track); }
+.float-modes .float-button { border-radius: 999px; width: 30px; }
+.float-actions { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+
+.float-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  opacity: .82;
+  transition: background var(--motion-fast) var(--easing), opacity var(--motion-fast) var(--easing), color var(--motion-fast) var(--easing);
+}
+.float-button svg { width: 16px; height: 16px; }
+.float-button:hover:enabled { opacity: 1; background: var(--float-line); }
+.float-button:disabled { opacity: .35; cursor: default; }
+.float-button[aria-pressed="true"] { opacity: 1; background: var(--choice); color: var(--choice-ink); }
+/* A button that holds several icons shows the one for its state. The size button shows the size that a press goes to. */
+.float-button svg:not(:first-child) { display: none; }
+.float-button[data-paused="true"] svg:first-child { display: none; }
+.float-button[data-paused="true"] svg:nth-child(2) { display: block; }
+.float-button[data-next] svg { display: none; }
+.float-button[data-next="compact"] svg:nth-child(1), .float-button[data-next="expanded"] svg:nth-child(2), .float-button[data-next="minimal"] svg:nth-child(3) { display: block; }
+.float-button[data-done="true"] { color: var(--choice); opacity: 1; }
+.float-button[data-done="true"] svg { fill: currentColor; }
+
+/* The tip of a control: the name of what it does, below it. It also names the button for a screen reader. */
+.float-button[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 3;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--panel);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, -2px);
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--easing) 0s, transform var(--motion-fast) var(--easing) 0s;
+}
+.float-actions .float-button:last-child[data-tip]::after, .float-actions .float-button:nth-last-child(2)[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
+.float-button[data-tip]:hover::after, .float-button[data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .45s; }
+.float-actions .float-button:last-child[data-tip]:hover::after, .float-actions .float-button:nth-last-child(2)[data-tip]:hover::after { transform: translate(0, 0); }
+.float-heading-row .float-button[data-tip]::after { left: auto; right: 0; transform: translate(0, -2px); }
+.float-heading-row .float-button[data-tip]:hover::after { transform: translate(0, 0); }
+.float[data-size="minimal"] .float-button[data-tip]::after { display: none; }
+
+/* The controls show while the pointer is over the window, and for a few seconds when it opens. */
+.float-actions, .float-pill-actions { opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) var(--easing); }
+.float[data-hover] .float-actions, .float[data-hover] .float-pill-actions, .float:focus-within .float-actions { opacity: 1; pointer-events: auto; }
+.float[data-size="compact"] .float-modes { opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) var(--easing); }
+.float[data-size="compact"][data-hover] .float-modes { opacity: 1; pointer-events: auto; }
+
+/* --- The columns -------------------------------------------------------------------------------------------------- */
+.float-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.float[data-mode="both"] .float-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.float[data-mode="text"] [data-column="summary"], .float[data-mode="summary"] [data-column="text"] { display: none; }
+.float-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; padding: 12px 16px 14px; animation: float-in var(--motion-fade-in) var(--easing); }
+.float-column + .float-column { border-inline-start: 1px solid var(--float-line); }
+@keyframes float-in { from { opacity: 0; } }
+.float-heading { margin: 0 0 4px; font-size: 16px; font-weight: 800; }
+.float-heading-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.float-heading-row .float-button { align-self: center; margin-inline-start: auto; }
+.float-heading-row .float-button[data-busy="true"] svg { animation: float-spin 1s linear infinite; }
+@keyframes float-spin { to { transform: rotate(360deg); } }
+.float-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: italic; opacity: .65; }
+.float-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
+.float-scroll::-webkit-scrollbar { width: 7px; }
+.float-scroll::-webkit-scrollbar-track { background: transparent; }
+.float-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--float-line); }
+.float-status { margin: 6px 0 0; font-size: 12px; opacity: .78; }
+.float-status[hidden] { display: none; }
+
+/* Compact: only the turns, the oldest fading at the top. */
+.float[data-size="compact"] .float-column { padding-block-start: 6px; }
+.float[data-size="compact"] .float-column > .float-heading, .float[data-size="compact"] [data-column="summary"] .float-heading { display: none; }
+.float[data-size="compact"] .float-scroll { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30px); mask-image: linear-gradient(to bottom, transparent 0, #000 30px); }
+
+/* Minimal: a pill with the red dot, the time and a small waveform. */
+.float[data-size="minimal"] { grid-template-rows: minmax(0, 1fr); }
+.float[data-size="minimal"] .float-bar { border-bottom: 0; padding-inline: 16px 10px; }
+.float[data-size="minimal"] .float-body, .float[data-size="minimal"] .float-grip, .float[data-size="minimal"] .float-modes, .float[data-size="minimal"] .float-actions { display: none; }
+.float-wave { display: none; align-items: center; gap: 3px; height: 20px; margin-inline-start: auto; transition: opacity var(--motion-fast) var(--easing); }
+.float[data-size="minimal"] .float-wave { display: inline-flex; }
+.float[data-size="minimal"][data-hover] .float-wave { opacity: 0; }
+.float-wave span { width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .7; transform-origin: center; animation: float-wave 1.1s ease-in-out infinite alternate; }
+.float-wave span:nth-child(2n) { animation-delay: -.3s; }
+.float-wave span:nth-child(3n) { animation-delay: -.6s; }
+.float-wave span:nth-child(5n) { animation-delay: -.8s; }
+.float[data-paused="true"] .float-wave span, .float[data-ended="true"] .float-wave span { animation-play-state: paused; transform: scaleY(.18); }
+@keyframes float-wave { from { transform: scaleY(.2); } to { transform: scaleY(1); } }
+.float-pill-actions { position: absolute; inset-block: 0; inset-inline-end: 8px; display: none; align-items: center; gap: 2px; }
+.float[data-size="minimal"] .float-pill-actions { display: flex; }
+
+/* After the recording. */
+.float-saved { position: absolute; inset-inline: 10px; bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--panel); box-shadow: 0 6px 18px var(--shadow), inset 0 0 0 1px var(--float-line); font-weight: 650; animation: float-in var(--motion-fade-in) var(--easing); }
+.float-saved[hidden], .float[data-size="minimal"] .float-saved { display: none; }
+.float-view { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 11px; border: 0; border-radius: 8px; background: var(--choice); color: var(--choice-ink); font-weight: 650; cursor: pointer; }
+.float-view svg { width: 14px; height: 14px; }
+
+.float-grip { position: absolute; inset-inline-end: 5px; bottom: 5px; width: 12px; height: 12px; opacity: .4; pointer-events: none; background: linear-gradient(135deg, transparent 0 46%, currentColor 46% 54%, transparent 54% 66%, currentColor 66% 74%, transparent 74%); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

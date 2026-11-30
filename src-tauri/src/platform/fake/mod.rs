@@ -11,11 +11,13 @@ mod install;
 mod jobs;
 mod login_item;
 mod meeting_audio;
+mod meeting_window;
 mod meetings;
 mod notifier;
 mod power;
 mod processes;
 mod screen;
+mod screen_cover;
 mod secrets;
 mod session_activity;
 mod settings;
@@ -35,11 +37,13 @@ pub use install::Install;
 pub use jobs::Jobs;
 pub use login_item::LoginItem;
 pub use meeting_audio::{wav, wav_samples, MeetingAudio};
+pub use meeting_window::FloatingWindow;
 pub use meetings::MeetingSupport;
 pub use notifier::{Notifier, Posted};
 pub use power::Power;
 pub use processes::Processes;
 pub use screen::ScreenSharing;
+pub use screen_cover::ScreenCover;
 pub use secrets::Secrets;
 pub use session_activity::SessionActivity;
 pub use settings::SystemSettings;
@@ -74,6 +78,8 @@ pub fn system() -> System {
         settings: Arc::new(SystemSettings::default()),
         meeting_support: Arc::new(MeetingSupport::default()),
         meeting_audio: Arc::new(MeetingAudio::default()),
+        floating_window: Arc::new(FloatingWindow::default()),
+        screen_cover: Arc::new(ScreenCover::default()),
         transcriber: Arc::new(Transcriber::default()),
         language_model: Arc::new(LanguageModel::default()),
         verification: Arc::new(Verification::default()),

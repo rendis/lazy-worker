@@ -18,6 +18,7 @@
 pub mod capture;
 pub mod detect;
 pub mod engine;
+pub mod floating;
 pub mod model;
 pub mod models;
 pub mod recorder;
@@ -225,8 +226,11 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
             recorder_of(controller)?.answer(record);
             Ok(Value::Null)
         }
-        // S4: the mark.
-        MarkMeetingMoment => Err(NOT_YET),
+        // "Marcar": the moment reaches the summary.
+        MarkMeetingMoment => {
+            recorder_of(controller)?.mark()?;
+            Ok(Value::Null)
+        }
         // Engines. A call to a service waits for it, so it runs with no lock of the app held.
         TestMeetingEngine => {
             let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();

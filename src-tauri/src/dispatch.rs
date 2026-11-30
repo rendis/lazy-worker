@@ -475,6 +475,14 @@ pub enum Request {
     StopMeetingRecording,
     PauseMeetingRecording { paused: bool },
     MarkMeetingMoment,
+    /// What the live views open with: the recording, its lines and summary so far, the marks, the notes, and the window.
+    GetMeetingLive,
+    /// The floating window: the mode and the size that its page chose.
+    SetMeetingWindow { mode: Option<meetings::settings::FloatingMode>, size: Option<meetings::floating::Size> },
+    ShowMeetingWindow,
+    HideMeetingWindow,
+    /// "Abrir": the panel comes forward and opens the meeting.
+    OpenMeetingInApp { id: String },
     /// The answer to the prompt that detection shows: record this meeting, or not now.
     AnswerMeetingPrompt { record: bool },
     SaveMeetingsSettings { settings: meetings::Settings },
@@ -749,6 +757,11 @@ impl Request {
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
             | Self::MarkMeetingMoment
+            | Self::GetMeetingLive
+            | Self::SetMeetingWindow { .. }
+            | Self::ShowMeetingWindow
+            | Self::HideMeetingWindow
+            | Self::OpenMeetingInApp { .. }
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -955,6 +968,11 @@ impl Request {
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
             | Self::MarkMeetingMoment
+            | Self::GetMeetingLive
+            | Self::SetMeetingWindow { .. }
+            | Self::ShowMeetingWindow
+            | Self::HideMeetingWindow
+            | Self::OpenMeetingInApp { .. }
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -1172,6 +1190,11 @@ impl Request {
             | Self::StopMeetingRecording
             | Self::PauseMeetingRecording { .. }
             | Self::MarkMeetingMoment
+            | Self::GetMeetingLive
+            | Self::SetMeetingWindow { .. }
+            | Self::ShowMeetingWindow
+            | Self::HideMeetingWindow
+            | Self::OpenMeetingInApp { .. }
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -1303,6 +1326,9 @@ impl Request {
 #[derive(Debug, PartialEq)]
 enum Route {
     Local,
+    /// The floating window of a recording: this device's own, with the rights of the person here, but only for the
+    /// few requests that its controls need.
+    Floating,
     Device(String),
 }
 
@@ -1312,6 +1338,9 @@ impl Route {
     fn of_window(label: &str, controls: impl Fn(&str) -> bool) -> Result<Self, &'static str> {
         if Origin::of_window(label).is_ok() {
             return Ok(Self::Local);
+        }
+        if label == meetings::floating::LABEL {
+            return Ok(Self::Floating);
         }
         match label.strip_prefix("remote-") {
             Some(id) if is_device_id(id) && controls(id) => Ok(Self::Device(id.to_owned())),
@@ -1335,9 +1364,28 @@ enum Plan {
     Refuse,
 }
 
+/// What the floating window may ask: to start up, read the recording and its text, and run its own controls.
+fn floating_may(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::WindowReady
+            | Request::GetMeetingsState
+            | Request::GetMeetingLive
+            | Request::MarkMeetingMoment
+            | Request::PauseMeetingRecording { .. }
+            | Request::StopMeetingRecording
+            | Request::UpdateMeetingSummary { .. }
+            | Request::SetMeetingWindow { .. }
+            | Request::HideMeetingWindow
+            | Request::OpenMeetingInApp { .. }
+    )
+}
+
 fn plan(route: &Route, request: &Request) -> Plan {
     match route {
         Route::Local => Plan::Here,
+        Route::Floating if floating_may(request) => Plan::Here,
+        Route::Floating => Plan::Refuse,
         Route::Device(_) if request.is_controller_side() => Plan::Refuse,
         Route::Device(_) if request.runs_on_viewer() => Plan::Here,
         Route::Device(id) => Plan::Forward(id.clone()),
@@ -2573,6 +2621,23 @@ async fn run(
                 .collect();
             update(app, controller, |p| p.pinned = names)
         }
+        Request::GetMeetingLive => meetings::floating::live(app, controller),
+        Request::SetMeetingWindow { mode, size } => json(meetings::floating::set_layout(app, mode, size)),
+        Request::ShowMeetingWindow => {
+            meetings::floating::show(app);
+            Ok(Value::Null)
+        }
+        Request::HideMeetingWindow => {
+            meetings::floating::hide(app);
+            Ok(Value::Null)
+        }
+        Request::OpenMeetingInApp { id } => {
+            if !meetings::model::valid_id(&id) {
+                return Err("badRequest");
+            }
+            meetings::floating::open_in_app(app, &id)?;
+            Ok(Value::Null)
+        }
         request @ (Request::GetMeetingsState
         | Request::StartMeetingRecording
         | Request::StopMeetingRecording
@@ -3678,6 +3743,43 @@ mod tests {
     }
 
     #[test]
+    fn the_floating_window_sends_its_own_controls_and_nothing_else() {
+        let local = Route::of_window("main", |_| false);
+        assert_eq!(local, Ok(Route::Local));
+        let floating = Route::of_window(meetings::floating::LABEL, |_| false);
+        assert_eq!(floating, Ok(Route::Floating));
+        let route = Route::Floating;
+        for value in [
+            json!({"command": "windowReady"}),
+            json!({"command": "getMeetingsState"}),
+            json!({"command": "getMeetingLive"}),
+            json!({"command": "markMeetingMoment"}),
+            json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
+            json!({"command": "stopMeetingRecording"}),
+            json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
+            json!({"command": "setMeetingWindow", "args": {"size": "minimal"}}),
+            json!({"command": "hideMeetingWindow"}),
+            json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
+        ] {
+            assert_eq!(plan(&route, &request(value.clone())), Plan::Here, "{value}");
+        }
+        // It starts no recording, reads no library, changes no setting, and shows no other window.
+        for value in [
+            json!({"command": "startMeetingRecording"}),
+            json!({"command": "getMeeting", "args": {"id": "m1"}}),
+            json!({"command": "listMeetings", "args": {"filter": {}}}),
+            json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"notes": "x"}}}),
+            json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
+            json!({"command": "showMeetingWindow"}),
+            json!({"command": "getPreferences"}),
+            json!({"command": "setToolActive", "args": {"tool": "meetings", "active": true}}),
+            json!({"command": "unlockMeetings"}),
+        ] {
+            assert_eq!(plan(&route, &request(value.clone())), Plan::Refuse, "{value}");
+        }
+    }
+
+    #[test]
     fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local() {
         let preferences = Preferences::default();
         const MEETINGS: Origin = granting(&[Capability::Meetings]);
@@ -3702,6 +3804,12 @@ mod tests {
             json!({"command": "stopMeetingRecording"}),
             json!({"command": "pauseMeetingRecording", "args": {"paused": true}}),
             json!({"command": "markMeetingMoment"}),
+            // The live transcript and the floating window are the person's here: a remote window never shows them.
+            json!({"command": "getMeetingLive"}),
+            json!({"command": "setMeetingWindow", "args": {"mode": "text", "size": "compact"}}),
+            json!({"command": "showMeetingWindow"}),
+            json!({"command": "hideMeetingWindow"}),
+            json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
             json!({"command": "answerMeetingPrompt", "args": {"record": true}}),
             json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
             json!({"command": "setMeetingEngine", "args": {"engine": {"kind": "local"}}}),

@@ -392,6 +392,11 @@ impl Vault {
         self.append(id, records::NOTES, notes.as_bytes())
     }
 
+    /// Replaces the moments that the person marked, in milliseconds on the meeting clock. They always reach the summary.
+    pub fn put_marks(&self, id: &str, marks: &[u64]) -> Result<(), Code> {
+        self.append(id, records::MARKS, &records::encode(&marks))
+    }
+
     /// Adds a picture of shared screen content, or replaces the one with the same id.
     pub fn put_picture(&self, id: &str, info: &PictureInfo, bytes: &[u8]) -> Result<(), Code> {
         self.append(id, records::PICTURE, &records::encode_picture(info, bytes))
@@ -460,18 +465,19 @@ impl Vault {
             let meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
             let mut segments: BTreeMap<u64, Segment> = BTreeMap::new();
             let mut pictures: BTreeMap<u64, PictureInfo> = BTreeMap::new();
-            let (mut summary, mut notes) = (None, String::new());
-            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::NOTES, records::PICTURE])? {
+            let (mut summary, mut notes, mut marks) = (None, String::new(), Vec::new());
+            for (sub, _, data) in unlocked.container.read(meeting, &[records::SEGMENT, records::SUMMARY, records::NOTES, records::PICTURE, records::MARKS])? {
                 match sub {
                     records::SEGMENT => segments.extend(records::decode::<Segment>(&data).map(|segment| (segment.id, segment))),
                     records::SUMMARY => summary = records::decode::<Value>(&data),
                     records::NOTES => notes = String::from_utf8_lossy(&data).into_owned(),
+                    records::MARKS => marks = records::decode::<Vec<u64>>(&data).unwrap_or_default(),
                     _ => pictures.extend(records::decode_picture(&data).map(|(info, _)| (info.id, info))),
                 }
             }
             let mut segments: Vec<Segment> = segments.into_values().collect();
             segments.sort_by_key(|segment| (segment.start_ms, segment.id));
-            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, notes, pictures: pictures.into_values().collect() })
+            Ok(Meeting { item: meta.item(id_of(meeting)), summary_only: meta.summary_only, segments, summary, notes, pictures: pictures.into_values().collect(), marks })
         })
     }
 
