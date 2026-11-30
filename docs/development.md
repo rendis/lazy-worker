@@ -25,7 +25,9 @@ npm run tauri -- dev
 
 Use `npm run dev` to open the interface in a browser. Browser mode simulates module sessions and saves preferences in browser storage. The installed desktop app runs the native helper and schedule. Add `?onboarding`, `?whatsnew`, `?update=<version>`, `?accessibility=granted` or `required`, or `?lid-external` to the address to see those states.
 
-Run the checks with `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml`. The [Check workflow](../.github/workflows/check.yml) runs the same checks on macOS for every pull request.
+Run the checks with `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml`. `npm run check:platform` counts the system code outside `platform/`. The [Check workflow](../.github/workflows/check.yml) runs the same checks on macOS for every pull request.
+
+For a change to Meetings, two leak checks guard the rule that nothing of a meeting reaches the disk in plain. The first runs in `cargo test`: it puts random markers into a meeting, and looks for them in the vault folder and the system's temporary folder, with a positive control (`nothing_of_a_meeting_reaches_the_disk_in_plain`). The second drives the floating window's page in WebKit and looks for a marker in every file of the browser profile, also with a control: `npm run build`, then `npm run check:leak`. It needs Playwright with its WebKit build, which is not a dependency. Name its package with `PLAYWRIGHT_DIR` (the folder of the `playwright` package) and, when the browser is already downloaded, `PLAYWRIGHT_WEBKIT` (its `pw_run.sh`). Without Playwright it says so and passes. The real transcription, summary and search tests (`cargo test real_tests -- --nocapture`) use the models in `~/.cache/lazy-worker-poc/models` and skip when they are missing.
 
 A development launch may require enabling the terminal or the helper under Accessibility.
 
