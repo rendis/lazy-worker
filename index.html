@@ -923,12 +923,20 @@
             <button type="button" class="icon-button" id="meetings-myvoice-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
           </header>
           <p class="setting-note" id="meetings-myvoice-intro"></p>
+          <div class="meetings-myvoice-input">
+            <label for="meetings-myvoice-input" data-text="meetingsVoiceInput">Microphone</label>
+            <span class="select-control"><select id="meetings-myvoice-input"></select><i data-lucide="chevron-down"></i></span>
+            <span class="meetings-myvoice-meter" id="meetings-myvoice-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-label="meetingsVoiceLevel" aria-label="Voice level"><span id="meetings-myvoice-level"></span></span>
+          </div>
+          <div id="meetings-myvoice-notice"></div>
           <blockquote class="meetings-myvoice-text" id="meetings-myvoice-text"></blockquote>
-          <div class="meetings-myvoice-meter" id="meetings-myvoice-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-label="meetingsVoiceLevel" aria-label="Voice level"><span id="meetings-myvoice-level"></span></div>
-          <div class="meetings-bar" id="meetings-myvoice-progress" aria-hidden="true"><span></span></div>
-          <p class="setting-note meetings-myvoice-status" id="meetings-myvoice-status" role="status" aria-live="polite"></p>
-          <footer class="meetings-instructions-actions">
-            <button type="button" class="access-action" id="meetings-myvoice-start"><i data-lucide="mic"></i><span data-text="meetingsVoiceStart">Start reading</span></button>
+          <div id="meetings-myvoice-progress"></div>
+          <div id="meetings-myvoice-status"></div>
+          <footer class="meetings-myvoice-actions">
+            <button type="button" class="access-action outline" id="meetings-myvoice-cancel"><span data-text="meetingsVoiceCancel">Cancel</span></button>
+            <button type="button" class="access-action" id="meetings-myvoice-finish"><span data-text="meetingsVoiceFinish">Finish</span></button>
+            <button type="button" class="access-action" id="meetings-myvoice-start"><i data-lucide="mic"></i><span data-text="meetingsVoiceStart">Start</span></button>
+            <button type="button" class="access-action" id="meetings-myvoice-done"><span data-text="meetingsVoiceDone">Done</span></button>
           </footer>
         </section>
       </div>
