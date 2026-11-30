@@ -507,6 +507,24 @@ fn the_container_recovers_from_a_torn_tail_and_only_from_a_torn_tail() {
 }
 
 #[test]
+fn a_tail_of_zeros_after_a_power_loss_is_cut_like_a_torn_tail() {
+    let folder = TempFolder::new("zeroed");
+    let (mut container, key) = container_in(&folder);
+    container.create_meeting(1).unwrap();
+    container.append(1, records::SEGMENT, &[7u8; 20]).unwrap();
+    let good_len = fs::metadata(container.path()).unwrap().len();
+    drop(container);
+    let path = folder.path().join(container::FILE_NAME);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend(vec![0u8; 5000]);
+    fs::write(&path, &bytes).unwrap();
+    let container = reopen(&folder, &key).unwrap();
+    assert_eq!(container.torn_bytes, 5000);
+    assert_eq!(fs::metadata(container.path()).unwrap().len(), good_len);
+    assert_eq!(container.read(1, &[records::SEGMENT]).unwrap().len(), 1);
+}
+
+#[test]
 fn every_record_is_a_whole_number_of_blocks_so_kinds_and_sizes_do_not_show() {
     let folder = TempFolder::new("padding");
     let (mut container, key) = container_in(&folder);

@@ -495,6 +495,10 @@ Commits: `test: keep the real transcription test off the login Keychain`, `build
 - The Intel bundle (the helpers are stubs and the capture helper is never started).
 - The retention on a real library of hundreds of meetings (each expiry rewrites the file; one meeting a minute at most).
 
+### Review fixes
+
+- A remote reader no longer sees the meeting that records: `GetMeeting` answers `meetingRecording` for it, and `ListMeetings` and `SearchMeetings` leave it out (`meetings::run` takes the origin from `dispatch`). The person at the device is unaffected. A zero-filled vault tail (power loss) is cut like a torn tail (`Container::scan`); a damaged record in the middle still refuses.
+
 ### Open items
 
 - **Clip and poster of Meetings are owed.** `npm run export -- meetings` needs a new scene in the clay workshop (`compositions/meetings.html`, a desk with a call and a floating window, new sculpts made with the image tool), which cannot be made unattended. Until then the help popover is text only (`src/modules.ts`, TODO), the README card has no poster (a comment marks the place), and the user guide section has a comment where the clip goes.

@@ -192,6 +192,21 @@ impl Container {
         Ok(io_failed(self.file.metadata())?.len())
     }
 
+    /// Whether the `rest` bytes of the file from `offset` are all zero.
+    fn zeros_from(&self, offset: u64, rest: u64) -> Result<bool, Code> {
+        let mut chunk = vec![0u8; 64 * 1024];
+        let mut done = 0u64;
+        while done < rest {
+            let size = chunk.len().min((rest - done) as usize);
+            io_failed(platform::read_at(&self.file, &mut chunk[..size], offset + done))?;
+            if chunk[..size].iter().any(|byte| *byte != 0) {
+                return Ok(false);
+            }
+            done += size as u64;
+        }
+        Ok(true)
+    }
+
     fn scan(&mut self) -> Result<(), Code> {
         self.entries.clear();
         self.keys.clear();
@@ -218,7 +233,8 @@ impl Container {
             let Some(header) = header else {
                 // The file only appends, so a write that a crash cut is the last record: it reaches the end of the
                 // file or past it. A complete record in the middle that fails is damage, and nothing is cut.
-                if total != 0 && total < rest {
+                // A tail of zeros is a torn one too: after a power loss the file can reach its new length before the data.
+                if total != 0 && total < rest && !self.zeros_from(offset, rest)? {
                     return Err(CORRUPT);
                 }
                 self.torn_bytes = rest;

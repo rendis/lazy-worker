@@ -2694,7 +2694,7 @@ async fn run(
         | Request::RenameMeetingVoice { .. }
         | Request::DeleteMeetingVoice { .. }
         | Request::NameMeetingSpeaker { .. }
-        | Request::RejectMeetingName { .. }) => meetings::run(request, controller),
+        | Request::RejectMeetingName { .. }) => meetings::run(request, controller, matches!(origin, Origin::Remote(_))),
         Request::SetSeenVersion { version } => {
             update(app, controller, |p| p.seen_version = version)
         }
