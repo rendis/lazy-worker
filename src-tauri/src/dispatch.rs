@@ -549,9 +549,11 @@ pub enum Request {
     DeleteMeetingVoice { id: String },
     /// "Tu voz": whether this device keeps the voiceprint of the person, the reading of a short text to the microphone that
     /// makes it, and its removal. Every one is Local-only: a voiceprint never leaves. `Open` opens the window's microphone
-    /// on the input that the person chose (`None`: the system's default) and again to change it; the microphone stays open
+    /// on the input that the person chose (never the system's default: `None` is refused) and again to change it; the microphone stays open
     /// until `Close`. `Start` begins the reading, `Finish` ends it early, `Cancel` drops it, and `Watch` is the progress.
     GetMyMeetingVoice,
+    /// The inputs that can record, listed without opening one.
+    ListMyMeetingVoiceInputs,
     OpenMyMeetingVoice { device: Option<String> },
     StartMyMeetingVoice,
     FinishMyMeetingVoice,
@@ -848,6 +850,7 @@ impl Request {
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::GetMyMeetingVoice
+            | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
             | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
@@ -1102,6 +1105,7 @@ impl Request {
             | Self::GetMeetingsState
             | Self::ListMeetingVoices
             | Self::GetMyMeetingVoice
+            | Self::ListMyMeetingVoiceInputs
             | Self::WatchMyMeetingVoice
             | Self::GetMeetingGlossary
             | Self::MailboxSummary => true,
@@ -1331,6 +1335,7 @@ impl Request {
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::GetMyMeetingVoice
+            | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
             | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
@@ -2822,6 +2827,7 @@ async fn run(
         | Request::RenameMeetingVoice { .. }
         | Request::DeleteMeetingVoice { .. }
         | Request::GetMyMeetingVoice
+        | Request::ListMyMeetingVoiceInputs
         | Request::OpenMyMeetingVoice { .. }
         | Request::StartMyMeetingVoice
         | Request::FinishMyMeetingVoice
@@ -4017,6 +4023,7 @@ mod tests {
             json!({"command": "renameMeetingVoice", "args": {"id": "v1", "name": "Laura"}}),
             json!({"command": "deleteMeetingVoice", "args": {"id": "v1"}}),
             json!({"command": "getMyMeetingVoice"}),
+            json!({"command": "listMyMeetingVoiceInputs"}),
             json!({"command": "startMyMeetingVoice"}),
             json!({"command": "watchMyMeetingVoice"}),
             json!({"command": "cancelMyMeetingVoice"}),

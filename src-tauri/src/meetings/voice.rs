@@ -28,6 +28,8 @@ use std::{
 pub const SECONDS: usize = 30;
 /// The least speech that makes a voiceprint worth keeping, in milliseconds.
 pub const MIN_SPEECH_MS: u64 = 10_000;
+/// How long the list of inputs may take.
+const LIST_WAIT: Duration = Duration::from_secs(3);
 /// A microphone that gives no audio in this time is not working.
 const FIRST_AUDIO_WAIT: Duration = Duration::from_secs(8);
 /// A window that asks nothing for this long is gone: the microphone closes.
@@ -37,6 +39,7 @@ const SPEAKING: f32 = 0.015;
 
 pub const BUSY: Code = "meetingVoiceBusy";
 pub const TOO_SHORT: Code = "meetingVoiceTooShort";
+pub const NO_INPUT: Code = "meetingVoiceNoInput";
 const DENIED: Code = "meetingsMicrophoneDenied";
 const FAILED: Code = "meetingAudioFailed";
 const INPUT_GONE: Code = "meetingVoiceInputGone";
@@ -65,10 +68,10 @@ pub struct Progress {
     /// The seconds of speech that the reading needs.
     pub enough: usize,
     pub error: Option<Code>,
-    /// The inputs that can record, and the one in use (`None`: the system's default).
+    /// The inputs that can record, and the one in use (`None`: none chosen, nothing open).
     pub inputs: Vec<Input>,
     pub device: Option<String>,
-    /// The input the person chose is gone, so the default is in use.
+    /// The input the person chose is gone, so nothing is open until they choose another.
     pub gone: bool,
 }
 
@@ -116,9 +119,25 @@ impl Enrollment {
         self.progress.lock().unwrap().clone()
     }
 
-    /// Opens the microphone of the window on `device` (`None`: the system's default), or changes the input of one that
-    /// is open. The caller has checked that no recording runs and that the vault opens.
-    pub fn open(self: &Arc<Self>, device: Option<String>) -> Result<(), Code> {
+    /// The inputs that can record, with none opened: the session only watches (it starts no capture), so no audio is
+    /// heard and no microphone indicator lights. The caller has checked that no recording runs.
+    pub fn inputs(&self) -> Result<Vec<Input>, Code> {
+        let session = self.audio.open()?;
+        let until = Instant::now() + LIST_WAIT;
+        while Instant::now() < until {
+            match session.receive(Duration::from_millis(50)) {
+                Some(Message::Event(Event::Inputs(list))) => return Ok(list.into_iter().map(|InputDevice { id, name }| Input { id, name }).collect()),
+                Some(Message::Ended) => break,
+                _ => {}
+            }
+        }
+        Err(FAILED)
+    }
+
+    /// Opens the microphone of the window on `device`, or changes the input of one that is open. The input is the
+    /// person's choice, never the system's default. The caller has checked that no recording runs and that the vault opens.
+    pub fn open(self: &Arc<Self>, device: String) -> Result<(), Code> {
+        let device = Some(device);
         let mut control = self.control.lock().unwrap();
         control.beat = Some(Instant::now());
         if control.running {
@@ -216,9 +235,10 @@ impl Enrollment {
                 });
                 capturing = false;
             }
-            if !capturing {
-                let device = self.progress.lock().unwrap().device.clone();
-                session.send(Command::Capture(Source::Microphone(device)))?;
+            // Without a chosen input nothing is opened: the default is never assumed.
+            let chosen = self.progress.lock().unwrap().device.clone();
+            if !capturing && chosen.is_some() {
+                session.send(Command::Capture(Source::Microphone(chosen)))?;
                 capturing = true;
                 heard = false;
                 waiting = Instant::now();
@@ -229,7 +249,7 @@ impl Enrollment {
                 speech = 0;
                 self.set(|progress| *progress = progress.then("ready"));
             }
-            if begin && !recording && self.progress.lock().unwrap().state == "ready" {
+            if begin && capturing && !recording && self.progress.lock().unwrap().state == "ready" {
                 samples.clear();
                 speech = 0;
                 recording = true;
@@ -288,7 +308,7 @@ impl Enrollment {
                 }),
                 Some(Message::Event(Event::Inputs(list))) => self.set(|progress| progress.inputs = list.into_iter().map(|InputDevice { id, name }| Input { id, name }).collect()),
                 Some(Message::Event(Event::Failed(Channel::Microphone, INPUT_GONE))) => {
-                    // The input that was chosen is gone: say so and use the default, never another one by guess.
+                    // The input that was chosen is gone: say so and open nothing, never another one by guess.
                     capturing = false;
                     recording = false;
                     samples.clear();
@@ -301,7 +321,7 @@ impl Enrollment {
                 }
                 Some(Message::Event(Event::Failed(Channel::Microphone, code))) => return Err(code),
                 Some(Message::Ended) => return Err(FAILED),
-                _ if !heard && waiting.elapsed() > FIRST_AUDIO_WAIT => return Err(FAILED),
+                _ if capturing && !heard && waiting.elapsed() > FIRST_AUDIO_WAIT => return Err(FAILED),
                 _ => {}
             }
         }

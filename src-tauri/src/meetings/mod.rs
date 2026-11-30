@@ -244,6 +244,15 @@ fn json<T: Serialize>(value: T) -> Result<Value, &'static str> {
 }
 
 /// A name or a query from the webview: one bounded line of text.
+/// The input of "Tu voz" is never assumed: the person chooses it, so a request without one is refused.
+fn voice_device(device: Option<String>) -> Result<String, &'static str> {
+    let device = device.ok_or(voice::NO_INPUT)?;
+    if device.is_empty() || device.len() > 255 || device.chars().any(char::is_control) {
+        return Err("badRequest");
+    }
+    Ok(device)
+}
+
 fn text(text: &str) -> Result<(), &'static str> {
     if text.len() > 500 || text.chars().any(char::is_control) { Err("badRequest") } else { Ok(()) }
 }
@@ -481,10 +490,22 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         // "Tu voz": whether a voiceprint is kept, the reading, and its removal. The voiceprint itself is never answered.
         GetMyMeetingVoice => json(serde_json::json!({ "enrolled": readable(controller)?.owner_voice()?.is_some() })),
-        OpenMyMeetingVoice { device } => {
-            if device.as_deref().is_some_and(|device| device.is_empty() || device.len() > 255 || device.chars().any(char::is_control)) {
-                return Err("badRequest");
+        ListMyMeetingVoiceInputs => {
+            let (voice, recorder) = {
+                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+                if !tools.meetings.state().supported {
+                    return Err(UNSUPPORTED);
+                }
+                (tools.meetings.voice(), tools.meetings.recorder())
+            };
+            // One capture helper at a time: a recording keeps the microphone.
+            if recorder.recording().is_some() {
+                return Err(voice::BUSY);
             }
+            json(voice.inputs()?)
+        }
+        OpenMyMeetingVoice { device } => {
+            let device = voice_device(device)?;
             let (voice, recorder) = {
                 let tools = controller.lock().map_err(|_| "workerUnavailable")?;
                 if !tools.meetings.state().supported {
@@ -653,6 +674,13 @@ mod tests {
         assert_eq!(refuse_live(hidden(true, live()).as_deref(), "m1"), Err(RECORDING));
         assert_eq!(refuse_live(hidden(true, live()).as_deref(), "m2"), Ok(()));
         assert_eq!(refuse_live(hidden(false, live()).as_deref(), "m1"), Ok(()));
+    }
+
+    #[test]
+    fn the_voice_window_never_opens_without_an_input_the_person_chose() {
+        assert_eq!(voice_device(None), Err(voice::NO_INPUT));
+        assert_eq!(voice_device(Some(String::new())), Err("badRequest"));
+        assert_eq!(voice_device(Some("usb".into())), Ok("usb".to_owned()));
     }
 
     #[test]

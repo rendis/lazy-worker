@@ -95,14 +95,14 @@ impl Fixture {
 #[test]
 fn a_reading_opens_the_input_once_keeps_only_the_voiceprint_and_hears_only_the_microphone() {
     let f = fixture(SECONDS, 20_000, MicrophoneAccess::Allowed);
-    f.enrollment.open(None).unwrap();
+    f.enrollment.open("mic".into()).unwrap();
     f.until("ready");
     f.enrollment.start().unwrap();
     f.until("recording");
     f.play();
     f.until("done");
     // One start for the whole window, one stop: polling and reading never set the input up again.
-    assert_eq!(f.audio.commands.all(), vec![Command::Capture(Source::Microphone(None)), Command::Stop]);
+    assert_eq!(f.audio.commands.all(), vec![Command::Capture(Source::Microphone(Some("mic".into()))), Command::Stop]);
     // The model measured exactly the microphone audio of the reading (the stray frame of the meeting was left out).
     assert_eq!(*f.transcriber.enrolled.lock().unwrap(), vec![SECONDS * SAMPLE_RATE as usize]);
     // The vault holds the voiceprint, a unit vector of the model, and nothing else of the reading: no meeting, no known voice.
@@ -116,17 +116,17 @@ fn a_reading_opens_the_input_once_keeps_only_the_voiceprint_and_hears_only_the_m
 #[test]
 fn many_polls_and_the_same_input_never_open_it_again() {
     let f = fixture(2, 20_000, MicrophoneAccess::Allowed);
-    f.enrollment.open(Some("usb".into())).unwrap();
+    f.enrollment.open("usb".into()).unwrap();
     f.play();
     f.until("ready");
     for _ in 0..30 {
-        f.enrollment.open(Some("usb".into())).unwrap();
+        f.enrollment.open("usb".into()).unwrap();
         f.enrollment.progress();
         thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(f.audio.commands.all(), vec![Command::Capture(Source::Microphone(Some("usb".into())))]);
     // Another input is the one deliberate set-up.
-    f.enrollment.open(Some("built-in".into())).unwrap();
+    f.enrollment.open("built-in".into()).unwrap();
     f.wait(|progress| progress.device.as_deref() == Some("built-in"));
     for _ in 0..30 {
         f.enrollment.progress();
@@ -138,7 +138,7 @@ fn many_polls_and_the_same_input_never_open_it_again() {
 #[test]
 fn the_level_shows_before_a_reading_starts_and_nothing_is_kept() {
     let f = fixture(2, 20_000, MicrophoneAccess::Allowed);
-    f.enrollment.open(None).unwrap();
+    f.enrollment.open("mic".into()).unwrap();
     f.play();
     f.until("ready");
     f.wait(|progress| progress.level > 0.0);
@@ -150,25 +150,25 @@ fn the_level_shows_before_a_reading_starts_and_nothing_is_kept() {
 }
 
 #[test]
-fn the_inputs_reach_the_window_and_a_chosen_input_that_is_gone_says_so_and_uses_the_default() {
+fn the_inputs_reach_the_window_and_a_chosen_input_that_is_gone_says_so_and_opens_nothing() {
     let inputs = Message::Event(Event::Inputs(vec![InputDevice { id: "a".into(), name: "Built-in".into() }, InputDevice { id: "b".into(), name: "USB".into() }]));
     let gone = Message::Event(Event::Failed(Channel::Microphone, INPUT_GONE));
     let f = fixture_with(1, 20_000, MicrophoneAccess::Allowed, vec![inputs, gone]);
-    f.enrollment.open(Some("b".into())).unwrap();
+    f.enrollment.open("b".into()).unwrap();
     f.play();
     let now = f.wait(|progress| progress.gone);
     assert_eq!(now.inputs.len(), 2);
     assert_eq!(now.inputs[1], Input { id: "b".into(), name: "USB".into() });
     assert!(now.device.is_none());
-    // It opened again on the default, once.
-    assert_eq!(f.audio.commands.all(), vec![Command::Capture(Source::Microphone(Some("b".into()))), Command::Capture(Source::Microphone(None))]);
+    // Nothing opened again: the default is never assumed.
+    assert_eq!(f.audio.commands.all(), vec![Command::Capture(Source::Microphone(Some("b".into())))]);
 }
 
 #[test]
 fn a_reading_ends_early_only_with_enough_speech_and_cancelling_drops_it() {
     // 5 s of speech: not enough to finish.
     let f = fixture(5, 20_000, MicrophoneAccess::Allowed);
-    f.enrollment.open(None).unwrap();
+    f.enrollment.open("mic".into()).unwrap();
     f.until("ready");
     f.enrollment.start().unwrap();
     f.until("recording");
@@ -185,7 +185,7 @@ fn a_reading_ends_early_only_with_enough_speech_and_cancelling_drops_it() {
 
     // 12 s of speech: enough, and the person ends it.
     let g = fixture(12, 20_000, MicrophoneAccess::Allowed);
-    g.enrollment.open(None).unwrap();
+    g.enrollment.open("mic".into()).unwrap();
     g.until("ready");
     g.enrollment.start().unwrap();
     g.until("recording");
@@ -201,7 +201,7 @@ fn a_reading_ends_early_only_with_enough_speech_and_cancelling_drops_it() {
 #[test]
 fn a_reading_with_too_little_speech_is_not_kept_and_asks_to_read_again() {
     let f = fixture(SECONDS, MIN_SPEECH_MS - 1, MicrophoneAccess::Allowed);
-    f.enrollment.open(None).unwrap();
+    f.enrollment.open("mic".into()).unwrap();
     f.until("ready");
     f.enrollment.start().unwrap();
     f.until("recording");
@@ -216,13 +216,13 @@ fn a_reading_with_too_little_speech_is_not_kept_and_asks_to_read_again() {
 #[test]
 fn the_microphone_is_asked_for_once_and_a_refusal_ends_the_window_before_anything_is_heard() {
     let asked = fixture(SECONDS, 20_000, MicrophoneAccess::NotAsked);
-    asked.enrollment.open(None).unwrap();
+    asked.enrollment.open("mic".into()).unwrap();
     asked.play();
     asked.until("ready");
     assert_eq!(asked.audio.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
 
     let denied = fixture(SECONDS, 20_000, MicrophoneAccess::Denied);
-    denied.enrollment.open(None).unwrap();
+    denied.enrollment.open("mic".into()).unwrap();
     let progress = denied.until("failed");
     assert_eq!(progress.error, Some("meetingsMicrophoneDenied"));
     assert!(denied.audio.commands.all().is_empty() && denied.transcriber.enrolled.lock().unwrap().is_empty());
@@ -233,7 +233,7 @@ fn the_microphone_is_asked_for_once_and_a_refusal_ends_the_window_before_anythin
 #[test]
 fn a_window_that_stops_asking_closes_the_microphone() {
     let f = fixture(2, 20_000, MicrophoneAccess::Allowed);
-    f.enrollment.open(None).unwrap();
+    f.enrollment.open("mic".into()).unwrap();
     f.play();
     f.until("ready");
     thread::sleep(HEARTBEAT * 3);
@@ -246,7 +246,7 @@ fn deleting_the_voice_removes_the_print_and_keeps_the_rest_of_the_library() {
     let f = fixture(SECONDS, 20_000, MicrophoneAccess::Allowed);
     f.vault.put_glossary(&["Laura".to_owned()]).unwrap();
     f.vault.put_voiceprint(None, &crate::meetings::vault::Voiceprint { id: "k1".into(), name: Some("Ana".into()), embedding: vec![1.0, 0.0] }).unwrap();
-    f.enrollment.open(None).unwrap();
+    f.enrollment.open("mic".into()).unwrap();
     f.until("ready");
     f.enrollment.start().unwrap();
     f.until("recording");
@@ -262,4 +262,14 @@ fn deleting_the_voice_removes_the_print_and_keeps_the_rest_of_the_library() {
     f.vault.delete_known_voice("k1").unwrap();
     assert!(f.vault.owner_voice().unwrap().is_some());
     assert_eq!(f.vault.glossary().unwrap(), vec!["Laura".to_owned()]);
+}
+
+#[test]
+fn listing_the_inputs_opens_no_input_and_hears_nothing() {
+    let inputs = Message::Event(Event::Inputs(vec![InputDevice { id: "a".into(), name: "Built-in".into() }, InputDevice { id: "b".into(), name: "USB".into() }]));
+    let f = fixture_with(1, 20_000, MicrophoneAccess::Allowed, vec![inputs]);
+    let list = f.enrollment.inputs().unwrap();
+    assert_eq!(list, vec![Input { id: "a".into(), name: "Built-in".into() }, Input { id: "b".into(), name: "USB".into() }]);
+    assert!(f.audio.commands.all().is_empty());
+    assert_eq!(f.audio.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
