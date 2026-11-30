@@ -330,7 +330,7 @@ export type MeetingsState = {
   reason: "processor" | "systemVersion" | "system" | null;
   detecting: boolean;
   recording: { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean } | null;
-  models: { transcription: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState };
+  models: { transcription: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState; screens: MeetingsModelState };
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
   vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean };
@@ -927,6 +927,8 @@ let previewLocalStarted: number | undefined;
 let previewLocalDone = false;
 let previewEmbeddingStarted: number | undefined;
 let previewEmbeddingDone = false;
+let previewScreensStarted: number | undefined;
+let previewScreensDone = false;
 /** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting. */
 let previewMeetings: PreviewLibrary | undefined;
 /** The voices that the sample device knows from earlier meetings. */
@@ -951,6 +953,16 @@ function previewEmbeddingModel(): MeetingsModelState {
     else return { name: "EmbeddingGemma 300M", status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
   }
   return previewEmbeddingDone || previewQuery.get("meetings") === "models-ready" ? { name: "EmbeddingGemma 300M", status: "ready", bytes, done: bytes, error: null } : { name: "EmbeddingGemma 300M", status: "missing", bytes, done: 0, error: null };
+}
+function previewScreensModel(): MeetingsModelState {
+  const bytes = 3_000_000_000;
+  const name = "Qwen3-VL 4B · YuNet";
+  if (previewScreensStarted !== undefined) {
+    const done = Math.min(1, (Date.now() - previewScreensStarted) / 2000);
+    if (done >= 1) { previewScreensDone = true; previewScreensStarted = undefined; }
+    else return { name, status: "downloading", bytes, done: Math.floor(bytes * done), error: null };
+  }
+  return previewScreensDone || previewQuery.get("meetings") === "models-ready" ? { name, status: "ready", bytes, done: bytes, error: null } : { name, status: "missing", bytes, done: 0, error: null };
 }
 const previewLocalSeconds = 3;
 function previewPlanState(): MeetingsPlans {
@@ -1991,6 +2003,7 @@ export const desktop = {
         transcription: { name: "Whisper large-v3 turbo · pyannote segmentation 3.0 · 3D-Speaker ERes2Net · Silero VAD", status: "ready", bytes: 1_657_998_983, done: 1_657_998_983, error: null },
         local: previewLocalModel(),
         embedding: previewEmbeddingModel(),
+        screens: previewScreensModel(),
       },
       plans: previewPlanState(),
     };
@@ -2007,11 +2020,12 @@ export const desktop = {
     previewGate("stopMeetingRecording");
     previewRecording = undefined;
   },
-  async downloadMeetingModel(model: "transcription" | "local" | "embedding"): Promise<void> {
+  async downloadMeetingModel(model: "transcription" | "local" | "embedding" | "screens"): Promise<void> {
     if (native) return call("downloadMeetingModel", { model });
     previewGate("downloadMeetingModel");
     if (model === "local") previewLocalStarted = Date.now();
     if (model === "embedding") previewEmbeddingStarted = Date.now();
+    if (model === "screens") previewScreensStarted = Date.now();
   },
   /** Asks the engine of a job one short question. Answers how long it took, in milliseconds. */
   async testMeetingEngine(role: MeetingRole): Promise<{ millis: number }> {
