@@ -12,7 +12,8 @@
 // App to helper, kind 1: a JSON command.
 //   {"cmd":"capture","scope":"global"}                      every program but Lazy Worker
 //   {"cmd":"capture","scope":"apps","bundles":["us.zoom.xos"]}   the audio processes of those bundles
-//   {"cmd":"stop"}                                          stop capturing, keep watching
+//   {"cmd":"capture","scope":"microphone"}                  the microphone alone, no tap (the person records their own voice)
+//   {"cmd":"stop"}                                       stop capturing, keep watching
 //   {"cmd":"quit"}                                          end (closing the input does the same)
 // Helper to app, kind 1: audio. Payload: channel u8 (0 microphone, 1 meeting), host time in nanoseconds
 //   u64 (the same clock for both channels), then 16 kHz mono float32 samples, little endian.
@@ -606,9 +607,12 @@ final class Session {
         } else {
             wire.event(["event": "failed", "channel": "microphone", "code": "microphoneDenied"])
         }
-        let tap = Tap(bundles: scope == "apps" ? bundles : nil)
-        tap.start()
-        self.tap = tap
+        // The microphone alone has no tap: nothing of the meeting is heard.
+        if scope != "microphone" {
+            let tap = Tap(bundles: scope == "apps" ? bundles : nil)
+            tap.start()
+            self.tap = tap
+        }
         wire.event(["event": "started"])
     }
 

@@ -547,6 +547,16 @@ pub enum Request {
     ListMeetingVoices,
     RenameMeetingVoice { id: String, name: String },
     DeleteMeetingVoice { id: String },
+    /// "Tu voz": whether this device keeps the voiceprint of the person, the reading of a short text to the microphone that
+    /// makes it (`Watch` is the progress of the reading), and its removal. Every one is Local-only: a voiceprint never leaves.
+    GetMyMeetingVoice,
+    StartMyMeetingVoice,
+    WatchMyMeetingVoice,
+    CancelMyMeetingVoice,
+    DeleteMyMeetingVoice,
+    /// "Palabras de tus reuniones": the list of words that help the model write what it hears, kept in the vault.
+    GetMeetingGlossary,
+    SaveMeetingGlossary { words: Vec<String> },
     /// Names a voice of one meeting. The same name on two voices makes them one.
     NameMeetingSpeaker { meeting: String, voice: String, name: String },
     /// "No" to the name that the meeting window showed for a voice: that name is not proposed again for it.
@@ -832,6 +842,13 @@ impl Request {
             | Self::ListMeetingVoices
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
+            | Self::GetMyMeetingVoice
+            | Self::StartMyMeetingVoice
+            | Self::WatchMyMeetingVoice
+            | Self::CancelMyMeetingVoice
+            | Self::DeleteMyMeetingVoice
+            | Self::GetMeetingGlossary
+            | Self::SaveMeetingGlossary { .. }
             | Self::NameMeetingSpeaker { .. }
             | Self::RejectMeetingName { .. }
             | Self::RequestActivityAccessibility => Access::LocalOnly,
@@ -1056,6 +1073,10 @@ impl Request {
             | Self::ExportMeeting { .. }
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
+            | Self::StartMyMeetingVoice
+            | Self::CancelMyMeetingVoice
+            | Self::DeleteMyMeetingVoice
+            | Self::SaveMeetingGlossary { .. }
             | Self::NameMeetingSpeaker { .. }
             | Self::RejectMeetingName { .. }
             // A device that reads a meeting reads its content, so the log keeps a line for each read.
@@ -1069,6 +1090,9 @@ impl Request {
             | Self::MailboxList { .. }
             | Self::GetMeetingsState
             | Self::ListMeetingVoices
+            | Self::GetMyMeetingVoice
+            | Self::WatchMyMeetingVoice
+            | Self::GetMeetingGlossary
             | Self::MailboxSummary => true,
         }
     }
@@ -1295,6 +1319,13 @@ impl Request {
             | Self::ListMeetingVoices
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
+            | Self::GetMyMeetingVoice
+            | Self::StartMyMeetingVoice
+            | Self::WatchMyMeetingVoice
+            | Self::CancelMyMeetingVoice
+            | Self::DeleteMyMeetingVoice
+            | Self::GetMeetingGlossary
+            | Self::SaveMeetingGlossary { .. }
             | Self::NameMeetingSpeaker { .. }
             | Self::RejectMeetingName { .. } => false,
         }
@@ -2776,6 +2807,13 @@ async fn run(
         | Request::ListMeetingVoices
         | Request::RenameMeetingVoice { .. }
         | Request::DeleteMeetingVoice { .. }
+        | Request::GetMyMeetingVoice
+        | Request::StartMyMeetingVoice
+        | Request::WatchMyMeetingVoice
+        | Request::CancelMyMeetingVoice
+        | Request::DeleteMyMeetingVoice
+        | Request::GetMeetingGlossary
+        | Request::SaveMeetingGlossary { .. }
         | Request::NameMeetingSpeaker { .. }
         | Request::RejectMeetingName { .. }) => {
             // The unlock asks for Touch ID or the password. The prompt takes the focus, and the system gives it to
@@ -3964,6 +4002,13 @@ mod tests {
             json!({"command": "listMeetingVoices"}),
             json!({"command": "renameMeetingVoice", "args": {"id": "v1", "name": "Laura"}}),
             json!({"command": "deleteMeetingVoice", "args": {"id": "v1"}}),
+            json!({"command": "getMyMeetingVoice"}),
+            json!({"command": "startMyMeetingVoice"}),
+            json!({"command": "watchMyMeetingVoice"}),
+            json!({"command": "cancelMyMeetingVoice"}),
+            json!({"command": "deleteMyMeetingVoice"}),
+            json!({"command": "getMeetingGlossary"}),
+            json!({"command": "saveMeetingGlossary", "args": {"words": ["Laura"]}}),
             json!({"command": "nameMeetingSpeaker", "args": {"meeting": "m1", "voice": "v1", "name": "Laura"}}),
             json!({"command": "rejectMeetingName", "args": {"meeting": "m1", "voice": "v1"}}),
             // Detection can start a recording by itself, so another device never turns it on or arms it.

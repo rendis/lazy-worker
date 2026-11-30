@@ -345,6 +345,8 @@ impl Summaries {
         };
         self.state(meeting, "format", "working", None);
         let names = self.names(meeting);
+        // The words of the person's meetings are context for the engine. A vault that cannot answer gives none.
+        let words = self.vault.glossary().unwrap_or_default();
         let tail_lines: Vec<String> = tail.iter().map(|segment| prompt::line(segment, &names)).collect();
         let (asked, answer) = self.engines.run(Role::Format, |engine: &dyn Writer| {
             // Half of the budget is for the new lines; the answer is about as long.
@@ -359,7 +361,7 @@ impl Summaries {
             }
             let lines: Vec<String> = taken.iter().map(|segment| prompt::line(segment, &names)).collect();
             let asked: HashSet<u64> = taken.iter().map(|segment| segment.id).collect();
-            engine.complete(&prompt::format(&tail_lines, &lines)).map(|answer| (asked, answer))
+            engine.complete(&prompt::format(&tail_lines, &lines, &words)).map(|answer| (asked, answer))
         })?;
         let found = prompt::parse_formatted(&answer, &asked);
         let mut changed = Vec::new();

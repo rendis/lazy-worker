@@ -178,6 +178,7 @@ fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
 fn encode(command: &Command) -> Vec<u8> {
     let json = match command {
         Command::Capture(Source::Everything) => serde_json::json!({ "cmd": "capture", "scope": "global" }),
+        Command::Capture(Source::Microphone) => serde_json::json!({ "cmd": "capture", "scope": "microphone" }),
         Command::Capture(Source::Apps(apps)) => serde_json::json!({ "cmd": "capture", "scope": "apps", "bundles": apps }),
         Command::Stop => serde_json::json!({ "cmd": "stop" }),
     };
@@ -393,5 +394,7 @@ mod tests {
         assert_eq!(stop, serde_json::json!({ "cmd": "stop" }));
         let everything: Value = serde_json::from_slice(&encode(&Command::Capture(Source::Everything))[5..]).unwrap();
         assert_eq!(everything["scope"], "global");
+        let microphone: Value = serde_json::from_slice(&encode(&Command::Capture(Source::Microphone))[5..]).unwrap();
+        assert_eq!(microphone, serde_json::json!({ "cmd": "capture", "scope": "microphone" }));
     }
 }

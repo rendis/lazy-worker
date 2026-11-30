@@ -54,6 +54,8 @@ pub enum Source {
     Apps(Vec<String>),
     /// Everything the device plays, except this program.
     Everything,
+    /// The microphone alone: nothing of the meeting is captured. For the person who records their own voice.
+    Microphone,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

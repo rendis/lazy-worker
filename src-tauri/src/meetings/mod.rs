@@ -20,6 +20,7 @@ pub mod detect;
 pub mod engine;
 pub mod export;
 pub mod floating;
+pub mod glossary;
 pub mod model;
 pub mod models;
 pub mod naming;
@@ -30,6 +31,7 @@ pub mod settings;
 pub mod summary;
 pub mod transcribe;
 pub mod vault;
+pub mod voice;
 
 use crate::{dispatch::Request, platform, Controller};
 use serde::Serialize;
@@ -113,6 +115,8 @@ pub struct Meetings {
     search: Arc<search::Search>,
     naming: Arc<naming::Naming>,
     screens: Arc<screens::Screens>,
+    /// The reading of the person's own voice.
+    voice: Arc<voice::Enrollment>,
     /// When detection turned on.
     detecting: Option<Instant>,
 }
@@ -129,9 +133,11 @@ impl Meetings {
         secrets: Arc<dyn platform::SecretStore>,
         models: std::path::PathBuf,
     ) -> Self {
-        let recorder = Recorder::new(audio, vault.clone());
+        let recorder = Recorder::new(audio.clone(), vault.clone());
         let models = ModelStore::new(models);
         let files = models.clone();
+        let enrolling = models.clone();
+        let voice = voice::Enrollment::new(audio, transcriber.clone(), vault.clone(), Arc::new(move || enrolling.open()));
         let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
         recorder.set_consumer(transcription.consumer());
         let naming = naming::Naming::new(vault.clone());
@@ -143,7 +149,7 @@ impl Meetings {
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
-        Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, detecting: None }
+        Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, voice, detecting: None }
     }
 
     /// The engines of the summaries. A caller clones it and works with no lock of the app held: a call waits for a service.
@@ -154,6 +160,11 @@ impl Meetings {
     /// Search of the library. A caller clones it and works with no lock of the app held.
     pub fn search(&self) -> Arc<search::Search> {
         self.search.clone()
+    }
+
+    /// The reading of the person's voice. A caller clones it and works with no lock of the app held.
+    pub fn voice(&self) -> Arc<voice::Enrollment> {
+        self.voice.clone()
     }
 
     /// The names of voices. A caller clones it and works with no lock of the app held.
@@ -467,6 +478,41 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             let naming = naming_of(controller)?;
             readable(controller)?;
             json(naming.reject(&meeting, &voice)?)
+        }
+        // "Tu voz": whether a voiceprint is kept, the reading, and its removal. The voiceprint itself is never answered.
+        GetMyMeetingVoice => json(serde_json::json!({ "enrolled": readable(controller)?.owner_voice()?.is_some() })),
+        StartMyMeetingVoice => {
+            let (voice, recorder) = {
+                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+                if !tools.meetings.state().supported {
+                    return Err(UNSUPPORTED);
+                }
+                (tools.meetings.voice(), tools.meetings.recorder())
+            };
+            // One capture helper at a time: a recording keeps the microphone.
+            if recorder.recording().is_some() {
+                return Err(voice::BUSY);
+            }
+            // The vault opens first, which may ask for Touch ID, so the voiceprint has somewhere to go.
+            readable(controller)?;
+            voice.start()?;
+            Ok(Value::Null)
+        }
+        WatchMyMeetingVoice => json(controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().progress()),
+        CancelMyMeetingVoice => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().cancel();
+            Ok(Value::Null)
+        }
+        DeleteMyMeetingVoice => {
+            readable(controller)?.delete_owner_voice()?;
+            Ok(Value::Null)
+        }
+        // "Palabras de tus reuniones": the words that help the model write what it hears.
+        GetMeetingGlossary => json(readable(controller)?.glossary()?),
+        SaveMeetingGlossary { words } => {
+            let words = glossary::clean(&words)?;
+            readable(controller)?.put_glossary(&words)?;
+            json(words)
         }
         _ => Err("badRequest"),
     }

@@ -336,3 +336,76 @@ fn a_phrase_with_no_words_shows_and_leaves_no_provisional_text() {
     assert!(f.events.lock().unwrap().iter().all(|e| !matches!(e, Event::Partial { text, .. } if !text.is_empty())));
     assert!(f.vault.read(&id).unwrap().segments.is_empty());
 }
+
+fn enrolled(direction: usize) -> Vec<voices::Enrolled> {
+    vec![voices::Enrolled { id: YOU.into(), embedding: voice(0, direction).embedding }]
+}
+
+#[test]
+fn a_sound_that_matches_the_enrolled_voice_is_you_on_any_channel_and_the_others_keep_their_voices() {
+    // The person's print points at 2. On the microphone of a room, voice 0 sounds like them, voice 1 is someone else.
+    let mut ledger = Ledger { enrolled: enrolled(2), ..Ledger::default() };
+    let room = Heard {
+        phrases: vec![phrase(0, 2000, "Empiezo yo con el primer punto", Some(0)), phrase(2000, 4000, "Yo soy otra persona de la sala", Some(1))],
+        voices: vec![voice(0, 2), voice(1, 5)],
+    };
+    let said = ledger.segments(Speaker::You, &chunk(0, 5), room);
+    assert_eq!(said.iter().map(|s| s.speaker.clone().unwrap()).collect::<Vec<_>>(), vec![YOU, "v1"]);
+    // On the channel of the meeting, the same print is still "you", and another sound is another voice.
+    let meeting = Heard { phrases: vec![phrase(0, 2000, "Hablo por el altavoz del equipo", Some(0)), phrase(2000, 4000, "Habla otra persona en la llamada", Some(1))], voices: vec![voice(0, 2), voice(1, 6)] };
+    let heard = ledger.segments(Speaker::Others, &chunk(10_000, 5), meeting);
+    assert_eq!(heard.iter().map(|s| s.speaker.clone().unwrap()).collect::<Vec<_>>(), vec![YOU, "v2"]);
+    // A voice of the microphone that was too short to measure is the person, and the book kept only the others.
+    let short = Heard { phrases: vec![phrase(0, 500, "Sí claro que sí", Some(3))], voices: vec![Voice { id: 3, speech_ms: 300, embedding: vec![] }] };
+    assert_eq!(ledger.segments(Speaker::You, &chunk(20_000, 1), short)[0].speaker.as_deref(), Some(YOU));
+    assert_eq!(ledger.book.voices().map(|voice| voice.id.clone()).collect::<Vec<_>>(), vec!["v1", "v2"]);
+}
+
+#[test]
+fn without_an_enrolled_voice_the_microphone_is_you_and_is_not_measured() {
+    let f = fixture(|_, _, voices| Heard { phrases: vec![phrase(0, 1500, "Yo hablo sin voz guardada", voices.then_some(0))], voices: if voices { vec![voice(0, 2)] } else { vec![] } }, null_files());
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 0, 2.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 4000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(f.transcriber.heard.lock().unwrap().iter().map(|(_, _, voices)| *voices).collect::<Vec<_>>(), vec![false]);
+    assert_eq!(f.vault.read(&id).unwrap().segments[0].speaker.as_deref(), Some(YOU));
+}
+
+#[test]
+fn with_an_enrolled_voice_the_microphone_is_measured_and_the_vault_print_is_the_one_that_labels() {
+    let f = fixture(|_, _, voices| Heard { phrases: vec![phrase(0, 1500, "Hablo yo desde la sala", voices.then_some(0))], voices: if voices { vec![voice(0, 2)] } else { vec![] } }, null_files());
+    f.vault.put_owner_voice(&voice(0, 2).embedding).unwrap();
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 0, 2.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 4000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(f.transcriber.heard.lock().unwrap().iter().map(|(_, _, voices)| *voices).collect::<Vec<_>>(), vec![true], "the microphone is measured now");
+    let read = f.vault.read(&id).unwrap();
+    assert_eq!(read.segments[0].speaker.as_deref(), Some(YOU));
+    assert!(f.vault.voiceprints(Some(&id)).unwrap().is_empty(), "the person's own voice is not a voice of the meeting");
+}
+
+#[test]
+fn the_words_of_the_person_reach_the_speech_model_and_an_empty_list_gives_no_prompt() {
+    let words = fixture(|_, _, _| Heard::default(), null_files());
+    words.vault.put_glossary(&["Laura".to_owned(), "Kubernetes".to_owned()]).unwrap();
+    let id = meeting(&words.vault);
+    let sink = (words.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 0, 3.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 5000 }).unwrap();
+    wait_done(&words);
+    let prompts = words.transcriber.prompts.lock().unwrap().clone();
+    assert!(!prompts.is_empty() && prompts.iter().all(|prompt| prompt == "Laura, Kubernetes"), "{prompts:?}");
+
+    let none = fixture(|_, _, _| Heard::default(), null_files());
+    let id = meeting(&none.vault);
+    let sink = (none.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 0, 3.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 5000 }).unwrap();
+    wait_done(&none);
+    let prompts = none.transcriber.prompts.lock().unwrap().clone();
+    assert!(!prompts.is_empty() && prompts.iter().all(String::is_empty), "{prompts:?}");
+}

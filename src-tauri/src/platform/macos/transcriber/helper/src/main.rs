@@ -43,6 +43,10 @@ const MIN_SAMPLES: usize = SAMPLE_RATE as usize + 1600;
 const MIN_VOICE_MS: u64 = 800;
 /// The audio of one voice that goes to the embedding model. Longer speech adds time, not information.
 const MAX_VOICE_SAMPLES: usize = 15 * SAMPLE_RATE as usize;
+/// The speech of the person who enrolls their voice is measured in windows of this size, and the average is kept. A last
+/// window under the minimum is dropped (a short stretch measures a voice badly).
+const ENROLL_WINDOW: usize = 8 * SAMPLE_RATE as usize;
+const ENROLL_MIN_WINDOW: usize = 3 * SAMPLE_RATE as usize;
 /// A phrase that the model itself calls non-speech above this probability is dropped.
 const NO_SPEECH: f32 = 0.7;
 const WHISPER_THREADS: usize = 4;
@@ -194,13 +198,14 @@ fn clean(text: &str) -> String {
 }
 
 /// What Whisper heard in a chunk, decoded in `language`.
-fn decode(state: &mut WhisperState, language: &'static str, samples: &[f32]) -> Result<Vec<Phrase>, &'static str> {
-    decode_with(state, language, samples, false)
+fn decode(state: &mut WhisperState, language: &'static str, samples: &[f32], prompt: &str) -> Result<Vec<Phrase>, &'static str> {
+    decode_with(state, language, samples, false, prompt)
 }
 
 /// `quick` is the provisional reading of a phrase that is still being said: one segment, no timestamps, so the decoder
-/// does the least work (the settings of whisper.cpp's `stream` example).
-fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32], quick: bool) -> Result<Vec<Phrase>, &'static str> {
+/// does the least work (the settings of whisper.cpp's `stream` example). A non-empty `prompt` is the initial prompt of
+/// whisper.cpp (`set_initial_prompt`): the words of the person, which bias the model toward their spelling.
+fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32], quick: bool, prompt: &str) -> Result<Vec<Phrase>, &'static str> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_language(Some(language));
     params.set_n_threads(WHISPER_THREADS as i32);
@@ -214,6 +219,10 @@ fn decode_with(state: &mut WhisperState, language: &'static str, samples: &[f32]
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
+    // Only with words to give: whisper-rs keeps what it is given for the life of the program.
+    if !prompt.is_empty() && !prompt.contains('\0') {
+        params.set_initial_prompt(prompt);
+    }
     if quick {
         params.set_single_segment(true);
         params.set_no_timestamps(true);
@@ -250,19 +259,19 @@ fn language_scores(state: &mut WhisperState, allowed: &[String], samples: &[f32]
 
 /// Writes the chunk down in one language of the allowed set. The guard keeps the language of the meeting, so the model
 /// is never left to wander (a phrase in Russian) and never forced into the wrong language (it would translate).
-fn write_down(state: &mut WhisperState, guard: &mut Guard, language: Language, samples: &[f32], seconds: f32) -> Result<Vec<Phrase>, &'static str> {
+fn write_down(state: &mut WhisperState, guard: &mut Guard, language: Language, samples: &[f32], seconds: f32, prompt: &str) -> Result<Vec<Phrase>, &'static str> {
     let allowed = language.allowed();
     let scores = if allowed.len() > 1 { language_scores(state, &allowed, samples) } else { Vec::new() };
     let chosen = guard.choose(&allowed, &scores, seconds).ok_or("meetingsTranscribeFailed")?;
     let code = allowed.iter().find(|code| **code == chosen).ok_or("meetingsTranscribeFailed")?;
     let code: &'static str = whisper_rs::get_lang_id(code).and_then(whisper_rs::get_lang_str).ok_or("meetingsTranscribeFailed")?;
-    decode(state, code, samples)
+    decode(state, code, samples, prompt)
 }
 
 /// A provisional reading: the words of the audio so far, in the language of the meeting. It leaves the guard alone, so
 /// a guess on a few seconds never moves the language of the meeting. Before the first final chunk sets a language, the
 /// best of the allowed ones reads it.
-fn provisional(engine: &mut Engine, language: Language, samples: Vec<f32>) -> Result<Heard, &'static str> {
+fn provisional(engine: &mut Engine, language: Language, samples: Vec<f32>, prompt: &str) -> Result<Heard, &'static str> {
     let Some((mut samples, offset)) = speech_only(&engine.activity, &samples) else { return Ok(Heard::default()) };
     if samples.len() < MIN_SAMPLES {
         samples.resize(MIN_SAMPLES, 0.0);
@@ -279,7 +288,7 @@ fn provisional(engine: &mut Engine, language: Language, samples: Vec<f32>) -> Re
             .ok_or("meetingsTranscribeFailed")?,
     };
     let code: &'static str = whisper_rs::get_lang_id(&chosen).and_then(whisper_rs::get_lang_str).ok_or("meetingsTranscribeFailed")?;
-    let mut phrases = decode_with(&mut engine.whisper, code, &samples, true)?;
+    let mut phrases = decode_with(&mut engine.whisper, code, &samples, true, prompt)?;
     let offset_ms = offset as u64 * 1000 / u64::from(SAMPLE_RATE);
     for phrase in &mut phrases {
         phrase.start_ms += offset_ms;
@@ -314,6 +323,18 @@ fn voice_of(turns: &[OfflineSpeakerDiarizationSegment], start_ms: u64, end_ms: u
 /// between the stretches that is not speech silenced, so noise never reaches Whisper, which would write it as words.
 /// Also where that part starts in the chunk, in samples. None when the chunk holds no speech.
 fn speech_only(activity: &VoiceActivityDetector, samples: &[f32]) -> Option<(Vec<f32>, usize)> {
+    let spans = speech_spans(activity, samples);
+    let (first, last) = (spans.iter().map(|span| span.0).min()?, spans.iter().map(|span| span.1).max()?);
+    // Whisper dates a phrase badly after a long silence at the start of its window, so the window starts at the speech.
+    let mut kept = vec![0.0; last - first];
+    for (from, to) in spans {
+        kept[from - first..to - first].copy_from_slice(&samples[from..to]);
+    }
+    Some((kept, first))
+}
+
+/// Where the VAD finds speech: (start, end) in samples, each with its padding.
+fn speech_spans(activity: &VoiceActivityDetector, samples: &[f32]) -> Vec<(usize, usize)> {
     activity.reset();
     for block in samples.chunks(VAD_WINDOW as usize * 16) {
         activity.accept_waveform(block);
@@ -327,16 +348,47 @@ fn speech_only(activity: &VoiceActivityDetector, samples: &[f32]) -> Option<(Vec
         activity.pop();
     }
     activity.reset();
-    let (first, last) = (spans.iter().map(|span| span.0).min()?, spans.iter().map(|span| span.1).max()?);
-    // Whisper dates a phrase badly after a long silence at the start of its window, so the window starts at the speech.
-    let mut kept = vec![0.0; last - first];
-    for (from, to) in spans {
-        kept[from - first..to - first].copy_from_slice(&samples[from..to]);
-    }
-    Some((kept, first))
+    spans
 }
 
-fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f32>) -> Result<Heard, &'static str> {
+/// The voice of the person who read to the microphone: only the speech (the VAD cuts the silences out), in windows of
+/// `ENROLL_WINDOW` samples, each measured by the embedding model, and the average of them as one unit vector. A last
+/// window under `ENROLL_MIN_WINDOW` is dropped. `speech_ms` is how much speech there was, which the app checks. None when
+/// there was none or the model gave nothing.
+fn enroll(engine: &Engine, samples: &[f32]) -> Option<Voice> {
+    let mut spans = speech_spans(&engine.activity, samples);
+    spans.sort_unstable();
+    // The padding of two stretches can overlap: each sample counts once.
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (from, to) in spans {
+        match merged.last_mut() {
+            Some(last) if from <= last.1 => last.1 = last.1.max(to),
+            _ => merged.push((from, to)),
+        }
+    }
+    let speech: Vec<f32> = merged.iter().flat_map(|(from, to)| samples[*from..*to].iter().copied()).collect();
+    if speech.is_empty() {
+        return None;
+    }
+    let mut windows: Vec<&[f32]> = speech.chunks(ENROLL_WINDOW).collect();
+    if windows.len() > 1 && windows.last().is_some_and(|last| last.len() < ENROLL_MIN_WINDOW) {
+        windows.pop();
+    }
+    let mut sum: Vec<f32> = Vec::new();
+    for window in windows {
+        let embedding = embed(&engine.embedder, window);
+        let length = embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if embedding.is_empty() || length < 1e-6 || embedding.iter().any(|x| !x.is_finite()) {
+            continue;
+        }
+        sum.resize(embedding.len(), 0.0);
+        sum.iter_mut().zip(&embedding).for_each(|(total, x)| *total += x / length);
+    }
+    let length = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
+    (length > 1e-6).then(|| Voice { id: 0, speech_ms: speech.len() as u64 * 1000 / u64::from(SAMPLE_RATE), embedding: sum.iter().map(|x| x / length).collect() })
+}
+
+fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f32>, prompt: &str) -> Result<Heard, &'static str> {
     let Some((mut samples, offset)) = speech_only(&engine.activity, &samples) else { return Ok(Heard::default()) };
     let seconds = samples.len() as u64 * 1000 / u64::from(SAMPLE_RATE);
     let offset_ms = offset as u64 * 1000 / u64::from(SAMPLE_RATE);
@@ -350,7 +402,7 @@ fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f3
             let engine = EngineRef { diarizer, embedder };
             voices.then(|| separate(&engine, &samples))
         });
-        let phrases = write_down(whisper, guard, language, &samples, seconds as f32 / 1000.0);
+        let phrases = write_down(whisper, guard, language, &samples, seconds as f32 / 1000.0, prompt);
         (phrases, voices_job.join().unwrap_or(None))
     });
     let mut phrases = phrases?;
@@ -498,13 +550,17 @@ fn main() {
         };
         let reply = match request {
             Request::Quit => break,
-            Request::Transcribe { language, voices } => match handle(&mut engine, language, voices, samples) {
+            Request::Transcribe { language, voices, prompt } => match handle(&mut engine, language, voices, samples, &prompt) {
                 Ok(heard) => Answer::Heard(heard),
                 Err(code) => Answer::Failed { code: code.into() },
             },
-            Request::Provisional { language } => match provisional(&mut engine, language, samples) {
+            Request::Provisional { language, prompt } => match provisional(&mut engine, language, samples, &prompt) {
                 Ok(heard) => Answer::Heard(heard),
                 Err(code) => Answer::Failed { code: code.into() },
+            },
+            Request::Enroll => match enroll(&engine, &samples) {
+                Some(voice) => Answer::Heard(Heard { phrases: Vec::new(), voices: vec![voice] }),
+                None => Answer::Failed { code: "meetingsTranscribeFailed".into() },
             },
         };
         if check_answer(&reply).is_err() || write_answer(&mut output, &reply).is_err() {

@@ -4,7 +4,7 @@
 //! frames of `meetings-wire`. No socket, no file name, no audio on the disk.
 
 use crate::platform::{
-    transcriber::{Heard, Language, Listening, ModelFiles, Transcriber},
+    transcriber::{Heard, Language, Listening, ModelFiles, Transcriber, Voice},
     Code, UNSUPPORTED,
 };
 use super::helper_link::Link;
@@ -114,14 +114,18 @@ fn quit() -> Vec<u8> {
 }
 
 impl Listening for Session {
-    fn hear(&mut self, samples: &[f32], language: Language, voices: bool) -> Result<Heard, Code> {
+    fn hear(&mut self, samples: &[f32], language: Language, voices: bool, prompt: &str) -> Result<Heard, Code> {
         // A helper that does not answer in time is killed by the link, and the caller opens a new session.
-        self.ask_heard(&Request::Transcribe { language, voices }, samples, HEAR_WAIT)
+        self.ask_heard(&Request::Transcribe { language, voices, prompt: prompt.to_owned() }, samples, HEAR_WAIT)
     }
 
-    fn hear_now(&mut self, samples: &[f32], language: Language) -> Result<String, Code> {
-        let heard = self.ask_heard(&Request::Provisional { language }, samples, HEAR_WAIT)?;
+    fn hear_now(&mut self, samples: &[f32], language: Language, prompt: &str) -> Result<String, Code> {
+        let heard = self.ask_heard(&Request::Provisional { language, prompt: prompt.to_owned() }, samples, HEAR_WAIT)?;
         Ok(heard.phrases.iter().map(|phrase| phrase.text.as_str()).collect::<Vec<_>>().join(" "))
+    }
+
+    fn enroll(&mut self, samples: &[f32]) -> Result<Voice, Code> {
+        self.ask_heard(&Request::Enroll, samples, HEAR_WAIT)?.voices.into_iter().next().ok_or(FAILED)
     }
 }
 
