@@ -283,6 +283,11 @@ impl Summaries {
         state.segments.keys().any(|id| !state.formatted.contains(id))
     }
 
+    /// What the person named the voices of the meeting, for the lines that the engine reads. Without names, voices are "Person n".
+    fn names(&self, meeting: &str) -> prompt::Names {
+        self.vault.voices(meeting).map(|voices| voices.names).unwrap_or_default()
+    }
+
     /// One pass of live formatting over the lines that wait, with the tail of the document as context.
     fn format(&self, meeting: &str, track: &Track) -> Result<(), Code> {
         let (tail, pending) = {
@@ -298,7 +303,8 @@ impl Summaries {
             (tail, pending)
         };
         self.state(meeting, "format", "working", None);
-        let tail_lines: Vec<String> = tail.iter().map(prompt::line).collect();
+        let names = self.names(meeting);
+        let tail_lines: Vec<String> = tail.iter().map(|segment| prompt::line(segment, &names)).collect();
         let (asked, answer) = self.engines.run(|engine: &dyn Writer| {
             // Half of the budget is for the new lines; the answer is about as long.
             let mut taken = Vec::new();
@@ -310,7 +316,7 @@ impl Summaries {
                 }
                 taken.push(segment);
             }
-            let lines: Vec<String> = taken.iter().map(|segment| prompt::line(segment)).collect();
+            let lines: Vec<String> = taken.iter().map(|segment| prompt::line(segment, &names)).collect();
             let asked: HashSet<u64> = taken.iter().map(|segment| segment.id).collect();
             engine.complete(&prompt::format(&tail_lines, &lines)).map(|answer| (asked, answer))
         })?;
@@ -340,12 +346,13 @@ impl Summaries {
     /// The running summary: the earlier one and the lines that came since.
     fn running(&self, meeting: &str, track: &Track, settings: &Settings) -> Result<(), Code> {
         let marks = self.vault.read(meeting).map(|read| read.marks).unwrap_or_default();
+        let names = self.names(meeting);
         let (before, new, known, marked) = {
             let state = track.state.lock().unwrap();
             let mut new: Vec<&Segment> = state.segments.values().filter(|segment| !state.summarized.contains(&segment.id)).collect();
             new.sort_by_key(|segment| (segment.start_ms, segment.id));
             let marked = prompt::marked(&state.segments.values().collect::<Vec<_>>(), &marks);
-            (state.running.clone(), new.iter().map(|segment| (segment.id, prompt::line(segment))).collect::<Vec<_>>(), state.segments.keys().copied().collect::<HashSet<u64>>(), marked)
+            (state.running.clone(), new.iter().map(|segment| (segment.id, prompt::line(segment, &names))).collect::<Vec<_>>(), state.segments.keys().copied().collect::<HashSet<u64>>(), marked)
         };
         if new.is_empty() && before.is_some() {
             return Ok(());
@@ -374,7 +381,8 @@ impl Summaries {
     fn finalize(&self, meeting: &str, mut segments: Vec<Segment>) -> Result<(), Code> {
         segments.sort_by_key(|segment| (segment.start_ms, segment.id));
         let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
-        let lines: Vec<String> = segments.iter().map(prompt::line).collect();
+        let names = self.names(meeting);
+        let lines: Vec<String> = segments.iter().map(|segment| prompt::line(segment, &names)).collect();
         let marks = self.vault.read(meeting).map(|read| read.marks).unwrap_or_default();
         let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks);
         let language = self.settings().summary_language;

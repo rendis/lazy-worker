@@ -26,6 +26,8 @@ import Foundation
 import IOKit
 
 let maxFrame = 1 << 20
+/// A picture of the screen mode (see Screen.swift) is the one frame that may be larger.
+let maxPictureFrame = 4096 * 2304 * 4 + 64
 /// Audio that waits for the app to read it. A slow reader loses audio, never memory.
 let maxQueuedBytes = 4 << 20
 
@@ -46,7 +48,7 @@ final class Wire {
 
     /// Audio is dropped when the app does not keep up. Events always go.
     func send(kind: UInt8, _ payload: Data, droppable: Bool) {
-        guard payload.count <= maxFrame else { return }
+        guard payload.count <= (kind == 4 ? maxPictureFrame : maxFrame) else { return }
         lock.lock()
         if droppable && queued > maxQueuedBytes { lock.unlock(); return }
         queued += payload.count
@@ -514,7 +516,7 @@ func handle(_ command: [String: Any]) {
 }
 
 /// Reads command frames until the app closes the input, then ends. The app is the only writer.
-func readCommands() {
+func readCommands(_ handle: @escaping ([String: Any]) -> Void, end: @escaping () -> Void) {
     func readExactly(_ count: Int) -> Data? {
         var data = Data(count: count)
         var offset = 0
@@ -533,12 +535,17 @@ func readCommands() {
             DispatchQueue.main.async { handle(command) }
         }
     }
-    DispatchQueue.main.sync { session.stop() }
+    DispatchQueue.main.sync { end() }
     exit(0)
 }
 
-signal(SIGPIPE, SIG_IGN)
-wire.event(["event": "ready", "version": 1])
-watcher.start()
-Thread.detachNewThread { readCommands() }
-RunLoop.main.run()
+// The same program runs in two modes: the audio of the meeting (default), and the window of the meeting (`--screen`).
+if CommandLine.arguments.contains("--screen") {
+    screenMain()
+} else {
+    signal(SIGPIPE, SIG_IGN)
+    wire.event(["event": "ready", "version": 1])
+    watcher.start()
+    Thread.detachNewThread { readCommands(handle) { session.stop() } }
+    RunLoop.main.run()
+}

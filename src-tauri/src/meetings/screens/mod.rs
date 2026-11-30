@@ -1,0 +1,253 @@
+//! Shared screens and speaker names (stage S7): what a recording takes from the meeting window.
+//!
+//! While a meeting is recorded (and not paused), one thread watches the window of the meeting program through the
+//! platform (`MeetingScreen`):
+//! - **Pictures** (setting "Pantallas compartidas"): the platform sends a description of each frame that changed
+//!   (faces, tiles, text, how much changed), `rule::decide` says whether it is shared content, and only then the platform
+//!   cuts the shared area out of the frame it holds. The cut becomes a WebP picture sealed in the vault. A frame that is
+//!   dropped is gone: it is never cut, never encoded and never written.
+//! - **Names** (setting "Proponer nombres de voces", Zoom and Meet): every few seconds the window is read once, the
+//!   name on the tile that the program marks is a sighting for `naming`, and the frame is gone at once.
+//! The pictures never go to the AI engine, and nothing here reaches a log, a title or a notification. The system's
+//! permission to read other programs' windows is asked when the watch starts, which only happens while the person
+//! records with a setting on.
+//!
+//! The thread owns its session. It opens one when a recording that may show a screen runs, and ends it when the
+//! recording stops or pauses, or when both settings are off.
+
+pub mod picture;
+pub mod protocol;
+pub mod reading;
+pub mod rule;
+
+use super::{
+    naming::Naming,
+    recorder::{Recorder, Watching},
+    settings::Settings,
+    vault::{PictureInfo, Vault},
+};
+use crate::platform::{
+    meeting_screen::{Command, Event as ScreenEvent, Layout, Look, MeetingScreen, Message, Picture, ScreenSession},
+    Code,
+};
+use rule::Decision;
+use serde::Serialize;
+use std::{
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// How long the thread waits for the window before it looks at the recording again.
+const TICK: Duration = Duration::from_millis(500);
+/// The window is read for a name this often while a voice waits for one. p8 took a frame every 8 s inside a turn; this is
+/// more often so that short turns vote too, and it stops once every voice is named.
+pub const READ_EVERY: Duration = Duration::from_secs(4);
+/// A helper that could not start is tried again after this.
+const RETRY: Duration = Duration::from_secs(30);
+
+/// The message key of a missing permission to read windows.
+pub const DENIED: Code = "meetingsScreenDenied";
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Event {
+    /// A picture of shared content was kept. The view loads it through the picture scheme.
+    Picture { meeting: String, picture: PictureInfo },
+}
+
+type Events = Arc<dyn Fn(Event) + Send + Sync>;
+type Reading = Arc<dyn Fn() -> Settings + Send + Sync>;
+type Warn = Arc<dyn Fn(Code) + Send + Sync>;
+
+pub struct Screens {
+    screen: Arc<dyn MeetingScreen>,
+    recorder: Arc<Recorder>,
+    vault: Arc<Vault>,
+    naming: Arc<Naming>,
+    settings: Mutex<Reading>,
+    events: Mutex<Events>,
+    warn: Mutex<Warn>,
+}
+
+/// What the thread holds for the recording it follows.
+struct Following {
+    /// The recording and the settings that this session was opened for.
+    key: (String, bool, bool),
+    meeting: String,
+    session: Box<dyn ScreenSession>,
+    pictures: bool,
+    names: bool,
+    layout: Option<Layout>,
+    next_picture: u64,
+    /// The frame that was asked for, and the clock at that moment.
+    keeping: Option<(u64, u64)>,
+    last_read: Instant,
+}
+
+impl Screens {
+    /// Starts the thread that follows the recordings.
+    pub fn start(screen: Arc<dyn MeetingScreen>, recorder: Arc<Recorder>, vault: Arc<Vault>, naming: Arc<Naming>) -> Arc<Self> {
+        let this = Arc::new(Self {
+            screen,
+            recorder,
+            vault,
+            naming,
+            settings: Mutex::new(Arc::new(Settings::default)),
+            events: Mutex::new(Arc::new(|_| {})),
+            warn: Mutex::new(Arc::new(|_| {})),
+        });
+        let worker = this.clone();
+        thread::Builder::new().name("meeting-screens".into()).spawn(move || worker.run()).ok();
+        this
+    }
+
+    pub fn set_settings(&self, settings: Reading) {
+        *self.settings.lock().unwrap() = settings;
+    }
+
+    pub fn set_events(&self, events: Events) {
+        *self.events.lock().unwrap() = events;
+    }
+
+    pub fn set_warning(&self, warn: Warn) {
+        *self.warn.lock().unwrap() = warn;
+    }
+
+    fn settings(&self) -> Settings {
+        (self.settings.lock().unwrap().clone())()
+    }
+
+    fn warn(&self, code: Code) {
+        (self.warn.lock().unwrap().clone())(code);
+    }
+
+    fn run(self: Arc<Self>) {
+        let mut following: Option<Following> = None;
+        // The recording that a session failed for, so a broken helper is not started again every half second, and the
+        // person is told once.
+        let mut failed: Option<(String, Instant)> = None;
+        loop {
+            let settings = self.settings();
+            let want = self.recorder.watching().filter(|_| settings.shared_screens || settings.propose_names);
+            let key = want.as_ref().map(|watch| (watch.id.clone(), settings.shared_screens, settings.propose_names));
+            // Another recording, a setting that changed, or none: the session ends here (its helper stops capturing).
+            if following.as_ref().map(|current| &current.key) != key.as_ref() {
+                following = None;
+            }
+            let Some(watch) = want else {
+                thread::sleep(TICK);
+                continue;
+            };
+            let Some(current) = following.as_mut() else {
+                match failed.as_ref() {
+                    Some((meeting, at)) if *meeting == watch.id && at.elapsed() < RETRY => thread::sleep(TICK),
+                    _ => match self.follow(&watch, &settings) {
+                        Ok(started) => following = Some(started),
+                        Err(code) => {
+                            if failed.as_ref().is_none_or(|(meeting, _)| *meeting != watch.id) {
+                                self.warn(code);
+                            }
+                            failed = Some((watch.id.clone(), Instant::now()));
+                        }
+                    },
+                }
+                continue;
+            };
+            if let Some(message) = current.session.receive(TICK) {
+                if matches!(message, Message::Ended) {
+                    failed = Some((current.meeting.clone(), Instant::now()));
+                    following = None;
+                    continue;
+                }
+                self.handle(current, message);
+            }
+            self.read_names(current);
+        }
+    }
+
+    fn follow(&self, watch: &Watching, settings: &Settings) -> Result<Following, Code> {
+        let session = self.screen.open()?;
+        session.send(Command::Watch { apps: watch.apps.clone(), browsers: watch.browsers.clone(), pictures: settings.shared_screens })?;
+        Ok(Following {
+            key: (watch.id.clone(), settings.shared_screens, settings.propose_names),
+            meeting: watch.id.clone(),
+            session,
+            pictures: settings.shared_screens,
+            names: settings.propose_names,
+            layout: None,
+            next_picture: 1,
+            keeping: None,
+            // The first reading waits a little: the window may not be there yet.
+            last_read: Instant::now() - READ_EVERY + Duration::from_secs(1),
+        })
+    }
+
+    /// The meeting clock now, for the thing that just arrived.
+    fn clock(&self, meeting: &str) -> Option<u64> {
+        self.recorder.watching().filter(|watch| watch.id == meeting).map(|watch| watch.at_ms)
+    }
+
+    fn handle(&self, current: &mut Following, message: Message) {
+        match message {
+            Message::Event(ScreenEvent::Window(layout)) => current.layout = Some(layout),
+            Message::Event(ScreenEvent::NoWindow) => current.layout = None,
+            Message::Event(ScreenEvent::Denied) => {
+                self.warn(DENIED);
+                // Nothing more can be read this recording: the person has to allow it first.
+                current.pictures = false;
+                current.names = false;
+                current.layout = None;
+            }
+            Message::Event(ScreenEvent::Failed(code)) => self.warn(code),
+            Message::Event(ScreenEvent::Ready) | Message::Ended => {}
+            Message::Look(look) => self.look(current, look),
+            Message::Picture(picture) => self.keep(current, picture),
+        }
+    }
+
+    fn look(&self, current: &mut Following, look: Look) {
+        // A reading for a name (frame 0) says nothing about pictures, and a frame for pictures says nothing about names.
+        if look.frame == 0 {
+            if let (true, Some(name), Some(at_ms)) = (current.names, reading::highlighted_name(&look), self.clock(&current.meeting)) {
+                self.naming.sighted(&current.meeting, at_ms, &name, if look.layout == Layout::Meet { "meet" } else { "zoom" });
+            }
+            return;
+        }
+        if !current.pictures || current.keeping.is_some() {
+            return;
+        }
+        if let Decision::Keep(rect) = rule::decide(&look) {
+            let Some(at_ms) = self.clock(&current.meeting) else { return };
+            if current.session.send(Command::Keep { frame: look.frame, rect }).is_ok() {
+                current.keeping = Some((look.frame, at_ms));
+            }
+        }
+    }
+
+    /// A cut that was asked for arrived: it becomes a WebP picture in the vault.
+    fn keep(&self, current: &mut Following, cut: Picture) {
+        let Some((frame, at_ms)) = current.keeping.take().filter(|(frame, _)| *frame == cut.frame) else { return };
+        let _ = frame;
+        let Some(bytes) = picture::encode(&cut.rgba, cut.width, cut.height) else { return };
+        let info = PictureInfo { id: current.next_picture, at_ms, mime: picture::MIME.to_owned(), width: cut.width, height: cut.height };
+        if self.vault.put_picture(&current.meeting, &info, &bytes).is_ok() {
+            current.next_picture += 1;
+            (self.events.lock().unwrap().clone())(Event::Picture { meeting: current.meeting.clone(), picture: info });
+        }
+    }
+
+    /// Asks the platform for one reading of the window, now and then, while a voice still waits for a name.
+    fn read_names(&self, current: &mut Following) {
+        if !current.names || !matches!(current.layout, Some(Layout::Zoom | Layout::Meet)) || current.last_read.elapsed() < READ_EVERY {
+            return;
+        }
+        current.last_read = Instant::now();
+        if self.naming.wants_names(&current.meeting) {
+            let _ = current.session.send(Command::Read);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

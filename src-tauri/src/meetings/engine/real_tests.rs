@@ -65,7 +65,7 @@ fn the_real_local_model_formats_and_summarizes_a_short_meeting() {
     let known: HashSet<u64> = segments.iter().map(|segment| segment.id).collect();
 
     // Live formatting of the first lines, with the tail empty.
-    let lines: Vec<String> = segments[..3].iter().map(line).collect();
+    let lines: Vec<String> = segments[..3].iter().map(|segment| line(segment, &Default::default())).collect();
     let started = Instant::now();
     let formatted = session.complete(&prompt::format(&[], &lines).local_parts(), 600).expect("a formatting pass");
     eprintln!("formatting pass ({} prompt tokens, {} output tokens): {:.1} s\n{}", formatted.prompt_tokens, formatted.output_tokens, started.elapsed().as_secs_f32(), formatted.text);
@@ -78,7 +78,7 @@ fn the_real_local_model_formats_and_summarizes_a_short_meeting() {
     }
 
     // The final summary, with a line in the transcript that tries to give orders.
-    let lines: Vec<String> = segments.iter().map(line).collect();
+    let lines: Vec<String> = segments.iter().map(|segment| line(segment, &Default::default())).collect();
     let started = Instant::now();
     let done = session.complete(&prompt::summary(SummaryLanguage::Es, &lines, &[]).local_parts(), 1500).expect("a summary pass");
     eprintln!("summary pass ({} prompt tokens, {} output tokens): {:.1} s\n{}", done.prompt_tokens, done.output_tokens, started.elapsed().as_secs_f32(), done.text);

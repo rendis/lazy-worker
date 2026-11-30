@@ -23,6 +23,7 @@ pub mod voices;
 
 use super::{
     capture::{Frame, Signal, Sink, Speaker, QUEUE},
+    naming::Naming,
     recorder::Consumer,
     settings::Settings,
     vault::{Segment, Vault, Voiceprint},
@@ -67,6 +68,9 @@ pub struct Transcription {
     settings: Mutex<Reading>,
     events: Mutex<Events>,
     warn: Mutex<Warn>,
+    /// Where the names of the voices live (S7): a merged voice speaks as the one it joined, and a voice that sounds like a
+    /// known one takes its name.
+    naming: Mutex<Option<Arc<Naming>>>,
 }
 
 impl Transcription {
@@ -78,7 +82,12 @@ impl Transcription {
             settings: Mutex::new(Arc::new(Settings::default)),
             events: Mutex::new(Arc::new(|_| {})),
             warn: Mutex::new(Arc::new(|_| {})),
+            naming: Mutex::new(None),
         })
+    }
+
+    pub fn set_naming(&self, naming: Arc<Naming>) {
+        *self.naming.lock().unwrap() = Some(naming);
     }
 
     pub fn set_settings(&self, settings: Reading) {
@@ -176,7 +185,16 @@ impl Transcription {
     }
 
     /// Appends the segments to the vault, and announces those that were kept. A new voice keeps its voiceprint too.
-    fn keep(&self, meeting: &str, ledger: &mut Ledger, segments: Vec<Segment>, events: &Events, warn: &Warn) {
+    fn keep(&self, meeting: &str, ledger: &mut Ledger, mut segments: Vec<Segment>, events: &Events, warn: &Warn) {
+        let naming = self.naming.lock().unwrap().clone();
+        if let Some(naming) = &naming {
+            // A voice that the person made one with another speaks as that other from then on.
+            for segment in &mut segments {
+                if let Some(voice) = segment.speaker.as_mut().filter(|voice| voice.as_str() != YOU) {
+                    *voice = naming.alias(meeting, voice);
+                }
+            }
+        }
         let mut kept = Vec::new();
         for segment in segments {
             match self.vault.append_segment(meeting, &segment) {
@@ -193,6 +211,14 @@ impl Transcription {
         if !kept.is_empty() {
             events(Event::Segments { meeting: meeting.to_owned(), segments: kept });
         }
+        // A voice that has spoken long enough is measured against the known voices.
+        if let Some(naming) = &naming {
+            for index in std::mem::take(&mut ledger.touched) {
+                let voice = &ledger.book.voices()[index];
+                naming.voice_heard(meeting, &voice.id, &voice.centroid, voice.speech_ms());
+            }
+        }
+        ledger.touched.clear();
     }
 
     /// The last voiceprints: the averages that the voices ended with.
@@ -210,6 +236,8 @@ struct Ledger {
     book: voices::Book,
     /// Voices made by the last chunk, for the writer to store.
     new_voices: Vec<usize>,
+    /// Voices that the last chunk measured, for the writer to compare with the known voices.
+    touched: Vec<usize>,
     /// The vault refused a segment and the person was told.
     warned: bool,
     /// What the meeting said lately, to tell a microphone that only hears the speakers from a person who talks.
@@ -246,6 +274,11 @@ impl Ledger {
                 let pick = self.book.pick(&voice.embedding, voice.speech_ms);
                 if pick.is_some_and(|pick| pick.new) {
                     self.new_voices.extend(pick.map(|pick| pick.index));
+                }
+                if let Some(pick) = pick {
+                    if !self.touched.contains(&pick.index) {
+                        self.touched.push(pick.index);
+                    }
                 }
                 local.insert(voice.id, pick.map(|pick| pick.index));
             }

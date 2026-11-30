@@ -519,6 +519,8 @@ pub enum Request {
     DeleteMeetingVoice { id: String },
     /// Names a voice of one meeting. The same name on two voices makes them one.
     NameMeetingSpeaker { meeting: String, voice: String, name: String },
+    /// "No" to the name that the meeting window showed for a voice: that name is not proposed again for it.
+    RejectMeetingName { meeting: String, voice: String },
 }
 
 /// The other side of a mailbox conversation: a device that this one controls, or a device that controls this one.
@@ -791,6 +793,7 @@ impl Request {
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::NameMeetingSpeaker { .. }
+            | Self::RejectMeetingName { .. }
             | Self::RequestActivityAccessibility => Access::LocalOnly,
             Self::MailboxPut { .. }
             | Self::MailboxPutSecret { .. }
@@ -1004,6 +1007,7 @@ impl Request {
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::NameMeetingSpeaker { .. }
+            | Self::RejectMeetingName { .. }
             // A device that reads a meeting reads its content, so the log keeps a line for each read.
             | Self::ListMeetings { .. }
             | Self::GetMeeting { .. }
@@ -1232,7 +1236,8 @@ impl Request {
             | Self::ListMeetingVoices
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
-            | Self::NameMeetingSpeaker { .. } => false,
+            | Self::NameMeetingSpeaker { .. }
+            | Self::RejectMeetingName { .. } => false,
         }
     }
 
@@ -2688,7 +2693,8 @@ async fn run(
         | Request::ListMeetingVoices
         | Request::RenameMeetingVoice { .. }
         | Request::DeleteMeetingVoice { .. }
-        | Request::NameMeetingSpeaker { .. }) => meetings::run(request, controller),
+        | Request::NameMeetingSpeaker { .. }
+        | Request::RejectMeetingName { .. }) => meetings::run(request, controller),
         Request::SetSeenVersion { version } => {
             update(app, controller, |p| p.seen_version = version)
         }
@@ -3856,6 +3862,7 @@ mod tests {
             json!({"command": "renameMeetingVoice", "args": {"id": "v1", "name": "Laura"}}),
             json!({"command": "deleteMeetingVoice", "args": {"id": "v1"}}),
             json!({"command": "nameMeetingSpeaker", "args": {"meeting": "m1", "voice": "v1", "name": "Laura"}}),
+            json!({"command": "rejectMeetingName", "args": {"meeting": "m1", "voice": "v1"}}),
             // Detection can start a recording by itself, so another device never turns it on or arms it.
             json!({"command": "setToolActive", "args": {"tool": "meetings", "active": true}}),
             json!({"command": "setToolActive", "args": {"tool": "meetings", "active": false}}),

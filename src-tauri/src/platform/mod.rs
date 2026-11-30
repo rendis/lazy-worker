@@ -24,6 +24,7 @@ mod install;
 mod jobs;
 mod login_item;
 mod meeting_audio;
+pub mod meeting_screen;
 mod meeting_window;
 mod meetings;
 mod notifier;
@@ -92,6 +93,7 @@ pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
 pub use login_item::LoginItem;
 pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, Route, Source, SAMPLE_RATE};
+pub use meeting_screen::{MeetingScreen, ScreenSession};
 pub use meeting_window::{FloatingWindow, Look, Native};
 pub use meetings::{MeetingSupport, Reason, Support};
 pub use notifier::{Notice, Notifier, OnClick, Permission, Sound};
@@ -190,6 +192,7 @@ pub struct System {
     pub settings: Arc<dyn SystemSettings>,
     pub meeting_support: Arc<dyn MeetingSupport>,
     pub meeting_audio: Arc<dyn MeetingAudio>,
+    pub meeting_screen: Arc<dyn MeetingScreen>,
     pub floating_window: Arc<dyn FloatingWindow>,
     pub screen_cover: Arc<dyn ScreenCover>,
     pub transcriber: Arc<dyn Transcriber>,

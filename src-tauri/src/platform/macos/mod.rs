@@ -11,6 +11,7 @@ mod jobs;
 pub mod local;
 mod login_item;
 mod meeting_audio;
+mod meeting_screen;
 pub mod meeting_window;
 mod meetings;
 mod notifier;
@@ -52,6 +53,7 @@ pub fn system() -> System {
         settings: settings::adapter(),
         meeting_support,
         meeting_audio: meeting_audio::adapter(),
+        meeting_screen: meeting_screen::adapter(),
         floating_window: meeting_window::adapter(),
         screen_cover: screen_cover::adapter(),
         transcriber: transcriber::adapter(),
