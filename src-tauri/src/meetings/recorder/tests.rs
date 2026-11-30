@@ -215,6 +215,25 @@ fn grabar_starts_the_recording_of_the_program_that_asked() {
 }
 
 #[test]
+fn the_button_follows_the_meeting_program_that_runs_and_takes_everything_when_none_does() {
+    let teams = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("com.microsoft.teams2", true), process("com.apple.Music", false)]))]);
+    let fixture_teams = fixture(teams, Settings::default());
+    let recording = fixture_teams.recorder.start_manual().unwrap();
+    assert_eq!((recording.app, recording.browser), (Some("Microsoft Teams"), false));
+    let ids = detect::KNOWN.iter().find(|known| known.key == "teams").unwrap().ids();
+    wait_for("the capture", || !fixture_teams.audio.commands.all().is_empty());
+    assert_eq!(fixture_teams.audio.commands.all(), vec![Command::Capture(Source::Apps(ids))]);
+    assert_eq!(fixture_teams.vault.list(&Filter::default()).unwrap().meetings.remove(0).app.as_deref(), Some("teams"));
+
+    let several = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true), process("com.microsoft.teams2", true)]))]);
+    let fixture_several = fixture(several, Settings::default());
+    let recording = fixture_several.recorder.start_manual().unwrap();
+    assert_eq!(recording.app, None);
+    wait_for("the capture", || !fixture_several.audio.commands.all().is_empty());
+    assert_eq!(fixture_several.audio.commands.all(), vec![Command::Capture(Source::Everything)]);
+}
+
+#[test]
 fn grabar_automaticamente_records_without_asking() {
     let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Processes(vec![process("us.zoom.xos", true)]))]);
     let settings = Settings { on_start: OnStart::Record, ..Settings::default() };

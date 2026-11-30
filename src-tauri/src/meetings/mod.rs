@@ -71,6 +71,10 @@ pub struct Recording {
     pub paused: bool,
     /// Something that stops the recording from hearing the person or the meeting, as a message key.
     pub warning: Option<&'static str>,
+    /// The program that the recording follows (Teams, Chrome), or `None` for the audio of the whole device.
+    pub app: Option<&'static str>,
+    /// The program is a browser, which gives all its audio as one.
+    pub browser: bool,
 }
 
 /// What the Meetings view reads about this device: whether it supports meetings and why not, whether detection is
@@ -238,8 +242,9 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         // Capture and detection. The recorder works with no lock of the app held: starting waits for the vault.
         StartMeetingRecording => {
             let recorder = recorder_of(controller)?;
-            // Everything the device plays, and the microphone: a call that nothing detected, or a meeting in a room.
-            json(recorder.start(platform::Source::Everything, None)?)
+            // The meeting program that runs, or else everything the device plays and the microphone: a call that
+            // nothing detected, or a meeting in a room.
+            json(recorder.start_manual()?)
         }
         StopMeetingRecording => {
             recorder_of(controller)?.stop();

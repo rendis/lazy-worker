@@ -31,7 +31,7 @@ export type LiveProposal = { name: string; votes: number; of: number; program: s
 export type LiveVoices = { names: Record<string, string>; known: string[]; proposals: Record<string, LiveProposal> };
 /** A picture of a shared screen: when it was shown, in milliseconds on the meeting clock. The view loads it by its id. */
 export type LivePicture = { id: number; atMs: number; mime: string; width: number; height: number };
-export type LiveRecording = { id: string; seconds: number; paused: boolean; warning: string | null };
+export type LiveRecording = { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean };
 export type FloatingMode = "text" | "summary" | "both";
 export type FloatingSize = "expanded" | "compact" | "minimal";
 /** What the page knows about its own window: the material that the system gave it, the size, and the mode. */

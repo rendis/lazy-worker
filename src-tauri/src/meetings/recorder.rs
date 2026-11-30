@@ -36,6 +36,8 @@ use std::{
 const END_GRACE: Duration = Duration::from_secs(30);
 /// How often the thread looks at its controls and its timers when the helper says nothing.
 const TICK: Duration = Duration::from_millis(100);
+/// How long "Grabar" waits for the first list of programs with audio.
+const PROBE: Duration = Duration::from_millis(1500);
 
 pub const BUSY: Code = "meetingRecordingBusy";
 pub const WARN_MICROPHONE_CUT: Code = "meetingsMicrophoneCut";
@@ -109,6 +111,10 @@ struct Shared {
     detecting: bool,
     recording: Option<Active>,
     error: Option<Code>,
+    /// The programs with audio open, as the thread saw them last. `None` until the first list.
+    processes: Option<Vec<crate::platform::AudioProcess>>,
+    /// "Grabar" is starting: the thread stays up, to read the list of programs and to take the capture.
+    probing: bool,
 }
 
 enum Control {
@@ -117,6 +123,8 @@ enum Control {
     Stop,
     Pause(bool),
     Answer(bool),
+    /// Only brings the thread up, so it reads the programs that have audio.
+    Probe,
 }
 
 pub struct Recorder {
@@ -181,6 +189,8 @@ impl Recorder {
             seconds: active.seconds(),
             paused: active.paused.is_some(),
             warning: active.warning,
+            app: active.app.map(|app| app.name),
+            browser: active.app.is_some_and(|app| app.browser),
         })
     }
 
@@ -236,6 +246,28 @@ impl Recorder {
         self.prepare(app)?;
         self.send(Control::Capture(source));
         self.recording().ok_or(BUSY)
+    }
+
+    /// "Grabar": records the meeting program that runs now (`detect::meeting_to_follow`), so its shared screens, its
+    /// names and the end of its call follow it. With none, or several, it takes the audio of the whole device.
+    pub fn start_manual(self: &Arc<Self>) -> Result<Recording, Code> {
+        let until = Instant::now() + PROBE;
+        self.shared.lock().unwrap().probing = true;
+        self.send(Control::Probe);
+        let found = loop {
+            let list = self.shared.lock().unwrap().processes.clone();
+            if let Some(list) = list {
+                break detect::meeting_to_follow(&list);
+            }
+            if Instant::now() >= until {
+                break None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        // The thread stays up until the recording exists, so the capture reaches the same session.
+        let started = self.start(found.map_or(Source::Everything, |app| Source::Apps(app.ids())), found);
+        self.shared.lock().unwrap().probing = false;
+        started
     }
 
     pub fn stop(self: &Arc<Self>) {
@@ -330,6 +362,7 @@ impl Recorder {
         let (sender, receiver) = channel();
         let _ = sender.send(control);
         *slot = Some(sender);
+        self.shared.lock().unwrap().processes = None;
         let this = self.clone();
         thread::spawn(move || Engine::run(this, receiver));
     }
@@ -443,7 +476,7 @@ impl Engine {
 
     fn idle(&self) -> bool {
         let shared = self.recorder.shared.lock().unwrap();
-        !shared.detecting && shared.recording.is_none()
+        !shared.detecting && shared.recording.is_none() && !shared.probing
     }
 
     fn fail(&mut self, code: Code) {
@@ -466,6 +499,7 @@ impl Engine {
                     self.recorder.host().withdraw();
                 }
             }
+            Control::Probe => {}
             Control::Capture(source) => self.capture(source),
             Control::Stop => self.end(),
             Control::Pause(paused) => self.pause(paused),
@@ -579,6 +613,7 @@ impl Engine {
     fn event(&mut self, event: Event) {
         match event {
             Event::Processes(list) => {
+                self.recorder.shared.lock().unwrap().processes = Some(list.clone());
                 self.processes = list;
                 self.detect();
             }

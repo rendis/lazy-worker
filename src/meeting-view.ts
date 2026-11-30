@@ -226,7 +226,9 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     const code = recording?.warning;
     const note = paused ? t("livePausedListening")
       : code && code in messages.en ? t(code as Message)
-      : model.transcription && states[model.transcription] ? t(states[model.transcription]) : t("liveListening");
+      : model.transcription && states[model.transcription] ? t(states[model.transcription])
+      : recording ? (recording.app ? fill(t(recording.browser ? "liveFollowingBrowser" : "liveFollowing"), { app: recording.app }) : t("liveFollowingAll"))
+      : t("liveListening");
     setText(listening.lastElementChild as HTMLElement, note);
     audioSettings.hidden = code !== "meetingsAudioSilent" || paused;
     listening.dataset.paused = String(paused || model.transcription === "unavailable");

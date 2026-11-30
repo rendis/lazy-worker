@@ -80,6 +80,23 @@ pub fn meeting_in(processes: &[AudioProcess]) -> Option<&'static KnownApp> {
     KNOWN.iter().find(|known| processes.iter().any(|process| process.input && known.runs(process)))
 }
 
+/// The program that "Grabar" follows when the person presses it with no question asked: the only known program that
+/// listens to the microphone, or, when none does, the only one that plays audio. Several programs, or none, give
+/// `None`, and the recording takes the audio of the whole device.
+pub fn meeting_to_follow(processes: &[AudioProcess]) -> Option<&'static KnownApp> {
+    let using = |input: bool| -> Vec<&'static KnownApp> {
+        KNOWN.iter().filter(|known| processes.iter().any(|process| known.runs(process) && if input { process.input } else { process.output })).collect()
+    };
+    match using(true).as_slice() {
+        [one] => Some(*one),
+        [] => match using(false).as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether the program still has audio open, in either direction. A program that the person muted may close its
 /// microphone and still play the meeting, so only this (and not the input alone) says that the call is over.
 pub fn has_audio(processes: &[AudioProcess], app: &KnownApp) -> bool {
@@ -221,6 +238,19 @@ mod tests {
         // YouTube in Chrome plays: output, no input.
         assert_eq!(meeting_in(&[process("com.google.Chrome", false, true), process("com.google.Chrome.helper", false, true)]), None);
         assert_eq!(meeting_in(&[process("us.zoom.xos", false, true)]), None);
+    }
+
+    #[test]
+    fn grabar_follows_the_only_program_in_a_call_and_the_whole_device_otherwise() {
+        let key = |list: &[AudioProcess]| meeting_to_follow(list).map(|app| app.key);
+        assert_eq!(key(&[process("com.microsoft.teams2", true, true), process("com.apple.Music", false, true)]), Some("teams"));
+        assert_eq!(key(&[process("com.google.Chrome.helper", true, false)]), Some("chrome"));
+        assert_eq!(key(&[process("com.microsoft.teams2", false, true)]), Some("teams"), "no input anywhere: the one that plays");
+        assert_eq!(key(&[process("com.microsoft.teams2", true, true), process("com.google.Chrome", false, true)]), Some("teams"), "input wins over output");
+        assert_eq!(key(&[process("com.apple.Music", true, true)]), None);
+        assert_eq!(key(&[]), None);
+        assert_eq!(key(&[process("us.zoom.xos", true, true), process("com.microsoft.teams2", true, true)]), None, "two programs listen");
+        assert_eq!(key(&[process("us.zoom.xos", false, true), process("com.microsoft.teams2", false, true)]), None, "two programs play");
     }
 
     #[test]
