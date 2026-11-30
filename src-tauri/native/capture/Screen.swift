@@ -13,11 +13,14 @@
 //   {"cmd":"watch","bundles":[..],"browsers":[..],"pictures":true}   find the window of those programs
 //   {"cmd":"read"}                                                    one reading of the window now (frame 0)
 //   {"cmd":"keep","frame":N,"x":..,"y":..,"w":..,"h":..}               the cut of frame N (fractions of the window)
+//   {"cmd":"analyze","frame":N}                                       the model's look at frame N
+//   {"cmd":"screen","frame":N,"x":..,"y":..,"w":..,"h":..}             the face gate on the cut of frame N
 //   {"cmd":"stop"}  {"cmd":"quit"}
 // Helper to app:
-//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"denied"|"failed"|"dropped"(frame)}. "dropped" answers a
+//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"denied"|"failed"|"dropped"(frame), "analysis"(frame, answer: {shared, people, box} or none), "faces"(frame, scores or none)}. "dropped" answers a
 //           `keep` that sends no picture, so the app does not wait for it.
-//   kind 3: a look (JSON): frame, layout, w, h, change, faces, tiles, texts [{t, r}], highlight. Rectangles are
+//   kind 5: a small frame (like a picture, at most thumbWidth wide), sent for each frame that changed, to be hashed.
+//   kind 3: a look (JSON) of a reading for a name (frame 0): frame, layout, w, h, faces, tiles, texts [{t, r}], highlight. Rectangles are
 //           [x, y, w, h] as fractions of the window from its top left.
 //   kind 4: a picture: frame u64, width u32, height u32, then red, green, blue, alpha bytes.
 
@@ -31,44 +34,8 @@ import Vision
 let maxPicturePixels = 4096 * 2304
 /// The window is looked for again this often, so a window that opens or closes is followed.
 let windowEvery: TimeInterval = 2
-/// A frame is analyzed only when this share of its coarse grid changed since the last one that was sent (the app has its
-/// own, higher bar: this one only keeps a still window from being read every second).
-let preGate = 0.005
-
-let gridWidth = 96
-let gridHeight = 54
-
-// MARK: - the grid
-
-/// A coarse gray picture of an image, to tell whether it changed.
-func grayGrid(_ image: CGImage) -> [UInt8] {
-    var data = [UInt8](repeating: 0, count: gridWidth * gridHeight)
-    data.withUnsafeMutableBytes { raw in
-        guard let context = CGContext(data: raw.baseAddress, width: gridWidth, height: gridHeight, bitsPerComponent: 8, bytesPerRow: gridWidth, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
-        context.interpolationQuality = .medium
-        context.draw(image, in: CGRect(x: 0, y: 0, width: gridWidth, height: gridHeight))
-    }
-    return data
-}
-
-/// The share of the cells inside `area` (fractions of the window from its top left) that moved by more than 6 levels.
-func change(_ a: [UInt8], _ b: [UInt8], in area: CGRect? = nil) -> Double {
-    guard a.count == b.count, !a.isEmpty else { return 1 }
-    var cells = 0
-    var moved = 0
-    for y in 0..<gridHeight {
-        for x in 0..<gridWidth {
-            if let area {
-                let cx = (Double(x) + 0.5) / Double(gridWidth)
-                let cy = (Double(y) + 0.5) / Double(gridHeight)
-                if !area.contains(CGPoint(x: cx, y: cy)) { continue }
-            }
-            cells += 1
-            if abs(Int(a[y * gridWidth + x]) - Int(b[y * gridWidth + x])) > 6 { moved += 1 }
-        }
-    }
-    return cells == 0 ? 1 : Double(moved) / Double(cells)
-}
+/// The widest small frame sent to the app: it hashes it to tell whether the window changed.
+let thumbWidth = 384
 
 // MARK: - what Vision reads
 
@@ -99,8 +66,9 @@ func describe(_ image: CGImage, accurate: Bool, tiles wantTiles: Bool, faces wan
     let faces = VNDetectFaceRectanglesRequest()
     if wantFaces { requests.append(faces) }
     let rectangles = VNDetectRectanglesRequest()
-    rectangles.minimumAspectRatio = 1.2
-    rectangles.maximumAspectRatio = 2.0
+    // Aspect ratio is the shorter side over the longer one, 0...1 (Vision docs): a 16:9 tile is 0.56.
+    rectangles.minimumAspectRatio = 0.5
+    rectangles.maximumAspectRatio = 1.0
     rectangles.minimumSize = 0.15
     rectangles.minimumConfidence = 0.8
     rectangles.quadratureTolerance = 10
@@ -262,12 +230,11 @@ final class ScreenWatcher {
     private var timer: DispatchSourceTimer?
     private var asked = false
     private var number: UInt64 = 0
-    /// The grid of the last frame that was sent, and the frame that the app may ask a cut of.
-    private var lastSent: [UInt8]?
-    private var held: (number: UInt64, image: CGImage, grid: [UInt8])?
-    /// What the last kept picture looked like: where, and its grid, so only a change of that content counts.
-    private var baseline: (area: CGRect, grid: [UInt8])?
-    private var busy = false
+    /// The newest frame, which the app may ask a cut of.
+    private var held: (number: UInt64, image: CGImage)?
+    /// The frame that the app asked the model about: it stays until the app cuts it or asks about another one, since the
+    /// newest frame replaces `held` while the model works.
+    private var pinned: (number: UInt64, image: CGImage)?
     private var listFailed = false
 
     func watch(bundles: [String], browsers: [String], pictures: Bool) {
@@ -301,8 +268,7 @@ final class ScreenWatcher {
         endStream()
         window = nil
         held = nil
-        lastSent = nil
-        baseline = nil
+        pinned = nil
     }
 
     private func endStream() {
@@ -340,8 +306,7 @@ final class ScreenWatcher {
                         self.endStream()
                         self.window = found.0
                         self.held = nil
-                        self.lastSent = nil
-                        self.baseline = nil
+                        self.pinned = nil
                         if self.pictures { self.begin(found.0) }
                     }
                     return
@@ -349,8 +314,7 @@ final class ScreenWatcher {
                 if found == nil && self.window == nil { return }
                 self.endStream()
                 self.held = nil
-                self.lastSent = nil
-                self.baseline = nil
+                self.pinned = nil
                 self.window = found?.0
                 self.layout = found?.1 ?? "other"
                 if let found {
@@ -400,8 +364,7 @@ final class ScreenWatcher {
                 self.endStream()
                 self.window = nil
                 self.held = nil
-                self.lastSent = nil
-                self.baseline = nil
+                self.pinned = nil
                 wire.event(["event": "failed", "code": "streamFailed"])
             }
         })
@@ -427,42 +390,42 @@ final class ScreenWatcher {
         return (max(1, Int(points.width * scale)), max(1, Int(points.height * scale)))
     }
 
-    /// A frame of the watched window arrived.
+    /// A frame of the watched window arrived (the cursor is hidden, so a frame is a change of the window, one at most each
+    /// second). The app gets a small copy to hash; the frame stays here until the app asks for a cut of it.
     private func frame(_ image: CGImage) {
-        guard running, pictures, !busy else { return }
-        let grid = grayGrid(image)
-        var moved: Double
-        if let baseline {
-            moved = change(grid, baseline.grid, in: baseline.area)
-            // The same content as the last picture: nothing to describe.
-            if moved < preGate { return }
-        } else {
-            moved = lastSent.map { change(grid, $0) } ?? 1
-            if moved < preGate && lastSent != nil { return }
-        }
-        lastSent = grid
+        guard running, pictures, let small = rgbaBytes(image, maxWidth: thumbWidth, maxPixels: thumbWidth * thumbWidth) else { return }
         number += 1
-        held = (number, image, grid)
-        busy = true
-        let layout = self.layout
-        let at = number
-        DispatchQueue.global(qos: .utility).async {
-            let described = describe(image, accurate: false, tiles: true, faces: true)
-            self.work.async {
-                self.busy = false
-                // A newer frame or a stopped watch made this one stale.
-                guard self.running, self.held?.number == at else { return }
-                wire.send(kind: 3, Self.json(["frame": at, "layout": layout, "w": image.width, "h": image.height, "change": moved, "faces": described.faces, "tiles": described.tiles, "texts": described.texts, "highlight": NSNull()]), droppable: false)
-            }
+        held = (number, image)
+        var payload = Data(capacity: 16 + small.data.count)
+        withUnsafeBytes(of: number.littleEndian) { payload.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt32(small.width).littleEndian) { payload.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt32(small.height).littleEndian) { payload.append(contentsOf: $0) }
+        payload.append(small.data)
+        wire.send(kind: 5, payload, droppable: true)
+    }
+
+    /// The app asks the model about a frame. No model is part of this program yet: the answer is "no answer", and the app
+    /// keeps nothing. The frame is pinned for the model and for the cut that may follow.
+    func analyze(frame: UInt64) {
+        work.async {
+            if let held = self.held, held.number == frame { self.pinned = held }
+            wire.event(["event": "analysis", "frame": frame])
         }
+    }
+
+    /// The face gate on the cut of a frame. No detector is part of this program yet: "cannot look", so the app drops the frame.
+    func screen(frame: UInt64) {
+        work.async { wire.event(["event": "faces", "frame": frame]) }
     }
 
     /// The app wants the cut of a frame. Only that area leaves this program, and the frame is dropped.
     func keep(frame: UInt64, area: CGRect) {
         work.async {
             // Whatever stops the cut, the app is told, so it does not wait for a picture that never comes.
-            guard let held = self.held, held.number == frame else { wire.event(["event": "dropped", "frame": frame]); return }
+            let found = [self.pinned, self.held].compactMap { $0 }.first { $0.number == frame }
+            guard let held = found else { wire.event(["event": "dropped", "frame": frame]); return }
             self.held = nil
+            self.pinned = nil
             let width = Double(held.image.width)
             let height = Double(held.image.height)
             let rect = CGRect(x: (area.minX * width).rounded(), y: (area.minY * height).rounded(), width: (area.width * width).rounded(), height: (area.height * height).rounded())
@@ -471,7 +434,6 @@ final class ScreenWatcher {
                 wire.event(["event": "dropped", "frame": frame])
                 return
             }
-            self.baseline = (area, held.grid)
             var payload = Data(capacity: 16 + bytes.data.count)
             withUnsafeBytes(of: frame.littleEndian) { payload.append(contentsOf: $0) }
             withUnsafeBytes(of: UInt32(bytes.width).littleEndian) { payload.append(contentsOf: $0) }
@@ -479,6 +441,12 @@ final class ScreenWatcher {
             payload.append(bytes.data)
             wire.send(kind: 4, payload, droppable: false)
         }
+    }
+
+    /// How alike the cut of a frame is to the pictures kept before. Not measured yet: no distances, so the app takes the
+    /// frame as new (this helper only keeps a frame that moved since the last picture, see `frame`).
+    func compare(frame: UInt64) {
+        wire.event(["event": "alike", "frame": frame, "distances": [Any]()])
     }
 
     /// One reading of the window for a name. The picture is read and dropped here, and nothing of it is kept.
@@ -504,7 +472,7 @@ final class ScreenWatcher {
                             if let base = raw.bindMemory(to: UInt8.self).baseAddress, let found = markedTile(base, width: small.width, height: small.height, layout: layout) { tile = found }
                         }
                     }
-                    wire.send(kind: 3, Self.json(["frame": 0, "layout": layout, "w": image.width, "h": image.height, "change": 1, "faces": [], "tiles": [], "texts": described.texts, "highlight": tile]), droppable: false)
+                    wire.send(kind: 3, Self.json(["frame": 0, "layout": layout, "w": image.width, "h": image.height, "faces": [], "tiles": [], "texts": described.texts, "highlight": tile]), droppable: false)
                     self.work.async { self.readingNow = false }
                 }
             }
@@ -536,6 +504,12 @@ func screenMain() {
                   let w = (command["w"] as? NSNumber)?.doubleValue, let h = (command["h"] as? NSNumber)?.doubleValue,
                   x >= 0, y >= 0, w > 0, h > 0, x + w <= 1.0001, y + h <= 1.0001 else { return }
             watcher.keep(frame: frame, area: CGRect(x: x, y: y, width: w, height: h))
+        case "compare":
+            if let frame = (command["frame"] as? NSNumber)?.uint64Value { watcher.compare(frame: frame) }
+        case "analyze":
+            if let frame = (command["frame"] as? NSNumber)?.uint64Value { watcher.analyze(frame: frame) }
+        case "screen":
+            if let frame = (command["frame"] as? NSNumber)?.uint64Value { watcher.screen(frame: frame) }
         case "stop":
             watcher.stop()
         case "quit":

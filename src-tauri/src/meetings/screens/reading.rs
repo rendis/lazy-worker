@@ -88,7 +88,7 @@ mod tests {
     }
 
     fn zoom(highlight: Option<Rect>, texts: Vec<Text>) -> Look {
-        Look { frame: 0, layout: Layout::Zoom, width: 1280, height: 720, change: 1.0, faces: Vec::new(), tiles: Vec::new(), texts, highlight }
+        Look { frame: 0, layout: Layout::Zoom, width: 1280, height: 720, faces: Vec::new(), tiles: Vec::new(), texts, highlight }
     }
 
     #[test]

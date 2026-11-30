@@ -3,8 +3,9 @@
 //! helper that captures the window by its id and reads it with the system's face and text detection) and answers in
 //! these domain terms. Nothing here names a helper, a pipe, or a system framework.
 //!
-//! The adapter only describes. What counts as shared content, and what is a person, is the caller's rule
-//! (`meetings::screens::rule`). A frame is kept in the adapter's memory until the caller asks for a cut of it or the
+//! The adapter only describes and answers questions about frames. Whether a frame is kept, and when a picture is new,
+//! is the caller's rule (`meetings::screens`): the adapter sends a small picture of each frame (`Message::Frame`), the
+//! caller hashes it, and only a frame that changed is sent to analysis (`Command::Analyze`). A frame is kept in the adapter's memory until the caller asks for a cut of it or the
 //! next frame replaces it, and it never reaches a disk.
 
 use super::Code;
@@ -77,8 +78,6 @@ pub struct Look {
     pub layout: Layout,
     pub width: u32,
     pub height: u32,
-    /// How much of the frame changed since the picture that the caller kept last, `0.0..=1.0`.
-    pub change: f32,
     /// Where the system found faces.
     pub faces: Vec<Rect>,
     /// Rectangles of the size of a participant's tile.
@@ -86,6 +85,27 @@ pub struct Look {
     pub texts: Vec<Text>,
     /// The tile that the program marks as the one that speaks now (its border), when the layout has such a mark.
     pub highlight: Option<Rect>,
+}
+
+/// A small picture of a frame of the window, to tell whether it changed: `width * height` pixels of four bytes. Its
+/// frame number is the one to ask `Analyze`, `Screen` and `Keep` with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thumb {
+    pub frame: u64,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// What the adapter's model says of a frame. The caller treats it as untrusted data.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Analysis {
+    /// The frame shows content that somebody shares (a slide, a document, a program), not only the meeting.
+    pub shared: bool,
+    /// People appear in the shared content itself.
+    pub people: bool,
+    /// Where the shared content is, as fractions of the window.
+    pub rect: Option<Rect>,
 }
 
 /// A cut of a frame, `width * height` pixels of four bytes (red, green, blue, alpha).
@@ -108,11 +128,15 @@ pub enum Command {
     /// The cut of this frame, as a `Picture`. The adapter keeps nothing of the frame afterwards, and measures later
     /// changes against this cut.
     Keep { frame: u64, rect: Rect },
+    /// Asks the adapter's model about a frame: `Event::Analysis`.
+    Analyze { frame: u64 },
+    /// Looks for faces in the cut `rect` of a frame, the gate before a picture is kept: `Event::Faces`.
+    Screen { frame: u64, rect: Rect },
     /// Stops watching. The session stays open.
     Stop,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Ready,
     /// A window of the meeting was found.
@@ -123,6 +147,11 @@ pub enum Event {
     Denied,
     /// The adapter dropped the cut that was asked for (the frame was replaced, or the cut was empty): no `Picture` follows.
     Dropped(u64),
+    /// The answer to `Analyze`: `None` when the adapter has no answer (no model, or it failed).
+    Analysis { frame: u64, answer: Option<Analysis> },
+    /// The answer to `Screen`: the score (`0.0..=1.0`) of each face found, or `None` when it cannot look (then the caller
+    /// drops the frame: a picture is never kept without this gate).
+    Faces { frame: u64, scores: Option<Vec<f32>> },
     /// The watch cannot run. `Code` is a message key of the webview.
     Failed(Code),
 }
@@ -130,6 +159,7 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     Look(Look),
+    Frame(Thumb),
     Picture(Picture),
     Event(Event),
     /// The session is over.

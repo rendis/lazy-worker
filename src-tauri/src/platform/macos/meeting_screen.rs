@@ -4,12 +4,12 @@
 //!
 //! A frame is `[kind: u8][length: u32 little endian][payload]`, at most `MAX_FRAME` bytes.
 //! - To the helper, kind 1: a JSON command (`watch`, `read`, `keep`, `stop`, `quit`).
-//! - From the helper, kind 2: a JSON event (`ready`, `window`, `nowindow`, `denied`, `dropped`, `failed`), kind 3: a JSON look, and
+//! - From the helper, kind 2: a JSON event (`ready`, `window`, `nowindow`, `denied`, `dropped`, `analysis`, `faces`, `failed`), kind 3: a JSON look (a reading), kind 5: a small frame (a picture of at most 512 pixels wide), and
 //!   kind 4: a picture (frame `u64`, width `u32`, height `u32`, then the pixels as red, green, blue, alpha). A frame of
 //!   another kind, or one that breaks a limit of its kind, is skipped.
 
 use crate::platform::{
-    meeting_screen::{Command, Event, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenSession, Text},
+    meeting_screen::{Analysis, Command, Event, Layout, Look, MeetingScreen, Message, Picture, Rect, ScreenSession, Text, Thumb},
     Code,
 };
 use serde_json::Value;
@@ -33,6 +33,7 @@ const END_WAIT: Duration = Duration::from_secs(2);
 /// What a look may hold. A window with more than this is a mess, and the rest is left out.
 const MAX_FACES: usize = 64;
 const MAX_TILES: usize = 64;
+const MAX_FACE_SCORES: usize = 64;
 const MAX_TEXTS: usize = 400;
 const MAX_TEXT_CHARS: usize = 200;
 
@@ -127,6 +128,8 @@ fn encode(command: &Command) -> Vec<u8> {
         Command::Watch { apps, browsers, pictures } => serde_json::json!({ "cmd": "watch", "bundles": apps, "browsers": browsers, "pictures": pictures }),
         Command::Read => serde_json::json!({ "cmd": "read" }),
         Command::Keep { frame, rect } => serde_json::json!({ "cmd": "keep", "frame": frame, "x": rect.x, "y": rect.y, "w": rect.w, "h": rect.h }),
+        Command::Analyze { frame } => serde_json::json!({ "cmd": "analyze", "frame": frame }),
+        Command::Screen { frame, rect } => serde_json::json!({ "cmd": "screen", "frame": frame, "x": rect.x, "y": rect.y, "w": rect.w, "h": rect.h }),
         Command::Stop => serde_json::json!({ "cmd": "stop" }),
     };
     frame(1, json.to_string().as_bytes())
@@ -159,6 +162,7 @@ fn parse(kind: u8, payload: &[u8]) -> Option<Message> {
         2 => event(payload).map(Message::Event),
         3 => look(payload).map(Message::Look),
         4 => picture(payload),
+        5 => thumb(payload),
         _ => None,
     }
 }
@@ -180,6 +184,16 @@ fn event(payload: &[u8]) -> Option<Event> {
         "nowindow" => Some(Event::NoWindow),
         "denied" => Some(Event::Denied),
         "dropped" => Some(Event::Dropped(value["frame"].as_u64()?)),
+        "analysis" => {
+            let answer = value["answer"].as_object().and_then(|answer| {
+                Some(Analysis { shared: answer.get("shared")?.as_bool()?, people: answer.get("people")?.as_bool()?, rect: answer.get("box").and_then(rect) })
+            });
+            Some(Event::Analysis { frame: value["frame"].as_u64()?, answer })
+        }
+        "faces" => {
+            let scores = value["scores"].as_array().map(|list| list.iter().take(MAX_FACE_SCORES).map(|score| score.as_f64().filter(|n| n.is_finite()).map_or(1.0, |n| n.clamp(0.0, 1.0) as f32)).collect());
+            Some(Event::Faces { frame: value["frame"].as_u64()?, scores })
+        }
         "failed" => Some(Event::Failed(FAILED)),
         _ => None,
     }
@@ -220,12 +234,17 @@ fn look(payload: &[u8]) -> Option<Look> {
         layout: layout(value["layout"].as_str().unwrap_or("")),
         width,
         height,
-        change: value["change"].as_f64().filter(|change| change.is_finite()).map_or(1.0, |change| change.clamp(0.0, 1.0) as f32),
         faces: rects(&value["faces"], MAX_FACES),
         tiles: rects(&value["tiles"], MAX_TILES),
         texts,
         highlight: rect(&value["highlight"]),
     })
+}
+
+/// A small frame: the same shape as a picture, at most 512 pixels wide so that the app can hash it cheaply.
+fn thumb(payload: &[u8]) -> Option<Message> {
+    let Some(Message::Picture(picture)) = picture(payload) else { return None };
+    (picture.width <= 512 && picture.height <= 512).then(|| Message::Frame(Thumb { frame: picture.frame, width: picture.width, height: picture.height, rgba: picture.rgba }))
 }
 
 fn picture(payload: &[u8]) -> Option<Message> {
@@ -253,24 +272,27 @@ mod tests {
         bytes.extend(json(r#"{"event":"denied"}"#));
         bytes.extend(json(r#"{"event":"dropped","frame":7}"#));
         bytes.extend(json(r#"{"event":"dropped"}"#));
+        bytes.extend(json(r#"{"event":"analysis","frame":4,"answer":{"shared":true,"people":false,"box":[0.1,0.2,0.8,0.7]}}"#));
+        bytes.extend(json(r#"{"event":"analysis","frame":5,"answer":{"shared":"yes"}}"#));
+        bytes.extend(json(r#"{"event":"faces","frame":6,"scores":[0.9,"x"]}"#));
+        bytes.extend(json(r#"{"event":"faces","frame":7}"#));
         bytes.extend(json(r#"{"event":"failed","code":"x"}"#));
         let mut input = Cursor::new(bytes);
         let mut events = Vec::new();
         while let Some(Message::Event(event)) = read_message(&mut input).unwrap() {
             events.push(event);
         }
-        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Denied, Event::Dropped(7), Event::Failed(FAILED)]);
+        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Denied, Event::Dropped(7), Event::Analysis { frame: 4, answer: Some(Analysis { shared: true, people: false, rect: Some(Rect::new(0.1, 0.2, 0.8, 0.7)) }) }, Event::Analysis { frame: 5, answer: None }, Event::Faces { frame: 6, scores: Some(vec![0.9, 1.0]) }, Event::Faces { frame: 7, scores: None }, Event::Failed(FAILED)]);
     }
 
     #[test]
     fn a_look_carries_its_numbers_and_words_inside_the_limits() {
         let text = "a".repeat(500);
         let json = format!(
-            r#"{{"frame":3,"layout":"zoom","w":1280,"h":720,"change":0.4,"faces":[[0.8,0.1,0.1,0.2],[2,2,2,2],[0.1,0.1,0,0]],"tiles":[],"texts":[{{"t":"{text}","r":[0.1,0.2,0.3,0.1]}},{{"t":"no box"}}],"highlight":[0.5,0.5,0.4,0.4]}}"#
+            r#"{{"frame":3,"layout":"zoom","w":1280,"h":720,"faces":[[0.8,0.1,0.1,0.2],[2,2,2,2],[0.1,0.1,0,0]],"tiles":[],"texts":[{{"t":"{text}","r":[0.1,0.2,0.3,0.1]}},{{"t":"no box"}}],"highlight":[0.5,0.5,0.4,0.4]}}"#
         );
         let Some(Message::Look(look)) = read_message(&mut Cursor::new(frame(3, json.as_bytes()))).unwrap() else { panic!("look") };
         assert_eq!((look.frame, look.layout, look.width, look.height), (3, Layout::Zoom, 1280, 720));
-        assert!((look.change - 0.4).abs() < 1e-6);
         // The second rectangle is clamped to the window, the third has no area and goes.
         assert_eq!(look.faces, vec![Rect::new(0.8, 0.1, 0.1, 0.2), Rect::new(1.0, 1.0, 1.0, 1.0)]);
         assert_eq!(look.texts.len(), 1);
