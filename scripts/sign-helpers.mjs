@@ -15,6 +15,17 @@ import { pathToFileURL } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "..");
 
+/**
+ * What the app itself holds: the microphone, and nothing else. The capture helper that the app starts asks for the
+ * microphone, but macOS attributes the request to the app that started it (its "responsible process"), and under the
+ * hardened runtime that app needs the entitlement too: without it macOS refuses with no prompt. It is a resource-access
+ * entitlement, not one that loosens the runtime. The app asks for the permission itself (`MeetingAudio::request_microphone`).
+ */
+export const appEntitlements = {
+  file: "src-tauri/app.entitlements",
+  allowed: ["com.apple.security.device.audio-input"],
+};
+
 /** What each helper may hold. The release check allows exactly these and nothing else. */
 export const meetingHelpers = [
   {
@@ -44,28 +55,14 @@ function sign(target, identity, extra) {
     { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 }
 
-/** The entitlement keys that the app holds now. Signing it again without `--entitlements` would drop them. */
-function appEntitlements(app) {
-  try {
-    const xml = execFileSync("codesign", ["-d", "--entitlements", "-", "--xml", app], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    return [...xml.matchAll(/<key>([^<]+)<\/key>/g)].map((match) => match[1]);
-  } catch {
-    return [];
-  }
-}
-
 export function signMeetingHelpers(app, identity = "-") {
-  const held = appEntitlements(app);
-  if (held.length > 0) {
-    // The app holds none today. If it ever does, pass them again here; a silent loss would only show at run time.
-    throw new Error(`The app holds entitlements (${held.join(", ")}) that signing it again would drop. Pass them in sign-helpers.mjs.`);
-  }
   for (const helper of meetingHelpers) {
     sign(path.join(app, "Contents/MacOS", helper.name), identity,
       ["-i", helper.identifier, "--entitlements", path.join(root, helper.entitlements)]);
   }
-  // The app keeps the identifier and the requirements of its own bundle. Nothing nested is signed again.
-  sign(app, identity, []);
+  // The app keeps the identifier and the requirements of its own bundle, and its own entitlements (signing without
+  // `--entitlements` would drop them). Nothing nested is signed again.
+  sign(app, identity, ["--entitlements", path.join(root, appEntitlements.file)]);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

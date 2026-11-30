@@ -603,21 +603,24 @@ struct Live {
     voices: super::vault::VoicesView,
     /// The pictures of shared screens so far. Only their places: the panel loads them through the picture scheme.
     pictures: Vec<super::vault::PictureInfo>,
+    /// What the watcher of the meeting window does (names of programs only).
+    screen: super::screens::Status,
 }
 
 /// What the live views need when they open: the recording, the lines and the summary so far, the marks and the notes.
 /// Later changes arrive as events.
 pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
-    let (recording, vault) = {
+    let (recording, vault, screens) = {
         let tools = controller.lock().map_err(|_| "workerUnavailable")?;
-        (tools.meetings.recorder().recording(), tools.meetings.vault())
+        (tools.meetings.recorder().recording(), tools.meetings.vault(), tools.meetings.screens())
     };
     let window = window_state(app);
     let Some(current) = recording else {
-        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), summary: None, marks: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new() }).map_err(|_| "workerUnavailable");
+        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), summary: None, marks: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default() }).map_err(|_| "workerUnavailable");
     };
     let meeting = vault.read(&current.id)?;
-    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures })
+    let screen = screens.status(&current.id);
+    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen })
         .map_err(|_| "workerUnavailable")
 }
 

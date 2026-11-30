@@ -246,9 +246,19 @@ impl Recorder {
     /// Starts a recording of the meeting that `source` names. Only the person at this device may ask: the caller
     /// checks that (`Access::LocalOnly`). The vault opens first, which may ask for Touch ID.
     pub fn start(self: &Arc<Self>, source: Source, app: Option<&'static KnownApp>) -> Result<Recording, Code> {
+        self.ask_microphone();
         self.prepare(app)?;
         self.send(Control::Capture(source));
         self.recording().ok_or(BUSY)
+    }
+
+    /// The microphone permission belongs to this program, which started the capture helper: when the person was never
+    /// asked, the system asks now, from here, at the moment they pressed "Grabar". A refusal does not stop the meeting
+    /// (the other people can still be heard); the capture reports it and the view offers System Settings.
+    fn ask_microphone(&self) {
+        if self.audio.microphone_access() == crate::platform::MicrophoneAccess::NotAsked {
+            self.audio.request_microphone();
+        }
     }
 
     /// "Grabar": records the meeting program that runs now (`detect::meeting_to_follow`), so its shared screens, its

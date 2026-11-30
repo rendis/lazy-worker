@@ -9,6 +9,10 @@ pub enum Pane {
     FullDiskAccess,
     Notifications,
     Accessibility,
+    /// Where the person allows this program to use the microphone.
+    Microphone,
+    /// Where the person allows this program to record the screen (and read the windows of other programs).
+    ScreenRecording,
 }
 
 pub trait SystemSettings: Send + Sync {

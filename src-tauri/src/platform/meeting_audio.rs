@@ -97,7 +97,28 @@ pub trait AudioSession: Send + Sync {
     fn receive(&self, wait: Duration) -> Option<Message>;
 }
 
+/// Whether this program may use the microphone, as the system says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MicrophoneAccess {
+    Allowed,
+    /// The person has not been asked yet: the system asks when `request_microphone` runs.
+    NotAsked,
+    /// The person said no (or the system forbids it). Only System Settings can change it.
+    Denied,
+}
+
 pub trait MeetingAudio: Send + Sync {
+    /// Whether this program may use the microphone. A system with no such permission answers `Allowed`.
+    fn microphone_access(&self) -> MicrophoneAccess {
+        MicrophoneAccess::Allowed
+    }
+
+    /// Asks the system to ask the person, from this program itself, and waits for the answer (`true`: allowed). The
+    /// helper that records is attributed to this program, so the permission must exist here first.
+    fn request_microphone(&self) -> bool {
+        true
+    }
+
     /// Opens a session. It starts by watching which programs use audio; `Command::Capture` starts the capture.
     fn open(&self) -> Result<Box<dyn AudioSession>, Code>;
 
