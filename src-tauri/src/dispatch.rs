@@ -2759,7 +2759,20 @@ async fn run(
         | Request::RenameMeetingVoice { .. }
         | Request::DeleteMeetingVoice { .. }
         | Request::NameMeetingSpeaker { .. }
-        | Request::RejectMeetingName { .. }) => meetings::run(request, controller, matches!(origin, Origin::Remote(_))),
+        | Request::RejectMeetingName { .. }) => {
+            // The unlock asks for Touch ID or the password. The prompt takes the focus, and the system gives it to
+            // another app when it closes, so the panel takes it back (only when the person asked from the panel).
+            let prompts = matches!(request, Request::UnlockMeetings | Request::CreateMeetingRecoveryPhrase) && matches!(origin, Origin::Local);
+            let focused = prompts && app.get_webview_window("main").is_some_and(|main| main.is_focused().unwrap_or(false));
+            let result = meetings::run(request, controller, matches!(origin, Origin::Remote(_)));
+            #[cfg(target_os = "macos")]
+            if focused {
+                crate::panel::refocus(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = focused;
+            result
+        }
         Request::SetSeenVersion { version } => {
             update(app, controller, |p| p.seen_version = version)
         }
