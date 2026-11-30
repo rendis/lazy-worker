@@ -2821,12 +2821,9 @@ async fn run(
             let prompts = matches!(request, Request::UnlockMeetings | Request::CreateMeetingRecoveryPhrase) && matches!(origin, Origin::Local);
             let focused = prompts && app.get_webview_window("main").is_some_and(|main| main.is_focused().unwrap_or(false));
             let result = meetings::run(request, controller, matches!(origin, Origin::Remote(_)));
-            #[cfg(target_os = "macos")]
             if focused {
-                crate::panel::refocus(app);
+                crate::reveal::refocus(app, "main");
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = focused;
             result
         }
         Request::SetSeenVersion { version } => {
