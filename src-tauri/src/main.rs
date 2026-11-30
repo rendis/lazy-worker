@@ -259,7 +259,7 @@ fn main() {
     let builder = tauri::Builder::default().manage(system).register_asynchronous_uri_scheme_protocol(meetings::screens::protocol::SCHEME, |context, request, responder| {
         let (app, window, path) = (context.app_handle().clone(), context.webview_label().to_owned(), request.uri().path().to_owned());
         // The vault may ask for Touch ID or wait on a write, so the answer is made off the thread of the web view.
-        std::thread::spawn(move || {
+        meetings::screens::protocol::spawn(move || {
             let vault = app.try_state::<Controller>().and_then(|controller| controller.lock().ok().map(|tools| tools.meetings.vault()));
             responder.respond(match vault {
                 Some(vault) => meetings::screens::protocol::respond(&vault, &window, &path),

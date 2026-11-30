@@ -4,8 +4,16 @@
 <dict>
     <key>CFBundleIdentifier</key>
     <string>com.rendis.lazyworker.meeting-capture</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleExecutable</key>
+    <string>meeting-capture-helper</string>
     <key>CFBundleName</key>
     <string>Lazy Worker meeting capture</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.2</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Lazy Worker listens to your microphone while you record a meeting, so your words are in the transcript. The audio is never saved.</string>
     <key>NSAudioCaptureUsageDescription</key>
