@@ -7,18 +7,17 @@ use crate::platform::{
     transcriber::{Heard, Language, Listening, ModelFiles, Transcriber},
     Code, UNSUPPORTED,
 };
-use meetings_wire::{encode_request, read_answer, read_frame, write_frame, Answer, Request, ANSWER, FIRST_MODEL_FD, REQUEST};
+use super::helper_link::Link;
+use meetings_wire::{encode_request, read_answer, write_frame, Answer, Request, FIRST_MODEL_FD, REQUEST};
 use std::{
-    io::BufReader,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::process::CommandExt,
     },
     path::PathBuf,
-    process::{Child, ChildStdin, Stdio},
-    sync::{mpsc, Arc},
-    thread,
-    time::{Duration, Instant},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
 };
 
 pub const FAILED: Code = "meetingsTranscribeFailed";
@@ -30,7 +29,6 @@ const UNSAFE: Code = "meetingsHelperUnsafe";
 const LOAD_WAIT: Duration = Duration::from_secs(120);
 /// One chunk of 30 s takes about two seconds. A request that takes this long means the helper is stuck.
 const HEAR_WAIT: Duration = Duration::from_secs(180);
-const END_WAIT: Duration = Duration::from_secs(2);
 
 pub fn adapter() -> Arc<dyn Transcriber> {
     Arc::new(Helper)
@@ -56,7 +54,7 @@ impl Transcriber for Helper {
     fn open(&self, files: ModelFiles) -> Result<Box<dyn Listening>, Code> {
         let program = program().ok_or(UNSUPPORTED)?;
         // Copies above the numbers that the helper gets, so no copy sits on one of them.
-        let held = [files.speech, files.voice_segmentation, files.voice_embedding]
+        let held = [files.speech, files.voice_segmentation, files.voice_embedding, files.voice_activity]
             .iter()
             .map(|file| dup_above(file.as_raw_fd()))
             .collect::<Result<Vec<_>, _>>()
@@ -75,26 +73,18 @@ impl Transcriber for Helper {
                 Ok(())
             });
         }
-        let mut child = command.spawn().map_err(|_| LOAD_FAILED)?;
+        let child = command.spawn().map_err(|_| LOAD_FAILED)?;
         drop(held);
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let mut link = Link::new(child, |payload| read_answer(payload).ok()).map_err(|mut child| {
             let _ = child.kill();
-            return Err(LOAD_FAILED);
-        };
-        let (sender, answers) = mpsc::sync_channel(1);
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            while let Ok(Some((kind, payload))) = read_frame(&mut reader) {
-                let Some(Ok(answer)) = (kind == ANSWER).then(|| read_answer(&payload)) else { return };
-                if sender.send(answer).is_err() {
-                    return;
-                }
+            LOAD_FAILED
+        })?;
+        match link.first(LOAD_WAIT) {
+            Some(Answer::Ready { sandboxed: true }) => Ok(Box::new(Session { link })),
+            Some(Answer::Ready { sandboxed: false }) => {
+                link.stop(quit());
+                Err(UNSAFE)
             }
-        });
-        let session = Session { stdin: Some(stdin), answers, child };
-        match session.answers.recv_timeout(LOAD_WAIT) {
-            Ok(Answer::Ready { sandboxed: true }) => Ok(Box::new(session)),
-            Ok(Answer::Ready { sandboxed: false }) => Err(UNSAFE),
             _ => Err(LOAD_FAILED),
         }
     }
@@ -111,38 +101,27 @@ fn dup_above(fd: RawFd) -> std::io::Result<OwnedFd> {
 }
 
 struct Session {
-    stdin: Option<ChildStdin>,
-    answers: mpsc::Receiver<Answer>,
-    child: Child,
+    link: Link<Answer>,
 }
 
-impl Session {
-    fn stop(&mut self) {
-        if let Some(mut pipe) = self.stdin.take() {
-            if let Ok(bytes) = encode_request(&Request::Quit, &[]) {
-                let _ = write_frame(&mut pipe, REQUEST, &bytes);
-            }
-        }
-        let started = Instant::now();
-        while started.elapsed() < END_WAIT {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+/// The frame that asks the helper to end.
+fn quit() -> Vec<u8> {
+    let mut frame = Vec::new();
+    if let Ok(bytes) = encode_request(&Request::Quit, &[]) {
+        let _ = write_frame(&mut frame, REQUEST, &bytes);
     }
+    frame
 }
 
 impl Listening for Session {
     fn hear(&mut self, samples: &[f32], language: Language, voices: bool) -> Result<Heard, Code> {
-        let pipe = self.stdin.as_mut().ok_or(FAILED)?;
         let bytes = encode_request(&Request::Transcribe { language, voices }, samples).map_err(|_| FAILED)?;
-        write_frame(pipe, REQUEST, &bytes).map_err(|_| FAILED)?;
-        match self.answers.recv_timeout(HEAR_WAIT) {
-            Ok(Answer::Heard(heard)) => Ok(heard),
-            Ok(Answer::Failed { code }) => Err(if code == LOAD_FAILED { LOAD_FAILED } else { FAILED }),
+        let mut frame = Vec::with_capacity(bytes.len() + 5);
+        write_frame(&mut frame, REQUEST, &bytes).map_err(|_| FAILED)?;
+        // A helper that does not answer in time is killed by the link, and the caller opens a new session.
+        match self.link.ask(frame, HEAR_WAIT) {
+            Some(Answer::Heard(heard)) => Ok(heard),
+            Some(Answer::Failed { code }) => Err(if code == LOAD_FAILED { LOAD_FAILED } else { FAILED }),
             _ => Err(FAILED),
         }
     }
@@ -151,6 +130,6 @@ impl Listening for Session {
 impl Drop for Session {
     /// A helper that does not end when asked is killed. Its audio and its models go with it.
     fn drop(&mut self) {
-        self.stop();
+        self.link.stop(quit());
     }
 }

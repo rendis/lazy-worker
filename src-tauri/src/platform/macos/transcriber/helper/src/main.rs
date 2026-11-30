@@ -1,8 +1,11 @@
 //! The model helper of Meetings. It runs Whisper (whisper.cpp, Metal) and the voice models (sherpa-onnx) for the app,
 //! inside the App Sandbox with no network (`sandbox.entitlements`). Proven by `poc/meetings/p4-helper`.
 //!
-//! - The models arrive as open descriptors 3 (Whisper), 4 (voice segmentation) and 5 (voice embedding). The helper
-//!   opens no file by name; a path of the form `/dev/fd/N` is how the libraries read a descriptor.
+//! - The models arrive as open descriptors 3 (Whisper), 4 (voice segmentation), 5 (voice embedding) and 6 (voice
+//!   activity, Silero). The helper opens no file by name; a path of the form `/dev/fd/N` is how the libraries read a
+//!   descriptor.
+//! - Only speech reaches Whisper and the voice models: the Silero VAD marks where a chunk is speech, and the rest of the
+//!   chunk is silenced before anything reads it. A chunk with no speech is answered with no phrases at all.
 //! - Requests come on the standard input and answers go on the standard output, in the frames of `meetings-wire`.
 //!   Standard output is moved to a private descriptor first, so nothing a library prints can break a frame.
 //! - The audio of a request lives in memory for that request only. The helper keeps nothing between requests but the
@@ -19,7 +22,7 @@ use meetings_wire::{
 use sherpa_onnx::{
     FastClusteringConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, OfflineSpeakerDiarizationSegment,
     OfflineSpeakerSegmentationModelConfig, OfflineSpeakerSegmentationPyannoteModelConfig, SpeakerEmbeddingExtractor,
-    SpeakerEmbeddingExtractorConfig,
+    SpeakerEmbeddingExtractorConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
 };
 use std::{
     fs::File,
@@ -38,13 +41,25 @@ const MAX_VOICE_SAMPLES: usize = 15 * SAMPLE_RATE as usize;
 /// A phrase that the model itself calls non-speech above this probability is dropped.
 const NO_SPEECH: f32 = 0.7;
 const WHISPER_THREADS: usize = 4;
+/// Silero's settings: the threshold and window are the ones of the sherpa-onnx examples (window 512 at 16 kHz). A pause
+/// of 0.3 s ends a stretch of speech, and a stretch under 0.15 s is a click.
+const VAD_THRESHOLD: f32 = 0.5;
+const VAD_WINDOW: i32 = 512;
+const VAD_MIN_SILENCE: f32 = 0.3;
+const VAD_MIN_SPEECH: f32 = 0.15;
+/// The VAD may hold a whole chunk (30 s at most) while it listens.
+const VAD_BUFFER_SECONDS: f32 = 35.0;
+/// The audio kept around each stretch of speech, so no word is clipped. Silero reports a start that lags the first
+/// sound of a soft word ("Buenos" lost its first syllable with 0.2 s), so more audio stays before than after.
+const VAD_PAD_BEFORE: usize = SAMPLE_RATE as usize / 2;
+const VAD_PAD_AFTER: usize = SAMPLE_RATE as usize * 3 / 10;
 
 fn fd_path(index: i32) -> String {
     format!("/dev/fd/{}", FIRST_MODEL_FD + index)
 }
 
 /// sherpa-onnx reads its models by name, and reads the embedding model twice (once to learn its kind). A descriptor
-/// opened as `/dev/fd/N` shares its offset, so the second read would start at the end. The two voice models are small,
+/// opened as `/dev/fd/N` shares its offset, so the second read would start at the end. The voice models are small,
 /// public files: each is copied from its descriptor into the private temporary folder of the sandbox, read by name,
 /// and removed as soon as the libraries have loaded it. Whisper reads its descriptor once and needs no copy.
 struct Staged(std::path::PathBuf);
@@ -93,6 +108,7 @@ struct Engine {
     whisper: WhisperState,
     diarizer: OfflineSpeakerDiarization,
     embedder: SpeakerEmbeddingExtractor,
+    activity: VoiceActivityDetector,
 }
 
 fn load() -> Result<Engine, &'static str> {
@@ -105,7 +121,7 @@ fn load() -> Result<Engine, &'static str> {
     // context still open.
     let whisper = WhisperContext::new_with_params(&fd_path(0), parameters).map_err(failed)?.create_state().map_err(failed)?;
 
-    let (segmentation, embedding_file) = (Staged::new(1).map_err(failed)?, Staged::new(2).map_err(failed)?);
+    let (segmentation, embedding_file, activity_file) = (Staged::new(1).map_err(failed)?, Staged::new(2).map_err(failed)?, Staged::new(3).map_err(failed)?);
     let embedding = SpeakerEmbeddingExtractorConfig { model: Some(embedding_file.path()), num_threads: 2, debug: false, provider: Some("cpu".into()) };
     let diarizer = OfflineSpeakerDiarization::create(&OfflineSpeakerDiarizationConfig {
         segmentation: OfflineSpeakerSegmentationModelConfig {
@@ -121,44 +137,59 @@ fn load() -> Result<Engine, &'static str> {
     })
     .ok_or("meetingsModelLoadFailed")?;
     let embedder = SpeakerEmbeddingExtractor::create(&embedding).ok_or("meetingsModelLoadFailed")?;
-    Ok(Engine { whisper, diarizer, embedder })
+    let activity = VoiceActivityDetector::create(
+        &VadModelConfig {
+            silero_vad: SileroVadModelConfig {
+                model: Some(activity_file.path()),
+                threshold: VAD_THRESHOLD,
+                min_silence_duration: VAD_MIN_SILENCE,
+                min_speech_duration: VAD_MIN_SPEECH,
+                window_size: VAD_WINDOW,
+                max_speech_duration: meetings_wire::MAX_CHUNK_SECONDS as f32,
+            },
+            sample_rate: SAMPLE_RATE as i32,
+            num_threads: 1,
+            provider: Some("cpu".into()),
+            ..Default::default()
+        },
+        VAD_BUFFER_SECONDS,
+    )
+    .ok_or("meetingsModelLoadFailed")?;
+    Ok(Engine { whisper, diarizer, embedder, activity })
 }
 
-/// The language that Whisper should decode, or none to let it decide for the chunk.
-fn language_for(state: &mut WhisperState, language: Language, samples: &[f32]) -> Option<&'static str> {
-    match language {
-        Language::Auto => None,
-        Language::Es => Some("es"),
-        Language::En => Some("en"),
-        // Spanish and English only: whichever the model finds more likely for this chunk.
-        Language::Mixed => {
-            state.pcm_to_mel(samples, WHISPER_THREADS).ok()?;
-            let (_, probabilities) = state.lang_detect(0, WHISPER_THREADS).ok()?;
-            let probability = |code| whisper_rs::get_lang_id(code).and_then(|id| probabilities.get(id as usize)).copied().unwrap_or(0.0);
-            Some(if probability("es") >= probability("en") { "es" } else { "en" })
-        }
-    }
-}
+/// Marks that Whisper writes for what is not speech, in the brackets of `clean`.
+const MARKS: [&str; 12] = [
+    "blank_audio", "blank audio", "music", "música", "musica", "applause", "laughter", "silence", "noise", "inaudible",
+    "speaking in foreign language", "foreign language",
+];
 
-/// `[BLANK_AUDIO]`, `(music)` and the like are marks, not speech.
+/// `[BLANK_AUDIO]`, `[Music]` and `(applause)` are marks, not speech. A square bracket is never spoken, so a closed pair
+/// goes with what is inside. A round bracket goes only when it holds one of the marks, so "ocho (8) personas" stays. A
+/// bracket that does not close in the segment stays as it is.
 fn clean(text: &str) -> String {
     let mut out = String::new();
-    let mut depth = 0u32;
-    for c in text.chars() {
-        match c {
-            '[' | '(' => depth += 1,
-            ']' | ')' if depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(c),
-            _ => {}
+    let mut rest = text;
+    while let Some(at) = rest.find(['[', '(']) {
+        out.push_str(&rest[..at]);
+        let (open, tail) = rest[at..].split_at(1);
+        let close = if open == "[" { ']' } else { ')' };
+        match tail.find(close) {
+            Some(end) if open == "[" || MARKS.contains(&tail[..end].trim().to_lowercase().as_str()) => rest = &tail[end + 1..],
+            _ => {
+                out.push_str(open);
+                rest = tail;
+            }
         }
     }
+    out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn write_down(state: &mut WhisperState, language: Language, samples: &[f32]) -> Result<Vec<Phrase>, &'static str> {
-    let chosen = language_for(state, language, samples);
+/// What Whisper heard in a chunk, decoded in `language` (none lets it decide), and the language it settled on.
+fn decode(state: &mut WhisperState, language: Option<&'static str>, samples: &[f32]) -> Result<(Vec<Phrase>, Option<String>), &'static str> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some(chosen.unwrap_or("auto")));
+    params.set_language(Some(language.unwrap_or("auto")));
     params.set_n_threads(WHISPER_THREADS as i32);
     // Each chunk stands alone: what came before is not context, so one wrong chunk cannot start a loop (p1).
     params.set_no_context(true);
@@ -171,7 +202,7 @@ fn write_down(state: &mut WhisperState, language: Language, samples: &[f32]) -> 
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
     state.full(params, samples).map_err(|_| "meetingsTranscribeFailed")?;
-    let heard = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned);
+    let heard = language.map(str::to_owned).or_else(|| whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned));
     let mut phrases = Vec::new();
     for segment in state.as_iter() {
         let text = clean(&segment.to_str_lossy().map_err(|_| "meetingsTranscribeFailed")?);
@@ -182,11 +213,39 @@ fn write_down(state: &mut WhisperState, language: Language, samples: &[f32]) -> 
             start_ms: segment.start_timestamp().max(0) as u64 * 10,
             end_ms: segment.end_timestamp().max(0) as u64 * 10,
             text,
-            language: chosen.map(str::to_owned).or_else(|| heard.clone()),
+            language: heard.clone(),
             voice: None,
         });
     }
-    Ok(phrases)
+    Ok((phrases, heard))
+}
+
+/// Spanish or English, whichever the model finds more likely for this chunk.
+fn spanish_or_english(state: &mut WhisperState, samples: &[f32]) -> Option<&'static str> {
+    state.pcm_to_mel(samples, WHISPER_THREADS).ok()?;
+    let (_, probabilities) = state.lang_detect(0, WHISPER_THREADS).ok()?;
+    let probability = |code| whisper_rs::get_lang_id(code).and_then(|id| probabilities.get(id as usize)).copied().unwrap_or(0.0);
+    Some(if probability("es") >= probability("en") { "es" } else { "en" })
+}
+
+fn write_down(state: &mut WhisperState, language: Language, samples: &[f32]) -> Result<Vec<Phrase>, &'static str> {
+    match language {
+        Language::Es => decode(state, Some("es"), samples).map(|(phrases, _)| phrases),
+        Language::En => decode(state, Some("en"), samples).map(|(phrases, _)| phrases),
+        Language::Auto => decode(state, None, samples).map(|(phrases, _)| phrases),
+        // Spanish and English only. The model decides first, which costs one pass over the audio. Only a chunk that it
+        // takes for a third language is decoded again, in whichever of the two fits more.
+        Language::Mixed => {
+            let (phrases, heard) = decode(state, None, samples)?;
+            if matches!(heard.as_deref(), Some("es" | "en")) {
+                return Ok(phrases);
+            }
+            match spanish_or_english(state, samples) {
+                Some(chosen) => decode(state, Some(chosen), samples).map(|(phrases, _)| phrases),
+                None => Ok(phrases),
+            }
+        }
+    }
 }
 
 fn embed(embedder: &SpeakerEmbeddingExtractor, audio: &[f32]) -> Vec<f32> {
@@ -211,12 +270,40 @@ fn voice_of(turns: &[OfflineSpeakerDiarizationSegment], start_ms: u64, end_ms: u
         .map(|(turn, _, _)| turn.speaker as u32)
 }
 
-fn handle(engine: &mut Engine, language: Language, voices: bool, mut samples: Vec<f32>) -> Result<Heard, &'static str> {
+/// The speech of a chunk: from the first stretch that the VAD finds to the last, with a little around them, and everything
+/// between the stretches that is not speech silenced, so noise never reaches Whisper, which would write it as words.
+/// Also where that part starts in the chunk, in samples. None when the chunk holds no speech.
+fn speech_only(activity: &VoiceActivityDetector, samples: &[f32]) -> Option<(Vec<f32>, usize)> {
+    activity.reset();
+    for block in samples.chunks(VAD_WINDOW as usize * 16) {
+        activity.accept_waveform(block);
+    }
+    activity.flush();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    while let Some(segment) = activity.front() {
+        let start = segment.start().max(0) as usize;
+        let end = (start + segment.samples().len()).min(samples.len());
+        spans.push((start.saturating_sub(VAD_PAD_BEFORE).min(samples.len()), (end + VAD_PAD_AFTER).min(samples.len())));
+        activity.pop();
+    }
+    activity.reset();
+    let (first, last) = (spans.iter().map(|span| span.0).min()?, spans.iter().map(|span| span.1).max()?);
+    // Whisper dates a phrase badly after a long silence at the start of its window, so the window starts at the speech.
+    let mut kept = vec![0.0; last - first];
+    for (from, to) in spans {
+        kept[from - first..to - first].copy_from_slice(&samples[from..to]);
+    }
+    Some((kept, first))
+}
+
+fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f32>) -> Result<Heard, &'static str> {
+    let Some((mut samples, offset)) = speech_only(&engine.activity, &samples) else { return Ok(Heard::default()) };
     let seconds = samples.len() as u64 * 1000 / u64::from(SAMPLE_RATE);
+    let offset_ms = offset as u64 * 1000 / u64::from(SAMPLE_RATE);
     if samples.len() < MIN_SAMPLES {
         samples.resize(MIN_SAMPLES, 0.0);
     }
-    let Engine { whisper, diarizer, embedder } = engine;
+    let Engine { whisper, diarizer, embedder, .. } = engine;
     let (phrases, separated) = thread::scope(|scope| {
         // The voices run on the processor while Whisper runs on the GPU.
         let voices_job = scope.spawn(|| {
@@ -235,6 +322,11 @@ fn handle(engine: &mut Engine, language: Language, voices: bool, mut samples: Ve
         for phrase in &mut phrases {
             phrase.voice = voice_of(&turns, phrase.start_ms, phrase.end_ms);
         }
+    }
+    // The times so far count from the speech. The answer counts from the start of the chunk.
+    for phrase in &mut phrases {
+        phrase.start_ms += offset_ms;
+        phrase.end_ms += offset_ms;
     }
     Ok(Heard { phrases, voices })
 }
@@ -268,6 +360,28 @@ fn separate(engine: &EngineRef, samples: &[f32]) -> (Vec<OfflineSpeakerDiarizati
         })
         .collect();
     (turns, voices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean;
+
+    #[test]
+    fn marks_go_and_speech_stays() {
+        assert_eq!(clean("[BLANK_AUDIO]"), "");
+        assert_eq!(clean(" [Music] Hola a todos (applause) y bienvenidos "), "Hola a todos y bienvenidos");
+        assert_eq!(clean("[ Silence ]"), "");
+        assert_eq!(clean("(Music)"), "");
+    }
+
+    #[test]
+    fn a_spoken_aside_and_an_open_bracket_keep_their_words() {
+        assert_eq!(clean("ocho (8) personas"), "ocho (8) personas");
+        assert_eq!(clean("lo dijo (el director) ayer"), "lo dijo (el director) ayer");
+        assert_eq!(clean("sigue (y no cierra"), "sigue (y no cierra");
+        assert_eq!(clean("sigue [y no cierra"), "sigue [y no cierra");
+        assert_eq!(clean("a (music) b (c"), "a b (c");
+    }
 }
 
 /// Whether the system refuses this program a network socket, which the sandbox does.

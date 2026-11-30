@@ -8,10 +8,13 @@
 //!   person turns on search by meaning.
 //! - Voices: the pyannote segmentation model and the 3D-Speaker ERes2Net embedding model, from the official
 //!   `k2-fsa/sherpa-onnx` releases (`poc/meetings/p8-speaker-names`). The segmentation model comes in a `tar.bz2`.
+//! - Voice activity: the Silero VAD model that the same releases carry (`asr-models/silero_vad.onnx`), which tells speech
+//!   from noise before Whisper hears a chunk.
 //!
-//! A download writes `<file>.part`, checks size and hash, then renames, so a half file never counts. Before a recording
-//! the app checks each file once more through the descriptor that it hands to the helper (`open`), and a file that does
-//! not match is deleted.
+//! A download writes `<file>.part`, checks size and hash, then renames, so a half file never counts. A download that is
+//! cut (a stall, a lost connection) leaves its `.part`, and the next try asks the host for the rest with `Range`; the
+//! hash of the whole file decides at the end. Before a recording the app checks each file once more through the
+//! descriptor that it hands to the helper (`open`), and a file that does not match is deleted.
 
 use super::model::{ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
 use crate::platform::{Code, ModelFiles};
@@ -33,6 +36,11 @@ pub const MISSING: Code = "meetingsModelsMissing";
 pub const CORRUPT: Code = "meetingsModelCorrupt";
 pub const DOWNLOAD_FAILED: Code = "meetingsModelDownloadFailed";
 pub const BUSY: Code = "meetingsModelBusy";
+
+/// A read of the body that waits this long means the connection stalled.
+const STALL: Duration = Duration::from_secs(30);
+/// How many times one file asks again for the rest after a cut connection.
+const RETRIES: u32 = 5;
 
 /// A file that the app needs, and where it comes from.
 pub struct Item {
@@ -79,6 +87,16 @@ pub const VOICE_EMBEDDING: Item = Item {
     archive: None,
 };
 
+/// The Silero voice activity model that sherpa-onnx documents (`silero_vad.onnx`, window of 512 samples at 16 kHz). The
+/// release tag is mutable, so the hash is what pins it.
+pub const VOICE_ACTIVITY: Item = Item {
+    file: "voices/activity.onnx",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+    sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    size: 643_854,
+    archive: None,
+};
+
 /// Gemma 4 E4B, the local engine (`meetings::engine`). The official ggml-org repository, pinned like the others.
 pub const LOCAL: Item = Item {
     file: "engine/gemma-4-E4B-it-Q8_0.gguf",
@@ -111,7 +129,7 @@ fn items(kind: ModelKind) -> &'static [&'static Item] {
 }
 
 /// Everything that "Transcription" in the settings stands for, in the order that the helper takes the files.
-pub const TRANSCRIPTION: [&Item; 3] = [&SPEECH, &VOICE_SEGMENTATION, &VOICE_EMBEDDING];
+pub const TRANSCRIPTION: [&Item; 4] = [&SPEECH, &VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY];
 
 /// What a download moves over the network: the archive when there is one.
 fn transfer_size(item: &Item) -> u64 {
@@ -210,32 +228,49 @@ impl ModelStore {
             fs::create_dir_all(folder).map_err(|_| DOWNLOAD_FAILED)?;
         }
         let part = target.with_extension("part");
-        let mut response = client()?.get(item.url).send().and_then(|response| response.error_for_status()).map_err(|_| DOWNLOAD_FAILED)?;
-        let result = match &item.archive {
-            None => write_checked(&mut Counting { inner: &mut response, done }, &part, item.size, item.sha256),
+        let client = client()?;
+        match &item.archive {
+            None => {
+                // A cut connection leaves the part, and the next try asks for the rest. A try that moves no byte ends it.
+                // What an earlier download left counts as done.
+                done.fetch_add(fs::metadata(&part).map_or(0, |meta| meta.len()).min(item.size), Ordering::Relaxed);
+                let mut retries = 0;
+                loop {
+                    let before = fs::metadata(&part).map_or(0, |meta| meta.len());
+                    match download_to(&client, item.url, &part, item.size, item.sha256, done) {
+                        Ok(()) => break,
+                        Err(code) if retries < RETRIES => {
+                            retries += 1;
+                            if fs::metadata(&part).map_or(0, |meta| meta.len()) <= before && retries > 1 {
+                                return Err(code);
+                            }
+                            thread::sleep(Duration::from_secs(retries.into()));
+                        }
+                        Err(code) => return Err(code),
+                    }
+                }
+            }
             Some(archive) => {
+                // The archive is small: it is read whole, checked, and the member written.
+                let mut response = client.get(item.url).send().and_then(|response| response.error_for_status()).map_err(|_| DOWNLOAD_FAILED)?;
                 let mut bytes = Vec::with_capacity(archive.size as usize);
                 (&mut Counting { inner: &mut response, done }).take(archive.size + 1).read_to_end(&mut bytes).map_err(|_| DOWNLOAD_FAILED)?;
                 check(&bytes, archive.size, archive.sha256)?;
                 let member = extract(&bytes, archive.member)?;
-                write_checked(&mut member.as_slice(), &part, item.size, item.sha256)
-            }
-        };
-        match result {
-            Ok(()) => fs::rename(&part, &target).map_err(|_| DOWNLOAD_FAILED),
-            Err(code) => {
-                let _ = fs::remove_file(&part);
-                Err(code)
+                write_checked(&mut member.as_slice(), &part, item.size, item.sha256, false)?;
             }
         }
+        fs::rename(&part, &target).map_err(|_| DOWNLOAD_FAILED)
     }
 
-    /// Opens the three files for the helper, after checking each against its hash through the same descriptor. A file
+    /// Opens the four files for the helper, after checking each against its hash through the same descriptor. A file
     /// that is there but wrong is deleted, so the person downloads it again.
     pub fn open(&self) -> Result<ModelFiles, Code> {
         let mut files = TRANSCRIPTION.iter().map(|item| self.open_checked(item)).collect::<Result<Vec<_>, _>>()?.into_iter();
-        match (files.next(), files.next(), files.next()) {
-            (Some(speech), Some(voice_segmentation), Some(voice_embedding)) => Ok(ModelFiles { speech, voice_segmentation, voice_embedding }),
+        match (files.next(), files.next(), files.next(), files.next()) {
+            (Some(speech), Some(voice_segmentation), Some(voice_embedding), Some(voice_activity)) => {
+                Ok(ModelFiles { speech, voice_segmentation, voice_embedding, voice_activity })
+            }
             _ => Err(MISSING),
         }
     }
@@ -307,7 +342,9 @@ fn client() -> Result<reqwest::blocking::Client, Code> {
             }
         }))
         .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60 * 60))
+        // In the blocking client this timeout applies to each read of the body (`Read for Response` in reqwest's
+        // `blocking/response.rs`), so it is a stall timeout: a slow download of any length runs on, a stalled one stops.
+        .timeout(STALL)
         .https_only(true)
         .build()
         .map_err(|_| DOWNLOAD_FAILED)
@@ -346,27 +383,94 @@ fn check(bytes: &[u8], size: u64, sha256: &str) -> Result<(), Code> {
     if bytes.len() as u64 == size && hex(&Sha256::digest(bytes)) == sha256 { Ok(()) } else { Err(DOWNLOAD_FAILED) }
 }
 
-/// Writes what `reader` gives to `part` (private, new), and keeps it only when its size and hash are the pinned ones.
-fn write_checked(reader: &mut impl Read, part: &Path, size: u64, sha256: &str) -> Result<(), Code> {
-    let _ = fs::remove_file(part);
-    let mut file = crate::platform::open_private(part, true).map_err(|_| DOWNLOAD_FAILED)?;
+/// Writes what `reader` gives to `part` (private), after what is there when `resume` is set, and keeps the file only when
+/// its size and hash are the pinned ones. A whole file that is wrong, or a longer one, is deleted. A body that ends
+/// short or fails leaves the part, to be resumed.
+fn write_checked(reader: &mut impl Read, part: &Path, size: u64, sha256: &str, resume: bool) -> Result<(), Code> {
+    if !resume {
+        let _ = fs::remove_file(part);
+    }
+    let mut file = crate::platform::open_private(part, !resume).map_err(|_| DOWNLOAD_FAILED)?;
     let mut sha = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     let mut total = 0u64;
+    // What a resume keeps is part of the hash.
     loop {
-        let read = reader.read(&mut buffer).map_err(|_| DOWNLOAD_FAILED)?;
+        let read = file.read(&mut buffer).map_err(|_| DOWNLOAD_FAILED)?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        sha.update(&buffer[..read]);
+    }
+    if total > size {
+        let _ = fs::remove_file(part);
+        return Err(DOWNLOAD_FAILED);
+    }
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(read) => read,
+            Err(_) => {
+                let _ = file.sync_all();
+                return Err(DOWNLOAD_FAILED);
+            }
+        };
         if read == 0 {
             break;
         }
         total += read as u64;
         if total > size {
+            let _ = fs::remove_file(part);
             return Err(DOWNLOAD_FAILED);
         }
         sha.update(&buffer[..read]);
         file.write_all(&buffer[..read]).map_err(|_| DOWNLOAD_FAILED)?;
     }
     file.sync_all().map_err(|_| DOWNLOAD_FAILED)?;
-    if total == size && hex(&sha.finalize()) == sha256 { Ok(()) } else { Err(DOWNLOAD_FAILED) }
+    if total == size && hex(&sha.finalize()) == sha256 {
+        Ok(())
+    } else {
+        if total >= size {
+            let _ = fs::remove_file(part);
+        }
+        Err(DOWNLOAD_FAILED)
+    }
+}
+
+/// One attempt to bring `url` into `part`: from the byte where the part ends, when the host honors `Range`. Counts the
+/// bytes that arrive in `done`.
+fn download_to(client: &reqwest::blocking::Client, url: &str, part: &Path, size: u64, sha256: &str, done: &AtomicU64) -> Result<(), Code> {
+    let mut have = fs::metadata(part).map_or(0, |meta| meta.len());
+    if have > size {
+        let _ = fs::remove_file(part);
+        have = 0;
+    }
+    // Everything is there already (the check was cut): no request.
+    if have == size {
+        return write_checked(&mut io::empty(), part, size, sha256, true);
+    }
+    let mut request = client.get(url);
+    if have > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    }
+    let mut response = request.send().map_err(|_| DOWNLOAD_FAILED)?;
+    let resumed = match response.status().as_u16() {
+        206 if have > 0 && content_range_start(&response) == Some(have) => true,
+        200 => false,
+        // The host does not know that range (the file changed): the next try starts again.
+        416 => {
+            let _ = fs::remove_file(part);
+            return Err(DOWNLOAD_FAILED);
+        }
+        _ => return Err(DOWNLOAD_FAILED),
+    };
+    write_checked(&mut Counting { inner: &mut response, done }, part, size, sha256, resumed)
+}
+
+/// The first byte that a `206` answer holds (`Content-Range: bytes 100-199/200`).
+fn content_range_start(response: &reqwest::blocking::Response) -> Option<u64> {
+    let value = response.headers().get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
+    value.strip_prefix("bytes ")?.split('-').next()?.parse().ok()
 }
 
 /// The bytes of one member of a `tar.bz2`.
@@ -410,10 +514,12 @@ mod tests {
         assert_eq!((member["sha256"].as_str(), member["size"].as_u64()), (Some(VOICE_SEGMENTATION.sha256), Some(VOICE_SEGMENTATION.size)));
         let embedding = by_file("3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx");
         assert_eq!((embedding["url"].as_str(), embedding["sha256"].as_str(), embedding["size"].as_u64()), (Some(VOICE_EMBEDDING.url), Some(VOICE_EMBEDDING.sha256), Some(VOICE_EMBEDDING.size)));
+        let activity = by_file("silero_vad.onnx");
+        assert_eq!((activity["url"].as_str(), activity["sha256"].as_str(), activity["size"].as_u64()), (Some(VOICE_ACTIVITY.url), Some(VOICE_ACTIVITY.sha256), Some(VOICE_ACTIVITY.size)));
         for item in TRANSCRIPTION {
             assert!(item.url.starts_with("https://"));
         }
-        assert_eq!(total(ModelKind::Transcription), 1_624_555_275 + 6_958_444 + 26_485_264);
+        assert_eq!(total(ModelKind::Transcription), 1_624_555_275 + 6_958_444 + 26_485_264 + 643_854);
     }
 
     fn folder(name: &str) -> PathBuf {
@@ -428,11 +534,106 @@ mod tests {
         let dir = folder("write");
         let part = dir.join("model.part");
         let sha = hex(&Sha256::digest(b"model bytes"));
-        assert_eq!(write_checked(&mut Cursor::new(b"model bytes"), &part, 11, &sha), Ok(()));
+        assert_eq!(write_checked(&mut Cursor::new(b"model bytes"), &part, 11, &sha, false), Ok(()));
         assert_eq!(fs::read(&part).unwrap(), b"model bytes");
-        assert!(write_checked(&mut Cursor::new(b"model bytez"), &part, 11, &sha).is_err(), "another hash");
-        assert!(write_checked(&mut Cursor::new(b"model bytes!"), &part, 11, &sha).is_err(), "longer than pinned");
-        assert!(write_checked(&mut Cursor::new(b"model byte"), &part, 11, &sha).is_err(), "shorter than pinned");
+        assert!(write_checked(&mut Cursor::new(b"model bytez"), &part, 11, &sha, false).is_err(), "another hash");
+        assert!(!part.exists(), "a whole file with another hash is deleted");
+        assert!(write_checked(&mut Cursor::new(b"model bytes!"), &part, 11, &sha, false).is_err(), "longer than pinned");
+        assert!(!part.exists());
+        assert!(write_checked(&mut Cursor::new(b"model byte"), &part, 11, &sha, false).is_err(), "shorter than pinned");
+        assert_eq!(fs::read(&part).unwrap(), b"model byte", "a short body stays, to be resumed");
+        assert_eq!(write_checked(&mut Cursor::new(b"s"), &part, 11, &sha, true), Ok(()), "the rest completes it");
+        assert_eq!(fs::read(&part).unwrap(), b"model bytes");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A host on this device that serves `body`. `ranges` says whether it honors `Range`; `cut` ends the first answer after
+    /// that many bytes of the body. It answers `connections` requests and returns the first byte each one asked for.
+    fn serve(body: Vec<u8>, ranges: bool, cut: Option<usize>, connections: usize) -> (String, thread::JoinHandle<Vec<Option<u64>>>) {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/model", listener.local_addr().unwrap());
+        let handle = thread::spawn(move || {
+            let mut asked = Vec::new();
+            for index in 0..connections {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let from = head.lines().find_map(|line| line.strip_prefix("range: bytes=")).and_then(|rest| rest.trim_end_matches('-').parse::<u64>().ok());
+                asked.push(from);
+                let (status, extra, start) = match from.filter(|_| ranges) {
+                    Some(from) => ("206 Partial Content", format!("Content-Range: bytes {from}-{}/{}\r\n", body.len() - 1, body.len()), from as usize),
+                    None => ("200 OK", String::new(), 0),
+                };
+                let rest = &body[start..];
+                let header = format!("HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
+                let sent = if index == 0 { cut.map_or(rest.len(), |cut| cut.min(rest.len())) } else { rest.len() };
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(&rest[..sent]);
+            }
+            asked
+        });
+        (address, handle)
+    }
+
+    fn test_client() -> reqwest::blocking::Client {
+        crate::providers::install_crypto();
+        reqwest::blocking::Client::builder().timeout(Duration::from_secs(10)).build().unwrap()
+    }
+
+    fn pseudo_random(length: usize) -> Vec<u8> {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cut_download_asks_for_the_rest_and_the_hash_of_the_whole_file_decides() {
+        let dir = folder("resume");
+        let part = dir.join("model.part");
+        let body = pseudo_random(3_000_000);
+        let sha = hex(&Sha256::digest(&body));
+        let (address, host) = serve(body.clone(), true, Some(1_200_000), 2);
+        let (client, done) = (test_client(), AtomicU64::new(0));
+        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &done).is_err(), "the connection was cut");
+        let kept = fs::metadata(&part).unwrap().len();
+        assert!(kept > 0 && kept < body.len() as u64, "the part stays: {kept}");
+        assert_eq!(download_to(&client, &address, &part, body.len() as u64, &sha, &done), Ok(()));
+        assert_eq!(fs::read(&part).unwrap(), body);
+        assert_eq!(host.join().unwrap(), vec![None, Some(kept)], "the second request asks from where the part ends");
+        assert_eq!(done.load(Ordering::Relaxed), body.len() as u64, "the counter holds each byte once");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_host_that_ignores_range_starts_the_file_again_and_a_wrong_resume_is_deleted() {
+        let dir = folder("resume-plain");
+        let part = dir.join("model.part");
+        let body = pseudo_random(1_500_000);
+        let sha = hex(&Sha256::digest(&body));
+        let (address, host) = serve(body.clone(), false, Some(400_000), 2);
+        let (client, done) = (test_client(), AtomicU64::new(0));
+        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &done).is_err());
+        assert_eq!(download_to(&client, &address, &part, body.len() as u64, &sha, &done), Ok(()));
+        assert_eq!(fs::read(&part).unwrap(), body, "the whole file, not the old bytes and the new ones");
+        host.join().unwrap();
+        // A part that came from another file: the end hash refuses the whole and deletes it.
+        fs::write(&part, vec![7u8; 1_000]).unwrap();
+        let (address, host) = serve(body.clone(), true, None, 1);
+        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &AtomicU64::new(0)).is_err());
+        assert!(!part.exists());
+        host.join().unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 
