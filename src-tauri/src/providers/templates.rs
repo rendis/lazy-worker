@@ -82,6 +82,65 @@ pub struct Template {
 const NO_MODELS: TemplateModels = TemplateModels { opus: "", sonnet: "", haiku: "", codex: "" };
 
 pub const TEMPLATES: &[Template] = &[
+    // https://aistudio.google.com/docs/openai (read 2026-11-29): Gemini's OpenAI-compatible endpoint serves
+    // Chat Completions, embeddings, images and batches, and lists models at `GET /models`. The page names no
+    // Responses API, and Gemini has no Anthropic Messages side. So neither Claude Code nor Codex (which takes
+    // `wire_api = "responses"` only) can use this server through Proxy; Meetings can (it calls Chat Completions).
+    // The address sits in `responses_url` because the gateway and Test take `/models` from there. Models from
+    // https://aistudio.google.com/docs/models (read 2026-11-29); no Pro model is stable on that page.
+    Template {
+        id: "gemini",
+        name: "Gemini",
+        icon: "googlegemini",
+        anthropic_url: None,
+        responses_url: Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+        models: NO_MODELS,
+        model_list: &["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"],
+        needs_key: true,
+        workspace: false,
+        key_header: KeyHeader::Bearer,
+        extra_env: &[],
+        codex_options: &[],
+        family: None,
+        plan: None,
+    },
+    // https://platform.claude.com/docs/en/api/overview and https://platform.claude.com/docs/en/models/overview
+    // (read 2026-11-29): the Messages API at https://api.anthropic.com takes the key in `x-api-key` (the
+    // documented fallback of `Authorization`), and has no Responses API, so it is for Claude Code only.
+    Template {
+        id: "anthropic",
+        name: "Anthropic",
+        icon: "claude",
+        anthropic_url: Some("https://api.anthropic.com"),
+        responses_url: None,
+        models: TemplateModels { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", codex: "" },
+        model_list: &["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+        needs_key: true,
+        workspace: false,
+        key_header: KeyHeader::XApiKey,
+        extra_env: &[],
+        codex_options: &[],
+        family: None,
+        plan: None,
+    },
+    // https://developers.openai.com/api/docs/models (read 2026-11-29): the API at https://api.openai.com/v1 serves
+    // Responses, so Codex works; it has no Anthropic side. `gpt-6.2-sol` is the page's everyday model.
+    Template {
+        id: "openai",
+        name: "OpenAI",
+        icon: "openai",
+        anthropic_url: None,
+        responses_url: Some("https://api.openai.com/v1"),
+        models: TemplateModels { opus: "", sonnet: "", haiku: "", codex: "gpt-6.2-sol" },
+        model_list: &["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+        needs_key: true,
+        workspace: false,
+        key_header: KeyHeader::Bearer,
+        extra_env: &[],
+        codex_options: &[],
+        family: None,
+        plan: None,
+    },
     // https://platform.kimi.ai/docs/guide/claude-code-kimi.md and
     // https://platform.kimi.ai/docs/guide/codex-kimi.md, read 2026-11-25. Claude Code gets kimi-k3 and
     // Codex gets kimi-k3.1-pro, as each guide says. The guides also set `ANTHROPIC_MODEL` to kimi-k3[1m]
@@ -500,7 +559,7 @@ mod tests {
     fn claude_code_only_templates_have_no_codex_address() {
         let only: Vec<&str> =
             TEMPLATES.iter().filter(|template| template.anthropic_url.is_some() && template.responses_url.is_none()).map(|template| template.id).collect();
-        assert_eq!(only, ["qwen-coding-plan"]);
+        assert_eq!(only, ["anthropic", "qwen-coding-plan"]);
         assert!(find("ollama").is_some_and(|template| !template.needs_key));
         assert!(find("lmstudio").is_some_and(|template| !template.needs_key));
         assert!(find("missing").is_none());
@@ -511,7 +570,10 @@ mod tests {
     #[test]
     fn each_template_keeps_the_values_of_its_guide() {
         type Pin = (&'static str, Option<&'static str>, Option<&'static str>, [&'static str; 4], &'static [(&'static str, &'static str)]);
-        let pins: [Pin; 12] = [
+        let pins: [Pin; 15] = [
+            ("gemini", None, Some("https://generativelanguage.googleapis.com/v1beta/openai"), ["", "", "", ""], &[]),
+            ("anthropic", Some("https://api.anthropic.com"), None, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", ""], &[]),
+            ("openai", None, Some("https://api.openai.com/v1"), ["", "", "", "gpt-6.2-sol"], &[]),
             (
                 "kimi",
                 Some("https://api.moonshot.ai/anthropic"),
@@ -626,8 +688,8 @@ mod tests {
             let models = &template.models;
             assert_eq!([models.opus, models.sonnet, models.haiku, models.codex], [opus, sonnet, haiku, codex], "{id}");
             assert_eq!(template.extra_env, env, "{id}");
-            // Every provider's guide sends the key as a bearer token, and the app sets nothing it sets itself.
-            assert_eq!(template.key_header, KeyHeader::Bearer, "{id}");
+            // Every provider's guide sends the key as a bearer token, but Anthropic's own API takes `x-api-key`.
+            assert_eq!(template.key_header, if id == "anthropic" { KeyHeader::XApiKey } else { KeyHeader::Bearer }, "{id}");
             for (name, _) in template.extra_env {
                 assert!(!["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"].contains(name), "{id}");
                 assert!(!name.starts_with("ANTHROPIC_DEFAULT_") || name.ends_with("FABLE_MODEL"), "{id}: {name}");
