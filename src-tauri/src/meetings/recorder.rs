@@ -194,6 +194,7 @@ impl Recorder {
             input: active.input.as_ref().map(|(name, _)| name.clone()),
             app: active.app.map(|app| app.name),
             browser: active.app.is_some_and(|app| app.browser),
+            suggested_title: None,
         })
     }
 

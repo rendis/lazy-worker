@@ -561,6 +561,15 @@ impl Vault {
         self.with(|unlocked| Ok(unlocked.container.read(meeting, &[records::VOICES])?.pop().and_then(|(_, _, data)| records::decode(&data)).unwrap_or_default()))
     }
 
+    /// The title that the summary proposed, while the title is still the automatic one. It never waits for the vault:
+    /// the app reads it under its own lock, so a busy or locked vault answers none.
+    pub fn suggested_title(&self, id: &str) -> Option<String> {
+        let meeting = meeting_of(id).ok()?;
+        let inner = self.inner.try_lock().ok()?;
+        let meta = inner.as_ref()?.index.get(&meeting)?;
+        meta.suggested_title.clone().filter(|_| meta.title_auto)
+    }
+
     /// Changes the properties of a meeting with a function, as one record.
     pub fn edit_meta(&self, id: &str, change: impl FnOnce(&mut Meta)) -> Result<(), Code> {
         let meeting = meeting_of(id)?;
