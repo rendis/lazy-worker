@@ -93,12 +93,14 @@ fn main() {
             program: "meetings-models",
             identifier: "com.rendis.lazyworker.models",
             variable: "MEETINGS_MODELS_HELPER",
+            archive: Some(&SHERPA_ARCHIVE),
         }, &target, &binaries, apple_silicon);
         sandboxed_helper(&Helper {
             folder: "src/platform/macos/llm/helper",
             program: "meetings-llm",
             identifier: "com.rendis.lazyworker.llm",
             variable: "MEETINGS_LLM_HELPER",
+            archive: None,
         }, &target, &binaries, apple_silicon);
     }
 
@@ -126,6 +128,68 @@ struct Helper {
     program: &'static str,
     identifier: &'static str,
     variable: &'static str,
+    /// A prebuilt archive that the helper links into the signed binary.
+    archive: Option<&'static Archive>,
+}
+
+/// A download that a helper links, pinned by size and SHA-256.
+struct Archive {
+    name: &'static str,
+    url: &'static str,
+    size: u64,
+    sha256: &'static str,
+}
+
+/// The static libraries of sherpa-onnx (with onnxruntime) that `sherpa-onnx-sys` 2.0.3 links into the model helper. Its
+/// build script downloads them and checks nothing, so the app downloads and checks this file and hands it over through
+/// `SHERPA_ONNX_ARCHIVE_DIR`, the crate's documented offline switch. Raise it together with the `sherpa-onnx` version of
+/// the helper: the name carries the version, so another version finds no file and the build stops. The hash is the one
+/// that GitHub reports for the release asset (`gh api repos/k2-fsa/sherpa-onnx/releases/tags/v2.0.3`).
+const SHERPA_ARCHIVE: Archive = Archive {
+    name: "sherpa-onnx-v2.0.3-osx-arm64-static-lib.tar.bz2",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-osx-arm64-static-lib.tar.bz2",
+    size: 22_092_534,
+    sha256: "c86468ad8f79b679550f0865cc1a67747f58b8cc8780623ed7d8367fd4b541a3",
+};
+
+/// The SHA-256 of a file, from the system tool.
+fn sha256(path: &Path) -> Option<String> {
+    let output = Command::new("shasum").args(["-a", "256"]).arg(path).output().ok().filter(|output| output.status.success())?;
+    String::from_utf8(output.stdout).ok()?.split_whitespace().next().map(str::to_owned)
+}
+
+/// The folder that holds `archive` as the pinned file. A file that is there and matches stays; any other is downloaded
+/// over HTTPS and must match before it is used, or the build stops. What the crate unpacked from an earlier, unchecked
+/// download is removed once, so the libraries that link come from this file.
+fn pinned_archive(folder: &str, archive: &Archive) -> PathBuf {
+    let matches = |path: &Path| fs::metadata(path).is_ok_and(|meta| meta.len() == archive.size) && sha256(path).as_deref() == Some(archive.sha256);
+    let dir = Path::new(folder).join("target/pinned-archives");
+    fs::create_dir_all(&dir).expect("Could not create the archive folder");
+    let path = dir.join(archive.name);
+    if !matches(&path) {
+        let part = path.with_extension("part");
+        let _ = fs::remove_file(&part);
+        let status = Command::new("curl")
+            .args(["--proto", "=https", "--tlsv1.2", "--fail", "--location", "--silent", "--show-error", "--retry", "3", "--output"])
+            .arg(&part)
+            .arg(archive.url)
+            .status()
+            .expect("Could not run curl");
+        assert!(status.success(), "Could not download {}", archive.url);
+        if !matches(&part) {
+            let _ = fs::remove_file(&part);
+            panic!("{} does not match its pinned size and SHA-256. It is not linked.", archive.name);
+        }
+        fs::rename(&part, &path).expect("Could not keep the checked archive");
+    }
+    let unpacked = Path::new(folder).join("target/sherpa-onnx-prebuilt");
+    let marker = unpacked.join(".pinned-sha256");
+    if fs::read_to_string(&marker).ok().as_deref().map(str::trim) != Some(archive.sha256) {
+        let _ = fs::remove_dir_all(&unpacked);
+        fs::create_dir_all(&unpacked).expect("Could not create the unpacking folder");
+        fs::write(&marker, archive.sha256).expect("Could not write the marker");
+    }
+    fs::canonicalize(dir).expect("The archive folder is not there")
 }
 
 fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon: bool) {
@@ -150,6 +214,11 @@ fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon:
         // from the helper's own folder. The deployment target of rustc and of the C and C++ builds (`cc`) is set here, so the
         // helper is built for macOS 14.2 whatever the files above it say.
         cargo.env("MACOSX_DEPLOYMENT_TARGET", MEETINGS_MINIMUM);
+        // Libraries that a dependency downloads come from a checked file, never from a download that nothing verifies.
+        cargo.env_remove("SHERPA_ONNX_LIB_DIR");
+        if let Some(archive) = spec.archive {
+            cargo.env("SHERPA_ONNX_ARCHIVE_DIR", pinned_archive(folder, archive));
+        }
         assert!(cargo.status().expect("Could not run cargo").success(), "Could not build a Meetings helper");
         fs::copy(format!("{folder}/target/release/{}", spec.program), &helper).expect("Could not copy a Meetings helper");
         let status = Command::new("codesign")
