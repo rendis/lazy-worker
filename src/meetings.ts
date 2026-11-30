@@ -7,6 +7,7 @@ import { messages, type Language, type Message } from "./messages";
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker } from "./meetings-engine";
+import { mountModels } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
@@ -32,6 +33,8 @@ type Host = {
   update(change: (settings: MeetingsSettings) => MeetingsSettings): void;
   /** Shows the notice of a request that failed. */
   fail(error: unknown): void;
+  /** Opens the Devices view, where a device is paired. */
+  openDevices(): void;
   /** True in a window that controls another device: the settings, recording, and the vault belong to the person there. */
   remote: boolean;
 };
@@ -146,54 +149,17 @@ export function mountMeetings(host: Host) {
       [["text", "meetingsModeText", "align-left"], ["summary", "meetingsModeSummary", "list-checks"], ["both", "meetingsModeBoth", "columns-2"]] as const,
       () => settings.floatingMode, floatingMode => change(current => ({ ...current, floatingMode }))).root);
 
-    const live = row("history", "meetingsLiveSummary", "meetingsLiveSummaryNote");
-    // Off, or an interval in minutes. "Actualizar resumen" and the end of the meeting update the summary either way.
-    let lastInterval = 10;
-    const minutes = h("input", { class: "field run-for-duration", type: "number", min: "1", max: "240", step: "1", inputmode: "numeric", "aria-label": "Minutes" });
-    const unit = bind(h("span", { class: "setting-note" }), "runForMinutes");
-    const setMinutes = (value: number) => change(current => ({ ...current, liveSummaryMinutes: value }));
-    minutes.addEventListener("change", () => {
-      const value = Math.min(240, Math.max(1, Math.round(minutes.valueAsNumber) || lastInterval));
-      lastInterval = value;
-      minutes.value = String(value);
-      setMinutes(value);
-    });
-    const liveChoice = choice(live.label, [["off", "meetingsLiveOff", "hand"], ["every", "meetingsLiveEvery", "timer"]] as const,
-      () => (settings.liveSummaryMinutes > 0 ? "every" : "off"), value => setMinutes(value === "off" ? 0 : lastInterval));
-    renders.push(() => {
-      if (settings.liveSummaryMinutes > 0) lastInterval = settings.liveSummaryMinutes;
-      if (document.activeElement !== minutes) minutes.value = String(lastInterval);
-      minutes.disabled = !enabled || settings.liveSummaryMinutes === 0;
-    });
-    live.root.append(h("div", { class: "meetings-end" }, liveChoice.root, h("div", { class: "run-for-timer" }, minutes, unit)));
-
     const screens = row("monitor", "meetingsSharedScreens", "meetingsSharedScreensNote", undefined, "label");
     screens.root.append(toggle(screens.label, () => settings.sharedScreens, sharedScreens => change(current => ({ ...current, sharedScreens }))));
 
     // The models of shared screens: the row opens only while the switch is on and they are not all there.
-    const screenModels = row("download", "meetingsScreenModels", "meetingsScreenModelsNote");
-    dynamicNote(screenModels.note!, "meetingsScreenModelsNote", () => ({ size: size(state?.models.screens.bytes ?? 0), model: state?.models.screens.name ?? "" }));
-    const screenStatus = h("span", { class: "meetings-model-status", "aria-live": "polite" });
-    const downloadScreens = action("download", "meetingsDownload", async () => {
-      await desktop.downloadMeetingModel("screens");
-      await api.refresh();
-    });
-    screenModels.root.append(h("span", { class: "meetings-end" }, downloadScreens, screenStatus));
+    const screenModels = row("download", "meetingsScreenModelsRow", undefined);
+    screenModels.root.append(goModels());
     const screenModelsBox = h("div", { class: "collapse", inert: true }, h("div", {}, screenModels.root));
     renders.push(() => {
-      const current = state?.models.screens;
-      const model = current?.status ?? "missing";
-      screenStatus.dataset.status = model;
-      const words = model === "ready" ? t("meetingsModelReady")
-        : model === "downloading" ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * (current?.done ?? 0) / Math.max(1, current?.bytes ?? 1)) })
-        : t(current?.error ? (current.error as Message) : "meetingsScreenModelsMissingRow");
-      screenStatus.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"), h("span", {}, words));
-      downloadScreens.hidden = model !== "missing";
-      downloadScreens.disabled = !enabled;
-      const open = settings.sharedScreens && model !== "ready";
+      const open = settings.sharedScreens && (state?.models.screens.status ?? "ready") !== "ready";
       screenModelsBox.toggleAttribute("data-open", open);
       screenModelsBox.inert = !open;
-      host.refreshIcons();
     });
 
     const names = row("id-card", "meetingsVoiceNames", "meetingsVoiceNamesNote", undefined, "label");
@@ -240,181 +206,276 @@ export function mountMeetings(host: Host) {
     dynamicNote(known.note!, "meetingsKnownVoicesNote", () => ({ n: voices }));
     const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
     known.root.append(manage);
-    general.append(start.root, floating.root, live.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, known.root);
+    general.append(start.root, floating.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, known.root);
   }
 
-  // --- Intelligence --------------------------------------------------------------------------------------------------
+  // --- Formatting and Summary ----------------------------------------------------------------------------------------
 
-  const intelligence = h("div", { class: "meetings-panel" });
-  const cloudNote = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), bind(h("span"), "meetingsCloudNote"));
-  {
-    const transcription = row("mic", "meetingsTranscription", "meetingsTranscriptionNote");
-    dynamicNote(transcription.note!, "meetingsTranscriptionNote", () => ({ size: size(state?.models.transcription.bytes ?? 0), model: state?.models.transcription.name ?? "" }));
-    const status = h("span", { class: "meetings-model-status" });
-    const download = action("download", "meetingsDownload", async () => {
-      await desktop.downloadMeetingModel("transcription");
-      await api.refresh();
+  /** A button that leads to the Models tab. */
+  function goModels(): HTMLButtonElement {
+    const button = h("button", { type: "button", class: "access-action outline" }, icon("arrow-right"), bind(h("span"), "meetingsGoModels"));
+    button.addEventListener("click", () => settingsTabs.select("models"));
+    return button;
+  }
+
+  /** The engine of one job in plain rows: engine, model, effort, and what the app suggests with a way back to it. The model
+      list comes from the service of the engine, and the effort control hides for a model that does not reason. */
+  const efforts = [["low", "meetingsEffortLow", "zap"], ["medium", "meetingsEffortMedium", "timer"], ["high", "meetingsEffortHigh", "brain"]] as const;
+  function profile(role: MeetingRole) {
+    const engine = row("server", "meetingsEngineRow", "meetingsEngineRowNote");
+    const button = h("button", { type: "button", class: "access-action outline meetings-engine-button", "aria-haspopup": "dialog" });
+    const engineIcon = icon("laptop");
+    const engineName = h("span", { class: "meetings-engine-name" });
+    button.append(engineIcon, engineName, icon("chevron-down"));
+    button.setAttribute("aria-labelledby", engine.label.id);
+    button.addEventListener("click", () => picker.open(button, role));
+    engine.root.append(button);
+
+    const set = (apply: (current: { engine: MeetingEngine; effort: MeetingEffort | null }) => { engine: MeetingEngine; effort: MeetingEffort | null }) =>
+      change(current => ({ ...current, [role]: apply(current[role]) }));
+    const box = (content: HTMLElement) => h("div", { class: "collapse", inert: true }, h("div", {}, content));
+
+    const model = row("cpu", "meetingsModel", "meetingsModelNote");
+    const picked = h("select", { "aria-labelledby": model.label.id });
+    model.root.append(h("span", { class: "group-by-control" }, picked, icon("chevron-down")));
+    const effort = row("brain", "meetingsEffort", "meetingsEffortNote");
+    const effortChoice = choice(effort.label, efforts, () => (settings[role].effort ?? "") as MeetingEffort, value => set(current => ({ ...current, effort: value })));
+    effort.root.append(effortChoice.root);
+
+    // What the app suggests: the model of the job and the effort. The label says both, and the button brings them back.
+    const suggestionLabel = h("span", { class: "setting-label", id: uid() });
+    const suggestionNote = bind(h("span", { class: "setting-note" }), "meetingsSuggestedNote");
+    const reset = h("button", { type: "button", class: "access-action outline" }, icon("rotate-ccw"), bind(h("span"), "meetingsResetSuggested"));
+    const resetTip = h("span", { class: "tip" }, reset);
+    const suggested = h("div", { class: "setting-row meetings-row" }, icon("sparkles"), h("span", { class: "option-text" }, suggestionLabel, suggestionNote), resetTip);
+
+    const modelBox = box(model.root);
+    const effortBox = box(effort.root);
+    const suggestedBox = box(suggested);
+
+    // The list of the engine in use, read from its service once for each engine.
+    let listed: MeetingModel[] = [];
+    let listedFor = "";
+    const source = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
+    const current = () => {
+      const engine = settings[role].engine;
+      return engine.kind === "local" ? undefined : engine.kind === "provider" ? engine.model : engine.model ?? "";
+    };
+    /** The efforts the chosen model takes. A plan on a model that the list does not hold, or a list that has not arrived, offers all three for ChatGPT only. */
+    const takesOf = (chosen: string | undefined): readonly MeetingEffort[] => {
+      const known = listed.find(entry => entry.id === chosen);
+      const engine = settings[role].engine;
+      return known ? known.efforts : engine.kind === "plan" && engine.plan === "chatgpt" ? ["low", "medium", "high"] : [];
+    };
+    /** The profile that the app suggests for what is chosen now, and the words that say it. */
+    const suggestion = (): { target: { engine: MeetingEngine; effort: MeetingEffort | null }; text: string } | undefined => {
+      const engine = settings[role].engine;
+      const lowWord = t("meetingsEffortLow").toLowerCase();
+      if (engine.kind === "local") return { target: { engine, effort: null }, text: fill(t("meetingsSuggestedModel"), { model: state?.models.local.name ?? "" }) };
+      if (engine.kind === "plan") {
+        const id = state?.suggested[role][engine.plan] ?? "";
+        const name = listed.find(entry => entry.id === id)?.name ?? id;
+        const low = takesOf(id).includes("low");
+        return {
+          target: { engine: { kind: "plan", plan: engine.plan, model: id }, effort: low ? "low" : null },
+          text: fill(t(low ? "meetingsSuggestedFull" : "meetingsSuggestedModel"), { model: name, effort: lowWord }),
+        };
+      }
+      const low = takesOf(engine.model).includes("low");
+      return low ? { target: { engine, effort: "low" }, text: fill(t("meetingsSuggestedEffort"), { effort: lowWord }) } : undefined;
+    };
+    reset.addEventListener("click", () => {
+      const suggested = suggestion();
+      if (suggested) set(() => suggested.target);
     });
-    transcription.root.append(h("span", { class: "meetings-end" }, download, status));
+
     renders.push(() => {
-      const current = state?.models.transcription;
-      const model = current?.status ?? "missing";
-      status.dataset.status = model;
-      // A download that failed says why, until the next one starts.
-      const words = model === "ready" ? t("meetingsModelReady")
-        : model === "downloading" ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * (current?.done ?? 0) / Math.max(1, current?.bytes ?? 1)) })
-        : t(current?.error ? (current.error as Message) : "meetingsModelMissing");
-      status.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"), h("span", {}, words));
-      download.hidden = model !== "missing";
-      // The bar of the download is its percent in words; the view reads the state again until the download ends.
-      status.setAttribute("aria-live", "polite");
-      download.disabled = !enabled;
-      host.refreshIcons();
-    });
-
-    // One engine, model and effort for each job. The model list comes from the service of the engine; the effort control hides
-    // for a model that does not reason. Choosing another engine suggests low effort, which is what both jobs want.
-    const efforts = [["low", "meetingsEffortLow", "zap"], ["medium", "meetingsEffortMedium", "timer"], ["high", "meetingsEffortHigh", "brain"]] as const;
-    function profile(role: MeetingRole, glyph: string, title: Message, note: Message) {
-      const engine = row(glyph, title, note);
-      const button = h("button", { type: "button", class: "access-action outline meetings-engine-button", "aria-haspopup": "dialog" });
-      const engineIcon = icon("laptop");
-      const engineName = h("span", { class: "meetings-engine-name" });
-      button.append(engineIcon, engineName, icon("chevron-down"));
-      button.setAttribute("aria-labelledby", engine.label.id);
-      button.addEventListener("click", () => picker.open(button, role));
-      engine.root.append(button);
-
-      const set = (apply: (current: { engine: MeetingEngine; effort: MeetingEffort | null }) => { engine: MeetingEngine; effort: MeetingEffort | null }) =>
-        change(current => ({ ...current, [role]: apply(current[role]) }));
-
-      const model = row("cpu", "meetingsModel", "meetingsModelNote");
-      model.root.classList.add("meetings-sub-row");
-      const picked = h("select", { "aria-labelledby": model.label.id });
-      model.root.append(h("span", { class: "group-by-control" }, picked, icon("chevron-down")));
-      const effort = row("brain", "meetingsEffort", "meetingsEffortNote");
-      effort.root.classList.add("meetings-sub-row");
-      const effortChoice = choice(effort.label, efforts, () => (settings[role].effort ?? "") as MeetingEffort, value => set(current => ({ ...current, effort: value })));
-      effort.root.append(effortChoice.root);
-      const box = (content: HTMLElement) => h("div", { class: "collapse", inert: true }, h("div", {}, content));
-      const modelBox = box(model.root);
-      const effortBox = box(effort.root);
-
-      // The list of the engine in use, read from its service once for each engine.
-      let listed: MeetingModel[] = [];
-      let listedFor = "";
-      const source = (engine: MeetingEngine) => (engine.kind === "plan" ? { plan: engine.plan } : engine.kind === "provider" ? { server: engine.server } : undefined);
-      const current = () => {
-        const engine = settings[role].engine;
-        return engine.kind === "local" ? undefined : engine.kind === "provider" ? engine.model : engine.model ?? "";
-      };
-      renders.push(() => {
-        const profile = settings[role];
-        const [glyph, name] = engineLabel(profile.engine);
-        engineIcon.dataset.lucide = glyph;
-        setText(engineName, name);
-        button.disabled = !enabled;
-        const from = source(profile.engine);
-        const key = JSON.stringify(from ?? null);
-        if (key !== listedFor) {
-          listedFor = key;
-          listed = [];
-          if (from) {
-            void desktop.listMeetingModels(from).then(found => {
-              if (listedFor === key) {
-                listed = found;
-                for (const apply of renders) apply();
-              }
-            }).catch(() => {});
-          }
+      const saved = settings[role];
+      const [glyph, name] = engineLabel(saved.engine);
+      engineIcon.dataset.lucide = glyph;
+      setText(engineName, name);
+      button.disabled = !enabled;
+      const from = source(saved.engine);
+      const key = JSON.stringify(from ?? null);
+      if (key !== listedFor) {
+        listedFor = key;
+        listed = [];
+        if (from) {
+          void desktop.listMeetingModels(from).then(found => {
+            if (listedFor === key) {
+              listed = found;
+              for (const apply of renders) apply();
+            }
+          }).catch(() => {});
         }
-        // A plan with no model of its own uses the suggested one of this job. A server needs a model, and shows the saved one.
-        const chosen = current();
-        const options: [string, string][] = [];
-        if (profile.engine.kind === "plan") options.push(["", t("meetingsModelSuggested")]);
-        for (const entry of listed) options.push([entry.id, entry.name]);
-        if (chosen && !options.some(([id]) => id === chosen)) options.push([chosen, chosen]);
-        if (picked.options.length !== options.length || options.some(([id, text], at) => picked.options[at]?.value !== id || picked.options[at]?.textContent !== text)) {
-          picked.replaceChildren(...options.map(([id, text]) => h("option", { value: id }, text)));
-        }
-        if (document.activeElement !== picked) picked.value = chosen ?? "";
-        picked.disabled = !enabled;
-        const hasModel = profile.engine.kind !== "local";
-        modelBox.toggleAttribute("data-open", hasModel);
-        modelBox.inert = !hasModel;
-        // What the chosen model takes. A plan on its suggested model, or a list that has not arrived, offers all three (ChatGPT
-        // only; Copilot sends none).
-        const known = listed.find(entry => entry.id === chosen);
-        const takes: readonly MeetingEffort[] = known ? known.efforts
-          : profile.engine.kind === "plan" && profile.engine.plan === "chatgpt" ? ["low", "medium", "high"] : [];
-        for (const [value, button] of effortChoice.buttons) button.hidden = !takes.includes(value);
-        effortBox.toggleAttribute("data-open", takes.length > 0);
-        effortBox.inert = takes.length === 0;
-      });
-      picked.addEventListener("change", () => {
-        const id = picked.value;
-        const entry = listed.find(found => found.id === id);
-        set(current => {
-          const engine: MeetingEngine = current.engine.kind === "provider" ? { ...current.engine, model: id }
-            : current.engine.kind === "plan" ? { kind: "plan", plan: current.engine.plan, ...(id ? { model: id } : {}) } : current.engine;
-          // A model that takes the effort of the profile keeps it; one that does not reason has none to keep.
-          const effort = entry && entry.efforts.length === 0 ? null : current.effort ?? (entry ? "low" : null);
-          return { engine, effort };
-        });
-      });
-      return [engine.root, modelBox, effortBox];
-    }
-    const formatRows = profile("format", "type", "meetingsFormat", "meetingsFormatNote");
-    const summaryRows = profile("summary", "sparkles", "meetingsSummaryEngine", "meetingsSummaryEngineNote");
-
-    const fallback = row("shield-check", "meetingsFallback", "meetingsFallbackNote");
-    dynamicNote(fallback.note!, "meetingsFallbackNote", () => ({ size: size(state?.models.local.bytes ?? 0), model: state?.models.local.name ?? "" }));
-    const localReady = () => state?.models.local.status === "ready";
-    const downloadLocal = action("download", "meetingsDownload", () => desktop.downloadMeetingModel("local"));
-    renders.push(() => {
-      downloadLocal.hidden = localReady();
-      downloadLocal.disabled = !enabled;
+      }
+      // A plan with no model of its own uses the suggested one of this job. A server needs a model, and shows the saved one.
+      const chosen = current();
+      const options: [string, string][] = [];
+      if (saved.engine.kind === "plan") {
+        const id = state?.suggested[role][saved.engine.plan] ?? "";
+        options.push(["", `${t("meetingsModelSuggested")} · ${listed.find(entry => entry.id === id)?.name ?? id}`]);
+      }
+      for (const entry of listed) options.push([entry.id, entry.name]);
+      if (chosen && !options.some(([id]) => id === chosen)) options.push([chosen, chosen]);
+      if (picked.options.length !== options.length || options.some(([id, text], at) => picked.options[at]?.value !== id || picked.options[at]?.textContent !== text)) {
+        picked.replaceChildren(...options.map(([id, text]) => h("option", { value: id }, text)));
+      }
+      if (document.activeElement !== picked) picked.value = chosen ?? "";
+      picked.disabled = !enabled;
+      const hasModel = saved.engine.kind !== "local";
+      modelBox.toggleAttribute("data-open", hasModel);
+      modelBox.inert = !hasModel;
+      // A plan on its suggested model has none saved, so its effort is read for the suggested id.
+      const takes = takesOf(saved.engine.kind === "plan" && !chosen ? state?.suggested[role][saved.engine.plan] : chosen);
+      for (const [value, effortButton] of effortChoice.buttons) effortButton.hidden = !takes.includes(value);
+      effortBox.toggleAttribute("data-open", takes.length > 0);
+      effortBox.inert = takes.length === 0;
+      // The suggestion, and whether the profile is already it. A plan with no model saved uses the suggested one.
+      const suggestedNow = suggestion();
+      if (suggestedNow) setText(suggestionLabel, suggestedNow.text);
+      const target = suggestedNow?.target.engine;
+      const sameEngine = target !== undefined && (saved.engine.kind === "plan" && target.kind === "plan"
+        ? saved.engine.plan === target.plan && (saved.engine.model ?? target.model) === target.model
+        : JSON.stringify(target) === JSON.stringify(saved.engine));
+      const same = suggestedNow !== undefined && sameEngine && suggestedNow.target.effort === saved.effort;
+      reset.disabled = !enabled || same;
+      if (same) resetTip.setAttribute("data-tip", t("meetingsResetSuggestedDone"));
+      else resetTip.removeAttribute("data-tip");
+      suggestedBox.toggleAttribute("data-open", suggestedNow !== undefined);
+      suggestedBox.inert = suggestedNow === undefined;
     });
-    fallback.root.append(h("span", { class: "meetings-end" }, downloadLocal,
-      toggle(fallback.label, () => settings.fallbackLocal, fallbackLocal => change(current => ({ ...current, fallbackLocal })), () => !localReady())));
-
-    // The model that finds meetings by meaning: it runs on this device, and its index stays in the vault.
-    const search = row("search", "meetingsSearchModel", "meetingsSearchModelNote");
-    dynamicNote(search.note!, "meetingsSearchModelNote", () => ({ size: size(state?.models.embedding.bytes ?? 0), model: state?.models.embedding.name ?? "" }));
-    const searchStatus = h("span", { class: "meetings-model-status", "aria-live": "polite" });
-    const downloadSearch = action("download", "meetingsDownload", async () => {
-      await desktop.downloadMeetingModel("embedding");
-      await api.refresh();
-    });
-    search.root.append(h("span", { class: "meetings-end" }, downloadSearch, searchStatus));
-    renders.push(() => {
-      const current = state?.models.embedding;
-      const model = current?.status ?? "missing";
-      searchStatus.dataset.status = model;
-      const words = model === "ready" ? t("meetingsModelReady")
-        : model === "downloading" ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * (current?.done ?? 0) / Math.max(1, current?.bytes ?? 1)) })
-        : t(current?.error ? (current.error as Message) : "meetingsModelMissing");
-      searchStatus.replaceChildren(icon(model === "ready" ? "circle-check" : "circle-alert"), h("span", {}, words));
-      downloadSearch.hidden = model !== "missing";
-      downloadSearch.disabled = !enabled;
-      host.refreshIcons();
+    picked.addEventListener("change", () => {
+      const id = picked.value;
+      const entry = listed.find(found => found.id === id);
+      set(current => {
+        const engine: MeetingEngine = current.engine.kind === "provider" ? { ...current.engine, model: id }
+          : current.engine.kind === "plan" ? { kind: "plan", plan: current.engine.plan, ...(id ? { model: id } : {}) } : current.engine;
+        // A model that takes the effort of the profile keeps it; one that does not reason has none to keep.
+        const effort = entry && entry.efforts.length === 0 ? null : current.effort ?? (entry ? "low" : null);
+        return { engine, effort };
+      });
     });
 
     // With a cloud engine, the text of the meeting goes to that provider. It opens only then.
-    const cloud = h("div", { class: "collapse", inert: true }, h("div", {}, cloudNote));
+    const cloudNote = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), bind(h("span"), "meetingsCloudNote"));
+    const cloud = box(cloudNote);
     renders.push(() => {
-      const open = settings.format.engine.kind !== "local" || settings.summary.engine.kind !== "local";
+      const open = settings[role].engine.kind !== "local";
       cloud.toggleAttribute("data-open", open);
       cloud.inert = !open;
     });
+    return [engine.root, modelBox, effortBox, suggestedBox, cloud];
+  }
+
+  const formatPanel = h("div", { class: "meetings-panel" });
+  formatPanel.append(bind(h("p", { class: "setting-note meetings-intro" }), "meetingsFormatNote"), ...profile("format"));
+
+  const summaryPanel = h("div", { class: "meetings-panel" });
+  {
+    summaryPanel.append(bind(h("p", { class: "setting-note meetings-intro" }), "meetingsSummaryEngineNote"), ...profile("summary"));
+
+    // How often the running summary updates by itself: off, a preset, or a duration of the person's own. "Actualizar resumen"
+    // and the end of the meeting update it either way.
+    const presets = [30, 60, 120, 300, 600] as const;
+    const live = row("history", "meetingsLiveSummary", "meetingsLiveNote");
+    live.root.classList.add("meetings-wide-row");
+    const every = (seconds: number) => (seconds < 60 ? `${seconds} s` : `${seconds / 60} min`);
+    const offButton = h("button", { type: "button", "aria-pressed": "false" }, icon("hand"), bind(h("span"), "meetingsLiveOff"));
+    const presetButtons = presets.map(seconds => [seconds, h("button", { type: "button", "aria-pressed": "false" }, icon("timer"), h("span", {}, every(seconds)))] as const);
+    const customButton = h("button", { type: "button", "aria-pressed": "false" }, icon("sliders-horizontal"), bind(h("span"), "meetingsLiveCustom"));
+    const group = h("div", { class: "segments segment-icons meetings-choice", role: "group", "aria-labelledby": live.label.id, "data-fit": true },
+      offButton, ...presetButtons.map(([, button]) => button), customButton, h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+    // The custom field: a number and its unit, as the timer of Run for.
+    const amount = h("input", { class: "field run-for-duration", type: "number", min: "1", step: "1", inputmode: "numeric" });
+    bind(amount, "meetingsLiveCustomLabel", "aria-label");
+    const unit = h("select", {}, h("option", { value: "minutes" }), h("option", { value: "seconds" }));
+    bind(unit, "meetingsLiveCustomLabel", "aria-label");
+    track(() => { unit.options[0].textContent = t("runForMinutes"); unit.options[1].textContent = t("runForSeconds"); });
+    const customLabel = bind(h("span", { class: "setting-label", id: uid() }), "meetingsLiveCustomLabel");
+    const customNote = bind(h("span", { class: "setting-note" }), "meetingsLiveCustomNote");
+    const customRow = h("div", { class: "meetings-custom-every" }, customLabel,
+      h("div", { class: "run-for-timer" }, amount, h("div", { class: "run-for-unit" }, unit, icon("chevron-right"))), customNote);
+    const customBox = h("div", { class: "collapse", inert: true }, h("div", {}, customRow));
+    const warning = h("p", { class: "setting-note meetings-cloud-note", "data-warning": true }, icon("triangle-alert"), bind(h("span"), "meetingsLiveCloudWarn"));
+    const warningBox = h("div", { class: "collapse", inert: true }, h("div", {}, warning));
+    live.root.append(h("div", { class: "meetings-wide" }, group, customBox, warningBox));
+
+    let customOpen = false;
+    let lastInterval = 600;
+    const save = (seconds: number) => change(current => ({ ...current, liveSummarySeconds: seconds }));
+    offButton.addEventListener("click", () => { customOpen = false; save(0); });
+    for (const [seconds, button] of presetButtons) button.addEventListener("click", () => { customOpen = false; save(seconds); });
+    customButton.addEventListener("click", () => {
+      customOpen = true;
+      if (settings.liveSummarySeconds === 0) save(lastInterval);
+      else for (const apply of renders) apply();
+    });
+    const commit = () => {
+      const seconds = Math.min(14400, Math.max(30, Math.round(amount.valueAsNumber * (unit.value === "minutes" ? 60 : 1)) || lastInterval));
+      lastInterval = seconds;
+      save(seconds);
+    };
+    amount.addEventListener("change", commit);
+    unit.addEventListener("change", commit);
+    const selected = () => (customOpen ? "custom" : settings.liveSummarySeconds === 0 ? "off"
+      : (presets as readonly number[]).includes(settings.liveSummarySeconds) ? String(settings.liveSummarySeconds) : "custom");
+    renders.push(() => {
+      const seconds = settings.liveSummarySeconds;
+      if (seconds > 0) lastInterval = seconds;
+      const now = selected();
+      const all: [string, HTMLButtonElement][] = [["off", offButton], ...presetButtons.map(([value, button]) => [String(value), button] as [string, HTMLButtonElement]), ["custom", customButton]];
+      for (const [value, button] of all) {
+        setAttribute(button, "aria-pressed", String(now === value));
+        button.disabled = !enabled;
+      }
+      // A saved value shows in the unit that holds it whole.
+      if (document.activeElement !== amount && document.activeElement !== unit) {
+        const shown = lastInterval % 60 === 0 ? ["minutes", lastInterval / 60] as const : ["seconds", lastInterval] as const;
+        unit.value = shown[0];
+        amount.value = String(shown[1]);
+      }
+      amount.disabled = unit.disabled = !enabled;
+      customBox.toggleAttribute("data-open", now === "custom");
+      customBox.inert = now !== "custom";
+      const loud = seconds > 0 && seconds < 300 && settings.summary.engine.kind !== "local";
+      warningBox.toggleAttribute("data-open", loud);
+      warningBox.inert = !loud;
+    });
+
     const instructions = row("scroll-text", "meetingsInstructions", "meetingsInstructionsNote");
     const editInstructions: HTMLButtonElement = action("pencil", "meetingsInstructionsEdit", () => summaryInstructions.open(editInstructions));
     instructions.root.append(editInstructions);
     renders.push(() => {
       editInstructions.disabled = !enabled;
     });
-    intelligence.append(transcription.root, search.root, ...formatRows, ...summaryRows, instructions.root, fallback.root, cloud);
+
+    const fallback = row("shield-check", "meetingsFallback", "meetingsFallbackNote");
+    dynamicNote(fallback.note!, "meetingsFallbackNote", () => ({ size: size(state?.models.local.bytes ?? 0), model: state?.models.local.name ?? "" }));
+    const localReady = () => state?.models.local.status === "ready";
+    const toModels = goModels();
+    renders.push(() => {
+      toModels.hidden = localReady();
+      toModels.disabled = !enabled;
+    });
+    fallback.root.append(h("span", { class: "meetings-end" }, toModels,
+      toggle(fallback.label, () => settings.fallbackLocal, fallbackLocal => change(current => ({ ...current, fallbackLocal })), () => !localReady())));
+    summaryPanel.append(live.root, instructions.root, fallback.root);
   }
+
+  // --- Models --------------------------------------------------------------------------------------------------------
+
+  const modelsPanel = mountModels({
+    translate: t,
+    language: host.language,
+    refreshIcons: host.refreshIcons,
+    fail: error => host.fail(error),
+    settings: () => settings,
+    models: () => state?.models,
+    enabled: () => enabled,
+    refresh: () => api.refresh(),
+  });
+  renders.push(() => modelsPanel.render());
 
   // --- Connection ----------------------------------------------------------------------------------------------------
 
@@ -422,16 +483,33 @@ export function mountMeetings(host: Host) {
   {
     const output = row("arrow-up-right", "meetingsOutput", "meetingsOutputNote");
     const outputChoice = choice(output.label, [["direct", "meetingsOutputDirect", "globe"], ["device", "meetingsOutputDevice", "laptop"]] as const,
-      () => settings.output.kind, kind => change(current => ({
-        ...current,
-        // The device is the one chosen before, or the first that this device controls.
-        output: kind === "direct" ? { kind } : { kind, device: settings.output.kind === "device" ? settings.output.device : devices[0]?.id ?? "" },
-      })));
+      () => settings.output.kind, kind => {
+        // Another device needs one that this device controls.
+        if (kind === "device" && devices.length === 0 && settings.output.kind !== "device") return;
+        change(current => ({
+          ...current,
+          // The device is the one chosen before, or the first that this device controls.
+          output: kind === "direct" ? { kind } : { kind, device: settings.output.kind === "device" ? settings.output.device : devices[0]?.id ?? "" },
+        }));
+      });
     output.root.append(outputChoice.root);
-    // Another device needs one that this device controls.
+    // Each option says in plain words what it is. Without a paired device the second one is off and says why, with a way to pair one.
+    const directButton = outputChoice.buttons.get("direct")!;
+    const deviceButton = outputChoice.buttons.get("device")!;
+    directButton.classList.add("reason");
+    deviceButton.classList.add("reason");
+    const pair = h("button", { type: "button", class: "paired-link" }, bind(h("span"), "meetingsOutputPairDevices"), icon("arrow-right"));
+    pair.addEventListener("click", () => host.openDevices());
+    const pairNote = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), h("span", {}, bind(h("span"), "meetingsOutputNoDevice"), " ", pair));
+    const pairBox = h("div", { class: "collapse", inert: true }, h("div", {}, pairNote));
     renders.push(() => {
-      const button = outputChoice.buttons.get("device")!;
-      if (devices.length === 0 && settings.output.kind !== "device") button.disabled = true;
+      directButton.setAttribute("data-tip", t("meetingsOutputDirectTip"));
+      const none = devices.length === 0 && settings.output.kind !== "device";
+      deviceButton.setAttribute("data-tip", t(none ? "meetingsOutputNoDeviceTip" : "meetingsOutputDeviceTip"));
+      setAttribute(deviceButton, "aria-disabled", String(none));
+      deviceButton.toggleAttribute("data-blocked", none);
+      pairBox.toggleAttribute("data-open", none);
+      pairBox.inert = !none;
     });
 
     const device = row("laptop", "meetingsDevice", "meetingsDeviceNote");
@@ -482,7 +560,7 @@ export function mountMeetings(host: Host) {
     });
     test.root.append(h("span", { class: "meetings-end" }, testState, testButton));
     renders.push(() => { testButton.disabled = !enabled; });
-    connection.append(output.root, deviceBox, test.root, warningBox);
+    connection.append(output.root, pairBox, deviceBox, test.root, warningBox);
   }
 
   // --- Privacy -------------------------------------------------------------------------------------------------------
@@ -595,7 +673,9 @@ export function mountMeetings(host: Host) {
     id: "meetings-settings", label: t("meetingsTabSettings"), translate: t,
     tabs: [
       { id: "general", title: "settingsGeneral", panel: general, icon: "settings" },
-      { id: "intelligence", title: "meetingsTabIntelligence", panel: intelligence, icon: "sparkles" },
+      { id: "format", title: "meetingsTabFormat", panel: formatPanel, icon: "type" },
+      { id: "summary", title: "meetingsTabSummary", panel: summaryPanel, icon: "sparkles" },
+      { id: "models", title: "meetingsTabModels", panel: modelsPanel.panel, icon: "hard-drive" },
       { id: "connection", title: "meetingsTabConnection", panel: connection, icon: "link" },
       { id: "privacy", title: "settingsPrivacy", panel: privacy, icon: "shield" },
     ],
@@ -696,6 +776,7 @@ export function mountMeetings(host: Host) {
       library.retranslate();
       knownVoices.retranslate();
       picker.retranslate();
+      modelsPanel.retranslate();
       for (const apply of renders) apply();
       showSupport();
     },
@@ -725,7 +806,7 @@ export function mountMeetings(host: Host) {
       picker.update();
       // A download shows its progress, so the state is read again while one runs.
       window.clearTimeout(pollTimer);
-      if (state.models.transcription.status === "downloading" || state.models.embedding.status === "downloading" || state.models.screens.status === "downloading") pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
+      if (Object.values(state.models).some(model => model.status === "downloading")) pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
     },
   };
   return api;

@@ -57,6 +57,25 @@ pub fn suggested_model(plan: Plan, role: Role) -> &'static str {
     }
 }
 
+/// The suggested model of each plan for one job.
+#[derive(Serialize)]
+pub struct ByPlan {
+    pub chatgpt: &'static str,
+    pub copilot: &'static str,
+}
+
+/// The suggested model of each plan for each job, which the settings name next to "Restablecer sugerido".
+#[derive(Serialize)]
+pub struct Suggested {
+    pub format: ByPlan,
+    pub summary: ByPlan,
+}
+
+pub fn suggested() -> Suggested {
+    let by_plan = |role| ByPlan { chatgpt: suggested_model(Plan::Chatgpt, role), copilot: suggested_model(Plan::Copilot, role) };
+    Suggested { format: by_plan(Role::Format), summary: by_plan(Role::Summary) }
+}
+
 /// A plan that names no model gets the suggested one of the job. Other engines name their model already.
 pub fn with_suggested_model(engine: Engine, role: Role) -> Engine {
     match engine {

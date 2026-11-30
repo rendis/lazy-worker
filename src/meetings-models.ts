@@ -1,0 +1,203 @@
+import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "./desktop";
+import { collapse, fill, h, icon, setText, tipped } from "./dom";
+import { formatBytes } from "./files";
+import type { Language, Message } from "./messages";
+
+/**
+ * The Models tab of the Meetings settings: every model that Meetings downloads, with what uses it, what it takes on
+ * this disk, its download (start, pause, resume, cancel) and its deletion. A model on this list is a public file, and
+ * its name comes from the catalog of the app, so every text here is set as text.
+ *
+ * It sends only `downloadMeetingModel`, `pauseMeetingModel`, `cancelMeetingModel` and `deleteMeetingModel`, which only
+ * the person at the device may send. Cancel and Delete ask in the row before they act.
+ */
+export type ModelsHost = {
+  translate(key: Message): string;
+  language(): Language;
+  refreshIcons(): void;
+  fail(error: unknown): void;
+  /** The saved settings, which say what uses a model. */
+  settings(): MeetingsSettings;
+  /** The state of each model, as of the last read; `undefined` before the first. */
+  models(): Record<MeetingModelKind, MeetingsModelState> | undefined;
+  /** Whether the controls take input. */
+  enabled(): boolean;
+  /** Reads the state of the device again. */
+  refresh(): Promise<void>;
+};
+
+const kinds: readonly { kind: MeetingModelKind; glyph: string }[] = [
+  { kind: "transcription", glyph: "mic" },
+  { kind: "local", glyph: "cpu" },
+  { kind: "screens", glyph: "monitor" },
+  { kind: "embedding", glyph: "search" },
+];
+
+/** What a percent of a download is, from 0 to 100. */
+export const percent = (model: MeetingsModelState) => Math.floor(100 * model.done / Math.max(1, model.bytes));
+
+/** The jobs that use a model now, as message keys. */
+export function usedBy(kind: MeetingModelKind, settings: MeetingsSettings): Message[] {
+  switch (kind) {
+    case "transcription": return ["meetingsUseTranscription"];
+    case "local": return [
+      ...(settings.format.engine.kind === "local" ? ["meetingsUseFormat" as const] : []),
+      ...(settings.summary.engine.kind === "local" ? ["meetingsUseSummary" as const] : []),
+      ...(settings.fallbackLocal ? ["meetingsUseFallback" as const] : []),
+    ];
+    case "embedding": return ["meetingsUseSearch"];
+    case "screens": return settings.sharedScreens ? ["meetingsUseScreens"] : [];
+  }
+}
+
+/** An icon button with a tip, for a secondary action of a row. */
+export function iconAction(glyph: string, text: string, run: () => void): HTMLButtonElement {
+  const button = h("button", { type: "button", class: "icon-button" }, icon(glyph));
+  button.addEventListener("click", run);
+  tipped(button, text);
+  return button;
+}
+
+export function mountModels(host: ModelsHost) {
+  const t = host.translate;
+  const size = (bytes: number) => formatBytes(bytes, host.language());
+  const list = (uses: Message[]) => uses.map(key => t(key)).join(", ");
+  const panel = h("div", { class: "meetings-panel" });
+  panel.append(h("p", { class: "setting-note meetings-intro" }, t("meetingsModelsAbout")));
+
+  /** A request of a row that the person sent; the row waits for the state to change before it takes input again. */
+  const waiting = new Map<MeetingModelKind, MeetingsModelState["status"]>();
+  const send = (kind: MeetingModelKind, run: () => Promise<void>) => {
+    waiting.set(kind, host.models()?.[kind].status ?? "missing");
+    render();
+    run().then(() => host.refresh()).catch((error: unknown) => {
+      waiting.delete(kind);
+      host.fail(error);
+    });
+  };
+
+  const rows = kinds.map(({ kind, glyph }) => {
+    const name = h("span", { class: "setting-label meetings-item-name" });
+    const nameTip = h("span", { class: "tip meetings-name-tip" }, name);
+    const uses = h("span", { class: "setting-note" });
+    const status = h("span", { class: "setting-note meetings-model-line", "aria-live": "polite" });
+    const bar = h("span", { class: "meetings-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, h("span", {}));
+    const barBox = collapse(bar);
+
+    const download = h("button", { type: "button", class: "access-action outline" }, icon("download"), h("span", {}, t("meetingsDownload")));
+    download.addEventListener("click", () => send(kind, () => desktop.downloadMeetingModel(kind)));
+    const pause = iconAction("pause", t("meetingsModelPause"), () => send(kind, () => desktop.pauseMeetingModel(kind)));
+    const resume = iconAction("play", t("meetingsModelResume"), () => send(kind, () => desktop.downloadMeetingModel(kind)));
+    const cancel = iconAction("x", t("meetingsModelCancel"), () => ask("cancel"));
+    const remove = iconAction("trash-2", t("meetingsModelDelete"), () => ask("delete"));
+    const tips = [pause, resume, cancel, remove].map(button => button.closest<HTMLElement>(".tip")!);
+    const [pauseTip, resumeTip, cancelTip, removeTip] = tips;
+
+    const end = h("span", { class: "meetings-end" }, download, pauseTip, resumeTip, cancelTip, removeTip);
+    const row = h("div", { class: "setting-row meetings-row meetings-model-row" }, icon(glyph),
+      h("span", { class: "option-text" }, nameTip, uses, status, barBox.root), end);
+
+    // The question of Cancel and Delete sits under the row, so the row keeps its place and its words.
+    const question = h("span", { class: "setting-note meetings-confirm-text" });
+    const no = h("button", { type: "button", class: "access-action outline" }, h("span", {}));
+    const yes = h("button", { type: "button", class: "access-action outline meetings-confirm-yes" }, icon("trash-2"), h("span", {}));
+    const confirm = collapse(h("div", { class: "meetings-confirm", role: "alertdialog" }, icon("triangle-alert"), question, no, yes));
+    let asking: "cancel" | "delete" | undefined;
+    function ask(what: "cancel" | "delete"): void {
+      asking = what;
+      const model = host.models()?.[kind];
+      if (!model) return;
+      const uses = usedBy(kind, host.settings());
+      if (what === "delete") {
+        const consequence = kind === "transcription" ? t("meetingsDeleteTranscription") : uses.length ? fill(t("meetingsDeleteUses"), { uses: list(uses) }) : t("meetingsDeleteNoUse");
+        setText(question, `${fill(t("meetingsDeleteConfirm"), { size: size(model.disk) })} ${consequence}`);
+      } else {
+        setText(question, fill(t("meetingsCancelConfirm"), { size: size(model.disk) }));
+      }
+      setText(no.querySelector("span")!, t(what === "delete" ? "meetingsDeleteNo" : "meetingsCancelNo"));
+      setText(yes.querySelector("span")!, t(what === "delete" ? "meetingsDeleteYes" : "meetingsCancelYes"));
+      confirm.set(true);
+      no.focus();
+    }
+    no.addEventListener("click", () => {
+      asking = undefined;
+      confirm.set(false);
+    });
+    yes.addEventListener("click", () => {
+      const what = asking;
+      asking = undefined;
+      confirm.set(false);
+      if (what === "delete") send(kind, () => desktop.deleteMeetingModel(kind));
+      if (what === "cancel") send(kind, () => desktop.cancelMeetingModel(kind));
+    });
+    // Escape in the question keeps the model, as the Keep button does.
+    confirm.root.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        no.click();
+      }
+    });
+
+    panel.append(h("div", { class: "meetings-model" }, row, confirm.root));
+
+    /** The words that do not depend on the state. */
+    const words = () => {
+      setText(download.querySelector("span")!, t("meetingsDownload"));
+      for (const [button, key] of [[pause, "meetingsModelPause"], [resume, "meetingsModelResume"], [cancel, "meetingsModelCancel"], [remove, "meetingsModelDelete"]] as const) {
+        button.setAttribute("aria-label", t(key));
+        button.closest(".tip")?.setAttribute("data-tip", t(key));
+      }
+    };
+    const render = () => {
+      const model = host.models()?.[kind];
+      if (!model) return;
+      if (waiting.get(kind) !== undefined && waiting.get(kind) !== model.status) waiting.delete(kind);
+      const busy = waiting.has(kind) || !host.enabled();
+      setText(name, model.name);
+      nameTip.setAttribute("data-tip", model.name);
+      const used = usedBy(kind, host.settings());
+      setText(uses, used.length ? fill(t("meetingsUsedBy"), { uses: list(used) }) : t("meetingsUsedByNone"));
+      const line = fill(t(model.status === "ready" ? "meetingsModelOnDevice" : model.status === "missing" ? "meetingsModelToDownload"
+        : model.status === "paused" ? "meetingsModelPausedBytes" : "meetingsModelDownloadingBytes"),
+      { size: size(model.status === "ready" ? model.disk : model.bytes), percent: percent(model), done: size(model.done) });
+      // A download that failed says why, until the next one starts.
+      setText(status, model.status === "missing" && model.error ? t(model.error as Message) : line);
+      status.dataset.status = model.status;
+      const moving = model.status === "downloading" || model.status === "paused";
+      barBox.set(moving);
+      bar.setAttribute("aria-valuenow", String(percent(model)));
+      bar.dataset.paused = String(model.status === "paused");
+      bar.style.setProperty("--progress", String(model.done / Math.max(1, model.bytes)));
+      const show = (node: HTMLElement, on: boolean) => { node.hidden = !on; };
+      show(download, model.status === "missing");
+      show(pauseTip, model.status === "downloading");
+      show(resumeTip, model.status === "paused");
+      show(cancelTip, moving);
+      show(removeTip, model.status === "ready");
+      for (const button of [download, pause, resume, cancel, remove]) button.disabled = busy;
+      // The question goes when the model it asks about has changed under it.
+      if (asking && ((asking === "cancel" && !moving) || (asking === "delete" && model.status !== "ready"))) {
+        asking = undefined;
+        confirm.set(false);
+      }
+    };
+    return { render, words };
+  });
+
+  for (const row of rows) row.words();
+
+  function render(): void {
+    for (const row of rows) row.render();
+    host.refreshIcons();
+  }
+
+  return {
+    panel,
+    render,
+    retranslate(): void {
+      setText(panel.querySelector<HTMLElement>(".meetings-intro")!, t("meetingsModelsAbout"));
+      for (const row of rows) row.words();
+      render();
+    },
+  };
+}

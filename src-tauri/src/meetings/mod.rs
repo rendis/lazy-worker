@@ -98,6 +98,8 @@ pub struct State {
     pub vault: vault::VaultState,
     /// The original text of the summary instructions, which "Restaurar original" brings back.
     pub summary_instructions: &'static str,
+    /// The model that each plan suggests for each job.
+    pub suggested: engine::effort::Suggested,
 }
 
 pub struct Meetings {
@@ -222,7 +224,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested() }
     }
 }
 

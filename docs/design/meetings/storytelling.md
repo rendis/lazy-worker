@@ -19,7 +19,7 @@ Generated images for discussion, built on screenshots of the real app (prompts i
 3. [A live meeting in the app](mockups/07-live-in-app.png)
 4. [A past meeting as a document](mockups/02-meeting.png)
 5. [Confirming a speaker name, without pictures](mockups/03-name-voice.png)
-6. Settings: [General](mockups/09-settings-general.png), [Inteligencia](mockups/04-settings.png), [the engine picker](mockups/12-engine-picker.png), a custom engine [before the key](mockups/13-custom-engine.png) and [after it](mockups/14-custom-engine-ready.png), [adding a provider](mockups/15-engine-add.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
+6. Settings: [General](mockups/09-settings-general.png), [Inteligencia, older: now the Formato, Resumen and Modelos tabs](mockups/04-settings.png), [the engine picker](mockups/12-engine-picker.png), a custom engine [before the key](mockups/13-custom-engine.png) and [after it](mockups/14-custom-engine-ready.png), [adding a provider](mockups/15-engine-add.png), [Conexión](mockups/11-settings-connection.png), [Privacidad](mockups/10-settings-privacy.png)
 
 ## 1. First use
 
@@ -146,23 +146,27 @@ A voice the app does not know shows as "Persona 1" with a dashed outline. When t
 
 ## 9. Settings
 
-Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the card and tab bar of the app's Settings. Every option has an icon; every button has an icon.
+Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the tab bar of the app's Settings, with six sub-tabs: **General · Formato · Resumen · Modelos · Conexión · Privacidad**. The panel has one fixed height and each tab scrolls inside it. Rows are plain lines with hairlines, never boxes inside boxes; each tab opens with one sentence that says what it is for. Every option has an icon; every button has an icon. A control that is off says why in a tip (an `aria-disabled` option with a tip, never a dead end).
 
 | Tab | Row | Control | Why |
 | --- | --- | --- | --- |
 | General | Cuando empieza una reunión | Preguntar · Grabar automáticamente | decided calmly, once |
 | General | Ventana flotante | three mode icons | the mode it opens in |
-| General | Resumen en vivo | Desactivado · Cada N min (the user sets the minutes, 1 to 240, default 10) | the user weighs plan or key use against freshness |
 | General | Pantallas compartidas | switch | keep pictures of shared screens; never people |
+| General | Modelos de pantalla | a row that opens only while Pantallas compartidas is on and its models are missing, with **Ir a Modelos** | downloads live in one place |
 | General | Proponer nombres de voces | switch | reads the highlighted name; that frame is dropped |
 | General | Idioma de la reunión | Automático (español e inglés) · Español · Inglés · Dos idiomas (the user picks the pair) | the transcript is written only in these languages, never in another; the meeting keeps the language it starts in and changes only when the other one wins clearly twice in a row or on one long stretch; one language forces it |
 | General | Idioma del resumen | Como se habló · Español · Inglés | transcription detects the language by itself |
 | General | Voces conocidas | Administrar | rename or delete voices on this device |
-| Inteligencia | Transcripción | status | always on this device; nothing to choose |
-| Inteligencia | Motor de IA | a button with the current engine; it opens a dialog like the Proxy client's server picker: Con tu plan (ChatGPT, Copilot), Con clave (OpenRouter, Anthropic, OpenAI, custom ones), En este dispositivo (Gemma 4 E4B), and "Agregar uno personalizado" | one engine does the summary, so there is no doubt which one works; the list grows without filling the settings |
-| Inteligencia | Instrucciones del resumen | Editar: a window with the editable text of the instructions (who the model is and what a good summary holds), an explanation in plain words, **Restaurar original** and **Guardar** | the person shapes the summary. The app always adds the rest (the transcript as data, the output format, the citations, the language), so no edit breaks the sources or removes the protection against text in the transcript. Saved on this device, Local-only |
-| Inteligencia | Si el motor no responde, usar este dispositivo | switch, needs the local model (with Descargar) | the meeting is never left without a summary when the provider fails |
-| Conexión | Salida | Directa · Otro dispositivo (pick it) | the user's own network rules; disclaimer under it |
+| Formato | Motor | a button with the current engine; it opens the engine dialog (below) | the live formatting wants a fast model |
+| Formato | Modelo · Esfuerzo | model list of the engine's service; effort (Bajo · Medio · Alto) only for a model that reasons | each job has its own profile |
+| Formato | Sugerido | always names both: "Sugerido: GPT-6 Luna · esfuerzo bajo" (plan), "Sugerido: Gemma 4 E4B" (this device), "Sugerido: esfuerzo bajo" (a server with a model that reasons); **Restablecer sugerido** sets the profile to it, and is disabled with a tip when it already is | the person always sees what the app would pick |
+| Resumen | Motor · Modelo · Esfuerzo · Sugerido | as in Formato, for the running summary, the final summary and the title | |
+| Resumen | Resumen en vivo | Desactivado · 30 s · 1 min · 2 min · 5 min · 10 min · Personalizado; Personalizado opens a number with Minutos / Segundos (30 s to 4 h) | the user weighs plan or key use against freshness; a warning shows when the interval is under 5 min and the engine is not this device |
+| Resumen | Instrucciones del resumen | Editar: a window with the editable text of the instructions (who the model is and what a good summary holds), an explanation in plain words, **Restaurar original** and **Guardar** | the person shapes the summary. The app always adds the rest (the transcript as data, the output format, the citations, the language), so no edit breaks the sources or removes the protection against text in the transcript. Saved on this device, Local-only |
+| Resumen | Si el motor no responde, usar este dispositivo | switch, needs the local model (**Ir a Modelos** while it is missing) | the meeting is never left without a summary when the provider fails |
+| Modelos | one row for each model: Whisper and the voice models, Gemma 4 E4B, Qwen3-VL and YuNet, EmbeddingGemma | name from the catalog, "Usado por: …", size on disk or progress; **Descargar**, then **Pausar** / **Cancelar**, or **Reanudar** / **Cancelar** (resumes from the unfinished file), and **Eliminar** once it is there | the person sees what is downloaded, frees space, and controls a large download |
+| Conexión | Salida | Directa · Otro dispositivo (pick it); each option has a tip in plain words. Without a paired device, Otro dispositivo is off with a tip and a note "Todavía no hay otro dispositivo emparejado" with a link that opens Dispositivos | the user's own network rules; disclaimer under it |
 | Conexión | Probar conexión | button with icon | shows the engine answers before a meeting needs it |
 | Privacidad | Ocultar si graban la pantalla | switch | protects content when another app captures the screen |
 | Privacidad | Pedir Touch ID para abrir Reuniones | switch, and "Volver a pedir: al bloquear la pantalla · tras 10 min sin uso" | meetings stay closed when the user is away |
@@ -178,9 +182,13 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 - A plan's token is not an official API; the provider can change or block it. The app says so next to "Con tu plan", with the same responsibility disclaimer as the Pass-through.
 - Not in version 1: Claude through a Claude plan (only with an Anthropic key or OpenRouter).
 
+### Model downloads and deletion
+
+A download runs in the background of the app and can be **paused** (the unfinished `.part` file stays; **Reanudar** asks the host for the rest with `Range`, and the hash of the whole file decides at the end) or **cancelled** (the unfinished file is deleted; the row asks first when something was downloaded). Changing the engine never stops a download. **Eliminar** frees the disk: the row asks in place, says what it frees and, for a model in use, what stops working (formatting, the summary, its fallback, shared screens; for the transcription, that the person cannot record). All four requests are Local-only. Each profile shows its suggested model and effort, and the engine dialog lets a download pause and go on.
+
 ### The running summary
 
-A setting decides when the summary updates by itself: **Desactivado** or **Cada N min**, with the minutes typed in the same row. "Actualizar resumen" (the icon in the floating window and in the live view) and the end of the meeting update it with either choice, so "on demand" and "only at the end" are not options of their own: they are what Desactivado does. A file saved with the old words reads as the nearest interval (5 and 10 min as they were; the other two as Desactivado). The user weighs how much of their plan or key it uses.
+A setting decides when the summary updates by itself: **Desactivado** or a preset (30 s, 1, 2, 5 or 10 min), or **Personalizado** (a number with Minutos or Segundos, from 30 s to 4 h). The value is saved in seconds; a file saved in minutes reads as the same time in seconds. With a cloud engine, an interval under 5 min warns in plain words that more requests go out. "Actualizar resumen" (the icon in the floating window and in the live view) and the end of the meeting update it with either choice, so "on demand" and "only at the end" are not options of their own: they are what Desactivado does. A file saved with the old words reads as the nearest interval (5 and 10 min as they were; the other two as Desactivado). The user weighs how much of their plan or key it uses.
 
 ## What is not in version 1
 
