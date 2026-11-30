@@ -177,6 +177,8 @@ pub struct Models {
     pub local: ModelState,
     /// EmbeddingGemma: the meaning side of search.
     pub embedding: ModelState,
+    /// Qwen3-VL and YuNet: the pictures of shared screens.
+    pub screens: ModelState,
 }
 
 /// What a model download is for.
@@ -189,6 +191,8 @@ pub enum ModelKind {
     Local,
     /// EmbeddingGemma 300M: finds meetings by meaning.
     Embedding,
+    /// Qwen3-VL 4B and YuNet: read shared screens.
+    Screens,
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@
 //! next frame replaces it, and it never reaches a disk.
 
 use super::Code;
-use std::time::Duration;
+use std::{fs::File, time::Duration};
 
 /// A rectangle as fractions of the window, from its top left corner: `0.0..=1.0` each.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -172,7 +172,18 @@ pub trait ScreenSession: Send + Sync {
     fn receive(&self, wait: Duration) -> Option<Message>;
 }
 
+/// The model files that read a frame, already opened and checked by the caller. The adapter hands them on and never opens
+/// a file by name. The models load when the first frame is analyzed, and go after a while without work or with the session.
+pub struct ScreenModels {
+    /// The vision model that says what is shared and where (Qwen3-VL 4B), and the file that lets it read a picture.
+    pub vision: File,
+    pub projector: File,
+    /// The face detector of the gate (YuNet).
+    pub faces: File,
+}
+
 pub trait MeetingScreen: Send + Sync {
-    /// Opens a session. Asking the system's permission to read windows happens at `Command::Watch`, never here.
-    fn open(&self) -> Result<Box<dyn ScreenSession>, Code>;
+    /// Opens a session. Asking the system's permission to read windows happens at `Command::Watch`, never here. Without
+    /// `models` the session answers every `Analyze` and `Screen` with no answer, so no picture is ever kept.
+    fn open(&self, models: Option<ScreenModels>) -> Result<Box<dyn ScreenSession>, Code>;
 }

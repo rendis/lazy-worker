@@ -79,3 +79,7 @@ libc = "0.2"
 # A check of a 1.6 GB model file runs in a test build too, so the hash is built with optimizations there.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# The tests of shared screens read a PNG and a JPEG of the repository.
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

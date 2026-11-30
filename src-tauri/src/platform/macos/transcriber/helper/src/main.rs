@@ -11,13 +11,18 @@
 //! - The audio of a request lives in memory for that request only. The helper keeps nothing between requests but the
 //!   loaded models, and writes nothing to the disk.
 //!
+//! - Started with the argument `faces`, the helper loads the face detector YuNet (`faces.rs`) from descriptor 3 and answers
+//!   picture frames (`PIXELS`) with `Faces` only: the score of each face, never a picture, a box or a name.
+//!
 //! Local engines for later stages (the summary engine of S5) do not belong in this binary: llama.cpp and whisper.cpp
 //! each carry their own copy of ggml, and two copies in one program clash. They are their own helpers over the same
 //! `meetings-wire` frames.
 
+mod faces;
+
 use meetings_wire::{
-    check_answer, decode_request, language::Guard, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Voice, FIRST_MODEL_FD,
-    REQUEST, SAMPLE_RATE,
+    check_answer, decode_pixels, decode_request, language::Guard, read_frame, write_answer, Answer, Heard, Language, Phrase, Request, Voice, FIRST_MODEL_FD,
+    PIXELS, REQUEST, SAMPLE_RATE,
 };
 use sherpa_onnx::{
     FastClusteringConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, OfflineSpeakerDiarizationSegment,
@@ -438,9 +443,44 @@ fn take_output() -> File {
     }
 }
 
+/// The face detector helper: one model, one kind of request.
+fn faces_main(mut output: File, mut input: BufReader<io::StdinLock<'_>>) {
+    use std::io::Read;
+    let mut model = Vec::new();
+    // SAFETY: descriptor 3 is the model, which the app opened and handed over; this takes it over.
+    let loaded = unsafe { File::from_raw_fd(FIRST_MODEL_FD) }.take(32 << 20).read_to_end(&mut model).map_err(|error| error.to_string()).and_then(|_| faces::Detector::load(&model));
+    let mut detector = match loaded {
+        Ok(detector) => detector,
+        Err(_) => {
+            let _ = write_answer(&mut output, &Answer::Failed { code: "meetingsModelLoadFailed".into() });
+            return;
+        }
+    };
+    if write_answer(&mut output, &Answer::Ready { sandboxed: sandboxed() }).is_err() {
+        return;
+    }
+    while let Ok(Some((kind, payload))) = read_frame(&mut input) {
+        if kind != PIXELS {
+            // A quit is the REQUEST kind; anything else that is not a picture ends the helper as well.
+            break;
+        }
+        let Ok((width, height, rgb)) = decode_pixels(&payload) else { break };
+        let reply = match detector.detect(rgb, width as usize, height as usize) {
+            Ok(scores) => Answer::Faces { scores },
+            Err(_) => Answer::Failed { code: "meetingsEngineFailed".into() },
+        };
+        if check_answer(&reply).is_err() || write_answer(&mut output, &reply).is_err() {
+            break;
+        }
+    }
+}
+
 fn main() {
     let mut output = take_output();
     let mut input = BufReader::new(io::stdin().lock());
+    if std::env::args().nth(1).as_deref() == Some("faces") {
+        return faces_main(output, input);
+    }
     let mut engine = match load() {
         Ok(engine) => engine,
         Err(code) => {

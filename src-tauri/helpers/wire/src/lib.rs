@@ -26,11 +26,18 @@ pub const MAX_FRAME: usize = 4 << 20;
 /// The most phrases and voices one answer may hold.
 pub const MAX_PHRASES: usize = 512;
 pub const MAX_VOICES: usize = 16;
+/// The most face scores one answer may hold.
+pub const MAX_FACES: usize = 256;
 /// The size of a speaker embedding. The helper checks the model against it.
 pub const MAX_EMBEDDING: usize = 1024;
 
 pub const REQUEST: u8 = 1;
 pub const ANSWER: u8 = 2;
+/// Kind of a request that carries a picture (`encode_pixels`): the face detector of the model helper and the picture
+/// request of the engine helper.
+pub const PIXELS: u8 = 3;
+/// The most pixels a picture of a request may hold. Three bytes each, so it fits one frame.
+pub const MAX_IMAGE_PIXELS: usize = 1_300_000;
 
 /// The first descriptor with a model file. The files, in this order, are the Whisper model, the voice segmentation
 /// model, the voice embedding model and the voice activity model: descriptors 3, 4, 5 and 6.
@@ -121,6 +128,8 @@ pub enum Answer {
     /// The models are loaded. `sandboxed` says that the helper tried to open a network socket and the system refused.
     Ready { sandboxed: bool },
     Heard(Heard),
+    /// The score of each face found in a picture (`PIXELS` frame), `0.0..=1.0`. Only the scores leave the helper.
+    Faces { scores: Vec<f32> },
     /// A request failed. `code` is a message key of the webview.
     Failed { code: String },
 }
@@ -194,8 +203,42 @@ pub fn read_answer(payload: &[u8]) -> io::Result<Answer> {
     Ok(answer)
 }
 
+/// The payload of a picture: `[width: u32][height: u32][red, green, blue for each pixel]`, little endian.
+pub fn encode_pixels(width: u32, height: u32, rgb: &[u8]) -> io::Result<Vec<u8>> {
+    if !pixels_fit(width, height, rgb.len()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "picture"));
+    }
+    let mut bytes = Vec::with_capacity(8 + rgb.len());
+    bytes.extend_from_slice(&width.to_le_bytes());
+    bytes.extend_from_slice(&height.to_le_bytes());
+    bytes.extend_from_slice(rgb);
+    Ok(bytes)
+}
+
+/// Reads the payload of a picture. The size and the bytes must agree, and the picture must be inside the limit.
+pub fn decode_pixels(payload: &[u8]) -> io::Result<(u32, u32, &[u8])> {
+    let head = payload.get(..8).ok_or_else(|| bad("picture"))?;
+    let width = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+    let height = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+    let rgb = &payload[8..];
+    if !pixels_fit(width, height, rgb.len()) {
+        return Err(bad("picture"));
+    }
+    Ok((width, height, rgb))
+}
+
+fn pixels_fit(width: u32, height: u32, bytes: usize) -> bool {
+    let count = u64::from(width) * u64::from(height);
+    width > 0 && height > 0 && count <= MAX_IMAGE_PIXELS as u64 && bytes as u64 == count * 3
+}
+
 /// Checks the limits of an answer that came from the helper, so the app never keeps more than it expects.
 pub fn check_answer(answer: &Answer) -> io::Result<()> {
+    if let Answer::Faces { scores } = answer {
+        if scores.len() > MAX_FACES || scores.iter().any(|score| !score.is_finite()) {
+            return Err(bad("answer"));
+        }
+    }
     if let Answer::Heard(heard) = answer {
         let ok = heard.phrases.len() <= MAX_PHRASES
             && heard.voices.len() <= MAX_VOICES
@@ -249,6 +292,21 @@ mod tests {
         bytes.push(0);
         assert!(decode_request(&bytes).is_err(), "audio is whole samples");
         assert!(encode_request(&Request::Quit, &vec![0.0; MAX_SAMPLES + 1]).is_err());
+    }
+
+    #[test]
+    fn a_picture_round_trips_and_one_that_does_not_add_up_is_refused() {
+        let bytes = encode_pixels(2, 1, &[1, 2, 3, 4, 5, 6]).unwrap();
+        assert_eq!(decode_pixels(&bytes).unwrap(), (2, 1, &[1u8, 2, 3, 4, 5, 6][..]));
+        assert!(encode_pixels(2, 1, &[1, 2, 3]).is_err());
+        assert!(decode_pixels(&bytes[..bytes.len() - 1]).is_err());
+        assert!(decode_pixels(&[1, 0, 0]).is_err());
+        assert!(encode_pixels(0, 1, &[]).is_err());
+        let wide = MAX_IMAGE_PIXELS as u32 + 1;
+        assert!(encode_pixels(wide, 1, &vec![0; wide as usize * 3]).is_err());
+        assert!(check_answer(&Answer::Faces { scores: vec![0.5, f32::NAN] }).is_err());
+        assert!(check_answer(&Answer::Faces { scores: vec![0.5; MAX_FACES + 1] }).is_err());
+        assert!(check_answer(&Answer::Faces { scores: vec![0.5, 0.9] }).is_ok());
     }
 
     #[test]

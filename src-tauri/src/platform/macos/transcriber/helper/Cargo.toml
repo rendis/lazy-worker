@@ -17,6 +17,9 @@ whisper-rs = { version = "0.16", features = ["metal"] }
 # archive itself, checks its SHA-256 and gives it to the crate through `SHERPA_ONNX_ARCHIVE_DIR`. Change the version
 # and that pin together.
 sherpa-onnx = "2.0.3"
+# The C API bindings of onnxruntime for the face detector. `disable-linking`: it links nothing, because sherpa-onnx links
+# the one onnxruntime of this program (`OrtGetApiBase` comes from its static archive).
+ort-sys = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "api-17", "disable-linking"] }
 libc = "0.2"
 
 [profile.release]

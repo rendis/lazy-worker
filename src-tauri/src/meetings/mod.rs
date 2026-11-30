@@ -135,6 +135,9 @@ impl Meetings {
         let naming = naming::Naming::new(vault.clone());
         transcription.set_naming(naming.clone());
         let screens = screens::Screens::start(screen, recorder.clone(), vault.clone(), naming.clone());
+        let screen_models = models.clone();
+        // Missing models are told once through the warning of the screens, and the names still work.
+        screens.set_models(Arc::new(move || screen_models.open_screens().map(Some)));
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());

@@ -15,13 +15,19 @@
 //!   embeddings with the pooling that the model file names, one sequence for each text, each text tokenized as plain text
 //!   and cut to `EMBED_TOKENS`. It answers `Embed` requests only, and a writing helper answers `Complete` only.
 //!
+//! - Started with the argument `vision`, the helper loads Qwen3-VL (descriptor 3) with its projector (descriptor 4) through
+//!   llama.cpp's `mtmd`, and answers `Look` requests only: one picture in, `Seen` out (`vision.rs`). It keeps no picture.
+//!
 //! This is not the binary of S3: llama.cpp and whisper.cpp each carry a copy of ggml, and two copies in one program clash.
+
+mod vision;
 
 use llama_cpp_2::{
     context::params::LlamaContextParams,
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{params::LlamaModelParams, LlamaModel},
+    mtmd::{mtmd_default_marker, MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText},
     sampling::LlamaSampler,
     token::LlamaToken,
 };
@@ -156,6 +162,41 @@ fn embed(model: &LlamaModel, context: &mut llama_cpp_2::context::LlamaContext, t
     LlmAnswer::Embedded { dim: dim as u32, vectors: flat }
 }
 
+/// Room for the picture (up to 1024 by 768 pixels is 768 tokens), the question and the short answer.
+const VISION_CONTEXT: u32 = 4096;
+const VISION_ANSWER_TOKENS: u32 = 160;
+
+/// Reads one picture: `Seen`, or a failure when the model did not give a clear answer.
+fn look(model: &LlamaModel, projector: &mut MtmdContext, context: &mut llama_cpp_2::context::LlamaContext, width: u32, height: u32, rgb: &[u8]) -> LlmAnswer {
+    let Ok(bitmap) = MtmdBitmap::from_image_data(width, height, rgb) else { return failed("meetingsEngineFailed") };
+    context.clear_kv_cache();
+    // Qwen's chat format. The picture takes the place of the marker, and mtmd adds the start and end of vision itself.
+    let text = format!("<|im_start|>user\n{}{}<|im_end|>\n<|im_start|>assistant\n", mtmd_default_marker(), vision::PROMPT);
+    let Ok(chunks) = projector.tokenize(MtmdInputText { text, add_special: true, parse_special: true }, &[&bitmap]) else { return failed("meetingsEngineFailed") };
+    let Ok(mut position) = chunks.eval_chunks(projector, context, 0, 0, BATCH as i32, true) else { return failed("meetingsEngineFailed") };
+    let vocab = model.vocab();
+    let mut sampler = LlamaSampler::greedy();
+    let mut batch = LlamaBatch::new(1, 1);
+    let mut bytes = Vec::new();
+    for _ in 0..VISION_ANSWER_TOKENS {
+        let token = sampler.sample(context, -1);
+        sampler.accept(token);
+        if vocab.is_eog(token) {
+            break;
+        }
+        bytes.extend(vocab.token_to_piece(token, false, None));
+        batch.clear();
+        if batch.add(token, position, &[0], true).is_err() || context.decode(&mut batch).is_err() {
+            return failed("meetingsEngineFailed");
+        }
+        position += 1;
+    }
+    match vision::parse(&String::from_utf8_lossy(&bytes)) {
+        Some(seen) => LlmAnswer::Seen { shared: seen.shared, people: seen.people, rect: seen.rect },
+        None => failed("meetingsEngineFailed"),
+    }
+}
+
 /// Whether the system refuses this program a network socket, which the sandbox does.
 fn sandboxed() -> bool {
     std::net::UdpSocket::bind(("127.0.0.1", 0)).is_err()
@@ -194,8 +235,12 @@ fn main() {
             return;
         }
     };
-    let embedding = std::env::args().nth(1).as_deref() == Some("embed");
-    let parameters = if embedding {
+    let mode = std::env::args().nth(1);
+    let embedding = mode.as_deref() == Some("embed");
+    let seeing = mode.as_deref() == Some("vision");
+    let parameters = if seeing {
+        LlamaContextParams::default().with_n_ctx(NonZeroU32::new(VISION_CONTEXT)).with_n_batch(BATCH)
+    } else if embedding {
         LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(EMBED_BATCH))
             .with_n_batch(EMBED_BATCH)
@@ -212,6 +257,18 @@ fn main() {
             return;
         }
     };
+    let mut projector = if seeing {
+        let params = MtmdContextParams { print_timings: false, n_threads: 4, ..MtmdContextParams::default() };
+        match MtmdContext::init_from_file(&format!("/dev/fd/{}", FIRST_MODEL_FD + 1), &model, &params) {
+            Ok(projector) if projector.support_vision() => Some(projector),
+            _ => {
+                let _ = write_answer(&mut output, &failed("meetingsModelLoadFailed"));
+                return;
+            }
+        }
+    } else {
+        None
+    };
     if write_answer(&mut output, &LlmAnswer::Ready { sandboxed: sandboxed() }).is_err() {
         return;
     }
@@ -219,7 +276,11 @@ fn main() {
     while let Ok(Some(request)) = read_request(&mut input) {
         let reply = match request {
             LlmRequest::Quit => break,
-            LlmRequest::Complete { parts, max_tokens } if !embedding => complete(&model, &mut context, &parts, max_tokens),
+            LlmRequest::Look { width, height, rgb } if seeing => match projector.as_mut() {
+                Some(projector) => look(&model, projector, &mut context, width, height, &rgb),
+                None => failed("meetingsEngineFailed"),
+            },
+            LlmRequest::Complete { parts, max_tokens } if !embedding && !seeing => complete(&model, &mut context, &parts, max_tokens),
             LlmRequest::Embed { texts } if embedding => embed(&model, &mut context, &texts),
             _ => failed("meetingsEngineFailed"),
         };
@@ -227,6 +288,8 @@ fn main() {
             break;
         }
     }
+    // The projector, the context, the model, the backend: ggml aborts a program that exits with a context still open.
+    drop(projector);
     // The context goes before the model and the backend: ggml aborts a program that exits with a context still open.
     drop(context);
 }

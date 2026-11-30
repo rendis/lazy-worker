@@ -1,6 +1,6 @@
 use super::Calls;
 use crate::platform::{
-    meeting_screen::{Command, MeetingScreen as Intent, Message, ScreenSession},
+    meeting_screen::{Command, MeetingScreen as Intent, Message, ScreenModels, ScreenSession},
     Code,
 };
 use std::{
@@ -28,7 +28,7 @@ impl MeetingScreen {
 }
 
 impl Intent for MeetingScreen {
-    fn open(&self) -> Result<Box<dyn ScreenSession>, Code> {
+    fn open(&self, _: Option<ScreenModels>) -> Result<Box<dyn ScreenSession>, Code> {
         let script = self.script.lock().unwrap().take().ok_or("meetingScreenFailed")?;
         Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone() }))
     }
