@@ -1,6 +1,6 @@
 import "./meeting-voices.css";
 import { desktop, type MeetingVoices } from "./desktop";
-import { collapse, fill, h, icon, setText } from "./dom";
+import { collapse, fill, h, icon, setText, tipped } from "./dom";
 import type { LivePicture, LiveProposal, Turn } from "./meeting-live";
 import { clock } from "./meeting-live";
 import type { Message } from "./messages";
@@ -148,20 +148,73 @@ export function pictureViewer(host: Pick<Host, "translate">) {
   return viewer;
 }
 
+/** A picture of the viewer: where to read it, and its caption. */
+export type ViewerPicture = { url: string; words: string };
+
 function makePictureViewer(host: Pick<Host, "translate">) {
+  const t = host.translate;
   const shell = document.getElementById("meetings-picture-window")!;
   const image = shell.querySelector<HTMLImageElement>("img")!;
   const caption = shell.querySelector<HTMLElement>("h2")!;
-  const dialog = mountWindow(shell, document.getElementById("meetings-picture-close") ?? undefined, {
+  const closeButton = document.getElementById("meetings-picture-close") ?? undefined;
+  let pictures: ViewerPicture[] = [];
+  let at = 0;
+
+  // Previous and next sit in the header beside the count, so the picture keeps its room. They stop at the ends.
+  const previous = h("button", { type: "button", class: "icon-button" }, icon("chevron-left"));
+  const next = h("button", { type: "button", class: "icon-button" }, icon("chevron-right"));
+  const previousTip = tipped(previous, t("picturePrevious"));
+  const nextTip = tipped(next, t("pictureNext"));
+  const count = h("span", { class: "picture-count", "aria-live": "polite" });
+  closeButton?.before(previousTip, count, nextTip);
+
+  function draw(): void {
+    const picture = pictures[at];
+    image.alt = t("pictureAlt");
+    image.src = picture.url;
+    setText(caption, picture.words);
+    previous.disabled = at === 0;
+    next.disabled = at === pictures.length - 1;
+    count.hidden = previousTip.hidden = nextTip.hidden = pictures.length < 2;
+    setText(count, `${at + 1} / ${pictures.length}`);
+    previous.setAttribute("aria-label", t("picturePrevious"));
+    next.setAttribute("aria-label", t("pictureNext"));
+    previousTip.dataset.tip = t("picturePrevious");
+    nextTip.dataset.tip = t("pictureNext");
+  }
+  function step(by: number): void {
+    const to = at + by;
+    if (to < 0 || to >= pictures.length) return;
+    at = to;
+    draw();
+  }
+  previous.addEventListener("click", () => step(-1));
+  next.addEventListener("click", () => step(1));
+
+  const dialog = mountWindow(shell, closeButton, {
     // The picture leaves the page once the window has faded, so no broken image shows while it closes.
     onClose: () => window.setTimeout(() => { if (!shell.hasAttribute("data-open")) image.removeAttribute("src"); }, 400),
   });
+  // The arrows move between pictures while the window is open, unless a field is being typed in. Escape closes it (`windows.ts`).
+  document.addEventListener("keydown", event => {
+    if (!dialog.isOpen() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "ArrowLeft") step(-1);
+    else if (event.key === "ArrowRight") step(1);
+    else return;
+    event.preventDefault();
+  });
   return {
+    /** Opens the picture `index` of `list`. Closing the window gives the focus back to `from`. */
+    openAt(list: ViewerPicture[], index: number, from?: HTMLElement): void {
+      if (list.length === 0) return;
+      pictures = list;
+      at = Math.min(Math.max(index, 0), list.length - 1);
+      draw();
+      dialog.open(from, closeButton);
+    },
+    /** One picture, without a way to the others (the live view). */
     open(url: string, words: string, from?: HTMLElement): void {
-      image.alt = host.translate("pictureAlt");
-      image.src = url;
-      setText(caption, words);
-      dialog.open(from, document.getElementById("meetings-picture-close") ?? undefined);
+      this.openAt([{ url, words }], 0, from);
     },
     close: () => dialog.close(),
   };

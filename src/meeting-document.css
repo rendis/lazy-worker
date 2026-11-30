@@ -56,8 +56,8 @@
 .menu-row[data-danger="true"] .menu-item .lucide { color: inherit; }
 
 /* The page: a title as large as the app's titles, the properties in small type, then the sections. */
-.doc-layout { position: relative; display: flex; align-items: flex-start; gap: 0; min-width: 0; }
-.doc { flex: 1 1 auto; min-width: 0; max-width: 760px; margin-inline: auto; padding: 28px var(--space-m) 80px; }
+.doc-layout { --transcript-width: 400px; --divider-width: 10px; position: relative; display: flex; align-items: flex-start; gap: 0; min-width: 0; }
+.doc { flex: 1 1 0; min-width: 0; max-width: 760px; margin-inline: auto; padding: 28px var(--space-m) 80px; transition: padding-inline var(--motion-move) var(--selection-easing), opacity var(--motion-move) ease; }
 .doc-title {
   display: block;
   width: 100%;
@@ -170,11 +170,28 @@
 .doc-quote-time { color: var(--secondary); }
 .doc-quote-none { color: var(--secondary); }
 .doc-quote-pictures { display: flex; gap: 8px; margin-top: 8px; }
-.doc-quote-picture { display: grid; gap: 3px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--secondary); font-size: 11px; text-align: start; cursor: zoom-in; }
-.doc-quote-picture img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--hairline); border-radius: var(--radius-s); background: var(--panel); }
 .doc-quote-link { padding: 0; border: 0; background: transparent; color: var(--choice); font-size: var(--text-s); font-weight: 650; text-decoration: underline; }
 
-/* The transcript, beside the document: its width opens over a short time and the document recenters with it. */
+/* The transcript, beside the document: its width opens over a short time and the document recenters with it. The divider between
+   them is dragged (`--transcript-width`, kept for the viewer); "Ampliar" gives the transcript the whole width (`--layout-width`,
+   measured in pixels so both ways animate) and the document fades and gives its room. */
+.doc-divider {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  width: 0;
+  opacity: 0;
+  cursor: col-resize;
+  touch-action: none;
+  transition: width var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease;
+}
+.doc-divider::before { content: ""; position: absolute; inset-block: 0; inset-inline: calc(50% - .5px) auto; width: 1px; background: var(--hairline); transition: background-color var(--motion-fast) ease, width var(--motion-fast) ease, inset-inline var(--motion-fast) ease; }
+.doc-divider:is(:hover, :focus-visible)::before, .doc-layout[data-dragging] .doc-divider::before { inset-inline: calc(50% - 1px) auto; width: 2px; background: var(--choice); }
+.doc-divider:focus-visible { outline: none; }
+.doc-layout[data-panel] .doc-divider { width: var(--divider-width); opacity: 1; }
+.doc-layout[data-dragging] { -webkit-user-select: none; user-select: none; cursor: col-resize; }
+.doc-layout[data-dragging] :is(.doc, .doc-transcript, .doc-divider) { transition: none; }
+
 .doc-transcript {
   position: sticky;
   top: 0;
@@ -182,22 +199,51 @@
   width: 0;
   max-height: calc(100vh - 150px);
   overflow: hidden;
-  border-inline-start: 1px solid transparent;
   opacity: 0;
-  transition: width var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease, border-color var(--motion-fast) ease;
+  transition: width var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease;
 }
-.doc-transcript[data-open] { width: 400px; border-inline-start-color: var(--hairline); opacity: 1; }
-.doc-transcript > * { width: 400px; }
-.doc-transcript-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 8px 20px; }
+.doc-transcript[data-open] { width: min(var(--transcript-width), calc(var(--layout-width, 100vw) - 370px)); opacity: 1; }
+/* Its content keeps the width of the panel while the panel opens, so the lines do not wrap again at every frame. */
+.doc-transcript > * { width: 100%; min-width: var(--transcript-width); }
+.doc-layout[data-wide] .doc-transcript[data-open] { width: calc(var(--layout-width) - var(--divider-width)); }
+.doc-layout[data-wide] .doc-transcript > * { min-width: 0; }
+.doc-layout[data-wide] .doc { flex-basis: 0; padding-inline: 0; opacity: 0; pointer-events: none; }
+.doc-layout[data-wide] .doc-divider { cursor: default; }
+.doc-transcript-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); padding: 6px 8px 8px 20px; }
 .doc-transcript-head h2 { font-size: var(--text-l); font-weight: 750; }
+.doc-transcript-tools { display: flex; align-items: center; gap: var(--space-s); }
+.doc-expand .lucide { width: 15px; height: 15px; }
+.doc-expand .lucide:nth-of-type(2), .doc-expand[aria-pressed="true"] .lucide:nth-of-type(1) { display: none; }
+.doc-expand[aria-pressed="true"] .lucide:nth-of-type(2) { display: inline-block; }
 .doc-transcript-scroll { max-height: calc(100vh - 210px); padding: 0 12px 24px 20px; overflow-y: auto; }
+.doc-layout[data-wide] .doc-transcript-scroll { padding-inline: 20px 28px; }
 .doc-transcript .turn-line[data-cited] { padding: 1px 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: var(--radius-s); background: var(--choice-wash-strong); }
 .doc-transcript-empty { padding: 8px 0; }
 
-@media (max-width: 1100px) {
-  .doc-transcript[data-open] { width: 320px; }
-  .doc-transcript > * { width: 320px; }
-}
+/* The summary header, "Regenerar resumen", and its small form: it unfolds under the header (a `.collapse`). */
+.doc-summary-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); margin-top: 26px; }
+.doc-summary-head h2 { margin: 0; font-size: 24px; font-weight: 750; letter-spacing: -.03em; }
+.doc-regen-button .lucide { width: 15px; height: 15px; transition: transform var(--selection-duration) var(--selection-easing); }
+.doc-regen-button[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--choice); }
+.doc-regen { display: grid; gap: var(--space-m); margin-top: 10px; padding: 14px 16px; border-radius: var(--radius-m); background: var(--glass); }
+.doc-regen-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 18px; align-items: end; }
+.doc-regen-field { display: grid; gap: 5px; min-width: 0; }
+.doc-regen-label { font-size: var(--text-xs); font-weight: 650; color: var(--secondary); }
+.doc-regen-model { min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--panel); color: inherit; font-size: var(--text-m); }
+.doc-regen-model:focus-visible { outline: none; border-color: var(--choice); }
+.doc-regen-actions { display: flex; justify-content: flex-end; }
+.doc-regen-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-s) var(--space-m); padding-top: 2px; }
+.doc-regen-question { flex: 1 1 240px; min-width: 0; font-size: var(--text-s); line-height: 1.35; }
+.doc-progress { margin-top: 10px; }
+
+/* The thumbnails of the shared screens under an item of the summary, and in the quote. */
+.doc-item-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.doc-thumb { display: grid; gap: 3px; padding: 0; border: 0; background: transparent; color: var(--secondary); font-size: 11px; text-align: start; cursor: zoom-in; }
+.doc-thumb img { display: block; width: 96px; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--hairline); border-radius: var(--radius-s); background: var(--panel); transition: border-color var(--motion-fast) ease; }
+.doc-thumb:is(:hover, :focus-visible) img { border-color: var(--choice); }
+.doc-task .doc-item-pictures { flex: 0 0 100%; margin: 0 0 6px 34px; }
+.doc-quote-pictures .doc-thumb { flex: 1; min-width: 0; }
+.doc-quote-pictures .doc-thumb img { width: 100%; }
 
 /* The title that the summary proposed, under the title: the words, and Aceptar / Editar. It opens and closes as a collapse. */
 .doc-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding-block: 2px var(--space-s); }
