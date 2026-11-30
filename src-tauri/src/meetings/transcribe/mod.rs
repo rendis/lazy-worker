@@ -6,6 +6,13 @@
 //! ```
 //!
 //! - `chunker`: cuts each channel at its pauses into chunks under 30 s. Silence never reaches the model.
+//! - Provisional text (the sliding window of whisper.cpp's `stream` example): while a phrase is still being said, the
+//!   reader hands the writer its audio so far every `STEP_MS` of speech (the last `GLANCE_MAX_MS` of it), and the helper
+//!   reads it quickly (`Listening::hear_now`) with no voices and no change of the meeting's language. The words go to the
+//!   views as `Event::Partial` and are replaced by the next one, then by the final segments of the same phrase. They live
+//!   in memory only: no vault, no log, nothing but the event. One model context serves both, and a glance is only
+//!   sent when the writer has nothing else to do and has rested as long as the last glance took (at most half of the
+//!   time goes to glances), so the final text never waits for more than one.
 //! - the model helper (`platform::Transcriber`): Whisper writes the chunk down in the language of the setting, and for
 //!   the meeting channel it also separates the voices of the chunk and measures each (`voices`).
 //! - `voices`: gives a voice a name that holds for the whole meeting (`v1`, `v2`, ...) with pyannote's published clustering,
@@ -36,10 +43,12 @@ use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::{sync_channel, Receiver, SyncSender, TrySendError},
         Arc, Mutex,
     },
     thread,
+    time::Instant,
 };
 
 /// The id of the person at this device in a segment.
@@ -55,6 +64,47 @@ pub enum Event {
     /// `unavailable` when the models cannot run (the reason went to the person as a warning), `done` after the last.
     State { meeting: String, state: &'static str },
     Segments { meeting: String, segments: Vec<Segment> },
+    /// The words of the phrase that a channel is saying now, provisional: each one replaces the one before it, and an
+    /// empty `text` clears it (the final segments came, or the phrase was nothing). `channel` is `you` (the microphone) or
+    /// `others`; `speaker` is the voice that spoke last in `others`. `since_ms` is where the phrase starts on the
+    /// meeting clock. Never stored, never logged: a view shows it as text.
+    #[serde(rename_all = "camelCase")]
+    Partial { meeting: String, channel: &'static str, speaker: Option<String>, text: String, since_ms: u64 },
+}
+
+/// What the writer is asked to do: write a chunk down, read a phrase quickly, or forget the provisional text of a channel.
+enum Job {
+    Final(Speaker, Chunk),
+    Glance(Glance),
+    Closed(Speaker),
+}
+
+/// The audio of a phrase that is still being said.
+struct Glance {
+    speaker: Speaker,
+    start_ms: u64,
+    samples: Vec<f32>,
+}
+
+/// A phrase is read quickly when it holds this much speech, and again each `STEP_MS` of speech after that.
+const FIRST_MS: usize = 1000;
+const STEP_MS: usize = 1500;
+/// The most audio of a phrase that a quick reading takes (its end: the words said last).
+const GLANCE_MAX_MS: usize = 20_000;
+
+/// What the reader and the writer share to pace the quick readings.
+struct Pace {
+    /// Jobs sent and not yet done.
+    waiting: AtomicUsize,
+    /// Milliseconds after `since` before another glance may start.
+    rest_until: AtomicU64,
+    since: Instant,
+}
+
+impl Pace {
+    fn ready(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) == 0 && self.since.elapsed().as_millis() as u64 >= self.rest_until.load(Ordering::Acquire)
+    }
 }
 
 type Events = Arc<dyn Fn(Event) + Send + Sync>;
@@ -114,28 +164,29 @@ impl Transcription {
     fn begin(self: &Arc<Self>, meeting: &str) -> Sink {
         let (signals, incoming) = sync_channel(QUEUE);
         let (work, waiting) = sync_channel(WAITING);
+        let pace = Arc::new(Pace { waiting: AtomicUsize::new(0), rest_until: AtomicU64::new(0), since: Instant::now() });
         let language = (self.settings.lock().unwrap().clone())().language();
         let meeting = meeting.to_owned();
         let events = self.events.lock().unwrap().clone();
         {
-            let (this, meeting, events) = (self.clone(), meeting.clone(), events.clone());
+            let (this, meeting, events, pace) = (self.clone(), meeting.clone(), events.clone(), pace.clone());
             // The writer holds the vault open until the last chunk is written, also after the recording stopped.
             let guard = self.vault.recording();
             thread::Builder::new()
                 .name("meeting-writer".into())
                 .spawn(move || {
                     let _guard = guard;
-                    this.write(&meeting, language, waiting, &events);
+                    this.write(&meeting, language, waiting, &events, &pace);
                     events(Event::State { meeting, state: "done" });
                 })
                 .ok();
         }
-        thread::Builder::new().name("meeting-reader".into()).spawn(move || read(&incoming, &work, &meeting, &events)).ok();
+        thread::Builder::new().name("meeting-reader".into()).spawn(move || read(&incoming, &work, &meeting, &events, &pace)).ok();
         signals
     }
 
     /// Writes the chunks down until the reader ends. Starts the helper first, which takes seconds.
-    fn write(&self, meeting: &str, language: Language, waiting: Receiver<(Speaker, Chunk)>, events: &Events) {
+    fn write(&self, meeting: &str, language: Language, waiting: Receiver<Job>, events: &Events, pace: &Pace) {
         events(Event::State { meeting: meeting.to_owned(), state: "loading" });
         let warn = self.warn.lock().unwrap().clone();
         let mut session = match self.open() {
@@ -151,17 +202,49 @@ impl Transcription {
         events(Event::State { meeting: meeting.to_owned(), state: "ready" });
         let mut ledger = Ledger::default();
         let mut failures = 0;
-        while let Ok((speaker, chunk)) = waiting.recv() {
+        // What each channel shows as provisional text now, so a repeat is not sent twice.
+        let mut shown: [String; 2] = Default::default();
+        while let Ok(job) = waiting.recv() {
+            let (speaker, chunk) = match job {
+                Job::Final(speaker, chunk) => (speaker, chunk),
+                Job::Glance(glance) => {
+                    let started = Instant::now();
+                    // A failed quick reading is only a missing preview: the final pass tells the person if the helper is gone.
+                    if let Ok(text) = session.hear_now(&glance.samples, language) {
+                        let text = text.trim().to_owned();
+                        let at = channel(glance.speaker);
+                        if shown[at] != text {
+                            let speaker = (glance.speaker == Speaker::You).then(|| YOU.to_owned()).or_else(|| ledger.last_voice());
+                            events(Event::Partial { meeting: meeting.to_owned(), channel: CHANNELS[at], speaker, text: text.clone(), since_ms: glance.start_ms });
+                            shown[at] = text;
+                        }
+                    }
+                    // Rest as long as the reading took, so glances use at most half of the model's time.
+                    pace.rest_until.store(pace.since.elapsed().as_millis() as u64 + started.elapsed().as_millis() as u64, Ordering::Release);
+                    pace.waiting.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
+                Job::Closed(speaker) => {
+                    clear(meeting, speaker, &mut shown, events);
+                    pace.waiting.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
+            };
             // A short phrase waits a little for the next one of its speaker; one that waited long enough goes now.
             let due = ledger.release(chunk.start_ms);
             self.keep(meeting, &mut ledger, due, events, &warn);
-            match session.hear(&chunk.samples, language, speaker == Speaker::Others) {
+            let heard = session.hear(&chunk.samples, language, speaker == Speaker::Others);
+            pace.waiting.fetch_sub(1, Ordering::AcqRel);
+            match heard {
                 Ok(heard) => {
                     failures = 0;
                     let segments = ledger.segments(speaker, &chunk, heard);
                     self.keep(meeting, &mut ledger, segments, events, &warn);
+                    // The final text of this phrase takes the place of its provisional text (after it, so no gap shows).
+                    clear(meeting, speaker, &mut shown, events);
                 }
                 Err(code) => {
+                    clear(meeting, speaker, &mut shown, events);
                     failures += 1;
                     if failures >= 3 {
                         warn(code);
@@ -289,6 +372,16 @@ impl Transcription {
     }
 }
 
+const CHANNELS: [&str; 2] = ["you", "others"];
+
+/// Clears the provisional text of a channel, if it shows any.
+fn clear(meeting: &str, speaker: Speaker, shown: &mut [String; 2], events: &Events) {
+    let at = channel(speaker);
+    if !std::mem::take(&mut shown[at]).is_empty() {
+        events(Event::Partial { meeting: meeting.to_owned(), channel: CHANNELS[at], speaker: None, text: String::new(), since_ms: 0 });
+    }
+}
+
 /// What the writer knows of the meeting so far.
 #[derive(Default)]
 struct Ledger {
@@ -353,6 +446,11 @@ fn words(text: &str) -> Vec<String> {
 }
 
 impl Ledger {
+    /// The voice that spoke last in the meeting channel: who a provisional phrase of it most likely belongs to.
+    fn last_voice(&self) -> Option<String> {
+        self.book.last().map(|index| self.book.id(self.book.resolve(index)).to_owned())
+    }
+
     /// The segments of one chunk. A phrase is the same text as the one before it in the chunk only when the model looped.
     /// A phrase that is too short to read on a line of its own joins the next phrase of its speaker, inside the chunk, or
     /// waits at the end of it for the next chunk (`release` and `flush` let it go).
@@ -487,29 +585,56 @@ fn channel(speaker: Speaker) -> usize {
 }
 
 /// Feeds the chunkers from the signals of the recording until it ends. It never blocks on the writer.
-fn read(signals: &Receiver<Signal>, work: &SyncSender<(Speaker, Chunk)>, meeting: &str, events: &Events) {
+fn read(signals: &Receiver<Signal>, work: &SyncSender<Job>, meeting: &str, events: &Events, pace: &Pace) {
     let mut said_behind = false;
     let mut chunkers = [Chunker::default(), Chunker::default()];
     let speakers = [Speaker::You, Speaker::Others];
-    let mut send = |speaker: Speaker, chunk: Chunk| match work.try_send((speaker, chunk)) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => {
-            if !std::mem::replace(&mut said_behind, true) {
+    // For each channel: the speech (ms) that the last quick reading covered, and whether one is on show.
+    let mut glanced = [0usize; 2];
+    let mut previewing = [false; 2];
+    let mut hand = |job: Job, final_chunk: bool| {
+        pace.waiting.fetch_add(1, Ordering::AcqRel);
+        if let Err(error) = work.try_send(job) {
+            pace.waiting.fetch_sub(1, Ordering::AcqRel);
+            if final_chunk && matches!(error, TrySendError::Full(_)) && !std::mem::replace(&mut said_behind, true) {
                 events(Event::State { meeting: meeting.to_owned(), state: "behind" });
             }
         }
-        Err(TrySendError::Disconnected(_)) => {}
     };
     while let Ok(signal) = signals.recv() {
         match signal {
             Signal::Audio(Frame { speaker, start_ms, samples }) => {
-                for chunk in chunkers[channel(speaker)].push(start_ms, &samples) {
-                    send(speaker, chunk);
+                let at = channel(speaker);
+                for chunk in chunkers[at].push(start_ms, &samples) {
+                    hand(Job::Final(speaker, chunk), true);
+                }
+                match chunkers[at].open_phrase() {
+                    Some((since, audio, voiced)) => {
+                        if voiced < glanced[at] {
+                            glanced[at] = 0;
+                        }
+                        let due = if glanced[at] == 0 { voiced >= FIRST_MS } else { voiced >= glanced[at] + STEP_MS };
+                        if due && pace.ready() {
+                            let rate = crate::platform::SAMPLE_RATE as usize;
+                            let tail = audio.len().saturating_sub(GLANCE_MAX_MS * rate / 1000);
+                            let start_ms = since + (tail * 1000 / rate) as u64;
+                            glanced[at] = voiced;
+                            previewing[at] = true;
+                            hand(Job::Glance(Glance { speaker, start_ms, samples: audio[tail..].to_vec() }), false);
+                        }
+                    }
+                    None => {
+                        glanced[at] = 0;
+                        // The phrase ended: its final text (or nothing, for a click) replaces the provisional one.
+                        if std::mem::take(&mut previewing[at]) {
+                            hand(Job::Closed(speaker), false);
+                        }
+                    }
                 }
             }
             Signal::Paused { .. } => {
                 for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
-                    chunker.flush().into_iter().for_each(|chunk| send(speaker, chunk));
+                    chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk), true));
                 }
             }
             Signal::Ended { .. } => break,
@@ -517,7 +642,7 @@ fn read(signals: &Receiver<Signal>, work: &SyncSender<(Speaker, Chunk)>, meeting
         }
     }
     for (chunker, speaker) in chunkers.iter_mut().zip(speakers) {
-        chunker.flush().into_iter().for_each(|chunk| send(speaker, chunk));
+        chunker.flush().into_iter().for_each(|chunk| hand(Job::Final(speaker, chunk), true));
     }
 }
 

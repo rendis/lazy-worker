@@ -299,3 +299,40 @@ fn the_final_pass_gives_a_person_who_was_split_live_one_label() {
     let prints = f.vault.voiceprints(Some(&id)).unwrap();
     assert!(prints.iter().any(|p| p.id == "v1"));
 }
+
+#[test]
+fn provisional_text_reaches_the_views_and_never_the_vault() {
+    let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 1500, "Yo hablo ahora mismo", None)], voices: vec![] }, null_files());
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 1000, 4.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 7000 }).unwrap();
+    wait_done(&f);
+    let events = f.events.lock().unwrap().clone();
+    let partials: Vec<(&str, &str, u64)> = events.iter().filter_map(|e| if let Event::Partial { channel, text, since_ms, .. } = e { Some((*channel, text.as_str(), *since_ms)) } else { None }).collect();
+    assert!(partials.iter().any(|(channel, text, since)| *channel == "you" && *text == "Yo hablo ahora mismo…" && (600..=1100).contains(since)), "{partials:?}");
+    // The final segments replace it: the last word of the channel is a clear, and it comes after the segments.
+    assert_eq!(partials.last().map(|(channel, text, _)| (*channel, *text)), Some(("you", "")));
+    let at = |wanted: &dyn Fn(&Event) -> bool| events.iter().rposition(wanted).unwrap();
+    assert!(at(&|e| matches!(e, Event::Segments { .. })) < at(&|e| matches!(e, Event::Partial { text, .. } if text.is_empty())));
+    // The vault holds the final text only, and the helper's provisional readings are not chunks.
+    let segments = f.vault.read(&id).unwrap().segments;
+    assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["Yo hablo ahora mismo"]);
+    assert!(!f.transcriber.glimpsed.lock().unwrap().is_empty());
+    assert_eq!(f.transcriber.heard.lock().unwrap().len(), 1);
+    // A provisional text names no voice for the person: it is `you`.
+    assert!(events.iter().all(|e| !matches!(e, Event::Partial { channel: "you", speaker: Some(s), .. } if s != YOU)));
+}
+
+#[test]
+fn a_phrase_with_no_words_shows_and_leaves_no_provisional_text() {
+    // The model finds no words in the chunk (noise): nothing is shown, nothing is stored.
+    let f = fixture(|_, _, _| Heard::default(), null_files());
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    talk(&sink, Speaker::You, 0, 3.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 5000 }).unwrap();
+    wait_done(&f);
+    assert!(f.events.lock().unwrap().iter().all(|e| !matches!(e, Event::Partial { text, .. } if !text.is_empty())));
+    assert!(f.vault.read(&id).unwrap().segments.is_empty());
+}

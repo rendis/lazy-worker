@@ -75,6 +75,10 @@ pub enum Request {
     /// Writes down one chunk of 16 kHz mono audio (the samples follow the JSON). With `voices`, the helper also
     /// separates the speakers of the chunk.
     Transcribe { language: Language, voices: bool },
+    /// A quick, provisional reading of the audio of a phrase that is still being said (a sliding window, the idea of
+    /// whisper.cpp's `stream` example). The answer is `Heard` with the words and no voices. It never changes the language
+    /// of the meeting, and the app never stores it.
+    Provisional { language: Language },
     /// The helper ends.
     Quit,
 }
@@ -213,6 +217,13 @@ mod tests {
         let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), voices: true };
         let bytes = encode_request(&request, &[0.0, 0.5, -1.0]).unwrap();
         assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.0, 0.5, -1.0]));
+    }
+
+    #[test]
+    fn a_provisional_request_round_trips_with_its_audio() {
+        let request = Request::Provisional { language: Language::Es };
+        let bytes = encode_request(&request, &[0.25, -0.5]).unwrap();
+        assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.25, -0.5]));
     }
 
     #[test]

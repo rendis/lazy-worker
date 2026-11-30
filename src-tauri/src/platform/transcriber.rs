@@ -31,4 +31,7 @@ pub trait Listening: Send {
     /// Writes down one chunk. With `voices`, it also separates the speakers of the chunk. Times in the answer count
     /// from the start of the chunk.
     fn hear(&mut self, samples: &[f32], language: Language, voices: bool) -> Result<Heard, Code>;
+    /// A quick, provisional reading of the audio of a phrase that is still being said: the words so far, or an empty
+    /// text. It never separates voices, never moves the language of the meeting, and what it returns is not kept.
+    fn hear_now(&mut self, samples: &[f32], language: Language) -> Result<String, Code>;
 }

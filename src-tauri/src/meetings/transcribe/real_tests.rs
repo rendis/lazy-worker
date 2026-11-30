@@ -76,6 +76,9 @@ fn silence(seconds: f32) -> Vec<f32> {
 }
 
 struct Played {
+    /// When the audio started to flow, and the events with their time.
+    started: Instant,
+    timed: Vec<(Instant, Event)>,
     segments: Vec<Segment>,
     /// The time the helper took, over the length of the audio, from "ready" to "done".
     rtf: f64,
@@ -84,6 +87,11 @@ struct Played {
 
 /// Plays the clips on the two channels at once, as one recording, through the whole path: chunker, real helper, voices, vault.
 fn record(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others: &[f32]) -> Played {
+    record_paced(store, language, you, others, false)
+}
+
+/// With `realtime` the audio flows at the speed of speech (20 ms per frame), as a call does, so the provisional text can be timed.
+fn record_paced(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others: &[f32], realtime: bool) -> Played {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let folder = Folder(std::env::temp_dir().join(format!("lw-transcribe-real-{}-{nanos}", std::process::id())));
     // Only the helper is real. The vault key lives in the fake secret store: a test never reaches the login Keychain.
@@ -101,9 +109,14 @@ fn record(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others
     transcription.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
     let id = meeting(&vault);
     let stream = (transcription.consumer())(&id);
+    let started = Instant::now();
     let step = SAMPLE_RATE as usize / 50;
     let frames = you.len().max(others.len()).div_ceil(step);
     for i in 0..frames {
+        if realtime {
+            let due = started + Duration::from_millis(i as u64 * 20);
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+        }
         for (speaker, audio) in [(Speaker::You, you), (Speaker::Others, others)] {
             let part = audio.get(i * step..((i + 1) * step).min(audio.len())).unwrap_or(&[]);
             if !part.is_empty() {
@@ -122,7 +135,7 @@ fn record(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others
     let at = |wanted: &str| events.iter().find_map(|(at, event)| matches!(event, Event::State { state, .. } if *state == wanted).then_some(*at)).unwrap();
     let seconds = you.len().max(others.len()) as f64 / SAMPLE_RATE as f64;
     let rtf = at("done").duration_since(at("ready")).as_secs_f64() / seconds;
-    Played { segments: vault.read(&id).unwrap().segments, rtf, events: events.into_iter().map(|(_, event)| event).collect() }
+    Played { started, timed: events.clone(), segments: vault.read(&id).unwrap().segments, rtf, events: events.into_iter().map(|(_, event)| event).collect() }
 }
 
 fn text(segments: &[Segment]) -> String {
@@ -226,4 +239,66 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
         assert!(first.start_ms >= 2_000, "the times are of the chunk: {first:?}");
         assert!(last.end_ms <= (lead + 8.0 + 3.0) as u64 * 1000, "nothing was written down from the noise: {last:?}");
     }
+}
+
+/// The provisional text, timed: how long after a phrase starts its words show, how long a quick reading takes for a window of
+/// each length (the real-time factor of the sliding window), and that the final text still wins. Run with `--nocapture`.
+#[test]
+fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_its_budget() {
+    let folder = Folder(std::env::temp_dir().join(format!("lw-partial-real-{}", std::process::id())));
+    let Some(store) = models(&folder.0) else { return };
+    store.open().expect("the cached models pass the pinned hashes");
+    let (english, english_text) = clip("smoke-en");
+
+    // 1. One quick reading for windows of 2, 4, 8 seconds, twice each (the first one warms the graph up).
+    let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).expect("the helper starts");
+    let language = crate::platform::Language::Auto;
+    session.hear(&english[..3 * SAMPLE_RATE as usize], language, false).unwrap();
+    for seconds in [2usize, 4, 8] {
+        let window = &english[..(seconds * SAMPLE_RATE as usize).min(english.len())];
+        let mut best = f64::MAX;
+        let mut text = String::new();
+        for _ in 0..2 {
+            let started = Instant::now();
+            text = session.hear_now(window, language).unwrap();
+            best = best.min(started.elapsed().as_secs_f64());
+        }
+        eprintln!("QUICK READING of {seconds} s: {best:.2} s (RTF {:.2}) -> {text}", best / seconds as f64);
+        assert!(!text.is_empty(), "words in {seconds} s of speech");
+        assert!(best < seconds as f64 + 1.0, "a quick reading of {seconds} s took {best:.2} s");
+    }
+    drop(session);
+
+    // 2. A phrase said in real time, through the whole path: the first provisional text, and the final one after it.
+    let lead = 1.0f64;
+    let others = [silence(lead as f32), english.clone(), silence(2.5)].concat();
+    let played = record_paced(&store, SpokenLanguage::Auto, &[], &others, true);
+    let partials: Vec<(f64, String)> = played
+        .timed
+        .iter()
+        .filter_map(|(at, event)| if let Event::Partial { text, .. } = event { Some((at.duration_since(played.started).as_secs_f64(), text.clone())) } else { None })
+        .collect();
+    let first = partials.iter().find(|(_, text)| !text.is_empty()).expect("provisional text appeared");
+    let final_at = played
+        .timed
+        .iter()
+        .find_map(|(at, event)| matches!(event, Event::Segments { .. }).then(|| at.duration_since(played.started).as_secs_f64()))
+        .expect("final text appeared");
+    let spoken = english.len() as f64 / SAMPLE_RATE as f64;
+    eprintln!(
+        "LIVE: speech starts at {lead:.1} s and lasts {spoken:.1} s. First provisional text at {:.2} s (latency {:.2} s). {} provisional updates. Final text at {final_at:.2} s (the pause after the speech ends at {:.1} s).",
+        first.0,
+        first.0 - lead,
+        partials.iter().filter(|(_, text)| !text.is_empty()).count(),
+        lead + spoken + 0.6
+    );
+    for (at, text) in partials.iter().filter(|(_, text)| !text.is_empty()).take(6) {
+        eprintln!("  {at:5.2} s  {}", text.chars().take(90).collect::<String>());
+    }
+    assert!(first.0 - lead < 3.5, "the first words came {:.2} s after the phrase began", first.0 - lead);
+    assert!(partials.last().is_some_and(|(_, text)| text.is_empty()), "the provisional text is cleared at the end");
+    // The vault holds the final text only, and it is as good as before (provisional readings changed nothing in the model's state).
+    let error = wer(&english_text, &text(&played.segments));
+    eprintln!("LIVE final WER {:.1} %", error * 100.0);
+    assert!(error < 0.2, "WER {error}");
 }
