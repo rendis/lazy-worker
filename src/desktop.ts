@@ -389,6 +389,8 @@ export type SearchAnswer = { hits: SearchHit[]; meaning: boolean; pending: numbe
 export type { LiveItem, LiveSegment, LiveSummary };
 /** A voice that this device knows. Its name came from the person or from a meeting, so it is shown as text only. */
 export type MeetingVoice = { id: string; name: string };
+/** The reading of the person's own voice ("Tu voz"): where it is, how loud they are, and why it failed (a message key). */
+export type VoiceReading = { state: "idle" | "asking" | "listening" | "working" | "done" | "failed"; level: number; seconds: number; total: number; error: string | null };
 export type ActivityAccessibility = "granted" | "required" | "unsupported" | "unavailable";
 
 export type DeviceKind = "laptop" | "desktop";
@@ -955,6 +957,9 @@ function previewModelStop(kind: MeetingModelKind, keep: boolean): void {
 let previewMeetings: PreviewLibrary | undefined;
 /** The voices that the sample device knows from earlier meetings. */
 const previewKnownVoices = sampleKnownVoices.map(voice => ({ ...voice }));
+/** The sample device's own voice and glossary, and when the sample reading began (it takes six seconds, not thirty). */
+const previewMyVoice: { enrolled: boolean; began: number | undefined } = { enrolled: false, began: undefined };
+let previewGlossary: string[] = ["Kubernetes", "Laura Pérez"];
 let previewLocked = previewQuery.get("meetings") === "locked";
 const previewLibrary = (): PreviewLibrary => {
   if (!previewMeetings) {
@@ -2192,6 +2197,50 @@ export const desktop = {
     const at = previewKnownVoices.findIndex(known => known.id === id);
     if (at < 0) throw "meetingNotFound";
     previewKnownVoices.splice(at, 1);
+  },
+  /** Whether this device keeps the voice of the person ("Tu voz"). The voiceprint itself never reaches the page. */
+  async getMyMeetingVoice(): Promise<boolean> {
+    if (native) return !!(await call<{ enrolled: boolean }>("getMyMeetingVoice")).enrolled;
+    return previewMyVoice.enrolled;
+  },
+  /** Starts the reading: the app listens to the microphone alone for a short time. Poll `watchMyMeetingVoice`. */
+  async startMyMeetingVoice(): Promise<void> {
+    if (native) return call("startMyMeetingVoice");
+    previewMyVoice.began = Date.now();
+  },
+  async watchMyMeetingVoice(): Promise<VoiceReading> {
+    if (native) return call("watchMyMeetingVoice");
+    const total = 30;
+    if (previewMyVoice.began === undefined) return { state: "idle", level: 0, seconds: 0, total, error: null };
+    const elapsed = (Date.now() - previewMyVoice.began) / 1000;
+    if (elapsed < 6) return { state: "listening", level: 0.35 + 0.3 * Math.abs(Math.sin(elapsed * 3)), seconds: (elapsed / 6) * total, total, error: null };
+    if (elapsed < 7) return { state: "working", level: 0, seconds: total, total, error: null };
+    previewMyVoice.enrolled = true;
+    previewMyVoice.began = undefined;
+    return { state: "done", level: 0, seconds: total, total, error: null };
+  },
+  async cancelMyMeetingVoice(): Promise<void> {
+    if (native) return call("cancelMyMeetingVoice");
+    previewMyVoice.began = undefined;
+  },
+  async deleteMyMeetingVoice(): Promise<void> {
+    if (native) return call("deleteMyMeetingVoice");
+    previewMyVoice.enrolled = false;
+  },
+  /** The words of the person's meetings, kept in the vault. */
+  async getMeetingGlossary(): Promise<string[]> {
+    if (native) return call("getMeetingGlossary");
+    return [...previewGlossary];
+  },
+  /** Saves the list and answers it as the app keeps it (tidy, no repeats). */
+  async saveMeetingGlossary(words: string[]): Promise<string[]> {
+    if (native) return call("saveMeetingGlossary", { words });
+    const kept: string[] = [];
+    for (const word of words.map(word => word.split(/\s+/).filter(Boolean).join(" "))) {
+      if (word && !kept.some(known => known.toLowerCase() === word.toLowerCase())) kept.push(word);
+    }
+    previewGlossary = kept;
+    return [...kept];
   },
   /** The person named a voice of a meeting: "Sí, es Laura" or a typed name. A name that another voice has makes the two one. */
   async nameMeetingSpeaker(meeting: string, voice: string, name: string): Promise<MeetingVoices> {

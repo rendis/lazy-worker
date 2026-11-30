@@ -15,6 +15,8 @@ import { setHidden } from "./motion";
 import { tabset } from "./tabs";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
+import { mountMyVoice } from "./meeting-my-voice";
+import { mountGlossary } from "./meeting-glossary";
 import { mountWindow } from "./windows";
 
 /**
@@ -139,6 +141,12 @@ export function mountMeetings(host: Host) {
   // --- General -------------------------------------------------------------------------------------------------------
 
   const general = h("div", { class: "meetings-panel" });
+  const myVoice = mountMyVoice({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
+  const glossary = mountGlossary({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
+  renders.push(() => {
+    myVoice.render();
+    glossary.render();
+  });
   {
     const start = row("circle-play", "meetingsOnStart", "meetingsOnStartNote");
     start.root.append(choice(start.label, [["ask", "meetingsOnStartAsk", "circle-help"], ["record", "meetingsOnStartRecord", "circle-dot"]] as const,
@@ -206,7 +214,8 @@ export function mountMeetings(host: Host) {
     dynamicNote(known.note!, "meetingsKnownVoicesNote", () => ({ n: voices }));
     const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
     known.root.append(manage);
-    general.append(start.root, floating.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, known.root);
+    // "Tu voz" and the words of the meetings feed the transcript, so they sit with the languages and the voices.
+    general.append(start.root, floating.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, myVoice.root, glossary.root, known.root);
   }
 
   // --- Formatting and Summary ----------------------------------------------------------------------------------------
@@ -775,6 +784,8 @@ export function mountMeetings(host: Host) {
       tabs.retranslate();
       library.retranslate();
       knownVoices.retranslate();
+      myVoice.retranslate();
+      glossary.retranslate();
       picker.retranslate();
       modelsPanel.retranslate();
       for (const apply of renders) apply();
@@ -804,6 +815,9 @@ export function mountMeetings(host: Host) {
       showSupport();
       showRecording();
       picker.update();
+      // What the vault keeps for the person: whether their voice is recorded, and their words.
+      void myVoice.load();
+      void glossary.load();
       // A download shows its progress, so the state is read again while one runs.
       window.clearTimeout(pollTimer);
       if (Object.values(state.models).some(model => model.status === "downloading")) pollTimer = window.setTimeout(() => api.refresh().catch(() => {}), 1000);
