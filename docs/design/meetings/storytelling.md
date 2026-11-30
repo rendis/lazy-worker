@@ -62,6 +62,8 @@ It opens when recording starts, where and as the user left it last time, and nev
 
 **Sizes:** Ambos opens tall enough to read both columns; Compacto shows the last five turns, new ones push the old ones up, the user can scroll back, and the list follows again when they stop touching it; Mínimo is a pill with the red dot, the timer and a small waveform. Every size can be resized from its corner, and the window snaps to a screen corner.
 
+**Reading room:** the list of turns ends above the bottom edge with a short fade, so a line fades out before it reaches the edge and never slides under it. **Actualizar resumen** is always in reach: in Texto it is an icon button in the bar (with its tip); in Resumen and Ambos it sits in the summary column with its words and the age of the summary. Choosing **Ambos** from Compacto or Mínimo grows the window to the expanded size at once (the choice is never disabled).
+
 **Turns:** each starts with the speaker on its own line, a colored dot and the name, and the words below. One color per person, the same in the app.
 
 **Controls** (icons, shown when the pointer is over the window):
@@ -122,6 +124,7 @@ A document, in the style of Obsidian with a rich text editor.
 - **Title**, editable.
 - **Properties** in small type: date and length, people, folder, tags (with "+"). Change any of them in place.
 - **The summary as editable text**: Decisiones, Pendientes (a task list with owner and date), Preguntas abiertas, Puntos clave. Each item has a small source marker; hovering shows the lines it comes from, and "Ver en la transcripción" opens them. The user edits the summary freely; the model never overwrites the user's edits ("Rehacer el resumen" asks first when there are edits).
+- The whole view is as tall as the window. The library column and the document each scroll inside their own area, only when their content needs it, and end in a short fade over a little room, so the last line stops cleanly.
 - **Notas**: the user's own text, never touched by the model.
 - **Transcripción**: a side panel opened from the top right, next to the document, so both read together.
 - **"…" menu**: Copiar resumen; Exportar (Markdown, PDF; says the file leaves the vault); Mover a carpeta; Quedarse solo con el resumen and Eliminar (both ask in place: "No se puede deshacer").
@@ -141,10 +144,12 @@ Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the 
 | General | Resumen en vivo | Desactivado · Cada N min (the user sets the minutes, 1 to 240, default 10) | the user weighs plan or key use against freshness |
 | General | Pantallas compartidas | switch | keep pictures of shared screens; never people |
 | General | Proponer nombres de voces | switch | reads the highlighted name; that frame is dropped |
+| General | Idioma de la reunión | Automático (español e inglés) · Español · Inglés · Dos idiomas (the user picks the pair) | the transcript is written only in these languages, never in another; the meeting keeps the language it starts in and changes only when the other one wins clearly twice in a row or on one long stretch; one language forces it |
 | General | Idioma del resumen | Como se habló · Español · Inglés | transcription detects the language by itself |
 | General | Voces conocidas | Administrar | rename or delete voices on this device |
 | Inteligencia | Transcripción | status | always on this device; nothing to choose |
 | Inteligencia | Motor de IA | a button with the current engine; it opens a dialog like the Proxy client's server picker: Con tu plan (ChatGPT, Copilot), Con clave (OpenRouter, Anthropic, OpenAI, custom ones), En este dispositivo (Gemma 4 E4B), and "Agregar uno personalizado" | one engine does the summary, so there is no doubt which one works; the list grows without filling the settings |
+| Inteligencia | Instrucciones del resumen | Editar: a window with the editable text of the instructions (who the model is and what a good summary holds), an explanation in plain words, **Restaurar original** and **Guardar** | the person shapes the summary. The app always adds the rest (the transcript as data, the output format, the citations, the language), so no edit breaks the sources or removes the protection against text in the transcript. Saved on this device, Local-only |
 | Inteligencia | Si el motor no responde, usar este dispositivo | switch, needs the local model (with Descargar) | the meeting is never left without a summary when the provider fails |
 | Conexión | Salida | Directa · Otro dispositivo (pick it) | the user's own network rules; disclaimer under it |
 | Conexión | Probar conexión | button with icon | shows the engine answers before a meeting needs it |

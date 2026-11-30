@@ -5,7 +5,12 @@
 .record-button .lucide { fill: var(--warning); color: var(--warning); }
 .record-button:disabled .lucide { fill: currentColor; color: inherit; }
 
-.meetings-shown { display: grid; gap: var(--space-s); }
+/* The view is as tall as the window. Each area scrolls inside itself when its content needs it, and ends in a short fade
+   over a little room, so the last line stops cleanly and never at the edge. */
+.meetings { --scroll-end: 28px; --scroll-fade: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); min-height: 0; }
+.meetings-shown { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: var(--space-s); height: 100%; min-height: 0; }
+.meetings-shown .tab-panels { height: 100%; min-height: 0; }
+.meetings-settings { min-height: 0; max-height: 100%; padding-bottom: var(--scroll-end); overflow: hidden auto; mask-image: var(--scroll-fade); -webkit-mask-image: var(--scroll-fade); }
 .meetings-card { --tab-panel-height: 0px; padding: 14px 20px 8px; }
 .meetings-panel { padding-top: 2px; }
 
@@ -208,3 +213,8 @@
 
 /* The live view in the wide Meetings view follows the window height with no cap. */
 [data-view-wide] .live-panes { height: max(420px, calc(100dvh - 250px)); }
+
+/* The window of the summary instructions (`src/meeting-instructions.ts`). */
+.meetings-instructions-window { grid-template-rows: auto auto minmax(0, 1fr) auto; width: min(640px, 100%); height: auto; max-height: 100%; gap: 10px; }
+.meetings-instructions-text { box-sizing: border-box; width: 100%; min-height: 220px; resize: none; padding: 10px 12px; font: inherit; font-size: var(--text-s); line-height: 1.5; color: var(--text); background: var(--surface, transparent); border: 1px solid var(--hairline); border-radius: var(--radius-m, 8px); }
+.meetings-instructions-actions { display: flex; justify-content: flex-end; gap: 10px; }

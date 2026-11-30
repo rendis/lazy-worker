@@ -59,28 +59,26 @@ pub enum SummaryLanguage {
     En,
 }
 
-/// The language that people speak in the meeting. The transcript keeps the language of each phrase either way.
+/// The languages that people speak in the meeting. The transcript is always written in one of them, never in another
+/// (`meetings_wire::language::Guard` keeps the language of the meeting and changes it only when another wins clearly).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SpokenLanguage {
-    /// The model decides for each phrase, among all the languages it knows.
+    /// Spanish and English: the meeting keeps the one it started in. Also what an older "mixed" choice reads as.
     #[default]
+    #[serde(alias = "mixed")]
     Auto,
     Es,
     En,
-    /// Spanish and English, switching inside the meeting: each phrase is one or the other.
-    Mixed,
+    /// The two languages of `Settings::spoken_pair`.
+    Pair,
 }
 
-impl From<SpokenLanguage> for crate::platform::Language {
-    fn from(language: SpokenLanguage) -> Self {
-        match language {
-            SpokenLanguage::Auto => Self::Auto,
-            SpokenLanguage::Es => Self::Es,
-            SpokenLanguage::En => Self::En,
-            SpokenLanguage::Mixed => Self::Mixed,
-        }
-    }
+/// The languages that the user may pair, as Whisper codes.
+pub const PAIRABLE: [&str; 10] = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"];
+
+fn default_pair() -> [String; 2] {
+    ["es".into(), "en".into()]
 }
 
 /// The plans that sign in inside the app (S5). A plan's token is not an official API.
@@ -147,8 +145,13 @@ pub struct Settings {
     /// Read the highlighted name on the meeting window to propose voice names.
     pub propose_names: bool,
     pub summary_language: SummaryLanguage,
+    /// The person's own instructions for the summary (the editable part of the prompt). `None` is the original.
+    pub summary_instructions: Option<String>,
     /// What people speak in the meetings, for the transcription.
     pub spoken_language: SpokenLanguage,
+    /// The two languages of `SpokenLanguage::Pair`.
+    #[serde(deserialize_with = "pair_or_default")]
+    pub spoken_pair: [String; 2],
     // Inteligencia
     pub engine: Engine,
     /// When the engine does not answer, write the summary on this device.
@@ -172,7 +175,9 @@ impl Default for Settings {
             shared_screens: true,
             propose_names: true,
             summary_language: SummaryLanguage::default(),
+            summary_instructions: None,
             spoken_language: SpokenLanguage::default(),
+            spoken_pair: default_pair(),
             engine: Engine::default(),
             fallback_local: false,
             output: Output::default(),
@@ -190,10 +195,32 @@ const NAME_MAX: usize = 200;
 impl Settings {
     /// Checks what the types cannot: a name is one bounded line. Whether a server, a model or a device exists is
     /// checked where it is used (S5), because it can go away later.
+    /// What the transcription listens for.
+    pub fn language(&self) -> crate::platform::Language {
+        use crate::platform::Language;
+        match self.spoken_language {
+            SpokenLanguage::Auto => Language::Auto,
+            SpokenLanguage::Es => Language::Es,
+            SpokenLanguage::En => Language::En,
+            SpokenLanguage::Pair => {
+                let code = |text: &String| <[u8; 2]>::try_from(text.as_bytes()).unwrap_or(*b"en");
+                Language::Pair(code(&self.spoken_pair[0]), code(&self.spoken_pair[1]))
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         self.engine.validate()?;
+        if self.spoken_pair.iter().any(|code| !PAIRABLE.contains(&code.as_str())) {
+            return Err("saveFailed");
+        }
         if self.live_summary_minutes > LIVE_SUMMARY_MAX {
             return Err("saveFailed");
+        }
+        if let Some(text) = &self.summary_instructions {
+            if text.chars().count() > super::summary::prompt::MAX_INSTRUCTIONS || text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+                return Err("saveFailed");
+            }
         }
         if let Output::Device { device } = &self.output {
             word(device)?;
@@ -212,6 +239,12 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// A saved pair that is not two known languages reads as the default.
+fn pair_or_default<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<[String; 2], D::Error> {
+    let pair = <[String; 2]>::deserialize(deserializer).unwrap_or_else(|_| default_pair());
+    Ok(if pair.iter().all(|code| PAIRABLE.contains(&code.as_str())) { pair } else { default_pair() })
 }
 
 fn word(text: &str) -> Result<(), &'static str> {
@@ -252,13 +285,15 @@ mod tests {
             engine: Engine::Provider { server: "p-kimi".into(), model: "kimi-k2".into() },
             output: Output::Device { device: "0123456789abcdef0123456789abcdef".into() },
             keep_transcripts: Retention::Days7,
-            spoken_language: SpokenLanguage::Mixed,
+            spoken_language: SpokenLanguage::Pair,
+            spoken_pair: ["pt".into(), "fr".into()],
             ..Settings::default()
         };
         let value = serde_json::to_value(&chosen).unwrap();
         assert_eq!(value["engine"], json!({"kind": "provider", "server": "p-kimi", "model": "kimi-k2"}));
         assert_eq!(value["keepTranscripts"], "days7");
-        assert_eq!(value["spokenLanguage"], "mixed");
+        assert_eq!(value["spokenLanguage"], "pair");
+        assert_eq!(value["spokenPair"], json!(["pt", "fr"]));
         assert_eq!(value["liveSummaryMinutes"], 10);
         assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), chosen);
     }

@@ -26,7 +26,7 @@ use super::{
     vault::{Segment, Vault},
 };
 use crate::platform::Code;
-pub use prompt::Summary;
+pub use prompt::{Summary, DEFAULT_INSTRUCTIONS};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -356,13 +356,13 @@ impl Summaries {
             return Ok(());
         }
         let lines: Vec<String> = new.iter().map(|(_, line)| line.clone()).collect();
-        let language = settings.summary_language;
+        let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
         let summary = self.engines.run(|engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
                 let mut summary = before.clone();
                 let windows = if lines.is_empty() { vec![Vec::new()] } else { prompt::windows(&lines, budget) };
                 for window in windows {
-                    summary = Some(ask(engine, &prompt::running(language, summary.as_ref(), &window, &marked), &known, true)?);
+                    summary = Some(ask(engine, &prompt::running(&style, summary.as_ref(), &window, &marked), &known, true)?);
                 }
                 summary.ok_or(FAILED)
             })
@@ -385,17 +385,18 @@ impl Summaries {
         let lines: Vec<String> = segments.iter().map(|segment| prompt::line(segment, &names)).collect();
         let marks = self.vault.read(meeting).map(|read| read.marks).unwrap_or_default();
         let marked = prompt::marked(&segments.iter().collect::<Vec<_>>(), &marks);
-        let language = self.settings().summary_language;
+        let settings = self.settings();
+        let style = prompt::Style { language: settings.summary_language, instructions: settings.summary_instructions.clone() };
         self.state(meeting, "final", "working", None);
         let mut summary = self.engines.run(|engine| {
             shrinking(engine.budget().saturating_sub(OVERHEAD).max(1000), |budget| {
                 let windows = prompt::windows(&lines, budget);
                 if windows.len() <= 1 {
-                    return ask(engine, &prompt::summary(language, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false);
+                    return ask(engine, &prompt::summary(&style, windows.first().map_or(&[][..], Vec::as_slice), &marked), &known, false);
                 }
                 // A long meeting: a summary of each part, then one of the parts.
-                let parts = windows.iter().map(|window| ask(engine, &prompt::summary(language, window, &marked), &known, false)).collect::<Result<Vec<_>, _>>()?;
-                ask(engine, &prompt::merge(language, &parts), &known, false)
+                let parts = windows.iter().map(|window| ask(engine, &prompt::summary(&style, window, &marked), &known, false)).collect::<Result<Vec<_>, _>>()?;
+                ask(engine, &prompt::merge(&style, &parts), &known, false)
             })
         })?;
         summary.live = false;

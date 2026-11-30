@@ -289,9 +289,9 @@ main {
 /* Every view uses one frame: the same width and the same left edge, so a change of view never moves the page sideways. */
 main > [data-module-view] { max-width: var(--view-width); margin-left: var(--center-shift, 0px); }
 /* The one exception to the frame: Meetings is a workspace (a library column beside a document, a live transcript), so its view
-   takes the whole width of `<main>` and at least its height. `src/glide.ts` reads the missing `max-width` as no shift. */
+   takes the whole width and exactly the height of `<main>`: its areas scroll inside themselves, never the page. `src/glide.ts` reads the missing `max-width` as no shift. */
 main > [data-module-view][data-view-wide] { max-width: none; margin-left: 0; }
-main > [data-module-view][data-view-wide]:not([hidden]) { display: flex; flex-direction: column; min-height: 100%; }
+main > [data-module-view][data-view-wide]:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
 main > [data-module-view][data-view-wide] > .module-body { flex: 1; min-height: 0; }
 /* `src/glide.ts` sets the shift. It glides only after a resize ends, so content never moves while the panel changes size. */
 main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-glide) var(--selection-easing); }

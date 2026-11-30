@@ -72,13 +72,15 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   });
   const modes = h("div", { class: "float-modes", role: "group" }, ...modeButtons);
 
+  const refresh = () => model.meeting ? bridge.refreshSummary(model.meeting) : undefined;
+  const barRefresh = control("refresh-cw", "liveRefresh", refresh);
   const markButton = control("bookmark", "liveMark", () => mark());
   const pauseButton = control("pause", "livePause", () => pause(), "play");
   const stopButton = control("square", "liveStop", () => bridge.stop().then(() => poll()));
   const openButton = control("external-link", "liveOpen", () => open());
   const hideButton = control("eye-off", "liveHide", () => bridge.hide());
   const sizeButton = control("minimize-2", "liveSizeCompact", () => choose({ size: next(layout.size) }), "maximize-2", "minus");
-  const actions = h("div", { class: "float-actions" }, markButton, pauseButton, stopButton, openButton, hideButton, sizeButton);
+  const actions = h("div", { class: "float-actions" }, barRefresh, markButton, pauseButton, stopButton, openButton, hideButton, sizeButton);
   const bar = h("header", { class: "float-bar" }, rec, waveform, modes, actions);
 
   // The pill of the minimal size: the dot, the time and a small waveform, and the controls that matter on hover.
@@ -101,7 +103,10 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     h("h2", { class: "float-heading" }, t("liveTranscript")), transcriptScroll, status, audioSettings);
 
   const summaryBody = h("div", { class: "float-summary" });
-  const refreshButton = control("refresh-cw", "liveRefresh", () => model.meeting ? bridge.refreshSummary(model.meeting) : undefined);
+  // One button in the summary column, with its words (below), and one in the bar for every mode.
+  const refreshButton = control("refresh-cw", "liveRefresh", refresh);
+  refreshButton.classList.add("float-refresh");
+  refreshButton.append(h("span", {}, t("liveRefresh")));
   const age = h("span", { class: "float-age" });
   const summaryColumn = h("section", { class: "float-column", "data-column": "summary", "aria-label": t("liveSummary") },
     h("div", { class: "float-heading-row" }, h("h2", { class: "float-heading" }, t("liveSummary")), age, refreshButton),
@@ -182,17 +187,15 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) createIcons({ icons: ICONS, attrs: ICON_ATTRS });
     // The refresh button and the age of the summary.
     const working = model.working.running || model.working.final;
-    refreshButton.disabled = working || ended || !model.meeting;
-    refreshButton.dataset.busy = String(working);
+    for (const button of [refreshButton, barRefresh]) {
+      button.disabled = working || ended || !model.meeting;
+      button.dataset.busy = String(working);
+    }
     setText(age, working ? t("liveUpdating") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
     // The mode and size buttons.
     for (const button of modeButtons) {
       const pressed = button.dataset.mode === layout.mode;
       button.setAttribute("aria-pressed", String(pressed));
-      // Both columns need the room of the expanded size.
-      const needsRoom = button.dataset.mode === "both" && layout.size !== "expanded";
-      button.disabled = needsRoom;
-      button.dataset.tipKey = needsRoom ? "liveBothNeedsRoom" : MODES.find(([mode]) => mode === button.dataset.mode)![1];
     }
     const upcoming = next(layout.size);
     sizeButton.dataset.tipKey = SIZE_LABEL[upcoming];
@@ -225,6 +228,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     if (change.size && change.size !== "minimal") lastSize = change.size;
     // Both columns need the expanded size: a smaller size shows the transcript.
     if (change.size && change.size !== "expanded" && layout.mode === "both" && !change.mode) change = { ...change, mode: "text" };
+    // Both columns need the room of the expanded size: choosing them from a smaller size grows the window.
+    if (change.mode === "both" && layout.size !== "expanded" && !change.size) change = { ...change, size: "expanded" };
     layout = { ...layout, ...change };
     render();
     layout = { ...(await bridge.setWindow(change)), look: layout.look ?? null };
