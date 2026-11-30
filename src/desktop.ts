@@ -337,6 +337,8 @@ export type MeetingItem = {
   /** How many voices with something to say have no name yet. */
   unnamed: number;
   tasks: MeetingTask[];
+  /** A title that the summary made from the content. It waits for a yes while the title is the automatic one. */
+  suggestedTitle?: string | null;
 };
 export type MeetingFolder = { id: string; name: string; parent: string | null };
 export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]; tags: string[] };

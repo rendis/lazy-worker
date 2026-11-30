@@ -10,6 +10,21 @@
   min-height: 0;
 }
 .lib > .lib-lock, .lib > .meetings-state { grid-column: 1 / -1; }
+.lib-main[hidden] { display: none; }
+
+/* The left column opens and closes: the grid column and its gap shrink together, and a closed column fades and takes no focus. */
+.lib { transition: grid-template-columns var(--motion-move) ease, column-gap var(--motion-move) ease; }
+.lib[data-collapsed] { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
+.lib-column { transition: opacity var(--motion-fast) ease; }
+.lib[data-collapsed] .lib-column { opacity: 0; padding-inline-end: 0; border-inline-end-color: transparent; overflow: hidden; pointer-events: none; }
+.lib-column-toggle .lucide { width: 18px; height: 18px; }
+.lib-column-toggle .lucide:nth-of-type(2), .lib[data-collapsed] .lib-column-toggle .lucide:nth-of-type(1) { display: none; }
+.lib[data-collapsed] .lib-column-toggle .lucide:nth-of-type(2) { display: inline-block; }
+.lib[data-collapsed] .lib-column-toggle { color: var(--choice); }
+
+/* The locked screen sits in the middle of the area, both ways, and the column and the main area give it the whole width. */
+.lib[data-locked] { grid-template-columns: minmax(0, 1fr); min-height: max(360px, calc(100dvh - 240px)); }
+.lib[data-locked] > .lib-lock { grid-row: 1; align-self: center; justify-self: center; padding-block: 0; }
 
 /* --- The column ------------------------------------------------------------------------------------------------------- */
 .lib-column {
@@ -189,6 +204,16 @@
 .lib-row-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); color: var(--secondary); }
 .lib-row-tags { display: flex; gap: 10px; }
 .lib-row-tag { font-size: var(--text-s); font-weight: 600; color: var(--tag-color); }
+.lib-suggested { position: relative; display: inline-flex; color: var(--choice); }
+.lib-suggested .lucide { width: 14px; height: 14px; }
+.lib-leaf .lib-suggested { margin-inline-start: auto; }
+.lib-suggested[data-tip]::after {
+  content: attr(data-tip); position: absolute; z-index: 6; top: calc(100% + 8px); right: -4px; width: max-content; max-width: 220px; padding: 5px 9px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); box-shadow: 0 4px 12px var(--shadow);
+  color: var(--text); font-size: 12px; font-weight: 620; line-height: 1.3; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .14s ease, visibility 0s linear .14s;
+}
+.lib-suggested[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; transition-delay: .3s, 0s; }
 .lib-waiting { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--choice); }
 .lib-waiting[data-tip]::after { content: attr(data-tip); }
 .lib-waiting[data-tip]::after {
@@ -221,7 +246,7 @@
 .lib-task-text { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .lib-task-by { font-size: var(--text-s); color: var(--secondary); }
 
-.lib-lock { padding-block: 72px; }
+.lib-lock { padding-block: 72px; max-width: 560px; }
 .lib-phrase { width: min(440px, 100%); }
 .lib-lock-error { color: var(--pending-color); }
 

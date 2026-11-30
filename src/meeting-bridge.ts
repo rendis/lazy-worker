@@ -5,7 +5,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FloatingMode, FloatingSize, LiveRecording, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
+import type { FloatingMode, FloatingSize, LiveRecording, LiveScreen, LiveVoices, LiveState, PictureEvent, SummaryEvent, TranscriptEvent, VoicesEvent, WindowState } from "./meeting-live";
 import { sampleNames, sampleSegments, sampleSummary } from "./meeting-sample";
 
 export type Handlers = {
@@ -35,6 +35,10 @@ export type Bridge = {
   show(): Promise<void>;
   /** Opens System Settings where the person allows Lazy Worker to record system audio. */
   openAudioSettings(): Promise<void>;
+  /** Opens System Settings at the microphone or the screen recording permission (two fixed places). */
+  openPrivacy(permission: "microphone" | "screenRecording"): Promise<void>;
+  /** Gives the meeting this title: the person accepted or typed it. */
+  setTitle(id: string, title: string): Promise<void>;
   setWindow(change: { mode?: FloatingMode; size?: FloatingSize }): Promise<WindowState>;
   /** Saves the notes of the meeting in the vault. */
   saveNotes(id: string, notes: string): Promise<void>;
@@ -68,6 +72,8 @@ function nativeBridge(): Bridge {
     hide: () => call("hideMeetingWindow"),
     show: () => call("showMeetingWindow"),
     openAudioSettings: () => call("openMeetingAudioSettings"),
+    openPrivacy: permission => call("openMeetingPrivacySettings", { permission }),
+    setTitle: (id, title) => call("updateMeeting", { id, change: { title } }),
     setWindow: change => call("setMeetingWindow", change),
     saveNotes: (id, notes) => call("updateMeeting", { id, change: { notes } }),
     ready: () => call("windowReady"),
@@ -88,6 +94,8 @@ export type PreviewOptions = {
 /** Plays the sample meeting from the moment this was made, so the views show text arriving as it does in a call. */
 function previewBridge(options: PreviewOptions): Bridge {
   const started = Date.now();
+  // `?screen=denied|searching|off` plays the state of the screen watcher, `?summary=fail` a summary that fails, and `?warning=` a warning key.
+  const query = new URLSearchParams(location.search);
   let frame: WindowState = { look: "glass", size: "expanded", mode: "both", ...options.window };
   let paused: number | null = null;
   let pausedBefore = 0;
@@ -96,15 +104,21 @@ function previewBridge(options: PreviewOptions): Bridge {
   const seconds = () => ((paused ?? Date.now()) - started - pausedBefore) / 1000;
   const meeting = "0000000000000001";
   const recording = async (): Promise<LiveRecording | null> => {
+    // The summary proposes a title after 20 s of the sample, until the person accepts it.
+    const suggestedTitle = seconds() >= 20 && !titleSettled ? "Plan de lanzamiento de enero" : null;
     if (options.recording) {
       const outside = await options.recording();
       if (!outside) return null;
-      return { ...outside, id: meeting, paused: paused !== null };
+      return { ...outside, id: meeting, paused: paused !== null, suggestedTitle, warning: outside.warning ?? query.get("warning") };
     }
-    return ended ? null : { id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: null };
+    return ended ? null : { id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle };
   };
   const sent = new Set<number>();
   let summarySent = 0;
+  let sink: Parameters<Bridge["subscribe"]>[0] | undefined;
+  const screenState = query.get("screen");
+  const screen: LiveScreen = screenState === "denied" || screenState === "searching" || screenState === "off" ? { state: screenState } : { state: "following", app: "teams" };
+  let titleSettled = false;
   /** Someone shares a slide at 12 s of the sample. */
   const slide = { id: 1, atMs: 12_000, mime: "image/webp", width: 640, height: 360 };
   let slideSent = false;
@@ -119,10 +133,11 @@ function previewBridge(options: PreviewOptions): Bridge {
       const voices: LiveVoices = named
         ? { names: Object.fromEntries(sampleNames), known: [], proposals: {} }
         : { names: {}, known: [], proposals: { v2: { name: "Laura Méndez", votes: 7, of: 8, program: "zoom" } } };
-      return { recording: current, window: frame, segments: lines, summary: sampleSummary(seconds()), marks: [...marks], notes: "", voices, pictures: seconds() >= 14 ? (slideSent = true, [slide]) : [] };
+      return { recording: current, window: frame, segments: lines, summary: sampleSummary(seconds()), marks: [...marks], notes: "", voices, pictures: seconds() >= 14 ? (slideSent = true, [slide]) : [], screen };
     },
     recording,
     async subscribe(handlers) {
+      sink = handlers;
       timers.push(globalThis.setInterval(() => {
         const fresh = sampleSegments(seconds(), options.marker).filter(line => !sent.has(line.id));
         if (fresh.length > 0 && paused === null) {
@@ -156,11 +171,26 @@ function previewBridge(options: PreviewOptions): Bridge {
     async stop() {
       ended = true;
     },
-    async refreshSummary() {},
+    async refreshSummary() {
+      // The stages that the engine would report, one after the other, so the progress can be seen without an engine.
+      const say = (after: number, event: SummaryEvent) => globalThis.setTimeout(() => sink?.summary(event), after);
+      const stage = (after: number, name: "sending" | "waiting" | "checking") => say(after, { kind: "stage", meeting, pass: "running", stage: name, part: null, of: null });
+      sink?.summary({ kind: "state", meeting, pass: "running", state: "working", code: null });
+      stage(0, "sending");
+      stage(900, "waiting");
+      stage(2400, "checking");
+      say(3200, query.get("summary") === "fail"
+        ? { kind: "state", meeting, pass: "running", state: "failed", code: "meetingsSummaryFailed" }
+        : { kind: "state", meeting, pass: "running", state: "done", code: null });
+    },
     async openInApp() {},
     async hide() {},
     async show() {},
     async openAudioSettings() {},
+    async openPrivacy() {},
+    async setTitle() {
+      titleSettled = true;
+    },
     async setWindow(change) {
       frame = { ...frame, ...change };
       return frame;

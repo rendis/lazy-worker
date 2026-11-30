@@ -198,3 +198,9 @@
   .doc-transcript[data-open] { width: 320px; }
   .doc-transcript > * { width: 320px; }
 }
+
+/* The title that the summary proposed, under the title: the words, and Aceptar / Editar. It opens and closes as a collapse. */
+.doc-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding-block: 2px var(--space-s); }
+.doc-suggest > .lucide { flex: none; width: 17px; height: 17px; color: var(--choice); }
+.doc-suggest-text { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; font-weight: 650; }
+.doc-suggest-button .lucide { width: 15px; height: 15px; }

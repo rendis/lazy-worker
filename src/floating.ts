@@ -7,7 +7,7 @@ import {
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { fill, h, icon, setText } from "./dom";
 import {
-  ago, clock, LiveModel, markedIds, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState,
+  ago, clock, LiveModel, markedIds, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState,
 } from "./meeting-live";
 import { messages, type Language, type Message } from "./messages";
 
@@ -76,6 +76,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const modes = h("div", { class: "float-modes", role: "group" }, ...modeButtons);
 
   const refresh = () => model.meeting ? bridge.refreshSummary(model.meeting) : undefined;
+  // (the press shows at once: the stage events of the engine work move the bar, and the button spins while it works)
   const barRefresh = control("refresh-cw", "liveRefresh", refresh);
   const markButton = control("bookmark", "liveMark", () => mark());
   const pauseButton = control("pause", "livePause", () => pause(), "play");
@@ -109,8 +110,9 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const transcriptScroll = h("div", { class: "float-scroll" }, transcript);
   const status = h("p", { class: "float-status", role: "status" });
   const audioSettings = h("button", { type: "button", class: "float-view float-audio-settings", hidden: true }, h("span", {}, t("meetingsAudioSettings")));
+  let audioPane: "audio" | "microphone" = "audio";
   audioSettings.addEventListener("click", () => {
-    bridge.openAudioSettings().catch(() => undefined);
+    (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch(() => undefined);
   });
   const transcriptColumn = h("section", { class: "float-column", "data-column": "text", "aria-label": t("liveTranscript") },
     h("h2", { class: "float-heading" }, t("liveTranscript")), transcriptScroll, status, audioSettings);
@@ -121,8 +123,11 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   refreshButton.classList.add("float-refresh");
   refreshButton.append(h("span", {}, t("liveRefresh")));
   const age = h("span", { class: "float-age" });
+  // The progress of "Actualizar resumen": the stage that the work reached, and a retry when it failed.
+  const progress = progressDrawer(t, () => void refresh());
   const summaryColumn = h("section", { class: "float-column", "data-column": "summary", "aria-label": t("liveSummary") },
     h("div", { class: "float-heading-row" }, h("h2", { class: "float-heading" }, t("liveSummary")), age, refreshButton),
+    progress.root,
     h("div", { class: "float-scroll" }, summaryBody));
 
   const body = h("div", { class: "float-body" }, transcriptColumn, summaryColumn);
@@ -197,7 +202,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     const note = warning();
     setText(status, note);
     status.hidden = note === "";
-    audioSettings.hidden = recording?.warning !== "meetingsAudioSilent" || paused;
+    audioPane = recording?.warning === "meetingsMicrophoneDenied" ? "microphone" : "audio";
+    audioSettings.hidden = (recording?.warning !== "meetingsAudioSilent" && recording?.warning !== "meetingsMicrophoneDenied") || paused;
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) createIcons({ icons: ICONS, attrs: ICON_ATTRS });
     // The refresh button and the age of the summary.
     const working = model.working.running || model.working.final;
@@ -205,6 +211,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       button.disabled = working || ended || !model.meeting;
       button.dataset.busy = String(working);
     }
+    progress.draw(model, working);
     setText(age, working ? t("liveUpdating") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
     // The mode and size buttons.
     for (const button of modeButtons) {

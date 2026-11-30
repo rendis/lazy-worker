@@ -55,3 +55,25 @@
 .summary-section li .lucide { flex: none; align-self: center; width: 13px; height: 13px; opacity: .65; }
 .summary-detail { opacity: .7; white-space: nowrap; }
 .live-empty { margin: 0; opacity: .65; line-height: 1.4; }
+
+/* A name that waits for a yes: the dashed outline of the name, and a small "?" with its tip ("Por confirmar"). */
+.turn-pending { display: none; }
+.turn-head[data-proposed] .turn-pending {
+  position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px;
+  border: 1px dashed var(--choice, #9a5946); border-radius: 50%; color: var(--choice, #9a5946); font-size: 11px; font-weight: 800; line-height: 1;
+}
+.turn-pending[data-tip]::after {
+  content: attr(data-tip); position: absolute; z-index: 6; top: calc(100% + 8px); left: -6px; width: max-content; max-width: 220px; padding: 5px 9px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); box-shadow: 0 4px 12px var(--shadow);
+  color: var(--text); font-size: 12px; font-weight: 620; line-height: 1.3; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .14s ease, visibility 0s linear .14s;
+}
+.turn-head:is(:hover, :focus-visible) .turn-pending[data-tip]::after { opacity: 1; visibility: visible; transition-delay: .3s, 0s; }
+
+/* The progress of "Actualizar resumen": the stage in words and a bar that only moves when the work reaches a new stage. */
+.live-progress { display: grid; justify-items: start; gap: 6px; padding-block: 4px 2px; }
+.live-progress-words { font-size: var(--text-s, 12px); color: var(--secondary); }
+.live-progress-bar { align-self: stretch; display: block; height: 4px; border-radius: 2px; background: var(--hairline, var(--line)); overflow: hidden; }
+.live-progress-fill { display: block; height: 100%; width: var(--progress, 0%); border-radius: inherit; background: var(--choice, #9a5946); transition: width var(--motion-move, .24s) ease; }
+.live-progress-bar[hidden], .live-progress-retry[hidden] { display: none; }
+.collapse[data-failed="true"] .live-progress-words { color: var(--pending-color, var(--choice)); }

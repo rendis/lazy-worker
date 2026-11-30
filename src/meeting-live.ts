@@ -9,7 +9,7 @@
  * Everything that came from a meeting is set as text.
  */
 import type { Message } from "./messages";
-import { fill, h, icon } from "./dom";
+import { collapse, fill, h, icon, setText } from "./dom";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 
 /** A line of the transcript, as `meetings::vault::Segment` sends it. A new event with the same id replaces it. */
@@ -32,7 +32,15 @@ export type LiveProposal = { name: string; votes: number; of: number; program: s
 export type LiveVoices = { names: Record<string, string>; known: string[]; proposals: Record<string, LiveProposal> };
 /** A picture of a shared screen: when it was shown, in milliseconds on the meeting clock. The view loads it by its id. */
 export type LivePicture = { id: number; atMs: number; mime: string; width: number; height: number };
-export type LiveRecording = { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean; input?: string | null };
+export type LiveRecording = {
+  id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean; input?: string | null;
+  /** A title that the summary proposed. It waits for the person's yes while the title is the automatic one. */
+  suggestedTitle?: string | null;
+};
+/** What the watcher of the meeting window does (`meetings::screens::Status`): names of programs only, never content. */
+export type LiveScreen =
+  | { state: "idle" | "off" | "paused" | "unwatched" | "searching" | "denied" | "failed" }
+  | { state: "following"; app: "zoom" | "meet" | "teams" | null };
 export type FloatingMode = "text" | "summary" | "both";
 export type FloatingSize = "expanded" | "compact" | "minimal";
 /** What the page knows about its own window: the material that the system gave it, the size, and the mode. */
@@ -47,15 +55,19 @@ export type LiveState = {
   notes: string;
   voices: LiveVoices;
   pictures: LivePicture[];
+  screen?: LiveScreen;
 };
 export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "done";
 export type TranscriptEvent =
   | { kind: "segments"; meeting: string; segments: LiveSegment[] }
   | { kind: "state"; meeting: string; state: TranscriptState };
 export type VoicesEvent = { kind: "voices"; meeting: string; voices: LiveVoices };
-export type PictureEvent = { kind: "picture"; meeting: string; picture: LivePicture };
+export type PictureEvent = { kind: "picture"; meeting: string; picture: LivePicture } | { kind: "screen"; meeting: string; status: LiveScreen };
+/** Where a pass of the summary is now (`meetings::summary::Event::Stage`): said when the work reaches it, never on a timer. */
+export type SummaryStage = { stage: "sending" | "waiting" | "checking" | "part" | "merging"; part: number | null; of: number | null };
 export type SummaryEvent =
   | { kind: "state"; meeting: string; pass: "format" | "running" | "final"; state: "working" | "done" | "failed"; code: string | null }
+  | { kind: "stage"; meeting: string; pass: "format" | "running" | "final"; stage: SummaryStage["stage"]; part: number | null; of: number | null }
   | { kind: "summary"; meeting: string; summary: LiveSummary };
 
 // --- Speakers: one color and one name per person, the same in every view -----------------------------------------------
@@ -131,6 +143,12 @@ export class LiveModel {
   working: Pass = { format: false, running: false, final: false };
   /** When the running summary last arrived, in milliseconds on this page's clock. */
   summaryAt: number | null = null;
+  /** Where the summary pass that works is now, and whether the last pass failed (the view offers a retry). */
+  stage: SummaryStage | null = null;
+  /** The part of a long meeting that works, kept while its stages come. */
+  private part: { part: number; of: number } | null = null;
+  summaryFailed = false;
+  screen: LiveScreen = { state: "idle" };
   private listeners = new Set<() => void>();
 
   onChange(listener: () => void): () => void {
@@ -154,6 +172,10 @@ export class LiveModel {
       this.pictures = [];
       this.transcription = null;
       this.working = { format: false, running: false, final: false };
+      this.stage = null;
+      this.part = null;
+      this.summaryFailed = false;
+      this.screen = { state: "idle" };
     }
     this.meeting = next;
     this.recording = state.recording;
@@ -166,6 +188,7 @@ export class LiveModel {
     this.notes = state.notes;
     this.setVoices(state.voices);
     this.pictures = state.pictures ?? [];
+    if (state.screen) this.screen = state.screen;
     this.changed();
   }
 
@@ -183,7 +206,12 @@ export class LiveModel {
 
   pictureEvent(event: PictureEvent): void {
     if (event.meeting !== this.meeting && this.meeting !== null) return;
-    if (!this.pictures.some(known => known.id === event.picture.id)) this.pictures = [...this.pictures, event.picture];
+    if (event.kind === "screen") {
+      this.screen = event.status;
+    } else {
+      const { picture } = event;
+      if (!this.pictures.some(known => known.id === picture.id)) this.pictures = [...this.pictures, picture];
+    }
     this.changed();
   }
 
@@ -211,8 +239,23 @@ export class LiveModel {
     if (event.kind === "summary") {
       this.summary = event.summary;
       this.summaryAt = Date.now();
+    } else if (event.kind === "stage") {
+      if (event.pass === "format") return;
+      if (event.stage === "part" && event.part !== null && event.of !== null) this.part = { part: event.part, of: event.of };
+      if (event.stage === "merging" && this.part) this.part = { part: this.part.of + 1, of: this.part.of };
+      this.stage = { stage: event.stage, part: this.part?.part ?? null, of: this.part?.of ?? null };
+      this.changed();
+      return;
     } else {
       this.working = { ...this.working, [event.pass]: event.state === "working" };
+      if (event.pass !== "format") {
+        if (event.state === "working") this.summaryFailed = false;
+        else {
+          this.stage = null;
+          this.part = null;
+          this.summaryFailed = event.state === "failed";
+        }
+      }
     }
     this.changed();
   }
@@ -291,6 +334,10 @@ function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[]): En
   return entries;
 }
 
+/** The name that waits for a yes on a voice that has none: shown at once, marked as pending. */
+const pendingName = (speaker: string | null, names: Names, proposals: ReadonlyMap<string, LiveProposal> | undefined): string | undefined =>
+  speaker !== null && !names.has(speaker) ? proposals?.get(speaker)?.name : undefined;
+
 /** A voice that has no name yet: the app has a number for it, and the page says "Persona n". */
 const unnamed = (speaker: string | null, names: Names): boolean => speaker !== null && speaker !== "you" && /^v\d+$/.test(speaker) && !names.has(speaker);
 
@@ -313,7 +360,9 @@ export function transcriptDrawer(container: HTMLElement) {
         }
         const dot = h("span", { class: "turn-dot", "aria-hidden": "true" });
         const name = h("span", { class: "turn-name" });
-        const head = h("div", { class: "turn-head" }, dot, name, h("time", { class: "turn-time" }));
+        // The "?" of a name that waits for a yes: shown only while a proposal stands (`data-proposed` on the head).
+        const pending = h("span", { class: "turn-pending", "aria-hidden": "true" }, "?");
+        const head = h("div", { class: "turn-head" }, dot, name, pending, h("time", { class: "turn-time" }));
         head.addEventListener("click", () => {
           const known = pressed.get(head);
           if (known?.press) known.press(known.turn, head);
@@ -350,8 +399,11 @@ export function transcriptDrawer(container: HTMLElement) {
         const { turn } = entry;
         element.querySelector<HTMLElement>(".turn-dot")!.style.setProperty("--speaker", speakerColor(turn.speaker));
         const name = element.querySelector<HTMLElement>(".turn-name")!;
-        const label = speakerName(turn.speaker, options.translate, options.names);
+        const proposed = pendingName(turn.speaker, options.names, options.proposals);
+        const label = proposed ?? speakerName(turn.speaker, options.translate, options.names);
         if (name.textContent !== label) name.textContent = label;
+        const pendingMark = element.querySelector<HTMLElement>(".turn-pending")!;
+        if (pendingMark.dataset.tip !== options.translate("voicePending")) pendingMark.dataset.tip = options.translate("voicePending");
         // A voice that the person can name is a button: it shows dashed until it has a name, with a mark when a name waits.
         const head = element.querySelector<HTMLElement>(".turn-head")!;
         const press = options.onVoice && turn.speaker !== null && turn.speaker !== "you" ? options.onVoice : undefined;
@@ -359,12 +411,12 @@ export function transcriptDrawer(container: HTMLElement) {
         const time = clock(turn.startMs / 1000);
         const stamp = element.querySelector<HTMLElement>(".turn-time")!;
         if (stamp.textContent !== time) stamp.textContent = time;
-        head.toggleAttribute("data-unnamed", unnamed(turn.speaker, options.names));
-        head.toggleAttribute("data-proposed", turn.speaker !== null && !!options.proposals?.has(turn.speaker) && !options.names.has(turn.speaker));
+        head.toggleAttribute("data-unnamed", unnamed(turn.speaker, options.names) && proposed === undefined);
+        head.toggleAttribute("data-proposed", proposed !== undefined);
         if (press) {
           head.setAttribute("role", "button");
           head.tabIndex = 0;
-          head.setAttribute("aria-label", `${label} · ${options.translate("voiceRename")}`);
+          head.setAttribute("aria-label", `${proposed ? fill(options.translate("voicePendingName"), { name: proposed }) : label} · ${options.translate("voiceRename")}`);
         } else {
           head.removeAttribute("role");
           head.removeAttribute("tabindex");
@@ -431,4 +483,83 @@ export function summaryDrawer(container: HTMLElement) {
     container.replaceChildren(...next);
     return true;
   };
+}
+
+// --- Progress of "Actualizar resumen" ----------------------------------------------------------------------------------
+
+/** How far a stage is inside one call to the engine, as a share of that call. A stage is said when the work reaches it. */
+const STAGE_SHARE: Record<SummaryStage["stage"], number> = { sending: 0.1, waiting: 0.45, checking: 0.85, part: 0.1, merging: 0.1 };
+
+/** The share of the whole pass that is done, from the stage that the work last said. */
+export function progressOf(stage: SummaryStage): number {
+  const share = STAGE_SHARE[stage.stage];
+  if (stage.part === null || stage.of === null) return share;
+  // A long meeting: one call for each part, and one to join them.
+  return Math.min(1, (stage.part - 1 + share) / (stage.of + 1));
+}
+
+const STAGE_WORDS: Record<SummaryStage["stage"], Message> = {
+  sending: "liveStageSending", waiting: "liveStageWaiting", checking: "liveStageChecking", part: "liveStagePart", merging: "liveStageMerging",
+};
+
+/** The words of the stage, with the part of a long meeting when there is one. */
+export function stageWords(stage: SummaryStage, translate: (key: Message) => string): string {
+  if (stage.stage === "part") return fill(translate("liveStagePart"), { part: stage.part ?? 1, of: stage.of ?? 1 });
+  const words = translate(STAGE_WORDS[stage.stage]);
+  return stage.part !== null && stage.of !== null && stage.stage !== "merging" ? `${fill(translate("liveStagePart"), { part: stage.part, of: stage.of }).replace(/…$/, "")} · ${words}` : words;
+}
+
+/**
+ * The progress of the summary: a bar with the stage in words while a pass works, and the failure with a retry when it
+ * did not. It opens and closes as a `.collapse` and keeps its last words while it closes. Both live views use it.
+ */
+export function progressDrawer(translate: (key: Message) => string, retry: () => void) {
+  const words = h("span", { class: "live-progress-words", role: "status" });
+  const fillBar = h("span", { class: "live-progress-fill" });
+  const bar = h("span", { class: "live-progress-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, fillBar);
+  const again = h("button", { type: "button", class: "access-action outline live-progress-retry" }, icon("rotate-ccw"), h("span", {}, translate("liveRetry")));
+  again.addEventListener("click", retry);
+  const box = collapse(h("div", { class: "live-progress" }, words, bar, again));
+  let last = "";
+  let lastValue = 5;
+  return {
+    root: box.root,
+    draw(model: LiveModel, active: boolean): void {
+      const failed = model.summaryFailed && !active;
+      const stage = active ? model.stage : null;
+      box.set(active || failed);
+      box.root.dataset.failed = String(failed);
+      again.hidden = !failed;
+      bar.hidden = failed;
+      // The words stay while the box closes, so it does not empty before it is gone.
+      if (failed) last = translate("liveSummaryFailed");
+      else if (stage) last = stageWords(stage, translate);
+      else if (active) last = translate("liveStageSending");
+      setText(words, last);
+      // The bar keeps its last place while the box closes.
+      const value = stage ? Math.round(progressOf(stage) * 100) : failed ? 0 : active ? 5 : lastValue;
+      lastValue = value;
+      bar.setAttribute("aria-valuenow", String(value));
+      bar.setAttribute("aria-label", last);
+      fillBar.style.setProperty("--progress", `${value}%`);
+    },
+  };
+}
+
+// --- What the screen watcher does ---------------------------------------------------------------------------------------
+
+const PROGRAM_NAMES = { zoom: "Zoom", meet: "Meet", teams: "Teams" } as const;
+
+/** The status line of the shared screens and names: why something is read, or why nothing is. Names of programs only. */
+export function screenWords(screen: LiveScreen, translate: (key: Message) => string): string {
+  switch (screen.state) {
+    case "following": return screen.app ? fill(translate("liveScreenFollowing"), { app: PROGRAM_NAMES[screen.app] }) : translate("liveScreenFollowingOther");
+    case "searching": return translate("liveScreenSearching");
+    case "denied": return translate("liveScreenDenied");
+    case "off": return translate("liveScreenOff");
+    case "paused": return translate("liveScreenPaused");
+    case "unwatched": return translate("liveScreenUnwatched");
+    case "failed": return translate("liveScreenFailed");
+    case "idle": return "";
+  }
 }
