@@ -125,7 +125,7 @@ fn fixture(answer: impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'sta
 }
 
 fn null_files() -> Files {
-    Arc::new(|| Ok(ModelFiles { speech: File::open("/dev/null").unwrap(), voice_segmentation: File::open("/dev/null").unwrap(), voice_embedding: File::open("/dev/null").unwrap() }))
+    Arc::new(|| Ok(ModelFiles { speech: File::open("/dev/null").unwrap(), voice_segmentation: File::open("/dev/null").unwrap(), voice_embedding: File::open("/dev/null").unwrap(), voice_activity: File::open("/dev/null").unwrap() }))
 }
 
 pub(super) fn meeting(vault: &Vault) -> String {

@@ -32,9 +32,9 @@ pub const REQUEST: u8 = 1;
 pub const ANSWER: u8 = 2;
 
 /// The first descriptor with a model file. The files, in this order, are the Whisper model, the voice segmentation
-/// model and the voice embedding model: descriptors 3, 4 and 5.
+/// model, the voice embedding model and the voice activity model: descriptors 3, 4, 5 and 6.
 pub const FIRST_MODEL_FD: i32 = 3;
-pub const MODEL_FILES: usize = 3;
+pub const MODEL_FILES: usize = 4;
 
 /// The language that Whisper listens for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

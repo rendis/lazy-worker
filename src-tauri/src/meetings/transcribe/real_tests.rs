@@ -9,17 +9,18 @@ use super::{
 };
 use crate::{
     meetings::{
-        models::{Item, ModelStore, SPEECH, VOICE_EMBEDDING, VOICE_SEGMENTATION},
+        models::{Item, ModelStore, SPEECH, VOICE_ACTIVITY, VOICE_EMBEDDING, VOICE_SEGMENTATION},
         settings::SpokenLanguage,
     },
     platform::{fake, SAMPLE_RATE},
 };
 use std::{os::unix::fs::symlink, path::Path, path::PathBuf, time::Duration, time::Instant};
 
-const CACHE: [(&Item, &str); 3] = [
+const CACHE: [(&Item, &str); 4] = [
     (&SPEECH, "whisper-large-v3-turbo/ggml-large-v3-turbo.bin"),
     (&VOICE_SEGMENTATION, "p8/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
     (&VOICE_EMBEDDING, "p8/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx"),
+    (&VOICE_ACTIVITY, "p8/silero_vad.onnx"),
 ];
 
 /// A models folder that links to the cached files, or none when one is missing.
@@ -177,4 +178,52 @@ fn the_real_helper_writes_down_a_mixed_clip_and_tells_two_voices_apart() {
     assert_ne!(first, second, "two voices, {speakers:?}");
     assert!(first.starts_with('v') && second.starts_with('v'));
     assert!(played.events.iter().any(|event| matches!(event, Event::Segments { .. })));
+}
+
+/// Noise as a room makes it (a fan, a street): loud enough that an energy gate calls it voiced.
+fn noise(seconds: f32, amplitude: f32) -> Vec<f32> {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    (0..(seconds * SAMPLE_RATE as f32) as usize)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ((state >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 2.0 * amplitude
+        })
+        .collect()
+}
+
+#[test]
+fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
+    let folder = Folder(std::env::temp_dir().join(format!("lw-vad-real-{}", std::process::id())));
+    let Some(store) = models(&folder.0) else { return };
+    let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).expect("the helper starts");
+    let language = crate::platform::Language::Mixed;
+    let (english, _) = clip("smoke-en");
+    let speech = &english[..8 * SAMPLE_RATE as usize];
+
+    // 1. Noise alone, a chunk as long as the chunker makes it. A gate on energy sends this to Whisper.
+    let started = Instant::now();
+    let heard = session.hear(&noise(25.0, 0.08), language, true).unwrap();
+    eprintln!(
+        "NOISE 25 s (amplitude 0.08): {} phrases {:?}, {} voices, {:.2} s",
+        heard.phrases.len(),
+        heard.phrases.iter().map(|p| &p.text).collect::<Vec<_>>(),
+        heard.voices.len(),
+        started.elapsed().as_secs_f64()
+    );
+    assert!(heard.phrases.is_empty(), "words in noise: {:?}", heard.phrases);
+
+    // 2. Speech between silence and noise, twice (the detector starts again for each chunk): the times are the chunk's.
+    let lead = 3.0;
+    let chunk = [silence(lead), speech.to_vec(), noise(6.0, 0.08)].concat();
+    for round in 1..=2 {
+        let heard = session.hear(&chunk, language, true).unwrap();
+        let spoken: Vec<_> = heard.phrases.iter().map(|p| (p.start_ms, p.end_ms, p.text.chars().take(30).collect::<String>())).collect();
+        eprintln!("SPEECH after 3 s of silence, then 6 s of noise, round {round}: {spoken:?}");
+        assert!(!heard.phrases.is_empty());
+        let (first, last) = (heard.phrases.first().unwrap(), heard.phrases.last().unwrap());
+        assert!(first.start_ms >= 2_000, "the times are of the chunk: {first:?}");
+        assert!(last.end_ms <= (lead + 8.0 + 3.0) as u64 * 1000, "nothing was written down from the noise: {last:?}");
+    }
 }

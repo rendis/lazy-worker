@@ -18,6 +18,8 @@ pub struct ModelFiles {
     pub voice_segmentation: File,
     /// The model that measures how a voice sounds.
     pub voice_embedding: File,
+    /// The model that tells speech from noise, so only speech reaches the speech model.
+    pub voice_activity: File,
 }
 
 pub trait Transcriber: Send + Sync {
