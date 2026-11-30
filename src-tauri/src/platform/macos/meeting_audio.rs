@@ -204,6 +204,11 @@ fn event(payload: &[u8]) -> Option<Event> {
         "started" => Some(Event::Started),
         "route" => Some(Event::Route(Route { headphones: flag("headphones"), lid_closed: flag("lidClosed"), built_in_microphone: flag("builtInMicrophone") })),
         "rebuilt" => Some(Event::Rebuilt(channel_named(value["channel"].as_str()?)?)),
+        "input" => {
+            // A name comes from a device (a camera, a headset): bounded, with no control characters.
+            let name: String = value["name"].as_str()?.chars().filter(|c| !c.is_control()).take(80).collect();
+            (!name.is_empty()).then(|| Event::Input { name, followed: flag("followed") })
+        }
         "failed" => {
             let code = match value["code"].as_str()? {
                 "microphoneDenied" => "meetingsMicrophoneDenied",
@@ -275,6 +280,7 @@ mod tests {
         bytes.extend(json(r#"{"event":"route","headphones":true,"lidClosed":true,"builtInMicrophone":true}"#));
         bytes.extend(json(r#"{"event":"processes","list":[{"pid":42,"bundle":"us.zoom.xos","input":true,"output":false}]}"#));
         bytes.extend(json(r#"{"event":"rebuilt","channel":"meeting","reason":"silence"}"#));
+        bytes.extend(json("{\"event\":\"input\",\"name\":\"Brio\\u0007\",\"followed\":true}"));
         bytes.extend(json(r#"{"event":"failed","channel":"microphone","code":"microphoneDenied"}"#));
         bytes.extend(json(r#"{"event":"failed","channel":"meeting","code":"aggregateFailed"}"#));
         bytes.extend(json(r#"{"event":"failed","channel":"meeting","code":"meetingSilent"}"#));
@@ -290,6 +296,7 @@ mod tests {
                 Event::Route(Route { headphones: true, lid_closed: true, built_in_microphone: true }),
                 Event::Processes(vec![AudioProcess { pid: 42, app: "us.zoom.xos".into(), input: true, output: false }]),
                 Event::Rebuilt(Channel::Meeting),
+                Event::Input { name: "Brio".into(), followed: true },
                 Event::Failed(Channel::Microphone, "meetingsMicrophoneDenied"),
                 Event::Failed(Channel::Meeting, FAILED),
                 Event::Failed(Channel::Meeting, "meetingsAudioSilent"),

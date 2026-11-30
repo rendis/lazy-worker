@@ -93,6 +93,8 @@ struct Active {
     /// The program that started it, so the recording ends with its call.
     app: Option<&'static KnownApp>,
     warning: Option<Code>,
+    /// The input device of the microphone, by name, as the capture helper last said.
+    input: Option<(String, bool)>,
     /// The moments that the person marked, in milliseconds on the meeting clock (the time since the recording began).
     marks: Vec<u64>,
     /// Holds the vault open.
@@ -189,6 +191,7 @@ impl Recorder {
             seconds: active.seconds(),
             paused: active.paused.is_some(),
             warning: active.warning,
+            input: active.input.as_ref().map(|(name, _)| name.clone()),
             app: active.app.map(|app| app.name),
             browser: active.app.is_some_and(|app| app.browser),
         })
@@ -344,7 +347,7 @@ impl Recorder {
             return Err(BUSY);
         }
         shared.error = None;
-        shared.recording = Some(Active { id, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, marks: Vec::new(), _guard: guard });
+        shared.recording = Some(Active { id, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, input: None, marks: Vec::new(), _guard: guard });
         drop(shared);
         self.host().changed();
         Ok(())
@@ -631,6 +634,11 @@ impl Engine {
                     self.warn(code);
                 } else if channel == Channel::Microphone {
                     self.recorder.shared.lock().unwrap().error = Some(code);
+                }
+            }
+            Event::Input { name, followed } => {
+                if let Some(active) = self.recorder.shared.lock().unwrap().recording.as_mut() {
+                    active.input = Some((name, followed));
                 }
             }
             Event::Ready | Event::Started | Event::Rebuilt(_) => {}

@@ -106,8 +106,8 @@ func stringProperty(_ object: AudioObjectID, _ selector: AudioObjectPropertySele
     return text.takeRetainedValue() as String
 }
 
-func objects(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> [AudioObjectID] {
-    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+func objects(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     var size: UInt32 = 0
     guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr else { return [] }
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
@@ -138,6 +138,21 @@ func audioProcesses() -> [AudioProcess] {
             input: property(id, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0,
             output: property(id, kAudioProcessPropertyIsRunningOutput, UInt32(0)) != 0)
     }
+}
+
+/// The input device that a program records from now: the first device of `kAudioProcessPropertyDevices` in the input
+/// scope (Core Audio, macOS 14.2, "the devices currently used by the process for input") of a program that matches
+/// `bundles` and runs input. `nil` when none does: the caller then follows the default input device.
+func inputDevice(of bundles: [String]?) -> AudioObjectID? {
+    guard let bundles else { return nil }
+    let own = Set([getpid(), getppid()])
+    for process in audioProcesses() where process.input && !own.contains(process.pid) {
+        guard bundles.contains(where: { process.bundle == $0 || process.bundle.hasPrefix($0 + ".") }) else { continue }
+        if let device = objects(process.id, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput).first(where: { $0 != kAudioObjectUnknown }) {
+            return device
+        }
+    }
+    return nil
 }
 
 /// Calls `change` after the property of an object changes, on the main queue, until `remove` is called.
@@ -251,6 +266,14 @@ final class To16k {
 /// changes the default, and the engine alone would keep the old device. A change of configuration or of the
 /// default device sets it up again.
 final class Microphone {
+    /// The programs whose input device the microphone follows (the person speaks into the one that the meeting program
+    /// uses, which is not always the default), or `nil` to follow the default input device only.
+    private let bundles: [String]?
+    private var device = AudioObjectID(kAudioObjectUnknown)
+    private var follow: DispatchSourceTimer?
+    private var reported = ""
+    init(bundles: [String]?) { self.bundles = bundles }
+
     private var engine = AVAudioEngine()
     private let converter = To16k()
     private var observer: NSObjectProtocol?
@@ -263,10 +286,29 @@ final class Microphone {
         running = true
         install()
         deviceWatch = Watch(system, kAudioHardwarePropertyDefaultInputDevice) { [weak self] in self?.again("deviceChange") }
+        // A program changes its input device while it runs (the person picks another in its settings), and no property
+        // of the system says so, so the choice is read again every two seconds.
+        if bundles != nil {
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + 2, repeating: 2)
+            timer.setEventHandler { [weak self] in
+                guard let self, self.running, self.pending == nil, self.wanted() != self.device else { return }
+                self.again("followedInput")
+            }
+            timer.resume()
+            follow = timer
+        }
+    }
+
+    /// The device to record from: the one that the followed program uses, else the default input.
+    private func wanted() -> AudioObjectID {
+        inputDevice(of: bundles) ?? defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
     }
 
     func stop() {
         running = false
+        follow?.cancel()
+        follow = nil
         deviceWatch?.remove()
         deviceWatch = nil
         pending?.cancel()
@@ -302,9 +344,17 @@ final class Microphone {
         teardown()
         engine = AVAudioEngine()
         let input = engine.inputNode
-        var device = defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
-        if let unit = input.audioUnit, device != kAudioObjectUnknown {
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioObjectID>.size))
+        var chosen = wanted()
+        device = chosen
+        if let unit = input.audioUnit, chosen != kAudioObjectUnknown {
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &chosen, UInt32(MemoryLayout<AudioObjectID>.size))
+        }
+        // Say which input is used (its name, never content), once for each change.
+        let name = String((stringProperty(chosen, kAudioObjectPropertyName) ?? "").prefix(80))
+        let followed = chosen != defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        if !name.isEmpty, reported != "\(name)|\(followed)" {
+            reported = "\(name)|\(followed)"
+            wire.event(["event": "input", "name": name, "followed": followed])
         }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { return fail("microphoneUnavailable") }
@@ -550,7 +600,7 @@ final class Session {
     private func begin(_ current: Int, scope: String, bundles: [String], microphone allowed: Bool) {
         guard current == generation else { return }
         if allowed {
-            let microphone = Microphone()
+            let microphone = Microphone(bundles: scope == "apps" ? bundles : nil)
             microphone.start()
             self.microphone = microphone
         } else {
