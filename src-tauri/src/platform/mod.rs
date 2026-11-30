@@ -94,7 +94,7 @@ pub use install::Install;
 pub use jobs::{Io, Job, Jobs, Run};
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
-pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, Route, Source, SAMPLE_RATE};
+pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, MicrophoneAccess, Route, Source, SAMPLE_RATE};
 pub use meeting_screen::{MeetingScreen, ScreenSession};
 pub use meeting_window::{FloatingWindow, Look, Native};
 pub use meetings::{MeetingSupport, Reason, Support};

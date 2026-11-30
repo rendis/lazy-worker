@@ -177,6 +177,22 @@ fn a_marked_moment_is_kept_in_the_vault_and_needs_a_recording() {
 }
 
 #[test]
+fn grabar_asks_for_the_microphone_from_the_app_once_before_the_helper_starts() {
+    use crate::platform::MicrophoneAccess;
+    let route = Route { headphones: true, lid_closed: false, built_in_microphone: false };
+    let fixture = fixture(fake::MeetingAudio::replay(&[0.0; 16_000], &[0.0; 16_000], route, 20, 1_000_000_000), Settings::default());
+    *fixture.audio.microphone.lock().unwrap() = MicrophoneAccess::NotAsked;
+    fixture.recorder.start(Source::Everything, None).unwrap();
+    assert_eq!(fixture.audio.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(fixture.audio.microphone_access(), MicrophoneAccess::Allowed);
+    // Already allowed (or refused): the person is not asked again.
+    fixture.recorder.stop();
+    wait_for("the recording to end", || fixture.recorder.recording().is_none());
+    fixture.recorder.start(Source::Everything, None).unwrap();
+    assert_eq!(fixture.audio.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
 fn detection_asks_once_for_a_program_that_listens_and_never_for_a_video() {
     let audio = fake::MeetingAudio::scripted(vec![
         // A video in Chrome only plays. Nobody asks.

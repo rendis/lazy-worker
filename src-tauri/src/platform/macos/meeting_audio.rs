@@ -8,7 +8,7 @@
 //!   JSON event. A frame of another kind, or an event this app does not know, is skipped.
 
 use crate::platform::{
-    meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, Route, Source},
+    meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, MeetingAudio, Message, MicrophoneAccess, Route, Source},
     Code,
 };
 use serde_json::Value;
@@ -40,7 +40,54 @@ pub fn adapter() -> Arc<dyn MeetingAudio> {
 
 struct Helper;
 
+/// The microphone permission, asked from this program itself (AVFoundation). The capture helper is attributed to the
+/// app that starts it, so the app must hold the permission (and, under the hardened runtime, the entitlement).
+mod microphone {
+    use super::{Duration, MicrophoneAccess};
+    use block2::RcBlock;
+    use objc2::{msg_send, runtime::{AnyClass, Bool}};
+    use objc2_foundation::NSString;
+    use std::sync::mpsc::channel;
+
+    #[link(name = "AVFoundation", kind = "framework")]
+    extern "C" {
+        static AVMediaTypeAudio: &'static NSString;
+    }
+
+    /// How long a person has to answer the system's question.
+    const ANSWER_WAIT: Duration = Duration::from_secs(120);
+
+    pub fn access() -> MicrophoneAccess {
+        let Some(class) = AnyClass::get(c"AVCaptureDevice") else { return MicrophoneAccess::Allowed };
+        // AVAuthorizationStatus: 0 not determined, 1 restricted, 2 denied, 3 authorized.
+        let status: isize = unsafe { msg_send![class, authorizationStatusForMediaType: AVMediaTypeAudio] };
+        match status {
+            3 => MicrophoneAccess::Allowed,
+            0 => MicrophoneAccess::NotAsked,
+            _ => MicrophoneAccess::Denied,
+        }
+    }
+
+    pub fn request() -> bool {
+        let Some(class) = AnyClass::get(c"AVCaptureDevice") else { return true };
+        let (sender, receiver) = channel();
+        let answer = RcBlock::new(move |granted: Bool| {
+            let _ = sender.send(granted.as_bool());
+        });
+        let _: () = unsafe { msg_send![class, requestAccessForMediaType: AVMediaTypeAudio, completionHandler: &*answer] };
+        receiver.recv_timeout(ANSWER_WAIT).unwrap_or(false)
+    }
+}
+
 impl MeetingAudio for Helper {
+    fn microphone_access(&self) -> MicrophoneAccess {
+        microphone::access()
+    }
+
+    fn request_microphone(&self) -> bool {
+        microphone::request()
+    }
+
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
         let program = std::env::current_exe().map_err(|_| FAILED)?.with_file_name("meeting-capture-helper");
         let mut child = crate::spawn::command(program)

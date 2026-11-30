@@ -1,6 +1,6 @@
 use super::Calls;
 use crate::platform::{
-    meeting_audio::{AudioSession, Channel, Command, Event, MeetingAudio as Intent, Message, Route},
+    meeting_audio::{AudioSession, Channel, Command, Event, MeetingAudio as Intent, Message, MicrophoneAccess, Route},
     Code, SAMPLE_RATE,
 };
 use std::{
@@ -13,6 +13,9 @@ use std::{
 pub struct MeetingAudio {
     script: Mutex<Option<VecDeque<Message>>>,
     pub commands: Arc<Calls<Command>>,
+    /// What the fake system says about the microphone, and how many times the person was asked.
+    pub microphone: Mutex<MicrophoneAccess>,
+    pub asked: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for MeetingAudio {
@@ -23,7 +26,7 @@ impl Default for MeetingAudio {
 
 impl MeetingAudio {
     pub fn scripted(messages: Vec<Message>) -> Self {
-        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default() }
+        Self { script: Mutex::new(Some(messages.into())), commands: Arc::default(), microphone: Mutex::new(MicrophoneAccess::Allowed), asked: Default::default() }
     }
 
     /// Replays two recordings as one session: `chunk_ms` of each channel in turn, on one clock that starts at
@@ -46,6 +49,17 @@ impl MeetingAudio {
 }
 
 impl Intent for MeetingAudio {
+    fn microphone_access(&self) -> MicrophoneAccess {
+        *self.microphone.lock().unwrap()
+    }
+
+    /// The person says yes: the system now allows the microphone.
+    fn request_microphone(&self) -> bool {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.microphone.lock().unwrap() = MicrophoneAccess::Allowed;
+        true
+    }
+
     fn open(&self) -> Result<Box<dyn AudioSession>, Code> {
         let script = self.script.lock().unwrap().take().ok_or("meetingAudioFailed")?;
         Ok(Box::new(Session { script: Mutex::new(script), commands: self.commands.clone() }))

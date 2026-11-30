@@ -30,6 +30,8 @@ struct Fixture {
     naming: Arc<Naming>,
     screen: Arc<fake::MeetingScreen>,
     events: Arc<Mutex<Vec<Event>>>,
+    /// The statuses that the view heard, in order.
+    statuses: Arc<Mutex<Vec<Status>>>,
     warnings: Arc<Mutex<Vec<Code>>>,
     meeting: String,
     _folder: Folder,
@@ -75,14 +77,19 @@ fn fixture(shared_screens: bool, propose_names: bool, script: Vec<Message>) -> F
     screens.set_settings(Arc::new(move || reading.clone()));
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
-    screens.set_events(Arc::new(move |event| sink.lock().unwrap().push(event)));
+    let statuses = Arc::new(Mutex::new(Vec::new()));
+    let said = statuses.clone();
+    screens.set_events(Arc::new(move |event| match event {
+        Event::Screen { status, .. } => said.lock().unwrap().push(status),
+        picture => sink.lock().unwrap().push(picture),
+    }));
     let warnings = Arc::new(Mutex::new(Vec::new()));
     let log = warnings.clone();
     screens.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
     // The recording starts once the watcher has its settings, as in the app, where the settings are set at launch.
     let zoom = detect::KNOWN.iter().find(|app| app.key == "zoom").unwrap();
     let meeting = recorder.start(Source::Apps(zoom.ids()), Some(zoom)).unwrap().id;
-    Fixture { screens, recorder, vault, naming, screen, events, warnings, meeting, _folder: folder }
+    Fixture { screens, recorder, vault, naming, screen, events, statuses, warnings, meeting, _folder: folder }
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
@@ -97,8 +104,10 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_of_it() {
     let f = fixture(true, false, vec![Message::Event(ScreenEvent::Ready), Message::Event(ScreenEvent::Window(Layout::Zoom)), Message::Look(slide()), Message::Picture(cut(1))]);
     wait_for("the picture", || !f.events.lock().unwrap().is_empty());
-    let Event::Picture { meeting, picture } = f.events.lock().unwrap()[0].clone();
+    let Event::Picture { meeting, picture } = f.events.lock().unwrap()[0].clone() else { panic!("a picture") };
     assert_eq!(meeting, f.meeting);
+    // The status line heard that the window of Zoom is followed.
+    assert!(f.statuses.lock().unwrap().contains(&Status::Following { app: Some("zoom") }));
     assert_eq!((picture.id, picture.width, picture.height, picture.mime.as_str()), (1, 4, 2, "image/webp"));
     // The commands: the watch with its programs, then the cut of the frame that the rule kept, cut to the shared area.
     let commands = f.screen.commands.all();
@@ -172,6 +181,9 @@ fn a_missing_permission_is_said_once_and_nothing_is_read() {
     assert!(f.screen.commands.all().iter().all(|command| !matches!(command, Command::Keep { .. })));
     assert!(f.events.lock().unwrap().is_empty());
     assert!(f.vault.read(&f.meeting).unwrap().pictures.is_empty());
+    // The status line says why nothing is read, and the live view reads it when it opens.
+    assert!(f.statuses.lock().unwrap().contains(&Status::Denied));
+    assert_eq!(f.screens.status(&f.meeting), Status::Denied);
     f.recorder.stop();
 }
 

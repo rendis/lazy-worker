@@ -66,6 +66,31 @@ pub const DENIED: Code = "meetingsScreenDenied";
 pub enum Event {
     /// A picture of shared content was kept. The view loads it through the picture scheme.
     Picture { meeting: String, picture: PictureInfo },
+    /// What the watcher does now, for the status line of the live view. It carries no content.
+    Screen { meeting: String, status: Status },
+}
+
+/// What the watcher of the meeting window does, in words the live view can say. Names of programs only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Status {
+    /// No recording, or none that a window could belong to.
+    #[default]
+    Idle,
+    /// "Pantallas compartidas" and "Proponer nombres" are both off in Settings.
+    Off,
+    /// The recording is paused, so nothing is watched.
+    Paused,
+    /// The recording follows no program that has a window to read.
+    Unwatched,
+    /// Looking for the window of the call.
+    Searching,
+    /// The window of this program is followed (`zoom`, `meet`, `teams`, or none when its layout is not known).
+    Following { app: Option<&'static str> },
+    /// The system's Screen Recording permission is missing, so the window cannot be read.
+    Denied,
+    /// The watcher could not start or stopped, and tries again.
+    Failed,
 }
 
 type Events = Arc<dyn Fn(Event) + Send + Sync>;
@@ -80,6 +105,7 @@ pub struct Screens {
     settings: Mutex<Reading>,
     events: Mutex<Events>,
     warn: Mutex<Warn>,
+    status: Mutex<(String, Status)>,
 }
 
 /// What the thread holds for the recording it follows.
@@ -112,6 +138,7 @@ impl Screens {
             settings: Mutex::new(Arc::new(Settings::default)),
             events: Mutex::new(Arc::new(|_| {})),
             warn: Mutex::new(Arc::new(|_| {})),
+            status: Mutex::default(),
         });
         let worker = this.clone();
         thread::Builder::new().name("meeting-screens".into()).spawn(move || worker.run()).ok();
@@ -138,6 +165,24 @@ impl Screens {
         (self.warn.lock().unwrap().clone())(code);
     }
 
+    /// What the watcher does now, for the live view when it opens. Later changes arrive as `Event::Screen`.
+    pub fn status(&self, meeting: &str) -> Status {
+        let held = self.status.lock().unwrap();
+        if held.0 == meeting { held.1.clone() } else { Status::Idle }
+    }
+
+    /// Records the status and says it when it changed.
+    fn publish(&self, meeting: &str, status: Status) {
+        {
+            let mut held = self.status.lock().unwrap();
+            if held.0 == meeting && held.1 == status {
+                return;
+            }
+            *held = (meeting.to_owned(), status.clone());
+        }
+        (self.events.lock().unwrap().clone())(Event::Screen { meeting: meeting.to_owned(), status });
+    }
+
     fn run(self: Arc<Self>) {
         let mut following: Option<Following> = None;
         // The recording that a session failed for, so a broken helper is not started again every half second, and the
@@ -154,6 +199,17 @@ impl Screens {
                 following = None;
             }
             let Some(watch) = want else {
+                // Nothing is watched: say why, for the recording that runs.
+                if let Some(recording) = self.recorder.recording() {
+                    let why = if !settings.shared_screens && !settings.propose_names {
+                        Status::Off
+                    } else if recording.paused {
+                        Status::Paused
+                    } else {
+                        Status::Unwatched
+                    };
+                    self.publish(&recording.id, why);
+                }
                 thread::sleep(TICK);
                 continue;
             };
@@ -161,8 +217,15 @@ impl Screens {
                 match failed.as_ref() {
                     Some((meeting, at)) if *meeting == watch.id && at.elapsed() < retry_after(failures) => thread::sleep(TICK),
                     _ => match self.follow(&watch, &settings) {
-                        Ok(started) => following = Some(started),
+                        Ok(started) => {
+                            // A refusal that the last session met stays said until a window is read.
+                            if self.status(&watch.id) != Status::Denied {
+                                self.publish(&watch.id, Status::Searching);
+                            }
+                            following = Some(started);
+                        }
                         Err(code) => {
+                            self.publish(&watch.id, Status::Failed);
                             if failed.as_ref().is_none_or(|(meeting, _)| *meeting != watch.id) {
                                 self.warn(code);
                                 failures = 0;
@@ -176,6 +239,9 @@ impl Screens {
             };
             if let Some(message) = current.session.receive(TICK) {
                 if matches!(message, Message::Ended) {
+                    if self.status(&current.meeting) != Status::Denied {
+                        self.publish(&current.meeting, Status::Failed);
+                    }
                     failures = if failed.as_ref().is_some_and(|(meeting, _)| *meeting == current.meeting) { failures + 1 } else { 1 };
                     failed = Some((current.meeting.clone(), Instant::now()));
                     following = None;
@@ -184,6 +250,7 @@ impl Screens {
                 if matches!(message, Message::Event(ScreenEvent::Denied)) {
                     // The helper cannot read windows. A grant may need a new process to take effect, so the session ends and the
                     // retry opens a new one; the person is told once.
+                    self.publish(&current.meeting, Status::Denied);
                     if told_denied.as_deref() != Some(current.meeting.as_str()) {
                         self.warn(DENIED);
                         told_denied = Some(current.meeting.clone());
@@ -224,8 +291,20 @@ impl Screens {
 
     fn handle(&self, current: &mut Following, message: Message) {
         match message {
-            Message::Event(ScreenEvent::Window(layout)) => current.layout = Some(layout),
-            Message::Event(ScreenEvent::NoWindow) => current.layout = None,
+            Message::Event(ScreenEvent::Window(layout)) => {
+                current.layout = Some(layout);
+                let app = match layout {
+                    Layout::Zoom => Some("zoom"),
+                    Layout::Meet => Some("meet"),
+                    Layout::Teams => Some("teams"),
+                    Layout::Other => None,
+                };
+                self.publish(&current.meeting, Status::Following { app });
+            }
+            Message::Event(ScreenEvent::NoWindow) => {
+                current.layout = None;
+                self.publish(&current.meeting, Status::Searching);
+            }
             // `run` ends the session on a denial, so it never gets here.
             Message::Event(ScreenEvent::Denied) => {}
             Message::Event(ScreenEvent::Dropped(frame)) => {

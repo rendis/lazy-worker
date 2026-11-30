@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
-import { meetingHelpers, signMeetingHelpers } from "./sign-helpers.mjs";
+import { appEntitlements, meetingHelpers, signMeetingHelpers } from "./sign-helpers.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const identifier = "com.rendis.lazyworker";
@@ -270,6 +270,12 @@ for (const { arch, triple } of targets) {
     const entitlements = run("codesign", ["-d", "--entitlements", "-", "--xml", binary], { quiet: true });
     const loosened = unsafeEntitlements.filter(key => entitlements.includes(key));
     if (loosened.length) fail(`${name} for ${arch} has entitlements that weaken the hardened runtime: ${loosened.join(", ")}.`);
+    // The app holds exactly the microphone entitlement (the capture helper it starts is attributed to it); its helper none.
+    const wanted = name === "lazy-worker" ? appEntitlements.allowed : [];
+    const heldKeys = [...entitlements.matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]).sort();
+    if (JSON.stringify(heldKeys) !== JSON.stringify([...wanted].sort())) {
+      fail(`${name} for ${arch} must hold ${wanted.join(", ") || "no entitlement"}, and holds ${heldKeys.join(", ") || "none"}.`);
+    }
     if (!/minos 12\.0/.test(run("xcrun", ["vtool", "-show-build", binary], { quiet: true }))) {
       fail(`${name} for ${arch} does not target macOS 12.0.`);
     }

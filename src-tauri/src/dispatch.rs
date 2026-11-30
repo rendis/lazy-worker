@@ -152,6 +152,14 @@ impl Origin {
     }
 }
 
+/// A permission of Meetings that has a place in System Settings.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MeetingPermission {
+    Microphone,
+    ScreenRecording,
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "command",
@@ -489,6 +497,8 @@ pub enum Request {
     CopyMeetingText { text: String },
     /// Opens System Settings where the person allows Lazy Worker to record system audio. It changes nothing.
     OpenMeetingAudioSettings,
+    /// Opens System Settings where the person allows the microphone or the screen recording. Only these two, at fixed places.
+    OpenMeetingPrivacySettings { permission: MeetingPermission },
     /// The answer to the prompt that detection shows: record this meeting, or not now.
     AnswerMeetingPrompt { record: bool },
     SaveMeetingsSettings { settings: meetings::Settings },
@@ -781,6 +791,7 @@ impl Request {
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenMeetingAudioSettings
+            | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -1000,6 +1011,7 @@ impl Request {
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenMeetingAudioSettings
+            | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -1229,6 +1241,7 @@ impl Request {
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenMeetingAudioSettings
+            | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
             | Self::SaveMeetingsSettings { .. }
             | Self::SetMeetingEngine { .. }
@@ -1418,6 +1431,7 @@ fn floating_may(request: &Request) -> bool {
             | Request::HideMeetingWindow
             | Request::OpenMeetingInApp { .. }
             | Request::OpenMeetingAudioSettings
+            | Request::OpenMeetingPrivacySettings { .. }
     )
 }
 
@@ -2665,6 +2679,14 @@ async fn run(
         Request::SetMeetingWindow { mode, size } => json(meetings::floating::set_layout(app, mode, size)),
         Request::ShowMeetingWindow => {
             meetings::floating::show(app);
+            Ok(Value::Null)
+        }
+        Request::OpenMeetingPrivacySettings { permission } => {
+            let pane = match permission {
+                MeetingPermission::Microphone => crate::platform::Pane::Microphone,
+                MeetingPermission::ScreenRecording => crate::platform::Pane::ScreenRecording,
+            };
+            app.state::<crate::platform::System>().settings.open(pane)?;
             Ok(Value::Null)
         }
         Request::HideMeetingWindow => {
