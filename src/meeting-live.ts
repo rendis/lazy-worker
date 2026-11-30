@@ -10,10 +10,22 @@
  */
 import type { Message } from "./messages";
 import { collapse, fill, h, icon, setText } from "./dom";
+import { inTiming, still } from "./motion";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 
-/** A line of the transcript, as `meetings::vault::Segment` sends it. A new event with the same id replaces it. */
-export type LiveSegment = { id: number; startMs: number; endMs: number; speaker: string | null; text: string };
+/**
+ * The layers of a line of the transcript: `partial` is what the model reads while the phrase is still being said
+ * (provisional, in memory only), `final` is the phrase as it was written down, and `formatted` is the same phrase after the
+ * engine put punctuation and capitals on it (a mask over the final text).
+ */
+export type Layer = "partial" | "final" | "formatted";
+
+/**
+ * A line of the transcript, as `meetings::vault::Segment` sends it. A new event with the same id replaces it. `original`
+ * is the real text when `text` is the formatted one (a view that is not told keeps the first text it saw as the original).
+ * `slot` and `layer` are set by `LiveModel` for the views, never by the app.
+ */
+export type LiveSegment = { id: number; startMs: number; endMs: number; speaker: string | null; text: string; original?: string; slot?: number; layer?: Layer };
 /** One thing the summary says, with the ids of the lines it comes from. */
 export type LiveItem = { text: string; owner: string | null; due: string | null; sources: number[]; unsourced: boolean };
 export type LiveSummary = {
@@ -60,6 +72,8 @@ export type LiveState = {
 export type TranscriptState = "loading" | "ready" | "behind" | "unavailable" | "done";
 export type TranscriptEvent =
   | { kind: "segments"; meeting: string; segments: LiveSegment[] }
+  /** The words of the phrase that a channel is saying now (provisional): each one replaces the last, and an empty `text` clears it. */
+  | { kind: "partial"; meeting: string; channel: "you" | "others"; speaker: string | null; text: string; sinceMs: number }
   | { kind: "state"; meeting: string; state: TranscriptState };
 export type VoicesEvent = { kind: "voices"; meeting: string; voices: LiveVoices };
 export type PictureEvent = { kind: "picture"; meeting: string; picture: LivePicture } | { kind: "screen"; meeting: string; status: LiveScreen };
@@ -125,6 +139,13 @@ export function turnsOf(segments: Iterable<LiveSegment>): Turn[] {
 
 export type Pass = { format: boolean; running: boolean; final: boolean };
 
+/** The provisional text of a channel: the slot is the place that the phrase keeps on screen until its final text takes it. */
+type Provisional = { slot: number; speaker: string | null; text: string; sinceMs: number };
+
+/** A final line takes the place of the provisional phrase when it starts near it (the phrase starts a little before its first voiced sound). */
+const ADOPT_BEFORE_MS = 1500;
+const ADOPT_AFTER_MS = 2500;
+
 /** Everything a live view shows, merged from the first read and the events. `changed` runs after each change. */
 export class LiveModel {
   meeting: string | null = null;
@@ -149,6 +170,15 @@ export class LiveModel {
   private part: { part: number; of: number } | null = null;
   summaryFailed = false;
   screen: LiveScreen = { state: "idle" };
+  /** The provisional text of each channel, if it shows. Kept in memory only, like everything here. */
+  private partials = new Map<"you" | "others", Provisional>();
+  /** The first text of each line the page saw, so a later text of the same id (formatted) can be told from it. */
+  private firsts = new Map<number, string>();
+  /** The place on screen of a final line that took over a provisional phrase. */
+  private slots = new Map<number, number>();
+  private nextSlot = 0;
+  /** "Ver original": show the real text of the lines that were formatted. */
+  private original = false;
   private listeners = new Set<() => void>();
 
   onChange(listener: () => void): () => void {
@@ -165,6 +195,9 @@ export class LiveModel {
     const next = state.recording?.id ?? null;
     if (next !== this.meeting) {
       this.segments.clear();
+      this.partials.clear();
+      this.firsts.clear();
+      this.slots.clear();
       this.summary = null;
       this.summaryAt = null;
       this.names = new Map();
@@ -179,7 +212,7 @@ export class LiveModel {
     }
     this.meeting = next;
     this.recording = state.recording;
-    for (const segment of state.segments) this.segments.set(segment.id, segment);
+    for (const segment of state.segments) this.keep(segment);
     if (state.summary) {
       this.summary = state.summary;
       this.summaryAt ??= state.summary.updatedAt * 1000;
@@ -226,8 +259,15 @@ export class LiveModel {
     if (event.meeting !== this.meeting && this.meeting !== null) return;
     this.meeting ??= event.meeting;
     if (event.kind === "segments") {
+      this.adopt(event.segments);
       // A line with the same id replaces the raw one (the formatting writes it again).
-      for (const segment of event.segments) this.segments.set(segment.id, segment);
+      for (const segment of event.segments) this.keep(segment);
+    } else if (event.kind === "partial") {
+      if (event.text.trim() === "") this.partials.delete(event.channel);
+      else {
+        const known = this.partials.get(event.channel);
+        this.partials.set(event.channel, { slot: known?.slot ?? --this.nextSlot, speaker: event.channel === "you" ? "you" : event.speaker, text: event.text, sinceMs: event.sinceMs });
+      }
     } else {
       this.transcription = event.state;
     }
@@ -265,8 +305,69 @@ export class LiveModel {
     this.changed();
   }
 
+  /** Stores a line, and remembers the first text of its id: the original of a line that the formatting writes again. */
+  private keep(segment: LiveSegment): void {
+    if (!this.firsts.has(segment.id)) this.firsts.set(segment.id, segment.original ?? segment.text);
+    this.segments.set(segment.id, segment);
+  }
+
+  /**
+   * Final lines that arrive while a channel shows provisional text: the first new line of that channel that starts near
+   * the phrase takes the phrase's place on screen (`slot`), so the text changes layer in place and nothing jumps.
+   */
+  private adopt(segments: readonly LiveSegment[]): void {
+    for (const [channel, partial] of [...this.partials]) {
+      const heir = segments.find(segment => !this.segments.has(segment.id) && (segment.speaker === "you") === (channel === "you")
+        && segment.startMs >= partial.sinceMs - ADOPT_BEFORE_MS && segment.startMs <= partial.sinceMs + ADOPT_AFTER_MS);
+      if (!heir) continue;
+      this.slots.set(heir.id, partial.slot);
+      this.partials.delete(channel);
+    }
+  }
+
+  /** Whether some line was formatted: then "Ver original" has something to show. */
+  get formatted(): boolean {
+    return [...this.segments.values()].some(segment => this.isFormatted(segment));
+  }
+
+  private isFormatted(segment: LiveSegment): boolean {
+    return (segment.original ?? this.firsts.get(segment.id) ?? segment.text) !== segment.text;
+  }
+
+  get showOriginal(): boolean {
+    return this.original;
+  }
+
+  set showOriginal(value: boolean) {
+    if (value === this.original) return;
+    this.original = value;
+    this.changed();
+  }
+
+  /** The lines as the views draw them: the final ones in their layer, and the provisional phrase of each channel after them. */
+  lines(settled = false): LiveSegment[] {
+    const out: LiveSegment[] = [];
+    for (const segment of this.segments.values()) {
+      const formatted = this.isFormatted(segment);
+      const text = formatted && this.original ? segment.original ?? this.firsts.get(segment.id) ?? segment.text : segment.text;
+      out.push({ ...segment, text, slot: this.slots.get(segment.id), layer: formatted && !this.original ? "formatted" : "final" });
+    }
+    if (!settled) {
+      for (const partial of this.partials.values()) {
+        out.push({ id: partial.slot, slot: partial.slot, startMs: partial.sinceMs, endMs: partial.sinceMs + 1, speaker: partial.speaker, text: partial.text, layer: "partial" });
+      }
+    }
+    return out;
+  }
+
+  /** The paragraphs of the transcript, with the provisional phrases. */
   get turns(): Turn[] {
-    return turnsOf(this.segments.values());
+    return turnsOf(this.lines());
+  }
+
+  /** The paragraphs without provisional text: what a quote or a name may cite. */
+  get settledTurns(): Turn[] {
+    return turnsOf(this.lines(true));
   }
 }
 
@@ -340,6 +441,26 @@ const pendingName = (speaker: string | null, names: Names, proposals: ReadonlyMa
 
 /** A voice that has no name yet: the app has a number for it, and the page says "Persona n". */
 const unnamed = (speaker: string | null, names: Names): boolean => speaker !== null && speaker !== "you" && /^v\d+$/.test(speaker) && !names.has(speaker);
+
+/** How much of its color a provisional line keeps (the same number is in `meeting-live.css`). */
+const PARTIAL_OPACITY = 0.6;
+
+/**
+ * Sets the text and the layer of a line in place. The element stays, so the paragraph does not reflow around it and the
+ * scroll position stays; a text that changes fades in from a dip of its own opacity (a provisional text that grows only
+ * dips a little), and a layer that changes fades through the `opacity` transition of the line. The first text of a line shows at once.
+ */
+function swapLine(line: HTMLElement, text: string, layer: Layer): void {
+  const first = line.dataset.layer === undefined;
+  const from = line.dataset.layer;
+  line.dataset.layer = layer;
+  if (line.textContent === text) return;
+  line.textContent = text;
+  if (first || still(line)) return;
+  const base = layer === "partial" ? PARTIAL_OPACITY : 1;
+  const dip = from === layer ? 0.75 : 0.35;
+  line.animate([{ opacity: base * dip }, { opacity: base }], inTiming);
+}
 
 /** The transcript as turns: the speaker on its own line, a colored dot and the name, the words below. */
 export function transcriptDrawer(container: HTMLElement) {
@@ -425,10 +546,10 @@ export function transcriptDrawer(container: HTMLElement) {
         // The lines of a paragraph are inline spans, so a new line appends to the open paragraph and a formatted one
         // replaces its raw one in place. Each keeps its id for the markers, the quotes and the jumps.
         reconcile(
-          element.querySelector<HTMLElement>(".turn-text")!, turn.segments.map((segment, index) => ({ segment, text: turn.texts[index] })), item => String(item.segment.id),
+          element.querySelector<HTMLElement>(".turn-text")!, turn.segments.map((segment, index) => ({ segment, text: turn.texts[index] })), item => String(item.segment.slot ?? item.segment.id),
           () => h("span", { class: "turn-line" }),
           (line, { segment, text }) => {
-            if (line.textContent !== text) line.textContent = text;
+            swapLine(line, text, segment.layer ?? "final");
             // The document of a past meeting finds a cited line by its id.
             line.dataset.segment = String(segment.id);
             line.toggleAttribute("data-marked", options.marked.has(segment.id));
@@ -562,4 +683,29 @@ export function screenWords(screen: LiveScreen, translate: (key: Message) => str
     case "failed": return translate("liveScreenFailed");
     case "idle": return "";
   }
+}
+
+// --- "Ver original" ----------------------------------------------------------------------------------------------------
+
+/**
+ * The toggle of the transcript header that swaps the formatted text for the original one. It stays in its place and
+ * fades in once some line was formatted (`data-shown`), so the header never moves. Both live views use it.
+ */
+export function originalToggle(model: LiveModel, translate: (key: Message) => string) {
+  const root = h("button", { type: "button", class: "live-original", "aria-pressed": "false", "data-shown": "false", inert: true }, h("span", {}, translate("liveOriginal")));
+  root.dataset.tip = translate("liveOriginalTip");
+  root.addEventListener("click", () => {
+    model.showOriginal = !model.showOriginal;
+  });
+  return {
+    root,
+    draw(): void {
+      const shown = model.formatted;
+      root.dataset.shown = String(shown);
+      root.inert = !shown;
+      root.setAttribute("aria-pressed", String(model.showOriginal));
+      setText(root.querySelector("span")!, translate("liveOriginal"));
+      root.dataset.tip = translate("liveOriginalTip");
+    },
+  };
 }

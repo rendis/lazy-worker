@@ -2,7 +2,7 @@ import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, setAttribute, setText } from "./dom";
 import {
-  ago, clock, LiveModel, markedIds, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
+  ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
 import { tabset } from "./tabs";
 import { messages, type Language, type Message } from "./messages";
@@ -160,8 +160,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   });
   const screenLine = h("p", { class: "live-screen", role: "status" }, icon("monitor"), screenText);
   const screenBox = collapse(h("div", { class: "live-screen-row" }, screenLine, screenSettings));
+  // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
+  const original = originalToggle(model, t);
   const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
-    h("h2", { id: "live-transcript-title" }, t("liveTranscript")), scroll, h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
+    h("div", { class: "live-pane-head" }, h("h2", { id: "live-transcript-title" }, t("liveTranscript")), original.root), scroll, h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
@@ -284,6 +286,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     setText(word, t("liveInProgress"));
     setText(timer, clock(seconds()));
     root.dataset.paused = String(!!recording?.paused);
+    original.draw();
     drawTranscript(model.turns, {
       translate: t, names: model.names, marked: markedIds(model.segments.values(), model.marks), proposals: model.proposals,
       onVoice: (turn, head) => {
@@ -291,7 +294,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
         if (!voice || !model.meeting) return;
         voices.open(head, {
           meeting: model.meeting, voice, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
-          proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.turns, voice),
+          proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.settledTurns, voice),
           applied: next => model.voicesEvent({ kind: "voices", meeting: model.meeting!, voices: next }),
         });
       },

@@ -77,3 +77,16 @@
 .live-progress-fill { display: block; height: 100%; width: var(--progress, 0%); border-radius: inherit; background: var(--choice, #9a5946); transition: width var(--motion-move, .24s) ease; }
 .live-progress-bar[hidden], .live-progress-retry[hidden] { display: none; }
 .collapse[data-failed="true"] .live-progress-words { color: var(--pending-color, var(--choice)); }
+
+/* The three layers of a line, in place: what the model reads while the phrase is still said (provisional, dimmed), the
+   phrase as written (normal), and the formatted phrase (normal; the toggle shows the original). A layer change fades
+   through `opacity`; a text change dips from `swapLine` in src/meeting-live.ts, whose `PARTIAL_OPACITY` is this number. */
+.turn-line { transition: opacity var(--motion-glide, .32s) var(--selection-easing, var(--easing, ease)); }
+.turn-line[data-layer="partial"] { opacity: .6; }
+/* "Ver original": it keeps its place in the header and fades in when some line was formatted. */
+.live-pane-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.live-original { flex: none; margin-inline-start: auto; padding: 2px 10px; border: 1px solid var(--line, rgba(128, 128, 128, .35)); border-radius: 999px; background: transparent; color: var(--secondary, inherit); font: inherit; font-size: var(--text-s, 12px); font-weight: 650; cursor: pointer; opacity: 0; visibility: hidden; transition: opacity var(--motion-fast, .16s) ease, visibility 0s linear var(--motion-fast, .16s), background var(--motion-fast, .16s) ease, color var(--motion-fast, .16s) ease; }
+.live-original[data-shown="true"] { opacity: 1; visibility: visible; transition-delay: 0s; }
+.live-original[aria-pressed="true"] { background: var(--choice-wash-strong, rgba(154, 89, 70, .16)); color: var(--text, inherit); border-color: var(--choice, #9a5946); }
+.live-original:focus-visible { outline: 1.5px solid var(--choice, #9a5946); outline-offset: 1px; }
+.float-heading-row .live-original { align-self: center; }

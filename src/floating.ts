@@ -7,7 +7,7 @@ import {
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { fill, h, icon, setText } from "./dom";
 import {
-  ago, clock, LiveModel, markedIds, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState,
+  ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState,
 } from "./meeting-live";
 import { messages, type Language, type Message } from "./messages";
 
@@ -107,6 +107,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   }
 
   const transcript = h("div", { class: "float-transcript", role: "log", "aria-live": "off" });
+  // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
+  const original = originalToggle(model, t);
   const transcriptScroll = h("div", { class: "float-scroll" }, transcript);
   const status = h("p", { class: "float-status", role: "status" });
   const audioSettings = h("button", { type: "button", class: "float-view float-audio-settings", hidden: true }, h("span", {}, t("meetingsAudioSettings")));
@@ -115,7 +117,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch(() => undefined);
   });
   const transcriptColumn = h("section", { class: "float-column", "data-column": "text", "aria-label": t("liveTranscript") },
-    h("h2", { class: "float-heading" }, t("liveTranscript")), transcriptScroll, status, audioSettings);
+    h("div", { class: "float-heading-row" }, h("h2", { class: "float-heading" }, t("liveTranscript")), original.root), transcriptScroll, status, audioSettings);
 
   const summaryBody = h("div", { class: "float-summary" });
   // One button in the summary column, with its words (below), and one in the bar for every mode.
@@ -198,6 +200,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     // The marked lines get their bar.
     const marked = markedIds(model.segments.values(), model.marks);
     drawTranscript(model.turns, { translate: t, names: model.names, marked });
+    original.draw();
     if (following) toBottom();
     const note = warning();
     setText(status, note);
