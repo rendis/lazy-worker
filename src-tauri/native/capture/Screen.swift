@@ -327,7 +327,7 @@ final class ScreenWatcher {
                 }
                 self.listFailed = false
                 let candidates = content.windows.filter { window in
-                    window.windowLayer == 0 && window.frame.width >= 300 && window.frame.height >= 200 && window.owningApplication.map { app in
+                    window.windowLayer == 0 && window.isOnScreen && onDisplay(frame: window.frame, onScreen: window.isOnScreen, displays: content.displays.map { $0.frame }) && window.frame.width >= 300 && window.frame.height >= 200 && window.owningApplication.map { app in
                         self.bundles.contains { app.bundleIdentifier == $0 || app.bundleIdentifier.hasPrefix($0 + ".") }
                     } == true
                 }
@@ -363,7 +363,26 @@ final class ScreenWatcher {
         }
     }
 
+    /// The window is on screen right now, with a frame that meets a display. `SCContentFilter(desktopIndependentWindow:)`
+    /// asserts and ends the helper for a window that is not (Teams keeps hidden ones), and a window can leave between
+    /// the list and the filter, so each filter is built after this check, read from the window server.
+    private func stillOnScreen(_ window: SCWindow) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window.windowID) as? [[String: Any]], let info = list.first,
+              let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }) else { return false }
+        let onScreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return false }
+        return onDisplay(frame: bounds, onScreen: onScreen, displays: ids.prefix(Int(count)).map { CGDisplayBounds($0) })
+    }
+
     private func begin(_ window: SCWindow) {
+        guard stillOnScreen(window) else {
+            // Forgotten, so that the next look finds a window that is there.
+            self.window = nil
+            wire.event(["event": "nowindow"])
+            return
+        }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let configuration = SCStreamConfiguration()
         let size = pixelSize(of: filter, window: window)
@@ -466,6 +485,7 @@ final class ScreenWatcher {
     func read() {
         work.async {
             guard self.running, let window = self.window, !self.readingNow else { return }
+            guard self.stillOnScreen(window) else { return }
             self.readingNow = true
             let layout = self.layout
             let configuration = SCStreamConfiguration()

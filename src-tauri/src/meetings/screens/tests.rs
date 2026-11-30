@@ -264,3 +264,9 @@ fn the_picture_scheme_answers_from_memory_with_no_store_and_only_the_main_window
     f.vault.lock();
     assert_eq!(respond(&f.vault, "main", &path).status(), StatusCode::NOT_FOUND);
 }
+
+#[test]
+fn a_helper_that_keeps_failing_is_tried_less_often() {
+    let waits: Vec<u64> = (1..=7).map(|failures| retry_after(failures).as_secs()).collect();
+    assert_eq!(waits, vec![30, 60, 120, 240, 300, 300, 300]);
+}
