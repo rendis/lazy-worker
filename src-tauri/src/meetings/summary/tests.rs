@@ -258,3 +258,20 @@ fn the_summary_that_the_vault_keeps_has_no_key_of_a_service() {
     let stored = json!(f.vault.read(&id).unwrap().summary).to_string();
     assert!(!stored.contains("sk-test"));
 }
+
+#[test]
+fn a_too_long_call_is_asked_again_with_half_the_window_until_it_fits() {
+    let mut tried = Vec::new();
+    let fitted = shrinking(40_000, |budget| {
+        tried.push(budget);
+        if budget > 12_000 { Err(crate::meetings::engine::TOO_LONG) } else { Ok(budget) }
+    });
+    assert_eq!((fitted, tried), (Ok(10_000), vec![40_000, 20_000, 10_000]));
+    // Windows too small to be of use end the retries.
+    let mut calls = 0;
+    let none: Result<(), Code> = shrinking(9_000, |_| {
+        calls += 1;
+        Err(crate::meetings::engine::TOO_LONG)
+    });
+    assert_eq!((none, calls), (Err(crate::meetings::engine::TOO_LONG), 2));
+}

@@ -9,7 +9,12 @@
 //!   `https://api.openai.com/auth` claim.
 //! - Copilot, GitHub's device flow (https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps):
 //!   `POST {github}/login/device/code`, then `POST {github}/login/oauth/access_token` until the person finishes. It uses Lazy
-//!   Worker's own OAuth app (`COPILOT_CLIENT_ID`); while that is empty the plan shows "needs setup".
+//!   Worker's own GitHub App (`COPILOT_CLIENT_ID`), because "Copilot Requests" is a permission of GitHub Apps
+//!   (docs.litellm.ai/docs/providers/github_copilot); while that is empty the plan shows "needs setup". The user token of a
+//!   GitHub App ends after 8 hours and comes with a refresh token that works once
+//!   (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens):
+//!   it is renewed before it ends, with the client id only (no secret after a device flow), and the new refresh token is saved
+//!   at once.
 //!
 //! The tokens are in the login Keychain (`SecretStore`, service `SERVICE`), and in memory while the app runs. They never go to
 //! a log, an argument, an environment, a file or the webview. The webview sees the code the person types, and nothing else.
@@ -35,8 +40,10 @@ use zeroize::Zeroize;
 pub const SERVICE: &str = "com.rendis.lazyworker.meetings-plan";
 /// The public client of the Codex sign-in, as LiteLLM's ChatGPT provider uses it (`litellm/llms/chatgpt/common_utils.py`).
 pub const CHATGPT_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-/// Lazy Worker's own GitHub OAuth app, with device flow on and the Copilot Requests permission.
-/// TODO(owner): register the app on GitHub and put its client id here. Empty means "needs setup" in the picker.
+/// Lazy Worker's own GitHub App (not an OAuth App): "Enable Device Flow" on, organization permission "Copilot Requests" set to
+/// read-only, "Expire user authorization tokens" left on, and no callback URL or webhook needed.
+/// TODO(owner): register the GitHub App, and put its client id here. Empty means "needs setup" in the picker. An organization
+/// owner approves the permission on the app's installation.
 pub const COPILOT_CLIENT_ID: &str = "";
 
 pub const NEEDS_SETUP: Code = "meetingsPlanNeedsSetup";
@@ -176,6 +183,8 @@ pub struct Plans {
     secrets: Arc<dyn SecretStore>,
     endpoints: Endpoints,
     inner: Mutex<Inner>,
+    /// One renewal at a time: a refresh token works once, so two calls that use the same one would lose the sign-in.
+    renewing: Mutex<()>,
 }
 
 fn account(plan: Plan) -> &'static str {
@@ -195,7 +204,7 @@ impl Plans {
     }
 
     pub fn with(secrets: Arc<dyn SecretStore>, endpoints: Endpoints) -> Arc<Self> {
-        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()) })
+        Arc::new(Self { secrets, endpoints, inner: Mutex::new(Inner::default()), renewing: Mutex::new(()) })
     }
 
     pub fn chatgpt_api(&self) -> String {
@@ -220,10 +229,12 @@ impl Plans {
         inner.stored.get(account(plan)).cloned().flatten()
     }
 
+    /// Keeps the sign-in in memory first, then in the Keychain. When the Keychain refuses, the session still works with the
+    /// new tokens, because the old refresh token is already used.
     fn save(&self, plan: Plan, stored: Stored) -> Result<(), Code> {
-        let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&stored).map_err(|_| FAILED)?);
-        self.secrets.set(Self::name(plan), &bytes)?;
+        let bytes = serde_json::to_vec(&stored).map(zeroize::Zeroizing::new).map_err(|_| FAILED);
         self.inner.lock().unwrap().stored.insert(account(plan), Some(stored));
+        self.secrets.set(Self::name(plan), &bytes?)?;
         Ok(())
     }
 
@@ -256,39 +267,72 @@ impl Plans {
     pub fn token(&self, plan: Plan) -> Result<Token, Code> {
         let stored = self.load(plan).ok_or(SIGNED_OUT)?;
         if stored.expires_at != 0 && now() + SKEW >= stored.expires_at {
-            self.refresh(plan)?;
+            self.refresh(plan, Some(&stored.access))?;
             return self.load(plan).map(Token).ok_or(SIGNED_OUT);
         }
         Ok(Token(stored))
     }
 
-    /// Renews the token of a plan. A refusal of the refresh token ends the sign-in: the person signs in again. A failure of
-    /// the network keeps it.
-    pub fn refresh(&self, plan: Plan) -> Result<(), Code> {
+    /// Renews the token of a plan, after the service refused `rejected` (or when it ends). The renewals go one at a time, and
+    /// one that finds the token already changed does nothing, so a refresh token is used once. A refusal of the refresh
+    /// token ends the sign-in: the person signs in again. A failure of the network keeps it.
+    pub fn refresh(&self, plan: Plan, rejected: Option<&str>) -> Result<(), Code> {
+        let _one_at_a_time = self.renewing.lock().unwrap();
         let stored = self.load(plan).ok_or(SIGNED_OUT)?;
-        let refresh = match (plan, &stored.refresh) {
-            (Plan::Chatgpt, Some(refresh)) => refresh.clone(),
-            // GitHub's token does not expire: a refusal of it means the person revoked it.
-            _ => {
-                self.forget(plan);
-                return Err(SIGNED_OUT);
-            }
+        if rejected.is_some_and(|used| used != stored.access) {
+            return Ok(());
+        }
+        let Some(refresh) = stored.refresh.clone() else {
+            // A token with no refresh token cannot be renewed: the service refused it, so it was revoked.
+            self.forget(plan);
+            return Err(SIGNED_OUT);
         };
         let client = upstream_client(None, CALL).map_err(|_| FAILED)?;
+        let renewed = match plan {
+            Plan::Chatgpt => self.renew_chatgpt(&client, &refresh, &stored)?,
+            Plan::Copilot => self.renew_copilot(&client, &refresh, &stored)?,
+        };
+        // A Keychain that refuses leaves the tokens in memory for this session.
+        let _ = self.save(plan, renewed);
+        Ok(())
+    }
+
+    fn renew_chatgpt(&self, client: &reqwest::blocking::Client, refresh: &str, stored: &Stored) -> Result<Stored, Code> {
         let url = upstream_target(&self.endpoints.chatgpt_auth, "/oauth/token", None).map_err(|_| FAILED)?;
         let body = json!({"client_id": CHATGPT_CLIENT_ID, "grant_type": "refresh_token", "refresh_token": refresh, "scope": "openid profile email"});
         let response = client.post(url).json(&body).send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
         match response.status().as_u16() {
             200..=299 => {}
-            400 | 401 | 403 => {
-                self.forget(plan);
+            // `invalid_grant` and its kin: the refresh token is gone. Any other status leaves the sign-in as it is.
+            400 | 401 => {
+                self.forget(Plan::Chatgpt);
                 return Err(SIGNED_OUT);
             }
             _ => return Err(FAILED),
         }
         let tokens = read_json(response)?;
-        let renewed = chatgpt_tokens(&tokens, Some(&stored)).ok_or(FAILED)?;
-        self.save(plan, renewed)
+        chatgpt_tokens(&tokens, Some(stored)).ok_or(FAILED)
+    }
+
+    /// GitHub's refresh of a user token of a GitHub App: the client id, and no secret after a device flow. It answers 200 with
+    /// an `error` field when the refresh token is not good (`bad_refresh_token`).
+    fn renew_copilot(&self, client: &reqwest::blocking::Client, refresh: &str, stored: &Stored) -> Result<Stored, Code> {
+        let url = upstream_target(&self.endpoints.github, "/login/oauth/access_token", None).map_err(|_| FAILED)?;
+        let body = json!({"client_id": self.endpoints.copilot_client_id, "grant_type": "refresh_token", "refresh_token": refresh});
+        let response = client.post(url).header("accept", "application/json").json(&body).send().map_err(|error| if error.is_timeout() { TIMEOUT } else { UNREACHABLE })?;
+        if !response.status().is_success() {
+            return Err(FAILED);
+        }
+        let body = read_json(response)?;
+        match body.get("error").and_then(Value::as_str) {
+            Some("bad_refresh_token") => {
+                self.forget(Plan::Copilot);
+                return Err(SIGNED_OUT);
+            }
+            Some(_) => return Err(FAILED),
+            None => {}
+        }
+        github_tokens(&body, Some(stored)).ok_or(FAILED)
     }
 
     /// Starts the sign-in of a plan. The call returns the code that the person types; a thread waits for them to finish. A
@@ -390,10 +434,11 @@ impl Plans {
 
     fn chatgpt_poll(&self, client: &reqwest::blocking::Client, code: &DeviceCode) -> Result<Poll, Code> {
         let url = upstream_target(&self.endpoints.chatgpt_auth, "/api/accounts/deviceauth/token", None).map_err(|_| FAILED)?;
-        let response = client.post(url).json(&json!({"device_auth_id": code.device, "user_code": code.user_code})).send().map_err(|_| UNREACHABLE)?;
+        // A look that fails on a bad connection is only a look: the next one comes, until the code ends.
+        let Ok(response) = client.post(url).json(&json!({"device_auth_id": code.device, "user_code": code.user_code})).send() else { return Ok(Poll::Pending) };
         match response.status().as_u16() {
-            // The person has not finished.
-            403 | 404 => return Ok(Poll::Pending),
+            // The person has not finished, or the service is busy.
+            403 | 404 | 429 | 500..=599 => return Ok(Poll::Pending),
             200..=299 => {}
             _ => return Err(SIGN_IN_FAILED),
         }
@@ -435,10 +480,13 @@ impl Plans {
     fn copilot_poll(&self, client: &reqwest::blocking::Client, code: &DeviceCode) -> Result<Poll, Code> {
         let url = upstream_target(&self.endpoints.github, "/login/oauth/access_token", None).map_err(|_| FAILED)?;
         let body = json!({"client_id": self.endpoints.copilot_client_id, "device_code": code.device, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"});
-        let response = client.post(url).header("accept", "application/json").json(&body).send().map_err(|_| UNREACHABLE)?;
+        let Ok(response) = client.post(url).header("accept", "application/json").json(&body).send() else { return Ok(Poll::Pending) };
+        if response.status().as_u16() == 429 || response.status().is_server_error() {
+            return Ok(Poll::Pending);
+        }
         let body = read_json(response)?;
-        if let Some(token) = text(&body, "access_token") {
-            return Ok(Poll::Done(Stored { access: token, refresh: None, expires_at: 0, account_id: None }));
+        if let Some(stored) = github_tokens(&body, None) {
+            return Ok(Poll::Done(stored));
         }
         match body.get("error").and_then(Value::as_str) {
             Some("authorization_pending") => Ok(Poll::Pending),
@@ -515,6 +563,16 @@ fn claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// The tokens of a GitHub answer. A GitHub App's user token ends after `expires_in` seconds and has a refresh token. An app
+/// without expiry gives neither, and its token does not end (`expires_at` 0). A renewal with no new refresh token keeps the
+/// old one.
+fn github_tokens(body: &Value, before: Option<&Stored>) -> Option<Stored> {
+    let access = text(body, "access_token")?;
+    let expires_at = body.get("expires_in").and_then(Value::as_u64).map_or(0, |seconds| now() + seconds);
+    let refresh = text(body, "refresh_token").or_else(|| before.and_then(|stored| stored.refresh.clone()));
+    Some(Stored { access, refresh, expires_at, account_id: None })
 }
 
 fn account_id(token: &str) -> Option<String> {
