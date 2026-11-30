@@ -22,7 +22,7 @@ use objc2::{
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSPanel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use std::sync::{atomic::AtomicBool, Arc};
+use std::sync::{atomic::AtomicBool, Arc, Mutex};
 
 define_class!(
     // SAFETY: a panel that never becomes key or main; AppKit's main-thread model is kept. Its one field repeats the
@@ -47,17 +47,41 @@ define_class!(
 );
 
 /// Makes `window` a `MeetingPanel` when that is safe: an object may change its class only to one of the same instance
-/// size. It answers whether it did; otherwise the window keeps tao's class and only gets the style.
+/// size. It answers the class the window had, or `None` when it did not change: then the window keeps tao's class and
+/// only gets the style.
 ///
 /// SAFETY: runs on the main thread with a live window that no other thread uses.
-unsafe fn into_panel(window: &NSWindow) -> bool {
+unsafe fn into_panel(window: &NSWindow) -> Option<&'static AnyClass> {
     let panel = MeetingPanel::class();
     let object: &AnyObject = window.as_ref();
     if object.class().instance_size() != panel.instance_size() {
-        return false;
+        return None;
     }
-    AnyObject::set_class(object, panel);
-    true
+    Some(AnyObject::set_class(object, panel))
+}
+
+/// Gives `window` the class it had before `into_panel`, as `tauri-nspanel`'s `to_window` does before a close: tao
+/// releases the window at its close, and AppKit must not release it a second time.
+///
+/// SAFETY: as `into_panel`; `original` is the class that `into_panel` answered for this window.
+unsafe fn out_of_panel(window: &NSWindow, original: &AnyClass) {
+    let object: &AnyObject = window.as_ref();
+    if object.class().instance_size() == original.instance_size() {
+        AnyObject::set_class(object, original);
+    }
+    window.setReleasedWhenClosed(false);
+}
+
+/// Runs AppKit calls so that an Objective-C exception becomes an error code, never an abort of the app (Rust cannot
+/// unwind through the callback that tao runs on the main thread).
+fn guarded<T>(run: impl FnOnce() -> Result<T, Code> + std::panic::UnwindSafe) -> Result<T, Code> {
+    match objc2::exception::catch(run) {
+        Ok(result) => result,
+        Err(exception) => {
+            eprintln!("An AppKit call of the meeting window raised: {exception:?}");
+            Err(FAILED)
+        }
+    }
 }
 
 const FAILED: Code = "floatingWindowFailed";
@@ -73,20 +97,60 @@ pub fn with_native(window: &tauri::WebviewWindow, run: impl FnOnce(Native) + Sen
 }
 
 pub fn adapter() -> Arc<dyn FloatingWindow> {
-    Arc::new(Appkit)
+    Arc::new(Appkit { original: Mutex::new(None) })
 }
 
-struct Appkit;
+/// The window that became a panel (its address) and the class it had.
+struct Appkit {
+    original: Mutex<Option<(usize, usize)>>,
+}
 
 impl FloatingWindow for Appkit {
     fn float(&self, native: Native) -> Result<Look, Code> {
+        guarded(std::panic::AssertUnwindSafe(|| self.dress(native)))
+    }
+
+    fn present(&self, native: Native, visible: bool) -> Result<(), Code> {
+        guarded(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: as in `dress`.
+            let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
+            if visible {
+                // Orders the window to the front without making it key and without activating the app.
+                window.orderFrontRegardless();
+            } else {
+                window.orderOut(None);
+            }
+            Ok(())
+        }))
+    }
+
+    fn restore(&self, native: Native) -> Result<(), Code> {
+        guarded(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: as in `dress`.
+            let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
+            let original = self.original.lock().unwrap().take();
+            if let Some((_, class)) = original.filter(|(address, _)| *address == native.window as usize) {
+                // SAFETY: `class` came from `into_panel` for this window, which is alive.
+                unsafe { out_of_panel(window, &*(class as *const AnyClass)) };
+            }
+            Ok(())
+        }))
+    }
+}
+
+impl Appkit {
+    fn dress(&self, native: Native) -> Result<Look, Code> {
         // SAFETY: the pointers come from a live Tauri window that the caller keeps alive, and this runs on the main
         // thread. Each message goes to a live AppKit object with the types that AppKit declares.
         unsafe {
             let window = native.window.cast::<NSWindow>().as_ref().ok_or(FAILED)?;
             let web = native.view.cast::<NSView>().as_ref().ok_or(FAILED)?;
             let _: () = msg_send![window, setRestorable: false];
-            let panel = into_panel(window);
+            let original = into_panel(window);
+            let panel = original.is_some();
+            if let Some(class) = original {
+                *self.original.lock().unwrap() = Some((native.window as usize, class as *const AnyClass as usize));
+            }
             window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
             window.setCollectionBehavior(
                 window.collectionBehavior()
@@ -106,18 +170,6 @@ impl FloatingWindow for Appkit {
             window.invalidateShadow();
             Ok(look)
         }
-    }
-
-    fn present(&self, native: Native, visible: bool) -> Result<(), Code> {
-        // SAFETY: as in `float`.
-        let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
-        if visible {
-            // Orders the window to the front without making it key and without activating the app.
-            window.orderFrontRegardless();
-        } else {
-            window.orderOut(None);
-        }
-        Ok(())
     }
 }
 
@@ -156,5 +208,46 @@ mod tests {
     fn the_panel_class_has_the_size_of_the_window_class() {
         assert_eq!(NSPanel::class().instance_size(), NSWindow::class().instance_size());
         assert_eq!(MeetingPanel::class().superclass(), Some(NSPanel::class()));
+    }
+
+    /// A window that became a panel gets its class back, and the round trip leaves it a plain `NSWindow`.
+    #[test]
+    fn the_class_swap_round_trips() {
+        // SAFETY: a window that this test makes and keeps to itself; it is never shown.
+        unsafe {
+            // AppKit makes windows on the main thread only; a test thread gets an exception, and the test ends there.
+            let made = objc2::exception::catch(|| {
+                let alloc: Allocated<NSWindow> = msg_send![NSWindow::class(), alloc];
+                let frame = objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), objc2_foundation::NSSize::new(10.0, 10.0));
+                let window: Retained<NSWindow> = msg_send![
+                    alloc,
+                    initWithContentRect: frame,
+                    styleMask: NSWindowStyleMask::Borderless,
+                    backing: 2usize,
+                    defer: true
+                ];
+                window
+            });
+            let Ok(window) = made else { return };
+            let original = into_panel(&window).expect("the sizes match");
+            assert_eq!(original, NSWindow::class());
+            assert_eq!(AnyObject::class(window.as_ref()), MeetingPanel::class());
+            out_of_panel(&window, original);
+            assert_eq!(AnyObject::class(window.as_ref()), NSWindow::class());
+            assert!(!window.isReleasedWhenClosed());
+        }
+    }
+
+    #[test]
+    fn an_objective_c_exception_becomes_a_code() {
+        let result: Result<(), Code> = guarded(|| {
+            // SAFETY: `NSArray` raises for an index out of range; the guard catches it.
+            unsafe {
+                let array: Retained<AnyObject> = msg_send![AnyClass::get(c"NSArray").unwrap(), array];
+                let _: *mut AnyObject = msg_send![&*array, objectAtIndex: 3usize];
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(FAILED));
     }
 }

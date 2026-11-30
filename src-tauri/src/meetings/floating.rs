@@ -362,6 +362,12 @@ pub fn protect(app: &AppHandle, protect: bool) {
 /// Closes the window.
 pub fn close(app: &AppHandle) {
     if let Some(window) = window(app) {
+        // The window gets its own class back first, as `tauri-nspanel`'s `to_window` does before the close; both
+        // messages run in order on the thread that owns windows.
+        let system = app.state::<platform::System>().floating_window.clone();
+        with_native(&window, move |native| {
+            let _ = system.restore(native);
+        });
         let _ = window.destroy();
     }
     let floating = state(app);

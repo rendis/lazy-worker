@@ -38,4 +38,8 @@ pub trait FloatingWindow: Send + Sync {
     /// Shows or hides the window without taking focus and without bringing the app forward. Call it from the thread
     /// that owns windows.
     fn present(&self, window: Native, visible: bool) -> Result<(), Code>;
+
+    /// Gives the window back to the framework as it made it, so that closing it is the ordinary close. Call it from
+    /// the thread that owns windows, right before the window closes.
+    fn restore(&self, window: Native) -> Result<(), Code>;
 }

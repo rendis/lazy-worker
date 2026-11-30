@@ -371,6 +371,10 @@ impl FloatingWindow for Unsupported {
     fn present(&self, _: Native, _: bool) -> Result<(), Code> {
         Err(UNSUPPORTED)
     }
+
+    fn restore(&self, _: Native) -> Result<(), Code> {
+        Err(UNSUPPORTED)
+    }
 }
 
 impl ScreenCover for Unsupported {
