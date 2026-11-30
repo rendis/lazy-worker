@@ -407,9 +407,9 @@ export type VoiceReading = {
   enough: number;
   error: string | null;
   inputs: VoiceInput[];
-  /** The input in use (`null`: the system's default). */
+  /** The input in use (`null`: none chosen, nothing open). */
   device: string | null;
-  /** The input that the person chose is gone, so the default is in use. */
+  /** The input that the person chose is gone, so nothing is open until they choose another. */
   gone: boolean;
 };
 export type ActivityAccessibility = "granted" | "required" | "unsupported" | "unavailable";
@@ -2231,8 +2231,13 @@ export const desktop = {
     if (native) return !!(await call<{ enrolled: boolean }>("getMyMeetingVoice")).enrolled;
     return previewMyVoice.enrolled;
   },
-  /** Opens the microphone of the window on this input (`null`: the default), or changes it. It stays open until `closeMyMeetingVoice`. */
-  async openMyMeetingVoice(device: string | null): Promise<void> {
+  /** The inputs that can record, listed without opening one: no audio is heard, and no microphone indicator lights. */
+  async listMyMeetingVoiceInputs(): Promise<VoiceInput[]> {
+    if (native) return call("listMyMeetingVoiceInputs");
+    return previewVoiceInputs;
+  },
+  /** Opens the microphone of the window on this input, or changes it. It stays open until `closeMyMeetingVoice`. The default is never assumed. */
+  async openMyMeetingVoice(device: string): Promise<void> {
     if (native) return call("openMyMeetingVoice", { device });
     if (!previewMyVoice.open) {
       previewMyVoice.started = Date.now();
@@ -2276,6 +2281,7 @@ export const desktop = {
     const since = (Date.now() - (previewMyVoice.started ?? Date.now())) / 1000;
     const shared = { ...base, device: previewMyVoice.device, gone: previewMyVoice.gone };
     if (since < 1) return { ...shared, state: "asking" };
+    if (previewMyVoice.device === null) return { ...shared, state: "ready" };
     if (previewMyVoice.device === "desk") return { ...shared, state: "failed", error: "meetingsMicrophoneUnavailable" };
     const wave = 0.3 + 0.3 * Math.abs(Math.sin(since * 3));
     if (previewMyVoice.recording === undefined) return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };

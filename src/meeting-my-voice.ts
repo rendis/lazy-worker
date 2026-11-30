@@ -1,6 +1,7 @@
 import { desktop, type VoiceInput, type VoiceReading } from "./desktop";
 import { collapse, fill, h, icon, labels, note, setText, tipped } from "./dom";
 import { messages, type Message } from "./messages";
+import { startingInput } from "./voice-input";
 import { mountWindow } from "./windows";
 
 /**
@@ -88,6 +89,11 @@ export function mountMyVoice(host: Host) {
   const start = document.getElementById("meetings-myvoice-start") as HTMLButtonElement;
   const done = document.getElementById("meetings-myvoice-done") as HTMLButtonElement;
   const startText = start.querySelector<HTMLElement>("span")!;
+  // The tip says why Start is off while no microphone is chosen, so the button sits in a wrapper that carries it.
+  const startParent = start.parentElement!;
+  const startNext = start.nextSibling;
+  const startTip = tipped(start, "");
+  startParent.insertBefore(startTip, startNext);
 
   // One element for the progress of a reading: what it does, how many seconds, and a bar that turns green when there is
   // enough speech to finish (the mark is where that happens).
@@ -124,12 +130,18 @@ export function mountMyVoice(host: Host) {
 
   let listed = "";
   let goneName = "";
-  /** Shows the inputs that can record, and the one in use. The list changes only when an input comes or goes. */
+  /** The remembered input was already missing when the window opened (no microphone was open to say so). */
+  let goneStated = false;
+  /** The inputs the app listed when the window opened, before any microphone is open. */
+  let known: VoiceInput[] = [];
+  /** Shows the inputs that can record, and the one in use (none: the placeholder). The list changes only when an input comes or goes. */
   function showInputs(now: VoiceReading): void {
-    const key = JSON.stringify(now.inputs);
+    const inputs = now.inputs.length > 0 ? now.inputs : known;
+    const key = JSON.stringify(inputs) + t("meetingsVoiceChoose");
     if (key !== listed) {
       listed = key;
-      input.replaceChildren(h("option", { value: "" }, t("meetingsVoiceDefaultInput")), ...now.inputs.map(entry => h("option", { value: entry.id }, entry.name)));
+      const placeholder = h("option", { value: "", disabled: "", hidden: "" }, t("meetingsVoiceChoose"));
+      input.replaceChildren(placeholder, ...inputs.map(entry => h("option", { value: entry.id }, entry.name)));
     }
     const wanted = now.device ?? "";
     if (input.value !== wanted && [...input.options].some(option => option.value === wanted)) input.value = wanted;
@@ -150,15 +162,15 @@ export function mountMyVoice(host: Host) {
     level.style.setProperty("--level", String(listening ? Math.min(1, Math.max(0, now.level)) : 0));
     meter.setAttribute("aria-valuenow", String(Math.round((listening ? now.level : 0) * 100)));
 
-    // The chosen input is gone: say so once, and forget the choice so the next reading starts on the default.
+    // The chosen input is gone: say so once, and forget the choice so nothing is preselected next time.
     if (now.gone && goneName === "") {
       const last = remembered();
       goneName = last?.name ?? "";
       // Only a choice that is not in the list is forgotten, never one the person just made.
       if (last && !now.inputs.some(entry => entry.id === last.id)) remember(null);
     }
-    if (!now.gone) goneName = "";
-    notice.set(now.gone ? fill(t("meetingsVoiceGone"), { name: goneName || "?" }) : "");
+    if (!now.gone && !goneStated) goneName = "";
+    notice.set(now.gone || goneStated ? fill(t("meetingsVoiceGone"), { name: goneName || "?" }) : "");
 
     progressBox.set(busy);
     if (busy) {
@@ -189,7 +201,12 @@ export function mountMyVoice(host: Host) {
       button.toggleAttribute("data-off", !on);
       button.inert = !on;
     }
-    start.disabled = state === "asking" || !host.enabled();
+    const unchosen = input.value === "";
+    start.disabled = state === "asking" || !host.enabled() || unchosen;
+    // The tip only exists while Start is off for want of a microphone.
+    if (unchosen && visible.start.includes(state)) startTip.setAttribute("data-tip", t("meetingsVoiceChooseFirst"));
+    else startTip.removeAttribute("data-tip");
+    startTip.toggleAttribute("data-off", !visible.start.includes(state));
     finish.disabled = !(recording && now.speech >= enough);
     setText(startText, t(failure ? "meetingsVoiceAgain" : "meetingsVoiceStart"));
   }
@@ -212,8 +229,8 @@ export function mountMyVoice(host: Host) {
     }
   }
 
-  /** Opens the microphone on the input in use (the remembered one the first time) and watches it until the window closes. */
-  function listen(device: string | null): void {
+  /** Opens the microphone on this input and watches it until the window closes. */
+  function listen(device: string): void {
     desktop.openMyMeetingVoice(device).then(() => {
       stopWatching();
       timer = window.setInterval(() => void watch(), WATCH_EVERY);
@@ -244,11 +261,12 @@ export function mountMyVoice(host: Host) {
   });
 
   input.addEventListener("change", () => {
-    const choice = input.value === "" ? null : { id: input.value, name: input.selectedOptions[0]?.textContent ?? "" };
-    remember(choice);
+    if (input.value === "") return;
+    remember({ id: input.value, name: input.selectedOptions[0]?.textContent ?? "" });
     goneName = "";
+    goneStated = false;
     // Also after a microphone that failed: it opens again on the new input, and the window watches it again.
-    listen(choice?.id ?? null);
+    listen(input.value);
   });
   cancel.addEventListener("click", () => void desktop.cancelMyMeetingVoice().catch((error: unknown) => host.fail(error)));
   finish.addEventListener("click", () => void desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error)));
@@ -256,7 +274,7 @@ export function mountMyVoice(host: Host) {
   start.addEventListener("click", () => {
     // A microphone that failed is opened again; one that is open starts the reading.
     if (!reading || reading.state === "failed" || reading.state === "idle") {
-      listen(remembered()?.id ?? null);
+      if (input.value !== "") listen(input.value);
       return;
     }
     desktop.startMyMeetingVoice().catch((error: unknown) => {
@@ -268,9 +286,30 @@ export function mountMyVoice(host: Host) {
   record.addEventListener("click", () => {
     reading = undefined;
     goneName = "";
+    goneStated = false;
+    known = [];
+    input.value = "";
     show();
-    dialog.open(record, start);
-    listen(remembered()?.id ?? null);
+    dialog.open(record, input);
+    // The inputs are listed without opening one. Only the input the person chose before, if it is still there, opens.
+    desktop.listMyMeetingVoiceInputs().then(list => {
+      if (!dialog.isOpen()) return;
+      known = list;
+      const first = startingInput(list, remembered());
+      if (first.kind === "gone") {
+        goneName = first.name;
+        goneStated = true;
+        remember(null);
+      }
+      show();
+      if (first.kind === "use") {
+        input.value = first.input.id;
+        listen(first.input.id);
+      }
+    }).catch((error: unknown) => {
+      reading = { ...emptyReading, state: "failed", error: typeof error === "string" ? error : null };
+      show();
+    });
   });
 
   // --- The state -----------------------------------------------------------------------------------------------------
