@@ -40,6 +40,15 @@ npm run tauri -- build --target x86_64-apple-darwin --bundles app
 
 Use `aarch64-apple-darwin` to build for Apple silicon. Find the app under `src-tauri/target/<target>/release/bundle/macos/`.
 
+Tauri signs every helper in the bundle again without its entitlements. That removes the sandbox of the two model helpers of Meetings (the app then refuses them) and the microphone entitlement of the capture helper. After a local bundle, sign them with their own entitlements, then the app (`scripts/sign-helpers.mjs`, ad hoc by default; the release command does the same with the Developer ID):
+
+```sh
+node scripts/sign-helpers.mjs "src-tauri/target/<target>/release/bundle/macos/Lazy Worker.app"
+codesign -d --entitlements - --xml "<app>/Contents/MacOS/meetings-models"   # app-sandbox only; the capture helper holds device.audio-input only
+```
+
+`com.apple.security.device.audio-input` is a resource-access entitlement, not one that loosens the hardened runtime: macOS needs it to let a hardened program use the microphone. The release command allows exactly these entitlements and no other on the helpers.
+
 Local macOS builds use an ad-hoc signature for testing. Distribution requires its own signing and notarization setup.
 
 macOS may keep an Accessibility entry enabled after an ad-hoc update even when it no longer matches the installed app. If Activity reports a permission error while Lazy Worker is enabled, select its entry in Accessibility and click **−**. Click **+**, choose `/Applications/Lazy Worker.app`, and enable it again. Use a stable signing identity for builds that need their permission to survive updates. Test the packaged build on the actual Intel Mac before claiming Monterey support for a release.
@@ -57,7 +66,7 @@ Run it on a clean `main`. It does these steps in order and stops at the first on
 1. Checks the branch, the tools, the signing identity, both Rust targets, and that the updater key matches the last release.
 2. Runs the build and the tests.
 3. Sets the version in the five files that hold it and commits.
-4. Builds Apple silicon and Intel with Developer ID, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target.
+4. Builds Apple silicon and Intel with Developer ID, signs the three Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target.
 5. Notarizes and staples each app.
 6. Packages each one as a notarized disk image and a ZIP for manual installation. The disk image opens on a window with Miga, the app, and the Applications folder; its picture and layout are in `scripts/disk-image`. It also packages each one as a signed `.app.tar.gz` for the updater, with `latest.json` and `SHA256SUMS.txt`.
 7. Rehearses the update: installs the last published release in a scratch folder and updates it with the real Tauri updater.
