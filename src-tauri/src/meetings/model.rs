@@ -11,6 +11,27 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= ID_MAX && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
+/// A pending item of a meeting, from its summary or written by the person. `sources` are ids of transcript segments.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Task {
+    pub text: String,
+    pub owner: Option<String>,
+    /// The date as the summary or the person wrote it, such as `10 ene`.
+    pub due: Option<String>,
+    pub done: bool,
+    pub sources: Vec<u64>,
+    pub unsourced: bool,
+}
+
+impl Task {
+    /// Bounds on what the webview sends: one line of text, a few sources.
+    fn valid(&self) -> bool {
+        let line = |text: &str| text.len() <= 600 && !text.chars().any(char::is_control);
+        !self.text.is_empty() && line(&self.text) && self.owner.as_deref().is_none_or(line) && self.due.as_deref().is_none_or(line) && self.sources.len() <= 12
+    }
+}
+
 /// One meeting as a line of the library.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +48,8 @@ pub struct Item {
     pub people: Vec<String>,
     /// Something waits for the person, such as voices without a name.
     pub waiting: bool,
+    /// The pending items of the meeting: the dashboard lists the open ones.
+    pub tasks: Vec<Task>,
 }
 
 /// A folder of the user's own tree. `parent` is the id of another folder, or none at the top.
@@ -45,6 +68,32 @@ pub struct Library {
     pub meetings: Vec<Item>,
     pub folders: Vec<Folder>,
     pub tags: Vec<String>,
+}
+
+impl Folder {
+    /// A tree that the webview sends: bounded, names of one line, parents that exist, and no cycle.
+    pub fn validate_tree(folders: &[Folder]) -> Result<(), &'static str> {
+        use std::collections::HashSet;
+        let ids: HashSet<&str> = folders.iter().map(|folder| folder.id.as_str()).collect();
+        let named = folders.iter().all(|folder| valid_id(&folder.id) && !folder.name.trim().is_empty() && folder.name.len() <= 200 && !folder.name.chars().any(char::is_control));
+        let parents = folders.iter().all(|folder| folder.parent.as_deref().is_none_or(|parent| ids.contains(parent) && parent != folder.id));
+        if folders.len() > 500 || ids.len() != folders.len() || !named || !parents {
+            return Err("badRequest");
+        }
+        // Every folder reaches the top within as many steps as there are folders, or it is in a cycle.
+        let up = |folder: &Folder| folder.parent.as_deref().and_then(|parent| folders.iter().find(|other| other.id == parent));
+        for folder in folders {
+            let (mut current, mut steps) = (folder, 0);
+            while let Some(parent) = up(current) {
+                steps += 1;
+                if steps > folders.len() {
+                    return Err("badRequest");
+                }
+                current = parent;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The filters behind the funnel icon. Every field narrows the list.
@@ -66,7 +115,15 @@ pub struct Change {
     pub title: Option<String>,
     pub folder: Option<String>,
     pub tags: Option<Vec<String>>,
+    pub people: Option<Vec<String>>,
     pub notes: Option<String>,
+    /// The summary as the person edited it: rich text (Tiptap JSON). The model never replaces it. Empty goes back to the
+    /// model's summary.
+    pub summary_doc: Option<String>,
+    /// The pending items as the person edited them. The model's next summary leaves them as they are.
+    pub tasks: Option<Vec<Task>>,
+    /// The person asked for the summary again: the edits go, and the items come from the model's summary.
+    pub reset_summary: bool,
 }
 
 impl Change {
@@ -76,7 +133,10 @@ impl Change {
         let ok = self.title.as_deref().is_none_or(line)
             && self.folder.as_deref().is_none_or(|folder| folder.is_empty() || valid_id(folder))
             && self.tags.as_ref().is_none_or(|tags| tags.len() <= 50 && tags.iter().all(|tag| !tag.is_empty() && line(tag)))
-            && self.notes.as_ref().is_none_or(|notes| notes.len() <= 1_000_000);
+            && self.people.as_ref().is_none_or(|people| people.len() <= 50 && people.iter().all(|person| !person.is_empty() && line(person)))
+            && self.notes.as_ref().is_none_or(|notes| notes.len() <= 1_000_000)
+            && self.summary_doc.as_ref().is_none_or(|doc| doc.len() <= 1_000_000)
+            && self.tasks.as_ref().is_none_or(|tasks| tasks.len() <= 200 && tasks.iter().all(Task::valid));
         if ok { Ok(()) } else { Err("badRequest") }
     }
 }

@@ -258,6 +258,7 @@ impl Recorder {
             waiting: false,
             summary_only: false,
             title_auto: true,
+            ..Meta::default()
         };
         let id = self.vault.create_meeting(meta.clone())?;
         let mut shared = self.shared.lock().unwrap();

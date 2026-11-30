@@ -18,6 +18,7 @@
 pub mod capture;
 pub mod detect;
 pub mod engine;
+pub mod export;
 pub mod floating;
 pub mod model;
 pub mod models;
@@ -319,6 +320,18 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
             readable(controller)?.keep_only_summary(&meeting)?;
             Ok(Value::Null)
         }
+        SaveMeetingFolders { folders } => {
+            model::Folder::validate_tree(&folders)?;
+            readable(controller)?.put_folders(folders)?;
+            Ok(Value::Null)
+        }
+        CopyMeeting { id: meeting, language } => {
+            id(&meeting)?;
+            let vault = readable(controller)?;
+            let meeting = vault.read(&meeting)?;
+            crate::clipboard::write_concealed(&export::summary_markdown(&meeting, language))?;
+            Ok(Value::Null)
+        }
         // S7: voices.
         ListMeetingVoices => json(Vec::<Value>::new()),
         RenameMeetingVoice { id: voice, name } => {
@@ -338,6 +351,26 @@ pub fn run(request: Request, controller: &Controller) -> Result<Value, &'static 
         }
         _ => Err("badRequest"),
     }
+}
+
+/// "Exportar": asks where in the system's save dialog, then writes the meeting there as Markdown. The file leaves the
+/// vault, and the webview has warned the person before it asks. A dialog that is cancelled answers `null`.
+pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str, language: export::Language) -> Result<Value, &'static str> {
+    use tauri_plugin_dialog::DialogExt;
+    if !controller.lock().map_err(|_| "workerUnavailable")?.meetings.state().supported {
+        return Err(UNSUPPORTED);
+    }
+    let vault = readable(controller)?;
+    let meeting = vault.read(id)?;
+    let folder = meeting.item.folder.as_ref().and_then(|folder| vault.list(&model::Filter::default()).ok()?.folders.into_iter().find(|known| &known.id == folder)).map(|folder| folder.name);
+    let name: String = meeting.item.title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(80).collect();
+    let name = if name.trim().is_empty() { "meeting".to_owned() } else { name.trim().to_owned() };
+    let Some(path) = app.dialog().file().set_file_name(format!("{name}.md")).add_filter("Markdown", &["md"]).blocking_save_file() else {
+        return Ok(Value::Null);
+    };
+    let path = path.into_path().map_err(|_| "badRequest")?;
+    std::fs::write(path, export::markdown(&meeting, folder.as_deref(), language, !meeting.summary_only)).map_err(|_| "saveFailed")?;
+    Ok(Value::Bool(true))
 }
 
 /// The recorder of a device that supports meetings.

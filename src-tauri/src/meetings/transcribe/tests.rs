@@ -130,7 +130,7 @@ fn null_files() -> Files {
 
 pub(super) fn meeting(vault: &Vault) -> String {
     vault
-        .create_meeting(Meta { title: "t".into(), started_at: 0, seconds: 0, app: None, folder: None, tags: vec![], people: vec![], waiting: false, summary_only: false, title_auto: false })
+        .create_meeting(Meta { title: "t".into(), started_at: 0, seconds: 0, app: None, folder: None, tags: vec![], people: vec![], waiting: false, summary_only: false, title_auto: false, ..Meta::default() })
         .unwrap()
 }
 
