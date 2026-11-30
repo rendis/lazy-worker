@@ -208,7 +208,7 @@ fn a_meeting_that_runs_gets_a_running_summary_on_request_and_a_final_one_at_the_
         chat_reply(&if live { r#"{"decisions": [{"text": "provisional", "sources": [1]}]}"#.to_owned() } else { ANSWER.to_owned() })
     });
     through_service(&f, &service);
-    f.rig.settings.lock().unwrap().live_summary_minutes = 0;
+    f.rig.settings.lock().unwrap().live_summary_seconds = 0;
     let id = meeting(&f, &transcript());
     let at = |state: &'static str| transcribe::Event::State { meeting: id.clone(), state };
     f.summaries.observe(&at("loading"));
@@ -237,7 +237,7 @@ fn the_formatting_is_a_mask_stored_apart_and_a_line_that_changed_its_words_stays
         Ok("[1] You: Hola a todos, empezamos.\n[2] Person 1: Hello everyone, welcome to the meeting.\n- uno".into())
     });
     f.rig.settings.lock().unwrap().format.engine = Choice::Local;
-    f.rig.settings.lock().unwrap().live_summary_minutes = 0;
+    f.rig.settings.lock().unwrap().live_summary_seconds = 0;
     f.rig.models.pretend_local();
     let lines = vec![segment(1, "you", "hola a todos empezamos"), segment(2, "v1", "bienvenidos a la reunión"), segment(3, "you", "primer punto")];
     let id = meeting(&f, &lines);
@@ -266,7 +266,7 @@ fn formatting_runs_with_a_service_through_its_own_profile_and_citations_stay_on_
     {
         let mut settings = f.rig.settings.lock().unwrap();
         settings.format = settings.summary.clone();
-        settings.live_summary_minutes = 0;
+        settings.live_summary_seconds = 0;
     }
     let lines = vec![segment(1, "you", "hola a todos empezamos"), segment(2, "v1", "bienvenidos")];
     let id = meeting(&f, &lines);

@@ -133,8 +133,8 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn period(minutes: u32) -> Option<Duration> {
-    (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
+fn period(seconds: u32) -> Option<Duration> {
+    (seconds > 0).then(|| Duration::from_secs(u64::from(seconds)))
 }
 
 impl Summaries {
@@ -293,7 +293,7 @@ impl Summaries {
                 let mut state = track.state.lock().unwrap();
                 (std::mem::take(&mut state.request), state.last_summary.elapsed(), state.segments.keys().any(|id| !state.summarized.contains(id)))
             };
-            if request || (fresh && period(settings.live_summary_minutes).is_some_and(|every| since >= every)) {
+            if request || (fresh && period(settings.live_summary_seconds).is_some_and(|every| since >= every)) {
                 self.state(meeting, "running", "working", None);
                 self.stage(meeting, "running")("sending", None);
                 match self.running(meeting, track, &settings) {

@@ -343,6 +343,19 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             models.download(model)?;
             Ok(Value::Null)
         }
+        PauseMeetingModel { model } => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.models().pause(model);
+            Ok(Value::Null)
+        }
+        CancelMeetingModel { model } => {
+            controller.lock().map_err(|_| "workerUnavailable")?.meetings.models().cancel(model);
+            Ok(Value::Null)
+        }
+        DeleteMeetingModel { model } => {
+            let models = controller.lock().map_err(|_| "workerUnavailable")?.meetings.models();
+            models.delete(model)?;
+            Ok(Value::Null)
+        }
         // The vault. Every call that opens it runs with no lock of the app held: Touch ID can take a while.
         UnlockMeetings => {
             let (vault, settings) = vault_of(controller)?;

@@ -154,6 +154,8 @@ pub const LOCAL_BYTES: u64 = 8_031_237_344;
 pub enum ModelStatus {
     Missing,
     Downloading,
+    /// Stopped by the person; the unfinished file stays, and Resume goes on from it.
+    Paused,
     Ready,
 }
 
@@ -166,6 +168,8 @@ pub struct ModelState {
     pub bytes: u64,
     /// How much of it has arrived, while it downloads.
     pub done: u64,
+    /// What the files of the model take on this disk now, unfinished ones included.
+    pub disk: u64,
     /// Why the last download failed, as a message key.
     pub error: Option<&'static str>,
 }

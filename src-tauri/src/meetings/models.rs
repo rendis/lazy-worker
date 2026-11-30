@@ -25,12 +25,12 @@ use super::model::{ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
 use crate::platform::{meeting_screen::ScreenModels, Code, ModelFiles};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicU8, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -46,6 +46,10 @@ pub const BUSY: Code = "meetingsModelBusy";
 const STALL: Duration = Duration::from_secs(30);
 /// How many times one file asks again for the rest after a cut connection.
 const RETRIES: u32 = 5;
+/// What a running download is asked to do (`AtomicU8` of `Shared::running`): go on, pause (keep the part), or cancel (delete it).
+const GO: u8 = 0;
+const PAUSE: u8 = 1;
+const CANCEL: u8 = 2;
 
 /// A file that the app needs, and where it comes from.
 pub struct Item {
@@ -190,7 +194,9 @@ fn total(kind: ModelKind) -> u64 {
 #[derive(Default)]
 struct Shared {
     /// What the running download is for, and the bytes it has moved. One download runs at a time.
-    running: Option<(ModelKind, Arc<AtomicU64>)>,
+    running: Option<(ModelKind, Arc<AtomicU64>, Arc<AtomicU8>)>,
+    /// Downloads that the person paused: their `.part` files stay, and Resume asks the host for the rest.
+    paused: HashSet<ModelKind>,
     failed: HashMap<ModelKind, Code>,
     /// Files that passed the hash check, with the size and time they had then. A change makes the check run again.
     verified: HashMap<PathBuf, (u64, SystemTime)>,
@@ -231,11 +237,13 @@ impl ModelStore {
     fn model_state(&self, shared: &Shared, kind: ModelKind) -> ModelState {
         let bytes = total(kind);
         let (status, done) = match &shared.running {
-            Some((running, done)) if *running == kind => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(bytes)),
+            Some((running, done, _)) if *running == kind => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(bytes)),
             _ if self.has(kind) => (ModelStatus::Ready, bytes),
+            _ if shared.paused.contains(&kind) => (ModelStatus::Paused, self.parts(kind).min(bytes)),
             _ => (ModelStatus::Missing, 0),
         };
-        ModelState { name: name(kind), status, bytes, done, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
+        let disk = items(kind).iter().map(|item| fs::metadata(self.path(item)).map_or(0, |meta| meta.len())).sum::<u64>() + self.parts(kind);
+        ModelState { name: name(kind), status, bytes, done, disk, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
     }
 
     pub fn state(&self) -> Models {
@@ -243,32 +251,95 @@ impl ModelStore {
         Models { transcription: self.model_state(&shared, ModelKind::Transcription), local: self.model_state(&shared, ModelKind::Local), embedding: self.model_state(&shared, ModelKind::Embedding), screens: self.model_state(&shared, ModelKind::Screens) }
     }
 
+    /// The bytes that unfinished downloads of `kind` hold on disk.
+    fn parts(&self, kind: ModelKind) -> u64 {
+        items(kind).iter().map(|item| fs::metadata(self.path(item).with_extension("part")).map_or(0, |meta| meta.len())).sum()
+    }
+
+    /// Asks the running download of `kind` to stop and keep what it has, so Resume goes on from there.
+    pub fn pause(&self, kind: ModelKind) {
+        if let Some((running, _, stop)) = &self.shared.lock().unwrap().running {
+            if *running == kind {
+                stop.store(PAUSE, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Stops the download of `kind`, running or paused, and deletes what it had written.
+    pub fn cancel(&self, kind: ModelKind) {
+        let mut shared = self.shared.lock().unwrap();
+        if let Some((running, _, stop)) = &shared.running {
+            if *running == kind {
+                stop.store(CANCEL, Ordering::Relaxed);
+                return;
+            }
+        }
+        shared.paused.remove(&kind);
+        shared.failed.remove(&kind);
+        self.remove_parts(kind);
+    }
+
+    fn remove_parts(&self, kind: ModelKind) {
+        for item in items(kind) {
+            let _ = fs::remove_file(self.path(item).with_extension("part"));
+        }
+    }
+
+    /// Deletes the files of a model to free the space. A model that downloads is cancelled first.
+    pub fn delete(&self, kind: ModelKind) -> Result<(), Code> {
+        let mut shared = self.shared.lock().unwrap();
+        if shared.running.as_ref().is_some_and(|(running, _, _)| *running == kind) {
+            return Err(BUSY);
+        }
+        shared.paused.remove(&kind);
+        self.remove_parts(kind);
+        for item in items(kind) {
+            let path = self.path(item);
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    shared.verified.remove(&path);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return Err(DOWNLOAD_FAILED),
+            }
+        }
+        Ok(())
+    }
+
     /// Starts the download of the models of `kind` in the background. The state shows its progress. A download
     /// that fails leaves its code in the state until the next one starts.
     pub fn download(self: &Arc<Self>, kind: ModelKind) -> Result<(), Code> {
         let missing: Vec<&'static Item> = items(kind).iter().copied().filter(|item| !self.present(item)).collect();
-        let done = Arc::new(AtomicU64::new(0));
+        let (done, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU8::new(GO)));
         {
             let mut shared = self.shared.lock().unwrap();
             if shared.running.is_some() {
                 return Err(BUSY);
             }
             shared.failed.remove(&kind);
-            shared.running = Some((kind, done.clone()));
+            shared.paused.remove(&kind);
+            shared.running = Some((kind, done.clone(), stop.clone()));
         }
         let this = self.clone();
         thread::spawn(move || {
-            let result = missing.iter().try_for_each(|item| this.fetch(item, &done));
+            let result = missing.iter().try_for_each(|item| this.fetch(item, &done, &stop));
             let mut shared = this.shared.lock().unwrap();
             shared.running = None;
-            if let Err(code) = result {
-                shared.failed.insert(kind, code);
+            match (stop.load(Ordering::Relaxed), result) {
+                (PAUSE, Err(_)) => {
+                    shared.paused.insert(kind);
+                }
+                (CANCEL, _) => this.remove_parts(kind),
+                (_, Err(code)) => {
+                    shared.failed.insert(kind, code);
+                }
+                _ => {}
             }
         });
         Ok(())
     }
 
-    fn fetch(&self, item: &Item, done: &AtomicU64) -> Result<(), Code> {
+    fn fetch(&self, item: &Item, done: &AtomicU64, stop: &AtomicU8) -> Result<(), Code> {
         crate::preferences::prepare(&self.dir).map_err(|_| DOWNLOAD_FAILED)?;
         let target = self.path(item);
         if let Some(folder) = target.parent() {
@@ -284,8 +355,9 @@ impl ModelStore {
                 let mut retries = 0;
                 loop {
                     let before = fs::metadata(&part).map_or(0, |meta| meta.len());
-                    match download_to(&client, item.url, &part, item.size, item.sha256, done) {
+                    match download_to(&client, item.url, &part, item.size, item.sha256, done, stop) {
                         Ok(()) => break,
+                        Err(code) if stop.load(Ordering::Relaxed) != GO => return Err(code),
                         Err(code) if retries < RETRIES => {
                             retries += 1;
                             if fs::metadata(&part).map_or(0, |meta| meta.len()) <= before && retries > 1 {
@@ -301,7 +373,7 @@ impl ModelStore {
                 // The archive is small: it is read whole, checked, and the member written.
                 let mut response = client.get(item.url).send().and_then(|response| response.error_for_status()).map_err(|_| DOWNLOAD_FAILED)?;
                 let mut bytes = Vec::with_capacity(archive.size as usize);
-                (&mut Counting { inner: &mut response, done }).take(archive.size + 1).read_to_end(&mut bytes).map_err(|_| DOWNLOAD_FAILED)?;
+                (&mut Counting { inner: &mut response, done, stop }).take(archive.size + 1).read_to_end(&mut bytes).map_err(|_| DOWNLOAD_FAILED)?;
                 check(&bytes, archive.size, archive.sha256)?;
                 let member = extract(&bytes, archive.member)?;
                 write_checked(&mut member.as_slice(), &part, item.size, item.sha256, false)?;
@@ -407,10 +479,15 @@ fn client() -> Result<reqwest::blocking::Client, Code> {
 struct Counting<'a, R> {
     inner: R,
     done: &'a AtomicU64,
+    stop: &'a AtomicU8,
 }
 
 impl<R: Read> Read for Counting<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        // Not `Interrupted`: `read_to_end` would read on.
+        if self.stop.load(Ordering::Relaxed) != GO {
+            return Err(io::Error::other("the download was stopped"));
+        }
         let read = self.inner.read(buffer)?;
         self.done.fetch_add(read as u64, Ordering::Relaxed);
         Ok(read)
@@ -492,7 +569,7 @@ fn write_checked(reader: &mut impl Read, part: &Path, size: u64, sha256: &str, r
 
 /// One attempt to bring `url` into `part`: from the byte where the part ends, when the host honors `Range`. Counts the
 /// bytes that arrive in `done`.
-fn download_to(client: &reqwest::blocking::Client, url: &str, part: &Path, size: u64, sha256: &str, done: &AtomicU64) -> Result<(), Code> {
+fn download_to(client: &reqwest::blocking::Client, url: &str, part: &Path, size: u64, sha256: &str, done: &AtomicU64, stop: &AtomicU8) -> Result<(), Code> {
     let mut have = fs::metadata(part).map_or(0, |meta| meta.len());
     if have > size {
         let _ = fs::remove_file(part);
@@ -517,7 +594,7 @@ fn download_to(client: &reqwest::blocking::Client, url: &str, part: &Path, size:
         }
         _ => return Err(DOWNLOAD_FAILED),
     };
-    write_checked(&mut Counting { inner: &mut response, done }, part, size, sha256, resumed)
+    write_checked(&mut Counting { inner: &mut response, done, stop }, part, size, sha256, resumed)
 }
 
 /// The first byte that a `206` answer holds (`Content-Range: bytes 100-199/200`).
@@ -660,10 +737,10 @@ mod tests {
         let sha = hex(&Sha256::digest(&body));
         let (address, host) = serve(body.clone(), true, Some(1_200_000), 2);
         let (client, done) = (test_client(), AtomicU64::new(0));
-        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &done).is_err(), "the connection was cut");
+        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &done, &AtomicU8::new(GO)).is_err(), "the connection was cut");
         let kept = fs::metadata(&part).unwrap().len();
         assert!(kept > 0 && kept < body.len() as u64, "the part stays: {kept}");
-        assert_eq!(download_to(&client, &address, &part, body.len() as u64, &sha, &done), Ok(()));
+        assert_eq!(download_to(&client, &address, &part, body.len() as u64, &sha, &done, &AtomicU8::new(GO)), Ok(()));
         assert_eq!(fs::read(&part).unwrap(), body);
         assert_eq!(host.join().unwrap(), vec![None, Some(kept)], "the second request asks from where the part ends");
         assert_eq!(done.load(Ordering::Relaxed), body.len() as u64, "the counter holds each byte once");
@@ -678,14 +755,14 @@ mod tests {
         let sha = hex(&Sha256::digest(&body));
         let (address, host) = serve(body.clone(), false, Some(400_000), 2);
         let (client, done) = (test_client(), AtomicU64::new(0));
-        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &done).is_err());
-        assert_eq!(download_to(&client, &address, &part, body.len() as u64, &sha, &done), Ok(()));
+        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &done, &AtomicU8::new(GO)).is_err());
+        assert_eq!(download_to(&client, &address, &part, body.len() as u64, &sha, &done, &AtomicU8::new(GO)), Ok(()));
         assert_eq!(fs::read(&part).unwrap(), body, "the whole file, not the old bytes and the new ones");
         host.join().unwrap();
         // A part that came from another file: the end hash refuses the whole and deletes it.
         fs::write(&part, vec![7u8; 1_000]).unwrap();
         let (address, host) = serve(body.clone(), true, None, 1);
-        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &AtomicU64::new(0)).is_err());
+        assert!(download_to(&client, &address, &part, body.len() as u64, &sha, &AtomicU64::new(0), &AtomicU8::new(GO)).is_err());
         assert!(!part.exists());
         host.join().unwrap();
         let _ = fs::remove_dir_all(dir);
@@ -753,5 +830,39 @@ mod tests {
         assert!(store.embedding_ready());
         assert_eq!(store.state().embedding.status, ModelStatus::Ready);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_paused_download_keeps_its_part_and_cancel_deletes_it() {
+        let dir = folder("pause");
+        let store = ModelStore::new(dir.clone());
+        let part = store.path(&EMBEDDING).with_extension("part");
+        fs::create_dir_all(part.parent().unwrap()).unwrap();
+        fs::write(&part, b"0123456789").unwrap();
+        store.shared.lock().unwrap().paused.insert(ModelKind::Embedding);
+        let state = store.state().embedding;
+        assert_eq!((state.status, state.done, state.disk), (ModelStatus::Paused, 10, 10));
+        store.cancel(ModelKind::Embedding);
+        assert!(!part.exists());
+        let state = store.state().embedding;
+        assert_eq!((state.status, state.done, state.disk), (ModelStatus::Missing, 0, 0));
+        // A model that is not there deletes without error; the part of another model stays.
+        fs::create_dir_all(store.path(&SPEECH).parent().unwrap()).unwrap();
+        fs::write(store.path(&SPEECH).with_extension("part"), b"x").unwrap();
+        assert_eq!(store.delete(ModelKind::Embedding), Ok(()));
+        assert!(store.path(&SPEECH).with_extension("part").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_download_that_is_asked_to_stop_reads_no_more() {
+        let (done, stop) = (AtomicU64::new(0), AtomicU8::new(GO));
+        let mut reader = Counting { inner: Cursor::new(vec![1u8; 100]), done: &done, stop: &stop };
+        let mut buffer = [0u8; 10];
+        assert_eq!(reader.read(&mut buffer).unwrap(), 10);
+        stop.store(PAUSE, Ordering::Relaxed);
+        let mut reader = Counting { inner: Cursor::new(vec![1u8; 100]), done: &done, stop: &stop };
+        assert!(reader.read(&mut buffer).is_err());
+        assert_eq!(done.load(Ordering::Relaxed), 10);
     }
 }
