@@ -1,0 +1,10 @@
+{
+  "request": "Keep everything exactly the same. Change only the macOS menu bar at the top left: replace the bold app name 'Lazy Worker' and its menus with the bold app name 'Videollamada' followed by 'Archivo', 'Edición', 'Ver', 'Ventana', 'Ayuda'.",
+  "edit": "/Users/rendis/Projects/Workshop/open source/lazy-worker/.claude/worktrees/meetings-poc/docs/design/redesign/cristal/04-flotante.png",
+  "select": null,
+  "references": [],
+  "size": null,
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-11-30T19:10:41"
+}
