@@ -6,7 +6,7 @@
 .record-button:disabled .lucide { fill: currentColor; color: inherit; }
 
 .meetings-shown { display: grid; gap: var(--space-s); }
-.meetings-card { max-width: var(--view-width); --tab-panel-height: 0px; padding: 14px 20px 8px; }
+.meetings-card { --tab-panel-height: 0px; padding: 14px 20px 8px; }
 .meetings-panel { padding-top: 2px; }
 
 /* A row with its note under its name, as in the mockups. */
