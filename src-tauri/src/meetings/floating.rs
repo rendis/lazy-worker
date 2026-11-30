@@ -596,6 +596,8 @@ struct Live {
     recording: Option<Recording>,
     window: WindowState,
     segments: Vec<Segment>,
+    /// The formatted text of lines, apart from the real text (a view shows it in place and keeps the real text).
+    formatted: Vec<super::vault::Formatted>,
     summary: Option<Value>,
     marks: Vec<u64>,
     notes: String,
@@ -616,11 +618,11 @@ pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static 
     };
     let window = window_state(app);
     let Some(current) = recording else {
-        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), summary: None, marks: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default() }).map_err(|_| "workerUnavailable");
+        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default() }).map_err(|_| "workerUnavailable");
     };
     let meeting = vault.read(&current.id)?;
     let screen = screens.status(&current.id);
-    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen })
+    serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, formatted: meeting.formatted, summary: meeting.summary, marks: meeting.marks, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen })
         .map_err(|_| "workerUnavailable")
 }
 

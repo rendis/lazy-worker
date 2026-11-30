@@ -1,5 +1,5 @@
 /** A sample meeting for the browser preview of the floating window and the live view. The app never reads this. */
-import type { LiveItem, LiveSegment, LiveSummary } from "./meeting-live";
+import type { FormattedLine, LiveItem, LiveSegment, LiveSummary } from "./meeting-live";
 
 /** A line and the second of the meeting at which it arrives. `you` is the microphone, `v1` and the rest are voices. */
 const script: { at: number; speaker: string | null; text: string }[] = [
@@ -18,7 +18,7 @@ const script: { at: number; speaker: string | null; text: string }[] = [
 
 const item = (text: string, sources: number[], extra: Partial<LiveItem> = {}): LiveItem => ({ text, owner: null, due: null, sources, unsourced: false, ...extra });
 
-/** How long after a line is final that the formatting writes it again (the sample plays the three layers of a live transcript). */
+/** How long after a line is final that the formatting writes its text (the sample plays the three layers of a live transcript). */
 export const FORMAT_DELAY_MS = 2500;
 
 /** The phrase as the model writes it down: no punctuation, no leading capital. The formatting gives the script text back. */
@@ -27,14 +27,19 @@ const raw = (text: string): string => text.replace(/[¿?¡!,.]/g, "").replace(/^
 const segmentOf = (line: (typeof script)[number], index: number, text: string): LiveSegment =>
   ({ id: index + 1, startMs: (line.at - 1) * 1000 + 200, endMs: line.at * 1000 + 2400, speaker: line.speaker, text });
 
-/**
- * The lines that have arrived by `seconds`, with the ids that the app gives them. A line is final when it ends, as the model
- * wrote it, and `FORMAT_DELAY_MS` later it is the formatted text with the same id.
- */
+/** The lines that have arrived by `seconds`, with the ids that the app gives them. A line is final when it ends, as the model wrote it. */
 export function sampleSegments(seconds: number, marker = ""): LiveSegment[] {
   return script
-    .map((line, index) => segmentOf(line, index, (seconds * 1000 >= (line.at * 1000 + 2400) + FORMAT_DELAY_MS ? line.text : raw(line.text)) + marker))
+    .map((line, index) => segmentOf(line, index, raw(line.text) + marker))
     .filter(segment => segment.endMs <= seconds * 1000);
+}
+
+/** The formatted text of the lines, `FORMAT_DELAY_MS` after each one was final. */
+export function sampleFormatted(seconds: number, marker = ""): FormattedLine[] {
+  return script
+    .map((line, index) => ({ id: index + 1, text: line.text + marker, endMs: line.at * 1000 + 2400 }))
+    .filter(line => line.endMs + FORMAT_DELAY_MS <= seconds * 1000)
+    .map(({ id, text }) => ({ id, text }));
 }
 
 /** The phrase that is being said at `seconds`: the words so far, provisional (as the model writes them), or null between phrases. */
