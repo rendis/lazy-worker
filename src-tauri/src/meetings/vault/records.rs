@@ -112,6 +112,8 @@ pub struct Meeting {
     pub summary: Option<Value>,
     /// The summary as the person edited it (Tiptap JSON), when they did.
     pub summary_doc: Option<String>,
+    /// The person edited the summary or its items, so "Rehacer el resumen" asks first.
+    pub edited: bool,
     pub notes: String,
     pub pictures: Vec<PictureInfo>,
     /// The moments that the person marked, in milliseconds on the meeting clock.

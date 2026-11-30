@@ -129,7 +129,16 @@ fn read_texts(unlocked: &Unlocked, meeting: u64) -> Result<Texts, Code> {
     segments.sort_by_key(|segment| (segment.start_ms, segment.id));
     // The summary that the person wrote replaces the one that the model made. A meeting kept as its summary has no transcript.
     let segments = if meta.summary_only { Vec::new() } else { segments.into_iter().map(|segment| (segment.id, segment.text)).collect() };
-    Ok(Texts { meta, summary: if doc.trim().is_empty() { summary } else { doc }, notes, segments, stored })
+    // The pending items that the person edited are structured, so they are not in the text of their summary.
+    let edited = !doc.trim().is_empty();
+    let mut summary = if edited { doc } else { summary };
+    if edited || meta.tasks_edited {
+        for task in &meta.tasks {
+            summary.push('\n');
+            summary.push_str(&task.text);
+        }
+    }
+    Ok(Texts { meta, summary, notes, segments, stored })
 }
 
 fn fingerprint(newest: u64, meta: &records::Meta) -> u64 {
