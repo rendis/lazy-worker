@@ -157,7 +157,7 @@ impl Naming {
 
     // ---- while the meeting runs ----
 
-    /// The name that the window of `program` (`zoom` or `meet`) showed at a moment of the meeting.
+    /// The name that the window of `program` (`zoom`, `meet` or `teams`) showed at a moment of the meeting.
     pub fn sighted(&self, meeting: &str, at_ms: u64, name: &str, program: &str) {
         self.live(meeting, |live| {
             live.program = program.to_owned();

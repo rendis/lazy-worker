@@ -1,8 +1,8 @@
 //! The name that a meeting window shows on the tile of the person who speaks (proof of concept p8).
 //!
-//! Zoom marks the tile of the speaker with a thin green border, and Meet with a blue one and a sound wave. The
-//! platform finds that border (`Look::highlight`) and reads the text of the window. The name is the label that sits
-//! on that tile. Teams marks the speaker only by the color of the label, so it is not read there. A window with no
+//! Zoom marks the tile of the speaker with a thin green border, Meet with a blue one and a sound wave, and Teams
+//! with an indigo ring. The platform finds that border (`Look::highlight`) and reads the text of the window. The name
+//! is the label that sits on that tile. A window with no
 //! mark, a mark with no label, or a label that does not look like a name gives nothing: no name is better than a
 //! wrong one. The text only ever becomes a proposal that the person confirms.
 
@@ -49,7 +49,7 @@ pub fn clean_name(label: &str) -> Option<String> {
 
 /// The name of the person whom the window marks as the one who speaks, if it shows one.
 pub fn highlighted_name(look: &Look) -> Option<String> {
-    if !matches!(look.layout, Layout::Zoom | Layout::Meet) {
+    if !matches!(look.layout, Layout::Zoom | Layout::Meet | Layout::Teams) {
         return None;
     }
     let tile = look.highlight?;
@@ -111,9 +111,17 @@ mod tests {
         assert_eq!(highlighted_name(&zoom(None, vec![text("Laura Méndez", 0.36, 0.31)])), None);
         assert_eq!(highlighted_name(&zoom(Some(tile), vec![text("Pedro Ruiz", 0.70, 0.31)])), None, "the label is on another tile");
         assert_eq!(highlighted_name(&zoom(Some(Rect::new(0.0, 0.0, 1.0, 1.0)), vec![text("Laura Méndez", 0.36, 0.31)])), None, "no tile");
-        let mut teams = zoom(Some(tile), vec![text("Laura Méndez", 0.36, 0.31)]);
-        teams.layout = Layout::Teams;
-        assert_eq!(highlighted_name(&teams), None);
+        let mut other = zoom(Some(tile), vec![text("Laura Méndez", 0.36, 0.31)]);
+        other.layout = Layout::Other;
+        assert_eq!(highlighted_name(&other), None);
+    }
+
+    #[test]
+    fn teams_names_the_label_on_the_ringed_tile() {
+        let tile = Rect::new(0.34, 0.05, 0.32, 0.30);
+        let mut look = zoom(Some(tile), vec![text("Carlos Vega", 0.05, 0.30), text("Laura Méndez (Guest)", 0.36, 0.31)]);
+        look.layout = Layout::Teams;
+        assert_eq!(highlighted_name(&look).as_deref(), Some("Laura Méndez"));
     }
 
     #[test]

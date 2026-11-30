@@ -11,6 +11,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/Presentation.swift");
     println!("cargo:rerun-if-changed=native/capture/main.swift");
     println!("cargo:rerun-if-changed=native/capture/Screen.swift");
+    println!("cargo:rerun-if-changed=native/capture/Classify.swift");
     println!("cargo:rerun-if-changed=native/capture/Info.plist");
     for path in [
         "src/platform/macos/transcriber/helper/src",
@@ -72,6 +73,7 @@ fn main() {
             .args([
                 "native/capture/main.swift",
                 "native/capture/Screen.swift",
+                "native/capture/Classify.swift",
                 "-Xlinker",
                 "-sectcreate",
                 "-Xlinker",
