@@ -85,7 +85,8 @@
 .device-state[data-warning] { color: var(--pending-color); }
 .device-state[data-warning]::before { background: var(--pending-color); opacity: 1; }
 /* A device forgotten while out of reach: dimmed, with its pending state in the pending color. */
-.device[data-leaving] .device-head > :is(.device-kind, .device-name) { opacity: .5; }
+/* The name is dimmed, never the element that holds its tip: a tip inherits the opacity of what draws it. */
+.device[data-leaving] .device-head > .device-kind, .device[data-leaving] .device-head > .device-name strong { opacity: .5; }
 .device-pending { color: var(--pending-color); }
 .device-pending::before { background: var(--pending-color); opacity: 1; }
 /* Its info sits near the end of the row, so its tip opens inward. */
@@ -94,8 +95,8 @@
 .device-head[data-open] .device-chevron { transform: rotate(90deg); }
 /* A device that refuses this Mac has nothing to open: no hover, a dim name and chevron, and only its own buttons work. */
 .device-head[data-locked]:hover { background: transparent; }
-.device-head > :is(.device-kind, .device-name, .device-chevron) { transition: opacity var(--motion-fast) ease; }
-.device-head[data-locked] > :is(.device-kind, .device-name, .device-chevron) { opacity: .5; }
+.device-head > :is(.device-kind, .device-chevron), .device-head > .device-name strong { transition: opacity var(--motion-fast) ease; }
+.device-head[data-locked] > :is(.device-kind, .device-chevron), .device-head[data-locked] > .device-name strong { opacity: .5; }
 .device-head[data-locked] .device-toggle { cursor: default; }
 
 .device-body { margin-inline-start: 13px; }

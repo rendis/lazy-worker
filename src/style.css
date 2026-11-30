@@ -607,6 +607,11 @@ h1:focus { outline: none; }
 /* A control that a device will not take from this window says why. It keeps its place, so it needs no wrapper. */
 .reason { position: relative; }
 [data-blocked] { opacity: .53; cursor: default; }
+/* A tip is drawn inside the element that carries it, so it would take that element's opacity and show faint over what is behind it.
+   An element that carries a tip is therefore never dimmed itself: its content is. Text with no element of its own is dimmed by its color. */
+:is(.tip, .reason)[data-tip]:is(:disabled, [data-blocked], [aria-disabled="true"]) { opacity: 1; }
+:is(.tip, .reason)[data-tip]:is(:disabled, [data-blocked], [aria-disabled="true"]) > * { opacity: .53; }
+:is(.tip, .reason)[data-tip]:is(:disabled, [data-blocked], [aria-disabled="true"]):not(:has(> *)) { color: color-mix(in srgb, var(--text) 53%, transparent); }
 :is(.tip, .reason)[data-tip]::after { content: attr(data-tip); }
 .switch[data-quick-start-hint]::after { content: attr(data-quick-start-hint); }
 .switch[data-quick-start-hint]::after, :is(.tip, .reason)[data-tip]::after {
