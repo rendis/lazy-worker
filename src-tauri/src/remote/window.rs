@@ -40,7 +40,6 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     // The smallest size of `main` in `tauri.conf.json`, and its title bar. `panel::adopt` does the rest: it
     // resizes and zooms as the panel does, and the devices share one saved size.
     let size = LogicalSize::new(1040.0, 640.0);
-    let background = crate::reveal::background(app, app.get_webview_window("main").and_then(|main| main.theme().ok()));
     // The window is made hidden and shows once its page has painted.
     crate::reveal::created(app, &label);
     let window = WebviewWindowBuilder::new(
@@ -55,7 +54,9 @@ pub fn open(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     .hidden_title(true)
     .traffic_light_position(LogicalPosition::new(14.0, 23.0))
     .visible(false)
-    .background_color(background)
+    // Transparent, as the panel: `panel::adopt` gives it the same glass.
+    .transparent(true)
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .build()
     .map_err(|_| "remoteWindowFailed")?;
     crate::panel::adopt(&window, crate::panel::size_path(app, "device-window.json"), false)

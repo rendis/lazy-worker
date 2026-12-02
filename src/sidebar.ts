@@ -1,4 +1,5 @@
 import type { Message } from "./messages";
+import { reducedMotion } from "./motion";
 
 /** The sidebar width a person can choose by dragging its edge, in pixels. */
 const MIN_WIDTH = 180;
@@ -145,6 +146,47 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
     }
   });
   resizer.addEventListener("dblclick", () => set(width, !collapsed));
+
+  // The selection is one ink pill that slides from entry to entry, also to those that the tools add later.
+  const indicator = document.createElement("span");
+  indicator.className = "nav-indicator";
+  indicator.setAttribute("aria-hidden", "true");
+  sidebar.prepend(indicator);
+  function place(still: boolean): void {
+    const current = sidebar.querySelector<HTMLElement>('.nav-button[aria-current="page"]');
+    if (!current || !current.getClientRects().length) {
+      indicator.removeAttribute("data-visible");
+      return;
+    }
+    const box = current.getBoundingClientRect();
+    const origin = sidebar.getBoundingClientRect();
+    // The first placement, and a move that only follows its entry (a fold, a resize), do not slide.
+    indicator.toggleAttribute("data-still", still || !indicator.hasAttribute("data-visible"));
+    indicator.style.width = `${box.width}px`;
+    indicator.style.height = `${box.height}px`;
+    indicator.style.transform = `translate(${box.left - origin.left - sidebar.clientLeft}px, ${box.top - origin.top - sidebar.clientTop}px)`;
+    indicator.toggleAttribute("data-visible", true);
+  }
+  new MutationObserver(records => {
+    const moved = records.some(record => record.type === "attributes");
+    place(!moved);
+  }).observe(sidebar, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current", "hidden"] });
+  // While the sidebar folds, opens, is dragged, or the window changes size, the pill follows its entry frame by frame.
+  new ResizeObserver(() => place(true)).observe(sidebar);
+
+  // In the rail, the icon under the pointer grows, and its neighbors a little, as in the Dock.
+  const glyphs = () => [...sidebar.querySelectorAll<SVGElement>(".nav-button > .lucide:first-child")];
+  sidebar.addEventListener("pointermove", event => {
+    if (!collapsed || reducedMotion.matches) return;
+    for (const glyph of glyphs()) {
+      const box = glyph.getBoundingClientRect();
+      const distance = Math.abs(event.clientY - (box.top + box.height / 2));
+      glyph.style.transform = `scale(${1 + 0.36 * Math.max(0, 1 - distance / 80)})`;
+    }
+  });
+  sidebar.addEventListener("pointerleave", () => {
+    for (const glyph of glyphs()) glyph.style.transform = "";
+  });
 
   render();
   return next => {

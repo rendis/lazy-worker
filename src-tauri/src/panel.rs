@@ -103,6 +103,17 @@ pub fn send_window_buttons(window: &WebviewWindow, last: Option<Arc<Mutex<Option
     });
 }
 
+/// The material behind a panel window: Liquid Glass from macOS 26, and the window background material of
+/// `NSVisualEffectView` before it, which Tauri takes when the system has no Liquid Glass. It follows the
+/// appearance of the window, which the theme chosen in the app sets.
+fn glass() -> tauri::utils::config::WindowEffectsConfig {
+    use tauri::window::{Effect, EffectState, EffectsBuilder};
+    EffectsBuilder::new()
+        .effects([Effect::LiquidGlassRegular, Effect::UnderWindowBackground])
+        .state(EffectState::FollowsWindowActiveState)
+        .build()
+}
+
 pub fn size_path(app: &AppHandle, file: &str) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|directory| directory.join(file))
 }
@@ -173,6 +184,8 @@ fn native_setup(window: &WebviewWindow) {
 /// yellow button hides it, and its size is kept in `size_file` of the app's folder and restored now. The panel
 /// hides when it is closed (`hide_on_close`); a window of a device closes as any other.
 pub fn adopt(window: &WebviewWindow, size_file: Option<PathBuf>, hide_on_close: bool) -> tauri::Result<()> {
+    // The window is made transparent, and its page draws on this material with translucent colors.
+    window.set_effects(glass())?;
     // AppKit refuses these calls off the main thread, and a device window is made from a request thread.
     let target = window.clone();
     window.run_on_main_thread(move || native_setup(&target))?;
