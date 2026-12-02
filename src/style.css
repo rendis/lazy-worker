@@ -1497,7 +1497,10 @@ h1:focus { outline: none; }
 .paired-link:disabled .lucide { opacity: 0; }
 .proxy-command-main code, .proxy-command-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 #proxy-port { width: 76px; text-align: end; }
-.proxy-log-summary { display: flex; align-items: center; gap: 6px; }
+/* The requests open from an icon of the tool group in the header, as the settings of Meetings. */
+.proxy-log-tip { margin-inline-start: 14px; }
+.proxy-log-button { width: 32px; height: 32px; }
+.proxy-log-button[aria-expanded="true"] { background: var(--track); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 .log-overlay {
   position: absolute;
   z-index: 4;
@@ -2272,7 +2275,6 @@ h1:focus { outline: none; }
 /* A card whose state shows its tip rises over the cards after it. */
 .proxy-card-open { grid-area: power; z-index: 2; justify-self: end; }
 .proxy-card[data-missing] .tool-name { opacity: .55; }
-.proxy-requests { margin-top: 12px; border-top: 1px solid var(--hairline); }
 .proxy-add-card {
   position: relative;
   display: flex;
@@ -2412,8 +2414,6 @@ h1:focus { outline: none; }
 .provider-empty { padding: 4px 2px 2px; }
 /* Each chip is as wide as its name, so a name never gets cut. The rows wrap. */
 .provider-templates { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.provider-chip-wrap { display: flex; }
-.provider-chip-wrap.tip[data-tip][data-tip-side="start"]::after { right: auto; left: -4px; }
 .provider-chip {
   display: flex;
   align-items: center;
@@ -2432,6 +2432,57 @@ h1:focus { outline: none; }
 .provider-chip .brand-icon { color: var(--text); }
 .provider-chip:hover:enabled { border-color: var(--secondary); }
 .provider-chip:disabled { opacity: .55; cursor: default; }
+
+/* Apps de IA, by intent. The header of Share holds Add a provider and the requests; they fade out on Open my apps. */
+.proxy-header-share { transition: opacity var(--motion-fast) ease, visibility 0s linear 0s; }
+[data-module-view="proxy"][data-role="client"] .proxy-header-share {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast);
+}
+.provider-add .lucide { width: 16px; height: 16px; }
+/* The groups of the view are one level under its title, as in Meetings. */
+[data-module-view="proxy"] .section-label { margin-block-start: 22px; color: var(--text); font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+.proxy-share-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap; }
+.proxy-share-head .section-label { margin-block-end: 2px; }
+/* What Shared internet does, in full: its card grows a line rather than cut it. */
+#proxy-passthrough-card .proxy-card-about { white-space: normal; }
+.proxy-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+.proxy-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.proxy-legend .lucide { flex: none; width: 14px; height: 14px; }
+
+/* The window that adds a provider: groups of rows under a search, which scroll inside the window. */
+.provider-add-window { width: min(520px, 100%); }
+.provider-add-list { min-height: 0; padding: 0 4px 12px 0; overflow: hidden auto; border-top: 1px solid var(--hairline); }
+.provider-group[hidden], .provider-row[hidden], .provider-no-match[hidden] { display: none; }
+.provider-group-title { margin: 14px 2px 4px; color: var(--secondary); font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.provider-group-other { margin-block-start: 10px; border-top: 1px solid var(--hairline); padding-block-start: 6px; }
+.provider-no-match { margin: 16px 2px 0; }
+.provider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  text-align: start;
+  transition: background-color var(--motion-fast) ease;
+}
+.provider-row:hover:enabled { background: var(--track); }
+.provider-row:disabled { opacity: .55; cursor: default; }
+.provider-row-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 9px; background: var(--glass); }
+.provider-row-icon :is(.lucide, .brand-icon) { width: 17px; height: 17px; }
+.provider-row-icon .lucide { color: var(--secondary); }
+.provider-row-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
+.provider-row-name { font-size: 14px; font-weight: 640; }
+.provider-row-about { overflow: hidden; color: var(--secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.provider-row > .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 
 /* A provider server card: its template in the corner, the port and state, and one short line. */
 .provider-tag {

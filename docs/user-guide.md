@@ -82,57 +82,57 @@ If your Mac already stays awake with the lid closed, because of a setting you ma
 
 <img src="images/proxy.gif" width="560" alt="Without Proxy, the Inspector blocks every request this device sends to its AI services. With Proxy, Miga throws a network cable to the other device, the requests reach the AI services through it, and the answers come back.">
 
-Use Proxy when one computer cannot reach an AI service and another computer of yours can. The second computer shares its connection through its Pass-through, and the AI tool on the first one sends its traffic through it, over SSH.
+Use Proxy when one computer cannot reach an AI service and another computer of yours can. The second computer shares its connection through **Shared internet**, and the AI tool on the first one sends its traffic through it, over SSH.
 
-Use the Pass-through only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
+Use Shared internet only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
 
-Pair the two computers first, in **Devices**. The second one gives the first an access level that allows the Pass-through and the AI servers: **Full control**, or **Custom** with them on, as a new device gets. See [Pair a device](#pair-a-device).
+Pair the two computers first, in **Devices**. The second one gives the first an access level that allows Shared internet and the AI servers: **Full control**, or **Custom** with them on, as a new device gets. See [Pair a device](#pair-a-device).
 
 On the computer that shares its connection:
 
-1. Open **AI** and choose **Server**.
-2. Turn on the power button of **Pass-through**. The header shows the session timer.
+1. Open **AI** and choose **Share with my devices**.
+2. Turn on the power button of **Shared internet**. Its card shows the session timer. The line above the cards names the two controls of every card: the bolt is Quick start, and the button at its end turns it on or off.
 
 On the computer that uses the connection:
 
-1. Open **AI** and choose **Client**.
-2. On the card of a tool, select the chip under its name. A list opens: **Normal · no proxy** first, then **This device** with its servers, then a group for each paired computer, with its Pass-through first.
-3. Choose the Pass-through of that computer, and select **Open**.
+1. Open **AI**. It opens on **Open my apps**.
+2. On the card of a tool, select the chip under its name. A list opens: **This device’s connection** first, then **This device** with its servers, then a group for each paired computer, with its Shared internet first.
+3. Choose the Shared internet of that computer, and select **Open**.
 
 - The card keeps your choice. The line under the chip says where the tool leaves from, such as **Leaves from iMac**. When the choice cannot work now, the line turns amber and says why, such as **MacBook Air is offline**, and **Open** stays off until it can.
-- With no server anywhere, neither on this device nor on a paired computer, a banner offers **Add a server** and **Pair a device**.
+- With no server anywhere, neither on this device nor on a paired computer, a banner offers **Add a provider** and **Pair a device**.
 
-- The Pass-through listens on its own computer only. Another computer reaches it only over SSH, and only when its access level there allows the Pass-through. When the person there takes that away, or turns the Pass-through off, the open connections end at once.
-- The Pass-through reaches the public internet only, on ports 443 (HTTPS) and 80 (HTTP). It never connects to its own computer or to its local network.
+- Shared internet listens on its own computer only. Another computer reaches it only over SSH, and only when its access level there allows Shared internet. When the person there takes that away, or turns Shared internet off, the open connections end at once.
+- Shared internet reaches the public internet only, on ports 443 (HTTPS) and 80 (HTTP). It never connects to its own computer or to its local network.
 - The list shows every server. Only one that is on can be chosen. A choice that cannot be used now is dimmed, and its words say why: **Needs Control**, **Off on** a computer, or **Offline**. **Off · turn it on** has a power button beside it, which turns that server on from here, when the access level there allows the AI servers. A computer whose person turned **Remote on and off** off shows no power button.
-- Some networks, often at work, inspect encrypted traffic: a security product there signs each site with its own certificate, which that computer trusts and this device does not. Lazy Worker checks this when a Pass-through is on. It opens a secure connection to `api.anthropic.com` and `chatgpt.com` through it, sends nothing, and checks the certificate as this device would. A shield means the connection is verified. A warning means apps on this device will reject that connection, and that network can read what leaves through it. The choice stays available, and its note and the tip of **Open** name who signed. **Test again** runs the check anew. Lazy Worker only detects and explains this. It never goes around the controls of that network.
+- Some networks, often at work, inspect encrypted traffic: a security product there signs each site with its own certificate, which that computer trusts and this device does not. Lazy Worker checks this when Shared internet is on. It opens a secure connection to `api.anthropic.com` and `chatgpt.com` through it, sends nothing, and checks the certificate as this device would. A shield means the connection is verified. A warning means apps on this device will reject that connection, and that network can read what leaves through it. The choice stays available, and its note and the tip of **Open** name who signed. **Test again** runs the check anew. Lazy Worker only detects and explains this. It never goes around the controls of that network.
 - A command-line tool, such as **Claude Code**, or a command of your own, gets its own proxy key for each launch, which only that tool has. It ends when the tool exits.
-- A desktop app cannot send a key. Its proxy takes connections from this device without one, lists each one under **Requests** (time, target, and result, never the content), and closes when the app quits. Quit the app before you open it from Lazy Worker: an app that is already open cannot take the proxy.
-- A computer never lists its own Pass-through. It shows in the group of that computer on your other computers.
-- The Pass-through card counts the computers that use it now, or the connections they keep open, such as **40 in use**. Its tip says both. The link to each computer carries up to 512 connections at once. When one gets near that, the count turns amber and its tip names the computer. Past it, new connections of that computer fail until some close. In the Pass-through window, **Connections in use** lists the busiest computers. **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its button to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
+- A desktop app cannot send a key. Its proxy takes connections from this device without one, lists each one under **Requests**, the list icon in the header of **Share with my devices** (time, target, and result, never the content), and closes when the app quits. Quit the app before you open it from Lazy Worker: an app that is already open cannot take the proxy.
+- A computer never lists its own Shared internet. It shows in the group of that computer on your other computers.
+- The Shared internet card counts the computers that use it now, or the connections they keep open, such as **40 in use**. Its tip says both. The link to each computer carries up to 512 connections at once. When one gets near that, the count turns amber and its tip names the computer. Past it, new connections of that computer fail until some close. In the Shared internet window, **Connections in use** lists the busiest computers. **Requests** shows each request as it arrives: its time, the computer, the target, and the result. Select its icon in the header to open the list in a window over the view. The server keeps the last 200 in memory and clears them when it turns off.
 - The built-in tools have one card each: **Claude App**, **Claude Code**, **Codex App**, and **Codex Code**. Each card has its own route, Quick start, and models. Select the card to see its models and its **Command** row. The models show while the route uses a provider server. A tool that is not on this device shows **Not installed**, muted, and its tip says so. Its **Open** stays off.
-- A desktop app opens directly, and once. While it is open, its **Open** is off, and its tip says to quit the app first. A desktop app takes your own plan, from this device or through a Pass-through. A provider needs a command-line tool.
+- A desktop app opens directly, and once. While it is open, its **Open** is off, and its tip says to quit the app first. A desktop app takes your own plan, from this device or through the Shared internet of another computer. A provider needs a command-line tool.
 - A desktop app that leaves through another computer keeps working when Lazy Worker restarts, for an update or a reinstall. Lazy Worker remembers each app it opened and, when it starts again, brings its proxy back on the same port. If another program took that port, the card says **Port taken: reopen it** and its button becomes **Reopen**. Select it, then confirm: Lazy Worker quits the app and opens it again on a new port. It never quits an app without that click.
 - A command-line tool or a copied line holds a key that lives only while Lazy Worker runs, so a restart ends its way out. Its card says **Lost its key at restart** while that session still runs. Close the session and open the tool again. A copied line disappears from the list: copy it again.
 - A command-line tool needs a terminal for its interface, so it opens in Terminal, in your home folder. Each **Open** starts a new Terminal session, so you can open it as many times as you like.
 - The **Command** row of a tool shows the exact line that its route runs. `•••` stands for a key, and `<port>` for a port that each launch gets. The built-in tools run as they ship, so their line cannot be edited. A command of your own can.
 - The copy button, on the card of a command-line tool and in its **Command** row, copies that line, to run in any terminal. When the route leaves from this device with your own plan, it copies the plain command. Any other route needs a key: the copy gets a listener and a key of its own, and only the clipboard gets the full line, marked so that clipboard managers skip it. The **Command** row then lists it under the line, with the time, the line with its key hidden, and **Revoke**. Treat it like an API key: anyone with the line can use this route from this device until you revoke it, nothing uses it for 30 minutes, the route stops being shared or the computer is removed, or Lazy Worker quits. A desktop app cannot use a copied line.
-- **Other command** adds a tool of your own. Enter a name and the command that starts it. The command runs as you write it. Through a Pass-through, it gets the proxy in `HTTPS_PROXY`. **Delete** asks before it removes the command.
+- **Other command** adds a tool of your own. Enter a name and the command that starts it. The command runs as you write it. Through Shared internet, it gets the proxy in `HTTPS_PROXY`. **Delete** asks before it removes the command.
 - The Quick start switch works on the server and on each client. **Start selected** starts a marked server and opens each marked client. A desktop app that is open already stays as it is. **Stop selected** stops the server and leaves the clients open.
-- Before this version, a client could use a Pass-through by its typed address. That address is gone. Such a client now leaves from this device, and the bell says so once.
+- Before this version, a client could reach another computer by a typed proxy address. That address is gone. Such a client now leaves from this device, and the bell says so once.
 
 #### Share with the computers you control
 
-The computer that controls others is the hub. What you turn on at the hub, its Pass-through and each provider server, goes to every computer it controls. There is nothing else to turn on. The other computer never connects back to the hub, and the hub needs no Remote Login for this. The hub opens the connections itself, over SSH, and keeps a few ready.
+The computer that controls others is the hub. What you turn on at the hub, its Shared internet and each provider server, goes to every computer it controls. There is nothing else to turn on. The other computer never connects back to the hub, and the hub needs no Remote Login for this. The hub opens the connections itself, over SSH, and keeps a few ready.
 
-1. On the hub, turn it on: the Pass-through in **AI**, under **Server**, or a provider server in its list.
-2. On the other computer, pick it: open **AI**, choose **Client**, and select the chip on the card of a tool. A group named after the hub says **shares with this device**. It shows by itself once the hub's connections are up. Choose the Pass-through or a provider server there, and select **Open**. **Not ready** means no free connection waits for this device yet. Try again in a moment.
+1. On the hub, turn it on in **AI**, under **Share with my devices**: Shared internet, or a provider server.
+2. On the other computer, pick it: open **AI**, stay on **Open my apps**, and select the chip on the card of a tool. A group named after the hub says **shares with this device**. It shows by itself once the hub's connections are up. Choose Shared internet or a provider server there, and select **Open**. **Not ready** means no free connection waits for this device yet. Try again in a moment.
 
-On the other computer, the window of a tool that leaves through the hub's Pass-through shows **Connections in use**, such as **37 of 512**. Near the limit its card says so in amber, and at the limit it says **All 512 connections in use**: close some tabs or windows of the app, and new connections work again.
+On the other computer, the window of a tool that leaves through the hub's Shared internet shows **Connections in use**, such as **37 of 512**. Near the limit its card says so in amber, and at the limit it says **All 512 connections in use**: close some tabs or windows of the app, and new connections work again.
 
-Each card under **Server** says how many computers get it, such as **Shared with your 3 devices**. In the Pass-through window, **Internet access** turns the Pass-through on or off for every computer the hub controls.
+Each card under **Share with my devices** says how many computers get it, such as **Shared with your 3 devices**. In the Shared internet window, **Internet access** turns Shared internet on or off for every computer the hub controls.
 
-**Remote on and off**, in the Pass-through window, lets a computer whose access level here allows them turn this device's Pass-through and provider servers on or off. It is on by default. Turn it off to keep that to yourself: such a request is refused and logged, and the other computer shows no power button. A computer the hub controls never turns the hub's services on or off.
+**Remote on and off**, in the Shared internet window, lets a computer whose access level here allows them turn this device's Shared internet and provider servers on or off. It is on by default. Turn it off to keep that to yourself: such a request is refused and logged, and the other computer shows no power button. A computer the hub controls never turns the hub's services on or off.
 
 To keep something from one computer, open **Devices** on the hub, open the computer, and select the **Share** tab. It says **Shares everything that is on**. Select **Customize** and turn off what this computer must not use. The tab shows **Ready** as a green dot when the connections wait. **Connecting…** means the hub is still opening them. **Nothing on here** means the hub has nothing on for this computer.
 
@@ -250,7 +250,7 @@ If you select **Allow control** before remote access is on, Lazy Worker takes yo
 Pairing links two devices with a code that works once. Start on the device you want to control.
 
 1. On that device, open **Devices** and select **Allow control** at the top. **Access** of this device shows how many devices are paired. The pairing window opens at once for 10 minutes. **Access** then says **Waiting for a device** with the time left, and **Allow control** becomes **Show code**. The device shows a 6-digit code, the user name to enter, and the address to reach it.
-2. Under the code, you see what the new device may do: an access level, and **Screen**. The level starts at **Custom**, with what the tools need: see and set the tools, Awake, the Pass-through, the AI servers, and the hub. **Screen** starts off. You can change both while the code waits. The device that pairs gets your last choice. Shell and files are never part of pairing. You turn them on later, at this device.
+2. Under the code, you see what the new device may do: an access level, and **Screen**. The level starts at **Custom**, with what the tools need: see and set the tools, Awake, Shared internet, the AI servers, and the hub. **Screen** starts off. You can change both while the code waits. The device that pairs gets your last choice. Shell and files are never part of pairing. You turn them on later, at this device.
 3. On the other device, open **Devices** and select **Connect a device** at the top.
 4. Choose the device in the list. The list shows the devices with an open pairing window first. Other devices on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device the list does not show, for example `studio.local` or `192.168.1.30`. Add `:port` if the port is not 22.
 5. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. With an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
@@ -269,12 +269,12 @@ What a level can allow, as the Custom window lists it:
 
 - **Tools**: see the tools and their state, and change their settings.
 - **Awake**: turn Appear active and Keep awake on or off, and choose how long they run.
-- **AI**: use the Pass-through of this device; use its AI servers, see their models, and turn them on or off (the key stays here); and share the device's own Pass-through and AI servers with this device, as a hub.
+- **AI**: use the Shared internet of this device; use its AI servers, see their models, and turn them on or off (the key stays here); and share the device's own Shared internet and AI servers with this device, as a hub.
 - **Applications**: see the apps on this device and open them, Terminal too. It cannot type into them.
 - **Actions**: run and schedule the actions saved here, and see what they print. It cannot change them.
 - **Mailbox**: leave texts, files, and folders here, and pick up what you send it. It cannot see your folders.
 
-When a change takes something away, what used it ends at once: a link to the Pass-through or an AI server, the hub's connections, the device's schedules, or what waits in its mailbox. The row asks first when the mailbox still holds something.
+When a change takes something away, what used it ends at once: a link to Shared internet or an AI server, the hub's connections, the device's schedules, or what waits in its mailbox. The row asks first when the mailbox still holds something.
 
 **Screen**, **Files**, and **Shell** are not part of the level. You turn each on only at this device:
 
@@ -430,7 +430,7 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 
 - Nothing is reachable until you turn on remote access.
 - Lazy Worker sets SSH to accept keys only.
-- A new device gets **Custom** with the tools, Awake, the Pass-through, the AI servers, and the hub. **Applications**, **Actions**, and **Mailbox** start off. **Screen**, **Files**, and **Shell** are never on at pairing.
+- A new device gets **Custom** with the tools, Awake, Shared internet, the AI servers, and the hub. **Applications**, **Actions**, and **Mailbox** start off. **Screen**, **Files**, and **Shell** are never on at pairing.
 - A device with **Custom** never gets something that a later version adds until you turn it on. **Full control** does get it.
 - Lazy Worker checks each request again, on the device that receives it, against the permissions it has at that moment. Removing a device works at once.
 - Files are shared only in the folders you choose (or your home folder, or the whole disk), for a time. Each path is resolved on this device and must stay inside its shared folder. A link that leaves it, a device file, a socket, and a pipe are refused. Lazy Worker's data and your SSH keys are never shared, also with **My home folder** and **Whole disk**.
