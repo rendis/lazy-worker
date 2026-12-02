@@ -95,7 +95,7 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
       const seconds = today.reduce((sum, item) => sum + item.seconds, 0);
       stat("meetings", String(today.length), today.length ? t("homeRecorded").replace("{time}", formatMeetingLength(seconds)) : t("homeNoneToday"));
       const withTasks = new Set(meetings?.filter(item => item.tasks.some(task => !task.done)).map(item => item.id)).size;
-      stat("tasks", String(open.length), open.length ? t("homeTasksFrom").replace("{count}", String(withTasks)) : t("homeNoTasks"));
+      stat("tasks", String(open.length), open.length ? (withTasks === 1 ? t("homeTasksFromOne") : t("homeTasksFrom").replace("{count}", String(withTasks))) : t("homeNoTasks"));
     }
 
     // Awake: the longer of Activity and Caffeinate while either runs.
@@ -146,7 +146,7 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
     fill(box, signature, () => recent.map(item => {
       const open = item.tasks.filter(task => !task.done).length;
       const chip = open
-        ? h("span", { class: "home-chip", "data-tone": "pending" }, t("homeTasksChip").replace("{count}", String(open)))
+        ? h("span", { class: "home-chip", "data-tone": "pending" }, open === 1 ? t("homeTaskChip") : t("homeTasksChip").replace("{count}", String(open)))
         : h("span", { class: "home-chip", "data-tone": "done" }, t("homeUpToDate"));
       return h("button", { type: "button", class: "home-row", "data-view": "meetings" },
         h("span", { class: "home-row-title" }, item.title),
