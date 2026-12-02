@@ -27,8 +27,6 @@ type Host = {
   /** The recording state of this device, read again by the tool when it ends or starts. */
   recordingChanged(): void;
   fail(error: unknown): void;
-  /** Stops the recording. */
-  stop(): Promise<void>;
   /** What the preview reads as the recording (the browser preview has no app). */
   previewRecording?: () => Promise<LiveRecording | null>;
 };
@@ -105,17 +103,13 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       await poll();
     })().catch((error: unknown) => host.fail(error));
   });
-  const stop = action("square", "liveStop", async () => {
-    await flushNotes();
-    await host.stop();
-    await poll();
-  }, "live-stop");
   const windowButton = bind(h("button", { type: "button", class: "icon-button live-window-button" }, icon("picture-in-picture-2")), "liveShowWindow", "aria-label");
   windowButton.addEventListener("click", () => {
     bridge.show().catch((error: unknown) => host.fail(error));
   });
   const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
-  const top = h("div", { class: "live-top" }, title, h("span", { class: "live-actions" }, windowTip, withTip(mark.root, "liveMark"), pauseTip, withTip(stop.root, "liveStopTip")));
+  const capsule = h("div", { class: "live-capsule" }, title, h("span", { class: "live-actions" }, pauseTip, withTip(mark.root, "liveMark"), windowTip));
+  const top = h("div", { class: "live-top" }, capsule);
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestText = h("span", { class: "live-suggest-text" });
@@ -376,7 +370,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     pauseTip.dataset.tip = pauseWords;
     setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
     mark.root.dataset.done = String(Date.now() < markedUntil);
-    for (const button of [mark.root, pauseButton, stop.root]) button.disabled = !recording;
+    for (const button of [mark.root, pauseButton]) button.disabled = !recording;
   }
 
   /** Saves the notes to the vault, when the person changed them. */

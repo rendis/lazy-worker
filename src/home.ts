@@ -2,6 +2,7 @@ import { desktop, type DevicesOverview, type MeetingItem, type MeetingsState } f
 import { h, icon, setText } from "./dom";
 import type { Message } from "./messages";
 import { formatMeetingLength, formatRecent, isToday } from "./time";
+import { meetingTitle } from "./meeting-live";
 
 /** How often Inicio reads the meetings and the devices while it shows. Tool statuses come from main every second. */
 const MEETINGS_EVERY = 3000;
@@ -138,12 +139,12 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
       return;
     }
     const words = { today: t("homeToday"), yesterday: t("homeYesterday") };
-    const signature = JSON.stringify([locale(), words, recent.map(item => [item.id, item.title, item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
+    const signature = JSON.stringify([locale(), words, recent.map(item => [item.id, meetingTitle(item, t), item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
     // Every title came from a meeting, so it goes in as text only.
     fill(box, signature, () => recent.map(item => {
       const open = item.tasks.filter(task => !task.done).length;
       return h("button", { type: "button", class: "home-row home-meeting", "data-go": "meetings" },
-        h("span", { class: "home-row-title" }, item.title),
+        h("span", { class: "home-row-title" }, meetingTitle(item, t)),
         h("span", { class: "home-row-meta" }, formatRecent(item.startedAt, locale(), words)),
         h("span", { class: "home-row-meta home-row-num" }, formatMeetingLength(item.seconds)),
         h("span", { class: "home-row-meta home-row-tasks" }, open ? (open === 1 ? t("homeTaskChip") : t("homeTasksChip").replace("{count}", String(open))) : ""),
@@ -186,6 +187,8 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
   view.addEventListener("click", async event => {
     const target = event.target as Element;
     if (target.closest("#home-record, #home-record-empty")) return record();
+    // The number of tasks opens their place in the library; the sidebar entry of the stat shows Meetings.
+    if (target.closest("[data-home-tasks]")) document.querySelector<HTMLButtonElement>("[data-lib-tasks]")?.click();
     if (target.closest("#home-unlock")) {
       try {
         await desktop.unlockMeetings();

@@ -50,7 +50,7 @@ button { font: inherit; color: inherit; }
 .float-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 8px 0 14px; border-bottom: 1px solid var(--float-line); }
 .float-rec { display: inline-flex; align-items: center; gap: 8px; flex: none; font-weight: 650; font-variant-numeric: tabular-nums; }
 .float-time { min-width: 7ch; }
-.float-dot { width: 10px; height: 10px; border-radius: 50%; background: #f03a2a; animation: float-pulse 2.4s ease-in-out infinite; }
+.float-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff5a5f; animation: float-pulse 2.4s ease-in-out infinite; }
 .float[data-paused="true"] .float-dot, .float[data-ended="true"] .float-dot { background: var(--secondary); animation: none; }
 @keyframes float-pulse { 50% { opacity: .45; } }
 /* Paused: an amber dot that holds still, the timer dimmed, and the word beside it. */
@@ -89,6 +89,10 @@ button { font: inherit; color: inherit; }
 .float-button-with-word { width: auto; grid-auto-flow: column; gap: 6px; padding: 0 9px; font: inherit; font-size: var(--text-sm, 12px); font-weight: 600; color: inherit; }
 .float-button:hover:enabled { opacity: 1; background: var(--float-line); }
 .float-button:disabled { opacity: .35; cursor: default; }
+/* Stop is the one red action, as the Stop of the panel. */
+.float-stop, .float-stop:hover:enabled { opacity: 1; background: #e5484d; color: #fff; }
+.float-stop:hover:enabled { background: #d63c41; }
+.float-stop svg { fill: currentColor; width: 12px; height: 12px; }
 .float-button[aria-pressed="true"] { opacity: 1; background: var(--choice); color: var(--choice-ink); }
 /* A button that holds several icons shows the one for its state. The size button shows the size that a press goes to. */
 .float-button svg:not(:first-child) { display: none; }
@@ -138,7 +142,8 @@ button { font: inherit; color: inherit; }
 .float-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; padding: 12px 16px 14px; animation: float-in var(--motion-fade-in) var(--easing); }
 .float-column + .float-column { border-inline-start: 1px solid var(--float-line); }
 @keyframes float-in { from { opacity: 0; } }
-.float-heading { margin: 0 0 4px; font-size: 16px; font-weight: 800; }
+/* Vidrio: the column headings are quiet labels, so the words of the meeting lead. */
+.float-heading { margin: 0 0 4px; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .float-heading-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .float-heading-row .float-button { align-self: center; margin-inline-start: auto; }
 .float-heading-row .float-button[data-busy="true"] svg { animation: float-spin 1s linear infinite; }

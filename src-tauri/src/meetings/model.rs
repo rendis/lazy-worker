@@ -54,6 +54,8 @@ pub struct Item {
     pub tasks: Vec<Task>,
     /// A title that the summary made from the content, while the title is still the recorder's. It waits for a yes.
     pub suggested_title: Option<String>,
+    /// The title is still the recorder's (program and time): the view names the meeting by its program instead.
+    pub title_auto: bool,
 }
 
 /// A folder of the user's own tree. `parent` is the id of another folder, or none at the top.

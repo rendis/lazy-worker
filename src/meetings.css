@@ -4,6 +4,10 @@
 /* The Record button of the header: the red dot is the only color, as on the recording indicator. */
 .record-button .lucide { fill: #ff5a5f; color: #ff5a5f; }
 .record-button:disabled .lucide { fill: currentColor; color: inherit; }
+/* While a recording runs, the one Stop of the view: red, with a square. The live view has no Stop of its own. */
+.record-button .lucide:nth-of-type(2), .record-button[aria-pressed="true"] .lucide:nth-of-type(1) { display: none; }
+.record-button[aria-pressed="true"] .lucide:nth-of-type(2) { display: inline-block; width: 12px; height: 12px; fill: currentColor; color: inherit; }
+.record-button[aria-pressed="true"], .record-button[aria-pressed="true"]:hover:enabled { background: #e5484d; color: #fff; }
 
 /* The view is as tall as the window. Each area scrolls inside itself when its content needs it, and ends in a short fade
    over a little room, so the last line stops cleanly and never at the edge. */
@@ -130,10 +134,20 @@
    and the turns are in meeting-live.css. */
 .live { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: var(--space-m); }
 .live[hidden] { display: none; }
-.live-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s) var(--space-l); padding-block-end: var(--space-m); border-bottom: 1px solid var(--hairline); }
-.live-title { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-l); }
-.live-time { min-width: 7ch; font-variant-numeric: tabular-nums; color: var(--secondary); }
-.live-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warning); animation: live-pulse 2.4s ease-in-out infinite; }
+/* The recording capsule (Vidrio): one pill of glass with the dot, the words, the time, then pause, Marcar and the floating
+   window. Stop is the red button of the header, the one Stop of the view. */
+.live-top { display: flex; align-items: center; min-width: 0; }
+.live-capsule {
+  display: inline-flex; align-items: center; gap: var(--space-m); min-width: 0; max-width: 100%;
+  padding: 5px 6px 5px 14px; border: 1px solid var(--glass-edge); border-radius: 999px;
+  background: var(--paper), var(--glass); box-shadow: inset 0 1px 0 var(--light-edge), 0 4px 16px rgba(0, 0, 0, .05);
+}
+.live-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-m); white-space: nowrap; }
+.live-time { min-width: 5ch; font-variant-numeric: tabular-nums; font-weight: 650; }
+.live-capsule .live-actions { gap: 4px; padding-inline-start: var(--space-s); border-inline-start: 1px solid var(--hairline); }
+.live-capsule .live-action { min-height: 30px; padding-block: 0; border-color: transparent; background: transparent; }
+.live-capsule .live-action:hover:enabled { background: var(--track); }
+.live-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff5a5f; animation: live-pulse 2.4s ease-in-out infinite; }
 .live[data-paused="true"] .live-dot { background: var(--secondary); animation: none; }
 @keyframes live-pulse { 50% { opacity: .45; } }
 .live-actions { display: flex; align-items: center; gap: var(--space-s); }
@@ -143,24 +157,22 @@
 .live-action[data-paused="true"] .lucide:nth-of-type(2) { display: inline-block; }
 .live-action[data-done="true"] { color: var(--choice); }
 .live-action[data-done="true"] .lucide { fill: currentColor; }
-.live-stop { background: var(--choice); color: var(--choice-ink); border-color: transparent; }
-.live-stop:hover:enabled { background: var(--choice-hover); }
 
 .live-panes { --split: 56%; display: grid; grid-template-columns: minmax(240px, var(--split)) 10px minmax(240px, 1fr); height: var(--live-height, clamp(420px, calc(100dvh - 250px), 960px)); min-height: 0; }
-.live-pane { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: var(--space-s); }
+/* The transcript pane has four rows: its heading, the hint about names (a collapse), the lines that scroll, and the footer. */
+.live-pane { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: var(--space-s); padding: 16px 18px; border: 1px solid var(--glass-edge); border-radius: var(--radius-xl); background: var(--paper), var(--glass); box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05); }
 .live-footer { display: grid; gap: var(--space-xs, 4px); justify-items: start; }
-.live-pane:first-child { padding-inline-end: var(--space-l); }
-.live-pane-right { grid-template-rows: auto minmax(0, 1fr); padding-inline-start: var(--space-l); }
+.live-pane-right { grid-template-rows: auto minmax(0, 1fr); }
 /* The right column: the tab bar with the age and the refresh at its end, and the panel that fills the rest of the height. */
 .live-pane-right .tab-panels { height: 100%; min-height: 0; }
 .live-pane-right .tab-panel:not([hidden]) { height: 100%; }
 .live-tab { display: grid; min-height: 0; gap: var(--space-s); }
 .live-tab-summary { grid-template-rows: auto minmax(0, 1fr); align-content: start; }
 .live-tab-notes { grid-template-rows: minmax(0, 1fr) auto; }
-.live-heading-row .live-tabs { flex: 1 1 0; min-width: 0; width: auto; }
-.live-heading-row .live-age { flex: none; }
+.live-heading-row .live-tabs { flex: none; width: auto; }
+.live-heading-row .live-age { flex: 1 1 0; }
 .live-heading-row { align-items: center; }
-.live-pane h2 { margin: 0; font-size: 22px; font-weight: 800; }
+.live-pane h2 { margin: 0; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .live-heading-row { display: flex; align-items: baseline; gap: var(--space-m); min-width: 0; }
 .live-heading-row .tip { align-self: center; margin-inline-start: auto; }
 .live-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); font-style: italic; color: var(--secondary); }
@@ -169,7 +181,7 @@
 .live-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 6px; font-size: var(--text-l); }
 .live .turn-name { font-size: var(--text-l); }
 .live-summary-scroll { font-size: var(--text-l); }
-.live .summary-section h3 { font-size: 20px; }
+.live .summary-section h3 { color: var(--secondary); font-size: var(--text-s); font-weight: 650; }
 .live-listening { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--secondary); }
 .live-audio-settings { justify-self: start; }
 .live-audio-settings[hidden] { display: none; }
@@ -182,8 +194,8 @@
 @keyframes live-wave { from { transform: scaleY(.2); } to { transform: scaleY(1); } }
 
 .live-divider { position: relative; cursor: col-resize; touch-action: none; }
-.live-divider::before { content: ""; position: absolute; inset-block: 0; inset-inline: 4px; background: var(--hairline); border-radius: 1px; transition: background var(--motion-fast); }
-.live-divider:hover::before, .live-divider:focus-visible::before, .live-divider[data-dragging]::before { background: var(--choice); }
+.live-divider::before { content: ""; position: absolute; inset-block: 24px; inset-inline: 4px; background: transparent; border-radius: 1px; transition: background var(--motion-fast); }
+.live-divider:hover::before, .live-divider:focus-visible::before, .live-divider[data-dragging]::before { background: var(--line); }
 
 .live-notes-state { margin-inline-start: auto; font-size: var(--text-xs); color: var(--secondary); }
 .live-notes { box-sizing: border-box; width: 100%; height: 100%; min-height: 0; padding: 10px 12px; resize: none; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; color: var(--text); font: inherit; font-size: var(--text-l); line-height: 1.45; }

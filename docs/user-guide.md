@@ -180,13 +180,13 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 macOS keeps showing its microphone and audio indicators while a recording runs. Meetings never hides them.
 
-The floating window opens when a recording starts and never takes the keyboard focus. Choose **Text**, **Summary** or **Both**, and **Expanded**, **Compact** or **Minimal**. Point to it to see the controls: mark a moment (marked moments always reach the summary), pause, stop, open the meeting in the app, hide the window, and update the summary now. It hides itself when you share your screen. Your own voice is **You**. The other voices are **Person 1**, **Person 2** and so on, until you name them.
+The floating window opens when a recording starts and never takes the keyboard focus. Choose **Text**, **Summary** or **Both**, and **Expanded**, **Compact** or **Minimal**. Point to it to see the controls: mark a moment (marked moments always reach the summary), pause, the red **Stop**, open the meeting in the app, hide the window, and update the summary now. In the panel, **Live** shows the same recording: a bar with the time, pause, **Mark** and the floating window, the transcript, and the summary and notes beside it. The red **Stop** at the top of the view ends it. It hides itself when you share your screen. Your own voice is **You**. The other voices are **Person 1**, **Person 2** and so on, until you name them.
 
 Pause stops the listening and keeps the meeting open, for a part that must not be recorded. With headphones the microphone and the meeting are kept apart. Without them, Meetings removes the echo of the speakers from your microphone.
 
 ### Read, search and organize
 
-The **Meetings** tab lists what is recording now, the recent meetings, your folders, and your tags. Drag a meeting or a folder to move it. The dashboard shows today's meetings, the pending items of all your meetings, and the weeks before.
+The column on the left lists what is recording now, the recent meetings, **Tasks**, your folders, and your tags. Drag a meeting or a folder to move it. The dashboard shows today's meetings and the weeks before. **Tasks** gathers the pending items of all your meetings; check one to mark it done, or select it to open its meeting. The number of tasks in Home opens the same place. A meeting that you have not named yet shows the name of its program, such as **Zoom meeting**, until you accept the suggested title or type your own.
 
 The search box finds by meaning, so "when do we launch" finds "the launch is on January 15". A small model on this device builds the index, which stays inside the encrypted store. Filters for folder, tag, person and dates are behind the funnel icon.
 
