@@ -135,6 +135,21 @@ export function formatShortDay(epochSeconds: number, locale: string): string {
   return new Date(epochSeconds * 1000).toLocaleDateString(locale, { day: "numeric", month: "short" });
 }
 
+/**
+ * When a recent meeting started, near today: `Hoy · 10:00`, `Ayer · 09:30`, or the day alone (`28 nov`) before that.
+ * `today` and `yesterday` hold `{time}` in the current language. Its longest text has 17 characters
+ * (`Yesterday · 09:30`): reserve `RECENT_WIDTH`. `now` exists for tests.
+ */
+export function formatRecent(epochSeconds: number, locale: string, words: { today: string; yesterday: string }, now = new Date()): string {
+  const moment = new Date(epochSeconds * 1000);
+  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((day(now) - day(moment)) / 86_400_000);
+  if (days === 0) return words.today.replace("{time}", formatHourMinute(epochSeconds, locale));
+  if (days === 1) return words.yesterday.replace("{time}", formatHourMinute(epochSeconds, locale));
+  return formatShortDay(epochSeconds, locale);
+}
+export const RECENT_WIDTH = 17;
+
 /** When a meeting started, such as `28 nov 2026 · 10:00`. Its longest text has 20 characters (`28 sept 2026 · 10:00`). */
 export function formatMeetingDate(epochSeconds: number, locale: string): string {
   const day = new Date(epochSeconds * 1000).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });

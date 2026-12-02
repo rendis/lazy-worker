@@ -1,7 +1,7 @@
-import { desktop, type DevicesOverview, type MeetingItem, type MeetingsState, type Statuses } from "./desktop";
+import { desktop, type DevicesOverview, type MeetingItem, type MeetingsState } from "./desktop";
 import { h, icon, setText } from "./dom";
 import type { Message } from "./messages";
-import { formatMeetingDate, formatMeetingLength, formatSession, isToday } from "./time";
+import { formatMeetingLength, formatRecent, isToday } from "./time";
 
 /** How often Inicio reads the meetings and the devices while it shows. Tool statuses come from main every second. */
 const MEETINGS_EVERY = 3000;
@@ -12,11 +12,11 @@ const DEVICES_SHOWN = 3;
 type Translate = (message: Message) => string;
 
 /**
- * Inicio: what happens on this device today, in four numbers, the tools with their power and Quick start, how to
- * start, the recent meetings and the devices. Every number is real: a part whose data cannot be read without asking
- * the person (the locked vault) says so and offers to open it, and never prompts by itself.
+ * Inicio: what happens on this device today in three numbers, the tools with their power and Quick start, the recent
+ * meetings and the devices. Every number is real: a part whose data cannot be read without asking the person (a locked
+ * vault) says so and offers to open it, and never prompts by itself.
  */
-export function mountHome(refreshIcons: () => void): { render: (statuses: Statuses | undefined, translate: Translate) => void } {
+export function mountHome(refreshIcons: () => void): { render: (translate: Translate) => void } {
   const view = document.querySelector<HTMLElement>('[data-module-view="tools"]')!;
   const el = (id: string) => document.getElementById(id)!;
   const live = document.getElementById("live-nav") as HTMLButtonElement;
@@ -26,7 +26,6 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
   /** Why the meetings cannot be read: locked by Touch ID, none yet, or not on this device. */
   let meetingsGap: "locked" | "none" | "unsupported" | undefined;
   let devices: DevicesOverview | undefined;
-  let statuses: Statuses | undefined;
   let lastDevices = 0;
 
   const t = (message: Message) => translate?.(message) ?? message;
@@ -43,7 +42,7 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
       else if (!state.vault.exists) { meetingsGap = "none"; meetings = []; }
       else if (state.vault.locked) { meetingsGap = "locked"; meetings = undefined; }
       // The vault is read only while Inicio shows, and its titles leave the page when it hides.
-      else if (view.hidden) meetings = undefined;
+      else if (view.hidden) { meetingsGap = undefined; meetings = undefined; }
       else {
         meetings = (await desktop.listMeetings()).meetings;
         meetingsGap = undefined;
@@ -76,17 +75,12 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
 
   function paint(): void {
     if (!translate) return;
-    // Meetings today and what they recorded.
     const today = meetings?.filter(item => isToday(item.startedAt)) ?? [];
     const open = meetings?.flatMap(item => item.tasks.filter(task => !task.done)) ?? [];
-    const unlock = el("home-unlock");
-    unlock.hidden = meetingsGap !== "locked";
-    if (meetingsGap === "locked") {
-      stat("meetings", "—", t("homeLocked"));
-      stat("tasks", "—", t("homeLocked"));
-    } else if (meetingsGap === "unsupported") {
-      stat("meetings", "—", t("homeMeetingsUnsupported"));
-      stat("tasks", "—", t("homeMeetingsUnsupported"));
+    if (meetingsGap === "locked" || meetingsGap === "unsupported") {
+      const why = t(meetingsGap === "locked" ? "homeLocked" : "homeMeetingsUnsupported");
+      stat("meetings", "—", why);
+      stat("tasks", "—", why);
     } else if (!meetings) {
       // Not read yet, or Inicio is hidden and its titles left the page.
       stat("meetings", "—", "");
@@ -94,28 +88,13 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
     } else {
       const seconds = today.reduce((sum, item) => sum + item.seconds, 0);
       stat("meetings", String(today.length), today.length ? t("homeRecorded").replace("{time}", formatMeetingLength(seconds)) : t("homeNoneToday"));
-      const withTasks = new Set(meetings?.filter(item => item.tasks.some(task => !task.done)).map(item => item.id)).size;
-      stat("tasks", String(open.length), open.length ? (withTasks === 1 ? t("homeTasksFromOne") : t("homeTasksFrom").replace("{count}", String(withTasks))) : t("homeNoTasks"));
+      const withTasks = meetings.filter(item => item.tasks.some(task => !task.done)).length;
+      stat("tasks", String(open.length), !open.length ? t("homeNoTasks")
+        : withTasks === 1 ? t("homeTasksFromOne") : t("homeTasksFrom").replace("{count}", String(withTasks)));
     }
-
-    // Awake: the longer of Activity and Caffeinate while either runs.
-    const awake = statuses && (["activity", "caffeinate"] as const).map(id => statuses![id]).filter(status => status.mode !== "off");
-    const bar = el("home-awake-bar");
-    if (awake?.length) {
-      const left = Math.max(...awake.map(status => status.secondsLeft ?? 0));
-      const elapsed = Math.max(...awake.map(status => status.elapsedSeconds ?? 0));
-      stat("awake", formatSession(left || elapsed), t(left ? "homeAwakeLeft" : "homeAwakeOn"));
-      bar.style.width = left ? `${Math.round((left / Math.max(left + elapsed, 1)) * 100)}%` : "100%";
-    } else {
-      stat("awake", t("off"), t("homeAwakeOff"));
-      bar.style.width = "0%";
-    }
-
-    // Devices: the paired ones that are online.
     const list = devices?.devices ?? [];
-    const online = list.filter(device => device.online === true);
-    stat("devices", list.length ? `${online.length}` : "0",
-      list.length ? t("homeDevicesOnline").replace("{count}", String(list.length)) : t("homeNoDevices"));
+    const online = list.filter(device => device.online === true).length;
+    stat("devices", String(online), list.length ? t("homeDevicesOf").replace("{count}", String(list.length)) : t("homeNoDevicesShort"));
     paintMeetings();
     paintDevices(list);
   }
@@ -129,38 +108,57 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
     refreshIcons();
   }
 
+  /** An empty list says why in one line, with the one action that changes it. */
+  function empty(text: Message, action?: { words: Message; icon: string; go?: string; id?: string }): HTMLElement {
+    const line = h("div", { class: "home-empty" }, h("span", {}, t(text)));
+    if (action) {
+      line.append(h("button", { type: "button", class: "home-link", "data-go": action.go, id: action.id },
+        icon(action.icon), h("span", {}, t(action.words))));
+    }
+    return line;
+  }
+
   function paintMeetings(): void {
     const box = el("home-meetings");
-    const recent = [...(meetings ?? [])].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT);
-    if (!meetings && !meetingsGap) {
+    if (meetingsGap === "locked") {
+      fill(box, `locked:${t("homeUnlockMeetings")}`, () => [empty("homeUnlockMeetings", { words: "homeUnlock", icon: "fingerprint", id: "home-unlock" })]);
+      return;
+    }
+    if (meetingsGap === "unsupported") {
+      fill(box, `unsupported:${t("homeMeetingsUnsupported")}`, () => [empty("homeMeetingsUnsupported")]);
+      return;
+    }
+    if (!meetings) {
       fill(box, "reading", () => []);
       return;
     }
+    const recent = [...meetings].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT);
     if (!recent.length) {
-      const text = meetingsGap === "locked" ? "homeLocked" : meetingsGap === "unsupported" ? "homeMeetingsUnsupported" : "homeNoMeetings";
-      fill(box, `empty:${t(text)}`, () => [h("p", { class: "home-empty" }, t(text))]);
+      fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings", { words: "homeRecord", icon: "circle", id: "home-record-empty" })]);
       return;
     }
-    const signature = JSON.stringify([locale(), t("homeUpToDate"), recent.map(item => [item.id, item.title, item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
-    // Every title and name came from a meeting, so it goes in as text only.
+    const words = { today: t("homeToday"), yesterday: t("homeYesterday") };
+    const signature = JSON.stringify([locale(), words, recent.map(item => [item.id, item.title, item.startedAt, item.seconds, item.tasks.filter(task => !task.done).length])]);
+    // Every title came from a meeting, so it goes in as text only.
     fill(box, signature, () => recent.map(item => {
       const open = item.tasks.filter(task => !task.done).length;
-      const chip = open
-        ? h("span", { class: "home-chip", "data-tone": "pending" }, open === 1 ? t("homeTaskChip") : t("homeTasksChip").replace("{count}", String(open)))
-        : h("span", { class: "home-chip", "data-tone": "done" }, t("homeUpToDate"));
-      return h("button", { type: "button", class: "home-row", "data-view": "meetings" },
+      return h("button", { type: "button", class: "home-row home-meeting", "data-go": "meetings" },
         h("span", { class: "home-row-title" }, item.title),
-        h("span", { class: "home-row-meta" }, formatMeetingDate(item.startedAt, locale())),
+        h("span", { class: "home-row-meta" }, formatRecent(item.startedAt, locale(), words)),
         h("span", { class: "home-row-meta home-row-num" }, formatMeetingLength(item.seconds)),
-        chip,
+        h("span", { class: "home-row-meta home-row-tasks" }, open ? (open === 1 ? t("homeTaskChip") : t("homeTasksChip").replace("{count}", String(open))) : ""),
         icon("chevron-right"));
     }));
   }
 
   function paintDevices(list: DevicesOverview["devices"]): void {
     const box = el("home-devices");
+    if (!devices) {
+      fill(box, "reading", () => []);
+      return;
+    }
     if (!list.length) {
-      fill(box, `empty:${t("homeNoDevices")}`, () => [h("p", { class: "home-empty" }, t("homeNoDevices"))]);
+      fill(box, `empty:${t("homeNoDevices")}`, () => [empty("homeNoDevices", { words: "homeConnectDevice", icon: "plus", go: "devices" })]);
       return;
     }
     const first = list.slice(0, DEVICES_SHOWN);
@@ -168,42 +166,45 @@ export function mountHome(refreshIcons: () => void): { render: (statuses: Status
     // Names come from other devices, so they go in as text only.
     fill(box, signature, () => first.map(device => {
       const state = device.online === true ? "online" : device.online === false ? "offline" : "unknown";
-      return h("button", { type: "button", class: "home-row home-device", "data-view": "devices" },
+      // One line with an ellipsis, and the full name as its tip.
+      return h("button", { type: "button", class: "home-row home-device", "data-go": "devices" },
         h("span", { class: "home-badge", "data-tone": "devices" }, icon(device.kind === "laptop" ? "laptop" : "monitor")),
-        h("span", { class: "home-row-title" }, device.name),
-        h("span", { class: "home-chip", "data-tone": state === "online" ? "done" : "quiet" },
+        h("span", { class: "tip home-row-name", "data-tip": device.name }, h("span", { class: "home-row-title" }, device.name)),
+        h("span", { class: "home-presence", "data-state": state },
           t(state === "online" ? "homeOnline" : state === "offline" ? "homeOffline" : "homeChecking")));
     }));
   }
 
-  // The rows open a view through the shared `data-view` buttons, which are wired at mount, so a click on a row made
-  // later goes to the sidebar entry of that view.
-  view.addEventListener("click", event => {
-    const row = (event.target as Element).closest<HTMLElement>(".home-row[data-view]");
-    if (!row) return;
-    document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${row.dataset.view}"], .sidebar [data-section-tools~="${row.dataset.view}"]`)?.click();
-  });
-  // Recording starts where it always does, in Meetings, so its checks and its permission prompts stay in one place.
-  el("home-record").addEventListener("click", () => {
-    document.querySelector<HTMLButtonElement>('.sidebar [data-view="meetings"]')?.click();
+  /** Opens a view through its sidebar entry, so the view and its section remember it as any other way in. */
+  const go = (view: string) =>
+    document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${view}"], .sidebar [data-section-tools~="${view}"]`)?.click();
+  /** Recording starts where it always does, in Meetings, so its checks and its permission prompts stay in one place. */
+  const record = () => {
+    go("meetings");
     document.querySelector<HTMLButtonElement>("[data-meetings-record]")?.click();
-  });
-  el("home-unlock").addEventListener("click", async () => {
-    try {
-      await desktop.unlockMeetings();
-    } finally {
-      await poll();
+  };
+  view.addEventListener("click", async event => {
+    const target = event.target as Element;
+    if (target.closest("#home-record, #home-record-empty")) return record();
+    if (target.closest("#home-unlock")) {
+      try {
+        await desktop.unlockMeetings();
+      } finally {
+        await poll();
+      }
+      return;
     }
+    const link = target.closest<HTMLElement>("[data-go]");
+    if (link) go(link.dataset.go!);
   });
-  live.addEventListener("click", () => document.querySelector<HTMLButtonElement>('.sidebar [data-view="meetings"]')?.click());
+  live.addEventListener("click", () => go("meetings"));
 
   void poll();
   window.setInterval(() => void poll(), MEETINGS_EVERY);
   new MutationObserver(() => { if (!view.hidden) void poll(); }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
 
   return {
-    render(next, nextTranslate) {
-      statuses = next;
+    render(nextTranslate) {
       translate = nextTranslate;
       paint();
     },

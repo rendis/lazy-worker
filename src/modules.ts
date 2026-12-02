@@ -18,6 +18,8 @@ type Tool = {
   id: ToolId;
   title: Message;
   description: Message;
+  /** One short line of what it does, under its name in Inicio while it is off. */
+  note: Message;
   icon: string;
   help: { text: Message; clip?: { video: string; poster: string; label: Message } };
   /**
@@ -36,25 +38,25 @@ type Tool = {
 export const tools: readonly Tool[] = [
   {
     // OWED: the help clip and its poster need a Meetings scene in the clay workshop (`npm run export -- meetings`); the help is text only until then.
-    id: "meetings", title: "meetings", description: "meetingsDescription", icon: "calendar-days",
+    id: "meetings", title: "meetings", description: "meetingsDescription", note: "homeNoteMeetings", icon: "calendar-days",
     help: { text: "meetingsExplanation" },
     noHeaderTimer: true,
   },
   {
-    id: "activity", title: "activity", description: "activityDescription", icon: "activity",
+    id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "activity",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
     section: { id: "awake", title: "awake", icon: "sun" },
   },
   {
-    id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", icon: "coffee",
+    id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", note: "homeNoteCaffeinate", icon: "coffee",
     help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
     section: { id: "awake", title: "awake", icon: "sun" },
   },
   {
-    id: "proxy", title: "proxy", description: "proxyDescription", icon: "server",
+    id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "server",
     help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
     section: { id: "ai", title: "ai", icon: "sparkles" },
-    row: { title: "aiProxy" },
+    row: { title: "ai" },
     serverTimers: true,
   },
 ];
@@ -161,6 +163,8 @@ function mountSectionTabs(): void {
     sections.set(tool.section.id, entry);
   }
   for (const { title, tools: members } of sections.values()) {
+    // One module alone needs no tab to lead to itself.
+    if (members.length < 2) continue;
     for (const owner of members) {
       const bar = document.createElement("div");
       bar.className = "section-tabs";
@@ -216,7 +220,8 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   const row = h("div", { class: "home-tool" },
     h("button", { type: "button", class: "home-tool-link", "data-view": tool.id, "aria-labelledby": nameId }),
     h("span", { class: "home-badge", "data-tone": tool.id }, icon(tool.icon)),
-    h("span", { class: "home-tool-name" }, name, rowStatus),
+    // Off, the row says what the tool does; on, its status. Both keep one line, so the row never changes height.
+    h("span", { class: "home-tool-name" }, name, h("span", { class: "home-tool-line" }, rowStatus, h("span", { class: "home-tool-note", "data-text": tool.note }, messages.en[tool.note]))),
     rowTimer,
     h("label", { class: "switch catalog-switch", "data-quick-start-hint": "" },
       h("input", { type: "checkbox", role: "switch", "data-tool-include": tool.id, disabled: true, "aria-labelledby": `${quickId} ${nameId}` }),
@@ -230,7 +235,9 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   label(name, tool.row?.title ?? tool.title);
   list.append(row);
 
-  const header = mountViewHeader(tool.id, { title: tool.title, description: tool.description, help: tool.help, actions: "tool" });
+  // The title of a view is the name of its sidebar entry; a module that shares its section with others keeps its own.
+  const alone = tool.section && tools.filter(other => other.section?.id === tool.section!.id).length === 1;
+  const header = mountViewHeader(tool.id, { title: alone ? tool.section!.title : tool.title, description: tool.description, help: tool.help, actions: "tool" });
   const heading = header.querySelector("h1")!;
   const power = header.querySelector<HTMLButtonElement>("[data-tool-power]")!;
   const status = header.querySelector<HTMLElement>("[data-tool-status]")!;
@@ -342,7 +349,7 @@ export function mountTools(): void {
   // The entry of a recording sits under Meetings.
   navigation.querySelector('[data-view="meetings"]')?.after(document.getElementById("live-nav")!);
   mountSectionTabs();
-  mountViewHeader("tools", { title: "home", description: "homeDescription" });
+  mountViewHeader("tools", { title: "home", description: "homeDescription", actions: document.getElementById("home-record")! });
   mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("devices-actions")! })
     .classList.add("devices-header");
   mountViewHeader("settings", { title: "settings" });
