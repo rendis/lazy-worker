@@ -343,6 +343,25 @@ h1:focus { outline: none; }
   gap: 10px;
 }
 .module-heading { min-width: 0; }
+/* A thin line between a tool's settings and its status, Quick start and power. */
+.header-divider { flex: none; width: 1px; height: 16px; background: var(--line); }
+/* A place inside a view, such as its settings: the title reads "View › Place", the view's name dims and leads back,
+   and a chevron comes in before it. Both come and go by fading and growing, so the title never jumps. */
+.view-back, .view-crumb {
+  flex: none;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-width var(--motion-move) var(--selection-easing), opacity var(--motion-fade-in) ease, margin var(--motion-move) var(--selection-easing);
+}
+.view-back { width: 28px; height: 28px; margin-inline-end: -10px; padding: 0; }
+.view-crumb { display: inline-flex; align-items: baseline; gap: 10px; font-family: var(--font-serif); font-size: var(--text-title); line-height: 1.1; white-space: nowrap; }
+.view-crumb-mark { color: var(--secondary); }
+.module-heading[data-subview] .view-back { max-width: 28px; margin-inline-end: -6px; opacity: 1; }
+.module-heading[data-subview] .view-crumb { max-width: 360px; opacity: 1; }
+.module-heading h1 { transition: opacity var(--motion-fade-in) ease; }
+.module-heading[data-subview] h1 { opacity: .55; cursor: pointer; }
+.module-heading[data-subview] h1:hover { opacity: .8; }
 .module-status { gap: 8px; }
 .module-actions { gap: 14px; }
 .module-description { grid-column: 1 / -1; }

@@ -12,7 +12,7 @@ import { iconAction, mountModels, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { enterNode, reducedMotion, setHidden } from "./motion";
+import { durations, enterNode, reducedMotion, setHidden } from "./motion";
 import { tabset } from "./tabs";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
@@ -905,21 +905,52 @@ export function mountMeetings(host: Host) {
     ],
     onSelect: id => showGear(id === "settings"),
   });
-  // The settings open from a gear in the header, beside Record, not from a tab: the library is the view, and its
-  // settings are a place you visit. The panels still swap through the tab set, so they crossfade; its bar is not shown.
+  // The settings of Meetings are a place you visit from the library, not a tab beside it. Their button opens the group of
+  // the tool at the right of the header (settings | status, Quick start, power), apart from Record, the one primary
+  // action. While they show, the title reads "Reuniones › Ajustes", and "Reuniones", its chevron, the button, and Escape
+  // lead back. The panels still swap through the tab set, so they crossfade; its bar is not shown.
+  const actions = record.closest<HTMLElement>(".module-actions")!;
+  const heading = actions.parentElement!.querySelector<HTMLElement>(".module-heading")!;
+  const title = heading.querySelector("h1")!;
   const gear = h("button", {
     type: "button", class: "icon-button meetings-gear", "aria-pressed": "false", "aria-controls": settingsPanel.id,
-  }, icon("settings"));
-  const gearTip = h("span", { class: "tip" }, gear);
-  gearTip.hidden = host.remote;
-  record.closest(".tip")!.after(gearTip);
+  }, icon("sliders-horizontal"));
+  const gearTip = h("span", { class: "tip meetings-gear-tip" }, gear);
+  const divider = h("span", { class: "header-divider", "aria-hidden": "true" });
+  const back = h("button", { type: "button", class: "icon-button view-back", tabindex: "-1" }, icon("chevron-left"));
+  const crumb = h("span", { class: "view-crumb", "aria-hidden": "true" }, h("span", { class: "view-crumb-mark" }, "›"), bind(h("span"), "meetingsTabSettings"));
+  for (const node of [gearTip, divider, back, crumb]) node.hidden = host.remote;
+  actions.querySelector(".module-status")!.before(gearTip, divider);
+  title.before(back);
+  title.after(crumb);
+  let settingsOpen = false;
   function showGear(open: boolean): void {
+    settingsOpen = open;
     const words = t(open ? "meetingsSettingsBack" : "meetingsSettingsOpen");
     setAttribute(gear, "aria-pressed", String(open));
     setAttribute(gear, "aria-label", words);
     gearTip.dataset.tip = words;
+    setAttribute(back, "aria-label", t("meetingsSettingsBack"));
+    back.tabIndex = open ? 0 : -1;
+    heading.toggleAttribute("data-subview", open);
   }
-  gear.addEventListener("click", () => tabs.select(gear.getAttribute("aria-pressed") === "true" ? "library" : "settings"));
+  function openSettings(open: boolean): void {
+    tabs.select(open ? "settings" : "library");
+    // The focus goes to the first place of what opened, and back to the button that opened it.
+    // After the old panel fades, so nothing in the swap takes the focus back.
+    if (open) window.setTimeout(() => settingsPanel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true }), durations.fadeOut + 20);
+    else gear.focus({ preventScroll: true });
+  }
+  gear.addEventListener("click", () => openSettings(!settingsOpen));
+  back.addEventListener("click", () => openSettings(false));
+  title.addEventListener("click", () => { if (settingsOpen) openSettings(false); });
+  // Escape leads back, unless a window, a list, or a field uses it first (they stop it or hold the focus).
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || !settingsOpen || settingsPanel.closest("[hidden]")) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable], [role=listbox], [role=menu]")) return;
+    openSettings(false);
+  });
   showGear(false);
 
   const unsupportedReason = h("p", { class: "setting-note" });
