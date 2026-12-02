@@ -1,0 +1,38 @@
+# Redesign direction "Vidrio" (HTML prototype)
+
+Status: proposal, 2026-12-02. After four image-only directions did not convince the owner, this one is a working HTML prototype, built from four UI reels the owner pointed to (glassy dashboards and a glassy sidebar; not stored here). Generated images could not show motion or hold exact type sizes; a prototype does both.
+
+Open it from the repository root with a static server, so the logo path resolves:
+
+```bash
+python3 -m http.server 4517 --bind 127.0.0.1
+```
+
+Then open `http://127.0.0.1:4517/docs/design/redesign/vidrio/index.html`.
+
+## Visual language
+
+- **A real backdrop.** The window is frosted glass over a photograph (`assets/fondo-claro.jpg`, `assets/fondo-oscuro.jpg`, generated; each has its `.json`). In the app the backdrop is the person's own desktop, through the window vibrancy macOS gives (Tauri `windowEffects`), so no picture ships.
+- **Glass on the window, light cards inside.** Only the window blurs; cards are translucent fills with a thin bright border, so nested blur never stacks.
+- **Small, fine type:** system font, 13 px body, 22 px titles, no decoration.
+- **One dark (or white) pill** marks the selection in the sidebar and in each segmented choice, and slides between options.
+- **Soft color only as meaning:** tinted icon chips per kind of thing (meetings blue, pending amber, awake teal, devices violet), red only for recording.
+- **Light** (warm room) and **dark** (blue hour) themes; the system choice decides first.
+
+## Motion
+
+- The selection pill slides in the sidebar and in every segmented control.
+- Views fade and lift in; tabs crossfade.
+- The sidebar folds into an icon rail; on the rail, icons grow under the pointer like the Dock.
+- In the live view the provisional text writes itself in gray, then settles as a phrase; the summary marks what is new.
+- Timers, the awake bar and the input level move live. Reduced motion stops all of it.
+
+## Screens
+
+| View | Content |
+|---|---|
+| Inicio | Today in four numbers, what is running, start actions, recent meetings, the week, devices |
+| Reuniones | Library, meeting document (suggested title, counts, summary with times, agreements, tasks, shared screens), transcript panel that opens on the right |
+| En curso | Recording capsule (timer, level, pause, mark, stop), live transcript, summary and notes as tabs |
+
+`capturas/` holds screenshots of each view (Chromium, 1512×945). Checked in WebKit too.
