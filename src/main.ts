@@ -33,7 +33,7 @@ import { mountPassThroughCard, mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
 import { tabset } from "./tabs";
 import { isLinkError, refusal, type Reason, type Session } from "./remote";
-import { SESSION_WIDTH } from "./time";
+import { SESSION_WIDTH, formatSession } from "./time";
 import { setSessionTimer } from "./session-timer";
 import { mountUpdateNotice } from "./update-notice";
 
@@ -116,6 +116,7 @@ const statusLabels = document.querySelectorAll<HTMLElement>("[data-tool-status]"
 const toolNavButtons = document.querySelectorAll<HTMLButtonElement>(".tool-nav-button");
 const sectionTabs = document.querySelectorAll<HTMLElement>("[data-section-tab]");
 const powerButtons = document.querySelectorAll<HTMLButtonElement>("[data-tool-power]");
+const awakeRings = document.querySelectorAll<HTMLElement>("[data-tool-ring]");
 const includeSwitches = document.querySelectorAll<HTMLInputElement>("[data-tool-include]");
 const quickStartHints = document.querySelectorAll<HTMLElement>("[data-quick-start-hint]");
 const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
@@ -498,7 +499,10 @@ function renderFeedback(): void {
 
   const view = activeView();
   renderPermissionNotice(view);
-  const target = view.dataset.moduleView as FeedbackTarget;
+  // A view that holds several modules (Despierto) shows the notice of the first of them that has one.
+  const holds = tools.filter(tool => tool.view === view.dataset.moduleView).map(({ id }) => id as FeedbackTarget);
+  const target = (holds.find(id => feedback[id] || toolError(id as ToolId) || accessibilityRequestIssue === id
+    || (workerAction?.running && workerAction.target === id)) ?? view.dataset.moduleView) as FeedbackTarget;
   const explicit = feedback[target];
   const applying = workerAction?.running && workerAction.target === target;
   const message = applying ? undefined
@@ -676,8 +680,21 @@ function renderStatus(): void {
     const status = statuses[timer.dataset.toolTimer as ToolId];
     setSessionTimer(timer, { elapsed: status.elapsedSeconds, left: status.secondsLeft }, translate);
   }
+  for (const ring of awakeRings) renderRing(ring, statuses[ring.dataset.toolRing as ToolId]);
   renderControls();
   renderFeedback();
+}
+
+/** The ring of a tool: the share of a timer that is left, or a full ring while it runs with no end. */
+function renderRing(ring: HTMLElement, status: Statuses[ToolId]): void {
+  const on = ready && status.mode !== "off";
+  const left = on ? status.secondsLeft ?? 0 : 0;
+  const elapsed = on ? status.elapsedSeconds ?? 0 : 0;
+  ring.dataset.mode = on ? status.mode : "off";
+  const share = on ? (left ? Math.round((left / Math.max(left + elapsed, 1)) * 100) : 100) : 0;
+  ring.querySelector<SVGElement>(".awake-ring-arc")!.style.strokeDasharray = `${share} 100`;
+  setText(ring.querySelector<HTMLElement>(".awake-ring-time")!, on ? formatSession(left || elapsed) : "—");
+  setText(ring.querySelector<HTMLElement>(".awake-ring-word")!, translate(!on ? "awakeRingOff" : left ? "awakeRingLeft" : "awakeRingOn"));
 }
 
 function canChangeTool(id: ToolId, active: boolean): boolean {

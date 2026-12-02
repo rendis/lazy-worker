@@ -33,6 +33,11 @@ type Tool = {
   serverTimers?: true;
   /** Its header shows no timer: Meetings shows the time of a recording in the library, and how long detection runs in Inicio. */
   noHeaderTimer?: true;
+  /**
+   * The view that holds it, when it shares one with the other modules of its section. Its controls then sit in its card
+   * (`[data-tool-card]`) of that view, and the view has one header with the name of the section.
+   */
+  view?: ToolId;
 };
 
 export const tools: readonly Tool[] = [
@@ -43,14 +48,16 @@ export const tools: readonly Tool[] = [
     noHeaderTimer: true,
   },
   {
-    id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "activity",
-    help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
-    section: { id: "awake", title: "awake", icon: "sun" },
-  },
-  {
     id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", note: "homeNoteCaffeinate", icon: "coffee",
     help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
     section: { id: "awake", title: "awake", icon: "sun" },
+    view: "activity",
+  },
+  {
+    id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "activity",
+    help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
+    section: { id: "awake", title: "awake", icon: "sun" },
+    view: "activity",
   },
   {
     id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "server",
@@ -163,8 +170,8 @@ function mountSectionTabs(): void {
     sections.set(tool.section.id, entry);
   }
   for (const { title, tools: members } of sections.values()) {
-    // One module alone needs no tab to lead to itself.
-    if (members.length < 2) continue;
+    // One module alone needs no tab to lead to itself, and modules that share one view show together.
+    if (members.length < 2 || members.every(member => member.view && member.view === members[0].view)) continue;
     for (const owner of members) {
       const bar = document.createElement("div");
       bar.className = "section-tabs";
@@ -235,10 +242,20 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   label(name, tool.row?.title ?? tool.title);
   list.append(row);
 
-  // The title of a view is the name of its sidebar entry; a module that shares its section with others keeps its own.
-  const alone = tool.section && tools.filter(other => other.section?.id === tool.section!.id).length === 1;
-  const header = mountViewHeader(tool.id, { title: alone ? tool.section!.title : tool.title, description: tool.description, help: tool.help, actions: "tool" });
-  const heading = header.querySelector("h1")!;
+  // Its status, timer, Quick start and power: in the header of its own view, or in the head of its card in a shared view.
+  const card = tool.view && document.querySelector<HTMLElement>(`[data-tool-card="${tool.id}"]`);
+  let header: HTMLElement;
+  let heading: HTMLElement;
+  if (card) {
+    header = instantiate("view-header-template").querySelector<HTMLElement>(".module-actions")!;
+    card.querySelector(".awake-card-head")!.append(header);
+    heading = card.querySelector("h2")!;
+  } else {
+    // The title of a view is the name of its sidebar entry; a module that shares its section with others keeps its own.
+    const alone = tool.section && tools.filter(other => other.section?.id === tool.section!.id).length === 1;
+    header = mountViewHeader(tool.id, { title: alone ? tool.section!.title : tool.title, description: tool.description, help: tool.help, actions: "tool" });
+    heading = header.querySelector("h1")!;
+  }
   const power = header.querySelector<HTMLButtonElement>("[data-tool-power]")!;
   const status = header.querySelector<HTMLElement>("[data-tool-status]")!;
   const timer = header.querySelector<HTMLElement>("[data-tool-timer]")!;
@@ -346,6 +363,11 @@ export function mountTools(): void {
   const navigation = document.getElementById("tool-navigation")!;
   const list = document.getElementById("home-tools")!;
   for (const tool of tools) mountTool(tool, navigation, list);
+  // A view shared by the modules of a section has one header: the name of the section, what it is for, and its help.
+  mountViewHeader("activity", {
+    title: "awake", description: "awakeDescription",
+    help: { text: "awakeExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
+  });
   // The entry of a recording sits under Meetings.
   navigation.querySelector('[data-view="meetings"]')?.after(document.getElementById("live-nav")!);
   mountSectionTabs();
@@ -415,7 +437,9 @@ export function mountTools(): void {
   let leaving: Animation[] = [];
   let opening = 0;
 
-  function open(view: string, focus: boolean): void {
+  function open(wanted: string, focus: boolean): void {
+    // A module whose controls sit in a shared view opens that view.
+    const view = tools.find(tool => tool.id === wanted)?.view ?? wanted;
     if (openHelp) showHelp(openHelp, false);
     // The new view then takes the focus, so it is never left on a hidden element.
     closeWindows();

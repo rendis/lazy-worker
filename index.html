@@ -137,148 +137,170 @@
           </section>
         </div>
 
+        <!-- Despierto: Keep awake (Caffeinate) and Appear active (Activity) in one view, each in its card with its own
+             status, timer, Quick start and power (`view` in src/modules.ts). Both may run at once. -->
         <div data-module-view="activity" hidden>
-          <section class="module-body" aria-labelledby="activity-heading">
-            <div id="activity-run-for">
-              <!-- The content of the Schedule option of Run for. -->
-              <form class="schedule-form" id="schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
-                <div class="setting-row">
-                  <i data-lucide="sunrise"></i>
-                  <label class="setting-label" for="start" data-text="start">Start time</label>
-                  <input class="field" type="time" id="start" value="09:00" required />
+          <section class="module-body awake" aria-labelledby="activity-heading">
+            <section class="awake-card" data-tool-card="caffeinate" aria-labelledby="caffeinate-card-title">
+              <div class="awake-card-head">
+                <span class="home-badge" data-tone="caffeinate"><i data-lucide="sun"></i></span>
+                <div class="awake-card-name">
+                  <h2 id="caffeinate-card-title" data-text="caffeinate">Keep awake</h2>
+                  <p data-text="awakeCaffeinateNote">The device does not go to sleep, also with the screen or the lid as you choose.</p>
                 </div>
-                <div class="setting-row">
-                  <i data-lucide="sunset"></i>
-                  <label class="setting-label" for="end" data-text="end">End time</label>
-                  <input class="field" type="time" id="end" value="17:00" required />
-                </div>
-                <p class="schedule-description"><span id="schedule-state" class="schedule-state" role="status"></span> <span id="schedule-description" data-text="scheduleDescription"></span></p>
-              </form>
-            </div>
-            <div class="setting-row">
-              <i data-lucide="plug-zap"></i>
-              <span class="option-name">
-                <span class="setting-label" id="activity-awake-label" data-text="caffeinatePower">Keep the Mac awake</span>
-                <span class="tip option-info" tabindex="0" role="img" data-tip-text="activityAwakeHelp"><i data-lucide="info" aria-hidden="true"></i></span>
-              </span>
-              <div class="segments radio-segments segment-icons activity-awake-modes" id="activity-awake" role="radiogroup" aria-labelledby="activity-awake-label" data-selection="charger">
-                <label>
-                  <input type="radio" name="activity-awake" value="charger" checked />
-                  <span><i data-lucide="plug-zap"></i><span data-text="caffeinatePowerCharger">On charger</span></span>
-                </label>
-                <label>
-                  <input type="radio" name="activity-awake" value="always" />
-                  <span><i data-lucide="infinity"></i><span data-text="caffeinatePowerAlways">Always</span></span>
-                </label>
-                <span class="segment-indicator" aria-hidden="true"></span>
               </div>
-            </div>
-          </section>
-        </div>
+              <!-- How long it stays awake: the time left of a timer, or how long it has been on. -->
+              <div class="awake-ring" data-tool-ring="caffeinate" data-mode="off" aria-hidden="true">
+                <svg viewBox="0 0 100 100"><circle class="awake-ring-track" cx="50" cy="50" r="44"></circle><circle class="awake-ring-arc" cx="50" cy="50" r="44" pathLength="100"></circle></svg>
+                <span class="awake-ring-time"></span>
+                <span class="awake-ring-word"></span>
+              </div>
+              <form id="caffeinate-form">
+                <div id="caffeinate-run-for"></div>
 
-        <div data-module-view="caffeinate" hidden>
-          <section class="module-body" aria-labelledby="caffeinate-heading">
-            <form id="caffeinate-form">
-              <div id="caffeinate-run-for"></div>
+                <div class="setting-row">
+                  <i data-lucide="plug-zap"></i>
+                  <span class="option-name">
+                    <span class="setting-label" id="caffeinate-power-label" data-text="caffeinatePower">Keep the device awake</span>
+                    <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinatePowerHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                  </span>
+                  <div class="segments radio-segments segment-icons caffeinate-power-modes" role="radiogroup" aria-labelledby="caffeinate-power-label" data-selection="charger">
+                    <label>
+                      <input type="radio" name="caffeinate-power" value="charger" checked />
+                      <span><i data-lucide="plug-zap"></i><span data-text="caffeinatePowerCharger">On charger</span></span>
+                    </label>
+                    <label>
+                      <input type="radio" name="caffeinate-power" value="always" />
+                      <span><i data-lucide="infinity"></i><span data-text="caffeinatePowerAlways">Always</span></span>
+                    </label>
+                    <span class="segment-indicator" aria-hidden="true"></span>
+                  </div>
+                  <!-- The choice above sets these two flags. -->
+                  <input type="checkbox" data-caffeinate-option="s" checked hidden />
+                  <input type="checkbox" data-caffeinate-option="i" hidden />
+                </div>
+                <label class="setting-row">
+                  <i data-lucide="monitor"></i>
+                  <span class="option-name">
+                    <span class="setting-label" data-text="caffeinateDisplay">Keep the screen on</span>
+                    <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDisplayHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                  </span>
+                  <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="d" /><span aria-hidden="true"></span></span>
+                </label>
 
+                <section class="caffeinate-lid" aria-labelledby="caffeinate-lid-label">
+                  <div class="setting-row">
+                    <i data-lucide="laptop-minimal"></i>
+                    <span class="option-name">
+                      <span class="setting-label" id="caffeinate-lid-label" data-text="caffeinateLid">With the lid closed</span>
+                      <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateLidHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                    </span>
+                    <div class="segments radio-segments segment-icons caffeinate-lid-modes" id="caffeinate-lid" role="radiogroup" aria-labelledby="caffeinate-lid-label" data-selection="sleep">
+                      <label>
+                        <input type="radio" name="caffeinate-lid" value="sleep" checked />
+                        <span><i data-lucide="moon"></i><span data-text="caffeinateLidSleep">Sleep</span></span>
+                      </label>
+                      <label>
+                        <input type="radio" name="caffeinate-lid" value="charger" />
+                        <span><i data-lucide="plug-zap"></i><span data-text="caffeinateLidCharger">Awake on charger</span></span>
+                      </label>
+                      <label>
+                        <input type="radio" name="caffeinate-lid" value="always" />
+                        <span><i data-lucide="infinity"></i><span data-text="caffeinateLidAlways">Always awake</span></span>
+                      </label>
+                      <span class="segment-indicator" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                  <div class="collapse" id="caffeinate-lid-collapse" inert>
+                    <div>
+                      <p class="setting-note choice-note" id="lid-note-box" role="status"><i data-lucide="triangle-alert" aria-hidden="true"></i><span id="lid-note"></span></p>
+                    </div>
+                  </div>
+                </section>
+
+                <button type="button" class="disclosure-row" id="caffeinate-advanced-toggle" aria-expanded="false" aria-controls="caffeinate-advanced">
+                  <i data-lucide="chevron-right" class="disclosure-chevron"></i>
+                  <span class="setting-label" data-text="caffeinateAdvanced">Advanced</span>
+                  <span class="setting-note" data-text="caffeinateAdvancedNote">Disk, screen at start, and the command</span>
+                </button>
+                <div class="collapse" id="caffeinate-advanced" inert>
+                  <div>
+                    <label class="setting-row">
+                      <i data-lucide="database"></i>
+                      <span class="option-name">
+                        <span class="setting-label" data-text="caffeinateDisk">Keep the disk awake</span>
+                        <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDiskHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                      </span>
+                      <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="m" /><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="setting-row">
+                      <i data-lucide="sun"></i>
+                      <span class="option-name">
+                        <span class="setting-label" data-text="caffeinateUser">Turn the screen on at start</span>
+                        <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateUserHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                      </span>
+                      <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="u" /><span aria-hidden="true"></span></span>
+                    </label>
+                    <div class="setting-row">
+                      <i data-lucide="square-terminal"></i>
+                      <span class="setting-label" data-text="caffeinatePreview">Command preview</span>
+                      <span class="command-copy">
+                        <code id="caffeinate-preview">/usr/bin/caffeinate -s</code>
+                        <span class="tip" data-tip-text="copyCommand">
+                          <button class="icon-button" id="caffeinate-copy" type="button" data-label="copyCommand" aria-label="Copy the command">
+                            <i data-lucide="copy"></i><i data-lucide="check"></i>
+                          </button>
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </form>
+            </section>
+
+            <section class="awake-card" data-tool-card="activity" aria-labelledby="activity-card-title">
+              <div class="awake-card-head">
+                <span class="home-badge" data-tone="activity"><i data-lucide="activity"></i></span>
+                <div class="awake-card-name">
+                  <h2 id="activity-card-title" data-text="activity">Appear active</h2>
+                  <p data-text="awakeActivityNote">Moves the pointer now and then, so apps do not mark you away.</p>
+                </div>
+              </div>
+              <div id="activity-run-for">
+                <!-- The content of the Schedule option of Run for. -->
+                <form class="schedule-form" id="schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
+                  <div class="setting-row">
+                    <i data-lucide="sunrise"></i>
+                    <label class="setting-label" for="start" data-text="start">Start time</label>
+                    <input class="field" type="time" id="start" value="09:00" required />
+                  </div>
+                  <div class="setting-row">
+                    <i data-lucide="sunset"></i>
+                    <label class="setting-label" for="end" data-text="end">End time</label>
+                    <input class="field" type="time" id="end" value="17:00" required />
+                  </div>
+                  <p class="schedule-description"><span id="schedule-state" class="schedule-state" role="status"></span> <span id="schedule-description" data-text="scheduleDescription"></span></p>
+                </form>
+              </div>
               <div class="setting-row">
                 <i data-lucide="plug-zap"></i>
                 <span class="option-name">
-                  <span class="setting-label" id="caffeinate-power-label" data-text="caffeinatePower">Keep the Mac awake</span>
-                  <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinatePowerHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                  <span class="setting-label" id="activity-awake-label" data-text="caffeinatePower">Keep the device awake</span>
+                  <span class="tip option-info" tabindex="0" role="img" data-tip-text="activityAwakeHelp"><i data-lucide="info" aria-hidden="true"></i></span>
                 </span>
-                <div class="segments radio-segments segment-icons caffeinate-power-modes" role="radiogroup" aria-labelledby="caffeinate-power-label" data-selection="charger">
+                <div class="segments radio-segments segment-icons activity-awake-modes" id="activity-awake" role="radiogroup" aria-labelledby="activity-awake-label" data-selection="charger">
                   <label>
-                    <input type="radio" name="caffeinate-power" value="charger" checked />
+                    <input type="radio" name="activity-awake" value="charger" checked />
                     <span><i data-lucide="plug-zap"></i><span data-text="caffeinatePowerCharger">On charger</span></span>
                   </label>
                   <label>
-                    <input type="radio" name="caffeinate-power" value="always" />
+                    <input type="radio" name="activity-awake" value="always" />
                     <span><i data-lucide="infinity"></i><span data-text="caffeinatePowerAlways">Always</span></span>
                   </label>
                   <span class="segment-indicator" aria-hidden="true"></span>
                 </div>
-                <!-- The choice above sets these two flags. -->
-                <input type="checkbox" data-caffeinate-option="s" checked hidden />
-                <input type="checkbox" data-caffeinate-option="i" hidden />
               </div>
-              <label class="setting-row">
-                <i data-lucide="monitor"></i>
-                <span class="option-name">
-                  <span class="setting-label" data-text="caffeinateDisplay">Keep the screen on</span>
-                  <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDisplayHelp"><i data-lucide="info" aria-hidden="true"></i></span>
-                </span>
-                <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="d" /><span aria-hidden="true"></span></span>
-              </label>
-
-              <section class="caffeinate-lid" aria-labelledby="caffeinate-lid-label">
-                <div class="setting-row">
-                  <i data-lucide="laptop-minimal"></i>
-                  <span class="option-name">
-                    <span class="setting-label" id="caffeinate-lid-label" data-text="caffeinateLid">With the lid closed</span>
-                    <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateLidHelp"><i data-lucide="info" aria-hidden="true"></i></span>
-                  </span>
-                  <div class="segments radio-segments segment-icons caffeinate-lid-modes" id="caffeinate-lid" role="radiogroup" aria-labelledby="caffeinate-lid-label" data-selection="sleep">
-                    <label>
-                      <input type="radio" name="caffeinate-lid" value="sleep" checked />
-                      <span><i data-lucide="moon"></i><span data-text="caffeinateLidSleep">Sleep</span></span>
-                    </label>
-                    <label>
-                      <input type="radio" name="caffeinate-lid" value="charger" />
-                      <span><i data-lucide="plug-zap"></i><span data-text="caffeinateLidCharger">Awake on charger</span></span>
-                    </label>
-                    <label>
-                      <input type="radio" name="caffeinate-lid" value="always" />
-                      <span><i data-lucide="infinity"></i><span data-text="caffeinateLidAlways">Always awake</span></span>
-                    </label>
-                    <span class="segment-indicator" aria-hidden="true"></span>
-                  </div>
-                </div>
-                <div class="collapse" id="caffeinate-lid-collapse" inert>
-                  <div>
-                    <p class="setting-note choice-note" id="lid-note-box" role="status"><i data-lucide="triangle-alert" aria-hidden="true"></i><span id="lid-note"></span></p>
-                  </div>
-                </div>
-              </section>
-
-              <button type="button" class="disclosure-row" id="caffeinate-advanced-toggle" aria-expanded="false" aria-controls="caffeinate-advanced">
-                <i data-lucide="chevron-right" class="disclosure-chevron"></i>
-                <span class="setting-label" data-text="caffeinateAdvanced">Advanced</span>
-                <span class="setting-note" data-text="caffeinateAdvancedNote">Disk, screen at start, and the command</span>
-              </button>
-              <div class="collapse" id="caffeinate-advanced" inert>
-                <div>
-                  <label class="setting-row">
-                    <i data-lucide="database"></i>
-                    <span class="option-name">
-                      <span class="setting-label" data-text="caffeinateDisk">Keep the disk awake</span>
-                      <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDiskHelp"><i data-lucide="info" aria-hidden="true"></i></span>
-                    </span>
-                    <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="m" /><span aria-hidden="true"></span></span>
-                  </label>
-                  <label class="setting-row">
-                    <i data-lucide="sun"></i>
-                    <span class="option-name">
-                      <span class="setting-label" data-text="caffeinateUser">Turn the screen on at start</span>
-                      <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateUserHelp"><i data-lucide="info" aria-hidden="true"></i></span>
-                    </span>
-                    <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="u" /><span aria-hidden="true"></span></span>
-                  </label>
-                  <div class="setting-row">
-                    <i data-lucide="square-terminal"></i>
-                    <span class="setting-label" data-text="caffeinatePreview">Command preview</span>
-                    <span class="command-copy">
-                      <code id="caffeinate-preview">/usr/bin/caffeinate -s</code>
-                      <span class="tip" data-tip-text="copyCommand">
-                        <button class="icon-button" id="caffeinate-copy" type="button" data-label="copyCommand" aria-label="Copy the command">
-                          <i data-lucide="copy"></i><i data-lucide="check"></i>
-                        </button>
-                      </span>
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </form>
+            </section>
           </section>
         </div>
 
