@@ -388,78 +388,65 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 @keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(.99); } }
 .titles h1 em { font-style: normal; }
 
-/* ---------- Tactile mode: real materials where they mean something ---------- */
-:root[data-style="tactil"] {
-  --serif: "New York", ui-serif, "Iowan Old Style", Georgia, serif;
-  --accent: #3f7d5c;
-}
-:root[data-style="tactil"][data-theme="light"] {
-  --window: rgba(240, 233, 221, .9); --card: #fbf7ef; --card-hover: #fffdf7; --card-stroke: rgba(120, 90, 60, .16);
-  --well: rgba(110, 80, 50, .07); --hair: rgba(110, 80, 50, .12); --ink: #2b2118; --ink-2: rgba(43, 33, 24, .64); --ink-3: rgba(43, 33, 24, .44);
-  --pill: #4b3326; --pill-ink: #fbf3e6;
-  --card-shadow: 0 1px 0 #fff inset, 0 -1px 0 rgba(120, 90, 60, .08) inset, 0 1px 2px rgba(80, 55, 30, .1), 0 8px 22px rgba(80, 55, 30, .08);
-}
-:root[data-style="tactil"][data-theme="dark"] {
-  --window: rgba(30, 24, 20, .92); --card: #2a221c; --card-hover: #33291f; --card-stroke: rgba(255, 230, 200, .1);
-  --well: rgba(255, 230, 200, .06); --hair: rgba(255, 230, 200, .09); --ink: #f3e9dc; --ink-2: rgba(243, 233, 220, .66); --ink-3: rgba(243, 233, 220, .42);
-  --pill: #e9dcc6; --pill-ink: #2b2118; --accent: #8cc7a4;
-  --card-shadow: 0 1px 0 rgba(255, 240, 220, .06) inset, 0 8px 22px rgba(0, 0, 0, .3);
-}
-:root[data-style="tactil"] .window { background-image: url(assets/papel.svg); background-color: var(--window); }
-:root[data-style="tactil"] .card { background-image: url(assets/papel.svg); background-color: var(--card); }
-:root[data-style="tactil"] .titles h1 { font-family: var(--serif); font-weight: 500; font-size: 28px; letter-spacing: -.01em; }
-:root[data-style="tactil"] .titles h1 em { font-style: italic; color: var(--accent); }
-:root[data-style="tactil"] .doc h2, :root[data-style="tactil"] .now h2, :root[data-style="tactil"] .sheet h2 { font-family: var(--serif); font-weight: 500; }
-:root[data-style="tactil"] .stat .value { font-family: var(--serif); font-weight: 500; }
+/* ---------- The mix: glass as the base, with the details of the other references ---------- */
+:root { --serif: "New York", ui-serif, "Iowan Old Style", Georgia, serif; }
+:root[data-theme="light"] { --accent: #17594f; --accent-2: #1f7064; --accent-ink: #f4f1ea; --em: #2f7a66; }
+:root[data-theme="dark"] { --accent: #8fd3c1; --accent-2: #6fc2ae; --accent-ink: #0f2a26; --em: #9ad9c6; }
 
-/* Leather sidebar with a stitch */
-:root[data-style="tactil"] .side {
-  --ink: #f5e9d8; --ink-2: rgba(245, 233, 216, .72); --ink-3: rgba(245, 233, 216, .46); --well: rgba(0, 0, 0, .16); --hair: rgba(255, 235, 210, .14);
-  color: var(--ink); background: url(assets/cuero.svg), linear-gradient(160deg, #7a5442, #573a2c 60%, #47301f);
-  border: 1px solid rgba(40, 25, 15, .6); position: relative;
-  box-shadow: 0 1px 0 rgba(255, 220, 190, .18) inset, 0 -2px 6px rgba(0, 0, 0, .25) inset, 0 10px 24px rgba(60, 35, 20, .25);
-}
-:root[data-style="tactil"] .side::before { content: ""; position: absolute; inset: 6px; border-radius: 15px; border: 1.5px dashed rgba(245, 225, 195, .32); pointer-events: none; }
-:root[data-style="tactil"] .nav-indicator { background: #f6ecdb url(assets/papel.svg); box-shadow: 0 1px 0 #fff inset, 0 2px 6px rgba(0, 0, 0, .25); }
-:root[data-style="tactil"] .nav-item[aria-current="page"] { color: #3a281c; }
-:root[data-style="tactil"] .side .search { background: rgba(0, 0, 0, .18); box-shadow: 0 1px 2px rgba(0, 0, 0, .25) inset; }
+/* Editorial titles: serif, one italic word in the accent (Editorial sheet, skeuomorphic reel) */
+.titles h1 { font-family: var(--serif); font-weight: 500; font-size: 27px; letter-spacing: -.01em; }
+.titles h1 em { font-style: italic; color: var(--em); }
+.doc h2, .now h2, .sheet h2 { font-family: var(--serif); font-weight: 500; }
 
-/* Embossed round buttons, like coins */
-:root[data-style="tactil"] .tools .icon-btn {
-  border-radius: 50%; color: #5a3d1c; background: radial-gradient(circle at 35% 30%, #f6dfa4, #d6ad5e 60%, #b48a3e);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, .6) inset, 0 -1px 2px rgba(90, 60, 20, .35) inset, 0 2px 5px rgba(80, 55, 20, .3);
-}
-:root[data-style="tactil"] .btn.primary { background: linear-gradient(#5b4030, #3f2b20); color: #fbf0de; box-shadow: 0 1px 0 rgba(255, 220, 190, .25) inset, 0 3px 8px rgba(60, 35, 20, .3); }
-:root[data-style="tactil"][data-theme="dark"] .btn.primary { background: linear-gradient(#f2e6d2, #dccab0); color: #2b2118; }
-:root[data-style="tactil"] .btn { box-shadow: 0 1px 0 rgba(255, 255, 255, .7) inset, 0 1px 2px rgba(80, 55, 30, .12); }
+/* Section labels in small caps with tracking (sustainability dashboard) */
+.card-head h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-2); }
 
-/* A meeting is a folder: the document carries a tab with its folder */
-:root[data-style="tactil"] .doc { position: relative; margin-top: 18px; border-top-left-radius: 0; }
-:root[data-style="tactil"] .doc::before {
+/* A faint paper grain on the glass cards, so they feel like a material (skeuomorphic reel) */
+.card { background-image: url(assets/papel.svg); background-size: 240px; }
+:root[data-theme="dark"] .card { background-image: none; }
+
+/* Round icon badges (sustainability dashboard) */
+.tile-icon { border-radius: 50%; }
+
+/* Primary actions and on-states in deep teal, softly embossed (component sheet) */
+.btn.primary { background: linear-gradient(var(--accent-2), var(--accent)); color: var(--accent-ink);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .22) inset, 0 -1px 0 rgba(0, 0, 0, .12) inset, 0 4px 12px rgba(15, 76, 70, .25); }
+.switch[aria-checked="true"] { background: var(--accent); }
+:root[data-theme="dark"] .switch[aria-checked="true"]::after { background: #fff; }
+.ring .arc { stroke: var(--accent-2); }
+.btn { box-shadow: 0 1px 0 rgba(255, 255, 255, .55) inset, 0 1px 2px rgba(0, 0, 0, .06); }
+:root[data-theme="dark"] .btn { box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset; }
+
+/* Round, embossed glass buttons in the title bar (skeuomorphic reel, in glass) */
+.tools .icon-btn { border-radius: 50%; background: var(--card); border: 1px solid var(--card-stroke);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .6) inset, 0 2px 6px rgba(0, 0, 0, .08); }
+:root[data-theme="dark"] .tools .icon-btn { box-shadow: 0 1px 0 rgba(255, 255, 255, .08) inset, 0 2px 6px rgba(0, 0, 0, .2); }
+
+/* A meeting is a folder: the document carries a tab with its folder (skeuomorphic reel) */
+.doc { position: relative; margin-top: 18px; border-top-left-radius: 0; }
+.doc::before {
   content: "PRODUCTO"; position: absolute; left: -1px; top: -19px; height: 20px; padding: 0 14px; display: grid; place-items: center;
   font-size: 10px; letter-spacing: .12em; color: var(--ink-2); background: var(--card) url(assets/papel.svg);
   border: 1px solid var(--card-stroke); border-bottom: 0; border-radius: 10px 10px 0 0;
 }
-:root[data-style="tactil"] .lib { padding-top: 0; }
-:root[data-style="tactil"] .lib > .list, :root[data-style="tactil"] .lib > .transcript { margin-top: 18px; }
+:root[data-theme="dark"] .doc::before { background-image: none; }
+.lib > .list, .lib > .transcript { margin-top: 18px; }
 
-/* Notes on a lined pad */
-:root[data-style="tactil"] #p-notes { padding: 0; }
-:root[data-style="tactil"] .notes {
+/* Notes on a lined pad, the one place a real material helps (skeuomorphic reel) */
+#p-notes { padding: 0; }
+.notes {
   height: 100%; padding: 6px 18px 18px 52px; line-height: 28px; color: #2b2118;
-  background: linear-gradient(90deg, transparent 40px, rgba(210, 80, 70, .45) 40px, rgba(210, 80, 70, .45) 41.5px, transparent 41.5px),
-    repeating-linear-gradient(#fbf1b8 0 27px, rgba(90, 120, 170, .35) 27px 28px);
+  background: linear-gradient(90deg, transparent 40px, rgba(210, 80, 70, .4) 40px, rgba(210, 80, 70, .4) 41.5px, transparent 41.5px),
+    repeating-linear-gradient(rgba(253, 246, 214, .92) 0 27px, rgba(90, 120, 170, .3) 27px 28px);
   background-attachment: local; border-radius: 0 0 var(--r-card) var(--r-card);
 }
 
-/* Sidebar summary card */
-.side-card { margin: 10px 2px 8px; padding: 12px; border-radius: 14px; background: var(--well); white-space: nowrap; overflow: hidden; transition: opacity var(--t-fast) var(--ease); }
+/* Sidebar summary card (skeuomorphic reel, sustainability dashboard) */
+.side-card { margin: 10px 2px 8px; padding: 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--card-stroke);
+  white-space: nowrap; overflow: hidden; transition: opacity var(--t-fast) var(--ease); }
 .side-card .k { font-size: 11px; color: var(--ink-3); }
-.side-card b { display: block; font-size: 15px; font-weight: 600; margin: 2px 0 8px; }
-:root[data-style="tactil"] .side-card { background: #f6ecdb url(assets/papel.svg); color: #2b2118; box-shadow: 0 1px 0 #fff inset, 0 3px 8px rgba(0, 0, 0, .25); }
-:root[data-style="tactil"] .side-card .k { color: rgba(43, 33, 24, .5); }
-:root[data-style="tactil"] .side-card b { font-family: var(--serif); font-weight: 500; font-size: 17px; }
-.window.rail .side-card { opacity: 0; height: 0; padding: 0; margin: 0; }
+.side-card b { display: block; font-family: var(--serif); font-weight: 500; font-size: 18px; margin: 2px 0 8px; }
+.window.rail .side-card { opacity: 0; height: 0; padding: 0; margin: 0; border: 0; }
 
 .set-panel { display: none; } .set-panel.on { display: block; animation: view-in var(--t-slow) var(--ease) both; }
 
@@ -505,7 +492,6 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
   <symbol id="folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
   <symbol id="filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
-  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"/></symbol>
   <symbol id="refresh"viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.5 4.5l1.5-2M20 20v-4.5h-4.5"/></symbol>
 </svg>
 
@@ -545,7 +531,6 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
       <div class="tools">
         <button class="icon-btn" data-tip="Buscar" aria-label="Buscar"><svg class="i"><use href="#search"/></svg></button>
         <button class="icon-btn" data-tip="Avisos" aria-label="Avisos"><svg class="i"><use href="#bell"/></svg></button>
-        <button class="icon-btn" id="style" data-tip="Estilo táctil" aria-label="Cambiar estilo" aria-pressed="false"><svg class="i"><use href="#layers"/></svg></button>
         <button class="icon-btn" id="theme"data-tip="Modo oscuro" aria-label="Cambiar apariencia"><svg class="i"><use href="#moon"/></svg></button>
       </div>
     </header>
@@ -877,15 +862,6 @@ function setTheme(t) {
   requestAnimationFrame(placeAll);
 }
 setTheme(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-function setStyle(s) {
-  if (s === 'tactil') root.dataset.style = 'tactil'; else delete root.dataset.style;
-  $('#style').setAttribute('aria-pressed', s === 'tactil');
-  $('#style').dataset.tip = s === 'tactil' ? 'Estilo vidrio' : 'Estilo táctil';
-  try { localStorage.setItem('vidrio-style', s); } catch {}
-  requestAnimationFrame(placeAll);
-}
-$('#style').onclick = () => setStyle(root.dataset.style === 'tactil' ? 'vidrio' : 'tactil');
-try { const q = new URLSearchParams(location.search).get('estilo'); setStyle(q || localStorage.getItem('vidrio-style') || 'vidrio'); } catch { setStyle('vidrio'); }
 $('#theme').onclick =() => setTheme(root.dataset.theme === 'light' ? 'dark' : 'light');
 
 /* Sliding indicators */
