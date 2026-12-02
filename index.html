@@ -46,7 +46,11 @@
       <aside class="sidebar">
         <nav id="tool-navigation" aria-label="Tools">
           <button class="nav-button" type="button" data-view="tools">
-            <i data-lucide="layout-grid"></i><span data-text="tools">Tools</span>
+            <i data-lucide="house"></i><span data-text="home">Home</span>
+          </button>
+          <!-- Shows only while a meeting records, under Meetings (src/home.ts). -->
+          <button class="nav-button live-nav" id="live-nav" type="button" hidden>
+            <i data-lucide="mic"></i><span data-text="liveNav">In progress</span><span class="live-nav-dot" aria-hidden="true"></span>
           </button>
         </nav>
         <span id="tool-running-description" data-text="toolRunning" hidden>Running</span>
@@ -67,47 +71,75 @@
       <span class="rail-tip" id="rail-tip" aria-hidden="true" hidden></span>
 
       <main>
+        <!-- Inicio: what happens on this device today (src/home.ts). Its view keeps the id "tools", which the tool
+             controls and their feedback use. -->
         <div data-module-view="tools">
-          <!-- The bulk actions go to the actions of the view header, on the title line, so their width never moves the tool list. -->
-          <div id="quick-start-actions" class="quick-start-actions" data-mode="start">
-            <button id="start-selected" class="selected-action" type="button" disabled>
-              <i data-lucide="power"></i><span data-text="startSelected">Start selected</span>
-            </button>
-            <button id="stop-selected" class="selected-action" type="button" aria-hidden="true" tabindex="-1" disabled>
-              <i data-lucide="square"></i><span data-text="stopSelected">Stop selected</span>
-            </button>
-            <span class="selected-action-surface" aria-hidden="true"></span>
-          </div>
-          <section class="module-body quick-start" aria-labelledby="quick-start-heading">
-            <div class="quick-start-line">
-              <div class="quick-start-title">
-                <h2 id="quick-start-heading" data-text="quickStart">Quick start</h2>
-                <p class="section-description" data-text="quickStartDescription">Start or stop your selected tools. Tools start with their saved settings.</p>
+          <section class="module-body home" aria-labelledby="tools-heading">
+            <div class="home-stats">
+              <div class="home-card home-stat" data-tone="meetings">
+                <div class="home-stat-line"><span data-text="homeMeetingsToday">Meetings today</span><span class="home-badge" data-tone="meetings"><i data-lucide="calendar-days"></i></span></div>
+                <strong class="home-stat-value" id="home-meetings-value">—</strong>
+                <span class="home-stat-foot" id="home-meetings-foot"></span>
+                <button class="home-link" id="home-unlock" type="button" hidden><i data-lucide="fingerprint"></i><span data-text="homeUnlock">Open</span></button>
               </div>
-              <!-- How the cards are grouped, and whether off tools show. Pinned tools always show. -->
-              <div class="catalog-view">
-                <label class="group-by">
-                  <span data-text="groupBy">Group by</span>
-                  <span class="group-by-control">
-                    <select id="tool-group-by">
-                      <option value="category" data-text="groupByCategory">Category</option>
-                      <option value="state" data-text="groupByState">State</option>
-                      <option value="lastUsed" data-text="groupByLastUsed">Last used</option>
-                      <option value="none" data-text="groupByNone">None</option>
-                    </select>
-                    <i data-lucide="chevron-down"></i>
-                  </span>
-                </label>
-                <label class="only-on">
-                  <span class="switch">
-                    <input type="checkbox" role="switch" id="tool-only-on" /><span aria-hidden="true"></span>
-                  </span>
-                  <span data-text="onlyOn">Only on</span>
-                </label>
+              <div class="home-card home-stat" data-tone="pending">
+                <div class="home-stat-line"><span data-text="homeTasks">To do</span><span class="home-badge" data-tone="pending"><i data-lucide="list-checks"></i></span></div>
+                <strong class="home-stat-value" id="home-tasks-value">—</strong>
+                <span class="home-stat-foot" id="home-tasks-foot"></span>
+              </div>
+              <div class="home-card home-stat" data-tone="awake">
+                <div class="home-stat-line"><span data-text="awake">Awake</span><span class="home-badge" data-tone="awake"><i data-lucide="sun"></i></span></div>
+                <strong class="home-stat-value" id="home-awake-value">—</strong>
+                <span class="home-stat-foot" id="home-awake-foot"></span>
+                <span class="home-bar" aria-hidden="true"><i id="home-awake-bar"></i></span>
+              </div>
+              <div class="home-card home-stat" data-tone="devices">
+                <div class="home-stat-line"><span data-text="devices">Devices</span><span class="home-badge" data-tone="devices"><i data-lucide="monitor-smartphone"></i></span></div>
+                <strong class="home-stat-value" id="home-devices-value">—</strong>
+                <span class="home-stat-foot" id="home-devices-foot"></span>
               </div>
             </div>
-            <div id="tool-catalog" class="tool-catalog">
-              <div class="catalog-heading" aria-hidden="true" hidden></div>
+
+            <div class="home-grid">
+              <section class="home-card" aria-labelledby="home-tools-title">
+                <h2 class="home-card-title" id="home-tools-title" data-text="homeTools">Your tools</h2>
+                <!-- One row for each tool, with its status, timer, Quick start and power (`mountTool` in src/modules.ts). -->
+                <div class="home-tools" id="home-tools"></div>
+              </section>
+              <section class="home-card home-start" aria-labelledby="home-start-title">
+                <h2 class="home-card-title" id="home-start-title" data-text="homeStart">Start</h2>
+                <button class="home-primary" id="home-record" type="button"><span class="home-record-dot" aria-hidden="true"></span><span data-text="homeRecord">Record a meeting</span></button>
+                <button class="home-action" type="button" data-view="activity"><i data-lucide="sun"></i><span data-text="homeKeepAwake">Keep awake</span><i data-lucide="chevron-right"></i></button>
+                <button class="home-action" type="button" data-view="proxy"><i data-lucide="sparkles"></i><span data-text="homeOpenAi">Open an AI app</span><i data-lucide="chevron-right"></i></button>
+                <span class="home-start-label" data-text="homeQuickStart">Your Quick start tools</span>
+                <div id="quick-start-actions" class="quick-start-actions" data-mode="start">
+                  <button id="start-selected" class="selected-action" type="button" disabled>
+                    <i data-lucide="power"></i><span data-text="startSelected">Start selected</span>
+                  </button>
+                  <button id="stop-selected" class="selected-action" type="button" aria-hidden="true" tabindex="-1" disabled>
+                    <i data-lucide="square"></i><span data-text="stopSelected">Stop selected</span>
+                  </button>
+                  <span class="selected-action-surface" aria-hidden="true"></span>
+                </div>
+              </section>
+            </div>
+
+            <div class="home-grid">
+              <section class="home-card" aria-labelledby="home-recent-title">
+                <div class="home-card-head">
+                  <h2 class="home-card-title" id="home-recent-title" data-text="homeRecent">Recent meetings</h2>
+                  <button class="home-more" type="button" data-view="meetings"><span data-text="homeSeeAll">See all</span><i data-lucide="chevron-right"></i></button>
+                </div>
+                <div class="home-list" id="home-meetings"></div>
+                <p class="home-privacy"><i data-lucide="lock"></i><span data-text="homePrivacy">Everything you record stays encrypted on this device.</span></p>
+              </section>
+              <section class="home-card" aria-labelledby="home-devices-title" data-local-only>
+                <div class="home-card-head">
+                  <h2 class="home-card-title" id="home-devices-title" data-text="homeYourDevices">Your devices</h2>
+                  <button class="home-more" type="button" data-view="devices"><span data-text="homeSeeAll">See all</span><i data-lucide="chevron-right"></i></button>
+                </div>
+                <div class="home-list" id="home-devices"></div>
+              </section>
             </div>
           </section>
         </div>
@@ -611,7 +643,7 @@
             </div>
             <div class="onboarding-step" data-step="tools" hidden>
               <h1 tabindex="-1" data-text="onboardingTools">Pick your tools</h1>
-              <p class="onboarding-lead" data-text="onboardingToolsLead">Mark the tools you use most. Quick start runs them together. AI Proxy waits under AI in the sidebar.</p>
+              <p class="onboarding-lead" data-text="onboardingToolsLead">Mark the tools you use most. Quick start runs them together. AI Proxy waits under AI apps in the sidebar.</p>
               <div class="onboarding-tools">
                 <article class="onboarding-tool">
                   <video muted loop playsinline preload="none" data-tool-clip="activity"></video>

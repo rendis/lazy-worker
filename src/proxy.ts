@@ -251,7 +251,7 @@ export function mountProxy(host: Host) {
   });
   mountStatus(element("proxy-passthrough-card").querySelector<HTMLElement>("[data-tool-status]")!, "proxy");
   // The proxy's own row heads the group. Its arrow takes the place of the row's arrow to the module.
-  const serverCard = document.querySelector<HTMLElement>('#tool-catalog [data-tool-power="proxy"]')!.closest<HTMLElement>(".tool-row")!;
+  const serverCard = document.querySelector<HTMLElement>('#home-tools [data-tool-power="proxy"]')!.closest<HTMLElement>(".home-tool")!;
   const providers = mountProviders({
     translate: host.translate,
     quickStartHint: host.quickStartHint,
@@ -2415,9 +2415,9 @@ export function mountProxy(host: Host) {
       window.setTimeout(renderWindow, 1900);
     }, () => undefined);
   });
-  // The server's card in Tools leads to the server, whatever role was showing last.
+  // The server's row in Inicio leads to the server, whatever role was showing last.
   serverCard.addEventListener("click", event => {
-    if (!(event.target as Element).closest(".tool-row-link") || settings?.role === "server" || locked) return;
+    if (!(event.target as Element).closest(".home-tool-link") || settings?.role === "server" || locked) return;
     host.update(current => ({ ...current, role: "server" }));
   });
   refreshEnvironment();

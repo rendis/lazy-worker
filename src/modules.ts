@@ -5,8 +5,7 @@ import caffeinateClip from "./assets/clips/caffeinate-loop.mp4";
 import caffeinatePoster from "./assets/clips/caffeinate-poster.jpg";
 import proxyClip from "./assets/clips/proxy-loop.mp4";
 import proxyPoster from "./assets/clips/proxy-poster.jpg";
-import type { Preferences, Status } from "./desktop";
-import { card, enter, glide, leaveInPlace, places } from "./cards";
+import type { Status } from "./desktop";
 import { h, icon } from "./dom";
 import { messages, type Message } from "./messages";
 import { closeWindows } from "./windows";
@@ -26,13 +25,18 @@ type Tool = {
    * entry, and a tab bar above each of them leads to the others.
    */
   section?: { id: string; title: Message; icon: string };
-  /** Tools row, when the module belongs to a group there. */
-  row?: { title: Message; group?: string };
+  /** The name of its row in Inicio, when it differs from the title of its view. */
+  row?: { title: Message };
   /** Each server of the module shows its own time on its card, so its header shows none. */
   serverTimers?: true;
 };
 
 export const tools: readonly Tool[] = [
+  {
+    // OWED: the help clip and its poster need a Meetings scene in the clay workshop (`npm run export -- meetings`); the help is text only until then.
+    id: "meetings", title: "meetings", description: "meetingsDescription", icon: "calendar-days",
+    help: { text: "meetingsExplanation" },
+  },
   {
     id: "activity", title: "activity", description: "activityDescription", icon: "activity",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
@@ -49,11 +53,6 @@ export const tools: readonly Tool[] = [
     section: { id: "ai", title: "ai", icon: "sparkles" },
     row: { title: "aiProxy" },
     serverTimers: true,
-  },
-  {
-    // OWED: the help clip and its poster need a Meetings scene in the clay workshop (`npm run export -- meetings`); the help is text only until then.
-    id: "meetings", title: "meetings", description: "meetingsDescription", icon: "calendar-days",
-    help: { text: "meetingsExplanation" },
   },
 ];
 
@@ -188,7 +187,7 @@ function mountSectionTabs(): void {
   }
 }
 
-function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): HTMLElement {
+function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void {
   // The modules of one section share one sidebar entry. It opens the tab that was open last.
   const shared = tool.section && navigation.querySelector<HTMLElement>(`[data-section="${tool.section.id}"]`);
   if (shared) {
@@ -204,39 +203,29 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
     navigation.append(link);
   }
 
-  // The category of a tool is the sidebar section it sits under.
-  const category = tool.section && h("span", { class: "tool-category" });
-  const pin = h("button", { class: "tool-pin", type: "button", "aria-pressed": "false", "data-tool-pin": tool.id }, icon("pin"));
+  // Its row in Inicio: its name and status, how long it has run, Quick start and power. The row opens its module.
+  const nameId = `${tool.id}-row-name`;
+  const quickId = `${tool.id}-row-quick`;
+  const name = h("strong", { id: nameId });
+  const rowStatus = h("span", { class: "status", "data-mode": "off", role: "status" }, "Off");
   const rowTimer = sessionTimer();
   rowTimer.dataset.toolTimer = tool.id;
-  const rowCard = card({
-    id: `${tool.id}-row`,
-    link: { "data-view": tool.id },
-    icon: h("i", { class: "tool-icon", "data-lucide": tool.icon }),
-    name: "",
-    afterName: category,
-    middle: [h("span", { class: "status", "data-mode": "off", role: "status" }, "Off")],
-    timer: rowTimer,
-    quick: {
-      input: h("input", { type: "checkbox", role: "switch", "data-tool-include": tool.id, disabled: true }),
-      hint: "",
-      label: messages.en.quickStart,
-    },
-    end: [
-      h("button", {
-        class: "power catalog-power", type: "button", role: "switch", "aria-checked": "false", "data-tool-power": tool.id,
-        "aria-labelledby": `${tool.id}-row-name`, disabled: true,
-      }, icon("power")),
-      h("i", { class: "tool-arrow", "data-lucide": "chevron-right" }),
-      h("span", { class: "tip tool-pin-tip" }, pin),
-    ],
-  });
-  const row = rowCard.root;
-  pin.setAttribute("aria-labelledby", rowCard.name.id);
-  mountStatus(row.querySelector<HTMLElement>(".status")!, tool.id);
-  label(rowCard.name, tool.row?.title ?? tool.title);
-  if (category) label(category, tool.section!.title);
-  (tool.row?.group ? document.getElementById(tool.row.group)! : catalog).append(row);
+  const row = h("div", { class: "home-tool" },
+    h("button", { type: "button", class: "home-tool-link", "data-view": tool.id, "aria-labelledby": nameId }),
+    h("span", { class: "home-badge", "data-tone": tool.id }, icon(tool.icon)),
+    h("span", { class: "home-tool-name" }, name, rowStatus),
+    rowTimer,
+    h("label", { class: "switch catalog-switch", "data-quick-start-hint": "" },
+      h("input", { type: "checkbox", role: "switch", "data-tool-include": tool.id, disabled: true, "aria-labelledby": `${quickId} ${nameId}` }),
+      h("span", { "aria-hidden": "true" })),
+    h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
+    h("button", {
+      class: "power catalog-power", type: "button", role: "switch", "aria-checked": "false", "data-tool-power": tool.id,
+      "aria-labelledby": nameId, disabled: true,
+    }, icon("power")));
+  mountStatus(rowStatus, tool.id);
+  label(name, tool.row?.title ?? tool.title);
+  list.append(row);
 
   const header = mountViewHeader(tool.id, { title: tool.title, description: tool.description, help: tool.help, actions: "tool" });
   const heading = header.querySelector("h1")!;
@@ -261,7 +250,6 @@ function mountTool(tool: Tool, navigation: HTMLElement, catalog: HTMLElement): H
   } else {
     header.querySelector("[data-permission-warning]")?.remove();
   }
-  return row;
 }
 
 /** The Record button of the Meetings header. `mountMeetings` gives it its action. */
@@ -343,220 +331,18 @@ export function updateQuickStartMode(mode: "start" | "stop" | "mixed"): void {
 }
 
 
-export type GroupBy = "category" | "state" | "lastUsed" | "none";
-/** What Tools groups and filters by: whether each tool is on, and when it was last turned on. */
-export type ToolState = { on: Record<ToolId, boolean>; lastUsed: Record<ToolId, number | null> };
-/** `state` is undefined until the statuses are known. Tools then shows every tool and filters nothing. */
-type ToolOrder = (translate: (message: Message) => string, pinned: readonly ToolId[], state: ToolState | undefined) => void;
-
-const groupChoices: readonly GroupBy[] = ["category", "state", "lastUsed", "none"];
-
-/** The Group by choice and the Only on switch, kept in this browser only, as a convenience. */
-function catalogView(): { groupBy: GroupBy; onlyOn: boolean } {
-  try {
-    const groupBy = localStorage.getItem("tools-group-by") as GroupBy | null;
-    return {
-      groupBy: groupBy && groupChoices.includes(groupBy) ? groupBy : "category",
-      onlyOn: localStorage.getItem("tools-only-on") === "true",
-    };
-  } catch {
-    return { groupBy: "category", onlyOn: false };
-  }
-}
-
-function rememberCatalogView(groupBy: GroupBy, onlyOn: boolean): void {
-  try {
-    localStorage.setItem("tools-group-by", groupBy);
-    localStorage.setItem("tools-only-on", String(onlyOn));
-  } catch {
-    // Tools then opens grouped by category, with every tool.
-  }
-}
-
-/** Mounts every tool. `onPin` saves the pins; the returned function applies saved pins and the language. */
-export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
+/** Mounts every tool: its sidebar entry, its row in Inicio, and its view header. */
+export function mountTools(): void {
   const navigation = document.getElementById("tool-navigation")!;
-  const catalog = document.getElementById("tool-catalog")!;
-  const rows = tools.map(tool => ({ tool, id: tool.id, row: mountTool(tool, navigation, catalog) }))
-    .filter(({ tool }) => !tool.row?.group);
+  const list = document.getElementById("home-tools")!;
+  for (const tool of tools) mountTool(tool, navigation, list);
+  // The entry of a recording sits under Meetings.
+  navigation.querySelector('[data-view="meetings"]')?.after(document.getElementById("live-nav")!);
   mountSectionTabs();
-  mountViewHeader("tools", { title: "tools", actions: document.getElementById("quick-start-actions")! });
+  mountViewHeader("tools", { title: "home", description: "homeDescription" });
   mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("devices-actions")! })
     .classList.add("devices-header");
   mountViewHeader("settings", { title: "settings" });
-  const groupSelect = document.getElementById("tool-group-by") as HTMLSelectElement;
-  const onlyOnSwitch = document.getElementById("tool-only-on") as HTMLInputElement;
-  let { groupBy, onlyOn } = catalogView();
-  groupSelect.value = groupBy;
-  onlyOnSwitch.checked = onlyOn;
-  let pins: ToolId[] = [];
-  let state: ToolState | undefined;
-  let translate: ((message: Message) => string) | undefined;
-  let rendered = "";
-  /** The group headings on screen, by key, so a heading that stays glides instead of being made again. */
-  const headings = new Map<string, HTMLElement>();
-  const empty = document.createElement("p");
-  empty.className = "catalog-empty";
-  empty.dataset.text = "noToolOn";
-  empty.hidden = true;
-  catalog.append(empty);
-
-  function renderPins(): void {
-    for (const { id, row } of rows) {
-      const pinned = pins.includes(id);
-      const button = row.querySelector<HTMLButtonElement>(".tool-pin")!;
-      button.setAttribute("aria-pressed", String(pinned));
-      row.toggleAttribute("data-pinned", pinned);
-      if (translate) {
-        const tip = translate(pinned ? "unpinTool" : "pinTool");
-        button.parentElement!.dataset.tip = tip;
-        button.setAttribute("aria-label", tip);
-      }
-    }
-  }
-
-  for (const { id, row } of rows) {
-    row.querySelector(".tool-pin")!.addEventListener("click", () => {
-      // The card moves at once. The preference follows.
-      pins = pins.includes(id) ? pins.filter(pinned => pinned !== id) : [...pins, id];
-      renderPins();
-      reorder();
-      onPin(pins);
-    });
-  }
-  groupSelect.addEventListener("change", () => {
-    groupBy = groupSelect.value as GroupBy;
-    rememberCatalogView(groupBy, onlyOn);
-    reorder();
-  });
-  onlyOnSwitch.addEventListener("change", () => {
-    onlyOn = onlyOnSwitch.checked;
-    rememberCatalogView(groupBy, onlyOn);
-    reorder();
-  });
-
-  type Entry = (typeof rows)[number];
-  type Group = { key: string; title?: Message; entries: Entry[] };
-
-  /**
-   * The groups to show, in order. Pinned tools come first inside each group, in the order they were pinned. With
-   * Only on, an off pinned tool still shows, in a group of its own.
-   */
-  function layout(): Group[] {
-    const on = (id: ToolId) => state?.on[id] ?? false;
-    const pinRank = (id: ToolId) => { const at = pins.indexOf(id); return at < 0 ? Infinity : at; };
-    const byPin = (a: Entry, b: Entry) => pinRank(a.id) - pinRank(b.id) || rows.indexOf(a) - rows.indexOf(b);
-    const filter = onlyOn && state !== undefined;
-    const shown = rows.filter(entry => !filter || on(entry.id));
-    const kept = filter ? rows.filter(entry => !on(entry.id) && pins.includes(entry.id)).sort(byPin) : [];
-    let groups: Group[];
-    if (groupBy === "category") {
-      const byKey = new Map<string, Group>();
-      for (const entry of shown) {
-        const section = entry.tool.section;
-        const key = section ? `category:${section.id}` : "other";
-        const group = byKey.get(key) ?? { key, title: section?.title, entries: [] };
-        group.entries.push(entry);
-        byKey.set(key, group);
-      }
-      const other = byKey.get("other");
-      byKey.delete("other");
-      groups = [...byKey.values()];
-      // A tool without a category goes last, under its own heading when there are categories above it.
-      if (other) groups.push({ ...other, title: groups.length ? "groupOther" : undefined });
-    } else if (groupBy === "state") {
-      groups = [
-        { key: "state:on", title: "groupOn", entries: shown.filter(entry => on(entry.id)) },
-        { key: "state:off", title: "groupOff", entries: shown.filter(entry => !on(entry.id)) },
-      ];
-    } else {
-      groups = [{ key: "all", entries: [...shown] }];
-    }
-    for (const group of groups) {
-      group.entries.sort(groupBy === "lastUsed"
-        // Most recent first. A tool never turned on goes last, in its usual order.
-        ? (a, b) => pinRank(a.id) - pinRank(b.id) || (state?.lastUsed[b.id] ?? -1) - (state?.lastUsed[a.id] ?? -1)
-          || rows.indexOf(a) - rows.indexOf(b)
-        : byPin);
-    }
-    if (kept.length) groups.push({ key: "pinned", title: "groupPinned", entries: kept });
-    return groups.filter(group => group.entries.length);
-  }
-
-  function heading(key: string, title: Message): HTMLElement {
-    let node = headings.get(key);
-    if (!node) {
-      node = document.createElement("h3");
-      node.className = "catalog-group";
-      headings.set(key, node);
-    }
-    node.dataset.text = title;
-    const text = translate ? translate(title) : messages.en[title];
-    if (node.textContent !== text) node.textContent = text;
-    return node;
-  }
-
-  function reorder(still = false): void {
-    const groups = layout();
-    const signature = [groupBy, ...groups.map(group => `${group.key}:${group.entries.map(entry => entry.id).join(",")}`)]
-      .join("|") + (translate?.("groupOn") ?? "");
-    if (signature === rendered) return;
-    const first = !rendered;
-    rendered = signature;
-
-    const animate = !first && !still && !reducedMotion.matches && !catalog.closest("[hidden]") && !!catalog.animate;
-    const titled = (group: Group) => groupBy !== "none" && groupBy !== "lastUsed" || group.key === "pinned";
-    const items: HTMLElement[] = [];
-    for (const group of groups) {
-      if (group.title && titled(group)) items.push(heading(group.key, group.title));
-      items.push(...group.entries.map(entry => entry.row));
-    }
-    const wanted = new Set(items);
-    // The cards and headings move with the card grid engine of src/cards.ts, from where each one is on screen now.
-    const before = animate ? places(catalog) : new Map<Element, DOMRect>();
-    const focused = document.activeElement;
-    const goes = (node: HTMLElement): void => {
-      const from = before.get(node);
-      if (from) leaveInPlace(node, from, catalog);
-    };
-
-    for (const [key, node] of headings) {
-      if (wanted.has(node)) continue;
-      goes(node);
-      node.remove();
-      headings.delete(key);
-    }
-    for (const { row } of rows) {
-      const shown = wanted.has(row);
-      if (!shown && !row.hidden) goes(row);
-      row.hidden = !shown;
-    }
-    let previous = catalog.firstElementChild!;
-    for (const node of items) {
-      if (previous.nextElementSibling !== node) previous.after(node);
-      previous = node;
-    }
-    empty.hidden = items.length > 0;
-    if (translate) empty.textContent = translate("noToolOn");
-    if (focused instanceof HTMLElement && catalog.contains(focused) && document.activeElement !== focused && !focused.closest("[hidden]")) {
-      focused.focus({ preventScroll: true });
-    }
-
-    if (!animate) return;
-    glide(before);
-    // A card or heading that was not there opens where it lands, once the others have started to move.
-    for (const node of items) if (!before.has(node)) enter(node, 80);
-  }
-
-  function updateToolOrder(next: (message: Message) => string, pinned: readonly ToolId[], current: ToolState | undefined): void {
-    // The first known statuses place the cards at once, so the panel never opens on moving cards.
-    const still = state === undefined && current !== undefined;
-    translate = next;
-    state = current;
-    pins = pinned.filter(id => rows.some(row => row.id === id));
-    renderPins();
-    reorder(still);
-  }
 
   const views = document.querySelectorAll<HTMLElement>("[data-module-view]");
   const links = document.querySelectorAll<HTMLButtonElement>(".sidebar [data-view]");
@@ -686,5 +472,4 @@ export function mountTools(onPin: (pinned: ToolId[]) => void): ToolOrder {
     button.addEventListener("click", () => open(button.dataset.view!, true));
   }
   open("tools", false);
-  return updateToolOrder;
 }

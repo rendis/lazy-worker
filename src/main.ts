@@ -23,7 +23,8 @@ import { setAttribute, setCollapse, setText } from "./dom";
 import { mountGlide } from "./glide";
 import { mountSegments } from "./segments";
 import { mountSidebar } from "./sidebar";
-import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId, type ToolState } from "./modules";
+import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
+import { mountHome } from "./home";
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
 import { mountOnboarding } from "./onboarding";
@@ -60,10 +61,8 @@ const windowButtons = desktop.onWindowButtons(({ center, end }) => {
 const translateSidebar = mountSidebar();
 mountGlide();
 mountSegments();
-const updateToolOrder = mountTools(pinned => updatePreference("tools", {
-  key: "pinned",
-  apply: current => ({ ...current, pinned }),
-}));
+mountTools();
+const home = mountHome(() => renderIcons());
 mountPassThroughCard();
 function renderIcons(): void {
   createIcons({
@@ -195,7 +194,7 @@ type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
 type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
 type PreferenceChange = {
-  key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "pinned" | "activityRun" | "schedule";
+  key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
 };
 /** The notices that report no failure: a saved change, and a request that another device keeps for itself. */
@@ -229,7 +228,6 @@ let loaded = false;
 let statusRevision = 0;
 let statusesKnown = false;
 /** When this window saw each tool turn on. */
-const seenOn: Partial<Record<ToolId, number>> = {};
 let toolFailures: FeedbackLine[] = [];
 let toolFailureTitle: Message = "selectedStartFailed";
 const feedback: Partial<Record<FeedbackTarget, Message>> = {};
@@ -714,7 +712,7 @@ function renderControls(): void {
   proxy.render(preferences.proxy, preferences.quickStart.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
-  updateToolOrder(translate, preferences.pinned, toolState());
+  home.render(ready ? statuses : undefined, translate);
   if (!workerAction?.keepQuickStartLayout) {
     const canStartSelected = !unavailable &&
       (tools.some(({ id }) => preferences.quickStart[id] && canChangeTool(id, true)) || proxy.hasQuickStart());
@@ -839,28 +837,9 @@ function setStatuses(current: Statuses, activityAttempted = false): void {
   if (activityAttempted || current.activity.error !== "permissionRequired") {
     activityPermissionErrorRetired = false;
   }
-  // The app records when a tool turns on. The preferences here are read once, so this window notes it too.
-  if (statusesKnown) {
-    for (const { id } of tools) {
-      if (statuses[id].mode === "off" && current[id].mode !== "off") seenOn[id] = Date.now();
-    }
-  }
   statusesKnown = true;
   // A device on an older version sends no status for a tool that it does not have, which then shows as unsupported.
   statuses = Object.fromEntries(tools.map(({ id }) => [id, current[id] ?? offStatus])) as Statuses;
-}
-
-/** What Tools groups and filters by, once the statuses are known. */
-function toolState(): ToolState | undefined {
-  if (!ready) return undefined;
-  const on = { activity: false, caffeinate: false, proxy: false, meetings: false };
-  const lastUsed = { ...defaults.lastUsed };
-  for (const { id } of tools) {
-    on[id] = statuses[id].mode !== "off";
-    lastUsed[id] = Math.max(preferences.lastUsed?.[id] ?? -1, seenOn[id] ?? -1);
-    if (lastUsed[id] === -1) lastUsed[id] = null;
-  }
-  return { on, lastUsed };
 }
 
 function refreshAccessibility(): Promise<void> {
@@ -975,7 +954,7 @@ async function save(next: Preferences): Promise<void> {
   const before = savedPreferences;
   const differs = (pick: (preferences: Preferences) => unknown) =>
     JSON.stringify(pick(next)) !== JSON.stringify(pick(before));
-  const choice = <Key extends PreferenceChoice | "activityRun" | "schedule" | "pinned">(
+  const choice = <Key extends PreferenceChoice | "activityRun" | "schedule">(
     key: Key, send: (value: Preferences[Key]) => Promise<void>,
   ): SaveStep => ({
     changed: differs(preferences => preferences[key]),
@@ -1002,7 +981,6 @@ async function save(next: Preferences): Promise<void> {
     })),
     choice("startToolsOnLaunch", desktop.saveStartToolsOnLaunch),
     choice("hideWhileSharing", desktop.saveHideWhileSharing),
-    choice("pinned", desktop.savePinnedTools),
     {
       changed: differs(preferences => preferences.meetings),
       send: () => desktop.saveMeetingsSettings(next.meetings),
