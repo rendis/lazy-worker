@@ -100,22 +100,23 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 
 **AI Proxy**
 
-- Works in one of two roles. A **Server** shares its connection. A **Client** opens AI tools through another computer of yours.
-- Server: runs the Pass-through, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this device only.
-- Server: serves only the paired computers whose access level allows the Pass-through, over SSH. It reaches the public internet only, on ports 443 and 80, never this device or its network.
-- Server: shows how many computers use it now, and each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
-- Server: says on each card how many of your computers get it.
-- Server: lets the person here decide whether a paired computer whose access level allows it may turn its Pass-through and provider servers on or off.
-- Client: gives each tool a card with a route chip that lists every server, on this device and on each paired computer, and turns one that is off on from here.
-- Client: keeps the chosen route, and says on the card where the tool leaves from, or why it cannot open now.
-- Client: opens Claude Code or Codex through the Pass-through of another computer, with a proxy key that only that launch has. It detects which tools are installed.
-- Client: opens Claude or Codex straight from this device, as the desktop app or as the command-line tool.
-- Client: shows the command behind each tool. You can copy it, edit it, or restore it.
-- Client: runs commands of your own for other tools, each with a name and an icon. Through a Pass-through, a command gets the proxy in `HTTPS_PROXY`.
-- Hub: shares what it has on, its Pass-through and provider servers, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
-- Hub bridge: passes on what another computer it controls has on, so one controlled computer can use a provider server or Pass-through of another. The hub opens every connection, and the key stays on the computer that serves it.
+- Works by intent. **Open my apps** opens AI tools through the connection you choose. **Share with my devices** shares this device’s connection and AI servers.
+- Share: runs Shared internet, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this device only.
+- Share: serves only the paired computers whose access level allows Shared internet, over SSH. It reaches the public internet only, on ports 443 and 80, never this device or its network.
+- Share: shows how many computers use it now, and each request as it arrives. It keeps the last 200 in memory and clears them when it stops.
+- Share: says on each card how many of your computers get it.
+- Share: adds a provider server, such as Kimi or OpenRouter, from one searchable list. Its key stays in the Keychain.
+- Share: lets the person here decide whether a paired computer whose access level allows it may turn its Shared internet and provider servers on or off.
+- Open: gives each tool a card with a route chip that lists every server, on this device and on each paired computer, and turns one that is off on from here.
+- Open: keeps the chosen route, and says on the card where the tool leaves from, or why it cannot open now.
+- Open: opens Claude Code or Codex through the Shared internet of another computer, with a proxy key that only that launch has. It detects which tools are installed.
+- Open: opens Claude or Codex straight from this device, as the desktop app or as the command-line tool.
+- Open: shows the command behind each tool. You can copy it, edit it, or restore it.
+- Open: runs commands of your own for other tools, each with a name and an icon. Through Shared internet, a command gets the proxy in `HTTPS_PROXY`.
+- Hub: shares what it has on, its Shared internet and provider servers, with every computer it controls, unless you keep something from one. The hub opens the connections, so the other computer never connects back, and keys stay on the hub.
+- Hub bridge: passes on what another computer it controls has on, so one controlled computer can use a provider server or Shared internet of another. The hub opens every connection, and the key stays on the computer that serves it.
 
-> Lazy Worker lets one of your devices reach the internet through another device you own (Pass-through). Use it only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
+> Lazy Worker lets one of your devices reach the internet through another device you own (Shared internet). Use it only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
 
 **Meetings**
 

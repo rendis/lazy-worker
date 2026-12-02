@@ -342,7 +342,7 @@ pub(super) fn device_answer(line: &[u8]) -> Result<(), (&'static str, &'static s
     let code = refusal_code(value.as_ref().and_then(|value| value.get("error")).and_then(|code| code.as_str()));
     let (status, message) = match code {
         Some("notPermitted" | "notPaired") => ("403 Forbidden", "This Mac does not have Control on the other computer now."),
-        Some("passThroughOff") => ("503 Service Unavailable", "The Pass-through is off on the other computer. Turn it on to use it."),
+        Some("passThroughOff") => ("503 Service Unavailable", "Shared internet is off on the other device. Turn it on to use it."),
         Some("busy") => ("503 Service Unavailable", "The other computer has too many open connections from this Mac."),
         Some("appNotRunning") => ("502 Bad Gateway", "Lazy Worker is not running on the other computer."),
         _ => ("502 Bad Gateway", "Lazy Worker could not reach the other computer."),

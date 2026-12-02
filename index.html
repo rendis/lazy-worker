@@ -312,28 +312,27 @@
             </div>
 
             <div id="proxy-server">
-              <h2 class="section-label" data-text="proxyServers">Servers</h2>
-              <div class="tool-catalog proxy-cards" id="proxy-server-cards">
-                <!-- The Pass-through card, built by `mountPassThroughCard` in src/proxy.ts. -->
+              <!-- The controls of every card are named once, here, as Quick start and power in Inicio. -->
+              <div class="proxy-share-head">
+                <h2 class="section-label" data-text="proxyServers">Servers</h2>
+                <p class="setting-note proxy-legend">
+                  <span><i data-lucide="zap"></i><span data-text="quickLegend">Quick start: turns on when the app opens</span></span>
+                  <span><i data-lucide="power"></i><span data-text="powerLegend">Turn on or off</span></span>
+                </p>
               </div>
-              <h2 class="section-label" data-text="providerAddServer">Add a server</h2>
+              <div class="tool-catalog proxy-cards" id="proxy-server-cards">
+                <!-- The Shared internet card, built by `mountPassThroughCard` in src/proxy.ts. -->
+              </div>
               <div class="collapse" id="provider-empty" inert>
                 <p class="setting-note provider-empty" data-text="providerEmpty"></p>
               </div>
-              <div class="provider-templates" id="provider-templates"></div>
-              <div class="setting-row proxy-requests">
-                <i data-lucide="scroll-text"></i>
-                <span class="setting-label" data-text="proxyLog">Requests</span>
-                <div class="proxy-log-summary">
-                  <span class="setting-note" id="proxy-log-count"></span>
-                  <span class="tip" id="proxy-log-tip">
-                    <button type="button" class="icon-button" id="proxy-log-toggle" data-label="proxyLogShow"
-                      aria-label="Show requests" aria-haspopup="dialog" aria-expanded="false" aria-controls="proxy-log-window">
-                      <i data-lucide="maximize-2"></i>
-                    </button>
-                  </span>
-                </div>
-              </div>
+              <!-- The requests are a technical log: their button moves to the tool group of the header (src/proxy.ts). -->
+              <span class="tip proxy-log-tip" id="proxy-log-tip">
+                <button type="button" class="icon-button proxy-log-button" id="proxy-log-toggle" data-label="proxyLogShow"
+                  aria-label="Show requests" aria-haspopup="dialog" aria-expanded="false" aria-controls="proxy-log-window">
+                  <i data-lucide="scroll-text"></i>
+                </button>
+              </span>
             </div>
 
             <div id="proxy-client">
@@ -813,6 +812,21 @@
           </header>
           <ol class="proxy-log proxy-links" id="proxy-links" tabindex="0" aria-labelledby="proxy-links-title"></ol>
           <p class="setting-note" id="proxy-links-note"></p>
+        </section>
+      </div>
+      <div class="log-overlay" id="provider-add-window" inert>
+        <section class="log-window apps-window provider-add-window" role="dialog" aria-labelledby="provider-add-title">
+          <header>
+            <i data-lucide="plus"></i>
+            <h2 id="provider-add-title" data-text="providerAddButton">Add a provider</h2>
+            <button type="button" class="icon-button" id="provider-add-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
+          </header>
+          <div class="apps-search">
+            <i data-lucide="search"></i>
+            <input class="field" id="provider-add-search" type="search" autocomplete="off" spellcheck="false" />
+          </div>
+          <!-- The providers by group, built by `renderChips` in src/providers.ts. A row opens the provider form. -->
+          <div class="provider-add-list" id="provider-templates"></div>
         </section>
       </div>
       <div class="log-overlay" id="proxy-route-window" inert>

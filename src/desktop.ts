@@ -661,7 +661,7 @@ export const defaults: Preferences = {
     keepTranscripts: "always",
   },
   proxy: {
-    role: "server",
+    role: "client",
     port: 8899,
     remotePower: true,
     apps: builtInClients.map(({ id, name, icon }) => ({

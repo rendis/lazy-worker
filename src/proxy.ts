@@ -154,6 +154,8 @@ export function mountPassThroughCard(): void {
       h("span", { class: "proxy-card-line" },
         h("span", { class: "proxy-card-port", id: "proxy-passthrough-use" }),
         h("span", { class: "status", "data-tool-status": "proxy", "data-mode": "off", role: "status" }, "Off"),
+        // What Shared internet does, in one line, because its name alone cannot say it.
+        h("span", { class: "provider-card-note proxy-card-about", "data-text": "sharedInternetAbout" }, messages.en.sharedInternetAbout),
         h("span", { class: "provider-card-note", id: "proxy-passthrough-shared" })),
     ],
     quick: {
@@ -183,8 +185,9 @@ export function mountProxy(host: Host) {
   const roles = tabset({
     id: "proxy-role", label: host.translate("proxyRole"), translate: host.translate, natural: true, className: "icon-segments",
     tabs: [
-      { id: "server", title: "roleServer", icon: "server", panel: serverPanel },
-      { id: "client", title: "roleClient", icon: "laptop", panel: clientPanel },
+      // By intent: opening one's apps comes first, sharing with the other devices second.
+      { id: "client", title: "roleClient", icon: "play", panel: clientPanel },
+      { id: "server", title: "roleServer", icon: "share-2", panel: serverPanel },
     ],
     onSelect: role => {
       if (role !== settings?.role) host.update(current => ({ ...current, role: role as ProxySettings["role"] }));
@@ -192,8 +195,19 @@ export function mountProxy(host: Host) {
   });
   roleCaption.before(roles.bar);
   roleCaption.parentElement!.after(roles.panels);
+  // The header of Share holds its primary action, Add a provider, and the requests, a technical log, behind an icon. The
+  // status, Quick start, and power of the tool are those of the Shared internet card, named once above the cards, so the
+  // header does not repeat them. Both buttons belong to Share and fade out while Open my apps shows.
+  const providerAdd = h("button", { type: "button", class: "access-action provider-add", id: "provider-add", "aria-haspopup": "dialog", "aria-controls": "provider-add-window" },
+    icon("plus"), h("span", {}, messages.en.providerAddButton));
+  const providerAddTip = h("span", { class: "tip proxy-header-share" }, providerAdd);
+  {
+    const actions = view.querySelector<HTMLElement>(".module-actions")!;
+    const logTipNode = element("proxy-log-tip");
+    logTipNode.classList.add("proxy-header-share");
+    actions.replaceChildren(providerAddTip, logTipNode);
+  }
   const port = element<HTMLInputElement>("proxy-port");
-  const logCount = element("proxy-log-count");
   const logToggle = element<HTMLButtonElement>("proxy-log-toggle");
   const logPanel = element("proxy-log-window");
   const logTip = element("proxy-log-tip");
@@ -1082,8 +1096,9 @@ export function mountProxy(host: Host) {
   function renderWindow(): void {
     const rows = logRows();
     const count = !serving() ? "" : host.translate("proxyLogCount").replace("{count}", String(rows.length));
-    logCount.textContent = count;
-    logTip.dataset.tip = locked ?? host.translate("proxyLogShow");
+    // The button names the requests; its tip adds how many there are.
+    const words = host.translate("proxyLogShow");
+    logTip.dataset.tip = locked ?? (count ? `${words} · ${count}` : words);
     logToggle.disabled = locked !== undefined;
     if (!logOpen) return;
     windowTitle.textContent = host.translate("proxyLog");
@@ -2354,7 +2369,12 @@ export function mountProxy(host: Host) {
     });
   });
   remotePower.addEventListener("change", () => host.update(current => ({ ...current, remotePower: remotePower.checked })));
-  element("proxy-empty-add").addEventListener("click", () => host.update(current => ({ ...current, role: "server" })));
+  // The banner's Add a provider leads to Share and opens the list there.
+  element("proxy-empty-add").addEventListener("click", () => {
+    host.update(current => ({ ...current, role: "server" }));
+    providers.openPicker(providerAdd);
+  });
+  providerAdd.addEventListener("click", () => providers.openPicker(providerAdd));
   // Pairing starts in Devices, in its Add device window.
   element("proxy-empty-pair").addEventListener("click", () => {
     document.querySelector<HTMLButtonElement>('[data-view="devices"]')?.click();
@@ -2433,10 +2453,13 @@ export function mountProxy(host: Host) {
       roles.select(current.role);
       roles.disable(!enabled || locked !== undefined);
       roles.retranslate();
+      providerAdd.lastElementChild!.textContent = host.translate("providerAddButton");
       roles.bar.setAttribute("aria-label", host.translate("proxyRole"));
       lock(roles.bar);
       lock(port.closest<HTMLElement>(".setting-row")!);
       lock(addButton);
+      lock(providerAddTip);
+      providerAdd.disabled = !enabled || locked !== undefined;
       serverSettings.toggleAttribute("data-locked", locked !== undefined);
       roleCaption.textContent = host.translate(current.role === "server" ? "roleServerCaption" : "roleClientCaption");
       addName.placeholder = host.translate("proxyName");

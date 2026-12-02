@@ -16,8 +16,10 @@ const MAX_COMMAND: usize = 2000;
 #[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
-    #[default]
+    /// "Share with my devices".
     Server,
+    /// "Open my apps", what most people come for, so a new installation opens it.
+    #[default]
     Client,
 }
 
@@ -530,7 +532,7 @@ mod tests {
     fn old_preferences_get_the_default_proxy_settings() {
         let settings: ProxySettings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.port, 8899);
-        assert!(settings.role == Role::Server);
+        assert!(settings.role == Role::Client);
         assert_eq!(ids(&settings), BUILT_INS);
         assert_eq!(
             settings.apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(),

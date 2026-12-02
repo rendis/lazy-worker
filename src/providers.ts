@@ -7,6 +7,7 @@ import { anyIcon, card, enter, glide, leave, places } from "./cards";
 import { disclosure, h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, reducedMotion } from "./motion";
 import { sessionTimer, setSessionTimer } from "./session-timer";
+import { mountWindow } from "./windows";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
 export type ProvidersHost = {
@@ -396,6 +397,10 @@ export function mountProviders(host: ProvidersHost) {
   const cards = element("proxy-server-cards");
   const passthrough = element("proxy-passthrough-card");
   const chips = element("provider-templates");
+  const search = element<HTMLInputElement>("provider-add-search");
+  const picker = mountWindow(element("provider-add-window"), element("provider-add-close"));
+  /** What opened the window that adds a provider, so the form gives the focus back there. */
+  let pickerFrom: HTMLElement | undefined;
   const empty = element("provider-empty");
   const panel = element("provider-panel");
 
@@ -957,30 +962,66 @@ export function mountProviders(host: ProvidersHost) {
     return list;
   }
 
+  /** The groups of the window that adds a provider, by chip key. A key it does not list is a cloud service. */
+  const groupOf = (key: string): "cloud" | "gateway" | "local" | "other" =>
+    key === "other" ? "other" : ["openrouter", "vercel"].includes(key) ? "gateway" : ["ollama", "lmstudio"].includes(key) ? "local" : "cloud";
+  const groupTitles: Record<"cloud" | "gateway" | "local", Message> = {
+    cloud: "providerGroupCloud", gateway: "providerGroupGateway", local: "providerGroupLocal",
+  };
+
+  /**
+   * The window that adds a provider: one row per chip, by group, filtered as the person types. "Another compatible
+   * provider" closes the list, so a search never hides it. A row opens the provider form, as the chips did.
+   */
   function renderChips(): void {
     const list = chipList();
-    const signature = JSON.stringify([list, t("providerAddTemplate")]);
+    const signature = JSON.stringify([list, t("providerAddTemplate"), t("providerOtherRow"), t("providerGroupCloud")]);
     if (chips.dataset.signature !== signature) {
       chips.dataset.signature = signature;
-      chips.replaceChildren(...list.map(chip => {
-        const aboutId = `provider-chip-${chip.key}-about`;
-        return h("span", { class: "provider-chip-wrap tip", "data-about": chip.about },
-          h("button", {
-            type: "button", class: "provider-chip", "data-template": chip.open, "aria-haspopup": "dialog", "aria-controls": "proxy-modal",
-            "aria-label": t("providerAddTemplate").replace("{name}", chip.label), "aria-describedby": chip.about ? aboutId : undefined,
-          }, anyIcon(chip.icon), h("span", {}, chip.label), icon("plus")),
-          chip.about ? h("span", { class: "visually-hidden", id: aboutId }, chip.about) : undefined);
-      }));
+      const row = (chip: ReturnType<typeof chipList>[number]) => {
+        const other = chip.key === "other";
+        const label = other ? t("providerOtherRow") : chip.label;
+        return h("button", {
+          type: "button", class: "provider-row", "data-template": chip.open, "data-search": `${chip.label} ${label}`.toLowerCase(),
+          "data-group": groupOf(chip.key), "aria-label": t("providerAddTemplate").replace("{name}", label),
+        }, h("span", { class: "provider-row-icon" }, anyIcon(chip.icon)),
+        h("span", { class: "provider-row-text" }, h("span", { class: "provider-row-name" }, label),
+          chip.about && !other ? h("span", { class: "provider-row-about" }, chip.about) : undefined),
+        icon("chevron-right"));
+      };
+      const groups = (["cloud", "gateway", "local"] as const).map(group => {
+        const rows = list.filter(chip => groupOf(chip.key) === group).map(row);
+        return rows.length ? h("section", { class: "provider-group", "data-group": group },
+          h("h3", { class: "provider-group-title" }, t(groupTitles[group])), ...rows) : undefined;
+      });
+      const other = list.find(chip => chip.key === "other");
+      chips.replaceChildren(...groups.filter(Boolean) as HTMLElement[],
+        h("p", { class: "setting-note provider-no-match", hidden: "" }, t("providerNoMatch")),
+        ...(other ? [h("section", { class: "provider-group provider-group-other" }, row(other))] : []));
       host.refreshIcons();
+      filterChips();
     }
-    for (const wrap of chips.querySelectorAll<HTMLElement>(".provider-chip-wrap")) {
-      const button = wrap.firstElementChild as HTMLButtonElement;
-      button.disabled = Boolean(locked);
-      const tip = locked ?? wrap.dataset.about;
-      if (tip) wrap.dataset.tip = tip;
-      else delete wrap.dataset.tip;
-    }
+    search.placeholder = t("providerSearch");
+    search.setAttribute("aria-label", t("providerSearch"));
+    for (const button of chips.querySelectorAll<HTMLButtonElement>("[data-template]")) button.disabled = Boolean(locked);
     setCollapse(empty, loaded && servers.length === 0);
+  }
+
+  /** Shows the rows whose name holds every word typed, and the groups that keep a row. */
+  function filterChips(): void {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const group of chips.querySelectorAll<HTMLElement>(".provider-group:not(.provider-group-other)")) {
+      let kept = 0;
+      for (const row of group.querySelectorAll<HTMLElement>(".provider-row")) {
+        row.hidden = !words.every(word => row.dataset.search!.includes(word));
+        if (!row.hidden) kept++;
+      }
+      group.hidden = kept === 0;
+      shown += kept;
+    }
+    const none = chips.querySelector<HTMLElement>(".provider-no-match");
+    if (none) none.hidden = shown > 0;
   }
 
   function render(): void {
@@ -1227,21 +1268,15 @@ export function mountProviders(host: ProvidersHost) {
 
   // ---- Events ----------------------------------------------------------------------------------
 
-  // A tip opens toward the middle of the row, so it stays inside the view at both ends.
-  const placeTip = (event: Event) => {
-    const wrap = (event.target as Element).closest<HTMLElement>(".provider-chip-wrap");
-    if (!wrap) return;
-    const row = chips.getBoundingClientRect();
-    const box = wrap.getBoundingClientRect();
-    wrap.dataset.tipSide = box.left + box.width / 2 > row.left + row.width / 2 ? "end" : "start";
-  };
-  chips.addEventListener("pointerover", placeTip);
-  chips.addEventListener("focusin", placeTip);
+  search.addEventListener("input", filterChips);
   chips.addEventListener("click", event => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-template]");
     const entry = button && template(button.dataset.template!);
     if (!entry || locked) return;
-    begin(fresh(blank(entry), entry), button!);
+    // The form takes the place of the list, and closing it gives the focus back to what opened the list.
+    const trigger = pickerFrom?.isConnected ? pickerFrom : button!;
+    picker.close(false);
+    begin(fresh(blank(entry), entry), trigger);
   });
   cards.addEventListener("click", event => {
     const target = event.target as Element;
@@ -1436,6 +1471,14 @@ export function mountProviders(host: ProvidersHost) {
 
   return {
     panel,
+    /** Opens the window that adds a provider, with the search cleared and in focus. */
+    openPicker(from: HTMLElement): void {
+      if (locked) return;
+      pickerFrom = from;
+      search.value = "";
+      filterChips();
+      picker.open(from, search);
+    },
     /** The servers with their state. Another device sends only what they are and whether they run. */
     servers: () => servers,
     /** True once the first list of servers came. */
