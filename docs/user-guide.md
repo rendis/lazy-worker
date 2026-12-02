@@ -18,7 +18,7 @@
 
 The first time you open Lazy Worker, a setup guide asks for your language and your look. It offers to open Lazy Worker when you sign in, asks for the [Accessibility permission](#accessibility), and shows Activity and Caffeinate so you can mark them for Quick start. Each choice is saved at once, and **Settings** keeps all of them. **Skip setup** closes the guide, and you can grant the permission later. Opening at login starts on, and the guide applies it when you leave that step or skip.
 
-After the guide, Lazy Worker opens in **Tools**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
+After the guide, Lazy Worker opens in **Home**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
 
 Drag an edge or a corner of the panel to make it larger. It cannot get smaller than its first size, and it opens at your size next time. Drag the right edge of the sidebar to make it wider. Select the panel button at the bottom of the sidebar to fold it into a rail of icons, and select it again to open it. In the rail, point to an icon to see its name. A dot on an icon still shows a tool that runs. You can also focus the sidebar edge with Tab and use the Left and Right arrow keys, Home, End, or Return. Lazy Worker remembers the width and whether the sidebar is folded.
 
@@ -30,9 +30,10 @@ Use the wind-up key in the menu bar to open the panel, start the selected tools,
 
 ## Quick start
 
-Enable **Quick start** from a module header or its card in Tools. Both views share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Tools shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. Tools shows each tool as a card, with its category under its name, such as **Awake** or **AI**. Pin a card to keep it at the front. The AI Proxy Server card shows the server; open it to reach the AI tools. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
+**Home** shows what happens on this device today: the meetings of today and what they recorded, what is left to do, how long the device stays awake, and how many of your devices are online. A part that needs Touch ID says so and offers **Open**; Home never asks by itself. **Your tools** lists each tool with its state, its timer, its **Quick start** switch, and its power button; select a tool to open it. **Start** records a meeting, keeps the device awake, opens an AI app, and holds **Start selected** and **Stop selected**. Below are the recent meetings and your devices. While a meeting records, **Live** shows under **Meetings** in the sidebar.
 
-On the **Quick start** line, **Group by** sorts the cards. **Category** puts them under a heading for each category. **State** puts the tools that are on first, then the tools that are off. **Last used** puts the tool you turned on most recently first, and a tool you never turned on last. **None** keeps the usual order. In every group, pinned cards come first. Turn on **Only on** to hide the tools that are off. A pinned tool that is off still shows, under **Pinned**. Tools remembers both choices.
+Enable **Quick start** from a module header or its row in Home. Both share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI Proxy Server row opens the server. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
+
 
 In **Settings**, turn on **Open Lazy Worker at login** to open the installed app when you sign in to macOS, including after a restart. Turn on **Run Quick start when the app opens** to start the selected tools with their saved settings each time Lazy Worker starts. Both options default to off and can be used independently.
 

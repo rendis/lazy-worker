@@ -1986,10 +1986,6 @@ export const desktop = {
   async onMeetingOpen(open: (meeting: string) => void): Promise<void> {
     if (native) await listen<{ id: string }>("meeting-open", event => open(event.payload.id));
   },
-  async savePinnedTools(tools: ToolId[]): Promise<void> {
-    if (native) return call("setPinnedTools", { tools });
-    savePreview(current => ({ ...current, pinned: [...tools] }));
-  },
   async saveSeenVersion(version: string | null): Promise<void> {
     if (native) return call("setSeenVersion", { version });
     savePreview(current => ({ ...current, seenVersion: version }));
