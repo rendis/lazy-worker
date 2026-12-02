@@ -304,6 +304,8 @@
 .meetings-readiness > span { flex: 1 1 0; min-width: 0; font-weight: 600; }
 .meetings-readiness .lucide { flex: none; width: 16px; height: 16px; color: var(--accent, currentColor); }
 
-/* The gear of Meetings: pressed while its settings show. */
-.meetings-gear[aria-pressed="true"] { background: var(--choice); color: var(--choice-ink); }
-.meetings-gear[aria-pressed="true"]:hover:enabled { background: var(--choice-hover); color: var(--choice-ink); }
+/* The settings button of Meetings opens the group of the tool, apart from Record. Pressed, it takes a light ink tint:
+   solid ink means the selection and the primary action, never a toggle. */
+.meetings-gear-tip { margin-inline-start: 14px; }
+.meetings-gear { width: 32px; height: 32px; }
+.meetings-gear[aria-pressed="true"], .meetings-gear[aria-pressed="true"]:hover:enabled { background: var(--track); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }

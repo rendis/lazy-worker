@@ -29,6 +29,8 @@ type Tool = {
   row?: { title: Message };
   /** Each server of the module shows its own time on its card, so its header shows none. */
   serverTimers?: true;
+  /** Its header shows no timer: Meetings shows the time of a recording in the library, and how long detection runs in Inicio. */
+  noHeaderTimer?: true;
 };
 
 export const tools: readonly Tool[] = [
@@ -36,6 +38,7 @@ export const tools: readonly Tool[] = [
     // OWED: the help clip and its poster need a Meetings scene in the clay workshop (`npm run export -- meetings`); the help is text only until then.
     id: "meetings", title: "meetings", description: "meetingsDescription", icon: "calendar-days",
     help: { text: "meetingsExplanation" },
+    noHeaderTimer: true,
   },
   {
     id: "activity", title: "activity", description: "activityDescription", icon: "activity",
@@ -240,7 +243,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   power.dataset.toolPower = tool.id;
   power.setAttribute("aria-labelledby", heading.id);
   mountStatus(status, tool.id);
-  if (tool.serverTimers) timer.remove();
+  if (tool.serverTimers || tool.noHeaderTimer) timer.remove();
   else timer.dataset.toolTimer = tool.id;
   // Recording works with detection off, so the button sits beside the power button that turns detection on.
   if (tool.id === "meetings") header.querySelector(".module-actions")!.prepend(recordButton());
