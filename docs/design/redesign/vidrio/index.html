@@ -294,6 +294,97 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .fresh { animation: fresh 1.2s var(--ease); }
 @keyframes fresh { from { background: color-mix(in srgb, var(--c-teal) 18%, transparent); } }
 
+/* Switch */
+.switch { width: 38px; height: 22px; border-radius: 11px; background: var(--well); border: 1px solid var(--hair); position: relative; flex: none; transition: background var(--t) var(--ease); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); transition: transform var(--t) var(--ease); }
+.switch[aria-checked="true"] { background: var(--pill); border-color: transparent; }
+:root[data-theme="dark"] .switch[aria-checked="true"]::after { background: #12151d; }
+.switch[aria-checked="true"]::after { transform: translateX(16px); }
+.set { display: flex; align-items: center; gap: 14px; padding: 13px 18px; }
+.set + .set { border-top: 1px solid var(--hair); }
+.set .grow { flex: 1; min-width: 0; }
+.set .t { font-weight: 500; } .set .s { color: var(--ink-3); font-size: 12px; margin-top: 1px; }
+.select { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 12px; border-radius: 10px; background: var(--well); border: 1px solid var(--hair); }
+.select svg { width: 13px; height: 13px; transform: rotate(90deg); opacity: .6; }
+.danger-text { color: var(--rec); }
+.stack-v { display: flex; flex-direction: column; gap: 12px; }
+
+/* Despierto */
+.now { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 26px; align-items: center; padding: 22px 26px; }
+.ring { position: relative; width: 180px; height: 180px; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 10; stroke-linecap: round; }
+.ring .track { stroke: var(--well); }
+.ring .arc { stroke: var(--c-teal); transition: stroke-dashoffset 1s linear; }
+.ring .mid { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.ring .mid b { font-size: 30px; font-weight: 600; letter-spacing: -.02em; }
+.ring .mid span { color: var(--ink-3); font-size: 12px; }
+.now h2 { font-size: 18px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+.now .seg { margin: 16px 0 18px; flex-wrap: wrap; }
+.days { display: flex; gap: 6px; }
+.days button { width: 30px; height: 30px; border-radius: 50%; background: var(--well); color: var(--ink-2); font-size: 12px; transition: all var(--t-fast) var(--ease); }
+.days button[aria-pressed="true"] { background: var(--pill); color: var(--pill-ink); }
+
+/* Apps de IA */
+.apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+.app { padding: 18px; display: flex; flex-direction: column; gap: 14px; min-height: 160px; }
+.app .head { display: flex; align-items: center; gap: 12px; }
+.app .tile-icon { width: 42px; height: 42px; border-radius: 13px; }
+.app .tile-icon svg { width: 20px; height: 20px; }
+.app .t { font-weight: 600; font-size: 14px; } .app .s { color: var(--ink-3); font-size: 12px; }
+.app .foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.from { display: flex; align-items: center; gap: 16px; padding: 14px 18px; }
+
+/* Dispositivos */
+.devgrid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 12px; height: 100%; }
+.dev { display: flex; align-items: center; gap: 14px; padding: 16px 18px; margin-bottom: 12px; cursor: pointer; transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+.dev:hover { background: var(--card-hover); }
+.dev[aria-current="true"] { outline: 1.5px solid var(--ink-3); outline-offset: -1px; }
+.dev .tile-icon { width: 44px; height: 44px; border-radius: 14px; }
+.dev .acts { margin-left: auto; display: flex; gap: 6px; }
+.dev .acts .btn { height: 30px; padding: 0 12px; font-size: 12px; }
+
+/* Modal: first use */
+.scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(10, 12, 20, .28); opacity: 0; pointer-events: none; transition: opacity var(--t) var(--ease); }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.sheet { width: 600px; border-radius: 24px; padding: 26px 28px 22px; background: var(--card-hover); border: 1px solid var(--card-stroke);
+  -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--shadow);
+  transform: translateY(14px) scale(.98); transition: transform var(--t-slow) var(--ease); }
+.sheet, .float { background: rgba(255, 255, 255, .82); }
+:root[data-theme="dark"] .sheet { background: rgba(26, 32, 52, .86); }
+.scrim.on .sheet { transform: none; }
+.steps { display: flex; align-items: center; gap: 8px; margin-bottom: 22px; font-size: 12px; color: var(--ink-3); }
+.steps .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--hair); font-size: 11px; transition: all var(--t) var(--ease); }
+.steps .st { display: flex; align-items: center; gap: 7px; transition: color var(--t) var(--ease); }
+.steps .st.on { color: var(--ink); } .steps .st.on .n { background: var(--pill); color: var(--pill-ink); border-color: transparent; }
+.steps .st.done .n { background: var(--well); color: var(--ink-2); }
+.steps .ln { flex: 1; height: 1px; background: var(--hair); }
+.sheet h2 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; margin: 0 0 6px; }
+.sheet .lead { color: var(--ink-2); margin: 0 0 18px; }
+.opt { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 13px 14px; border-radius: 14px; border: 1px solid var(--hair); margin-bottom: 8px; transition: all var(--t-fast) var(--ease); }
+.opt:hover { background: var(--well); }
+.opt[aria-checked="true"] { border-color: var(--ink-2); background: var(--well); }
+.opt .t { font-weight: 500; } .opt .s { color: var(--ink-3); font-size: 12px; }
+.opt .radio { margin-left: auto; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--ink-3); flex: none; transition: all var(--t-fast) var(--ease); }
+.opt[aria-checked="true"] .radio { border: 5.5px solid var(--pill); }
+.sheet .actions { display: flex; justify-content: space-between; margin-top: 18px; }
+.step-body { min-height: 230px; }
+.step-body > div { animation: view-in var(--t-slow) var(--ease) both; }
+
+/* Floating window */
+.float { position: fixed; right: 22px; bottom: 22px; z-index: 15; width: 340px; border-radius: 20px; padding: 14px 16px 14px;
+  background: rgba(255, 255, 255, .82); border: 1px solid var(--card-stroke); box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8);
+  opacity: 0; transform: translateY(16px) scale(.97); pointer-events: none; transition: opacity var(--t) var(--ease), transform var(--t-slow) var(--ease); }
+:root[data-theme="dark"] .float { background: rgba(26, 32, 52, .86); }
+.float.on { opacity: 1; transform: none; pointer-events: auto; }
+.float .fh { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; cursor: grab; }
+.float .fl { font-size: 12.5px; line-height: 1.5; margin-bottom: 6px; }
+.float .fl b { font-weight: 600; margin-right: 6px; }
+.float .ff { display: flex; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hair); }
+
+.set-panel { display: none; } .set-panel.on { display: block; animation: view-in var(--t-slow) var(--ease) both; }
+
 /* Tips */
 [data-tip] { position: relative; }
 [data-tip]:hover::after, [data-tip]:focus-visible::after {
@@ -352,16 +443,16 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
       <button class="nav-item" data-view="inicio" data-tip="Inicio" aria-current="page"><span class="glyph"><svg class="i"><use href="#home"/></svg></span><span class="nav-label">Inicio</span></button>
       <button class="nav-item" data-view="reuniones" data-tip="Reuniones"><span class="glyph"><svg class="i"><use href="#video"/></svg></span><span class="nav-label">Reuniones</span><span class="badge">2</span></button>
       <button class="nav-item" data-view="vivo" data-tip="Reunión en curso"><span class="glyph"><svg class="i"><use href="#mic"/></svg></span><span class="nav-label">En curso</span><span class="live" style="background:var(--rec);box-shadow:0 0 0 3px rgba(229,72,77,.2)"></span></button>
-      <button class="nav-item" data-view="inicio" data-fake="despierto" data-tip="Despierto"><span class="glyph"><svg class="i"><use href="#sun"/></svg></span><span class="nav-label">Despierto</span><span class="live"></span></button>
-      <button class="nav-item" data-view="inicio" data-fake="ia" data-tip="Apps de IA"><span class="glyph"><svg class="i"><use href="#spark"/></svg></span><span class="nav-label">Apps de IA</span></button>
-      <button class="nav-item" data-view="inicio" data-fake="disp" data-tip="Dispositivos"><span class="glyph"><svg class="i"><use href="#laptop"/></svg></span><span class="nav-label">Dispositivos</span></button>
+      <button class="nav-item" data-view="despierto" data-tip="Despierto"><span class="glyph"><svg class="i"><use href="#sun"/></svg></span><span class="nav-label">Despierto</span><span class="live"></span></button>
+      <button class="nav-item" data-view="ia" data-tip="Apps de IA"><span class="glyph"><svg class="i"><use href="#spark"/></svg></span><span class="nav-label">Apps de IA</span></button>
+      <button class="nav-item" data-view="disp" data-tip="Dispositivos"><span class="glyph"><svg class="i"><use href="#laptop"/></svg></span><span class="nav-label">Dispositivos</span></button>
       <div class="section-label">Carpetas</div>
       <button class="nav-item" data-view="reuniones" data-fake="f1" data-tip="Producto"><span class="glyph"><span class="dot" style="--c:var(--c-amber)"></span></span><span class="nav-label">Producto</span><span class="badge">12</span></button>
       <button class="nav-item" data-view="reuniones" data-fake="f2" data-tip="Clientes"><span class="glyph"><span class="dot" style="--c:var(--c-green)"></span></span><span class="nav-label">Clientes</span><span class="badge">6</span></button>
       <button class="nav-item" data-view="reuniones" data-fake="f3" data-tip="Equipo"><span class="glyph"><span class="dot" style="--c:var(--c-rose)"></span></span><span class="nav-label">Equipo</span><span class="badge">4</span></button>
     </nav>
     <div class="side-foot">
-      <button class="icon-btn" data-tip="Ajustes" aria-label="Ajustes"><svg class="i"><use href="#gear"/></svg></button>
+      <button class="icon-btn" data-go="ajustes" data-tip="Ajustes" aria-label="Ajustes"><svg class="i"><use href="#gear"/></svg></button>
       <div class="who"><b>Este equipo</b><small>2 dispositivos en línea</small></div>
     </div>
   </aside>
@@ -546,13 +637,139 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
           </div>
         </div>
       </section>
+      <!-- DESPIERTO -->
+      <section class="view" id="v-despierto"><div class="scroll">
+        <div class="card now">
+          <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="44"/><circle class="arc" id="ring-arc" cx="50" cy="50" r="44" stroke-dasharray="276.5" stroke-dashoffset="276.5"/></svg>
+            <div class="mid"><b class="num" id="ring-left">42 min</b><span>de 1 h</span></div></div>
+          <div>
+            <h2>Activo hasta las 17:10</h2>
+            <p class="muted" style="margin:0">El equipo no se suspende y parece activo para tus apps de trabajo.</p>
+            <div class="seg" role="tablist"><span class="ind"></span><button role="tab" aria-selected="false">30 min</button><button role="tab" aria-selected="true">1 h</button><button role="tab" aria-selected="false">2 h</button><button role="tab" aria-selected="false">Sin límite</button><button role="tab" aria-selected="false">Mientras una app esté abierta</button></div>
+            <div style="display:flex;gap:8px"><button class="btn">Detener</button><button class="btn">Sumar 30 min</button></div>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:12px">
+          <div class="card">
+            <div class="card-head"><h2>Opciones</h2></div>
+            <div class="set"><span class="tile-icon" style="--c:var(--c-blue)"><svg class="i"><use href="#video"/></svg></span><div class="grow"><div class="t">Parecer activo</div><div class="s">Mueve el puntero de vez en cuando para que no te marquen como ausente.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Parecer activo"></button></div>
+            <div class="set"><span class="tile-icon" style="--c:var(--c-amber)"><svg class="i"><use href="#laptop"/></svg></span><div class="grow"><div class="t">Con la tapa cerrada</div><div class="s">Solo con el cargador conectado.</div></div><button class="switch" role="switch" aria-checked="false" aria-label="Con la tapa cerrada"></button></div>
+            <div class="set"><span class="tile-icon" style="--c:var(--c-teal)"><svg class="i"><use href="#sun"/></svg></span><div class="grow"><div class="t">Pantalla encendida</div><div class="s">La pantalla no se apaga mientras esté activo.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Pantalla encendida"></button></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Horario</h2><button class="switch" style="margin-left:auto" role="switch" aria-checked="true" aria-label="Usar horario"></button></div>
+            <div class="set" style="flex-direction:column;align-items:flex-start;gap:12px">
+              <div class="days"><button aria-pressed="true">L</button><button aria-pressed="true">M</button><button aria-pressed="true">X</button><button aria-pressed="true">J</button><button aria-pressed="true">V</button><button aria-pressed="false">S</button><button aria-pressed="false">D</button></div>
+              <div style="display:flex;gap:8px;align-items:center"><span class="select num">9:00</span><span class="faint">a</span><span class="select num">18:00</span></div>
+              <div class="s">Empieza solo al iniciar el día y se detiene al terminar.</div>
+            </div>
+          </div>
+        </div>
+      </div></section>
+
+      <!-- APPS DE IA -->
+      <section class="view" id="v-ia"><div class="scroll">
+        <div class="card from">
+          <span class="tile-icon" style="--c:var(--c-violet)"><svg class="i"><use href="#laptop"/></svg></span>
+          <div class="grow" style="flex:1"><div style="font-weight:600">Conectarse desde</div><div class="faint" style="font-size:12px">Las apps usan la conexión del equipo que elijas.</div></div>
+          <span class="chip" style="--c:var(--c-green)"><span class="dot"></span>Estudio está en línea</span>
+          <div class="seg" role="tablist"><span class="ind"></span><button role="tab" aria-selected="false">Este equipo</button><button role="tab" aria-selected="true">Estudio</button></div>
+        </div>
+        <div class="apps">
+          <div class="card app"><div class="head"><span class="tile-icon" style="--c:var(--c-amber)"><svg class="i"><use href="#spark"/></svg></span><div><div class="t">Claude Code</div><div class="s">En la terminal</div></div></div><div class="s">Abierto a través de Estudio · <span class="num">1 h 12 min</span></div><div class="foot"><span class="chip" style="--c:var(--c-green)"><span class="dot"></span>Abierto</span><button class="btn">Cerrar</button></div></div>
+          <div class="card app"><div class="head"><span class="tile-icon" style="--c:var(--c-blue)"><svg class="i"><use href="#spark"/></svg></span><div><div class="t">Codex</div><div class="s">En la terminal</div></div></div><div class="s">Listo para abrir con la conexión de Estudio.</div><div class="foot"><span></span><button class="btn primary">Abrir</button></div></div>
+          <div class="card app"><div class="head"><span class="tile-icon" style="--c:var(--c-rose)"><svg class="i"><use href="#spark"/></svg></span><div><div class="t">Claude</div><div class="s">App de escritorio</div></div></div><div class="s">Listo para abrir con la conexión de Estudio.</div><div class="foot"><span></span><button class="btn primary">Abrir</button></div></div>
+          <div class="card app"><div class="head"><span class="tile-icon" style="--c:var(--c-teal)"><svg class="i"><use href="#spark"/></svg></span><div><div class="t">Codex app</div><div class="s">App de escritorio</div></div></div><div class="s">No está instalada en este equipo.</div><div class="foot"><span></span><button class="btn">Cómo instalar</button></div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Más opciones</h2></div>
+          <div class="rows">
+            <div class="r"><span class="tile-icon" style="--c:var(--c-violet)"><svg class="i"><use href="#lock"/></svg></span><div class="grow"><div class="t">Servicios con clave</div><div class="s">OpenRouter, Gemini y otros, para las apps que los usan</div></div><svg class="i faint"><use href="#chev"/></svg></div>
+            <div class="r"><span class="tile-icon" style="--c:var(--c-green)"><svg class="i"><use href="#laptop"/></svg></span><div class="grow"><div class="t">Compartir la conexión de este equipo</div><div class="s">Para que tus otros equipos la usen · apagado</div></div><svg class="i faint"><use href="#chev"/></svg></div>
+          </div>
+        </div>
+      </div></section>
+
+      <!-- DISPOSITIVOS -->
+      <section class="view" id="v-disp">
+        <div class="devgrid">
+          <div class="scroll">
+            <div class="card dev" aria-current="true"><span class="tile-icon" style="--c:var(--c-violet)"><svg class="i"><use href="#laptop"/></svg></span><div><div style="font-weight:600">Estudio</div><div class="faint" style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="dot" style="--c:var(--c-green)"></span>En línea · comparte su conexión de IA</div></div><div class="acts"><button class="btn">Pantalla</button><button class="btn">Archivos</button><button class="btn">Mensaje</button></div></div>
+            <div class="card dev"><span class="tile-icon" style="--c:var(--c-blue)"><svg class="i"><use href="#laptop"/></svg></span><div><div style="font-weight:600">Portátil del trabajo</div><div class="faint" style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="dot" style="--c:var(--c-green)"></span>En línea</div></div><div class="acts"><button class="btn">Pantalla</button><button class="btn">Archivos</button><button class="btn">Mensaje</button></div></div>
+            <div class="card dev" style="opacity:.7"><span class="tile-icon" style="--c:var(--c-amber)"><svg class="i"><use href="#laptop"/></svg></span><div><div style="font-weight:600">Equipo de casa</div><div class="faint" style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="dot" style="--c:var(--ink-3)"></span>Sin conexión desde ayer</div></div></div>
+          </div>
+          <div class="card" style="align-self:start">
+            <div class="card-head"><h2>Lo que Estudio puede hacer aquí</h2></div>
+            <div class="set"><div class="grow"><div class="t">Usar mis apps de IA</div><div class="s">Abre Claude y Codex con mi conexión.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Usar mis apps de IA"></button></div>
+            <div class="set"><div class="grow"><div class="t">Ver mi pantalla</div><div class="s">Solo cuando lo aceptes en este equipo.</div></div><button class="switch" role="switch" aria-checked="false" aria-label="Ver mi pantalla"></button></div>
+            <div class="set"><div class="grow"><div class="t">Abrir mis archivos</div><div class="s">La carpeta Lazy Worker, solo lectura, por 1 hora.</div></div><button class="switch" role="switch" aria-checked="false" aria-label="Abrir mis archivos"></button></div>
+            <div class="set"><div class="grow"><div class="t">Enviarme mensajes</div><div class="s">Textos y archivos al buzón.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Enviarme mensajes"></button></div>
+            <div class="set"><button class="danger-text">Quitar este dispositivo</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AJUSTES -->
+      <section class="view" id="v-ajustes"><div class="scroll">
+        <div class="seg" id="seg-set" role="tablist" style="margin-bottom:14px"><span class="ind"></span><button role="tab" aria-selected="true" data-set="s-gen">General</button><button role="tab" aria-selected="false" data-set="s-reu">Reuniones</button><button role="tab" aria-selected="false" data-set="s-pri">Privacidad</button><button role="tab" aria-selected="false" data-set="s-not">Avisos</button><button role="tab" aria-selected="false" data-set="s-adv">Avanzado</button></div>
+        <div style="position:relative">
+          <div class="card set-panel on" id="s-gen">
+            <div class="set"><div class="grow"><div class="t">Idioma</div></div><span class="select">Español<svg class="i"><use href="#chev"/></svg></span></div>
+            <div class="set"><div class="grow"><div class="t">Apariencia</div><div class="s">Automático sigue al sistema.</div></div><div class="seg" id="seg-theme" role="tablist"><span class="ind"></span><button role="tab" aria-selected="false" data-theme-set="light">Claro</button><button role="tab" aria-selected="false" data-theme-set="dark">Oscuro</button><button role="tab" aria-selected="true" data-theme-set="auto">Automático</button></div></div>
+            <div class="set"><div class="grow"><div class="t">Abrir al iniciar sesión</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Abrir al iniciar sesión"></button></div>
+            <div class="set"><div class="grow"><div class="t">Mostrar en la barra de menús</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Mostrar en la barra de menús"></button></div>
+            <div class="set"><div class="grow"><div class="t">Actualizaciones</div><div class="s">Versión 1.0 · al día · revisado hace 10 min</div></div><button class="btn">Buscar ahora</button></div>
+          </div>
+          <div class="card set-panel" id="s-reu">
+            <div class="set"><div class="grow"><div class="t">Quién escribe los resúmenes</div><div class="s">Mi cuenta de ChatGPT · rápido y preciso</div></div><span class="select">ChatGPT<svg class="i"><use href="#chev"/></svg></span></div>
+            <div class="set"><div class="grow"><div class="t">Idiomas de tus reuniones</div><div class="s">Solo escribe en estos idiomas.</div></div><span class="select">Español, inglés<svg class="i"><use href="#chev"/></svg></span></div>
+            <div class="set"><div class="grow"><div class="t">Avisar cuando empiece una llamada</div><div class="s">Teams, Zoom, Meet y otras, también en el navegador.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Avisar cuando empiece una llamada"></button></div>
+            <div class="set"><div class="grow"><div class="t">Ventana flotante</div><div class="s">Muestra lo que se dice sobre la llamada.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Ventana flotante"></button></div>
+            <div class="set"><div class="grow"><div class="t">Tu voz</div><div class="s">Para reconocerte en cada reunión.</div></div><button class="btn">Grabar mi voz</button></div>
+          </div>
+          <div class="card set-panel" id="s-pri">
+            <div class="set"><div class="grow"><div class="t">Proteger con Touch ID</div><div class="s">Tus reuniones se abren solo con tu huella.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Proteger con Touch ID"></button></div>
+            <div class="set"><div class="grow"><div class="t">Guardar transcripciones</div><div class="s">Después queda solo el resumen.</div></div><div class="seg" role="tablist"><span class="ind"></span><button role="tab" aria-selected="false">30 días</button><button role="tab" aria-selected="true">1 año</button><button role="tab" aria-selected="false">Siempre</button></div></div>
+            <div class="set"><div class="grow"><div class="t">Ocultar si se graba la pantalla</div><div class="s">Lazy Worker no aparece cuando compartes pantalla.</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Ocultar si se graba la pantalla"></button></div>
+            <div class="set"><button class="danger-text">Borrar todas las reuniones</button></div>
+          </div>
+          <div class="card set-panel" id="s-not">
+            <div class="set"><div class="grow"><div class="t">Resumen listo</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Resumen listo"></button></div>
+            <div class="set"><div class="grow"><div class="t">Mensajes de tus dispositivos</div></div><button class="switch" role="switch" aria-checked="true" aria-label="Mensajes de tus dispositivos"></button></div>
+            <div class="set"><div class="grow"><div class="t">Cuando termina el tiempo despierto</div></div><button class="switch" role="switch" aria-checked="false" aria-label="Cuando termina el tiempo despierto"></button></div>
+          </div>
+          <div class="card set-panel" id="s-adv">
+            <div class="r" style="margin:6px 8px"><div class="grow"><div class="t">Modelos en este equipo</div><div class="s">Voz, resumen sin internet, imágenes</div></div><svg class="i faint"><use href="#chev"/></svg></div>
+            <div class="r" style="margin:0 8px"><div class="grow"><div class="t">Formato y resumen</div><div class="s">Servicio, modelo y esfuerzo de cada tarea</div></div><svg class="i faint"><use href="#chev"/></svg></div>
+            <div class="r" style="margin:0 8px 6px"><div class="grow"><div class="t">Acceso remoto</div><div class="s">Conexión segura entre tus dispositivos</div></div><svg class="i faint"><use href="#chev"/></svg></div>
+          </div>
+        </div>
+      </div></section>
     </div>
   </main>
 </div>
 
+<div class="scrim" id="scrim">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="steps" id="steps"></div>
+    <div class="step-body" id="step-body"></div>
+    <div class="actions"><button class="btn" id="sheet-back">Ahora no</button><button class="btn primary" id="sheet-next">Continuar</button></div>
+  </div>
+</div>
+
+<div class="float" id="float" aria-label="Ventana flotante">
+  <div class="fh" id="float-drag"><span class="pulse"></span><b class="num live-timer" style="font-size:13px">12:41</b><span class="faint" style="font-size:12px">Revisión del lanzamiento</span><button class="icon-btn" style="margin-left:auto;width:26px;height:26px" id="float-close" data-tip="Ocultar" aria-label="Ocultar ventana flotante"><svg class="i" style="width:14px;height:14px"><use href="#chev"/></svg></button></div>
+  <div id="float-lines"></div>
+  <div class="ff"><button class="btn danger" style="height:30px"><svg class="i"><use href="#stop"/></svg>Detener</button><button class="btn" style="height:30px"><svg class="i"><use href="#flag"/></svg>Marcar</button><button class="btn" style="height:30px;margin-left:auto" data-go="vivo">Ver reunión</button></div>
+</div>
+
+<template id="act-despierto"><span class="chip" style="--c:var(--c-green)"><span class="dot"></span>Activo</span></template>
+<template id="act-ia"><button class="btn">Agregar una app</button></template>
+<template id="act-disp"><div style="display:flex;gap:8px"><button class="btn">Permitir control</button><button class="btn primary">Conectar un dispositivo</button></div></template>
+<template id="act-ajustes"><span></span></template>
 <template id="act-inicio"><div class="seg" role="tablist"><span class="ind"></span><button role="tab" aria-selected="true">Hoy</button><button role="tab" aria-selected="false">Semana</button></div></template>
 <template id="act-reuniones"><div style="display:flex;gap:10px;align-items:center"><div class="seg" role="tablist"><span class="ind"></span><button role="tab" aria-selected="true">Todas</button><button role="tab" aria-selected="false">Con pendientes</button><button role="tab" aria-selected="false">Compartidas</button></div><button class="icon-btn" id="toggle-tr" data-tip="Transcripción" aria-label="Mostrar transcripción"><svg class="i"><use href="#panel-right"/></svg></button><button class="btn primary"><span class="rec-dot"></span>Grabar</button></div></template>
-<template id="act-vivo"><div class="recbar"><span class="pulse"></span><span class="timer num live-timer">12:41</span><span class="level" id="level"><i></i><i></i><i></i><i></i><i></i></span><button class="icon-btn" data-tip="Pausar" aria-label="Pausar"><svg class="i"><use href="#pause"/></svg></button><button class="icon-btn" data-tip="Marcar este momento" aria-label="Marcar este momento"><svg class="i"><use href="#flag"/></svg></button><button class="btn danger"><svg class="i"><use href="#stop"/></svg>Detener</button></div></template>
+<template id="act-vivo"><div class="recbar"><span class="pulse"></span><span class="timer num live-timer">12:41</span><span class="level" id="level"><i></i><i></i><i></i><i></i><i></i></span><button class="icon-btn" data-tip="Pausar" aria-label="Pausar"><svg class="i"><use href="#pause"/></svg></button><button class="icon-btn" data-tip="Marcar este momento" aria-label="Marcar este momento"><svg class="i"><use href="#flag"/></svg></button><button class="icon-btn" id="show-float" data-tip="Ventana flotante" aria-label="Mostrar ventana flotante"><svg class="i"><use href="#copy"/></svg></button><button class="btn danger"><svg class="i"><use href="#stop"/></svg>Detener</button></div></template>
 
 <script>
 const $ = (s, r = document) => r.querySelector(s);
@@ -565,6 +782,10 @@ const pages = {
   inicio: ['Inicio', 'Martes 2 de diciembre'],
   reuniones: ['Reuniones', 'Lo que se dijo, lo que se acordó y lo que falta.'],
   vivo: ['Revisión del lanzamiento', 'Microsoft Teams · Micrófono: Brio 4K'],
+  despierto: ['Mantener despierto', 'El equipo no se suspende mientras trabajas.'],
+  ia: ['Apps de IA', 'Ábrelas aquí, con tu conexión o la de otro equipo tuyo.'],
+  disp: ['Tus dispositivos', 'Usa tus otros equipos desde aquí, siempre cifrado.'],
+  ajustes: ['Ajustes', 'Lo esencial a la vista. Lo técnico, en Avanzado.'],
 };
 
 /* Theme: follows the system first, then the button. */
@@ -580,6 +801,8 @@ $('#theme').onclick = () => setTheme(root.dataset.theme === 'light' ? 'dark' : '
 /* Sliding indicators */
 function placeNav() {
   const cur = $('.nav-item[aria-current="page"]'), ind = $('#nav-ind');
+  ind.style.opacity = cur ? 1 : 0;
+  if (!cur) return;
   ind.style.transform = `translateY(${cur.offsetTop}px)`;
   ind.style.left = cur.offsetLeft + 'px'; ind.style.width = cur.offsetWidth + 'px';
 }
@@ -598,13 +821,88 @@ function wireSeg(seg) {
     if (b.dataset.panel) $$('.tab-panel', seg.closest('.card')).forEach(p => p.classList.toggle('on', p.id === b.dataset.panel));
   });
 }
-wireSeg($('#seg-live'));
+$$('.view .seg').forEach(wireSeg);
+$('#seg-set').addEventListener('click', e => { const b = e.target.closest('[data-set]'); if (b) $$('.set-panel').forEach(p => p.classList.toggle('on', p.id === b.dataset.set)); requestAnimationFrame(placeAll); });
+$('#seg-theme').addEventListener('click', e => { const b = e.target.closest('[data-theme-set]'); if (!b) return; const t = b.dataset.themeSet; setTheme(t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t); });
+
+/* Switches, days, device selection */
+document.addEventListener('click', e => {
+  const sw = e.target.closest('.switch'); if (sw) sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true');
+  const d = e.target.closest('.days button'); if (d) d.setAttribute('aria-pressed', d.getAttribute('aria-pressed') !== 'true');
+  const dev = e.target.closest('.dev'); if (dev && !e.target.closest('.btn')) { $$('.dev').forEach(x => x.removeAttribute('aria-current')); dev.setAttribute('aria-current', 'true'); }
+  const o = e.target.closest('.opt'); if (o) $$('.opt', o.parentElement).forEach(x => x.setAttribute('aria-checked', x === o));
+});
+
+/* First use: four steps before the first recording */
+const steps = [
+  ['Permisos', 'Lazy Worker necesita escuchar la llamada', 'Pide el micrófono y el audio de la llamada una sola vez. Nada se graba hasta que tú lo pidas.',
+    [['Micrófono', 'Para escribir lo que dices tú.', 'mic'], ['Audio de la llamada', 'Para escribir lo que dicen los demás.', 'video']]],
+  ['Resúmenes', '¿Quién escribe tus resúmenes?', 'La voz se transcribe siempre en este equipo. Solo el texto va a quien elijas.',
+    [['Mi cuenta de ChatGPT', 'Inicia sesión una vez. Recomendado.', 'spark'], ['Otro servicio', 'Pega una clave de OpenRouter, Gemini u otro.', 'lock'], ['Solo en este equipo', 'Sin internet. Descarga 8 GB.', 'laptop']]],
+  ['Descargas', 'Preparando la transcripción', 'Descargamos el modelo de voz para que todo pase en este equipo.',
+    [['Modelo de voz', '1,6 GB · listo', 'mic'], ['Reconocer quién habla', '40 MB · listo', 'video']]],
+  ['Prueba', 'Todo listo', 'Abre tu llamada y presiona Grabar. Verás lo que se dice en una ventana pequeña sobre la llamada.',
+    [['Avisarme cuando empiece una llamada', 'Teams, Zoom, Meet y otras.', 'bell']]],
+];
+let stepAt = 1;
+function renderStep() {
+  $('#steps').innerHTML = steps.map(([n], i) => `${i ? '<span class="ln"></span>' : ''}<span class="st ${i === stepAt ? 'on' : i < stepAt ? 'done' : ''}"><span class="n">${i < stepAt ? '✓' : i + 1}</span>${n}</span>`).join('');
+  const [, h, lead, opts] = steps[stepAt];
+  const pick = stepAt === 1;
+  $('#step-body').innerHTML = `<div><h2 id="sheet-title">${h}</h2><p class="lead">${lead}</p>${opts.map(([t, s, ic], i) =>
+    `<button class="opt" ${pick ? `role="radio" aria-checked="${i === 0}"` : 'aria-checked="false"'}><span class="tile-icon" style="--c:var(--c-${['blue', 'violet', 'teal'][i]})"><svg class="i"><use href="#${ic}"/></svg></span><span><div class="t">${t}</div><div class="s">${s}</div></span>${pick ? '<span class="radio"></span>' : `<span class="chip" style="--c:var(--c-green);margin-left:auto">${stepAt === 3 ? 'Activado' : 'Listo'}</span>`}</button>`).join('')}</div>`;
+  $('#sheet-next').textContent = stepAt === 3 ? 'Empezar a grabar' : 'Continuar';
+  $('#sheet-back').textContent = stepAt ? 'Atrás' : 'Ahora no';
+}
+function openSheet() { stepAt = 0; renderStep(); $('#scrim').classList.add('on'); $('#sheet-next').focus(); }
+function closeSheet() { $('#scrim').classList.remove('on'); }
+$('#sheet-next').onclick = () => { if (stepAt === 3) { closeSheet(); go('vivo'); return; } stepAt++; renderStep(); };
+$('#sheet-back').onclick = () => { if (!stepAt) return closeSheet(); stepAt--; renderStep(); };
+$('#scrim').addEventListener('click', e => { if (e.target.id === 'scrim') closeSheet(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('click', e => { const b = e.target.closest('.btn.primary'); if (b && b.querySelector('.rec-dot')) openSheet(); });
+
+/* Floating window: last lines over the call, draggable */
+const fl = $('#float');
+document.addEventListener('click', e => {
+  if (e.target.closest('#show-float')) fl.classList.add('on');
+  if (e.target.closest('#float-close')) fl.classList.remove('on');
+});
+(() => {
+  let sx, sy, ox, oy;
+  $('#float-drag').addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    const r = fl.getBoundingClientRect(); sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
+    fl.style.transition = 'none'; e.target.setPointerCapture(e.pointerId);
+  });
+  $('#float-drag').addEventListener('pointermove', e => {
+    if (sx == null) return;
+    fl.style.left = Math.max(8, Math.min(innerWidth - fl.offsetWidth - 8, ox + e.clientX - sx)) + 'px';
+    fl.style.top = Math.max(8, Math.min(innerHeight - fl.offsetHeight - 8, oy + e.clientY - sy)) + 'px';
+    fl.style.right = 'auto'; fl.style.bottom = 'auto';
+  });
+  $('#float-drag').addEventListener('pointerup', () => { sx = null; fl.style.transition = ''; });
+})();
+function floatLines() {
+  const ps = $$('#live-scroll .para').filter(p => p.id !== 'live-para').slice(-3);
+  $('#float-lines').replaceChildren(...ps.map(p => {
+    const d = document.createElement('div'); d.className = 'fl';
+    const b = document.createElement('b'); b.style.color = p.style.getPropertyValue('--sc');
+    b.textContent = ($('.who', p)?.firstChild?.textContent || '').replace(' · ¿quién es?', '').trim();
+    d.append(b, $('p', p).textContent); return d;
+  }));
+}
+floatLines(); setInterval(floatLines, 1000);
+
+/* Ring of Despierto */
+function ring() { const a = $('#ring-arc'); a.style.strokeDashoffset = 276.5 * (1 - awake / 3600); $('#ring-left').textContent = `${Math.ceil(awake / 60)} min`; }
+setInterval(ring, 1000); setTimeout(ring, 80);
 
 /* Views */
 let current = 'inicio';
 function go(view, item) {
   $$('.nav-item').forEach(n => n.removeAttribute('aria-current'));
-  (item || $(`.nav-item[data-view="${view}"]`)).setAttribute('aria-current', 'page');
+  (item || $(`.nav-item[data-view="${view}"]`))?.setAttribute('aria-current', 'page');
   placeNav();
   const [t, s] = pages[view];
   const head = $('.titles');

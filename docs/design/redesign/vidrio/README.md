@@ -33,6 +33,12 @@ Then open `http://127.0.0.1:4517/docs/design/redesign/vidrio/index.html`.
 |---|---|
 | Inicio | Today in four numbers, what is running, start actions, recent meetings, the week, devices |
 | Reuniones | Library, meeting document (suggested title, counts, summary with times, agreements, tasks, shared screens), transcript panel that opens on the right |
-| En curso | Recording capsule (timer, level, pause, mark, stop), live transcript, summary and notes as tabs |
+| En curso | Recording capsule (timer, level, pause, mark, stop, floating window), live transcript, summary and notes as tabs |
+| Ventana flotante | Last three lines over the call, draggable, Stop, Mark, open the meeting |
+| Primer uso | Four steps before the first recording (Permisos, Resúmenes, Descargas, Prueba), opened by Grabar |
+| Despierto | Activity and Caffeinate as one place: ring, durations, options, schedule |
+| Apps de IA | Proxy reframed: connect from this device or another one, the client apps, key services and sharing under More |
+| Dispositivos | Devices with their ways in, and what the selected one may do here |
+| Ajustes | General, Reuniones, Privacidad, Avisos, Avanzado; Appearance drives the theme |
 
-`capturas/` holds screenshots of each view (Chromium, 1512×945). Checked in WebKit too.
+`capturas/` holds screenshots of each view (Chromium, 1512×945). The layout was checked in Playwright's WebKit too; its headless mode does not paint `backdrop-filter` (the style applies), so the glass itself was checked in Chromium only.
