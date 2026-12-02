@@ -19,18 +19,19 @@ Then open `http://127.0.0.1:4517/docs/design/redesign/vidrio/index.html`.
 - **Soft color only as meaning:** tinted icon chips per kind of thing (meetings blue, pending amber, awake teal, devices violet), red only for recording.
 - **Light** (warm room) and **dark** (blue hour) themes; the system choice decides first.
 
-## Tactile mode
+## The mix
 
-The layers button in the title bar (or `?estilo=tactil`) switches to a tactile mix, taken from a fifth reel the owner shared (a skeuomorphic dashboard), so both can be compared live and the owner picks what stays:
+One design, not a set of modes: the owner asked for a mix of every reference shared. Glass is the base; each other reference adds a few details, in small doses.
 
-- serif page titles with one italic accent word ("Tus *reuniones*");
-- a leather sidebar with a stitched edge, the selection on a paper pill;
-- paper texture on the window and the cards (`assets/papel.svg`, `assets/cuero.svg`, SVG noise);
-- round embossed buttons in the title bar, like coins;
-- a meeting document as a folder with its tab (the folder name);
-- notes on a yellow lined pad;
-- a summary card at the bottom of the sidebar (both modes);
-- cards that enter one after another when a view opens (both modes).
+| Piece | From |
+|---|---|
+| Frosted window over a photo, pill navigation, icon rail with Dock-like growth, tinted cards | Glassy Dashboard V2/V4/V5 and Glassy Sidebar V10 reels |
+| Serif page titles with one italic word in the accent ("Tus *reuniones*") | Editorial "anatomy of a dashboard" sheet, skeuomorphic reel |
+| Uppercase, tracked section labels; round icon badges; summary numbers on top; minimal charts | Sustainability dashboard |
+| Deep teal for primary actions and on-states, softly embossed | Component style sheet |
+| Faint paper grain on cards (`assets/papel.svg`), round embossed title-bar buttons, the meeting as a folder with its tab, notes on a lined pad, a summary card at the foot of the sidebar, cards that enter one after another | Skeuomorphic dashboard reel |
+
+Left out on purpose: the leather sidebar, gold buttons and the cork board of the skeuomorphic reel (too strong next to glass), and every heavy cream surface of the Editorial direction the owner found childish.
 
 ## Motion
 
