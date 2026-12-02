@@ -42,16 +42,16 @@ Each tool does one job. Select a tool to watch Miga, the wind-up helper, show th
 <table>
   <tr>
     <td width="33%" valign="top">
-      <a href="docs/user-guide.md#activity"><img src="src/assets/clips/activity-poster.jpg" width="100%" alt="Activity: a scene from its clip"></a>
-      <h3>Activity</h3>
+      <a href="docs/user-guide.md#appear-active"><img src="src/assets/clips/activity-poster.jpg" width="100%" alt="Appear active: a scene from its clip"></a>
+      <h3>Appear active</h3>
       <p>Moves the pointer briefly when your Mac is idle. Run it on a timer or a daily schedule.</p>
-      <p><a href="docs/user-guide.md#activity">Watch it in the user guide →</a></p>
+      <p><a href="docs/user-guide.md#appear-active">Watch it in the user guide →</a></p>
     </td>
     <td width="33%" valign="top">
-      <a href="docs/user-guide.md#caffeinate"><img src="src/assets/clips/caffeinate-poster.jpg" width="100%" alt="Caffeinate: a scene from its clip"></a>
-      <h3>Caffeinate</h3>
+      <a href="docs/user-guide.md#keep-awake"><img src="src/assets/clips/caffeinate-poster.jpg" width="100%" alt="Keep awake: a scene from its clip"></a>
+      <h3>Keep awake</h3>
       <p>Keeps your Mac awake for a set time, while a process runs, or until you stop it.</p>
-      <p><a href="docs/user-guide.md#caffeinate">Watch it in the user guide →</a></p>
+      <p><a href="docs/user-guide.md#keep-awake">Watch it in the user guide →</a></p>
     </td>
     <td width="33%" valign="top">
       <a href="docs/user-guide.md#proxy"><img src="src/assets/clips/proxy-poster.jpg" width="100%" alt="AI Proxy: a scene from its clip"></a>
@@ -80,7 +80,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 
 <!-- Capability list. Add one for each new tool, and one line for each new function. -->
 
-**Activity**
+**Appear active**
 
 - Moves the pointer briefly after 45 seconds without input, and at most once every 45 seconds. It waits while you use the Mac.
 - Keeps the Mac awake while it runs: on the charger only, or always, on battery too.
@@ -89,7 +89,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Shows the time left or the time elapsed in its header.
 - Needs the Accessibility permission. It records no keystrokes.
 
-**Caffeinate**
+**Keep awake**
 
 - Keeps the Mac awake with the macOS `caffeinate` utility: only while the charger is connected, or always.
 - Can keep the screen on.
@@ -245,14 +245,14 @@ Install Lazy Worker on this Mac.
 Tell me when the setup guide is on screen. Do not grant any permission for me.
 ```
 
-Lazy Worker runs on macOS 12 or later. Meetings needs an Apple silicon chip and macOS 14.2 or later. Activity and Hide while sharing need the Accessibility permission. The [user guide](docs/user-guide.md#accessibility) shows how to grant it.
+Lazy Worker runs on macOS 12 or later. Meetings needs an Apple silicon chip and macOS 14.2 or later. Appear active and Hide while sharing need the Accessibility permission. The [user guide](docs/user-guide.md#accessibility) shows how to grant it.
 
 <br>
 
 ## Privacy
 
 - **No account.** Your settings stay on your Mac.
-- **No keystrokes.** Activity reads how long your Mac has been idle. It records nothing you type.
+- **No keystrokes.** Appear active reads how long your Mac has been idle. It records nothing you type.
 - **Your meetings stay on this device.** Meetings keeps no audio, encrypts everything it keeps, and sends only text to the AI engine you choose. It downloads its models only when you ask.
 - **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it, and only for the paired computers whose access level allows it, over SSH.
 

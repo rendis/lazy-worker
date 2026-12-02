@@ -52,7 +52,7 @@ Step 1 touches these places. The TypeScript and Rust compilers report most of th
 
 | File | What to add |
 | --- | --- |
-| `src/modules.ts` | The tool's ID in `ToolId` and its entry in `tools`: title, description, icon, and help. Add `section` when it sits under a broader sidebar entry. Add `row` when its row in Inicio needs its own name. |
+| `src/modules.ts` | The tool's ID in `ToolId` and its entry in `tools`: title, description, icon, and help. Add `section` when it sits under a broader sidebar entry, and `view` when it shares one view with the other modules of its section (then its controls go in its `[data-tool-card]`). Add `row` when its row in Inicio needs its own name, and `note` for the line that says what it does. |
 | `index.html` | A `data-module-view="<id>"` block that holds a `.module-body`. `mountViewHeader` mounts the header before that body. |
 | `src/desktop.ts` | The tool in `defaults.quickStart`, in `previewStatuses`, and in the list `startPreviewTools` walks. Send each new native call through `call`, which uses the one `dispatch` command, and give it a browser-preview result. |
 | `src/main.ts` | The tool in the initial `statuses`, in `startFailures`, and in `unsupportedTools`. Import each new icon and add it to `renderIcons`. |

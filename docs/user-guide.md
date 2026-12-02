@@ -3,8 +3,8 @@
 - [Get started](#get-started)
 - [Menu bar](#menu-bar)
 - [Quick start](#quick-start)
-- [Activity](#activity)
-- [Caffeinate](#caffeinate)
+- [Appear active](#appear-active)
+- [Keep awake](#keep-awake)
 - [AI](#ai): [Proxy](#proxy)
 - [Meetings](#meetings)
 - [Devices](#devices)
@@ -16,7 +16,7 @@
 
 ## Get started
 
-The first time you open Lazy Worker, a setup guide asks for your language and your look. It offers to open Lazy Worker when you sign in, asks for the [Accessibility permission](#accessibility), and shows Activity and Caffeinate so you can mark them for Quick start. Each choice is saved at once, and **Settings** keeps all of them. **Skip setup** closes the guide, and you can grant the permission later. Opening at login starts on, and the guide applies it when you leave that step or skip.
+The first time you open Lazy Worker, a setup guide asks for your language and your look. It offers to open Lazy Worker when you sign in, asks for the [Accessibility permission](#accessibility), and shows Appear active and Keep awake so you can mark them for Quick start. Each choice is saved at once, and **Settings** keeps all of them. **Skip setup** closes the guide, and you can grant the permission later. Opening at login starts on, and the guide applies it when you leave that step or skip.
 
 After the guide, Lazy Worker opens in **Home**. Select **?** next to a module’s title to see what the tool does, with a short clip. Select the clip to enlarge it.
 
@@ -37,30 +37,34 @@ Enable **Quick start** from a module header or its row in Home. Both share the s
 
 In **Settings**, turn on **Open Lazy Worker at login** to open the installed app when you sign in to macOS, including after a restart. Turn on **Run Quick start when the app opens** to start the selected tools with their saved settings each time Lazy Worker starts. Both options default to off and can be used independently.
 
-## Activity
+## Awake
 
-<img src="images/activity.gif" width="560" alt="Without Activity, nobody touches the Mac and the chat status turns amber. With Activity, Miga pushes the pointer and the status turns green again.">
+**Awake** in the sidebar holds two tools, each in its card with its own power button, timer, and **Quick start** switch. **Keep awake** stops the device from going to sleep, with the screen and the lid as you choose; its ring shows how much of a timer is left. **Appear active** moves the pointer now and then, so chat and meeting apps do not mark you away. Both may run at once.
 
-Activity needs the [Accessibility permission](#accessibility).
+## Appear active
 
-- **Run for** has four choices, the same row as in Caffeinate. **Until stopped** runs until you press the power button. **Timer** runs for the minutes or seconds you enter. **Process** runs while a program you choose stays open: choose it from the list or enter its PID. **Schedule** runs every day between a start and an end time, while Lazy Worker is open. A schedule can span midnight.
+<img src="images/activity.gif" width="560" alt="Without Appear active, nobody touches the Mac and the chat status turns amber. With Appear active, Miga pushes the pointer and the status turns green again.">
+
+Appear active needs the [Accessibility permission](#accessibility).
+
+- **Run for** has four choices, the same row as in Keep awake. **Until stopped** runs until you press the power button. **Timer** runs for the minutes or seconds you enter. **Process** runs while a program you choose stays open: choose it from the list or enter its PID. **Schedule** runs every day between a start and an end time, while Lazy Worker is open. A schedule can span midnight.
 - The power button starts or stops a session at once. With **Schedule**, it starts a session that ends at the end time. Stopping a scheduled session skips the rest of that window. The header counts down for a timer or a schedule, and shows the time elapsed otherwise.
-- A change to **Run for** saves at once and applies to a running session. A timer starts again from its new length. If the process you choose is not running, the session keeps its current end and Activity says so.
+- A change to **Run for** saves at once and applies to a running session. A timer starts again from its new length. If the process you choose is not running, the session keeps its current end and Appear active says so.
 - In **Keep the Mac awake**, choose **On charger** to keep the Mac awake only while it is plugged in, or **Always** to keep it awake on battery too.
 
-The macOS helper keeps the Mac awake as you chose while Activity runs, and lets it sleep again when Activity stops. It measures the system idle time and moves the pointer briefly only after 45 seconds without input, at most once per 45 seconds. Resumed input postpones the next movement. The helper reads an elapsed time counter and records no keystrokes. The activity indicator describes the local session. Presence in a third-party app depends on what that app observes.
+The macOS helper keeps the Mac awake as you chose while Appear active runs, and lets it sleep again when Appear active stops. It measures the system idle time and moves the pointer briefly only after 45 seconds without input, at most once per 45 seconds. Resumed input postpones the next movement. The helper reads an elapsed time counter and records no keystrokes. The activity indicator describes the local session. Presence in a third-party app depends on what that app observes.
 
-## Caffeinate
+## Keep awake
 
-<img src="images/caffeinate.gif" width="560" alt="Without Caffeinate, the Mac falls asleep in the middle of a download. With Caffeinate, Miga offers it an espresso, it wakes up, and the download finishes.">
+<img src="images/caffeinate.gif" width="560" alt="Without Keep awake, the Mac falls asleep in the middle of a download. With Keep awake, Miga offers it an espresso, it wakes up, and the download finishes.">
 
-Caffeinate keeps the Mac awake with the macOS `caffeinate` utility.
+Keep awake keeps the Mac awake with the macOS `caffeinate` utility.
 
 - **Keep the Mac awake** has two choices. **On charger** keeps the Mac awake while the charger is connected, and lets it sleep as usual on battery. **Always** keeps it awake on battery too. A new installation starts with **On charger**.
 - **Keep the screen on** stops the screen from turning off. With it, the Mac stays awake on battery too.
-- **Advanced** holds two rare options and the command that runs, with a button that copies it. **Keep the disk awake** is for an external hard disk that pauses when idle. **Turn the screen on at start** wakes the screen when Caffeinate starts; without a timer its effect lasts five seconds.
+- **Advanced** holds two rare options and the command that runs, with a button that copies it. **Keep the disk awake** is for an external hard disk that pauses when idle. **Turn the screen on at start** wakes the screen when Keep awake starts; without a timer its effect lasts five seconds.
 
-**Run for** chooses to run until stopped, for a duration, or while a running process stays open. Choose a process from the list or enter its PID. Stopping Caffeinate releases the sleep assertions. The target process can finish independently. Valid changes save automatically after a short pause and apply to a running session. Quick start uses the saved settings. Saved command mode migrates to Until stopped and drops the old executable and arguments.
+**Run for** chooses to run until stopped, for a duration, or while a running process stays open. Choose a process from the list or enter its PID. Stopping Keep awake releases the sleep assertions. The target process can finish independently. Valid changes save automatically after a short pause and apply to a running session. Quick start uses the saved settings. Saved command mode migrates to Until stopped and drops the old executable and arguments.
 
 **Stay awake with the lid closed** decides what the Mac does when you close its lid with no screen connected. The sleep options above do not cover that case.
 
@@ -68,7 +72,7 @@ Caffeinate keeps the Mac awake with the macOS `caffeinate` utility.
 - **On charger** keeps the Mac awake while the charger is connected. On battery, the Mac sleeps.
 - **Always** keeps the Mac awake on battery too. A closed Mac inside a bag gets hot, so the row shows a warning.
 
-The choice applies only while Caffeinate is on. When Caffeinate stops or Lazy Worker quits, the Mac sleeps as usual again. The first time you choose **On charger** or **Always**, macOS asks for an administrator password. Lazy Worker never sees it. The password installs one rule, `/etc/sudoers.d/lazy-worker-lid`, that lets your user run `pmset -a disablesleep` without a password. Delete that file to take the permission back.
+The choice applies only while Keep awake is on. When Keep awake stops or Lazy Worker quits, the Mac sleeps as usual again. The first time you choose **On charger** or **Always**, macOS asks for an administrator password. Lazy Worker never sees it. The password installs one rule, `/etc/sudoers.d/lazy-worker-lid`, that lets your user run `pmset -a disablesleep` without a password. Delete that file to take the permission back.
 
 If your Mac already stays awake with the lid closed, because of a setting you made before, the row shows **Always** and Lazy Worker leaves that setting alone. Choose **Never** or **On charger** to put Lazy Worker in charge of it.
 
@@ -264,7 +268,7 @@ Each device that can control this one has one access level in the **Permissions*
 What a level can allow, as the Custom window lists it:
 
 - **Tools**: see the tools and their state, and change their settings.
-- **Awake**: turn Activity and Caffeinate on or off, and choose how long they run.
+- **Awake**: turn Appear active and Keep awake on or off, and choose how long they run.
 - **AI**: use the Pass-through of this device; use its AI servers, see their models, and turn them on or off (the key stays here); and share the device's own Pass-through and AI servers with this device, as a hub.
 - **Applications**: see the apps on this device and open them, Terminal too. It cannot type into them.
 - **Actions**: run and schedule the actions saved here, and see what they print. It cannot change them.
@@ -479,13 +483,13 @@ Lazy Worker hides the menu bar icon and panel when it detects screen sharing, in
 
 ## Accessibility
 
-Activity and Hide while sharing need the Accessibility permission. Check it under **Settings → Accessibility**.
+Appear active and Hide while sharing need the Accessibility permission. Check it under **Settings → Accessibility**.
 
-1. Select **Open Accessibility** there or in an Activity error. It opens the macOS privacy pane. On Monterey, the pane is under **System Preferences → Security & Privacy → Privacy → Accessibility**.
+1. Select **Open Accessibility** there or in an Appear active error. It opens the macOS privacy pane. On Monterey, the pane is under **System Preferences → Security & Privacy → Privacy → Accessibility**.
 2. Enable Lazy Worker in the system list.
-3. Return to the panel and start Activity again.
+3. Return to the panel and start Appear active again.
 
-If Activity still reports a permission error while Lazy Worker is enabled, select its entry in the list and click **−**. Click **+**, choose `/Applications/Lazy Worker.app`, and enable it again.
+If Appear active still reports a permission error while Lazy Worker is enabled, select its entry in the list and click **−**. Click **+**, choose `/Applications/Lazy Worker.app`, and enable it again.
 
 ## Updates
 
