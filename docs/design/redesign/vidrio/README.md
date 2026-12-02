@@ -19,6 +19,19 @@ Then open `http://127.0.0.1:4517/docs/design/redesign/vidrio/index.html`.
 - **Soft color only as meaning:** tinted icon chips per kind of thing (meetings blue, pending amber, awake teal, devices violet), red only for recording.
 - **Light** (warm room) and **dark** (blue hour) themes; the system choice decides first.
 
+## Tactile mode
+
+The layers button in the title bar (or `?estilo=tactil`) switches to a tactile mix, taken from a fifth reel the owner shared (a skeuomorphic dashboard), so both can be compared live and the owner picks what stays:
+
+- serif page titles with one italic accent word ("Tus *reuniones*");
+- a leather sidebar with a stitched edge, the selection on a paper pill;
+- paper texture on the window and the cards (`assets/papel.svg`, `assets/cuero.svg`, SVG noise);
+- round embossed buttons in the title bar, like coins;
+- a meeting document as a folder with its tab (the folder name);
+- notes on a yellow lined pad;
+- a summary card at the bottom of the sidebar (both modes);
+- cards that enter one after another when a view opens (both modes).
+
 ## Motion
 
 - The selection pill slides in the sidebar and in every segmented control.
