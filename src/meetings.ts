@@ -903,7 +903,24 @@ export function mountMeetings(host: Host) {
       { id: "library", title: "meetingsTabLibrary", panel: library.root, icon: "calendar-days" },
       { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },
     ],
+    onSelect: id => showGear(id === "settings"),
   });
+  // The settings open from a gear in the header, beside Record, not from a tab: the library is the view, and its
+  // settings are a place you visit. The panels still swap through the tab set, so they crossfade; its bar is not shown.
+  const gear = h("button", {
+    type: "button", class: "icon-button meetings-gear", "aria-pressed": "false", "aria-controls": settingsPanel.id,
+  }, icon("settings"));
+  const gearTip = h("span", { class: "tip" }, gear);
+  gearTip.hidden = host.remote;
+  record.closest(".tip")!.after(gearTip);
+  function showGear(open: boolean): void {
+    const words = t(open ? "meetingsSettingsBack" : "meetingsSettingsOpen");
+    setAttribute(gear, "aria-pressed", String(open));
+    setAttribute(gear, "aria-label", words);
+    gearTip.dataset.tip = words;
+  }
+  gear.addEventListener("click", () => tabs.select(gear.getAttribute("aria-pressed") === "true" ? "library" : "settings"));
+  showGear(false);
 
   const unsupportedReason = h("p", { class: "setting-note" });
   const unsupportedBox = h("div", { class: "meetings-state", hidden: true }, icon("triangle-alert"),
@@ -916,7 +933,7 @@ export function mountMeetings(host: Host) {
     damagedBox.toggleAttribute("data-open", open);
     damagedBox.inert = !open;
   });
-  const shown = h("div", { class: "meetings-shown" }, h("div", {}, damagedBox, readiness()), tabs.bar, tabs.panels);
+  const shown = h("div", { class: "meetings-shown" }, h("div", {}, damagedBox, readiness()), tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
   concealCopies(body, desktop.copyMeetingText, error => host.fail(error));
@@ -975,6 +992,7 @@ export function mountMeetings(host: Host) {
       showRecording();
       settingsTabs.retranslate();
       tabs.retranslate();
+      showGear(gear.getAttribute("aria-pressed") === "true");
       library.retranslate();
       knownVoices.retranslate();
       myVoice.retranslate();
