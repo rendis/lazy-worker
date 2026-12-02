@@ -162,7 +162,7 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 ### Set it up
 
-1. Open **Meetings**, then **Settings**. In **Intelligence**, press **Download** next to **Transcription**. It is about 1.7 GB, downloaded once, and every download is checked against a fixed checksum.
+1. Open **Meetings**, then the gear beside **Record** for its settings. In **Intelligence**, press **Download** next to **Transcription**. It is about 1.7 GB, downloaded once, and every download is checked against a fixed checksum.
 2. Choose the **AI engine** on the same tab. It puts the text in order and writes the summary. See [Choose the AI engine](#choose-the-ai-engine).
 3. Record once. macOS asks for the microphone, and for the audio of the meeting app. Allow both. Without them there is nothing to transcribe.
 4. Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
