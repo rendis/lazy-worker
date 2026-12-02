@@ -282,7 +282,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
 /** The Record button of the Meetings header. `mountMeetings` gives it its action. */
 function recordButton(): HTMLElement {
   const button = h("button", { class: "access-action record-button", type: "button", "data-meetings-record": "" },
-    icon("circle"), h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord));
+    icon("circle"), icon("square"), h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord));
   return h("span", { class: "tip", "data-tip-text": "meetingsRecordTip" }, button);
 }
 

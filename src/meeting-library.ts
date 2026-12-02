@@ -7,6 +7,7 @@ import { formatBytes } from "./files";
 import { mountMeetingDocument } from "./meeting-document";
 import { messages, type Language, type Message } from "./messages";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "./time";
+import { meetingTitle } from "./meeting-live";
 
 /**
  * The library of the Meetings section (storytelling section 4, mockup 05), like the explorer of Obsidian: a column with the
@@ -34,6 +35,7 @@ type Host = {
 type View =
   | { kind: "dashboard" }
   | { kind: "recent" }
+  | { kind: "tasks" }
   | { kind: "folder"; id: string }
   | { kind: "tag"; tag: string }
   | { kind: "search" }
@@ -44,8 +46,8 @@ const STORE = { open: "lazy-worker-meetings-open", folded: "lazy-worker-meetings
 const POLL_MS = 3000;
 const SEARCH_DELAY = 250;
 const DRAG_PIXELS = 5;
-/** Fold state of the dashboard when the person has not chosen: Hoy and the pending items are open. */
-const OPEN_BY_DEFAULT = new Set(["today", "pending"]);
+/** Fold state of the dashboard when the person has not chosen: Hoy is open. */
+const OPEN_BY_DEFAULT = new Set(["today"]);
 
 function stored<T>(key: string, fallback: T): T {
   try {
@@ -165,15 +167,18 @@ export function mountLibrary(host: Host) {
   const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolder, "libNewFolder") : false, tip(sortButton, "libSortDate"), editable ? tip(lockNow, "libLockNow") : false);
   const liveItem = h("button", { type: "button", class: "lib-item lib-live", hidden: true }, h("span", { class: "live-dot", "aria-hidden": "true" }), bind(h("span"), "libInProgress"));
   const recentItem = h("button", { type: "button", class: "lib-item", "data-drop": "unfiled" }, icon("clock"), bind(h("span"), "libRecent"), h("span", { class: "lib-count" }));
+  // The pending items of every meeting have a place of their own, apart from the lists of meetings. Inicio leads here.
+  const tasksItem = h("button", { type: "button", class: "lib-item", "data-lib-tasks": "" }, icon("list-checks"), bind(h("span"), "libTasks"), h("span", { class: "lib-count" }));
   const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
   const foldersBox = h("div", { class: "lib-tree", role: "tree" });
   const tagsBox = h("div", { class: "lib-tags" });
   const column = h("aside", { class: "lib-column", id: "lib-column" }, tools,
-    h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, recentItem, foldersHead, foldersBox, bind(h("h3", { class: "lib-head" }), "libTags"), tagsBox));
+    h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, recentItem, tasksItem, foldersHead, foldersBox, bind(h("h3", { class: "lib-head" }), "libTags"), tagsBox));
   track(() => column.querySelector("nav")!.setAttribute("aria-label", t("meetings")));
 
   liveItem.addEventListener("click", () => go({ kind: "live" }));
   recentItem.addEventListener("click", () => go({ kind: "recent" }));
+  tasksItem.addEventListener("click", () => go({ kind: "tasks" }));
   newFolder.addEventListener("click", () => {
     editing = { kind: "new", parent: null };
     drawColumn();
@@ -191,9 +196,9 @@ export function mountLibrary(host: Host) {
   const byName = (a: MeetingFolder, b: MeetingFolder) => a.name.localeCompare(b.name, host.language());
 
   function leaf(item: MeetingItem): HTMLElement {
-    const button = h("button", { type: "button", class: "lib-leaf", role: "treeitem", "data-leaf": item.id }, icon("file-text"), h("span", { class: "lib-name" }, item.title || t("docTitlePlaceholder")));
+    const button = h("button", { type: "button", class: "lib-leaf", role: "treeitem", "data-leaf": item.id }, icon("file-text"), h("span", { class: "lib-name" }, meetingTitle(item, t)));
     if (item.suggestedTitle) button.append(h("span", { class: "lib-suggested", "data-tip": t("libTitleSuggested"), "aria-hidden": "true" }, icon("sparkles")));
-    button.title = item.title;
+    button.title = meetingTitle(item, t);
     button.addEventListener("click", () => openMeeting(item.id));
     if (editable) dragger(button, { kind: "meeting", id: item.id }, item.title);
     return button;
@@ -311,6 +316,7 @@ export function mountLibrary(host: Host) {
 
   function drawColumn(): void {
     setText(recentItem.querySelector<HTMLElement>(".lib-count")!, String(data.meetings.filter(item => item.folder === null).length || ""));
+    setText(tasksItem.querySelector<HTMLElement>(".lib-count")!, String(openTasks().length || ""));
     liveItem.hidden = !recording;
     foldersHead.hidden = sort === "date";
     setAttribute(sortButton, "aria-pressed", String(sort === "date"));
@@ -347,6 +353,7 @@ export function mountLibrary(host: Host) {
     const mark = (node: Element, on: boolean) => (on ? node.setAttribute("aria-current", "page") : node.removeAttribute("aria-current"));
     mark(liveItem, view.kind === "live");
     mark(recentItem, view.kind === "recent");
+    mark(tasksItem, view.kind === "tasks");
     column.querySelectorAll<HTMLElement>("[data-folder]").forEach(node => mark(node, view.kind === "folder" && view.id === node.dataset.folder));
     column.querySelectorAll<HTMLElement>("[data-leaf]").forEach(node => mark(node, view.kind === "meeting" && view.id === node.dataset.leaf));
     column.querySelectorAll<HTMLElement>("[data-tag]").forEach(node => mark(node, view.kind === "tag" && view.tag === node.dataset.tag));
@@ -711,7 +718,7 @@ export function mountLibrary(host: Host) {
     // A title that the summary proposed and the person has not confirmed: a small mark, with its words as a tip.
     const suggested = item.suggestedTitle ? h("span", { class: "lib-suggested", "data-tip": t("libTitleSuggested"), tabindex: "0", role: "img", "aria-label": t("libTitleSuggested") }, icon("sparkles")) : false;
     const row = h("button", { type: "button", class: "lib-row" }, icon("calendar"),
-      h("span", { class: "lib-row-text" }, h("span", { class: "lib-row-title" }, item.title || t("docTitlePlaceholder")), h("span", { class: "lib-row-line" }, line)), tags, suggested || undefined, waiting || undefined);
+      h("span", { class: "lib-row-text" }, h("span", { class: "lib-row-title" }, meetingTitle(item, t)), h("span", { class: "lib-row-line" }, line)), tags, suggested || undefined, waiting || undefined);
     row.addEventListener("click", () => openMeeting(item.id));
     if (editable) dragger(row, { kind: "meeting", id: item.id }, item.title);
     return row;
@@ -750,16 +757,6 @@ export function mountLibrary(host: Host) {
     const todays = data.meetings.filter(item => item.startedAt >= today);
     const thisWeek = data.meetings.filter(item => item.startedAt >= week && item.startedAt < today);
     const older = data.meetings.filter(item => item.startedAt < week);
-    const open: { item: MeetingItem; task: MeetingTask; index: number }[] = data.meetings.flatMap(item => item.tasks.map((task, index) => ({ item, task, index }))).filter(({ task }) => !task.done);
-    const pending = open.map(({ item, task, index }) => {
-      const check = h("button", { type: "button", class: "doc-check", role: "checkbox", "aria-checked": "false", "aria-label": t("docTaskDone") }, icon("circle"));
-      const by = [task.due, item.title].filter(Boolean).join(" · ");
-      const row = h("div", { class: "lib-task" }, check, h("span", { class: "lib-task-text" }, h("strong", {}, task.text), h("span", { class: "lib-task-by" }, `${task.owner ? ` · ${task.owner}` : ""}${by ? ` · ${by}` : ""}`)));
-      check.disabled = !editable;
-      check.addEventListener("click", () => void toggleTask(item, index, row));
-      row.querySelector(".lib-task-text")!.addEventListener("click", () => void openMeeting(item.id));
-      return row;
-    });
     const groups = new Map<number, MeetingItem[]>();
     for (const item of older) {
       const key = weekStart(new Date(item.startedAt * 1000)).getTime() / 1000;
@@ -767,10 +764,32 @@ export function mountLibrary(host: Host) {
     }
     return [
       section("today", t("libToday"), todays.length, todays.map(item => meetingRow(item)), t("libNothingToday")),
-      section("pending", t("libPending"), open.length, pending, t("libNoPending")),
       section("week", t("libThisWeek"), thisWeek.length, thisWeek.map(item => meetingRow(item, { day: true })), t("libNone")),
       ...[...groups].sort((a, b) => b[0] - a[0]).map(([key, list]) =>
         section(`w-${key}`, fill(t("libWeekOf"), { day: formatShortDay(key, locale) }), list.length, list.map(item => meetingRow(item, { day: true })), t("libNone"))),
+    ];
+  }
+
+  /** The open pending items of every meeting, newest meeting first. */
+  function openTasks(): { item: MeetingItem; task: MeetingTask; index: number }[] {
+    return data.meetings.flatMap(item => item.tasks.map((task, index) => ({ item, task, index }))).filter(({ task }) => !task.done);
+  }
+
+  /** The place of the pending items: each one with its check, its owner and date, and the meeting it comes from. */
+  function taskList(): HTMLElement[] {
+    const open = openTasks();
+    const rows = open.map(({ item, task, index }) => {
+      const check = h("button", { type: "button", class: "doc-check", role: "checkbox", "aria-checked": "false", "aria-label": t("docTaskDone") }, icon("circle"));
+      const by = [task.owner, task.due, meetingTitle(item, t)].filter(Boolean).join(" · ");
+      const row = h("div", { class: "lib-task" }, check, h("span", { class: "lib-task-text" }, h("strong", {}, task.text), h("span", { class: "lib-task-by" }, by)));
+      check.disabled = !editable;
+      check.addEventListener("click", () => void toggleTask(item, index, row));
+      row.querySelector(".lib-task-text")!.addEventListener("click", () => void openMeeting(item.id));
+      return row;
+    });
+    return [
+      h("div", { class: "lib-list-head" }, icon("list-checks"), h("h2", {}, t("libPending")), h("span", { class: "lib-count" }, String(open.length))),
+      rows.length > 0 ? h("div", { class: "lib-rows" }, ...rows) : h("p", { class: "lib-hint" }, t("libNoPending")),
     ];
   }
 
@@ -814,7 +833,7 @@ export function mountLibrary(host: Host) {
         const meaning = hit.meaning ? h("span", { class: "lib-meaning", "data-tip": t("libByMeaning"), tabindex: "0", role: "img", "aria-label": t("libByMeaning") }, icon("sparkles")) : false;
         const row = h("button", { type: "button", class: "lib-row lib-hit" }, icon(kinds[hit.kind] ?? "calendar"),
           h("span", { class: "lib-row-text" },
-            h("span", { class: "lib-row-title" }, hit.item.title || t("docTitlePlaceholder"), h("span", { class: "lib-row-when" }, ` · ${formatShortDay(hit.item.startedAt, locale)} ${formatHourMinute(hit.item.startedAt, locale)}`)),
+            h("span", { class: "lib-row-title" }, meetingTitle(hit.item, t), h("span", { class: "lib-row-when" }, ` · ${formatShortDay(hit.item.startedAt, locale)} ${formatHourMinute(hit.item.startedAt, locale)}`)),
             hit.snippet ? h("span", { class: "lib-snippet" }, hit.snippet) : false),
           meaning || undefined);
         row.addEventListener("click", () => void openMeeting(hit.item.id, hit.segment ?? undefined));
@@ -828,6 +847,8 @@ export function mountLibrary(host: Host) {
     const shown = lock !== null;
     lockScreen.hidden = !shown;
     root.toggleAttribute("data-locked", shown);
+    // The live view brings its own panes of glass, so the main area drops its own while it shows.
+    root.toggleAttribute("data-live", !shown && view.kind === "live");
     column.hidden = shown;
     main.hidden = shown;
     find.hidden = shown;
@@ -845,6 +866,7 @@ export function mountLibrary(host: Host) {
       const nothing = loaded && data.meetings.length === 0 && data.folders.length === 0 && view.kind === "dashboard";
       const child = nothing ? [emptyState]
         : view.kind === "dashboard" ? dashboard()
+        : view.kind === "tasks" ? taskList()
         : view.kind === "recent" ? listing("clock", t("libRecent"), data.meetings.filter(item => item.folder === null))
         : view.kind === "folder" ? listing("folder", data.folders.find(folder => folder.id === (view as { id: string }).id)?.name ?? "", data.meetings.filter(item => item.folder === (view as { id: string }).id))
         : view.kind === "tag" ? listing("tag", `#${view.tag}`, data.meetings.filter(item => item.tags.includes((view as { tag: string }).tag)), tagColor(view.tag))

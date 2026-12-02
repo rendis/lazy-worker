@@ -59,7 +59,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
       ],
     }),
     make(2, {
-      title: "zoom 2026-11-30 11:30", suggestedTitle: "Revisión de precios del plan básico", startedAt: at(0, 11, 30), seconds: 25 * 60, folder: "f-launch", tags: ["producto"], people: ["Laura Méndez", "Pedro Ruiz"], app: "meet",
+      title: "Meet 2026-11-30 11:30", titleAuto: true, suggestedTitle: "Revisión de precios del plan básico", startedAt: at(0, 11, 30), seconds: 25 * 60, folder: "f-launch", tags: ["producto"], people: ["Laura Méndez", "Pedro Ruiz"], app: "meet",
       segments: lines([
         ["v1", "El plan básico cuesta nueve dólares al mes y el anual tiene un descuento del veinte por ciento."],
         ["v2", "La competencia cobra más, pero ofrece soporte telefónico."],
@@ -160,8 +160,8 @@ export class PreviewLibrary {
   meetings = sampleMeetings(Math.floor(Date.now() / 1000));
   folders: MeetingFolder[] = [...sampleFolders];
 
-  private item({ id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle }: MeetingDocument): MeetingItem {
-    return { id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle };
+  private item({ id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto }: MeetingDocument): MeetingItem {
+    return { id, title, startedAt, seconds, app, folder, tags, people, waiting, unnamed, tasks, suggestedTitle, titleAuto };
   }
 
   /** A folder and the folders under it. */
@@ -203,6 +203,7 @@ export class PreviewLibrary {
     if (!m) throw "meetingNotFound";
     if (change.title !== undefined) {
       m.title = change.title;
+      m.titleAuto = false;
       m.suggestedTitle = null;
     }
     if (change.folder !== undefined) {

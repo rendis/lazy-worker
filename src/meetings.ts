@@ -886,7 +886,6 @@ export function mountMeetings(host: Host) {
     language: host.language,
     refreshIcons: host.refreshIcons,
     recordingChanged: () => void api.refresh().catch(() => {}),
-    stop: () => desktop.stopMeetingRecording(),
     fail: error => host.fail(error),
     previewRecording: async () => (await desktop.getMeetingsState()).recording,
   });

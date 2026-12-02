@@ -7,7 +7,7 @@ import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
 import { createBridge } from "./meeting-bridge";
-import { clock, LiveModel, markedIds, originalToggle, progressOf, speakerColor, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
+import { clock, LiveModel, markedIds, meetingTitle, originalToggle, progressOf, speakerColor, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
 import { askRow, mountPopover } from "./menus";
@@ -908,7 +908,8 @@ export function mountMeetingDocument(host: Host) {
     segments = new Map(next.segments.map(line => [line.id, line]));
     tasks = next.tasks;
     if (title !== document.activeElement) {
-      title.value = next.title;
+      // A title that is still the recorder's shows as "Reunión de Zoom"; nothing is saved until the person types.
+      title.value = meetingTitle(next, t);
       grow(title);
     }
     if (notes !== document.activeElement) {

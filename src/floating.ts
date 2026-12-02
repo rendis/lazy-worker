@@ -101,6 +101,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     }
   });
   withWord(stopButton, "liveStop");
+  stopButton.classList.add("float-stop");
   const openButton = control("external-link", "liveOpen", () => open());
   const hideButton = control("eye-off", "liveHide", () => bridge.hide());
   const sizeButton = control("minimize-2", "liveSizeCompact", () => choose({ size: next(layout.size) }), "maximize-2", "minus");

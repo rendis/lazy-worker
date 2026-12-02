@@ -89,6 +89,7 @@ impl Meta {
             unnamed: self.unnamed,
             tasks: self.tasks.clone(),
             suggested_title: self.suggested_title.clone().filter(|_| self.title_auto),
+            title_auto: self.title_auto,
         }
     }
 }

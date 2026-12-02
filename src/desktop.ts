@@ -352,6 +352,8 @@ export type MeetingItem = {
   tasks: MeetingTask[];
   /** A title that the summary made from the content. It waits for a yes while the title is the automatic one. */
   suggestedTitle?: string | null;
+  /** The title is still the recorder's (program and time): a view names it with `meetingTitle` instead. */
+  titleAuto?: boolean;
 };
 export type MeetingFolder = { id: string; name: string; parent: string | null };
 export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]; tags: string[] };
