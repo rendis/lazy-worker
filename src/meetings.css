@@ -2,13 +2,15 @@
    windows; only what they do not have is here. */
 
 /* The Record button of the header: the red dot is the only color, as on the recording indicator. */
-.record-button .lucide { fill: var(--warning); color: var(--warning); }
+.record-button .lucide { fill: #ff5a5f; color: #ff5a5f; }
 .record-button:disabled .lucide { fill: currentColor; color: inherit; }
 
 /* The view is as tall as the window. Each area scrolls inside itself when its content needs it, and ends in a short fade
    over a little room, so the last line stops cleanly and never at the edge. */
 .meetings { --scroll-end: 28px; --scroll-fade: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); min-height: 0; }
-.meetings-shown { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-s); height: 100%; min-height: 0; }
+/* The notices fold away in the settings; the panels take the height left. */
+.meetings-shown { display: flex; flex-direction: column; gap: var(--space-s); height: 100%; min-height: 0; }
+.meetings-shown > .tab-panels { flex: 1; }
 .meetings-shown .tab-panels { height: 100%; min-height: 0; }
 /* Settings is one surface, as the Settings view: the sub-tab bar, then a content area that fills the height of the window and is the
    same for every sub-tab. Each panel scrolls inside itself, and a change of sub-tab only crossfades. */
@@ -300,9 +302,12 @@
 .meetings-important { color: var(--text); font-weight: 600; }
 .meetings-label-line { display: flex; align-items: center; gap: 6px; }
 .meetings-label-line .option-info { display: inline-grid; }
-.meetings-readiness { display: flex; align-items: center; gap: var(--space-s); padding: var(--space-s) var(--space-m); border: 1px solid var(--line); border-radius: var(--radius-m, 10px); }
+/* A notice is thin and quiet: a light amber wash, no border, and its way forward as a secondary button. */
+.meetings-readiness { display: flex; align-items: center; gap: var(--space-s); min-height: 36px; padding: 4px 6px 4px var(--space-m); border-radius: var(--radius-m, 10px); background: var(--pending-panel); color: var(--text); }
+.meetings-readiness .access-action { padding-block: 5px; }
 .meetings-readiness > span { flex: 1 1 0; min-width: 0; font-weight: 600; }
-.meetings-readiness .lucide { flex: none; width: 16px; height: 16px; color: var(--accent, currentColor); }
+.meetings-readiness .lucide { flex: none; width: 16px; height: 16px; color: var(--pending-color); }
+.meetings-readiness .access-action .lucide { color: currentColor; }
 
 /* The settings button of Meetings opens the group of the tool, apart from Record. Pressed, it takes a light ink tint:
    solid ink means the selection and the primary action, never a toggle. */

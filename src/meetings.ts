@@ -658,7 +658,7 @@ export function mountMeetings(host: Host) {
 
   /** One plain line, with one button that leads to what is missing. It is there only while something is missing. */
   function readiness(): HTMLElement {
-    const fix = h("button", { type: "button", class: "access-action" }, icon("arrow-right"), bind(h("span"), "meetingsEngineFix"));
+    const fix = h("button", { type: "button", class: "access-action outline" }, icon("arrow-right"), bind(h("span"), "meetingsEngineFix"));
     fix.addEventListener("click", () => {
       tabs.select("settings");
       settingsTabs.select("intelligence");
@@ -897,6 +897,9 @@ export function mountMeetings(host: Host) {
   const settingsPanel = h("div", { class: "meetings-settings" }, settingsTabs.bar, settingsTabs.panels);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   settingsPanel.hidden = host.remote;
+  // The notices above the library: a vault opened read-only, and what the chosen engines still miss.
+  const notices = collapse();
+  notices.set(true);
   const tabs = tabset({
     id: "meetings", label: t("meetings"), translate: t, natural: true,
     tabs: [
@@ -912,6 +915,7 @@ export function mountMeetings(host: Host) {
   const actions = record.closest<HTMLElement>(".module-actions")!;
   const heading = actions.parentElement!.querySelector<HTMLElement>(".module-heading")!;
   const title = heading.querySelector("h1")!;
+  const description = actions.parentElement!.querySelector<HTMLElement>(".module-description")!;
   const gear = h("button", {
     type: "button", class: "icon-button meetings-gear", "aria-pressed": "false", "aria-controls": settingsPanel.id,
   }, icon("sliders-horizontal"));
@@ -933,6 +937,10 @@ export function mountMeetings(host: Host) {
     setAttribute(back, "aria-label", t("meetingsSettingsBack"));
     back.tabIndex = open ? 0 : -1;
     heading.toggleAttribute("data-subview", open);
+    // The line under the title says what the place is for, and the notices of the library stay in the library.
+    description.dataset.text = open ? "meetingsSettingsDescription" : "meetingsDescription";
+    setText(description, t(open ? "meetingsSettingsDescription" : "meetingsDescription"));
+    notices.set(!open);
   }
   function openSettings(open: boolean): void {
     tabs.select(open ? "settings" : "library");
@@ -964,7 +972,8 @@ export function mountMeetings(host: Host) {
     damagedBox.toggleAttribute("data-open", open);
     damagedBox.inert = !open;
   });
-  const shown = h("div", { class: "meetings-shown" }, h("div", {}, damagedBox, readiness()), tabs.panels);
+  notices.root.firstElementChild!.append(damagedBox, readiness());
+  const shown = h("div", { class: "meetings-shown" }, notices.root, tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
   concealCopies(body, desktop.copyMeetingText, error => host.fail(error));
