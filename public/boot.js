@@ -9,4 +9,7 @@
   }
   var dark = saved === "dark" || (saved !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  // A window of the app on a Mac is transparent over the system glass (`panel::adopt`), so the page draws a tint, not a
+  // canvas. The browser preview has no glass behind it and keeps its canvas.
+  if (window.__TAURI_INTERNALS__ && /Macintosh/.test(navigator.userAgent)) document.documentElement.dataset.glass = "";
 })();

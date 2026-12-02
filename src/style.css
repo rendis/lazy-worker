@@ -3,6 +3,8 @@
 
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* Page titles and a few large numbers: the system serif (New York on macOS). */
+  --font-serif: "New York", ui-serif, "Iowan Old Style", Georgia, serif;
   color-scheme: light;
   --content-inset: 28px;
   --scrollbar: 9px;
@@ -20,12 +22,12 @@
   --radius-s: 6px;
   --radius-m: 8px;
   --radius-l: 11px;
-  --radius-xl: 14px;
+  --radius-xl: 16px;
   --text-xs: 12px;
   --text-s: 13px;
   --text-m: 14px;
   --text-l: 15px;
-  --text-title: clamp(32px, 4.4vw, 44px);
+  --text-title: 28px;
   --space-xs: 4px;
   --space-s: 8px;
   --space-m: 12px;
@@ -65,6 +67,10 @@ body::before {
   transition: opacity var(--theme-motion, 0s);
 }
 :root[data-theme="dark"] body::before { opacity: 1; }
+/* On the system glass (`data-glass`, set by public/boot.js in a window of the app), the page is a light tint over it:
+   the person's own desktop shows through, blurred by the system. The browser preview keeps the canvas. */
+:root[data-glass] body { background: var(--glass-tint); transition: color var(--theme-ink-motion, 0s), background-color var(--theme-motion, 0s); }
+:root[data-glass] body::before { display: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .53; cursor: default; }
@@ -110,7 +116,7 @@ p, h1, h2 { margin: 0; }
   flex-shrink: 0;
   gap: 6px;
   height: 42px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid transparent;
   background-color: var(--titlebar);
   font-size: 13px;
   font-weight: 700;
@@ -136,18 +142,38 @@ p, h1, h2 { margin: 0; }
 /* A drag follows the pointer at once. */
 .workspace[data-resizing] { transition: none; cursor: col-resize; -webkit-user-select: none; user-select: none; }
 .workspace[data-resizing] .log-overlay { transition: none; }
+/* The sidebar is a pane of glass inset in the window, with the selection as one ink pill that slides
+   (`.nav-indicator`, placed by src/sidebar.ts). */
 .sidebar {
   position: relative;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 27px 12px 20px;
-  border-right: 1px solid var(--line);
-  background: linear-gradient(161deg, var(--glass), transparent 92%), var(--glass);
-  box-shadow: inset 1px 0 0 var(--light-edge);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  margin: 0 0 10px 10px;
+  padding: 18px 10px 14px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 18px;
+  background: var(--paper), var(--glass);
+  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px var(--shadow);
 }
+.nav-indicator {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  border-radius: 12px;
+  background: var(--selected);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .14);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform var(--motion-move) var(--selection-easing), width var(--motion-move) var(--selection-easing),
+    height var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease, background-color var(--theme-motion, 0s);
+}
+.nav-indicator[data-visible] { opacity: 1; }
+/* The first placement and a fold of the sidebar move it at once, with its entry. */
+.nav-indicator[data-still] { transition: opacity var(--motion-fast) ease; }
+.sidebar .nav-button { z-index: 1; }
+.sidebar .nav-button > .lucide:first-child { transition: transform .14s var(--selection-easing); transform-origin: center; }
 .sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .sidebar { overflow-x: clip; }
 .nav-button {
@@ -155,16 +181,16 @@ p, h1, h2 { margin: 0; }
   align-items: center;
   gap: 11px;
   width: 100%;
-  min-height: 40px;
+  min-height: 38px;
   padding: 8px 12px;
   text-align: left;
   font-size: 14px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   transition: background-color .16s ease, border-color .16s ease, color .16s ease;
 }
-.nav-button:hover { background: var(--glass); }
+.nav-button:hover { background: var(--track); }
 .nav-button { position: relative; }
 .nav-button > span:not([class]), .nav-button > [data-text] {
   min-width: 0;
@@ -240,12 +266,11 @@ p, h1, h2 { margin: 0; }
   transition: opacity .14s ease, transform .14s ease, visibility 0s linear .14s;
 }
 .rail-tip[data-visible] { opacity: 1; visibility: visible; transform: translate(0, -50%); transition-delay: .3s, .3s, 0s; }
-.nav-button[aria-current="page"] {
+.nav-button[aria-current="page"], .nav-button[aria-current="page"]:hover {
   color: var(--selected-ink);
-  background: var(--selected);
-  border-color: var(--line);
-  font-weight: 680;
-  box-shadow: inset 0 1px 0 var(--light-edge);
+  background: transparent;
+  font-weight: 600;
+  transition: color var(--motion-move) var(--selection-easing);
 }
 .settings-permission-dot,
 .tool-nav-button::after {
@@ -302,7 +327,7 @@ main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-g
 /* A view and the content of a tab come in the same way: a short fade in place, with no slide. */
 @keyframes view-in { from { opacity: 0; } }
 
-h1 { font-size: var(--text-title); letter-spacing: -.055em; line-height: 1.05; font-weight: 750; }
+h1 { font-family: var(--font-serif); font-size: var(--text-title); letter-spacing: -.01em; line-height: 1.1; font-weight: 500; }
 h1:focus { outline: none; }
 /* The header of every view, built by `mountViewHeader` in src/modules.ts. */
 .module-header {
@@ -571,7 +596,8 @@ h1:focus { outline: none; }
   --power-face-top: var(--power-on-top);
   --power-face-bottom: var(--power-on-bottom);
   --power-face-border: var(--running-border);
-  color: var(--running-ink);
+  /* The ink of the accent, which reads on its teal face in both themes. */
+  color: var(--accent-ink);
 }
 .power:is([aria-checked="true"], [data-press-held], [data-press-feedback], :enabled:not([aria-disabled="true"]):active) {
   --power-face-offset: 2px;
@@ -592,7 +618,7 @@ h1:focus { outline: none; }
 .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
 .switch > span { display: block; height: 100%; border: 1px solid var(--line); border-radius: 20px; background: var(--track); box-shadow: inset 0 1px 3px var(--shadow); pointer-events: none; transition: background-color var(--selection-duration) ease, border-color var(--selection-duration) ease; }
 .switch > span::after { content: ""; display: block; width: 19px; height: 19px; margin: 2px; border-radius: 50%; box-shadow: 0 1px 4px var(--shadow); transition: transform var(--selection-duration) var(--selection-easing); }
-.switch input:checked + span { border-color: transparent; background: var(--choice); }
+.switch input:checked + span { border-color: transparent; background: var(--control-accent); }
 .switch input:checked + span::after { transform: translateX(19px); }
 .switch input:focus-visible + span { outline: var(--focus-ring); outline-offset: 2px; }
 .switch input:disabled + span { opacity: .55; }
@@ -1425,6 +1451,7 @@ h1:focus { outline: none; }
   transition: background-color .16s ease, color .16s ease;
 }
 .icon-button:hover:enabled { background: var(--glass); color: var(--text); }
+.window-titlebar .icon-button { border-radius: 50%; }
 .icon-button .lucide { width: 16px; height: 16px; }
 .icon-button.confirm { background: var(--choice); color: var(--choice-ink); }
 .icon-button.danger { color: var(--pending-color); }
@@ -1978,13 +2005,23 @@ h1:focus { outline: none; }
   gap: 10px 8px;
   min-height: 0;
   padding: 14px 14px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-xl);
-  background: var(--glass);
-  box-shadow: inset 0 1px 0 var(--light-edge);
+  background: var(--paper), var(--glass);
+  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
   transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
-.tool-catalog > .tool-row:hover { border-color: var(--secondary); background: var(--glass); }
+.tool-catalog > .tool-row:hover { border-color: var(--glass-edge); background: var(--paper), var(--glass-strong); }
+/* The cards of a view come in one after another when it opens. Only `translate` moves, so the glides of
+   src/cards.ts, which use `transform`, are never touched. */
+[data-module-view]:not([hidden]) .tool-catalog > .tool-row { animation: card-in .52s var(--selection-easing) both; }
+.tool-catalog > .tool-row:nth-child(2) { animation-delay: 45ms; }
+.tool-catalog > .tool-row:nth-child(3) { animation-delay: 90ms; }
+.tool-catalog > .tool-row:nth-child(4) { animation-delay: 135ms; }
+.tool-catalog > .tool-row:nth-child(5) { animation-delay: 180ms; }
+.tool-catalog > .tool-row:nth-child(6) { animation-delay: 225ms; }
+.tool-catalog > .tool-row:nth-child(n + 7) { animation-delay: 270ms; }
+@keyframes card-in { from { opacity: 0; translate: 0 10px; } }
 .tool-catalog > .tool-row .tool-name { grid-area: name; font-size: var(--text-l); }
 .tool-catalog > .tool-row .status { grid-area: status; justify-self: start; }
 .tool-catalog > .tool-row .catalog-switch { grid-area: include; justify-self: start; }

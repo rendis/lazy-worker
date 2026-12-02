@@ -3,7 +3,7 @@
 //! `FALLBACK` shows anyway, so it never stays invisible.
 
 use std::{collections::HashMap, sync::Mutex, thread, time::Duration};
-use tauri::{window::Color, AppHandle, Manager, Theme, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 /// How long a new window waits for its page before it shows anyway.
 const FALLBACK: Duration = Duration::from_secs(3);
@@ -117,28 +117,6 @@ pub fn show(window: &WebviewWindow) -> tauri::Result<()> {
     }
     window.show()?;
     window.set_focus()
-}
-
-/// The canvas color of the theme the person here chose, else of the system appearance, for the
-/// first frame of a window.
-pub fn background(app: &AppHandle, system: Option<Theme>) -> Color {
-    use crate::preferences::Theme as Chosen;
-    let chosen = app
-        .state::<crate::Controller>()
-        .lock()
-        .map(|tools| tools.activity.preferences().theme)
-        .unwrap_or_default();
-    let dark = match chosen {
-        Chosen::Dark => true,
-        Chosen::Light => false,
-        Chosen::System => matches!(system, Some(Theme::Dark)),
-    };
-    // The first stop of `--canvas-dark` and `--canvas-light` in `src/palette.css`.
-    if dark {
-        Color(0x26, 0x2e, 0x35, 0xff)
-    } else {
-        Color(0xee, 0xe7, 0xd8, 0xff)
-    }
 }
 
 #[cfg(test)]

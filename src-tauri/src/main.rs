@@ -407,7 +407,8 @@ fn main() {
             app.manage(controller);
             // The panel is made hidden and shows once its page has painted.
             if let Some(panel) = app.get_webview_window("main") {
-                let _ = panel.set_background_color(Some(reveal::background(app.handle(), panel.theme().ok())));
+                // Transparent, so the glass of `panel::adopt` shows behind the page from the first frame.
+                let _ = panel.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 reveal::created(app.handle(), "main");
             }
             let notifications = inbox::Inbox::open(directory.join("notifications.json"));
