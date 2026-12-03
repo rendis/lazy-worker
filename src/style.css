@@ -1576,13 +1576,13 @@ label.settings-title { cursor: pointer; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
-  padding: 4px 13px 4px 10px;
+  min-height: 32px;
+  padding: 0 13px 0 11px;
   border: 0;
-  border-radius: 15px;
+  border-radius: 9px;
   background: var(--choice);
   color: var(--choice-ink);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 660;
   box-shadow: 0 2px 5px var(--shadow);
   transition: background-color .16s ease;
@@ -1769,14 +1769,14 @@ label.settings-title { cursor: pointer; }
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 36px;
-  padding: 0 16px;
+  height: 32px;
+  padding: 0 13px;
   border: 1px solid var(--choice);
-  border-radius: 10px;
+  border-radius: 9px;
   background: transparent;
   color: var(--choice);
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 660;
   transition: background-color .16s ease, border-color .16s ease;
 }
 /* As everywhere: the secondary action is outlined, the one to press next is teal. */
@@ -2103,20 +2103,7 @@ label.settings-title { cursor: pointer; }
 .home-more { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--secondary); font-size: var(--text-xs); }
 .home-more:hover { color: var(--text); }
 .home-more .lucide { width: 14px; height: 14px; }
-.home-link {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--glass-strong);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-.home-link:hover { border-color: var(--secondary); }
-.home-link .lucide { width: 14px; height: 14px; }
+.home-link { flex: none; }
 
 /* The tools: badge, name with one line, timer, Quick start, power. "Quick start" names its column once, above it. */
 .home-tools-card { display: flex; flex-direction: column; }
@@ -2161,31 +2148,10 @@ label.settings-title { cursor: pointer; }
 .home-tools { margin-bottom: 12px; }
 
 /* The one primary action of Inicio, on the title line. */
-.home-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  height: 36px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: 999px;
-  background: linear-gradient(var(--accent-hover), var(--accent));
-  color: var(--accent-ink);
-  font-size: var(--text-s);
-  font-weight: 650;
-  white-space: nowrap;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -1px 0 rgba(0, 0, 0, .12), 0 4px 12px rgba(15, 76, 70, .22);
-  transition: filter var(--motion-fast) ease;
-}
-.home-primary:hover { filter: brightness(1.08); }
-/* The mark of a recording that has not started: an empty, dotted red ring that fills under a hover and a press. */
-.record-dot { position: relative; flex: none; width: 13px; height: 13px; border: 1.5px dotted #ff5a5f; border-radius: 50%; transition: border-color .3s ease, opacity .2s ease; }
-.record-dot::before { content: ""; position: absolute; inset: 1.5px; border-radius: 50%; background: #ff5a5f; transform: scale(0); transition: transform .35s var(--selection-easing); }
-/* Nothing records yet: the ring is empty and dotted, as on Record in Meetings (meetings.css), light enough for the teal. */
-.home-primary .record-dot { border-color: #ffb0b2; }
-.home-primary .record-dot::before { background: #ff8a8d; }
-.home-primary:hover .record-dot::before { transform: scale(.45); }
-.home-primary:active .record-dot::before { transform: scale(.8); }
+/* The mark of a recording that has not started: an empty, dotted red ring that fills under a hover and a press. Whole
+   pixels (14 px, a 2 px ring, a 6 px dot in a grid) keep the dot in the exact middle. */
+.record-dot { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 14px; height: 14px; border: 2px dotted #ff5a5f; border-radius: 50%; transition: border-color .3s ease, opacity .2s ease; }
+.record-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #ff5a5f; transform: scale(0); transition: transform .35s var(--selection-easing); }
 
 /* The recent meetings and the devices, one line each, in fixed columns. */
 .home-list { display: grid; }
