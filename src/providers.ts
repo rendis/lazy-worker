@@ -7,7 +7,7 @@ import { anyIcon, card, enter, glide, leave, places } from "./cards";
 import { disclosure, h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, reducedMotion } from "./motion";
 import { sessionTimer, setSessionTimer } from "./session-timer";
-import { actionButton, confirmInline, textLink, powerButton, statusLabel, fillSegments, iconButton, infoTip, segments, segmentsGroup, settingRow, switchControl, textField } from "./ui";
+import { actionButton, confirmInline, fillSegments, iconButton, infoTip, powerButton, segments, segmentsGroup, settingRow, setTip, statusLabel, switchControl, textField, textLink, tip } from "./ui";
 import { mountWindow } from "./windows";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
@@ -547,7 +547,7 @@ export function mountProviders(host: ProvidersHost) {
     h("div", { class: "provider-block-head" }, word("h3", "providerClaudeCode")),
     modelLine("modelOpus", pickers.opus), modelLine("modelSonnet", pickers.sonnet), modelLine("modelHaiku", pickers.haiku));
   const more = disclosure({
-    label: [word("span", "providerMore")], class: "text-link disclosure-link provider-more",
+    label: [word("span", "providerMore")], look: "link", class: "provider-more",
     onChange: open => { if (draft) draft.more = open; },
   }, modelLine("modelReview", pickers.codexReview), modelLine("modelSubagent", pickers.codexSubagent));
   const codexBlock = h("div", { class: "provider-block" },
@@ -569,7 +569,7 @@ export function mountProviders(host: ProvidersHost) {
   const whoMark = h("span", { class: "provider-who-mark" });
   const whoText = h("span");
   const whoLink = textLink({ label: [], class: "provider-who-link" });
-  const whoLinkTip = h("span", { class: "tip" }, whoLink);
+  const whoLinkTip = tip({}, whoLink);
   const whoRow = settingRow({
     icon: "shield",
     label: h("span", { class: "provider-label" }, word("span", "providerWho", { class: "setting-label" }), tipWord("providerWhoTip")),
@@ -869,7 +869,7 @@ export function mountProviders(host: ProvidersHost) {
       input.disabled = draft!.saved !== undefined || Boolean(locked);
     }
     const kept = draft!.saved ? t("providerPlanKept") : undefined;
-    planTip.classList.toggle("tip", kept !== undefined);
+    setTip(planTip, kept !== undefined);
     if (kept) planTip.dataset.tip = kept;
     else delete planTip.dataset.tip;
     const about = planAbout[current.id];
@@ -895,7 +895,7 @@ export function mountProviders(host: ProvidersHost) {
     const tagName = templateName(server.template);
     // The plan shows beside the name only when it says more than the name. One line, with the full name in a tip.
     const tag = tagName !== server.name
-      ? h("span", { class: "tip provider-tag-wrap", "data-tip": tagName }, h("span", { class: "provider-tag" }, tagName)) : undefined;
+      ? tip({ class: "provider-tag-wrap", text: tagName }, h("span", { class: "provider-tag" }, tagName)) : undefined;
     const status = statusLabel();
     const timer = sessionTimer();
     const note = h("span", { class: "provider-card-note" });
@@ -903,7 +903,7 @@ export function mountProviders(host: ProvidersHost) {
       type: "checkbox", role: "switch", "data-quick-start": true, "data-provider-quick": server.id,
     });
     const power = powerButton({ labelledBy: `provider-${server.id}-name`, attributes: { "data-provider-power": server.id } });
-    const powerTip = h("span", { class: "tip provider-power" }, power);
+    const powerTip = tip({ class: "provider-power" }, power);
     const { root, link, quick: quickLabel } = card({
       id: `provider-${server.id}`,
       className: "proxy-card provider-card",

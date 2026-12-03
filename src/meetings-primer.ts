@@ -5,7 +5,7 @@ import type { EnginePicker } from "./meetings-engine";
 import { mountModels } from "./meetings-models";
 import { messages, type Language, type Message } from "./messages";
 import { only } from "./motion";
-import { actionButton, iconButton, recordButton, settingRow, textBlock } from "./ui";
+import { actionButton, iconButton, recordButton, settingRow, textBlock, tip } from "./ui";
 import { mountWindow } from "./windows";
 
 /**
@@ -64,10 +64,10 @@ export function mountPrimer(host: PrimerHost) {
   const pagesHost = h("div", { class: "primer-pages" });
   const back = actionButton({ label: "" });
   const next = actionButton({ tone: "primary", label: "" });
-  const nextTip = h("span", { class: "tip primer-next-tip" }, next);
+  const nextTip = tip({ class: "primer-next-tip" }, next);
   const done = actionButton({ label: bind(h("span"), "primerDone") });
   const record = recordButton({ label: bind(h("span"), "primerRecord"), class: "primer-record" });
-  const recordTip = h("span", { class: "tip primer-next-tip" }, record);
+  const recordTip = tip({ class: "primer-next-tip" }, record);
   // Why Continuar waits, in the foot where it can be read: a disabled button never explains itself.
   const reason = h("span", { class: "setting-note primer-reason", role: "status" });
   const foot = h("footer", { class: "primer-foot" }, back, reason, h("span", { class: "primer-foot-end" }, done, nextTip, recordTip));

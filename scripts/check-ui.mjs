@@ -4,11 +4,10 @@
 // `switchControl`, `segments` and `settingRow`; it never writes their classes on an element of its own. A piece that is
 // missing is added to src/ui.ts first.
 //
-// index.html holds the static markup of the page. It is checked too, but it may keep what a builder cannot make before
-// the page loads, which is the markup that a view finds by its id and wires at start (and the templates that a view clones):
-// `access-action`, `icon-button`, `switch`, `segments`, `setting-row`, `notice-wash`, `power`, `quick-switch` and `status`.
-// Every other piece of the library is made by its builder at start (`mountInfoTips`, or a slot that its module replaces), so
-// index.html never writes the classes of `text-link`, `option-info`, `confirm-inline`, `copy-button`, `chip` or `count-badge`.
+// The pages (index.html, floating.html) write none of these pieces. A page leaves a slot (`data-ui="builder"`, or
+// `<template data-ui="window">` for a window), and `mountUi` in src/ui.ts replaces it with the builder's piece, so the
+// structure of every piece, windows included (`windowShell`), is written in src/ui.ts only. No class that the library
+// owns may appear in a `class` attribute of a page, and no module may write `log-overlay` or `log-window` by hand.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,10 +15,18 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const src = join(root, "src");
 /** The modules that own a piece: only they may write its class. */
-const OWNERS = new Set(["ui.ts"]);
+const OWNERS = new Set(["ui.ts", "dom.ts"]);
 /** An element opening, whatever its lines: `h("tag", { ... class: "..." })`. */
 const cls = name => String.raw`(?<![\w-])(?:${name})(?![\w-])`;
 const el = tag => String.raw`\bh\(\s*${tag}\s*,\s*\{[^}]*?class:\s*[\x60"][^\x60"]*`;
+/** The classes that only a builder of src/ui.ts writes. A page never holds one: it leaves a slot. */
+const OWNED = new Set([
+  "log-overlay", "log-window", "access-action", "record-button", "icon-button", "switch", "catalog-switch", "segments", "segment-icons",
+  "radio-segments", "segment-indicator", "setting-row", "option-name", "option-text", "option-info", "notice-wash", "power", "catalog-power",
+  "route-power", "status", "status-dot", "field", "text-link", "confirm-inline", "copy-button", "chip", "count-badge", "empty-state",
+  "tip", "help-button", "help-panel", "help-clip", "disclosure-row", "disclosure-link", "permission-warning", "selected-action", "selected-action-surface",
+]);
+
 /** The classes that only the library may put on an element, and the builder to use instead. */
 const PIECES = [
   [new RegExp(el('"button"') + cls("access-action")), "actionButton or recordButton"],
@@ -38,12 +45,16 @@ const PIECES = [
   [new RegExp(el('"(input|textarea)"') + cls("field")), "textField"],
   [new RegExp(el('"select"') + cls("field")), "selectField"],
   [new RegExp(el('"div"') + cls("segments")), "segments"],
+  [new RegExp(el('"div"') + cls("log-overlay")), "windowShell"],
+  [new RegExp(el('"section"') + cls("log-window")), "windowShell"],
   [new RegExp(String.raw`\bh\(\s*(tag|"(div|label|button)")\s*,\s*\{[^}]*?class:\s*[\x60"]setting-row\b`), "settingRow"],
   [/class:\s*[`"]option-text\b/, "settingRow with note"],
   // A group of choices is made whole by `segments`, never filled in afterwards.
   [/\bsegments\(\{[^)]*\bchoices:\s*\[\s*\]/, "segmentsGroup and fillSegments (a list that comes with the data), or the choices of `segments`"],
   // Adding a library class later is the same as building the piece by hand.
-  [/classList\.(add|toggle)\(\s*"(access-action|record-button|icon-button|notice-wash|empty-state|meetings-empty|setting-row|option-text|switch|field|segments|text-link|option-info|confirm-inline|count-badge|chip|copy-button)"/, "the builder of that class"],
+  [new RegExp(String.raw`classList\.(add|toggle)\(\s*"(${[...OWNED].join("|")}|meetings-empty|option-text)"`), "the builder of that class"],
+  // Any string that sets the classes of an element: a class of the library is never written beside it.
+  [new RegExp(String.raw`(?:class:|className\s*\+?=)\s*([\x60"'])(?:(?!\1).)*(?<![\w-])(?:${[...OWNED].join("|")})(?![\w-])`), "the builder of that class (src/ui.ts, or dom.ts for a disclosure)"],
 ];
 
 /** Classes that were retired. They stay out of every file, markup and styles included. */
@@ -53,11 +64,6 @@ const RETIRED = [
   "install-button-legacy", "copy-confirm", "play-idle", "play-busy",
 ];
 const retired = new RegExp(String.raw`(?<![\w-])(${RETIRED.join("|")})(?![\w-])`);
-
-/** What index.html may not hold: a piece whose builder runs at start. */
-const STATIC_BANNED = [
-  /class="[^"]*(?<![\w-])(text-link|option-info|confirm-inline|copy-button|count-badge|chip)(?![\w-])/,
-];
 
 const problems = [];
 const lineOf = (text, index) => text.slice(0, index).split("\n").length;
@@ -78,13 +84,15 @@ for (const name of readdirSync(src).sort()) {
   }
 }
 
-const html = readFileSync(join(root, "index.html"), "utf8");
-for (const match of html.matchAll(new RegExp(retired.source, "g"))) {
-  problems.push(`index.html:${lineOf(html, match.index)}: "${match[1]}" is retired. Use access-action (outline for a secondary one)`);
-}
-for (const pattern of STATIC_BANNED) {
-  for (const match of html.matchAll(new RegExp(pattern.source, "g"))) {
-    problems.push(`index.html:${lineOf(html, match.index)}: "${match[1]}" is made by its builder at start. Leave a slot (see mountInfoTips)`);
+for (const name of readdirSync(root).filter(file => file.endsWith(".html")).sort()) {
+  const html = readFileSync(join(root, name), "utf8");
+  for (const match of html.matchAll(new RegExp(retired.source, "g"))) {
+    problems.push(`${name}:${lineOf(html, match.index)}: "${match[1]}" is retired. Use a slot of src/ui.ts`);
+  }
+  for (const match of html.matchAll(/\bclass="([^"]*)"/g)) {
+    for (const token of match[1].split(/\s+/)) {
+      if (OWNED.has(token)) problems.push(`${name}:${lineOf(html, match.index)}: "${token}" belongs to the component library. Leave a slot (data-ui, see mountUi in src/ui.ts)`);
+    }
   }
 }
 

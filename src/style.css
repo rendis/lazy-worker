@@ -1717,7 +1717,7 @@ label.settings-title { cursor: pointer; }
 .onboarding .setting-row .settings-slider { width: 300px; max-width: none; }
 .onboarding .setting-row .segments button { gap: 5px; }
 .onboarding .setting-row .segments .lucide { width: 15px; height: 15px; }
-.onboarding-option { display: grid; gap: 2px; min-width: 0; }
+.onboarding-step .option-text { gap: 2px; }
 .onboarding-footer { display: flex; flex: none; align-items: center; gap: 12px; padding-top: 18px; }
 .onboarding-progress { display: flex; gap: 6px; margin-inline-end: auto; }
 .onboarding-progress span {

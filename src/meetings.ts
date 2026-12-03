@@ -14,7 +14,7 @@ import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { durations, enterNode, inTiming, outTiming, reducedMotion, setHidden, still } from "./motion";
 import { tabset } from "./tabs";
-import { actionButton, iconButton, infoTip, notice, segments, settingRow, switchControl, textField } from "./ui";
+import { actionButton, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "./ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -285,10 +285,10 @@ export function mountMeetings(host: Host) {
       icon: "log-out", label: bind(h("span"), "meetingsPlanSignOut"),
       onClick: () => void desktop.signOutMeetingPlan(plan).then(() => api.refresh()).catch((error: unknown) => host.fail(error)),
     });
-    const signOutTip = h("span", { class: "tip meetings-slot" }, signOut);
+    const signOutTip = tip({ class: "meetings-slot" }, signOut);
     const signIn = actionButton({ icon: "log-in", label: bind(h("span"), "meetingsPlanSignIn"), onClick: () => picker.openSignIn(signIn, plan) });
     const signInSlot = h("span", { class: "meetings-slot" }, signIn);
-    const unavailable = h("span", { class: "tip meetings-slot meetings-item-end", tabindex: "0" }, icon("info"), bind(h("span"), "meetingsPlanNeedsSetup"));
+    const unavailable = tip({ class: "meetings-slot meetings-item-end", attributes: { tabindex: "0" } }, icon("info"), bind(h("span"), "meetingsPlanNeedsSetup"));
     track(() => unavailable.setAttribute("data-tip", t("meetingsPlanNeedsSetupTip")));
     row.end.append(connected, signOutTip, disconnected, signInSlot, unavailable);
     renders.push(() => {
@@ -625,7 +625,7 @@ export function mountMeetings(host: Host) {
   const fallback = subRow("meetingsFallback", "meetingsFallbackNote");
   dynamicNote(fallback.note!, "meetingsFallbackNote", () => ({ size: size(state?.models.local.bytes ?? 0), model: state?.models.local.name ?? "" }));
   const fallbackSwitch = toggle(fallback.label, () => settings.fallbackLocal, fallbackLocal => change(current => ({ ...current, fallbackLocal })), () => state?.models.local.status !== "ready");
-  const fallbackTip = h("span", { class: "tip" }, fallbackSwitch);
+  const fallbackTip = tip({}, fallbackSwitch);
   track(() => fallbackTip.setAttribute("data-tip", t("meetingsFallbackTip")));
   renders.push(() => {
     if (state?.models.local.status === "ready") fallbackTip.removeAttribute("data-tip");
@@ -923,7 +923,7 @@ export function mountMeetings(host: Host) {
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
   const settingsTabs = tabset({
-    id: "meetings-settings", label: t("meetingsTabSettings"), translate: t, className: "settings-tabs",
+    id: "meetings-settings", label: t("meetingsTabSettings"), labelKey: "meetingsTabSettings", translate: t, className: "settings-tabs",
     tabs: [
       { id: "general", title: "settingsGeneral", panel: general, icon: "settings" },
       { id: "intelligence", title: "meetingsTabIntelligence", panel: intelligence, icon: "brain" },
@@ -952,7 +952,7 @@ export function mountMeetings(host: Host) {
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   settingsPanel.hidden = host.remote;
   const tabs = tabset({
-    id: "meetings", label: t("meetings"), translate: t, natural: true,
+    id: "meetings", label: t("meetings"), labelKey: "meetings", translate: t, natural: true,
     tabs: [
       { id: "library", title: "meetingsTabLibrary", panel: library.root, icon: "calendar-days" },
       { id: "settings", title: "meetingsTabSettings", panel: settingsPanel, icon: "settings" },

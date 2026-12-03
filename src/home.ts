@@ -1,6 +1,6 @@
 import { desktop, type DevicesOverview, type MeetingItem, type MeetingsState } from "./desktop";
 import { h, icon, setText } from "./dom";
-import { actionButton, recordButton } from "./ui";
+import { actionButton, recordButton, tip } from "./ui";
 import type { Message } from "./messages";
 import { formatMeetingLength, formatRecent, isToday } from "./time";
 import { meetingTitle } from "./meeting-live";
@@ -174,7 +174,7 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
       // One line with an ellipsis, and the full name as its tip.
       return h("button", { type: "button", class: "home-row home-device", "data-go": "devices" },
         h("span", { class: "home-badge", "data-tone": "devices" }, icon(device.kind === "laptop" ? "laptop" : "monitor")),
-        h("span", { class: "tip home-row-name", "data-tip": device.name }, h("span", { class: "home-row-title" }, device.name)),
+        tip({ class: "home-row-name", text: device.name }, h("span", { class: "home-row-title" }, device.name)),
         h("span", { class: "home-presence", "data-state": state },
           t(state === "online" ? "homeOnline" : state === "offline" ? "homeOffline" : "homeChecking")));
     }));

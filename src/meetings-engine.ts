@@ -8,7 +8,7 @@ import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
 import { errorKey, ModelPicker, recommendedModels } from "./providers";
 import { percent } from "./meetings-models";
-import { actionButton, chip as chipOf, copyButton, iconButton, settingRow, textField } from "./ui";
+import { actionButton, chip as chipOf, copyButton, iconButton, settingRow, textField, tip } from "./ui";
 import { mountWindow } from "./windows";
 
 /**
@@ -130,7 +130,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         trailing: "log-in", class: "meetings-plan-chip", onClick: () => startSignIn(plan),
       });
       chip.disabled = Boolean(state?.needsSetup);
-      return state?.needsSetup ? h("span", { class: "tip", "data-tip": t("meetingsPlanNeedsSetupTip") }, chip) : chip;
+      return state?.needsSetup ? tip({ text: t("meetingsPlanNeedsSetupTip") }, chip) : chip;
     };
     // The catalog of Proxy: the plans of one provider share a chip that opens the first of them.
     const seen = new Set<string>();

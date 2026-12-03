@@ -19,7 +19,7 @@ import { anyIcon } from "./cards";
 import { collapse, disclosure, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
 import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
 import { tabset, type TabSpec } from "./tabs";
-import { actionButton, confirmInline, copyButton, infoTip, powerButton, statusLabel, iconButton as iconButtonOf, notice, settingRow as settingRowOf, switchControl, textField, withReason } from "./ui";
+import { actionButton, confirmInline, copyButton, iconButton as iconButtonOf, infoTip, notice, powerButton, settingRow as settingRowOf, statusLabel, switchControl, textField, tip, withReason } from "./ui";
 import { mountWindow } from "./windows";
 import { connectVisual, resultPanel } from "./success";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
@@ -368,7 +368,7 @@ export function mountDevices(host: Host) {
 
   /** A name on one line. It ends in an ellipsis when it does not fit, and a tip then shows the whole name. */
   function oneLine(name: HTMLElement): HTMLElement {
-    const root = h("span", { class: "tip name-tip" }, name);
+    const root = tip({ class: "name-tip" }, name);
     root.addEventListener("pointerenter", () => {
       if (name.scrollWidth > name.clientWidth) root.setAttribute("data-tip", name.textContent ?? "");
       else root.removeAttribute("data-tip");
@@ -909,7 +909,7 @@ export function mountDevices(host: Host) {
       const chip = h("button", {
         type: "button", class: "permission-chip", "aria-pressed": "false", "aria-label": t(permission.label),
       }, icon(permission.icon), label, suffix);
-      const wrapper = h("span", { class: "tip" }, chip);
+      const wrapper = tip({}, chip);
       if (permission.id === "shell") shellChip = chip;
       if (permission.id === "files") filesChip = chip;
       chip.addEventListener("click", () => {
@@ -1065,12 +1065,12 @@ export function mountDevices(host: Host) {
     const enableLabel = h("span", {}, t("remoteAccessEnable"));
     const enable = actionButton({ tone: "primary", attributes: { "data-attention": "" }, icon: "power", label: enableLabel });
     // Each way to change remote access says in its tip what it does.
-    const enableTip = h("span", { class: "tip" }, enable);
+    const enableTip = tip({}, enable);
     const sharing = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
     // Remote access turns off with one clear button, which asks first in the row.
     const disableLabel = bind(h("span"), "remoteAccessDisable");
     const disable = actionButton({ icon: "power", label: disableLabel });
-    const passwords = { root: h("span", { class: "tip" }, disable), button: disable };
+    const passwords = { root: tip({}, disable), button: disable };
     const passwordAsk = confirmAsk(bind(h("span"), "remoteAccessDisableConfirm"), t("remoteAccessDisableAccept"), () => { void disableAccess(); }, () => {
       confirming = undefined;
       render();
@@ -1104,7 +1104,7 @@ export function mountDevices(host: Host) {
     // With more than one such device, it leads to their list, where the person picks.
     const screenAllowLabel = h("span", { class: "screen-allow-label" });
     const screenAllow = actionButton({ tone: "primary", class: "screen-allow", attributes: { "data-attention": "" }, icon: "monitor", label: screenAllowLabel });
-    const screenAllowTip = h("span", { class: "tip screen-allow-tip", hidden: true }, screenAllow);
+    const screenAllowTip = tip({ class: "screen-allow-tip", attributes: { hidden: true } }, screenAllow);
     let screenFor: Controller | undefined;
     const screenText = h("div", { class: "access-text" }, screenLabel, screenNote);
     const screenRow = settingRowOf({
@@ -1162,7 +1162,7 @@ export function mountDevices(host: Host) {
 
     const cutLabel = h("span", { class: "setting-label" }, t("cutAll"));
     const cutButton = settingRowOf({ icon: "hand", label: cutLabel, as: "button", class: "device-cut" }) as HTMLButtonElement;
-    const cutTip = h("span", { class: "tip device-cut-tip" }, cutButton);
+    const cutTip = tip({ class: "device-cut-tip" }, cutButton);
     const cutCancelAction = () => {
       confirming = undefined;
       render();
@@ -1668,8 +1668,7 @@ export function mountDevices(host: Host) {
   const accountInfo = infoTip();
   // The account that an open pairing window announced is shown as text, with a lock, and cannot be changed.
   const accountFixedName = h("span", { class: "pair-account-name" });
-  const accountFixed = h("span", { class: "tip pair-account-fixed", tabindex: "0", hidden: true },
-    accountFixedName, icon("lock-keyhole"));
+  const accountFixed = tip({ class: "pair-account-fixed", attributes: { tabindex: "0", hidden: true } }, accountFixedName, icon("lock-keyhole"));
   bind(accountFixed, "addAccountShown", "data-tip");
   bind(accountInfo, "addAccountHelp", "data-tip");
   bind(accountInfo, "addAccountHelp", "aria-label");
@@ -2421,9 +2420,9 @@ export function mountDevices(host: Host) {
     const name = t(definition.title);
     const status = statusLabel();
     const power = powerButton({ label: name });
-    const tip = h("span", { class: "tip" }, power);
+    const powerTip = tip({}, power);
     const root = h("div", { class: "device-row" },
-      h("span", { class: "tool-name" }, icon(definition.icon), h("strong", {}, name)), status, tip);
+      h("span", { class: "tool-name" }, icon(definition.icon), h("strong", {}, name)), status, powerTip);
     root.querySelector(".tool-name > i")!.classList.add("tool-icon");
     let latest = tool;
     power.addEventListener("click", () => void changeTool(device, latest));
@@ -2436,7 +2435,7 @@ export function mountDevices(host: Host) {
         setAttribute(power, "aria-checked", String(current.running));
         const reason = toolReason(current, device.name, live.get(device.id));
         if (power.disabled !== (reason !== undefined)) power.disabled = reason !== undefined;
-        setTip(tip, reason ?? fill(t(current.running ? "toolPowerOff" : "toolPowerOn"), { tool: name }));
+        setTip(powerTip, reason ?? fill(t(current.running ? "toolPowerOff" : "toolPowerOn"), { tool: name }));
       },
     };
   }
@@ -3339,7 +3338,7 @@ export function mountDevices(host: Host) {
     // Screen and Files are rows of the Connect tab, and the mailbox is in the actions bar of the open device.
     const mailbox = mailboxButton();
     // What is new in the mailbox shows on the card as a count on the tile.
-    const unread = h("span", { class: "device-unread tip", hidden: true });
+    const unread = tip({ class: "device-unread", attributes: { hidden: true } });
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
     mailbox.button.addEventListener("click", () => {
