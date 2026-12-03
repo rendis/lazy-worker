@@ -186,10 +186,9 @@ export function mountFilesGrantWindow(host: Host) {
   });
   const logNote = bind(h("p", { class: "setting-note shell-log-note" }), "filesLogNote");
   const ahead = bind(h("p", { class: "setting-note shell-log-note" }), "filesPrivacyAhead");
-  const cancel = actionButton({ label: bind(h("span"), "cancel") });
   const allow = actionButton({ type: "submit", tone: "primary", icon: "folder-key", label: bind(h("span"), "filesAllow") });
   const formStep = h("div", { class: "files-step" }, scopeRow, foldersBox.root, homeBox.root, wideBox.root, modeRow, allowsBox.root, durationRow, timeRow, logNote, ahead,
-    h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), cancel, allow));
+    h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), allow));
 
   // After the grant is saved, macOS asks about the protected folders. The person is at this device, so the questions come now.
   const progress = h("p", { class: "files-progress" }, icon("loader-circle"), bind(h("span"), "filesPrivacyAsk"));
@@ -361,7 +360,6 @@ export function mountFilesGrantWindow(host: Host) {
       render();
     });
   }
-  cancel.addEventListener("click", () => dialog.close());
   body.addEventListener("submit", event => {
     event.preventDefault();
     const minutes = chosen();

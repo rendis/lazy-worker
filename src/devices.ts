@@ -723,7 +723,7 @@ export function mountDevices(host: Host) {
       const schedule = iconButton(fill(t("scheduleAction"), { action: action.name }), "calendar-clock", "outlined");
       schedule.button.setAttribute("aria-haspopup", "dialog");
       const run = appOpenButton();
-      // Its own device also edits and deletes it, from the one More menu of the row, so the row shows two actions and More.
+      // A row shows its two main actions, Schedule and Run. Its own device also edits and deletes it, from the one More menu.
       const more: ReturnType<typeof moreMenu> | false = !device && moreMenu({
         label: fill(t("actionMore"), { action: action.name }),
         class: "outlined",
@@ -1278,7 +1278,7 @@ export function mountDevices(host: Host) {
           logDrawn = logVersion;
           renderLog(logList, logCount, logBody);
         }
-        if (confirming && confirming !== "cut" && confirming !== "passwords" && !confirming.startsWith("forget:") && !confirming.startsWith("drop:") &&
+        if (confirming && confirming !== "cut" && confirming !== "passwords" && !confirming.startsWith("drop:") &&
           !(confirming.startsWith("action:") && localActions.some(({ id }) => `action:${id}` === confirming)) &&
           !(confirming.startsWith("shell:") && data.controllers.some(({ id, shell }) => `shell:${id}` === confirming && shell !== null)) &&
           !(confirming.startsWith("files:") && data.controllers.some(({ id, files }) => `files:${id}` === confirming && files !== null)) &&
@@ -3307,7 +3307,6 @@ export function mountDevices(host: Host) {
     // One labeled action on the card: Open, the window of that device. Screen and Files are rows of its Connect tab.
     const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
-    const forget = iconButton(t("forgetDevice"), "user-minus");
     // Screen and Files are rows of the Connect tab, and the mailbox is in the actions bar of the open device.
     const mailbox = mailboxButton();
     // What is new in the mailbox shows on the card as a count on the tile.
@@ -3317,25 +3316,30 @@ export function mountDevices(host: Host) {
     mailbox.button.addEventListener("click", () => {
       if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
     });
-    // It says what happens on the other device: its access goes now, or when it is back online.
-    const forgetAsk = confirmAsk(t("forgetConfirm"), t("forgetAccept"), () => { if (remote) void forgetRemote(remote); }, () => {
-      confirming = undefined;
-      render();
-      forget.button.focus();
+    // Check again and Forget are the one More menu of the device. Forget asks in its row what happens on the other device:
+    // its access goes now, or when it is back online. A device that refuses this one offers Forget only, and Check again
+    // stays on its card, because that is what its line tells the person to do.
+    let locked = false;
+    const more = moreMenu({
+      label: t("deviceMore"),
+      class: "outlined",
+      fail: error => host.fail(error),
+      choices: () => {
+        const device = latestRemote;
+        if (!device) return [];
+        const forgetChoice = {
+          glyph: "user-minus", label: t("forgetAccept"), danger: true, run: () => forgetRemote(device),
+          question: t(device.refusal === "denied" ? "forgetConfirmDenied" : device.online === true ? "forgetConfirm" : "forgetConfirmOffline"),
+        };
+        return locked ? [forgetChoice] : [{ glyph: "refresh-cw", label: t("refreshDevice"), run: () => refreshDevice(device) }, forgetChoice];
+      },
     });
-    const confirmText = forgetAsk.question;
-    const confirm = forgetAsk.root;
+    track(() => more.setLabel(t("deviceMore")));
     open.button.addEventListener("click", () => {
       if (remote) void desktop.openRemoteWindow(remote.id).catch(error => host.fail(error));
     });
     refreshButton.button.addEventListener("click", () => {
       if (remote) void refreshDevice(remote);
-    });
-    forget.button.addEventListener("click", () => {
-      if (!remote) return;
-      confirming = `forget:${remote.id}`;
-      render();
-      forgetAsk.no.focus();
     });
     const nameTip = oneLine(name);
     // The tip lies above the card's toggle, so a click on the name goes on to it.
@@ -3352,31 +3356,26 @@ export function mountDevices(host: Host) {
       kindTile(item.kind),
       h("span", { class: "device-name" },
         item.self ? h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))) : nameTip,
-        sub, !item.self && why),
-      cardEnd);
+        sub),
+      cardEnd, !item.self && why);
     // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
     // select, so they move to its card.
-    const bar = h("div", { class: "device-actions" }, refreshButton.root, mailbox.root, forget.root);
+    const bar = h("div", { class: "device-actions" }, mailbox.root, more.root);
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
     const paneHead = h("div", { class: "pane-head" },
       h("div", { class: "pane-title" },
         item.self ? h("span", { class: "device-line" }, oneLine(paneName), h("span", { class: "device-badge" }, t("thisDevice"))) : oneLine(paneName),
         paneSub),
-      !item.self && bar, !item.self && confirm);
+      !item.self && bar);
     const pane = h("section", { class: "device-pane", "data-kind": item.self ? "this" : "other" }, paneHead, content.root);
     const toggle = deviceSelect(item.id, head, name, pane);
     const root = h("div", { class: item.self ? "device device-self-row" : "device" }, head);
     let onCard: boolean | undefined;
-    const place = (locked: boolean): void => {
-      if (onCard === locked) return;
-      onCard = locked;
-      if (locked) {
-        cardEnd.append(refreshButton.root, forget.root);
-        head.append(confirm);
-      } else {
-        bar.append(refreshButton.root, forget.root);
-        paneHead.append(confirm);
-      }
+    const place = (onTheCard: boolean): void => {
+      if (onCard === onTheCard) return;
+      onCard = onTheCard;
+      if (onTheCard) cardEnd.append(refreshButton.root, more.root);
+      else bar.append(more.root);
     };
     const paint = (node: HTMLElement, on: boolean, warning: boolean, text: string): void => {
       node.toggleAttribute("data-on", on);
@@ -3402,16 +3401,11 @@ export function mountDevices(host: Host) {
         }
         const device = current.data as RemoteDevice;
         latestRemote = device;
-        const asking = confirming === `forget:${device.id}`;
-        if (!asking) setText(confirmText, t(device.refusal === "denied" ? "forgetConfirmDenied"
-          : device.online === true ? "forgetConfirm" : "forgetConfirmOffline"));
         // The mailbox is always there. Until that device allows it for this one, it is off and says where to turn it on.
         const box = mailboxOf({ device: device.id });
         const why0 = device.refusal === "denied" || device.refusal === "remoteOff";
         place(why0);
-        const normal = why0 ? [state, refreshButton.root, forget.root] : [state, open.root, refreshButton.root, forget.root];
-        only([state, open.root, refreshButton.root, forget.root, confirm],
-          asking ? (why0 ? [confirm] : [state, open.root, confirm]) : normal);
+        only([state, open.root, refreshButton.root], why0 ? [state, refreshButton.root] : [state, open.root]);
         // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
         const checking = refreshing.has(device.id);
@@ -3427,7 +3421,7 @@ export function mountDevices(host: Host) {
         setHidden(unread, news === 0 || reason !== undefined);
         // A device that refuses this Mac has nothing to open: it is not selected, and only Check again and Forget stay,
         // until it lets this Mac in again. The person decides whether to forget it.
-        const locked = reason !== undefined;
+        locked = reason !== undefined;
         if (locked && isOpen(item.id)) setOpen(item.id, false);
         toggle.disabled = locked;
         head.toggleAttribute("data-locked", locked);
@@ -3480,7 +3474,6 @@ export function mountDevices(host: Host) {
   function render(): void {
     if (!overview) return;
     const { thisDevice } = overview;
-    if (confirming?.startsWith("forget:") && !overview.devices.some(({ id }) => `forget:${id}` === confirming)) confirming = undefined;
     if (confirming?.startsWith("drop:") && !overview.leaving.some(({ id }) => `drop:${id}` === confirming)) confirming = undefined;
     // A forgotten device takes a row of its own, so its row closes and the pending one opens in its place.
     const leavingIds = new Set(overview.leaving.map(({ id }) => id));

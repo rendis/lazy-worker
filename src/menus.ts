@@ -1,4 +1,4 @@
-import { h, icon, setAttribute } from "./dom";
+import { drawIcons, h, icon, setAttribute, setText } from "./dom";
 import { confirmInline, iconButton } from "./ui";
 
 /**
@@ -104,6 +104,10 @@ export type MenuChoice = {
   /** Asks this in the row before it runs, with `label` as the yes. */
   question?: string;
   danger?: boolean;
+  /** A hairline above this choice, to part the choices that read or copy from the ones that remove. */
+  rule?: boolean;
+  /** Answers a finished run in the row itself (its icon and words change) and closes the menu a moment later, as "Copied" does. */
+  done?: { glyph: string; label: string };
 };
 
 /**
@@ -117,8 +121,12 @@ export function moreMenu(options: {
   choices: () => MenuChoice[];
   fail: (error: unknown) => void;
   class?: string;
-}): { root: HTMLElement; button: HTMLButtonElement; close(): void; setLabel(text: string): void } {
-  const trigger = iconButton({ icon: "ellipsis", label: options.label, class: options.class });
+  /** The icon of the button. The three dots by default. */
+  icon?: string;
+  /** Draws the icons of the choices after the menu is built (they are made when it opens). */
+  refreshIcons?: () => void;
+}): { root: HTMLElement; button: HTMLButtonElement; close(): void; setLabel(text: string): void; disable(reason: string | undefined): void } {
+  const trigger = iconButton({ icon: options.icon ?? "ellipsis", label: options.label, class: options.class });
   const panel = h("div", { class: "menu more-menu-panel" });
   const root = h("span", { class: "more-menu" }, trigger.root, panel);
   let rows: { reset(): void }[] = [];
@@ -134,25 +142,39 @@ export function moreMenu(options: {
   }
   function build(): void {
     rows = [];
-    panel.replaceChildren(...options.choices().map(choice => {
-      if (choice.question) {
-        const row = askRow({
-          glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, fail: options.fail,
-          run: async () => {
-            popover.close();
-            await choice.run();
-          },
-        });
-        rows.push(row);
-        return row.root;
-      }
-      const item = h("button", { type: "button", class: "menu-item" }, icon(choice.glyph), h("span", {}, choice.label));
-      item.addEventListener("click", () => {
+    queueMicrotask(drawIcons);
+    panel.replaceChildren(...options.choices().flatMap(choice => [...(choice.rule ? [h("hr", { class: "menu-rule" })] : []), choiceRow(choice)]));
+    options.refreshIcons?.();
+  }
+  function choiceRow(choice: MenuChoice): HTMLElement {
+    if (choice.question) {
+      const row = askRow({
+        glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, fail: options.fail,
+        run: async () => {
+          popover.close();
+          await choice.run();
+        },
+      });
+      rows.push(row);
+      return row.root;
+    }
+    const words = h("span", {}, choice.label);
+    const item = h("button", { type: "button", class: "menu-item" }, icon(choice.glyph), words);
+    item.addEventListener("click", () => {
+      const { done } = choice;
+      if (!done) {
         popover.close();
         Promise.resolve(choice.run()).catch(options.fail);
-      });
-      return item;
-    }));
+        return;
+      }
+      Promise.resolve(choice.run()).then(() => {
+        setText(words, done.label);
+        item.querySelector("svg, i")?.setAttribute("data-lucide", done.glyph);
+        options.refreshIcons?.();
+        window.setTimeout(popover.close, 700);
+      }).catch(options.fail);
+    });
+    return item;
   }
   /** Below the button, its end on the button's end (it grows to the start), above it when the window has no room under it. */
   function place(): void {
@@ -170,5 +192,9 @@ export function moreMenu(options: {
     window.addEventListener("scroll", onScroll, true);
     panel.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
   });
-  return { root, button: trigger.button, close: popover.close, setLabel: trigger.setLabel };
+  return {
+    root, button: trigger.button, close: popover.close, setLabel: trigger.setLabel,
+    /** Turns the button off with the reason as its tip, for a menu with nothing to offer now, or back on. */
+    disable: (reason: string | undefined) => trigger.disable(reason, options.label),
+  };
 }

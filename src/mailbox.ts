@@ -4,6 +4,7 @@ import { messages, type Language, type Message } from "./messages";
 import { age, formatCountdown, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
 import { fill, h } from "./dom";
+import { moreMenu } from "./menus";
 import { actionButton, confirmInline, iconButton, textLink, tip } from "./ui";
 import { only, setHidden, swap } from "./motion";
 
@@ -61,6 +62,15 @@ function ageText(at: number, translate: (message: Message) => string, _language:
 }
 
 type Action = { root: HTMLElement; button: HTMLButtonElement };
+type ActionKey = "copy" | "open" | "reveal" | "retry" | "cancel" | "remove";
+/** The order in which a row offers its actions: the first is shown, and the rest go to its More menu when there are more than two. */
+const actionOrder: ActionKey[] = ["cancel", "retry", "copy", "open", "reveal", "remove"];
+const actionLabels: Record<ActionKey, Message> = {
+  copy: "mailboxCopy", open: "mailboxOpenFile", reveal: "mailboxReveal", retry: "mailboxRetry", cancel: "mailboxCancelItem", remove: "mailboxRemoveItem",
+};
+const actionGlyphs: Record<ActionKey, string> = {
+  copy: "copy", open: "square-arrow-out-up-right", reveal: "folder-open", retry: "rotate-ccw", cancel: "x", remove: "trash-2",
+};
 type Row = {
   root: HTMLLIElement;
   bubble: HTMLElement;
@@ -72,7 +82,10 @@ type Row = {
   bar: HTMLElement;
   fill: HTMLElement;
   status: HTMLElement;
-  actions: Record<"copy" | "open" | "reveal" | "retry" | "cancel" | "remove", Action>;
+  actions: Record<ActionKey, Action>;
+  /** The actions that the row's More menu holds now. */
+  overflow: ActionKey[];
+  more: ReturnType<typeof moreMenu>;
   item: MailboxItem;
   iconName: string;
 };
@@ -100,14 +113,21 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   const drop = document.getElementById("mailbox-drop")!;
   const dropText = document.getElementById("mailbox-drop-text")!;
   const input = document.getElementById("mailbox-input") as HTMLTextAreaElement;
-  const filesButton = document.getElementById("mailbox-files") as HTMLButtonElement;
-  const folderButton = document.getElementById("mailbox-folder") as HTMLButtonElement;
   const send = document.getElementById("mailbox-send") as HTMLButtonElement;
   const secretToggle = document.getElementById("mailbox-secret") as HTMLButtonElement;
   const error = document.getElementById("mailbox-error")!;
   const idle = document.getElementById("mailbox-footer-idle")!;
   const confirm = document.getElementById("mailbox-footer-confirm")!;
   const folderText = document.getElementById("mailbox-folder-text")!;
+  // Files and a folder are one button with two choices, so the composer holds the secret switch and Send beside it.
+  const attach = moreMenu({
+    label: translate("mailboxAttach"), class: "outlined", icon: "paperclip", fail: code => showError(code),
+    choices: () => [
+      { glyph: "paperclip", label: translate("mailboxFiles"), run: () => void desktop.pickFiles().then(sendPaths).catch(code => showError(code)) },
+      { glyph: "folder-up", label: translate("mailboxFolder"), run: () => void desktop.pickFolder().then(path => path && sendPaths([path])).catch(code => showError(code)) },
+    ],
+  });
+  document.getElementById("mailbox-attach")!.replaceWith(attach.root);
   const changeFolder = actionButton({ label: h("span", { "data-text": "mailboxChangeFolder" }, messages.en.mailboxChangeFolder) });
   document.getElementById("mailbox-change-folder")!.replaceWith(changeFolder);
   const clear = actionButton({ label: h("span", { "data-text": "mailboxClear" }, messages.en.mailboxClear), onClick: () => showConfirm(true) });
@@ -202,13 +222,21 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       cancel: action("mailboxCancelItem", "x", row => run(desktop.mailboxCancel(target(), row.item.id)), current),
       remove: action("mailboxRemoveItem", "trash-2", row => run(desktop.mailboxRemove(target(), row.item.id)), current),
     };
-    actionsBox.append(...Object.values(actions).map(({ root: node }) => node));
+    const more = moreMenu({
+      label: translate("mailboxMore"), class: "mailbox-action", fail: code => showError(code),
+      choices: () => self.overflow.map(key => ({
+        glyph: actionGlyphs[key],
+        label: translate(key === "copy" && self.item.secret ? "mailboxCopySecret" : actionLabels[key]),
+        run: () => actions[key].button.click(),
+      })),
+    });
+    actionsBox.append(...Object.values(actions).map(({ root: node }) => node), more.root);
     bubble.append(text, file, bar);
     const line = document.createElement("div");
     line.className = "mailbox-line";
     line.append(bubble, actionsBox);
     root.append(line, status);
-    self = { root, bubble, text, file, fileIcon, fileName, fileSize, bar, fill: fillNode, status, actions, item, iconName: "" };
+    self = { root, bubble, text, file, fileIcon, fileName, fileSize, bar, fill: fillNode, status, actions, overflow: [], more, item, iconName: "" };
     return self;
   }
 
@@ -280,7 +308,12 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       cancel: !ended || (item.mine && item.status === "waiting"),
       remove: ended,
     };
-    for (const [key, entry] of Object.entries(row.actions) as [keyof Row["actions"], Action][]) setHidden(entry.root, !show[key]);
+    // Two actions show as icons. With more, the first shows and the others sit in the row's More menu.
+    const available = actionOrder.filter(key => show[key]);
+    const shown = available.length <= 2 ? available : available.slice(0, 1);
+    row.overflow = available.filter(key => !shown.includes(key));
+    for (const [key, entry] of Object.entries(row.actions) as [ActionKey, Action][]) setHidden(entry.root, !shown.includes(key));
+    setHidden(row.more.root, row.overflow.length === 0);
     const copyLabel: Message = item.secret ? "mailboxCopySecret" : "mailboxCopy";
     if (row.actions.copy.root.dataset.tipLabel !== copyLabel) {
       row.actions.copy.root.dataset.tipLabel = copyLabel;
@@ -296,7 +329,9 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     renderedLanguage = language();
     if (languageChanged) {
       showSecretMode();
+      attach.setLabel(translate("mailboxAttach"));
       for (const row of rows.values()) {
+        row.more.setLabel(translate("mailboxMore"));
         for (const entry of Object.values(row.actions)) {
           const label = entry.root.dataset.tipLabel as Message;
           entry.root.dataset.tip = translate(label);
@@ -333,7 +368,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       if (noteChecked.textContent !== blocked.checked) noteChecked.textContent = blocked.checked;
     }
     const notGranted = "device" in party && conversation.granted === false;
-    for (const control of [input, filesButton, folderButton, secretToggle, send]) control.disabled = notGranted;
+    for (const control of [input, attach.button, secretToggle, send]) control.disabled = notGranted;
     showState();
     folderText.textContent = fill(translate("mailboxSaveTo"), { folder: conversation.folder });
     folderText.title = conversation.folder;
@@ -484,8 +519,6 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     setSecretMode(secretToggle.getAttribute("aria-pressed") !== "true");
     input.focus();
   });
-  filesButton.addEventListener("click", () => void desktop.pickFiles().then(sendPaths).catch(code => showError(code)));
-  folderButton.addEventListener("click", () => void desktop.pickFolder().then(path => path && sendPaths([path])).catch(code => showError(code)));
   changeFolder.addEventListener("click", () => {
     void desktop.pickFolder().then(path => (path ? run(desktop.mailboxSetFolder(path)) : undefined)).catch(code => showError(code));
   });

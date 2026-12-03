@@ -1193,6 +1193,13 @@ label.settings-title { cursor: pointer; }
 .empty-state .setting-note { max-width: 52ch; }
 .empty-state > .access-action { margin-top: var(--space-s); }
 
+/* The title that a summary proposes (`suggestionBar` in src/ui.ts): a wash with the proposal and its two answers. */
+.suggest-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding: 8px 8px 8px 14px; border-radius: var(--radius-m); background: var(--track); }
+.suggest-bar > .lucide { flex: none; width: 17px; height: 17px; color: var(--choice); }
+.suggest-text { min-width: 0; flex: 1 1 160px; overflow-wrap: anywhere; color: var(--secondary); font-size: var(--text-s); font-weight: 550; }
+.suggest-bar .access-action .lucide { width: 15px; height: 15px; }
+.suggest-bar [hidden] { display: none; }
+
 /* The notice of a place: one thin amber wash inside the pane it concerns, never against its edge, with its icon at the
    start, one line of words and its way forward at the end. `data-tone="warning"` is for what can do harm (red). Every
    notice in a view uses this class; a place only sets where it sits. */
@@ -2452,25 +2459,11 @@ label.settings-title { cursor: pointer; }
 .provider-key-control { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 32px; }
 .provider-key-control > .field { flex: 1; }
 .provider-key-links { display: inline-flex; flex: 1; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
-.provider-key-saved { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: auto; color: var(--online); font-size: 13px; font-weight: 650; }
+.provider-key-title { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
+.provider-key-saved { display: inline-flex; align-items: center; gap: 5px; color: var(--online); font-size: 13px; font-weight: 650; }
 .provider-key-saved .lucide { width: 14px; height: 14px; }
 .provider-warning { color: var(--pending-color); }
-.provider-test {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 12px 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 15px;
-  background: var(--glass);
-  font-size: 13px;
-  font-weight: 650;
-  transition: background-color .16s ease, opacity .16s ease;
-}
-.provider-test .lucide { width: 14px; height: 14px; }
-.provider-test:hover:enabled { background: var(--track); }
+.provider-test { flex: none; }
 .provider-test:disabled { opacity: .5; cursor: default; }
 .provider-test[data-state="testing"] .lucide { --pulse-dim: .3; animation: pulse 1s ease-in-out infinite; }
 .provider-test-state { min-height: 1.4em; margin: 0; text-align: end; transition: color .16s ease; }

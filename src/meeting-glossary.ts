@@ -1,5 +1,5 @@
 import { desktop } from "./desktop";
-import { fill, h, icon, labels, note as makeNote } from "./dom";
+import { fill, h, labels, note as makeNote } from "./dom";
 import { actionButton, iconButton, settingRow } from "./ui";
 import { messages, type Message } from "./messages";
 import { durations, reducedMotion, still } from "./motion";

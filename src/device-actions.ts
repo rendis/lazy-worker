@@ -73,7 +73,6 @@ export function mountActionWindows(host: Host) {
   const warning = h("p", { class: "setting-note action-warning", "data-warning": true },
     icon("triangle-alert"), bind(h("span"), "actionWarning"));
   const formError = note(true);
-  const formCancel = actionButton({ label: bind(h("span"), "cancel") });
   const formSave = actionButton({ type: "submit", tone: "primary", icon: "check", label: bind(h("span"), "save") });
   // Only the person at this device tries a command, and only on this device: another device's window never shows these.
   function tipButton(name: string, key: Message) {
@@ -106,7 +105,7 @@ export function mountActionWindows(host: Host) {
     commandLabel,
     row("timer", "actionTimeLimit", limitField),
     warning, formError.root,
-    h("div", { class: "action-footer" }, formCancel, formSave));
+    h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), formSave));
 
   function fillLimits(current: number): void {
     const values = limits.includes(current) ? limits : [...limits, current].sort((a, b) => a - b);
@@ -167,7 +166,6 @@ export function mountActionWindows(host: Host) {
       host.fail(error);
     });
   });
-  formCancel.addEventListener("click", () => formOverlay.close());
   nameField.addEventListener("input", () => { if (formProblem() === undefined) formError.set(""); });
   commandField.addEventListener("input", () => { if (formProblem() === undefined) formError.set(""); });
 
@@ -239,11 +237,10 @@ export function mountActionWindows(host: Host) {
     question: bind(h("span"), "scheduleRemoveConfirm"), yes: bind(h("span"), "scheduleRemoveAccept"), class: "action-remove-ask", hidden: true,
   });
   const removeAsk = removeConfirm.root;
-  const scheduleCancel = actionButton({ label: bind(h("span"), "cancel") });
   const scheduleSave = actionButton({ type: "submit", tone: "primary", icon: "check", label: bind(h("span"), "save") });
   scheduleBody.append(
     repeatRow, dateRow, dayRow, timeRow, clockNote, flagRow, logNote, scheduleError.root,
-    h("div", { class: "action-footer" }, removeButton, removeAsk, h("span", { class: "action-spacer" }), scheduleCancel, scheduleSave));
+    h("div", { class: "action-footer" }, removeButton, removeAsk, h("span", { class: "action-spacer" }), scheduleSave));
 
   function weekday(day: number): string {
     // 7 January 2024 is a Sunday.
@@ -367,7 +364,6 @@ export function mountActionWindows(host: Host) {
     removing = false;
     finishSchedule(desktop.clearSchedule(scheduling.target.id, scheduling.action.id));
   });
-  scheduleCancel.addEventListener("click", () => scheduleOverlay.close());
 
   // ---- The result of a run: its state, what it printed, and Stop while it goes ----
   const runWindow = document.getElementById("action-run-window")!;
@@ -398,9 +394,8 @@ export function mountActionWindows(host: Host) {
     copy: () => desktop.copyText(run?.last?.output ?? ""),
   });
   track(() => copyOutput.setLabel(t("runCopyOutput")));
-  const closeButton = actionButton({ label: bind(h("span"), "close") });
   runBody.append(statusLine, outputBox, runNote.root,
-    h("div", { class: "action-footer" }, stopButton, h("span", { class: "action-spacer" }), copyOutput.root, closeButton));
+    h("div", { class: "action-footer" }, stopButton, h("span", { class: "action-spacer" }), copyOutput.root));
 
   function stopPolling(): void {
     if (run?.timer !== undefined) window.clearInterval(run.timer);
@@ -475,8 +470,8 @@ export function mountActionWindows(host: Host) {
     setText(runTitle, action.name);
     setText(runSubtitle, target.id === null ? t("thisDevice") : target.name);
     renderRun();
-    // The stop button shows after the first answer, so the focus starts on Close.
-    runOverlay.open(trigger, closeButton);
+    // The stop button shows after the first answer, so the focus starts on the close button of the window.
+    runOverlay.open(trigger, runClose);
     current.timer = window.setInterval(() => void readRun(current), runPoll);
     void readRun(current);
   }
@@ -492,7 +487,6 @@ export function mountActionWindows(host: Host) {
       renderRun();
     });
   });
-  closeButton.addEventListener("click", () => runOverlay.close());
 
   return {
     openForm,

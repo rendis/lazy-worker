@@ -1,5 +1,5 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "./desktop";
-import { collapse, fill, h, icon, note, setText } from "./dom";
+import { collapse, fill, h, note, setText } from "./dom";
 import { actionButton, confirmInline, iconButton, settingRow, tip } from "./ui";
 import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
@@ -208,9 +208,12 @@ export function mountModels(host: ModelsHost) {
   function render(): void {
     const models = host.models();
     if (models) {
-      const sum = (only: boolean) => kinds.filter(({ kind, needed }) => shown(kind) && (!only || isNeeded(kind, needed))).reduce((total, { kind }) => total + models[kind].bytes, 0);
-      setText(totalText, host.only ? fill(t("primerDownloadsTotal"), { total: size(sum(false)) }) : fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(sum(true)) }));
-      setText(downloadNeeded.querySelector("span")!, fill(t("meetingsDownloadNeededSize"), { size: size(sum(true)) }));
+      const sum = (only: boolean) => kinds.filter(({ kind, needed }) => shown(kind) && (!only || (isNeeded(kind, needed) && models[kind].status === "missing"))).reduce((total, { kind }) => total + models[kind].bytes, 0);
+      // What is still to download of what Meetings needs: a model that is ready or on its way no longer counts.
+      const need = sum(true);
+      setText(totalText, host.only ? fill(t("primerDownloadsTotal"), { total: size(sum(false)) })
+        : need > 0 ? fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(need) }) : fill(t("meetingsModelsTotalReady"), { total: size(sum(false)) }));
+      setText(downloadNeeded.querySelector("span")!, fill(t("meetingsDownloadNeededSize"), { size: size(need) }));
       const missing = kinds.some(({ kind, needed }) => isNeeded(kind, needed) && models[kind].status === "missing");
       setSlot(downloadNeeded, missing);
       downloadNeeded.disabled = !host.enabled();

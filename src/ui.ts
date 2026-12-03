@@ -56,6 +56,11 @@ export function actionButton(options: {
   return button;
 }
 
+/** Changes the tone of an `actionButton` that is on the page: the forward action of a flow is primary only while nothing blocks it. */
+export function setTone(button: HTMLElement, tone: "primary" | "secondary"): void {
+  button.classList.toggle("outline", tone !== "primary");
+}
+
 /** A link inside a sentence (`.text-link`): underlined words, never a way to run a command. `danger` is for a destructive one. */
 export function textLink(options: { label: Label | Child[]; tone?: "danger"; class?: string; attributes?: Attributes; onClick?: (event: MouseEvent) => void }): HTMLButtonElement {
   const link = h("button", { type: "button", class: classes("text-link", options.tone === "danger" && "danger-link", options.class), ...options.attributes },
@@ -287,11 +292,26 @@ export function notice(options: { text: Label; icon?: string; action?: HTMLEleme
  * What a place shows while it has nothing yet (`.empty-state`, style.css): an icon, a title, one sentence that says why,
  * and at most the one action that changes it. When the header of the view already offers that action, give none.
  */
-export function emptyState(options: { icon: string; title: Label; text?: Label; action?: HTMLElement; class?: string }): HTMLElement {
-  return h("div", { class: classes("empty-state", options.class) }, icon(options.icon),
+export function emptyState(options: { icon: string; title: Label; text?: Label; action?: HTMLElement; /** More below the action, for a place that asks for something, such as the locked vault. */ more?: Child[]; class?: string; attributes?: Attributes }): HTMLElement {
+  return h("div", { class: classes("empty-state", options.class), ...options.attributes }, icon(options.icon),
     typeof options.title === "string" ? h("h2", {}, options.title) : options.title,
     options.text === undefined ? undefined : typeof options.text === "string" ? h("p", { class: "setting-note" }, options.text) : options.text,
-    options.action);
+    options.action, ...(options.more ?? []));
+}
+
+/**
+ * The title that a summary proposes (`.suggest-bar`, style.css): a sparkle, the proposal, and its Accept and Edit. The person
+ * answers; nothing renames a meeting by itself. `before` goes between the proposal and the buttons (the field that Edit asks
+ * in place), `after` at the end (its Save).
+ */
+export function suggestionBar(options: { accept: Label; edit: Label; before?: Child[]; after?: Child[]; class?: string }): {
+  root: HTMLElement; text: HTMLElement; accept: HTMLButtonElement; edit: HTMLButtonElement;
+} {
+  const text = h("span", { class: "suggest-text" });
+  const accept = actionButton({ icon: "check", label: options.accept, tone: "primary" });
+  const edit = actionButton({ icon: "pencil", label: options.edit });
+  const root = h("div", { class: classes("suggest-bar", options.class), role: "status" }, icon("sparkles"), text, ...(options.before ?? []), accept, edit, ...(options.after ?? []));
+  return { root, text, accept, edit };
 }
 
 // --- Fields and controls -------------------------------------------------------------------------------------------------
