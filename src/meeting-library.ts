@@ -44,7 +44,10 @@ type View =
   | { kind: "meeting"; id: string }
   | { kind: "live" };
 
-const STORE = { open: "lazy-worker-meetings-open", folded: "lazy-worker-meetings-folded", sort: "lazy-worker-meetings-sort", column: "lazy-worker-meetings-column" };
+const STORE = { open: "lazy-worker-meetings-open", folded: "lazy-worker-meetings-folded", sort: "lazy-worker-meetings-sort", column: "lazy-worker-meetings-column", width: "lazy-worker-meetings-column-width" };
+/** Pixels of the side column: what a drag may give it, its first width, and one arrow key. The main area keeps `MAIN_ROOM`. */
+const COLUMN = { min: 220, max: 420, fallback: 260, step: 16 } as const;
+const MAIN_ROOM = 420;
 const POLL_MS = 3000;
 const SEARCH_DELAY = 250;
 const DRAG_PIXELS = 5;
@@ -665,7 +668,59 @@ export function mountLibrary(host: Host) {
     },
   });
   const main = h("div", { class: "lib-main" }, reopenBox.root, content, host.live.root, doc.root);
-  const root = h("div", { class: "lib" }, column, main, lockScreen);
+  // The edge between the column and the main area: a drag, a double click (back to the first width) or the arrow keys
+  // set the width of the column, within limits, and it is kept. Only the width is stored, never content.
+  const resizer = h("div", {
+    class: "lib-resizer", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "lib-column",
+    "aria-valuemin": String(COLUMN.min), "aria-valuemax": String(COLUMN.max),
+  });
+  const root = h("div", { class: "lib" }, column, resizer, main, lockScreen);
+  let columnWidth: number = stored<number>(STORE.width, COLUMN.fallback);
+  /** The width the column can have now: the limits, and room for the main area in a small window. */
+  function fit(width: number): number {
+    const room = root.clientWidth > 0 ? root.clientWidth - MAIN_ROOM : COLUMN.max;
+    return Math.round(Math.max(COLUMN.min, Math.min(COLUMN.max, room, Number.isFinite(width) ? width : COLUMN.fallback)));
+  }
+  function drawWidth(): void {
+    const shown = fit(columnWidth);
+    root.style.setProperty("--lib-column-width", `${shown}px`);
+    resizer.setAttribute("aria-valuenow", String(shown));
+  }
+  function setWidth(width: number, keep: boolean): void {
+    columnWidth = fit(width);
+    drawWidth();
+    if (keep) store(STORE.width, columnWidth);
+  }
+  resizer.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    resizer.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const start = fit(columnWidth);
+    // While the edge follows the pointer, the grid does not animate: the column must stay under the finger.
+    root.toggleAttribute("data-resizing", true);
+    const move = (moved: PointerEvent): void => setWidth(start + moved.clientX - startX, false);
+    const end = (): void => {
+      root.removeAttribute("data-resizing");
+      resizer.removeEventListener("pointermove", move);
+      store(STORE.width, columnWidth);
+    };
+    resizer.addEventListener("pointermove", move);
+    resizer.addEventListener("pointerup", end, { once: true });
+    resizer.addEventListener("pointercancel", end, { once: true });
+  });
+  resizer.addEventListener("dblclick", () => setWidth(COLUMN.fallback, true));
+  resizer.addEventListener("keydown", event => {
+    const by: Record<string, number> = { ArrowLeft: -COLUMN.step, ArrowRight: COLUMN.step };
+    if (event.key in by) setWidth(fit(columnWidth) + by[event.key], true);
+    else if (event.key === "Home") setWidth(COLUMN.min, true);
+    else if (event.key === "End") setWidth(COLUMN.max, true);
+    else return;
+    event.preventDefault();
+  });
+  new ResizeObserver(drawWidth).observe(root);
+  drawWidth();
+  track(() => resizer.setAttribute("aria-label", t("libColumnResize")));
 
   /** Opens or closes the left column: the grid animates it (`--motion-move`), and a closed column takes no focus. */
   function drawColumnState(): void {
