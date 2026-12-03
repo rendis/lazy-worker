@@ -2085,8 +2085,13 @@ label.settings-title { cursor: pointer; }
   padding: 12px 8px 0;
   border-top: 1px solid var(--hairline);
 }
-.home-quick-hint { min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.4; }
-.home-quick[data-empty] .quick-start-actions { display: none; }
+.home-quick-hint { display: grid; min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.4; }
+/* The two lines and the actions keep their places and fade, so a mark of the bolt never moves the foot. */
+.home-quick-hint > span { grid-area: 1 / 1; align-self: center; transition: opacity var(--motion-fade-in) ease, visibility 0s; }
+.home-quick:not([data-empty]) .home-quick-none,
+.home-quick[data-empty] .home-quick-marked { opacity: 0; visibility: hidden; transition: opacity var(--motion-fade-out) ease, visibility 0s var(--motion-fade-out); }
+.home-quick .quick-start-actions { transition: width var(--action-morph), opacity var(--motion-fade-in) ease, visibility 0s; }
+.home-quick[data-empty] .quick-start-actions { opacity: 0; visibility: hidden; transition: width var(--action-morph), opacity var(--motion-fade-out) ease, visibility 0s var(--motion-fade-out); }
 .home-tools { margin-bottom: 12px; }
 
 /* The one primary action of Inicio, on the title line. */

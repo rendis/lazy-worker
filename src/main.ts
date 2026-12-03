@@ -66,7 +66,6 @@ mountSegments();
 mountTools();
 const home = mountHome(() => renderIcons());
 const homeQuick = document.getElementById("home-quick")!;
-const homeQuickHint = document.getElementById("home-quick-hint")!;
 mountPassThroughCard();
 function renderIcons(): void {
   createIcons({
@@ -746,8 +745,7 @@ function renderControls(): void {
   // With no tool marked for Quick start, Inicio says how to mark one instead of showing a button that cannot start anything.
   const noneMarked = !tools.some(({ id }) => preferences.quickStart[id]) && !proxy.hasQuickStart();
   homeQuick.toggleAttribute("data-empty", noneMarked);
-  homeQuickHint.dataset.text = noneMarked ? "homeQuickStartEmpty" : "homeQuickStartHint";
-  setText(homeQuickHint, translate(noneMarked ? "homeQuickStartEmpty" : "homeQuickStartHint"));
+  element("quick-start-actions").inert = noneMarked;
   if (!workerAction?.keepQuickStartLayout) {
     const canStartSelected = !unavailable &&
       (tools.some(({ id }) => preferences.quickStart[id] && canChangeTool(id, true)) || proxy.hasQuickStart());
