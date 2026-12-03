@@ -1358,7 +1358,6 @@ label.settings-title { cursor: pointer; }
 /* The power, status, and timer belong to the server role. */
 [data-module-view="proxy"][data-role="client"] .module-actions,
 [data-module-view="proxy"][data-role="client"] .module-actions * { visibility: hidden; }
-.proxy-role { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding-bottom: 12px; border-bottom: 1px solid var(--hairline); }
 /* A choice with an icon and a word keeps the two on one line. */
 .segment-icons label > span { display: inline-flex; align-items: center; gap: 6px; }
 .segment-icons .lucide { width: 15px; height: 15px; }
@@ -2030,7 +2029,8 @@ label.settings-title { cursor: pointer; }
 .home-stat-foot { grid-area: foot; min-height: 1.4em; color: var(--secondary); font-size: var(--text-xs); }
 
 .home-card-title { margin: 0; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
-.home-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+/* A card title starts where the text of its rows starts, the same in every card. */
+.home-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding-inline: 8px; }
 .home-more { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--secondary); font-size: var(--text-xs); }
 .home-more:hover { color: var(--text); }
 .home-more .lucide { width: 14px; height: 14px; }
@@ -2134,7 +2134,7 @@ label.settings-title { cursor: pointer; }
 .home-row:hover + .home-row { box-shadow: none; }
 .home-row .lucide { width: 16px; height: 16px; color: var(--secondary); }
 .home-row-name { display: block; min-width: 0; }
-.home-row-title { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.home-row-title { display: block; overflow: hidden; font-size: var(--text-m); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .home-row-meta { color: var(--secondary); font-size: var(--text-xs); white-space: nowrap; }
 .home-row-num { justify-self: end; font-variant-numeric: tabular-nums; }
 .home-row-tasks { justify-self: end; }
@@ -2180,8 +2180,6 @@ label.settings-title { cursor: pointer; }
 /* AI proxy: servers and client tools stand as cards like the tools in Tools. A card opens its settings in the modal. */
 .proxy-cards { --catalog-power-size: 34px; margin-top: 10px; }
 .proxy-card .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
-.proxy-built-in { grid-area: pin; z-index: 2; justify-self: end; }
-.proxy-built-in[data-tip]::after { right: -4px; left: auto; }
 .proxy-card-line { grid-area: status; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
 /* The port comes first: the status after it keeps room for its longest word, so the line never shifts. */
 .proxy-card-port { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -2200,26 +2198,6 @@ label.settings-title { cursor: pointer; }
 /* A card whose state shows its tip rises over the cards after it. */
 .proxy-card-open { grid-area: power; z-index: 2; justify-self: end; }
 .proxy-card[data-missing] .tool-name { opacity: .55; }
-.proxy-add-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 112px;
-  padding: 14px;
-  border: 1px dashed var(--line);
-  border-radius: 14px;
-  background: transparent;
-  color: var(--secondary);
-  font-size: 14px;
-  font-weight: 620;
-  transition: border-color .2s ease, color .2s ease, background-color .2s ease;
-}
-.proxy-add-card .lucide { width: 22px; height: 22px; }
-.proxy-add-card:hover:enabled { border-color: var(--secondary); background: var(--glass); color: var(--text); }
-.proxy-add-card:disabled { opacity: .6; }
 .proxy-modal {
   grid-template-rows: auto minmax(0, 1fr);
   width: min(560px, 100%);
@@ -2368,17 +2346,10 @@ label.settings-title { cursor: pointer; }
 }
 .provider-add .lucide { width: 16px; height: 16px; }
 /* The groups of the view are one level under its title, as in Meetings. */
-[data-module-view="proxy"] .section-label { margin-block-start: 22px; color: var(--text); font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-.proxy-share-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap; }
-.proxy-share-head .section-label { margin-block-end: 2px; }
 /* What Shared internet does, in full: its card grows a line rather than cut it. */
 #proxy-passthrough-card .proxy-card-about { white-space: normal; }
-.proxy-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
-.proxy-legend > span { display: inline-flex; align-items: center; gap: 6px; }
-.proxy-legend .lucide { flex: none; width: 14px; height: 14px; }
 
 /* The window that adds a provider: groups of rows under a search, which scroll inside the window. */
-.provider-add-window { width: min(520px, 100%); }
 .provider-add-list { min-height: 0; padding: 0 4px 12px 0; overflow: hidden auto; border-top: 1px solid var(--hairline); }
 .provider-group[hidden], .provider-row[hidden], .provider-no-match[hidden] { display: none; }
 .provider-group-title { margin: 14px 2px 4px; color: var(--secondary); font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
@@ -2401,7 +2372,6 @@ label.settings-title { cursor: pointer; }
 }
 .provider-row:hover:enabled { background: var(--track); }
 .provider-row:disabled { opacity: .55; cursor: default; }
-.provider-row-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 9px; background: var(--glass); }
 .provider-row-icon :is(.lucide, .brand-icon) { width: 17px; height: 17px; }
 .provider-row-icon .lucide { color: var(--secondary); }
 .provider-row-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
@@ -2410,23 +2380,6 @@ label.settings-title { cursor: pointer; }
 .provider-row > .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 
 /* A provider server card: its template in the corner, the port and state, and one short line. */
-.provider-tag {
-  /* One line with an ellipsis. The wrapper's tip has the full plan name. */
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--secondary);
-  font-size: 11px;
-  font-weight: 650;
-  line-height: 1.35;
-  text-align: center;
-}
-.provider-tag-wrap { grid-area: pin; justify-self: end; min-width: 0; max-width: 11em; }
 .provider-card-note { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .provider-card-note[data-warning] { color: var(--pending-color); }
 .provider-power { grid-area: power; z-index: 2; justify-self: end; }
@@ -2649,7 +2602,10 @@ label.settings-title { cursor: pointer; }
 }
 .bell-count[hidden] { display: none; }
 
-.bell-window { grid-template-rows: auto minmax(0, 1fr) auto; width: min(560px, 100%); }
+/* The bell window takes the height of its list, up to a limit, so a short list leaves no empty box. */
+.bell-window { grid-template-rows: auto minmax(0, 1fr) auto; width: min(560px, 100%); height: auto; max-height: min(520px, 100%); }
+.bell-row .bell-go { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.bell-row .bell-go[data-none] { visibility: hidden; }
 .bell-body { min-height: 0; overflow: hidden auto; border-top: 1px solid var(--hairline); }
 .bell-list { margin: 0; padding: 0; list-style: none; }
 .bell-list li { border-bottom: 1px solid var(--hairline); }
@@ -2842,87 +2798,11 @@ label.settings-title { cursor: pointer; }
 .copy-line { overflow: hidden; color: var(--secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .proxy-command-main > code[data-muted] { color: var(--secondary); }
 
-/* A client card keeps one size: its name, the chip of its route, one status line, then Quick start, copy, and Open. */
-.tool-catalog > .proxy-app-card {
-  grid-template-areas:
-    "name name name"
-    "chip chip chip"
-    "status status status"
-    "include . power";
-  gap: 8px;
-}
-.route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
-.route-chip-tip { display: block; }
-.route-chip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  transition: border-color .16s ease;
-}
-.route-chip:hover:enabled, .route-chip[aria-expanded="true"] { border-color: var(--secondary); }
-.route-chip:disabled { color: var(--secondary); }
-.route-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--secondary); transition: background-color var(--selection-duration) var(--selection-easing); }
-.route-chip-dot[data-state="ok"] { background: var(--online); }
-.route-chip-dot[data-state="warning"] { background: var(--pending-color); }
-.route-chip-text { flex: 1; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-.route-chip > .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
-.route-chip[aria-expanded="true"] > .lucide { transform: rotate(180deg); }
-/* The route list of one card, in its own window. The list scrolls inside, so a long one never makes the panel scroll. */
-.route-window { grid-template-rows: auto auto minmax(0, 1fr); width: min(460px, 100%); }
-.route-window > .setting-note { margin-top: -6px; }
-.route-window-body { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -6px; padding-inline: 6px; }
-.route-window-body .route-list { padding: 0; border: 0; }
-.route-window-body .route-options { padding-inline-start: 0; }
-.route-window-body .route-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); }
-.route-window-body .route-heading { padding-inline-start: 10px; color: var(--secondary); font-size: 12px; }
-.route-window-body .route-option { gap: 8px; min-height: 32px; padding: 4px 8px; }
-.route-window-body .route-hint { max-width: 22ch; font-size: 12px; }
-.route-power-tip[hidden] { display: none; }
-.route-line:has(> .route-power-tip[hidden]) { grid-template-columns: minmax(0, 1fr); }
-/* One line, always there. A long one ends with an ellipsis, and its tip says it in full. */
-.proxy-card-status-tip { grid-area: status; position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 18px; pointer-events: none; }
-.proxy-card-status-tip[data-tip] { z-index: 3; pointer-events: auto; }
-.proxy-card-status-tip[data-tip]::after { right: auto; left: 0; }
-.proxy-app-card:has(.proxy-card-status-tip:is(:hover, :focus-visible)) { z-index: 4; }
-.proxy-card-status-tip > .lucide { display: none; flex: none; width: 14px; height: 14px; color: var(--pending-color); }
-.proxy-card-status-tip[data-warning] > .lucide { display: block; }
-.proxy-card-status { min-width: 0; overflow: hidden; color: var(--secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.proxy-card-status-tip[data-warning] .proxy-card-status { color: var(--pending-color); }
-.proxy-card-actions { grid-area: power; position: relative; z-index: 2; display: flex; align-items: center; justify-self: end; gap: 8px; }
-.proxy-card-actions .icon-button { width: 32px; height: 30px; border: 1px solid var(--line); }
-.proxy-card-actions .proxy-card-open { grid-area: auto; }
 .route-models-row { grid-template-columns: 20px minmax(0, 1fr); align-items: start; }
 .route-models-row > .lucide { margin-top: 2px; }
 
-/* With no server anywhere, a banner over the cards says how to get one. */
-.proxy-empty-banner {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--glass);
-}
-.proxy-empty-art { display: flex; align-items: flex-end; gap: 2px; padding-inline-end: 16px; border-inline-end: 1px solid var(--line); color: var(--secondary); }
-.proxy-empty-art .lucide { width: 26px; height: 26px; }
-.proxy-empty-art .lucide + .lucide { width: 20px; height: 20px; }
-.proxy-empty-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
-.proxy-empty-text strong { font-size: 15px; }
-.proxy-empty-actions { display: flex; flex: none; gap: 8px; }
 .access-action.outline { border: 1px solid var(--choice); background: transparent; color: var(--choice); }
 .access-action.outline:hover:enabled { background: var(--glass); }
-@media (max-width: 760px) { .proxy-empty-banner { flex-wrap: wrap; } .proxy-empty-art { display: none; } }
 
 #proxy-passthrough-card .provider-card-note, .provider-card .provider-card-note { min-height: 1.3em; }
 /* In the list, a check mark and Test again take room only when they have something to say. */
@@ -2935,7 +2815,8 @@ label.settings-title { cursor: pointer; }
 
 /* Despierto: one view with a card for each module, Keep awake and Appear active, each with its own status, timer,
    Quick start and power in its head. The ring shows how much of a timer is left, or a full ring while it runs. */
-.awake { display: grid; gap: var(--space-m); max-width: 860px; }
+/* The two cards stand side by side when the view has room for both, else one under the other. */
+.awake { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 780px), 1fr)); align-items: start; gap: var(--space-m); }
 .awake-card {
   position: relative;
   display: grid;
@@ -2953,7 +2834,8 @@ label.settings-title { cursor: pointer; }
 .awake-card-name h2 { margin: 0; font-family: var(--font-serif); font-size: 20px; font-weight: 500; letter-spacing: -.01em; }
 .awake-card-name p { margin: 2px 0 0; color: var(--secondary); font-size: var(--text-s); }
 .awake-card-head .module-actions { gap: 12px; }
-.awake-ring { position: absolute; top: 70px; right: 22px; display: grid; place-items: center; width: 108px; height: 108px; pointer-events: none; }
+.awake-hero { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 20px; padding-block: 4px 6px; }
+.awake-ring { position: relative; display: grid; place-items: center; width: 104px; height: 104px; pointer-events: none; }
 .awake-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .awake-ring circle { fill: none; stroke-width: 7; stroke-linecap: round; }
 .awake-ring-track { stroke: var(--track); }
@@ -2961,6 +2843,4 @@ label.settings-title { cursor: pointer; }
 .awake-ring-time { margin-top: 4px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .awake-ring-word { margin-top: -26px; color: var(--secondary); font-size: var(--text-xs); }
 .awake-ring[data-mode="off"] .awake-ring-time { color: var(--secondary); }
-/* The form leaves room at the right for the ring beside its first rows. */
-.awake-card[data-tool-card="caffeinate"] #caffeinate-run-for { padding-right: 136px; min-height: 112px; }
 .awake-ring[data-mode="off"] .awake-ring-arc { opacity: 0; }

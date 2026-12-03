@@ -1,0 +1,202 @@
+/* Apps de IA (src/proxy.ts, src/providers.ts). One layer of glass: the apps are cards that share the width of the view,
+   what a person shares is one card of rows parted by hairlines, and nothing sits in a box inside another box. */
+
+/* The two tabs: one strip under the header, with no line and no note beside it. The header says what each tab is for. */
+.proxy-role { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-block-end: var(--space-m); }
+
+/* ---- Open my apps: one card for each app, in as many columns as fit ------------------------------------------------ */
+/* `--proxy-columns` comes from `balance` in src/proxy.ts, so a row is never left with one card on its own. */
+.proxy-apps { grid-template-columns: var(--proxy-columns, repeat(auto-fit, minmax(230px, 1fr))); justify-content: stretch; margin-top: 0; }
+.tool-catalog > .proxy-app-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name name"
+    "sub sub"
+    "chip chip"
+    "status actions";
+  gap: 4px 10px;
+  padding: 16px 16px 14px;
+}
+.proxy-app-card .tool-name { grid-area: name; }
+.proxy-card-sub { grid-area: sub; margin: -2px 0 8px 28px; color: var(--secondary); font-size: var(--text-xs); }
+.route-chip-wrap { grid-area: chip; position: relative; z-index: 2; min-width: 0; }
+.route-chip-tip { display: block; }
+/* Where it goes: a line of text with its dot and a chevron, not a box. */
+.route-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-s);
+  font-weight: 560;
+}
+.route-chip:hover:enabled .route-chip-text, .route-chip[aria-expanded="true"] .route-chip-text { text-decoration: underline; text-underline-offset: 3px; }
+.route-chip:disabled { color: var(--secondary); }
+.route-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--secondary); transition: background-color var(--selection-duration) var(--selection-easing); }
+.route-chip-dot[data-state="ok"] { background: var(--online); }
+.route-chip-dot[data-state="warning"] { background: var(--pending-color); }
+.route-chip-text { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.route-chip > .lucide { flex: none; width: 14px; height: 14px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
+/* One line of the card says what keeps it from opening, or how it opens. It keeps two lines of room, so every card has one height. */
+.proxy-card-status-tip { grid-area: status; position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 2.7em; pointer-events: none; }
+.proxy-card-status-tip[data-tip] { z-index: 3; pointer-events: auto; }
+.proxy-card-status-tip[data-tip]::after { right: auto; left: 0; }
+.proxy-app-card:has(.proxy-card-status-tip:is(:hover, :focus-visible)) { z-index: 4; }
+.proxy-card-status-tip > .lucide { display: none; flex: none; width: 14px; height: 14px; color: var(--pending-color); }
+.proxy-card-status-tip[data-warning] > .lucide { display: block; }
+.proxy-card-status {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--secondary);
+  font-size: var(--text-s);
+  line-height: 1.35;
+}
+.proxy-card-status-tip[data-warning] .proxy-card-status { color: var(--pending-color); }
+.proxy-card-actions { grid-area: actions; position: relative; z-index: 2; display: flex; align-items: center; justify-self: end; gap: 8px; }
+.proxy-card-actions .icon-button { width: 32px; height: 30px; border: 0; }
+.proxy-card-actions .proxy-card-open { grid-area: auto; }
+/* Reopen quits an app: it is outlined, and Open stays the one filled action. */
+.open-button[data-action="reopen"] { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.open-button[data-action="reopen"]:hover:enabled { background: var(--track); }
+
+/* Another app: a line of text after the cards, not a card of its own. */
+.proxy-add-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: var(--space-l) 2px 0;
+  padding: 4px 2px;
+  text-decoration: none;
+}
+.proxy-add-card .lucide { width: 16px; height: 16px; }
+.proxy-add-card:hover:enabled { color: var(--text); }
+.proxy-add-card:disabled { opacity: .6; }
+
+/* With no service anywhere, a thin amber notice under the apps says how to get one. */
+.proxy-empty-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: var(--space-l);
+  padding: 7px 8px 7px 14px;
+  border: 1px solid var(--pending-border);
+  border-radius: var(--radius-l);
+  background: var(--pending-wash);
+}
+.proxy-empty-banner > .lucide { flex: none; width: 16px; height: 16px; color: var(--pending-color); }
+.proxy-empty-text { flex: 1; min-width: 0; margin: 0; font-size: var(--text-s); line-height: 1.35; }
+.proxy-empty-text span { color: var(--secondary); }
+.proxy-empty-actions { display: flex; flex: none; gap: var(--space-s); }
+@media (max-width: 900px) { .proxy-empty-banner { flex-wrap: wrap; } }
+
+/* ---- Share: one card of rows ---------------------------------------------------------------------------------------- */
+.proxy-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; margin: 0 4px var(--space-s); }
+.proxy-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.proxy-legend .lucide { flex: none; width: 14px; height: 14px; }
+.proxy-rows {
+  --catalog-power-size: 34px;
+  position: relative;
+  display: grid;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-xl);
+  background: var(--paper), var(--glass);
+  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
+}
+/* Each row: its name, what it says, how long it has been on, Quick start, and power, always in the same columns. */
+.proxy-rows > .tool-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 1.7fr) var(--session-width, 9ch) 44px var(--catalog-power-size, 34px);
+  grid-template-areas: "name status timer include power";
+  align-items: center;
+  gap: var(--space-m) 14px;
+  padding: 14px 22px;
+  transition: background-color var(--motion-fast) ease;
+}
+.proxy-rows > .tool-row:first-child { border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+.proxy-rows > .tool-row:last-child { border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
+.proxy-rows > .tool-row:only-child { border-radius: var(--radius-xl); }
+.proxy-rows > .tool-row + .tool-row { border-top: 1px solid var(--hairline); }
+.proxy-rows > .tool-row:hover { background: var(--track); }
+.proxy-rows .tool-name { grid-area: name; font-size: var(--text-l); }
+.proxy-rows .tool-name .lucide, .proxy-rows .tool-name .brand-icon { flex: none; }
+.proxy-rows .proxy-card-line { grid-area: status; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.proxy-rows .proxy-card-about { white-space: normal; }
+.proxy-rows .provider-card-note { flex-basis: auto; max-width: 100%; }
+.proxy-rows .catalog-switch { grid-area: include; justify-self: start; }
+.proxy-rows .catalog-power, .proxy-rows .provider-power { grid-area: power; justify-self: end; }
+.proxy-rows > .session-timer { grid-area: timer; justify-self: end; }
+.proxy-built-in { z-index: 2; flex: none; }
+.proxy-built-in[data-tip]::after { left: -4px; right: auto; }
+/* The plan of a provider, beside its name: gray text, with its full name in the tip. */
+.provider-tag-wrap { flex: none; min-width: 0; max-width: 11em; z-index: 2; }
+.provider-tag {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: var(--text-xs);
+  font-weight: 560;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 860px) {
+  .proxy-rows > .tool-row {
+    grid-template-columns: minmax(0, 1fr) auto 44px var(--catalog-power-size, 34px);
+    grid-template-areas: "name timer include power" "status status status status";
+    padding-inline: 16px;
+  }
+}
+
+/* ---- The windows of this view share one width ---------------------------------------------------------------------- */
+.proxy-modal, .route-window, .provider-add-window { width: min(560px, 100%); }
+/* The action of a window stays in view while its content scrolls. */
+.proxy-modal-footer { position: sticky; bottom: 0; z-index: 2; margin-top: var(--space-s); padding-bottom: 2px; background: var(--panel); }
+.proxy-modal-body { padding-bottom: 0; }
+/* The route of an app, first row of its window: its words, and the connection it uses as a link. */
+.route-link { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; text-decoration: none; }
+.route-link-text { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.route-link .lucide { flex: none; width: 14px; height: 14px; }
+.route-link:hover:enabled .route-link-text { text-decoration: underline; text-underline-offset: 3px; }
+.route-link:disabled { cursor: default; }
+/* The list of providers: a row, not a tile in a row. */
+.provider-row-icon { display: grid; flex: none; place-items: center; width: 28px; height: 28px; }
+
+/* The route list of an app, in its window. */
+.route-window { grid-template-rows: auto auto minmax(0, 1fr); }
+.route-window > .setting-note { margin-top: -6px; }
+.route-window-body { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -6px; padding-inline: 6px; }
+.route-window-body .route-list { padding: 0; border: 0; }
+.route-window-body .route-options { padding-inline-start: 0; }
+.route-window-body .route-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); }
+.route-window-body .route-heading { padding-inline-start: 10px; color: var(--secondary); font-size: var(--text-xs); }
+.route-window-body .route-option { gap: 8px; min-height: 32px; padding: 4px 8px; }
+.route-window-body .route-hint { max-width: 22ch; font-size: var(--text-xs); }
+.route-power-tip[hidden] { display: none; }
+.route-line:has(> .route-power-tip[hidden]) { grid-template-columns: minmax(0, 1fr); }
+
+/* The requests: a header names the columns, and the list says why it is empty. */
+.proxy-log-head {
+  display: grid;
+  grid-template-columns: 8em 9em minmax(0, 1fr) auto;
+  gap: 14px;
+  padding: 0 10px 0 0;
+  color: var(--secondary);
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+.proxy-log-head[hidden] { display: none; }
+.proxy-log-window { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+
+.provider-empty { margin: var(--space-m) 4px 0; }

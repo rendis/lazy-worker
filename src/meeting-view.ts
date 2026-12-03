@@ -2,7 +2,7 @@ import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { collapse, fill, h, icon, labels, setAttribute, setText, tipped } from "./dom";
 import {
-  ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
+  ago, appName, clock, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
 import { tabset } from "./tabs";
 import { messages, type Language, type Message } from "./messages";
@@ -11,8 +11,10 @@ import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./me
 
 /**
  * The live view of the panel (storytelling section 6): the transcript on the left, the running summary on the right
- * and the person's notes as its other tab, and a divider to drag between them. The panes take the height that is
- * left under the header (`fit`), so nothing here needs the page to scroll: each pane scrolls inside itself. It shows in the Reuniones tab while a meeting
+ * and the person's notes as its other tab, and a divider to drag between them. The panes fill the height of the area
+ * by layout (a flex column, no measured height), so nothing here needs the page to scroll: each pane scrolls inside itself.
+ * The recording capsule (time, pause, Mark, floating window) is not in this view: the Meetings header carries it on its
+ * title line, and the meeting's title and source line replace the view's title and description there. It shows in the Reuniones tab while a meeting
  * runs ("En curso"), and it never exists in a window that controls another device: a remote window gets no live text
  * (`getMeetingLive` is Local-only).
  *
@@ -29,6 +31,8 @@ type Host = {
   fail(error: unknown): void;
   /** What the preview reads as the recording (the browser preview has no app). */
   previewRecording?: () => Promise<LiveRecording | null>;
+  /** The words of the view header while a recording shows: the title of the meeting, and the program and microphone under it. `null` when it stops showing. */
+  headline?(words: { title: string; source: string } | null): void;
 };
 
 const SPLIT_KEY = "lazy-worker-live-split";
@@ -67,12 +71,11 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   let notesDirty = false;
   let markedUntil = 0;
 
-  // --- The top line ------------------------------------------------------------------------------------------------
+  // --- The capsule -------------------------------------------------------------------------------------------------
 
   const dot = h("span", { class: "live-dot", "aria-hidden": "true" });
   const timer = h("time", { class: "live-time" });
-  const word = h("strong", {});
-  const title = h("span", { class: "live-title", role: "status" }, dot, word, h("span", { class: "live-sep", "aria-hidden": "true" }, "·"), timer);
+  const title = h("span", { class: "live-title", role: "status" }, dot, timer);
 
   /** A button with an icon and a word, as the header actions of the app draw them. */
   function action(glyph: string, key: Message, run: () => Promise<void>, kind = ""): { root: HTMLButtonElement; word: HTMLElement } {
@@ -87,6 +90,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   /** The words of a button that says more in its tip: a hover or the keyboard focus opens it. */
   const withTip = (button: HTMLElement, key: Message) => h("span", { class: "tip", "data-tip-text": key }, button);
 
+  // The words of Mark are its tip and its label: in the capsule it is an icon, as pause and the window are.
   const mark = action("bookmark", "liveMarkWord", async () => {
     await bridge.mark();
     model.mark(Math.round(seconds() * 1000));
@@ -108,8 +112,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     bridge.show().catch((error: unknown) => host.fail(error));
   });
   const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
-  const capsule = h("div", { class: "live-capsule" }, title, h("span", { class: "live-actions" }, pauseTip, withTip(mark.root, "liveMark"), windowTip));
-  const top = h("div", { class: "live-top" }, capsule);
+  mark.root.classList.add("live-mark");
+  const capsule = h("div", { class: "live-capsule", hidden: true }, title, h("span", { class: "live-actions" }, pauseTip, withTip(mark.root, "liveMark"), windowTip));
+  /** The title that the person accepted or typed while the recording runs: the vault has it, the recording does not carry it. */
+  let liveTitle: string | null = null;
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestText = h("span", { class: "live-suggest-text" });
@@ -125,6 +131,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const settle = (value: string) => {
     if (!model.meeting) return;
     settledTitle = model.recording?.suggestedTitle ?? null;
+    liveTitle = value;
     editingTitle = false;
     bridge.setTitle(model.meeting, value).then(() => poll()).catch((error: unknown) => host.fail(error));
     render();
@@ -177,7 +184,20 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
   const original = originalToggle(model, t);
   // The first time an unnamed voice shows, one line says how to name it. It goes once the person opens a name.
-  const nameHint = collapse(h("p", { class: "setting-note live-name-hint" }, icon("info"), bind(h("span"), "liveNameHint")));
+  const hintDismiss = bind(h("button", { type: "button", class: "icon-button live-hint-dismiss" }, icon("x")), "liveHintDismiss", "aria-label");
+  const nameHint = collapse(h("p", { class: "setting-note live-name-hint" }, icon("info"), bind(h("span"), "liveNameHint"), tipped(hintDismiss, t("liveHintDismiss"))));
+  const rememberHint = () => {
+    hintSeen = true;
+    try {
+      localStorage.setItem(HINT_KEY, "1");
+    } catch {
+      // Without storage the line shows again next time.
+    }
+  };
+  hintDismiss.addEventListener("click", () => {
+    rememberHint();
+    nameHint.set(false);
+  });
   const left = h("section", { class: "live-pane", "aria-labelledby": "live-transcript-title" },
     h("div", { class: "live-pane-head" }, bind(h("h2", { id: "live-transcript-title" }), "liveTranscript"), original.root), nameHint.root, scroll, h("div", { class: "live-footer" }, listening, audioSettings, screenBox.root));
 
@@ -225,7 +245,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const divider = h("div", { class: "live-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0" });
   bind(divider, "liveDivider", "aria-label");
   const panes = h("div", { class: "live-panes" }, left, divider, right);
-  const root = h("div", { class: "live", hidden: true }, top, suggestBox.root, panes);
+  const root = h("div", { class: "live", hidden: true }, suggestBox.root, panes);
   bind(root, "liveInProgress", "aria-label");
 
   let split = savedSplit();
@@ -265,18 +285,6 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     place(split + step, true);
   });
 
-  // The panes take the height that is left in the window under their top edge, so the page never scrolls for them.
-  function fit(): void {
-    if (root.hidden) return;
-    // The area that scrolls around the live view (the library's main area, or `main`) ends where the panes must end.
-    const area = root.closest<HTMLElement>(".lib-main") ?? document.querySelector("main") ?? document.documentElement;
-    const space = Math.min(window.innerHeight, area.getBoundingClientRect().bottom) - panes.getBoundingClientRect().top - (parseFloat(getComputedStyle(area).paddingBottom) || 0);
-    panes.style.setProperty("--live-height", `${Math.max(320, Math.floor(space))}px`);
-  }
-  window.addEventListener("resize", fit);
-  new ResizeObserver(fit).observe(top);
-  new ResizeObserver(fit).observe(suggestBox.root);
-
   // The list follows the newest turn unless the person scrolls back; it follows again when they stop touching it.
   let following = true;
   let touched = 0;
@@ -302,8 +310,12 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   function render(): void {
     if (!shown) return;
     const recording = model.recording;
-    setText(word, t("liveInProgress"));
     setText(timer, clock(seconds()));
+    // The header says which meeting this is and what it listens to; the capsule says it runs.
+    host.headline?.({
+      title: meetingTitle({ title: liveTitle ?? "", titleAuto: liveTitle === null, app: recording?.app ?? null }, t),
+      source: [appName(recording?.app) ?? t("liveFollowingAll"), recording?.input ? fill(t("liveMicrophone"), { name: recording.input }) : ""].filter(Boolean).join(" · "),
+    });
     root.dataset.paused = String(!!recording?.paused);
     original.draw();
     drawTranscript(model.turns, {
@@ -311,12 +323,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       onVoice: (turn, head) => {
         const voice = turn.speaker;
         if (!voice || !model.meeting) return;
-        hintSeen = true;
-        try {
-          localStorage.setItem(HINT_KEY, "1");
-        } catch {
-          // Without storage the line shows again next time.
-        }
+        rememberHint();
         voices.open(head, {
           meeting: model.meeting, voice, label: speakerName(voice, t, model.names), name: model.names.get(voice) ?? null,
           proposal: model.proposals.get(voice) ?? null, quotes: quotesOf(model.settledTurns, voice),
@@ -369,6 +376,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     pauseButton.setAttribute("aria-label", pauseWords);
     pauseTip.dataset.tip = pauseWords;
     setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
+    mark.root.setAttribute("aria-label", mark.word.textContent ?? "");
     mark.root.dataset.done = String(Date.now() < markedUntil);
     for (const button of [mark.root, pauseButton]) button.disabled = !recording;
   }
@@ -433,16 +441,20 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
 
   return {
     root,
+    /** The recording capsule, which the Meetings header carries on its title line while a recording shows. */
+    capsule,
     /** Shows the live view while a recording runs, and reads its lines. It stops listening when the recording is over. */
     async show(on: boolean): Promise<void> {
       if (on === shown) return;
       shown = on;
       root.hidden = !on;
+      capsule.hidden = !on;
       if (on) {
+        liveTitle = null;
         await begin();
         host.refreshIcons();
-        requestAnimationFrame(fit);
       } else {
+        host.headline?.(null);
         await flushNotes().catch(() => {});
         end();
       }

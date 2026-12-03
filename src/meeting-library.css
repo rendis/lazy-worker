@@ -3,7 +3,8 @@
 
 .lib {
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
+  /* The column grows a little with the window, never below what its words need. */
+  grid-template-columns: clamp(236px, 20vw, 280px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0 var(--space-m);
   height: 100%;
@@ -14,16 +15,16 @@
 
 /* The left column opens and closes: the grid column and its gap shrink together, and a closed column fades and takes no focus. */
 .lib { transition: grid-template-columns var(--motion-move) ease, column-gap var(--motion-move) ease; }
-.lib[data-collapsed] { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
+/* A recording takes the whole width: the column folds away the same way and comes back with the library. */
+.lib:is([data-collapsed], [data-live]) { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
 .lib-column { transition: opacity var(--motion-fast) ease; }
-.lib[data-collapsed] .lib-column { opacity: 0; padding-inline: 0; border-color: transparent; overflow: hidden; pointer-events: none; }
+.lib:is([data-collapsed], [data-live]) .lib-column { opacity: 0; padding-inline: 0; border-color: transparent; overflow: hidden; pointer-events: none; }
 .lib-column-toggle .lucide { width: 18px; height: 18px; }
-.lib-column-toggle .lucide:nth-of-type(2), .lib[data-collapsed] .lib-column-toggle .lucide:nth-of-type(1) { display: none; }
-.lib[data-collapsed] .lib-column-toggle .lucide:nth-of-type(2) { display: inline-block; }
-.lib[data-collapsed] .lib-column-toggle { color: var(--choice); }
+.lib-column-close { margin-inline-start: auto; }
+.lib-reopen { display: flex; padding-bottom: var(--space-s); }
 
 /* The locked screen sits in the middle of the area, both ways, and the column and the main area give it the whole width. */
-.lib[data-locked] { grid-template-columns: minmax(0, 1fr); min-height: max(360px, calc(100dvh - 240px)); }
+.lib[data-locked] { grid-template-columns: minmax(0, 1fr); }
 .lib[data-locked] > .lib-lock { grid-row: 1; align-self: center; justify-self: center; padding-block: 0; }
 
 /* --- The column ------------------------------------------------------------------------------------------------------- */
@@ -45,7 +46,13 @@
   box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
 }
 .lib-column[data-dragging] { -webkit-user-select: none; user-select: none; }
-.lib-tools { display: flex; align-items: center; gap: 2px; padding-bottom: 4px; }
+.lib-tools { display: flex; align-items: center; gap: 2px; padding-bottom: 2px; }
+/* The notice of the vault or the summaries: one thin amber block at the top of the column, with its way forward under it. */
+.lib-notices { display: grid; gap: var(--space-s); }
+.lib-notices:not(:has(.collapse[data-open])) { display: none; }
+.lib-notices .meetings-readiness { flex-wrap: wrap; align-items: flex-start; padding: 8px 10px; }
+.lib-notices .meetings-readiness > span { flex-basis: calc(100% - 32px); font-size: var(--text-s); }
+.lib-notices .meetings-readiness .access-action { margin-inline-start: 24px; }
 .lib-tools .tip[data-tip]::after { right: auto; left: 0; }
 .lib-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .lib-head {
@@ -136,7 +143,7 @@
 .lib-tag-dot { flex: none; width: 9px; height: 9px; margin-inline: 3px; border-radius: 50%; background: var(--tag-color); }
 
 /* --- The search --------------------------------------------------------------------------------------------------------- */
-.lib-main { min-width: 0; min-height: 0; display: grid; gap: var(--space-l); align-content: start; padding: 14px 20px var(--scroll-end); overflow: hidden auto; }
+.lib-main { min-width: 0; min-height: 0; display: grid; gap: var(--space-m); align-content: start; padding: 14px 20px var(--scroll-end); overflow: hidden auto; }
 .lib-search-row { display: flex; align-items: center; gap: var(--space-s); }
 .lib-search {
   display: flex;
@@ -151,16 +158,17 @@
 }
 .lib-search:focus-within { border-color: var(--choice); }
 .lib-search > .lucide { width: 17px; height: 17px; color: var(--secondary); }
-.lib-search-input { flex: 1; min-width: 0; height: 38px; padding: 0; border: 0; background: transparent; font-size: var(--text-m); }
+.lib-search-input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; background: transparent; font-size: var(--text-m); }
 .lib-search-input:focus-visible { outline: none; }
 .lib-search-clear { width: 26px; height: 26px; }
 .lib-funnel[data-active] { color: var(--choice); }
 .lib-funnel[data-active]::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--choice); }
 .lib-funnel { position: relative; }
 /* The filters unfold under the search box (a `.collapse`) and push the list down. */
-.lib-find { display: grid; min-width: 0; }
-.lib-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 22px; padding: 14px 4px 6px; }
-.lib-filter { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 10px; font-size: var(--text-s); font-weight: 600; }
+.lib-find { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+/* In the column, each filter is its label over its control. */
+.lib-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 2px 6px; }
+.lib-filter { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 4px; font-size: var(--text-s); font-weight: 600; color: var(--secondary); }
 .lib-filter .group-by-control { max-width: 100%; }
 .lib-filter input[type="date"] { min-width: 0; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: transparent; }
 .lib-filter-clear { grid-column: 1 / -1; justify-self: end; }
@@ -188,7 +196,7 @@
 .lib-rows { display: grid; }
 .lib-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -202,13 +210,15 @@
   transition: background-color var(--motion-fast) ease;
 }
 .lib-row:hover { background: var(--glass); }
-.lib-row > .lucide { width: 20px; height: 20px; color: var(--secondary); }
+.lib-row-meta { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.lib-row-marks { display: flex; align-items: center; gap: 12px; }
 .lib-row-text { display: grid; gap: 2px; min-width: 0; }
 .lib-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-l); font-weight: 700; }
 .lib-row-when { font-weight: 500; color: var(--secondary); }
-.lib-row-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); color: var(--secondary); }
-.lib-row-tags { display: flex; gap: 10px; }
+.lib-row-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); color: var(--secondary); }
+.lib-row-tags { display: flex; flex: none; gap: 8px; }
 .lib-row-tag { font-size: var(--text-s); font-weight: 600; color: var(--tag-color); }
+.lib-row-more { color: var(--secondary); }
 .lib-suggested { position: relative; display: inline-flex; color: var(--choice); }
 .lib-suggested .lucide { width: 14px; height: 14px; }
 .lib-leaf .lib-suggested { margin-inline-start: auto; }
@@ -237,8 +247,7 @@
   transition: opacity .14s ease, visibility 0s linear .14s;
 }
 .lib-meaning[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; transition-delay: .3s, 0s; }
-.lib-hit { grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; }
-.lib-hit > .lucide { margin-top: 2px; }
+.lib-hit { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .lib-snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--text-s); color: var(--secondary); line-height: 1.4; }
 .lib-count-line { font-size: var(--text-s); font-weight: 600; color: var(--secondary); }
 .lib-note { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-m); background: var(--glass); font-size: var(--text-s); color: var(--secondary); }
@@ -252,7 +261,7 @@
 .lib-task-text > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-task-by { font-size: var(--text-s); color: var(--secondary); }
 
-.lib-lock { padding-block: 72px; max-width: 560px; }
+.lib-lock { padding-block: 0; max-width: 560px; }
 .lib-phrase { width: min(440px, 100%); }
 .lib-lock-error { color: var(--pending-color); }
 
@@ -262,8 +271,13 @@
 }
 
 /* In the wide Meetings view (`data-view-wide`, style.css) the library takes the height of the view (`.lib` is 100%), so the
-   two panes end on one line. The column and the document each scroll inside their pane. */
+   panes end on one line with the sidebar. The column and the main area each scroll inside their pane. */
 [data-view-wide] .lib-column { max-height: none; }
 
-/* The live view brings its own panes of glass (`.live-pane`), so the main area is no pane while it shows. */
-.lib[data-live] .lib-main { padding: 0; border-color: transparent; background: none; box-shadow: none; }
+/* The live view and the document bring their own panes of glass (`.live-pane`, `.doc`, `.doc-transcript`), so the main area is no
+   pane while they show: one layer of glass for each region, never one inside another. */
+.lib:is([data-live], [data-doc]) .lib-main { display: flex; flex-direction: column; gap: 0; padding: 0; overflow: visible; border-width: 0; background: none; box-shadow: none; }
+.lib:is([data-live], [data-doc]) .lib-main > :is(.live, .doc-view) { flex: 1; min-height: 0; }
+/* The main area crossfades with the view it shows. */
+.lib-main > :not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
+.lib-main > .collapse { animation: none; }

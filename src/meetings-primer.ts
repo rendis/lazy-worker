@@ -66,7 +66,9 @@ export function mountPrimer(host: PrimerHost) {
   const done = h("button", { type: "button", class: "access-action outline" }, bind(h("span"), "primerDone"));
   const record = h("button", { type: "button", class: "access-action primer-record" }, icon("circle"), bind(h("span"), "primerRecord"));
   const recordTip = h("span", { class: "tip primer-next-tip" }, record);
-  const foot = h("footer", { class: "primer-foot" }, back, h("span", { class: "primer-foot-end" }, done, nextTip, recordTip));
+  // Why Continuar waits, in the foot where it can be read: a disabled button never explains itself.
+  const reason = h("span", { class: "setting-note primer-reason", role: "status" });
+  const foot = h("footer", { class: "primer-foot" }, back, reason, h("span", { class: "primer-foot-end" }, done, nextTip, recordTip));
   windowBox.append(h("header", { class: "primer-head" }, stepper, close), pagesHost, foot);
 
   /** One page: its serif question, one plain line, and its rows. */
@@ -275,6 +277,15 @@ export function mountPrimer(host: PrimerHost) {
 
   const dialog = mountWindow(shell, close);
 
+  // The window is as tall as the step it shows: the page height is measured on the page itself, and a step change (or a row
+  // that opens inside a step) moves it over a short time instead of leaving blank room under the shortest step.
+  const fit = (): void => {
+    const shownPage = pages.find(({ root }) => !root.hidden)?.root;
+    if (shownPage && shownPage.offsetHeight > 0) pagesHost.style.height = `${shownPage.offsetHeight}px`;
+  };
+  const measure = new ResizeObserver(fit);
+  for (const { root } of pages) measure.observe(root);
+
   // --- The state -----------------------------------------------------------------------------------------------------
 
   function render(): void {
@@ -327,6 +338,8 @@ export function mountPrimer(host: PrimerHost) {
       : step === 2 && !downloadsStarted() ? "primerDownloadFirst"
       : null;
     next.disabled = blocked !== null;
+    setText(reason, blocked ? t(blocked) : "");
+    reason.toggleAttribute("data-empty", blocked === null);
     setText(next.querySelector("span")!, t("primerContinue"));
     if (blocked) nextTip.setAttribute("data-tip", t(blocked));
     else nextTip.removeAttribute("data-tip");

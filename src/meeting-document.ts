@@ -135,7 +135,7 @@ export function mountMeetingDocument(host: Host) {
 
   // --- The top line ------------------------------------------------------------------------------------------------
 
-  const back = h("button", { type: "button", class: "doc-back" }, icon("chevron-left"), bind(h("span"), "meetings"));
+  const back = h("button", { type: "button", class: "doc-back" }, icon("chevron-left"), bind(h("span"), "docBack"));
   back.addEventListener("click", () => {
     flush().then(() => host.back());
   });
@@ -401,7 +401,8 @@ export function mountMeetingDocument(host: Host) {
   track(() => { notes.placeholder = t("docNotesPlaceholder"); });
   const notesSection = h("section", { class: "doc-section doc-section-notes" }, bind(h("h2", { id: "doc-notes-title" }), "docNotes"), notes);
 
-  const article = h("article", { class: "doc" }, title, suggestBox.root, properties, ...ordered, notesSection);
+  // The top line (the way back, the transcript, the menu) is the first line of the document's own pane.
+  const article = h("article", { class: "doc" }, top, title, suggestBox.root, properties, ...ordered, notesSection);
   // The title and the notes grow with their text, and again when the width of the document changes (the transcript opens beside it).
   // It grows on the next frame: a change of height inside the callback would loop the observer.
   new ResizeObserver(() => requestAnimationFrame(() => {
@@ -719,7 +720,7 @@ export function mountMeetingDocument(host: Host) {
     setWidth(panelWidth);
   }).observe(layout);
   const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
-  const root = h("div", { class: "doc-view", hidden: true }, top, layout);
+  const root = h("div", { class: "doc-view", hidden: true }, layout);
 
   // --- The menu ----------------------------------------------------------------------------------------------------
 

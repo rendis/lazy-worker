@@ -1,20 +1,7 @@
-/* The Devices view. A device is a row that opens into its details. */
-/* The heading stays at the top of the panel while the devices scroll under it. The offset is measured from the top padding of `main`,
-   so the title keeps 12px above it. A backing fades in only once rows pass under it. */
-.devices-header {
-  position: sticky;
-  z-index: 3;
-  top: calc(12px - var(--main-pad-top) - 21px);
-  margin-top: -21px;
-  padding-block: 21px 10px;
-}
-.devices-header::before {
-  content: ""; position: absolute; z-index: -1; inset: 0 calc(var(--scrollbar) - var(--content-inset)) 0 calc(-1 * var(--content-inset));
-  border-bottom: 1px solid var(--hairline); background: var(--panel); opacity: 0; pointer-events: none;
-  transition: opacity var(--selection-duration) ease;
-}
-.devices-header[data-stuck]::before { opacity: .94; }
-.devices-button { margin-top: 5px; }
+/* The Devices view is a workspace like Meetings (`data-view-wide`): a column of cards, one for this device and one for each
+   device it controls, and beside it the pane of the selected device. Both take the width and the height of `<main>`, so
+   the view ends on the bottom edge of the sidebar. A card is one layer of glass; inside the pane, rows are parted by
+   hairlines and no box sits in another. */
 .add-device-button {
   display: inline-flex;
   align-items: center;
@@ -31,29 +18,86 @@
 .add-device-button .lucide { width: 16px; height: 16px; }
 /* The two ways into pairing sit side by side, each with its tip. */
 .devices-actions { display: flex; gap: 8px; }
-/* This device is a card of its own; the devices it controls follow in one group of glass, under their heading. */
-.device-list { --catalog-power-size: 34px; }
-.device-self > .collapse > div > .device, .device-group {
+
+.device-list {
+  --catalog-power-size: 34px;
+  --scroll-end: 18px;
+  display: grid;
+  grid-template-columns: clamp(270px, 34%, 400px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-m, 16px);
+  min-height: 0;
+}
+
+/* --- The column of cards ------------------------------------------------------------------------------------------- */
+.device-master { container: device-master / inline-size; display: grid; align-content: start; gap: 6px; min-height: 0; padding: 2px 2px var(--scroll-end); overflow: hidden auto; }
+.device-self, .device-group { display: grid; }
+.device-group[data-empty] { display: none; }
+.device-section { display: flex; align-items: baseline; gap: 10px; margin: 18px 2px 6px; }
+.device-section h2 { color: var(--text); font-size: 15px; font-weight: 700; letter-spacing: -.005em; }
+.device-none { margin: 0 2px; }
+.device-none[hidden] { display: none; }
+/* A card is the head of its device. The space between cards is a padding of the row that folds with it. */
+.device { padding-bottom: 10px; }
+.device-group > .collapse:last-child .device, .device-self .device { padding-bottom: 0; }
+.device-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 13px;
+  min-height: 66px;
+  padding: 12px 14px;
   border: 1px solid var(--glass-edge);
   border-radius: var(--radius-xl);
   background: var(--paper), var(--glass);
-  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
+  box-shadow: inset 0 1px 0 var(--light-edge);
+  transition: border-color var(--selection-duration) ease, box-shadow var(--selection-duration) ease, background-color var(--selection-duration) ease;
 }
-.device-self > .collapse > div > .device { border-bottom: 1px solid var(--glass-edge); }
-.device-self .device-head, .device-group > .collapse:first-child .device-head { border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
-.device-self .device-head:not([data-open]) { border-radius: var(--radius-xl); }
-.device-head { padding-inline: 14px; }
-.device-group > .collapse:last-child .device { border-bottom: 0; }
-.device-group[data-empty] { display: none; }
-.device-section { display: flex; align-items: baseline; gap: 10px; margin: 26px 2px 10px; }
-.device-section h2 { color: var(--text); font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-.device-none { margin: 0 2px; }
-.device-none[hidden] { display: none; }
-.device-name.device-name-self { flex-direction: column; align-items: flex-start; gap: 2px; }
-.device-line { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
-.device-sub { color: var(--secondary); font-size: 13px; font-weight: 500; }
-.device-self-row .device-head { min-height: 68px; }
-/* What is new in the mailbox of a device: a count on its row. */
+.device-head:not([data-open], [data-locked]):hover { border-color: var(--line); }
+/* The selected card is marked by a ring of ink, as the selection of the sidebar. */
+.device-head[data-open] { border-color: var(--choice); box-shadow: inset 0 0 0 1px var(--choice); }
+/* The toggle covers the card. The card's own buttons sit above it. */
+.device-toggle { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
+.device-toggle:focus-visible { --focus-offset: -3px; }
+.device-head .tip { position: relative; z-index: 2; }
+/* A tip that shows rises over the cards under it, whose own tips share its layer. */
+.device-head .tip:is(:hover, :focus-visible, :has(:focus-visible)) { z-index: 3; }
+/* A question on a card takes the card's width, and its words wrap. */
+.device-head > .device-confirm { grid-column: 1 / -1; flex-wrap: wrap; margin: 6px 0 0; }
+.device-head > .device-confirm .setting-note { flex: 1 1 100%; min-width: 0; white-space: normal; }
+/* The tile of a device is its kind as an icon, on a tint of its own. */
+.device-tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; --tile: #6f62a8; background: rgba(111, 98, 168, .16); color: var(--tile); }
+.device-tile[data-kind="desktop"] { --tile: #3b7ab0; background: rgba(59, 122, 176, .16); }
+:root[data-theme="dark"] .device-tile { --tile: #b4a8ec; background: rgba(180, 168, 236, .16); }
+:root[data-theme="dark"] .device-tile[data-kind="desktop"] { --tile: #8dc0ea; background: rgba(141, 192, 234, .16); }
+.device-kind.lucide { flex: none; width: 20px; height: 20px; }
+.device-name { display: grid; gap: 2px; min-width: 0; font-size: 15px; }
+.device-name > .name-tip { justify-self: start; max-width: 100%; cursor: pointer; }
+.device-name strong, .pane-title strong { font-weight: 700; }
+.device-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; max-width: 100%; }
+.device-line > .name-tip { flex: 0 1 auto; cursor: pointer; }
+.device-sub { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--secondary); font-size: 13px; font-weight: 500; }
+/* Why a device does not let this one in, and what to do: a line of the card, never only a tip. */
+.device-why { color: var(--pending-color); font-size: 12.5px; font-weight: 560; line-height: 1.35; }
+.device-why[hidden] { display: none; }
+.device-card-end { display: flex; align-items: center; gap: 8px; }
+.device-card-end:empty { display: none; }
+/* A name takes one line. A tip shows all of it when it is cut. */
+.name-tip { display: block; min-width: 0; }
+.name-tip[data-tip]::after { right: auto; left: 0; }
+.name-tip > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-badge {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 640;
+}
+/* What is new in the mailbox of a device: a count on its card. */
 .device-unread {
   display: inline-grid;
   place-items: center;
@@ -69,44 +113,14 @@
   font-variant-numeric: tabular-nums;
 }
 .device-unread[hidden] { display: none; }
+/* The count sits on the corner of the tile, so it takes no room from the name. */
+.device-head .device-unread { position: absolute; top: 7px; left: 41px; z-index: 2; box-shadow: 0 0 0 2px var(--panel); }
 .device-open { padding: 5px 12px; font-size: 13px; }
 .device-open .lucide { width: 14px; height: 14px; }
-/* The actions of an open device sit over its tabs, at the right. */
-.device-open-body { display: grid; }
-.device-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 10px 14px 0; }
-.device { border-bottom: 1px solid var(--hairline); }
-.device-head {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 4px;
-}
-.device-head { min-height: 58px; }
-.device-head:hover { background: var(--glass); }
-/* The toggle covers the row. The row's own buttons sit above it. */
-.device-toggle { position: absolute; z-index: 1; inset: 0; border: 0; border-radius: inherit; background: transparent; }
-.device-toggle:focus-visible { --focus-offset: -3px; }
-.device-head .tip { position: relative; z-index: 2; }
-/* A tip that shows rises over the rows under it, whose own tips share its layer. */
-.device-head .tip:is(:hover, :focus-visible, :has(:focus-visible)) { z-index: 3; }
-.device-kind.lucide { flex: none; width: 20px; height: 20px; color: var(--secondary); }
-.device-name { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; font-size: 16px; }
-.device-name > .name-tip { flex: 0 1 auto; cursor: pointer; }
-.device-name strong { font-weight: 700; }
-/* A name takes one line. A tip shows all of it when it is cut. */
-.name-tip { display: block; min-width: 0; }
-.name-tip[data-tip]::after { right: auto; left: 0; }
-.name-tip > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.device-badge {
-  flex: none;
-  padding: 2px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--glass);
-  color: var(--secondary);
-  font-size: 12.5px;
-  font-weight: 640;
+/* In a narrow column, Open keeps its icon and its tip, so the name has room. */
+@container device-master (max-width: 330px) {
+  .device-open > span { display: none; }
+  .device-open { padding: 6px 8px; }
 }
 .device-state {
   display: inline-flex;
@@ -120,29 +134,95 @@
 .device-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
 .device-state[data-on] { color: var(--text); }
 .device-state[data-on]::before { background: var(--online); opacity: 1; }
-/* A device that is there but does not let this Mac in: it removed this Mac, or its remote access is off. */
+/* A device that is there but does not let this one in: it removed this one, or its remote access is off. */
 .device-state[data-warning] { color: var(--pending-color); }
 .device-state[data-warning]::before { background: var(--pending-color); opacity: 1; }
 /* A device forgotten while out of reach: dimmed, with its pending state in the pending color. */
 /* The name is dimmed, never the element that holds its tip: a tip inherits the opacity of what draws it. */
-.device[data-leaving] .device-head > .device-kind, .device[data-leaving] .device-head > .device-name strong { opacity: .5; }
+.device[data-leaving] .device-head > .device-tile, .device[data-leaving] .device-name strong { opacity: .5; }
 .device-pending { color: var(--pending-color); }
 .device-pending::before { background: var(--pending-color); opacity: 1; }
-/* Its info sits near the end of the row, so its tip opens inward. */
+/* Its info sits near the end of the card, so its tip opens inward. */
 .device[data-leaving] .option-info[data-tip]::after { left: auto; right: -4px; }
-.device-chevron.lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); transition: transform var(--selection-duration) var(--selection-easing); }
-.device-head[data-open] .device-chevron { transform: rotate(90deg); }
-/* A device that refuses this Mac has nothing to open: no hover, a dim name and chevron, and only its own buttons work. */
-.device-head[data-locked]:hover { background: transparent; }
-.device-head > :is(.device-kind, .device-chevron), .device-head > .device-name strong { transition: opacity var(--motion-fast) ease; }
-.device-head[data-locked] > :is(.device-kind, .device-chevron), .device-head[data-locked] > .device-name strong { opacity: .5; }
+/* A device that refuses this one has no pane to select: no hover, a dim tile and name, and only its own buttons work. */
+.device-head[data-locked]:hover { background: var(--paper), var(--glass); }
+.device-head > .device-tile, .device-name strong { transition: opacity var(--motion-fast) ease; }
+.device-head[data-locked] > .device-tile, .device-head[data-locked] .device-name strong { opacity: .5; }
 .device-head[data-locked] .device-toggle { cursor: default; }
 
-.device-body { margin-inline-start: 13px; }
-.pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
-.device-body[data-remote] { padding-inline-start: 14px; border-inline-start: 1px solid var(--hairline); }
+/* --- The pane of the selected device ------------------------------------------------------------------------------- */
+/* One glass pane. The panes of all devices stand in the same place, and the selected one fades in over the other. */
+.device-detail {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-xl);
+  background: var(--paper), var(--glass);
+  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
+}
+.device-pane {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--selection-duration) ease, visibility 0s linear var(--selection-duration);
+}
+.device-pane[data-open] { opacity: 1; visibility: visible; transition-delay: 0s; }
+.pane-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 64px; padding: 12px 18px 8px; }
+.pane-title { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.pane-title .name-tip > strong { font-size: 18px; letter-spacing: -.01em; }
+.pane-title .device-line > .name-tip > strong { font-size: 18px; }
+/* The actions of the device sit in the header of its pane, at the end. */
+.device-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; }
+/* A question in the header takes a line of its own under the name, and its words wrap. */
+.pane-head > .device-confirm { flex: 1 0 100%; flex-wrap: wrap; margin: 0; padding-block-end: 4px; }
+.pane-head > .device-confirm .setting-note { min-width: 0; white-space: normal; }
+.device-body { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 18px; }
 .section-summary { margin-inline-start: auto; color: var(--secondary); font-size: 13.5px; font-weight: 620; white-space: nowrap; }
 .device-offline { padding: 12px 2px; }
+.pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
+
+/* The tabs of a device are plain text over a hairline, with a line under the selected one: no capsule in a pane. The
+   panel under them takes the height that is left and scrolls inside itself. */
+.device-tabs { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.device-tabs > .tab-segments {
+  --segment-inset: 0px;
+  --segment-gap: 0px;
+  display: flex;
+  flex: none;
+  width: 100%;
+  gap: 2px;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.device-tabs > .tab-segments::-webkit-scrollbar { display: none; }
+.device-tabs > .tab-segments button { flex: none; padding-inline: 12px; border-radius: 0; color: var(--secondary); --focus-offset: -3px; }
+.device-tabs > .tab-segments button[aria-selected="true"] { color: var(--text); }
+.device-tabs > .tab-segments > .segment-indicator { inset: 0; }
+.device-tabs > .tab-segments > .segment-indicator::before { inset: auto auto 0 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--text); box-shadow: none; }
+.device-tabs > .tab-segments button[aria-selected="true"] .tab-summary[data-dot]::before { box-shadow: none; }
+.device-tabs .tab-panels { flex: 1; height: auto; min-height: 0; }
+.device-tabs .tab-panel { height: 100%; }
+@container device-pane (max-width: 760px) {
+  .device-tabs > .tab-segments button > .lucide { display: none; }
+}
+/* A narrow pane keeps the dots that say a way is on, and drops the counts. */
+@container device-pane (max-width: 600px) {
+  .device-tabs > .tab-segments button { padding-inline: 10px; }
+  .device-tabs .tab-summary:not([data-dot]) { display: none; }
+}
+.device-pane { container: device-pane / inline-size; }
 
 .device-end { display: flex; align-items: center; gap: 10px; }
 .device-subhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 0 2px; border-bottom: 1px solid var(--hairline); }
@@ -277,13 +357,18 @@
   text-align: start;
 }
 .device-more .lucide { margin-inline-start: auto; width: 16px; height: 16px; color: var(--secondary); }
-.device-body > .collapse .setting-note { padding: 10px 2px; }
-.device-cut-tip { display: flex; width: 100%; }
-.device-cut { flex: 1; border-width: 0; background: transparent; color: var(--control-accent); text-align: start; }
-.device-cut .lucide { color: inherit; }
-.device-cut .setting-label { font-size: 14.5px; }
+/* Cut all access cannot be undone: it is an outlined button in the color of a warning, never a link, and it asks first in place. */
+.device-cut-box { padding-block: 16px 6px; }
+.device-cut-tip { display: inline-flex; }
+.device-cut.setting-row {
+  display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 0; padding: 7px 14px;
+  border: 1px solid var(--warning-border); border-radius: 9px; background: transparent; color: var(--warning); text-align: start;
+  transition: background-color var(--motion-fast) ease;
+}
+.device-cut:hover:enabled { background: var(--warning-panel); }
+.device-cut .lucide { width: 15px; height: 15px; color: inherit; }
+.device-cut .setting-label { font-size: 13.5px; font-weight: 660; }
 .device-cut:disabled { opacity: .45; }
-.collapse[data-settle]:not([data-settled]) > * { overflow: hidden; }
 
 /* The log of remote access names a device in the second column, so it needs more room than a proxy address.
    It scrolls inside its tab, so the tab does not grow with the log. */
@@ -346,7 +431,7 @@
 .pairing-state { font-variant-numeric: tabular-nums; }
 
 /* The Add device and Pair a device windows. */
-.pair-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: min(560px, 100%); }
+.pair-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: min(640px, 100%); }
 .pair-window header #add-device-back { margin-inline-start: 0; }
 .pair-body { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
 .pair-form .setting-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
@@ -592,9 +677,6 @@ select.field { padding-inline: 4px 2px; }
 
 /* The tabs of a device. The bar is the app's segmented choice on one line. Every panel of a device has the same height, so a change
    of tab only fades. Another device's panels hold a header line and four rows of 53px, and a panel that has more scrolls inside. */
-.device-tabs { --tab-panel-height: 258px; padding-block: 10px 0; }
-/* This device's Who controls it tab holds three controller rows of 77px, which is its fullest panel. */
-.device-tabs[data-device="this"] { --tab-panel-height: 240px; }
 .tab-column { display: flex; flex-direction: column; height: 100%; }
 .tab-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; padding: 0 2px; border-bottom: 1px solid var(--hairline); }
 .tab-head .section-summary { margin-inline-start: 0; white-space: nowrap; }

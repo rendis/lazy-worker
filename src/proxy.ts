@@ -14,7 +14,8 @@ import { sessionTimer } from "./session-timer";
 import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
 import { anyIcon, brandMarks, card, enter, glide, leave, places } from "./cards";
-import { collapse, h, icon, setCollapse } from "./dom";
+import { collapse, h, icon, mountDisclosure, setCollapse } from "./dom";
+import "./proxy.css";
 
 
 /** Brands the icon picker offers, with the name each one shows. */
@@ -148,9 +149,9 @@ export function mountPassThroughCard(): void {
     link: { id: "proxy-passthrough-open", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
     icon: icon("server"),
     name: messages.en.proxyPassThrough,
+    afterName: h("span", { class: "tip option-info proxy-built-in", tabindex: "0", role: "img", "data-tip-text": "proxyPassThroughBuiltIn" },
+      h("i", { "data-lucide": "lock-keyhole", "aria-hidden": "true" })),
     middle: [
-      h("span", { class: "tip option-info proxy-built-in", tabindex: "0", role: "img", "data-tip-text": "proxyPassThroughBuiltIn" },
-        h("i", { "data-lucide": "lock-keyhole", "aria-hidden": "true" })),
       h("span", { class: "proxy-card-line" },
         h("span", { class: "proxy-card-port", id: "proxy-passthrough-use" }),
         h("span", { class: "status", "data-tool-status": "proxy", "data-mode": "off", role: "status" }, "Off"),
@@ -177,7 +178,10 @@ export function mountPassThroughCard(): void {
 export function mountProxy(host: Host) {
   const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const view = document.querySelector<HTMLElement>('[data-module-view="proxy"]')!;
-  const roleCaption = element("proxy-role-caption");
+  const roleHost = element("proxy-role-host");
+  const description = view.querySelector<HTMLElement>(".module-description")!;
+  // Each tab says in one line what it is for, in the header, so no second line sits beside the tabs.
+  description.removeAttribute("data-text");
   const serverPanel = element("proxy-server");
   const serverSettings = element("proxy-server-settings");
   const clientPanel = element("proxy-client");
@@ -193,8 +197,8 @@ export function mountProxy(host: Host) {
       if (role !== settings?.role) host.update(current => ({ ...current, role: role as ProxySettings["role"] }));
     },
   });
-  roleCaption.before(roles.bar);
-  roleCaption.parentElement!.after(roles.panels);
+  roleHost.append(roles.bar);
+  roleHost.after(roles.panels);
   // The header of Share holds its primary action, Add a provider, and the requests, a technical log, behind an icon. The
   // status, Quick start, and power of the tool are those of the Shared internet card, named once above the cards, so the
   // header does not repeat them. Both buttons belong to Share and fade out while Open my apps shows.
@@ -208,6 +212,8 @@ export function mountProxy(host: Host) {
     actions.replaceChildren(providerAddTip, logTipNode);
   }
   const port = element<HTMLInputElement>("proxy-port");
+  // The port is a technical choice, so it waits under Advanced. A window opened again starts folded.
+  const advanced = mountDisclosure(element<HTMLButtonElement>("proxy-advanced-toggle"), element("proxy-advanced"));
   const logToggle = element<HTMLButtonElement>("proxy-log-toggle");
   const logPanel = element("proxy-log-window");
   const logTip = element("proxy-log-tip");
@@ -225,7 +231,20 @@ export function mountProxy(host: Host) {
   const windowTitle = element("proxy-log-title");
   const windowNote = element("proxy-window-note");
   const logList = element("proxy-log");
+  const logHead = element("proxy-log-head");
   const apps = element("proxy-apps");
+  /** Picks the columns of the apps from the room they have, so no row is left with one card on its own. */
+  function balance(): void {
+    const count = [...apps.children].filter(child => !child.hasAttribute("data-leaving")).length;
+    const width = apps.clientWidth;
+    if (!count || !width) return;
+    const gap = 12;
+    const min = 230;
+    let columns = Math.max(1, Math.min(count, Math.floor((width + gap) / (min + gap))));
+    while (columns > 1 && count > columns && count % columns === 1) columns--;
+    apps.style.setProperty("--proxy-columns", `repeat(${columns}, minmax(0, 1fr))`);
+  }
+  new ResizeObserver(balance).observe(apps);
   const addButton = element<HTMLButtonElement>("proxy-add-button");
   const addForm = element<HTMLFormElement>("proxy-add-form");
   const addIconButton = element<HTMLButtonElement>("proxy-add-icon");
@@ -1095,7 +1114,7 @@ export function mountProxy(host: Host) {
   /** The window over the view lists the requests, which a row cannot hold. */
   function renderWindow(): void {
     const rows = logRows();
-    const count = !serving() ? "" : host.translate("proxyLogCount").replace("{count}", String(rows.length));
+    const count = !serving() ? "" : host.translate(rows.length === 1 ? "proxyLogCountOne" : "proxyLogCount").replace("{count}", String(rows.length));
     // The button names the requests; its tip adds how many there are.
     const words = host.translate("proxyLogShow");
     logTip.dataset.tip = locked ?? (count ? `${words} · ${count}` : words);
@@ -1109,6 +1128,7 @@ export function mountProxy(host: Host) {
     logCopy.disabled = rows.length === 0;
     windowNote.textContent = host.translate("proxyLogNote");
     windowNote.hidden = false;
+    logHead.hidden = rows.length === 0;
     sync("window", [serving(), rows, host.translate("logOk")], () => {
       logList.dataset.mode = "log";
       if (rows.length === 0) {
@@ -1804,17 +1824,27 @@ export function mountProxy(host: Host) {
     // One line, always there, so a card keeps its height whatever it says. A long one ends with an ellipsis and its tip.
     const status = h("span", { class: "proxy-card-status" });
     const statusTip = h("span", { class: "tip proxy-card-status-tip" }, icon("triangle-alert"), status);
+    // What kind of app it is, under its name: a command for the terminal, or an app of the desktop.
+    const sub = h("span", { class: "proxy-card-sub" });
     cardOpen.root.classList.add("proxy-card-open");
-    const { root, link } = card({
+    const { root, link, quick: cardQuickLabel } = card({
       id: `proxy-app-${app.id}`,
       className: "proxy-card proxy-app-card",
       link: { "data-action": "toggle", "data-app": app.id, "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
       icon: appIcon(app),
       name: app.name,
-      middle: [chipWrap, statusTip],
+      middle: [sub, chipWrap, statusTip],
       quick: { input: cardQuick.input, hint: host.quickStartHint(), label: t("quickStart") },
       end: [h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, cardOpen.root)],
     });
+    // Quick start lives in the app's window, so a card holds only what it is, where it goes, and its action.
+    cardQuickLabel.remove();
+    root.querySelector(".visually-hidden")?.remove();
+    // The route also changes from inside the window, first among its rows.
+    const routeValue = h("span", { class: "route-link-text" });
+    const routeLink = h("button", { type: "button", class: "text-link route-link", "data-action": "pick", "data-app": app.id, "aria-haspopup": "dialog", "aria-controls": "proxy-route-window" },
+      routeValue, icon("chevron-right"));
+    const routeRow = h("div", { class: "setting-row" }, icon("route"), h("span", { class: "setting-label" }, t("routeRow")), routeLink);
     // The line the route runs, to copy for any terminal. Its copies with a key list under it while they live.
     const commandRow = h("div", { class: "setting-row proxy-command-row" },
       icon("terminal"),
@@ -1823,6 +1853,7 @@ export function mountProxy(host: Host) {
         code, field, hint, copyBlock),
       h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks));
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
+      routeRow,
       modelsWrap,
       streamsRow,
       h("div", { class: "setting-row" },
@@ -1852,6 +1883,10 @@ export function mountProxy(host: Host) {
         chip.setAttribute("aria-expanded", String(picking));
         chip.setAttribute("aria-label", t("routeChipLabel").replace("{tool}", () => title(current)).replace("{route}", () => label));
         chip.disabled = off;
+        routeLink.disabled = off;
+        if (routeValue.textContent !== label) routeValue.textContent = label;
+        const kindWord = t(isApp(current) ? "clientKindApp" : "clientKindTerminal");
+        if (sub.textContent !== kindWord) sub.textContent = kindWord;
         if (off) chipTip.dataset.tip = locked!;
         else delete chipTip.dataset.tip;
         if (picking && routeList.parentElement !== routeBody) {
@@ -2028,6 +2063,7 @@ export function mountProxy(host: Host) {
 
   function renderApps(): void {
     reconcile(apps, clientRows, clientRow);
+    balance();
   }
 
   /** Fills the modal's head for its subject, and shows that subject's panel. */
@@ -2077,6 +2113,7 @@ export function mountProxy(host: Host) {
     modalOpen = next !== undefined;
     // The provider form keeps nothing typed in it once it closes or shows something else.
     if (next?.kind !== "provider") providers.discard();
+    if (next?.kind === "server") advanced.set(false);
     editingApp = undefined;
     deletingApp = undefined;
     reopening = undefined;
@@ -2461,7 +2498,8 @@ export function mountProxy(host: Host) {
       lock(providerAddTip);
       providerAdd.disabled = !enabled || locked !== undefined;
       serverSettings.toggleAttribute("data-locked", locked !== undefined);
-      roleCaption.textContent = host.translate(current.role === "server" ? "roleServerCaption" : "roleClientCaption");
+      const about = host.translate(current.role === "server" ? "roleServerCaption" : "roleClientCaption");
+      if (description.textContent !== about) flowText(description, about);
       addName.placeholder = host.translate("proxyName");
       addCommand.placeholder = host.translate("proxyCommand");
       for (const field of [port, addButton]) field.disabled = !enabled || locked !== undefined;

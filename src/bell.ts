@@ -17,7 +17,7 @@ function isMessage(key: string): key is Message {
   return Object.prototype.hasOwnProperty.call(messages.en, key);
 }
 
-type Row = { root: HTMLLIElement; title: HTMLElement; detail: HTMLElement; time: HTMLElement; entry: AppNotification };
+type Row = { root: HTMLLIElement; title: HTMLElement; detail: HTMLElement; time: HTMLElement; go: HTMLElement; entry: AppNotification };
 
 /**
  * The bell in the title bar and its window. It is live, not a history: an entry that states something still true
@@ -82,7 +82,11 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     text.append(titleNode, detailNode);
     const time = document.createElement("span");
     time.className = "bell-age";
-    rowButton.append(kind, text, time);
+    // A chevron says that the row leads somewhere: the whole row is the action.
+    const go = document.createElement("i");
+    go.className = "bell-go";
+    go.dataset.lucide = "chevron-right";
+    rowButton.append(kind, text, time, go);
     rowButton.addEventListener("click", () => {
       const current = rows.get(entry.id)?.entry ?? entry;
       // Opened, news is no longer new. A live entry stays until what it states ends.
@@ -91,7 +95,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
       if (current.route && current.route !== "bell") navigate(current.route);
     });
     root.append(rowButton);
-    return { root, title: titleNode, detail: detailNode, time, entry };
+    return { root, title: titleNode, detail: detailNode, time, go, entry };
   }
 
   function update(row: Row, entry: AppNotification): void {
@@ -100,6 +104,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     row.detail.textContent = detail(entry);
     row.detail.hidden = row.detail.textContent === "";
     row.time.textContent = elapsed(entry.at);
+    row.go.toggleAttribute("data-none", !entry.route || entry.route === "bell");
   }
 
   function renderCount(): void {

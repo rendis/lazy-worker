@@ -149,14 +149,17 @@
                   <p data-text="awakeCaffeinateNote">The device does not go to sleep, also with the screen or the lid as you choose.</p>
                 </div>
               </div>
-              <!-- How long it stays awake: the time left of a timer, or how long it has been on. -->
-              <div class="awake-ring" data-tool-ring="caffeinate" data-mode="off" aria-hidden="true">
-                <svg viewBox="0 0 100 100"><circle class="awake-ring-track" cx="50" cy="50" r="44"></circle><circle class="awake-ring-arc" cx="50" cy="50" r="44" pathLength="100"></circle></svg>
-                <span class="awake-ring-time"></span>
-                <span class="awake-ring-word"></span>
-              </div>
               <form id="caffeinate-form">
+              <!-- The ring stands beside How long, so the rows under it keep their full width. -->
+              <div class="awake-hero">
+                <!-- How long it stays awake: the time left of a timer, or how long it has been on. -->
+                <div class="awake-ring" data-tool-ring="caffeinate" data-mode="off" aria-hidden="true">
+                  <svg viewBox="0 0 100 100"><circle class="awake-ring-track" cx="50" cy="50" r="44"></circle><circle class="awake-ring-arc" cx="50" cy="50" r="44" pathLength="100"></circle></svg>
+                  <span class="awake-ring-time"></span>
+                  <span class="awake-ring-word"></span>
+                </div>
                 <div id="caffeinate-run-for"></div>
+              </div>
 
                 <div class="setting-row">
                   <i data-lucide="plug-zap"></i>
@@ -285,7 +288,7 @@
               <div class="setting-row">
                 <i data-lucide="plug-zap"></i>
                 <span class="option-name">
-                  <span class="setting-label" id="activity-awake-label" data-text="caffeinatePower">Keep the device awake</span>
+                  <span class="setting-label" id="activity-awake-label" data-text="activityAwakeLabel">Also keep the device awake</span>
                   <span class="tip option-info" tabindex="0" role="img" data-tip-text="activityAwakeHelp"><i data-lucide="info" aria-hidden="true"></i></span>
                 </span>
                 <div class="segments radio-segments segment-icons activity-awake-modes" id="activity-awake" role="radiogroup" aria-labelledby="activity-awake-label" data-selection="charger">
@@ -306,22 +309,18 @@
 
         <div data-module-view="proxy" data-role="server" hidden>
           <section class="module-body" aria-labelledby="proxy-heading">
-            <div class="proxy-role">
-              <!-- The Server and Client tabs, built by `tabset` in src/tabs.ts. The panels below move under them. -->
-              <p class="setting-note" id="proxy-role-caption"></p>
+            <div class="proxy-role" id="proxy-role-host">
+              <!-- The Open and Share tabs, built by `tabset` in src/tabs.ts. The panels below move under them. -->
             </div>
 
             <div id="proxy-server">
-              <!-- The controls of every card are named once, here, as Quick start and power in Inicio. -->
-              <div class="proxy-share-head">
-                <h2 class="section-label" data-text="proxyServers">Servers</h2>
-                <p class="setting-note proxy-legend">
-                  <span><i data-lucide="zap"></i><span data-text="quickLegend">Quick start: turns on when the app opens</span></span>
-                  <span><i data-lucide="power"></i><span data-text="powerLegend">Turn on or off</span></span>
-                </p>
-              </div>
-              <div class="tool-catalog proxy-cards" id="proxy-server-cards">
-                <!-- The Shared internet card, built by `mountPassThroughCard` in src/proxy.ts. -->
+              <!-- What a person turns on here: one glass card of rows, parted by hairlines. The controls of every row are named once, here. -->
+              <p class="setting-note proxy-legend">
+                <span><i data-lucide="zap"></i><span data-text="quickLegend">Quick start: turns on when the app opens</span></span>
+                <span><i data-lucide="power"></i><span data-text="powerLegend">Turn on or off</span></span>
+              </p>
+              <div class="proxy-rows" id="proxy-server-cards">
+                <!-- The Shared internet row, built by `mountPassThroughCard` in src/proxy.ts. -->
               </div>
               <div class="collapse" id="provider-empty" inert>
                 <p class="setting-note provider-empty" data-text="providerEmpty"></p>
@@ -336,27 +335,25 @@
             </div>
 
             <div id="proxy-client">
+              <div class="tool-catalog proxy-cards proxy-apps" id="proxy-apps">
+                <!-- One card for each app, built by `clientRow` in src/proxy.ts. -->
+              </div>
+              <button type="button" class="text-link proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
+                aria-controls="proxy-modal" disabled>
+                <i data-lucide="plus"></i><span data-text="proxyAddCommand">Add another app</span>
+              </button>
+              <!-- With no service anywhere, a thin notice under the apps says how to get one. -->
               <div class="collapse" id="proxy-empty" inert>
                 <div>
                   <div class="proxy-empty-banner">
-                    <span class="proxy-empty-art" aria-hidden="true"><i data-lucide="laptop"></i><i data-lucide="monitor"></i></span>
-                    <div class="proxy-empty-text">
-                      <strong data-text="emptyServersTitle">No server yet</strong>
-                      <p class="setting-note" data-text="emptyServersText"></p>
-                    </div>
+                    <i data-lucide="sparkles" aria-hidden="true"></i>
+                    <p class="proxy-empty-text"><strong data-text="emptyServersTitle">Use another AI service</strong> <span data-text="emptyServersText"></span></p>
                     <div class="proxy-empty-actions">
-                      <button type="button" class="access-action outline" id="proxy-empty-add" data-text="emptyServersAdd">Add a server</button>
-                      <button type="button" class="access-action outline" id="proxy-empty-pair" data-text="emptyServersPair">Pair a Mac</button>
+                      <button type="button" class="access-action" id="proxy-empty-add" data-text="emptyServersAdd">Add a service</button>
+                      <button type="button" class="access-action outline" id="proxy-empty-pair" data-text="emptyServersPair">Connect a device</button>
                     </div>
                   </div>
                 </div>
-              </div>
-              <h2 class="section-label" data-text="proxyOpenWith">Open through the proxy</h2>
-              <div class="tool-catalog proxy-cards" id="proxy-apps">
-                <button type="button" class="proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
-                  aria-controls="proxy-modal" disabled>
-                  <i data-lucide="plus"></i><span data-text="proxyAddCommand">Other command</span>
-                </button>
               </div>
             </div>
           </section>
@@ -367,7 +364,7 @@
           <section class="module-body meetings" id="meetings-body" aria-labelledby="meetings-heading"></section>
         </div>
 
-        <div data-module-view="devices" hidden>
+        <div data-module-view="devices" data-view-wide hidden>
           <span class="devices-actions" id="devices-actions">
             <span class="tip" id="allow-control-tip">
               <button class="add-device-button" id="allow-control" type="button">
@@ -745,16 +742,25 @@
                 </span>
               </div>
               <div class="setting-row">
-                <i data-lucide="hash"></i>
-                <label class="setting-label" for="proxy-port" data-text="proxyPort">Port</label>
-                <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
-              </div>
-              <div class="setting-row">
                 <i data-lucide="zap"></i>
                 <span class="setting-label" id="proxy-server-quick" data-text="quickStart">Quick start</span>
                 <label class="switch" data-quick-start-hint>
                   <input type="checkbox" role="switch" data-tool-include="proxy" aria-labelledby="proxy-server-quick proxy-passthrough-name" disabled /><span aria-hidden="true"></span>
                 </label>
+              </div>
+              <button type="button" class="disclosure-row" id="proxy-advanced-toggle" aria-expanded="false" aria-controls="proxy-advanced">
+                <i data-lucide="chevron-right" class="disclosure-chevron"></i>
+                <span class="setting-label" data-text="providerAdvanced">Advanced</span>
+                <span class="setting-note" data-text="providerAdvancedNote">Port and other technical settings</span>
+              </button>
+              <div class="collapse" id="proxy-advanced" inert>
+                <div>
+                  <div class="setting-row">
+                    <i data-lucide="hash"></i>
+                    <label class="setting-label" for="proxy-port" data-text="proxyPort">Port</label>
+                    <input class="field" id="proxy-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" disabled />
+                  </div>
+                </div>
               </div>
             </div>
             <div id="proxy-app-panels"></div>
@@ -783,7 +789,7 @@
         </section>
       </div>
       <div class="log-overlay" id="proxy-log-window" inert>
-        <section class="log-window" role="dialog" aria-labelledby="proxy-log-title">
+        <section class="log-window proxy-log-window" role="dialog" aria-labelledby="proxy-log-title">
           <header>
             <i data-lucide="scroll-text"></i>
             <h2 id="proxy-log-title">Requests</h2>
@@ -793,6 +799,9 @@
             </span>
             <button type="button" class="icon-button" id="proxy-log-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
           </header>
+          <div class="proxy-log-head" id="proxy-log-head" aria-hidden="true" hidden>
+            <span data-text="logColumnTime">Time</span><span data-text="logColumnWho">Service</span><span data-text="logColumnWhat">Details</span><span data-text="logColumnResult">Result</span>
+          </div>
           <ol class="proxy-log" id="proxy-log" tabindex="0" aria-labelledby="proxy-log-title"></ol>
           <p class="setting-note" id="proxy-window-note"></p>
         </section>
@@ -1075,7 +1084,7 @@
               <span data-text="notificationsClearConfirm">Clear all notifications? This cannot be undone.</span>
               <span class="bell-confirm-actions">
                 <button type="button" class="text-link" id="bell-clear-cancel" data-text="cancel">Cancel</button>
-                <button type="button" class="accessibility-button" id="bell-clear-yes" data-text="notificationsClearYes">Clear</button>
+                <button type="button" class="access-action" id="bell-clear-yes" data-text="notificationsClearYes">Clear</button>
               </span>
             </div>
           </footer>
