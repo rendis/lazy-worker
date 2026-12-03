@@ -1120,7 +1120,7 @@ h1:focus { outline: none; }
     align-items: center;
     gap: 16px;
   }
-  .settings-permissions .accessibility-button { justify-content: center; margin-top: 0; }
+  .settings-permissions .access-action { justify-content: center; margin-top: 0; }
   .settings-preferences[data-permission-pending] #settings-accessibility { justify-self: end; padding-inline: 10px; }
   .settings-permissions .permissions-heading { position: static; }
   .permission-guide.help-panel { top: calc(100% + 6px); bottom: auto; width: min(400px, 100%); }
