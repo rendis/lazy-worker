@@ -75,7 +75,7 @@
              controls and their feedback use. -->
         <div data-module-view="tools">
           <!-- The one primary action of Inicio goes to the actions of its header (`mountTools`). -->
-          <button class="home-primary" id="home-record" type="button"><span class="home-record-dot" aria-hidden="true"></span><span data-text="homeRecord">Record a meeting</span></button>
+          <button class="home-primary" id="home-record" type="button"><span class="record-dot" aria-hidden="true"></span><span data-text="homeRecord">Record a meeting</span></button>
           <section class="module-body home" aria-labelledby="tools-heading">
             <div class="home-stats">
               <button class="home-card home-stat" type="button" data-view="meetings">
@@ -410,7 +410,7 @@
                 </div>
                 <label class="settings-slider">
                   <span data-text="glassClear" aria-hidden="true">Clear</span>
-                  <input type="range" id="glass-level" min="15" max="98" step="1" value="66" aria-labelledby="glass-level-label" aria-describedby="glass-level-description" />
+                  <input type="range" class="glass-level" id="glass-level" min="15" max="98" step="1" value="76" aria-labelledby="glass-level-label" aria-describedby="glass-level-description" />
                   <span data-text="glassSolid" aria-hidden="true">Solid</span>
                 </label>
               </div>
@@ -598,6 +598,14 @@
                   <button type="button" data-theme-choice="dark" aria-pressed="false"><i data-lucide="moon"></i><span data-text="dark">Dark</span></button>
                   <span class="segment-indicator" aria-hidden="true"></span>
                 </div>
+              </div>
+              <div class="setting-row" id="onboarding-glass-row">
+                <i data-lucide="layers"></i><span class="setting-label" id="onboarding-glass" data-text="glassLevel">Transparency</span>
+                <label class="settings-slider">
+                  <span data-text="glassClear" aria-hidden="true">Clear</span>
+                  <input type="range" class="glass-level" min="15" max="98" step="1" value="76" aria-labelledby="onboarding-glass" />
+                  <span data-text="glassSolid" aria-hidden="true">Solid</span>
+                </label>
               </div>
             </div>
             <div class="onboarding-step" data-step="startup" hidden>
