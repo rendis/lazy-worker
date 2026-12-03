@@ -6,7 +6,7 @@ A review by a UI/UX agent of the app after block 1 (glass base, sidebar, Inicio)
 
 - The title of a view is the name of its sidebar entry. The name of a sub-tool goes in a segmented choice under the description, never in the title. A section with one module has no tab bar.
 - Header: `Title · ?  ···  [primary action] [settings] | [status] [Quick start] [power]`, the description under it (one line, at most about 80 characters, what you achieve, not how it works), then segments or tabs, then notices. The title sits at the same height in every view.
-- Teal is the primary action (`--accent`, `.access-action`, `.home-primary`); ink is the selection and the state. A secondary action is outlined.
+- Teal is the primary action (`--accent`, `.access-action`); ink is the selection and the state. A secondary action is outlined.
 - Notices are thin: a light amber wash, no border, about 36 px, with their way forward as a secondary button. They live in the place they are about and fold away elsewhere.
 - The help `?` belongs to the views that are tools.
 - Places inside a view (settings) use the breadcrumb pattern of Meetings: `data-subview`, back by the title, the chevron, or Escape.

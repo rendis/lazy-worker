@@ -113,7 +113,7 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
   function empty(text: Message, action?: { words: Message; icon: string; go?: string; id?: string }): HTMLElement {
     const line = h("div", { class: "home-empty" }, h("span", {}, t(text)));
     if (action) {
-      line.append(h("button", { type: "button", class: "home-link", "data-go": action.go, id: action.id },
+      line.append(h("button", { type: "button", class: "access-action outline home-link", "data-go": action.go, id: action.id },
         icon(action.icon), h("span", {}, t(action.words))));
     }
     return line;

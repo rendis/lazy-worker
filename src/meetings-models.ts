@@ -98,7 +98,6 @@ export function mountModels(host: ModelsHost) {
   });
   panel.append(h("div", { class: "setting-row meetings-row meetings-models-head" }, icon("download"), h("span", { class: "option-text" }, totalText), downloadNeeded));
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
-  downloadNeeded.classList.add("home-primary");
 
   const rows = kinds.map(({ kind, glyph, job, purpose, needed }) => {
     // A row is named for the job it does; the model's own name is small and grey after it, and the tip of the row.

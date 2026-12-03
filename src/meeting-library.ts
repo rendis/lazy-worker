@@ -744,7 +744,7 @@ export function mountLibrary(host: Host) {
   track(drawColumnState);
 
   // The first thing a person sees with no meeting: what happens, and the one action that starts it.
-  const emptyRecord = h("button", { type: "button", class: "access-action home-primary meetings-empty-action" }, icon("circle-dot"), bind(h("span"), "meetingsEmptyAction"));
+  const emptyRecord = h("button", { type: "button", class: "access-action meetings-empty-action" }, icon("circle-dot"), bind(h("span"), "meetingsEmptyAction"));
   emptyRecord.addEventListener("click", () => host.record());
   const emptyState = h("div", { class: "meetings-empty" }, icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"), host.remote ? false : emptyRecord);
 
