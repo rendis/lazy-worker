@@ -479,6 +479,8 @@ function renderFeedback(): void {
     (accessibility === undefined || unsupported || accessibilityOpening)));
   setText(accessibilityStatus, translate(accessibility ? accessibilityLabels[accessibility] : "accessibilityChecking"));
   setDisabled(settingsAccessibility, accessibility === undefined || unsupported);
+  // Teal while the permission waits, the action to take; outlined once it is granted.
+  settingsAccessibility.classList.toggle("outline", accessibility === "granted");
   setAttribute(settingsAccessibility, "aria-disabled", String(accessibilityOpening || settingsAccessibility.disabled));
   setAttribute(noticeAccessibility, "aria-disabled", String(accessibilityOpening));
 
