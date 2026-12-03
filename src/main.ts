@@ -122,20 +122,24 @@ const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-lang
 const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
 /** How much of the desktop shows through the glass, in percent of tint: a choice of this viewer, kept where
     public/boot.js reads it before the first paint. The glass follows the slider as it moves. */
-const glassLevel = element<HTMLInputElement>("glass-level");
+// The setup guide has the same slider, and the two move together.
+const glassLevels = document.querySelectorAll<HTMLInputElement>("input.glass-level");
 {
   const current = parseFloat(document.documentElement.style.getPropertyValue("--glass-alpha"));
-  if (Number.isFinite(current)) glassLevel.value = String(Math.round(current * 100));
-  const draw = (): void => {
-    const value = Number(glassLevel.value);
+  const draw = (value: number): void => {
     document.documentElement.style.setProperty("--glass-alpha", String(value / 100));
-    glassLevel.style.setProperty("--fill", `${((value - Number(glassLevel.min)) / (Number(glassLevel.max) - Number(glassLevel.min))) * 100}%`);
+    for (const slider of glassLevels) {
+      if (slider.value !== String(value)) slider.value = String(value);
+      slider.style.setProperty("--fill", `${((value - Number(slider.min)) / (Number(slider.max) - Number(slider.min))) * 100}%`);
+    }
   };
-  glassLevel.addEventListener("input", draw);
-  glassLevel.addEventListener("change", () => {
-    try { localStorage.setItem("lazy-worker-glass", glassLevel.value); } catch { /* The choice lasts until the window closes. */ }
-  });
-  draw();
+  for (const slider of glassLevels) {
+    slider.addEventListener("input", () => draw(Number(slider.value)));
+    slider.addEventListener("change", () => {
+      try { localStorage.setItem("lazy-worker-glass", slider.value); } catch { /* The choice lasts until the window closes. */ }
+    });
+  }
+  draw(Number.isFinite(current) ? Math.round(current * 100) : Number(glassLevels[0]?.value ?? 76));
 }
 const notificationModeButtons = document.querySelectorAll<HTMLButtonElement>("[data-notification-mode]");
 const soundNameButtons = document.querySelectorAll<HTMLButtonElement>("[data-sound-name]");

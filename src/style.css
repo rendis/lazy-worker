@@ -73,7 +73,7 @@ body::before {
 :root[data-glass] body { background: var(--glass-tint); transition: color var(--theme-ink-motion, 0s), background-color var(--theme-motion, .2s) ease; }
 /* How much of the desktop shows through the glass is `--glass-alpha`, chosen with the slider of Settings and set before
    the first paint (public/boot.js). The choice means something only over the system glass. */
-:root:not([data-glass]) #glass-level-setting { display: none; }
+:root:not([data-glass]) :is(#glass-level-setting, #onboarding-glass-row) { display: none; }
 :root[data-glass] body::before { display: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -367,6 +367,8 @@ h1:focus { outline: none; }
 }
 .view-back { width: 28px; height: 28px; margin-inline-end: -10px; padding: 0; }
 .view-crumb { display: inline-flex; align-items: baseline; gap: 10px; font-family: var(--font-serif); font-size: var(--text-title); line-height: 1.1; white-space: nowrap; }
+/* Its clip (`overflow: hidden`, for the fold) would cut a g or a y: room under and over the letters, given back by the margin. */
+.view-crumb { padding-block: .1em .22em; margin-block: -.1em -.22em; }
 .view-crumb-mark { color: var(--secondary); }
 .module-heading[data-subview] .view-back { max-width: 28px; margin-inline-end: -6px; opacity: 1; }
 .module-heading[data-subview] .view-crumb { max-width: 360px; opacity: 1; }
@@ -1748,6 +1750,7 @@ label.settings-title { cursor: pointer; }
 .onboarding .setting-row { min-height: 58px; }
 .onboarding label.setting-row { cursor: pointer; }
 .onboarding .setting-row .segments { width: 300px; }
+.onboarding .setting-row .settings-slider { width: 300px; max-width: none; }
 .onboarding .setting-row .segments button { gap: 5px; }
 .onboarding .setting-row .segments .lucide { width: 15px; height: 15px; }
 .onboarding-option { display: grid; gap: 2px; min-width: 0; }
@@ -2175,7 +2178,14 @@ label.settings-title { cursor: pointer; }
   transition: filter var(--motion-fast) ease;
 }
 .home-primary:hover { filter: brightness(1.08); }
-.home-record-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5a5f; box-shadow: 0 0 0 3px rgba(255, 255, 255, .25); }
+/* The mark of a recording that has not started: an empty, dotted red ring that fills under a hover and a press. */
+.record-dot { position: relative; flex: none; width: 13px; height: 13px; border: 1.5px dotted #ff5a5f; border-radius: 50%; transition: border-color .3s ease, opacity .2s ease; }
+.record-dot::before { content: ""; position: absolute; inset: 1.5px; border-radius: 50%; background: #ff5a5f; transform: scale(0); transition: transform .35s var(--selection-easing); }
+/* Nothing records yet: the ring is empty and dotted, as on Record in Meetings (meetings.css), light enough for the teal. */
+.home-primary .record-dot { border-color: #ffb0b2; }
+.home-primary .record-dot::before { background: #ff8a8d; }
+.home-primary:hover .record-dot::before { transform: scale(.45); }
+.home-primary:active .record-dot::before { transform: scale(.8); }
 
 /* The recent meetings and the devices, one line each, in fixed columns. */
 .home-list { display: grid; }
