@@ -121,6 +121,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 **Meetings**
 
 - Follows a meeting and writes it down on this device. It hears the meeting app and your microphone, tells the voices apart, and keeps no audio. It needs an Apple silicon chip and macOS 14.2 or later.
+- Guides the first recording through four steps: permissions, who writes the summaries, downloads, and a short test.
 - Asks before it records when Zoom, Meet or Teams opens the microphone. A notice that closes by itself counts as "Not now". It can record automatically if you choose that. A Record button and a menu bar item start a recording at any time. Only the person at the device starts one.
 - Shows a floating window while it records: the text, the running summary, or both, in three sizes. It never takes the keyboard focus and hides itself when you share your screen. Mark a moment, pause, stop or update the summary from it.
 - Transcribes Spanish, English and mixed speech with a model that runs on this device, in a program with no network access. Voices stay apart: you are "You", and the others are named from the meeting window or by you.

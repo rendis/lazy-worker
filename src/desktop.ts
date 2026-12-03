@@ -317,6 +317,8 @@ export type MeetingsSettings = {
   requireTouchId: boolean;
   relock: "screenLock" | "idle10";
   keepTranscripts: "always" | "days30" | "days7";
+  /** The first-use steps are done, or were set aside with Listo. Until then Grabar opens them. */
+  firstUseDone: boolean;
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
 export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
@@ -339,6 +341,8 @@ export type MeetingsState = {
   summaryInstructions: string;
   /** The model that each plan suggests for each job. */
   suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string> };
+  /** Whether the system lets Lazy Worker use the microphone. */
+  microphone: "allowed" | "notAsked" | "denied";
 };
 /** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
 export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
@@ -659,6 +663,8 @@ export const defaults: Preferences = {
     requireTouchId: true,
     relock: "idle10",
     keepTranscripts: "always",
+    // The browser preview records at once; `?first-use` shows the first-use steps.
+    firstUseDone: !new URLSearchParams(location.search).has("first-use"),
   },
   proxy: {
     role: "client",
@@ -687,6 +693,8 @@ type PreviewSession = {
 };
 const native = isTauri();
 const previewQuery = new URLSearchParams(location.search);
+/** The sample device has not been asked for the microphone with `?first-use`. */
+let previewMicrophone: MeetingsState["microphone"] = previewQuery.has("first-use") ? "notAsked" : "allowed";
 /** The launches a preview shows as lost after a restart, until Reopen. */
 let previewLost: LostLaunch[] = previewQuery.get("lost") === "port"
   ? [{ client: "claude-app", reason: "restartPortTaken", reopen: true }]
@@ -2031,7 +2039,19 @@ export const desktop = {
       },
       suggested: { format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" } },
       plans: previewPlanState(),
+      microphone: previewMicrophone,
     };
+  },
+  /** Asks the system for the microphone and answers what the person chose. Only the person at this device may. */
+  async askMeetingMicrophone(): Promise<MeetingsState["microphone"]> {
+    if (native) return call("askMeetingMicrophone");
+    await new Promise(resolve => setTimeout(resolve, 400));
+    previewMicrophone = "allowed";
+    return previewMicrophone;
+  },
+  /** Opens the privacy pane of System Settings for one permission. */
+  async openMeetingPrivacySettings(permission: "microphone" | "screenRecording"): Promise<void> {
+    if (native) return call("openMeetingPrivacySettings", { permission });
   },
   /** Starts a recording at once, with detection on or off. Only the person at this device may. */
   async startMeetingRecording(): Promise<void> {

@@ -471,9 +471,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
   }
 
   return {
-    /** "Agregar motor": the catalog of plans and providers. */
-    openAdd(from: HTMLElement): void {
-      openWith(from, undefined, () => show("add"));
+    /** "Agregar motor": the catalog of plans and providers. With a job, a provider saved there becomes its engine. */
+    openAdd(from: HTMLElement, forRole?: MeetingRole): void {
+      openWith(from, forRole, () => show("add"));
     },
     /** The sign-in of a plan. */
     openSignIn(from: HTMLElement, plan: MeetingPlan): void {

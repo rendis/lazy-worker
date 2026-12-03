@@ -102,6 +102,16 @@ pub struct State {
     pub summary_instructions: &'static str,
     /// The model that each plan suggests for each job.
     pub suggested: engine::effort::Suggested,
+    /// Whether the system lets Lazy Worker use the microphone: `allowed`, `notAsked`, or `denied`.
+    pub microphone: &'static str,
+}
+
+fn microphone(access: platform::MicrophoneAccess) -> &'static str {
+    match access {
+        platform::MicrophoneAccess::Allowed => "allowed",
+        platform::MicrophoneAccess::NotAsked => "notAsked",
+        platform::MicrophoneAccess::Denied => "denied",
+    }
 }
 
 pub struct Meetings {
@@ -117,6 +127,8 @@ pub struct Meetings {
     screens: Arc<screens::Screens>,
     /// The reading of the person's own voice.
     voice: Arc<voice::Enrollment>,
+    /// The system's audio, which says whether the microphone may be used.
+    audio: Arc<dyn platform::MeetingAudio>,
     /// When detection turned on.
     detecting: Option<Instant>,
 }
@@ -137,7 +149,7 @@ impl Meetings {
         let models = ModelStore::new(models);
         let files = models.clone();
         let enrolling = models.clone();
-        let voice = voice::Enrollment::new(audio, transcriber.clone(), vault.clone(), Arc::new(move || enrolling.open()));
+        let voice = voice::Enrollment::new(audio.clone(), transcriber.clone(), vault.clone(), Arc::new(move || enrolling.open()));
         let transcription = transcribe::Transcription::new(transcriber, vault.clone(), Arc::new(move || files.open()));
         recorder.set_consumer(transcription.consumer());
         let naming = naming::Naming::new(vault.clone());
@@ -149,7 +161,7 @@ impl Meetings {
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
-        Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, voice, detecting: None }
+        Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, voice, audio, detecting: None }
     }
 
     /// The engines of the summaries. A caller clones it and works with no lock of the app held: a call waits for a service.
@@ -235,7 +247,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested(), microphone: microphone(self.audio.microphone_access()) }
     }
 }
 
@@ -503,6 +515,18 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
                 return Err(voice::BUSY);
             }
             json(voice.inputs()?)
+        }
+        AskMeetingMicrophone => {
+            let audio = {
+                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+                if !tools.meetings.state().supported {
+                    return Err(UNSUPPORTED);
+                }
+                tools.meetings.audio.clone()
+            };
+            // The system's question waits for the person, so no lock of the app is held while it shows.
+            audio.request_microphone();
+            json(microphone(audio.microphone_access()))
         }
         OpenMyMeetingVoice { device } => {
             let device = voice_device(device)?;

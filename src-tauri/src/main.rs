@@ -289,6 +289,12 @@ fn main() {
                 let _ = preferences::save(&path, &preferences);
             }
             let start_tools_on_launch = preferences.start_tools_on_launch;
+            let vault = Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone()));
+            // A person who used Meetings before the first-use steps existed never sees them.
+            if !preferences.meetings.first_use_done && vault.state().exists {
+                preferences.meetings.first_use_done = true;
+                let _ = preferences::save(&path, &preferences);
+            }
             // The launches whose clients ran when the last Lazy Worker ended. They come back below.
             #[cfg(unix)]
             let remembered = providers::launches::load(&directory);
@@ -298,7 +304,7 @@ fn main() {
                 proxy: Proxy::new(),
                 meetings: meetings::Meetings::new(
                     system.meeting_support.clone(),
-                    Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone())),
+                    vault,
                     system.meeting_audio.clone(),
                     system.meeting_screen.clone(),
                     system.transcriber.clone(),

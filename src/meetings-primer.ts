@@ -1,0 +1,361 @@
+import { desktop, type MeetingEngine, type MeetingModelKind, type MeetingsSettings, type MeetingsState, type ProviderServerState } from "./desktop";
+import { fill, h, icon, labels, setAttribute, setText } from "./dom";
+import { formatBytes } from "./files";
+import type { EnginePicker } from "./meetings-engine";
+import { mountModels } from "./meetings-models";
+import { messages, type Language, type Message } from "./messages";
+import { only } from "./motion";
+import { mountWindow } from "./windows";
+
+/**
+ * The first use of Meetings: four steps before the first recording (Permisos, Resúmenes, Descargas, Prueba), opened by
+ * Grabar until `firstUseDone`, and again from "Primeros pasos" in the settings. Each step changes the real setting at once,
+ * so closing midway keeps what was done, and the next Grabar opens at the first step that still waits.
+ *
+ * It reuses what the settings use: the engine window for the sign-in and the providers, the models rows for the
+ * downloads, and the window of "Tu voz" for the microphone test. The only requests of its own are `askMeetingMicrophone`
+ * and `openMeetingPrivacySettings`, both of the person at the device.
+ */
+export type PrimerHost = {
+  translate(key: Message): string;
+  language(): Language;
+  refreshIcons(): void;
+  fail(error: unknown): void;
+  state(): MeetingsState | undefined;
+  settings(): MeetingsSettings;
+  servers(): ProviderServerState[];
+  update(change: (settings: MeetingsSettings) => MeetingsSettings): void;
+  chooseEngine(role: "format" | "summary", engine: MeetingEngine): void;
+  picker: EnginePicker;
+  /** The window of "Tu voz", and whether a voice is kept. */
+  voice: { open(from: HTMLElement): void; enrolled(): boolean };
+  /** Asks the engines of both jobs for a short answer; resolves with the slower time. */
+  testEngines(): Promise<number>;
+  refresh(): Promise<void>;
+  /** Starts a recording, as Grabar does once the steps are done. */
+  record(): void;
+};
+
+type Choice = "chatgpt" | "provider" | "local";
+const STEPS: readonly Message[] = ["primerStepPermissions", "primerStepSummaries", "primerStepDownloads", "primerStepTest"];
+
+export function mountPrimer(host: PrimerHost) {
+  const t = host.translate;
+  const { bind, track, retranslate } = labels(t);
+  const shell = document.getElementById("meetings-primer-window")!;
+  const windowBox = shell.querySelector<HTMLElement>(".primer-window")!;
+  let step = 0;
+  let choice: Choice = "chatgpt";
+  /** The microphone question is on screen: the system waits for the person. */
+  let asking = false;
+  const sizeOf = (bytes: number) => formatBytes(bytes, host.language());
+
+  // --- Frame: the stepper, the page, the foot ------------------------------------------------------------------------
+
+  const marks = STEPS.map((key, at) => {
+    const number = h("span", { class: "primer-number", "aria-hidden": "true" }, h("span", { class: "primer-digit" }, String(at + 1)), icon("check"));
+    return h("li", { class: "primer-step" }, number, bind(h("span", { class: "primer-word" }), key));
+  });
+  const stepper = bind(h("ol", { class: "primer-steps" }, ...marks), "primerStepsLabel", "aria-label");
+  const close = h("button", { type: "button", class: "icon-button primer-close" }, icon("x"));
+  bind(close, "close", "aria-label");
+  const pagesHost = h("div", { class: "primer-pages" });
+  const back = h("button", { type: "button", class: "access-action outline" }, h("span"));
+  const next = h("button", { type: "button", class: "access-action" }, h("span"));
+  const nextTip = h("span", { class: "tip primer-next-tip" }, next);
+  const done = h("button", { type: "button", class: "access-action outline" }, bind(h("span"), "primerDone"));
+  const record = h("button", { type: "button", class: "access-action primer-record" }, icon("circle"), bind(h("span"), "primerRecord"));
+  const recordTip = h("span", { class: "tip primer-next-tip" }, record);
+  const foot = h("footer", { class: "primer-foot" }, back, h("span", { class: "primer-foot-end" }, done, nextTip, recordTip));
+  windowBox.append(h("header", { class: "primer-head" }, stepper, close), pagesHost, foot);
+
+  /** One page: its serif question, one plain line, and its rows. */
+  function page(title: Message, line: Message, ...rows: HTMLElement[]) {
+    const heading = bind(h("h2", { class: "primer-title", tabindex: "-1" }), title);
+    const root = h("section", { class: "primer-page", hidden: true }, heading, bind(h("p", { class: "primer-line" }), line), ...rows);
+    pagesHost.append(root);
+    return { root, heading };
+  }
+
+  /** A line of a page, as the settings draw one: an icon, a name with its note, and the control at the end. */
+  function row(glyph: string, title: Message, ...end: HTMLElement[]) {
+    const note = h("span", { class: "setting-note" });
+    const root = h("div", { class: "setting-row primer-row" }, icon(glyph), h("span", { class: "option-text" }, bind(h("span", { class: "setting-label" }), title), note),
+      h("span", { class: "meetings-end" }, ...end));
+    return { root, note };
+  }
+
+  // --- 1. Permisos ---------------------------------------------------------------------------------------------------
+
+  const microphoneState = h("span", { class: "meetings-model-status", "data-status": "ready" }, icon("circle-check"), bind(h("span"), "primerAllowed"));
+  const allow = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("mic"), bind(h("span"), "primerAllow"));
+  const openSettings = h("button", { type: "button", class: "access-action outline" }, icon("external-link"), bind(h("span"), "primerOpenSettings"));
+  const microphone = row("mic", "primerMicrophone", microphoneState, allow, openSettings);
+  const callAudio = row("volume-2", "primerCallAudio");
+  bind(callAudio.note, "primerCallAudioNote");
+  allow.addEventListener("click", () => {
+    asking = true;
+    render();
+    desktop.askMeetingMicrophone().catch((error: unknown) => host.fail(error)).finally(() => {
+      asking = false;
+      // The button that had the focus goes; Continuar takes it, as the next thing to press.
+      void host.refresh().then(() => {
+        if (dialog.isOpen() && step === 0 && !next.disabled) next.focus({ preventScroll: true });
+      });
+    });
+  });
+  openSettings.addEventListener("click", () => void desktop.openMeetingPrivacySettings("microphone").catch((error: unknown) => host.fail(error)));
+  const permissions = page("primerPermissionsTitle", "primerPermissionsLine", h("div", { class: "primer-rows" }, microphone.root, callAudio.root));
+
+  // --- 2. Resúmenes --------------------------------------------------------------------------------------------------
+
+  const options: readonly { id: Choice; glyph: string; title: Message; note: Message }[] = [
+    { id: "chatgpt", glyph: "sparkles", title: "primerChatgpt", note: "primerChatgptNote" },
+    { id: "provider", glyph: "key-round", title: "primerProvider", note: "primerProviderNote" },
+    { id: "local", glyph: "laptop", title: "primerLocal", note: "primerLocalNote" },
+  ];
+  const cards = options.map(option => {
+    const note = h("span", { class: "setting-note" });
+    const card = h("button", { type: "button", role: "radio", class: "primer-card", "aria-checked": "false" },
+      h("span", { class: "primer-card-icon" }, icon(option.glyph)),
+      h("span", { class: "option-text" }, bind(h("span", { class: "setting-label" }), option.title), note),
+      h("span", { class: "primer-radio", "aria-hidden": "true" }));
+    card.addEventListener("click", () => {
+      choice = option.id;
+      render();
+    });
+    return { option, card, note };
+  });
+  const group = bind(h("div", { class: "primer-cards", role: "radiogroup" }, ...cards.map(({ card }) => card)), "primerSummariesTitle", "aria-label");
+  // Arrows move the choice inside the group, as a radio group does.
+  group.addEventListener("keydown", event => {
+    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const at = (options.findIndex(option => option.id === choice) + step + options.length) % options.length;
+    choice = options[at].id;
+    render();
+    cards[at].card.focus();
+  });
+  // What the chosen card still needs, with the one action that gives it.
+  const needText = h("span", { class: "setting-note primer-need-text" });
+  const needAction = h("button", { type: "button", class: "access-action outline" }, h("span"));
+  const need = h("div", { class: "primer-need", role: "status" }, h("span", { class: "primer-need-icon" }), needText, needAction);
+  needAction.addEventListener("click", () => {
+    if (choice === "chatgpt") host.picker.openSignIn(needAction, "chatgpt");
+    else if (choice === "provider") host.picker.openAdd(needAction, "summary");
+  });
+  const summaries = page("primerSummariesTitle", "primerSummariesLine", group, need);
+
+  // --- 3. Descargas --------------------------------------------------------------------------------------------------
+
+  const wanted = (): MeetingModelKind[] => ["transcription", "voices", ...(choice === "local" ? ["local" as const] : [])];
+  const models = mountModels({
+    translate: t,
+    language: host.language,
+    refreshIcons: host.refreshIcons,
+    fail: host.fail,
+    settings: host.settings,
+    models: () => host.state()?.models,
+    enabled: () => true,
+    refresh: host.refresh,
+    only: wanted,
+  });
+  const downloads = page("primerDownloadsTitle", "primerDownloadsLine", models.root);
+
+  // --- 4. Prueba -----------------------------------------------------------------------------------------------------
+
+  const tryVoice = h("button", { type: "button", class: "access-action outline" }, icon("mic"), bind(h("span"), "primerTry"));
+  tryVoice.addEventListener("click", () => host.voice.open(tryVoice));
+  const voice = row("user-round", "primerVoiceRow", tryVoice);
+  const result = h("span", { class: "meetings-model-status", role: "status", "aria-live": "polite" });
+  const trySummary = h("button", { type: "button", class: "access-action outline" }, icon("zap"), bind(h("span"), "primerTry"));
+  trySummary.addEventListener("click", () => {
+    result.dataset.status = "downloading";
+    result.replaceChildren(icon("loader-circle"), h("span", {}, t("meetingsFormChecking")));
+    host.refreshIcons();
+    host.testEngines().then(millis => {
+      result.dataset.status = "ready";
+      result.replaceChildren(icon("circle-check"), h("span", {}, fill(t("meetingsTestOk"), { seconds: (millis / 1000).toFixed(1).replace(".", host.language() === "es" ? "," : ".") })));
+    }).catch((error: unknown) => {
+      result.dataset.status = "missing";
+      const key = typeof error === "string" && error in messages.en ? error as Message : "meetingsEngineFailed";
+      result.replaceChildren(icon("circle-alert"), h("span", {}, t(key)));
+    }).finally(() => host.refreshIcons());
+  });
+  const summary = row("sparkles", "primerSummaryRow", result, trySummary);
+  const test = page("primerTestTitle", "primerTestLine", h("div", { class: "primer-rows" }, voice.root, summary.root));
+
+  const pages = [permissions, summaries, downloads, test];
+
+  // --- What each step needs ------------------------------------------------------------------------------------------
+
+  /** The provider engine that the summaries use now, when its server still exists. */
+  function provider(): Extract<MeetingEngine, { kind: "provider" }> | undefined {
+    const engine = host.settings().summary.engine;
+    return engine.kind === "provider" && host.servers().some(server => server.id === engine.server) ? engine : undefined;
+  }
+  const signedIn = () => host.state()?.plans.chatgpt.signedIn === true;
+  const microphoneAsked = () => (host.state()?.microphone ?? "allowed") !== "notAsked";
+  const choiceReady = () => choice === "local" || (choice === "chatgpt" ? signedIn() : provider() !== undefined);
+  const downloadsStarted = () => wanted().every(kind => (host.state()?.models[kind].status ?? "missing") !== "missing");
+  const transcriptionReady = () => (["transcription", "voices"] as const).every(kind => host.state()?.models[kind].status === "ready");
+
+  /** The choice that the saved settings already make, so a second visit starts where the person left. */
+  function savedChoice(): Choice {
+    const engine = host.settings().summary.engine;
+    if (engine.kind === "provider") return "provider";
+    if (engine.kind === "local" && host.state()?.models.local.status !== "missing") return "local";
+    return "chatgpt";
+  }
+
+  /** The first step that still waits for something. */
+  function firstOpen(): number {
+    if (!microphoneAsked()) return 0;
+    const engine = host.settings().summary.engine;
+    const engineSet = engine.kind === "plan" ? signedIn() : engine.kind === "provider" ? provider() !== undefined : host.state()?.models.local.status !== "missing";
+    if (!engineSet) return 1;
+    if (!downloadsStarted()) return 2;
+    return 3;
+  }
+
+  /** The chosen engine for both jobs: the summary, and the formatting of the live text. */
+  function applyChoice(): void {
+    const engine: MeetingEngine = choice === "chatgpt" ? { kind: "plan", plan: "chatgpt" } : choice === "local" ? { kind: "local" } : provider()!;
+    host.chooseEngine("summary", engine);
+    host.chooseEngine("format", engine);
+  }
+
+  const finish = (): void => host.update(current => ({ ...current, firstUseDone: true }));
+
+  // --- Moving between steps ------------------------------------------------------------------------------------------
+
+  function go(to: number): void {
+    const from = step;
+    step = Math.max(0, Math.min(STEPS.length - 1, to));
+    windowBox.dataset.direction = step < from ? "back" : "forward";
+    only(pages.map(({ root }) => root), [pages[step].root]);
+    render();
+    // The question of the new step takes the focus once it shows (after the old page faded out), so a screen reader reads it.
+    const at = step;
+    const focus = (tries: number): void => {
+      if (step !== at || !dialog.isOpen()) return;
+      if (!pages[at].root.hidden) pages[at].heading.focus({ preventScroll: true });
+      else if (tries < 40) window.setTimeout(() => focus(tries + 1), 25);
+    };
+    focus(0);
+  }
+
+  back.addEventListener("click", () => {
+    if (step === 0) dialog.close();
+    else go(step - 1);
+  });
+  next.addEventListener("click", () => {
+    if (next.disabled) return;
+    if (step === 1) applyChoice();
+    go(step + 1);
+  });
+  done.addEventListener("click", () => {
+    finish();
+    dialog.close();
+  });
+  record.addEventListener("click", () => {
+    finish();
+    dialog.close();
+    host.record();
+  });
+  // Enter on the page goes on, as Continuar does; a control that uses Enter itself keeps it.
+  windowBox.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, select, input, textarea, a")) return;
+    event.preventDefault();
+    if (step < 3) next.click();
+  });
+
+  const dialog = mountWindow(shell, close);
+
+  // --- The state -----------------------------------------------------------------------------------------------------
+
+  function render(): void {
+    const state = host.state();
+    marks.forEach((mark, at) => {
+      mark.toggleAttribute("data-done", at < step);
+      if (at === step) mark.setAttribute("aria-current", "step");
+      else mark.removeAttribute("aria-current");
+    });
+    setText(back.querySelector("span")!, t(step === 0 ? "primerNotNow" : "primerBack"));
+
+    // 1. The microphone shows its state, or the one action that changes it.
+    const access = state?.microphone ?? "allowed";
+    only([microphoneState, allow, openSettings], access === "allowed" ? [microphoneState] : access === "notAsked" ? [allow] : [openSettings]);
+    allow.disabled = asking;
+    setText(microphone.note, t(access === "allowed" ? "primerMicrophoneAllowed" : access === "notAsked" ? "primerMicrophoneNotAsked" : "primerMicrophoneDenied"));
+    microphone.note.toggleAttribute("data-warning", access === "denied");
+
+    // 2. The cards, and what the chosen one needs.
+    for (const { option, card, note } of cards) {
+      setText(note, option.id === "local" ? fill(t(option.note), { size: sizeOf(state?.models.local.bytes ?? 0) }) : t(option.note));
+      const on = option.id === choice;
+      setAttribute(card, "aria-checked", String(on));
+      card.tabIndex = on ? 0 : -1;
+    }
+    const ready = choiceReady();
+    const server = provider();
+    const needKey: Message = choice === "local" ? "primerLocalReady"
+      : choice === "chatgpt" ? (ready ? "primerSignedIn" : "primerSignInNeed")
+      : ready ? "primerServiceReady" : "primerAddServiceNeed";
+    const serverName = server ? host.servers().find(item => item.id === server.server)?.name ?? "" : "";
+    setText(needText, fill(t(needKey), { name: serverName }));
+    need.dataset.ready = String(ready);
+    need.firstElementChild!.replaceChildren(icon(ready ? "circle-check" : "info"));
+    setText(needAction.querySelector("span")!, t(choice === "chatgpt" ? "primerSignIn" : "primerAddService"));
+    only([needAction], ready || choice === "local" ? [] : [needAction]);
+
+    // 3. The rows of what the choice needs.
+    models.render();
+
+    // 4. The tests.
+    setText(voice.note, t(host.voice.enrolled() ? "primerVoiceSaved" : "primerVoiceNote"));
+    const local = host.settings().summary.engine.kind === "local";
+    trySummary.disabled = local && state?.models.local.status !== "ready";
+    setText(summary.note, t(trySummary.disabled ? "primerSummaryLocalNote" : "primerSummaryNote"));
+
+    // The foot: Continuar until the last step, then Listo and Empezar a grabar.
+    const blocked: Message | null = step === 0 && !microphoneAsked() ? "primerAskFirst"
+      : step === 1 && !ready ? (choice === "chatgpt" ? "primerSignInNeed" : "primerAddServiceNeed")
+      : step === 2 && !downloadsStarted() ? "primerDownloadFirst"
+      : null;
+    next.disabled = blocked !== null;
+    setText(next.querySelector("span")!, t("primerContinue"));
+    if (blocked) nextTip.setAttribute("data-tip", t(blocked));
+    else nextTip.removeAttribute("data-tip");
+    const last = step === 3;
+    only([done, nextTip, recordTip], last ? [done, recordTip] : [nextTip]);
+    record.disabled = !transcriptionReady();
+    if (record.disabled) recordTip.setAttribute("data-tip", t("primerRecordWait"));
+    else recordTip.removeAttribute("data-tip");
+    host.refreshIcons();
+  }
+
+  return {
+    /** Opens the steps: at the first one that waits (from Grabar), or at the start (from the settings). */
+    open(from: HTMLElement, fromStart = false): void {
+      choice = savedChoice();
+      step = fromStart ? 0 : firstOpen();
+      for (const [at, { root }] of pages.entries()) root.hidden = at !== step;
+      render();
+      dialog.open(from, pages[step].heading);
+      void host.refresh();
+    },
+    isOpen: () => dialog.isOpen(),
+    render(): void {
+      if (dialog.isOpen()) render();
+    },
+    retranslate(): void {
+      retranslate();
+      models.retranslate();
+      render();
+    },
+  };
+}

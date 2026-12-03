@@ -17,6 +17,7 @@ import { tabset } from "./tabs";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
+import { mountPrimer } from "./meetings-primer";
 import { mountGlossary } from "./meeting-glossary";
 import { mountWindow } from "./windows";
 
@@ -142,6 +143,11 @@ export function mountMeetings(host: Host) {
   // --- General -------------------------------------------------------------------------------------------------------
 
   const general = h("div", { class: "meetings-panel" });
+  // The first-use steps open again from here, at their start.
+  const firstStepsRow = row("list-checks", "meetingsFirstSteps", "meetingsFirstStepsNote");
+  const firstSteps = h("button", { type: "button", class: "access-action outline" }, icon("arrow-right"), bind(h("span"), "meetingsFirstStepsOpen"));
+  firstStepsRow.root.append(firstSteps);
+  renders.push(() => { firstSteps.disabled = !enabled; });
   const myVoice = mountMyVoice({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
   const glossary = mountGlossary({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
   renders.push(() => {
@@ -216,7 +222,7 @@ export function mountMeetings(host: Host) {
     const manage: HTMLButtonElement = action("settings", "meetingsManage", () => knownVoices.open(manage));
     known.root.append(manage);
     // "Tu voz" and the words of the meetings feed the transcript, so they sit with the languages and the voices.
-    general.append(start.root, floating.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, myVoice.root, glossary.root, known.root);
+    general.append(firstStepsRow.root, start.root, floating.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, myVoice.root, glossary.root, known.root);
   }
 
   // --- Intelligence --------------------------------------------------------------------------------------------------
@@ -678,6 +684,13 @@ export function mountMeetings(host: Host) {
 
   // --- Connection ----------------------------------------------------------------------------------------------------
 
+  /** Both jobs: the Resumen engine, then the Formato one when it is another service. Resolves with the slower answer. */
+  async function testEngines(): Promise<number> {
+    const { millis: summaryMillis } = await desktop.testMeetingEngine("summary");
+    const formatMillis = settings.format.engine.kind === "local" ? 0 : (await desktop.testMeetingEngine("format")).millis;
+    return Math.max(summaryMillis, formatMillis);
+  }
+
   const connection = h("div", { class: "meetings-panel" });
   {
     const output = row("arrow-up-right", "meetingsOutput", "meetingsOutputNote");
@@ -744,10 +757,7 @@ export function mountMeetings(host: Host) {
       testState.dataset.status = "downloading";
       host.refreshIcons();
       try {
-        // Both jobs: the Resumen engine, then the Formato one when it is another service. The slower answer shows.
-        const { millis: summaryMillis } = await desktop.testMeetingEngine("summary");
-        const formatMillis = settings.format.engine.kind === "local" ? 0 : (await desktop.testMeetingEngine("format")).millis;
-        const millis = Math.max(summaryMillis, formatMillis);
+        const millis = await testEngines();
         testState.dataset.status = "ready";
         testState.replaceChildren(icon("circle-check"), h("span", {}, fill(t("meetingsTestOk"), { seconds: (millis / 1000).toFixed(1).replace(".", host.language() === "es" ? "," : ".") })));
       } catch (error) {
@@ -866,6 +876,27 @@ export function mountMeetings(host: Host) {
       for (const apply of renders) apply();
     },
   });
+
+  // --- The first use -----------------------------------------------------------------------------------------------
+
+  const primer = mountPrimer({
+    translate: t,
+    language: host.language,
+    refreshIcons: host.refreshIcons,
+    fail: error => host.fail(error),
+    state: () => state,
+    settings: () => settings,
+    servers: () => servers,
+    update: change,
+    chooseEngine,
+    picker,
+    voice: myVoice,
+    testEngines,
+    refresh: () => api.refresh(),
+    record: () => startRecording(),
+  });
+  renders.push(() => primer.render());
+  firstSteps.addEventListener("click", () => primer.open(firstSteps, true));
 
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
@@ -995,9 +1026,20 @@ export function mountMeetings(host: Host) {
     if (state) void library.state(state);
   }
 
+  function startRecording(): void {
+    desktop.startMeetingRecording().then(() => api.refresh()).catch((error: unknown) => host.fail(error));
+  }
   record.addEventListener("click", () => {
-    const act = state?.recording ? desktop.stopMeetingRecording() : desktop.startMeetingRecording();
-    act.then(() => api.refresh()).catch((error: unknown) => host.fail(error));
+    if (state?.recording) {
+      desktop.stopMeetingRecording().then(() => api.refresh()).catch((error: unknown) => host.fail(error));
+      return;
+    }
+    // Before the first recording, the four steps of the first use open instead.
+    if (!settings.firstUseDone && !host.remote && state?.supported) {
+      primer.open(record);
+      return;
+    }
+    startRecording();
   });
 
   // --- What the view shows -------------------------------------------------------------------------------------------
@@ -1038,6 +1080,7 @@ export function mountMeetings(host: Host) {
       glossary.retranslate();
       picker.retranslate();
       modelsPanel.retranslate();
+      primer.retranslate();
       for (const apply of renders) apply();
       showSupport();
     },

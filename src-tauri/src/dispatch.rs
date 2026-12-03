@@ -555,6 +555,8 @@ pub enum Request {
     /// The inputs that can record, listed without opening one.
     ListMyMeetingVoiceInputs,
     OpenMyMeetingVoice { device: Option<String> },
+    /// Asks the system for the microphone, as the first use of Meetings does. Waits for the person's answer.
+    AskMeetingMicrophone,
     StartMyMeetingVoice,
     FinishMyMeetingVoice,
     CloseMyMeetingVoice,
@@ -852,6 +854,7 @@ impl Request {
             | Self::GetMyMeetingVoice
             | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
+            | Self::AskMeetingMicrophone
             | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
@@ -1085,6 +1088,7 @@ impl Request {
             | Self::RenameMeetingVoice { .. }
             | Self::DeleteMeetingVoice { .. }
             | Self::OpenMyMeetingVoice { .. }
+            | Self::AskMeetingMicrophone
             | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
@@ -1337,6 +1341,7 @@ impl Request {
             | Self::GetMyMeetingVoice
             | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
+            | Self::AskMeetingMicrophone
             | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
@@ -2829,6 +2834,7 @@ async fn run(
         | Request::GetMyMeetingVoice
         | Request::ListMyMeetingVoiceInputs
         | Request::OpenMyMeetingVoice { .. }
+        | Request::AskMeetingMicrophone
         | Request::StartMyMeetingVoice
         | Request::FinishMyMeetingVoice
         | Request::CloseMyMeetingVoice
@@ -2841,7 +2847,7 @@ async fn run(
         | Request::RejectMeetingName { .. }) => {
             // The unlock asks for Touch ID or the password. The prompt takes the focus, and the system gives it to
             // another app when it closes, so the panel takes it back (only when the person asked from the panel).
-            let prompts = matches!(request, Request::UnlockMeetings | Request::CreateMeetingRecoveryPhrase) && matches!(origin, Origin::Local);
+            let prompts = matches!(request, Request::UnlockMeetings | Request::CreateMeetingRecoveryPhrase | Request::AskMeetingMicrophone) && matches!(origin, Origin::Local);
             let focused = prompts && app.get_webview_window("main").is_some_and(|main| main.is_focused().unwrap_or(false));
             let result = meetings::run(request, controller, matches!(origin, Origin::Remote(_)));
             if focused {

@@ -24,6 +24,8 @@ export type ModelsHost = {
   enabled(): boolean;
   /** Reads the state of the device again. */
   refresh(): Promise<void>;
+  /** Only these models, all of them needed, and none deleted here (the first use). By default every model. */
+  only?: () => MeetingModelKind[];
 };
 
 /** The models in the order of the section, each with its icon and the one line that says what it is for. */
@@ -72,6 +74,8 @@ export function mountModels(host: ModelsHost) {
   const size = (bytes: number) => formatBytes(bytes, host.language());
   const list = (uses: Message[]) => uses.map(key => t(key)).join(", ");
   const panel = h("div", { class: "meetings-models" });
+  const shown = (kind: MeetingModelKind) => !host.only || host.only().includes(kind);
+  const isNeeded = (kind: MeetingModelKind, needed: boolean) => host.only ? shown(kind) : needed;
 
   /** A request of a row that the person sent; the row waits for the state to change before it takes input again. */
   const waiting = new Map<MeetingModelKind, MeetingsModelState["status"]>();
@@ -89,7 +93,7 @@ export function mountModels(host: ModelsHost) {
   const downloadNeeded = h("button", { type: "button", class: "access-action meetings-slot" }, icon("download"), h("span", {}, t("meetingsDownloadNeeded")));
   downloadNeeded.addEventListener("click", () => {
     for (const { kind, needed } of kinds) {
-      if (needed && host.models()?.[kind].status === "missing") send(kind, () => desktop.downloadMeetingModel(kind));
+      if (isNeeded(kind, needed) && host.models()?.[kind].status === "missing") send(kind, () => desktop.downloadMeetingModel(kind));
     }
   });
   panel.append(h("div", { class: "setting-row meetings-row meetings-models-head" }, icon("download"), h("span", { class: "option-text" }, totalText), downloadNeeded));
@@ -161,7 +165,8 @@ export function mountModels(host: ModelsHost) {
       }
     });
 
-    panel.append(h("div", { class: "meetings-model" }, row, confirm.root));
+    const item = h("div", { class: "meetings-model" }, row, confirm.root);
+    panel.append(item);
 
     /** The words that do not depend on the state. */
     const words = () => {
@@ -179,7 +184,8 @@ export function mountModels(host: ModelsHost) {
       const busy = waiting.has(kind) || !host.enabled();
       setText(name, model.name);
       nameTip.setAttribute("data-tip", model.name);
-      setText(about, `${t(needed ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
+      item.hidden = !shown(kind);
+      setText(about, `${t(isNeeded(kind, needed) ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
       failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";
       bar.setAttribute("aria-valuenow", String(percent(model)));
@@ -192,7 +198,7 @@ export function mountModels(host: ModelsHost) {
       setSlot(pauseTip, model.status === "downloading");
       setSlot(resumeTip, model.status === "paused");
       setSlot(cancelTip, moving);
-      setSlot(removeTip, model.status === "ready");
+      setSlot(removeTip, model.status === "ready" && !host.only);
       for (const button of [download, pause, resume, cancel, remove]) button.disabled = busy;
       // The question goes when the model it asks about has changed under it.
       if (asking && ((asking === "cancel" && !moving) || (asking === "delete" && model.status !== "ready"))) {
@@ -209,9 +215,9 @@ export function mountModels(host: ModelsHost) {
   function render(): void {
     const models = host.models();
     if (models) {
-      const sum = (only: boolean) => kinds.filter(({ needed }) => !only || needed).reduce((total, { kind }) => total + models[kind].bytes, 0);
-      setText(totalText, fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(sum(true)) }));
-      const missing = kinds.some(({ kind, needed }) => needed && models[kind].status === "missing");
+      const sum = (only: boolean) => kinds.filter(({ kind, needed }) => shown(kind) && (!only || isNeeded(kind, needed))).reduce((total, { kind }) => total + models[kind].bytes, 0);
+      setText(totalText, host.only ? fill(t("primerDownloadsTotal"), { total: size(sum(false)) }) : fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(sum(true)) }));
+      const missing = kinds.some(({ kind, needed }) => isNeeded(kind, needed) && models[kind].status === "missing");
       setSlot(downloadNeeded, missing);
       downloadNeeded.disabled = !host.enabled();
     }
