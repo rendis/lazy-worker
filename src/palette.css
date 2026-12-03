@@ -3,70 +3,71 @@
    because color-mix() needs Safari 16.2 and the target is 15. */
 :root {
   /* The canvas of the browser preview, where no system glass is behind the page: a warm room in daylight. */
-  --canvas-light: radial-gradient(ellipse at 18% 0%, rgba(248, 240, 226, .9), transparent 60%),
+  --canvas-light: radial-gradient(ellipse at 18% 0%, rgba(239, 230, 212, .85), transparent 60%),
     radial-gradient(ellipse at 90% 30%, rgba(196, 210, 178, .55), transparent 55%),
-    linear-gradient(150deg, #e8ddca, #d4c4a9);
+    linear-gradient(150deg, #e2d6c1, #cdbd9f);
   /* The same at blue hour. */
   --canvas-dark: radial-gradient(ellipse at 50% 0%, rgba(58, 82, 128, .7), transparent 62%),
     radial-gradient(ellipse at 50% 100%, rgba(150, 105, 90, .18), transparent 55%),
     linear-gradient(170deg, #17223c, #0b1222);
   /* The tint over the system glass, so text keeps its contrast on any desktop (`data-glass`, set by public/boot.js).
      Its strength is the person's choice of transparency (`--glass-alpha`, set from Settings and public/boot.js). */
-  --glass-tint: rgba(244, 237, 224, var(--glass-alpha, .76));
+  --glass-tint: rgba(232, 224, 209, var(--glass-alpha, .76));
   --titlebar: transparent;
-  --text: #1b1a19;
-  --secondary: #625d57;
-  /* Cream, not white: the light mode is warm paper, easy on the eye. */
-  --glass: rgba(252, 246, 234, .5);
-  --glass-strong: rgba(252, 246, 234, .7);
-  --glass-edge: rgba(255, 250, 240, .7);
-  --panel: #f5efe3;
+  /* Warm charcoal, not black: softer on a light page, still far above AA. */
+  --text: #2b2723;
+  --secondary: #5f584f;
+  /* Oat, not white: the light mode is warm paper at about 88 percent light, easy on the eye. */
+  --glass: rgba(242, 235, 221, .5);
+  --glass-strong: rgba(242, 235, 221, .7);
+  --glass-edge: rgba(248, 242, 230, .6);
+  --panel: #ede6d8;
   --track: rgba(40, 30, 20, .08);
   --line: rgba(40, 30, 20, .14);
-  --light-edge: rgba(255, 255, 255, .8);
+  --light-edge: rgba(250, 245, 235, .55);
   --shadow: rgba(70, 50, 30, .14);
   --pressed-shadow: inset 0 2px 5px var(--shadow), inset 0 0 0 1px var(--line);
   --action-press-shadow: inset 0 3px 7px rgba(15, 60, 54, .4), inset 0 -1px 0 rgba(255, 255, 255, .25);
   --accent: #17594f;
   --accent-hover: #1f7064;
-  --accent-ink: #f4f1ea;
+  --accent-ink: #f1ece2;
   --accent-em: #2f7a66;
   --control-accent: #1f7064;
   /* The selection: an ink pill that slides. */
-  --choice: #1b1a19;
-  --choice-hover: #33312e;
-  --choice-ink: #fbf9f5;
+  --choice: #2b2723;
+  --choice-hover: #423d37;
+  --choice-ink: #f3ede1;
   /* Washes of the accent at 12%, 16%, 20% and of the pending amber at 10%. */
   --choice-wash: rgba(23, 89, 79, .12);
   --choice-wash-strong: rgba(23, 89, 79, .16);
   --choice-wash-drop: rgba(23, 89, 79, .2);
   --pending-wash: rgba(217, 154, 43, .1);
   --hairline: rgba(40, 30, 20, .08);
-  --online: #2f8f5b;
+  --online: #226b44;
   --online-border: rgba(47, 143, 91, .42);
   --online-panel: rgba(47, 143, 91, .12);
-  --pending-color: #93600f;
+  --pending-color: #7a4f0a;
   --pending-border: rgba(217, 154, 43, .38);
   --pending-panel: rgba(217, 154, 43, .07);
   --pending-badge: rgba(217, 154, 43, .12);
   --pending-icon: rgba(217, 154, 43, .16);
   --launch: #e5484d;
   --attention: rgba(23, 89, 79, .5);
-  --warning: #c4342d;
+  --warning: #a32822;
   --warning-border: rgba(196, 52, 45, .5);
   --warning-panel: rgba(196, 52, 45, .09);
   --launch-ink: #191410;
-  --selected: #1b1a19;
-  --selected-ink: #fbf9f5;
-  --dial-top: #fdfcfa;
-  --dial-bottom: #e8e4dd;
+  --selected: #2b2723;
+  --selected-ink: #f3ede1;
+  --dial-top: #f4efe6;
+  --dial-bottom: #ddd6ca;
   --power-depth: #c6c0b6;
   --power-on-top: #2a8073;
   --power-on-bottom: #17594f;
   --running-background: rgba(23, 89, 79, .13);
   --running-ink: #0f4c45;
   --running-border: #17594f;
-  --focus: #1b1a19;
+  --focus: #2b2723;
   --paper: url("./assets/paper.svg");
 }
 
