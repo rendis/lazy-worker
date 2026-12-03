@@ -103,7 +103,11 @@
                 <div class="home-tools" id="home-tools"></div>
                 <!-- Quick start: the bulk actions when a tool is marked, and how to mark one when none is. -->
                 <div class="home-quick" id="home-quick">
-                  <span class="home-quick-hint" id="home-quick-hint" data-text="homeQuickStartHint">Turns on together the tools marked with the bolt.</span>
+                  <!-- Both lines share one place and crossfade on `data-empty`, so the foot never jumps. -->
+                  <span class="home-quick-hint">
+                    <span class="home-quick-marked" data-text="homeQuickStartHint">Turns on together the tools marked with the bolt.</span>
+                    <span class="home-quick-none" data-text="homeQuickStartEmpty">Mark the bolt of a tool to turn it on with the others.</span>
+                  </span>
                   <div data-ui="bulkActions" id="quick-start-actions" class="quick-start-actions"></div>
                 </div>
               </section>
