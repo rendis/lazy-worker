@@ -31,7 +31,7 @@ import { mountOnboarding } from "./onboarding";
 import { mountMeetings } from "./meetings";
 import { mountPassThroughCard, mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
-import { tabset } from "./tabs";
+import { reducedMotion, setHidden } from "./motion";
 import { isLinkError, refusal, type Reason, type Session } from "./remote";
 import { SESSION_WIDTH, formatSession } from "./time";
 import { setSessionTimer } from "./session-timer";
@@ -132,33 +132,18 @@ const notificationPermissionAction = element<HTMLButtonElement>("notification-pe
 /** Whether macOS lets the app show banners, as last read. */
 let notificationPermissionState: NotificationPermission = "unknown";
 const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-play");
-const settingsTabKey = "lazy-worker-settings-tab";
-/** The tabs of Settings. The last tab chosen shows again, and a tab whose content waits for the person carries a dot. */
-const settingsTabs = tabset({
-  id: "settings",
-  label: messages.en.settings,
-  translate: key => messages.en[key],
-  tabs: ([
-    ["general", "settingsGeneral"], ["notifications", "notifications"], ["privacy", "settingsPrivacy"], ["about", "settingsAbout"],
-  ] as const).map(([id, title]) => ({ id, title, panel: element(`settings-panel-${id}`) })),
-  summaries: true,
-  initial: (() => {
-    try {
-      return localStorage.getItem(settingsTabKey) ?? undefined;
-    } catch {
-      return undefined;
-    }
-  })(),
-  onSelect: id => {
-    try {
-      localStorage.setItem(settingsTabKey, id);
-    } catch {
-      // Without storage Settings opens on its first tab next time.
-    }
-  },
-});
-settingsTabs.bar.dataset.label = "settings";
-element("settings-preferences").prepend(settingsTabs.bar, settingsTabs.panels);
+/** Language and Appearance in Settings are menus. The setup guide keeps its own choices (`[data-language]`, `[data-theme-choice]`). */
+const languageSelect = element<HTMLSelectElement>("language-select");
+const themeSelect = element<HTMLSelectElement>("theme-select");
+/**
+ * Settings is one column of sections. A section whose content waits for the person carries a dot and a short word in
+ * its heading, which fades in and out.
+ */
+function sectionPending(id: "privacy" | "about", text: string): void {
+  const badge = element(`settings-pending-${id}`);
+  if (text) setText(badge, text);
+  setHidden(badge, !text);
+}
 
 const translated = document.querySelectorAll<HTMLElement>("[data-text]");
 const accessibleLabels = document.querySelectorAll<HTMLElement>("[data-label]");
@@ -268,7 +253,7 @@ function errorMessage(error: unknown, fallback: Message): Message {
 
 
 
-function setDisabled(control: HTMLButtonElement | HTMLInputElement, disabled: boolean): void {
+function setDisabled(control: HTMLButtonElement | HTMLInputElement | HTMLSelectElement, disabled: boolean): void {
   if (control.disabled !== disabled) control.disabled = disabled;
 }
 
@@ -381,7 +366,7 @@ function openRoute(route: string): void {
   }
   if (!/^[a-z]+$/.test(route)) return;
   // Only an update sends people to Settings, and its section is under About.
-  if (route === "settings") settingsTabs.select("about");
+  if (route === "settings") window.setTimeout(() => element("settings-heading-about").scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 400);
   document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
 }
 if (!remote) {
@@ -415,7 +400,7 @@ const updates = mountUpdateNotice({
   },
   moveFocus: () => activeView().querySelector("h1")?.focus({ preventScroll: true }),
   held: () => onboarding.isOpen(),
-  showWaiting: waiting => settingsTabs.summary("about", waiting ? translate("updates") : "", waiting && "pending"),
+  showWaiting: waiting => sectionPending("about", waiting ? translate("updates") : ""),
 });
 
 function quickStartHint(): string {
@@ -484,7 +469,7 @@ function renderFeedback(): void {
   settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
   settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
   settingsPermissionDot.hidden = !permissionPending;
-  settingsTabs.summary("privacy", permissionPending ? translate("accessibilityPending") : "", permissionPending && "pending");
+  sectionPending("privacy", permissionPending ? translate("accessibilityPending") : "");
   settingsPermissionState.hidden = !permissionPending;
   permissionFeatures.hidden = !permissionPending;
   if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
@@ -754,6 +739,8 @@ function renderControls(): void {
   startToolsOnLaunch.checked = preferences.startToolsOnLaunch;
   setDisabled(startToolsOnLaunch, !loaded);
   for (const button of [...languageButtons, ...themeButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
+  setDisabled(languageSelect, !loaded);
+  setDisabled(themeSelect, !loaded);
   // With the sound off, its choices keep their place and turn off.
   const soundOff = !loaded || !preferences.notifications.sound;
   for (const button of soundNameButtons) setDisabled(button, soundOff);
@@ -786,6 +773,7 @@ function renderPreferences(previous?: Preferences): void {
     for (const button of themeButtons) {
       setAttribute(button, "aria-pressed", String(button.dataset.themeChoice === preferences.theme));
     }
+    themeSelect.value = preferences.theme;
   }
   renderTheme(previous !== undefined);
   if (previous?.activityAwake !== preferences.activityAwake) {
@@ -816,6 +804,7 @@ function renderPreferences(previous?: Preferences): void {
     for (const button of languageButtons) {
       setAttribute(button, "aria-pressed", String(button.dataset.language === preferences.language));
     }
+    languageSelect.value = preferences.language;
   }
   const language = preferredLanguage();
   if (renderedLanguage !== language) {
@@ -1302,6 +1291,8 @@ languageButtons.forEach(button => button.addEventListener("click", () => {
 themeButtons.forEach(button => button.addEventListener("click", () => {
   updateChoice("settings", "theme", button.dataset.themeChoice as Theme);
 }));
+languageSelect.addEventListener("change", () => updateChoice("settings", "language", languageSelect.value as Preferences["language"]));
+themeSelect.addEventListener("change", () => updateChoice("settings", "theme", themeSelect.value as Theme));
 function renderNotificationPermission(): void {
   const state = notificationPermissionState;
   const shown = !remote && preferences.notifications.mode === "system" && (state === "notDetermined" || state === "denied");

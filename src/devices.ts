@@ -416,6 +416,23 @@ export function mountDevices(host: Host) {
     };
   }
 
+  /** A button with an icon and a word, with the API of `iconButton`: its wrapper carries the reason when it is off. */
+  function labelButton(label: string, name: string, extra = "") {
+    const word = h("span", {}, label);
+    const button = h("button", { type: "button", class: `add-device-button ${extra}`.trim() }, icon(name), word);
+    const root = h("span", { class: "tip", "data-tip": label }, button);
+    return {
+      root,
+      button,
+      word,
+      disable(reason: string | undefined, name = label): void {
+        const off = reason !== undefined;
+        if (button.disabled !== off) button.disabled = off;
+        setTip(root, reason ?? name);
+      },
+    };
+  }
+
   /** The mailbox button of a row, with the count of what is new. */
   function mailboxButton() {
     const base = iconButton(t("mailbox"), "mail", "outlined mailbox-button");
@@ -3336,21 +3353,15 @@ export function mountDevices(host: Host) {
     const name = h("strong", {}, item.name || t("thisDevice"));
     // The state says why a device that is there does not let this Mac in, with what to do in its tip.
     const state = h("span", { class: "device-state tip" });
-    const open = iconButton(t("openInterface"), "square-arrow-out-up-right", "outlined");
+    // One labeled action on the row: Open, the window of that device. Screen and Files are rows of its Connect tab.
+    const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     const forget = iconButton(t("forgetDevice"), "user-minus");
     const mailbox = mailboxButton();
-    // The screen and the files open from the row, as in Connect. Each is off with its reason while it cannot open.
-    const screen = iconButton(t("openScreenTip"), "monitor", "outlined");
-    const files = iconButton(t("openFilesTip"), "folder-open", "outlined");
+    // What is new in the mailbox shows on the row as a count; the mailbox itself opens from the open device.
+    const unread = h("span", { class: "device-unread tip", hidden: true });
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
-    screen.button.addEventListener("click", () => {
-      if (latestRemote) void desktop.openScreen(latestRemote.id).catch(error => host.fail(error));
-    });
-    files.button.addEventListener("click", () => {
-      if (latestRemote) explorer.open({ id: latestRemote.id, name: latestRemote.name }, files.button);
-    });
     mailbox.button.addEventListener("click", () => {
       if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
     });
@@ -3377,20 +3388,38 @@ export function mountDevices(host: Host) {
     const nameTip = oneLine(name);
     // The tip lies above the row's toggle, so a click on the name goes on to it.
     nameTip.addEventListener("click", () => head.querySelector<HTMLElement>(".device-toggle")?.click());
+    // This device says in a second line whether others can reach it, and how many devices control it.
+    const sub = h("span", { class: "device-sub" });
+    const end = chevron();
     const head = h("div", { class: "device-head" },
       kindIcon(item.kind),
-      h("span", { class: "device-name" }, nameTip, item.self && h("span", { class: "device-badge" }, t("thisDevice"))),
-      !item.self && state, !item.self && refreshButton.root, !item.self && open.root, !item.self && screen.root, !item.self && files.root,
-      !item.self && mailbox.root, !item.self && forget.root, !item.self && confirm, chevron());
+      item.self
+        ? h("span", { class: "device-name device-name-self" },
+          h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))), sub)
+        : h("span", { class: "device-name" }, nameTip),
+      !item.self && state, !item.self && unread, !item.self && open.root, end);
+    // The actions of an open device sit over its tabs. A device that refuses this Mac cannot open, so they move to its row.
+    const bar = h("div", { class: "device-actions" }, refreshButton.root, mailbox.root, forget.root, confirm);
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
-    const body = h("div", { class: "collapse" }, content.root);
-    const toggle = deviceDisclosure(item.id, head, name, body, item.self);
-    const root = h("div", { class: "device" }, head, body);
+    const body = h("div", { class: "collapse" }, item.self ? content.root : h("div", { class: "device-open-body" }, bar, content.root));
+    const toggle = deviceDisclosure(item.id, head, name, body, false);
+    const root = h("div", { class: item.self ? "device device-self-row" : "device" }, head, body);
+    let onRow: boolean | undefined;
+    const place = (locked: boolean): void => {
+      if (onRow === locked) return;
+      onRow = locked;
+      if (locked) for (const node of [refreshButton.root, forget.root, confirm]) head.insertBefore(node, end);
+      else bar.append(refreshButton.root, mailbox.root, forget.root, confirm);
+    };
     return {
       root,
       update(current) {
         if (current.self) {
-          (content as ReturnType<typeof thisDeviceBody>).update(current.data as DevicesOverview["thisDevice"]);
+          const data = current.data as DevicesOverview["thisDevice"];
+          const count = data.controllers.length;
+          setText(sub, accessMissing() ? t("thisSummaryOff")
+            : count === 0 ? t("thisSummaryOn").replace(" · {count}", "") : fill(t("thisSummaryOn"), { count: fill(t(count === 1 ? "controllersOne" : "controllersMany"), { count }) }));
+          (content as ReturnType<typeof thisDeviceBody>).update(data);
           return;
         }
         const device = current.data as RemoteDevice;
@@ -3400,8 +3429,11 @@ export function mountDevices(host: Host) {
           : device.online === true ? "forgetConfirm" : "forgetConfirmOffline"));
         // The mailbox is always there. Until that device allows it for this one, it is off and says where to turn it on.
         const box = mailboxOf({ device: device.id });
-        const normal = [state, refreshButton.root, open.root, screen.root, files.root, mailbox.root, forget.root];
-        only([...normal, confirm], asking ? [confirm] : normal);
+        const why0 = device.refusal === "denied" || device.refusal === "remoteOff";
+        place(why0);
+        const normal = why0 ? [state, refreshButton.root, forget.root] : [state, open.root, refreshButton.root, mailbox.root, forget.root];
+        only([state, open.root, refreshButton.root, mailbox.root, forget.root, confirm],
+          asking ? (why0 ? [confirm] : [state, open.root, confirm]) : normal);
         // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
         const checking = refreshing.has(device.id);
@@ -3411,6 +3443,10 @@ export function mountDevices(host: Host) {
         // device that refuses this Mac takes no message either.
         mailbox.set(box?.unread ?? 0, why ?? (box?.granted === true ? undefined
           : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name })));
+        const news = box?.unread ?? 0;
+        setText(unread, news > 99 ? "99+" : String(news));
+        setTip(unread, fill(t("mailboxUnread"), { n: news }));
+        setHidden(unread, news === 0 || why !== undefined);
         // A device that refuses this Mac has nothing to open: it closes, and only Check again and Forget stay, until
         // it lets this Mac in again. The person decides whether to forget it.
         const locked = why !== undefined;
@@ -3429,20 +3465,22 @@ export function mountDevices(host: Host) {
         state.tabIndex = why ? 0 : -1;
         setAttribute(refreshButton.button, "aria-busy", String(checking));
         const offline = usable ? undefined : why ?? t("deviceOfflineTip");
-        open.disable(offline, t("openInterface"));
-        const ways = connectState(device);
-        const screenOff = offline ?? (ways.screenReady ? undefined : `${t("connectScreen")}: ${ways.screenText}`);
-        const filesOff = offline ?? (ways.filesReady ? undefined : `${t("connectFiles")}: ${ways.filesText}`);
-        screen.disable(screenOff, t("openScreenTip"));
-        setAttribute(screen.button, "aria-label", screenOff ?? t("openScreenTip"));
-        files.disable(filesOff, t("openFilesTip"));
-        setAttribute(files.button, "aria-label", filesOff ?? t("openFilesTip"));
+        open.disable(offline, t("openDeviceTip"));
+        setText(open.word, t("openInterface"));
         (content as ReturnType<typeof remoteBody>).update(device);
       },
     };
   }
 
-  const devices = list<Item>(deviceList, item => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]), deviceRow);
+  const selfHost = h("div", { class: "device-self" });
+  const groupTitle = h("h2", {});
+  const groupCount = h("span", { class: "setting-note" });
+  const groupEmpty = h("p", { class: "setting-note device-none" });
+  const groupHost = h("div", { class: "device-group" });
+  deviceList.append(selfHost, h("div", { class: "device-section" }, groupTitle, groupCount), groupEmpty, groupHost);
+  const rowSignature = (item: Item) => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]);
+  const selfList = list<Item>(selfHost, rowSignature, deviceRow);
+  const devices = list<Item>(groupHost, rowSignature, deviceRow);
 
   /** The two ways into pairing at the top of the view, each with its tip. Allow control needs remote access here. */
   function renderHeaderActions(): void {
@@ -3463,8 +3501,14 @@ export function mountDevices(host: Host) {
     if (confirming?.startsWith("drop:") && !overview.leaving.some(({ id }) => `drop:${id}` === confirming)) confirming = undefined;
     // A forgotten device takes a row of its own, so its row closes and the pending one opens in its place.
     const leavingIds = new Set(overview.leaving.map(({ id }) => id));
+    selfList.sync([{ id: "this", self: true, name: thisDevice.name, kind: thisDevice.kind, data: thisDevice }]);
+    const controlled = overview.devices.length + overview.leaving.filter(entry => !overview!.devices.some(({ id }) => id === entry.id)).length;
+    setText(groupTitle, t("controlledHeading"));
+    setText(groupCount, controlled ? String(controlled) : "");
+    setText(groupEmpty, t("controlledNone"));
+    setHidden(groupEmpty, controlled > 0);
+    groupHost.toggleAttribute("data-empty", controlled === 0);
     devices.sync([
-      { id: "this", self: true, name: thisDevice.name, kind: thisDevice.kind, data: thisDevice },
       ...overview.devices.filter(device => !leavingIds.has(device.id)).map(device => ({
         id: `r:${device.id}`, self: false, name: device.name, kind: device.kind, data: device,
       })),

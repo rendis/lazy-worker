@@ -626,12 +626,6 @@ h1:focus { outline: none; }
 .power:is([data-press-held], [data-press-feedback], :enabled:not([aria-disabled="true"]):active) {
   --power-release: 0s;
 }
-.settings-preferences {
-  border: 1px solid var(--light-edge);
-  border-radius: 17px;
-  background: var(--glass);
-  box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 1px var(--light-edge), 0 8px 21px var(--shadow);
-}
 .quick-switch { display: flex; align-items: center; cursor: pointer; }
 .switch { display: inline-block; position: relative; width: 44px; height: 25px; flex-shrink: 0; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
@@ -935,19 +929,28 @@ h1:focus { outline: none; }
 .option-info .lucide { width: 15px; height: 15px; }
 /* The tip opens to the right, because the icon sits near the left edge of the view. */
 .option-info[data-tip]::after { right: auto; left: -4px; }
-/* Settings is one card with a tab bar on its first line. On the desktop the card fills the view down to the bottom.
-   Its panels never get shorter than the fullest one: Notifications while it shows its permission note, 240px in English and Spanish. */
-.settings-preferences {
-  --tab-panel-height: 240px;
-  padding: 14px 20px 20px;
-}
+/* Settings is one column of sections, as in System Settings: a heading over one card of rows each, at most 640 px wide. */
+.settings-preferences { max-width: 640px; padding-bottom: var(--scroll-end, 40px); }
+.settings-heading { display: flex; align-items: center; gap: 10px; margin: 26px 2px 10px; color: var(--text); font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+.settings-heading:first-child { margin-top: 4px; }
+.settings-pending { display: inline-flex; align-items: center; gap: 6px; color: var(--pending-color); font-size: 12px; font-weight: 650; letter-spacing: 0; }
+.settings-pending::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.settings-pending[hidden] { display: none; }
 .settings-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 15px 20px;
-  padding-top: 14px;
+  padding: 2px 18px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-xl);
+  background: var(--paper), var(--glass);
+  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
 }
+.settings-panel > * { padding-block: 13px; }
+.settings-select-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 700; }
+.settings-select-row label { display: flex; align-items: center; gap: 7px; }
+.settings-select-row label .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
+.settings-select-row .select-control { flex: 0 1 260px; font-weight: 500; }
 .settings-group .lucide { width: 16px; height: 16px; }
 .settings-group .control-label { display: flex; align-items: center; gap: 7px; transition: color var(--theme-ink-motion, 0s); }
 .settings-group .segments { display: grid; color: var(--text); }
@@ -958,10 +961,7 @@ h1:focus { outline: none; }
 }
 .settings-startup, .settings-presentation, .settings-permissions { grid-column: 1 / -1; }
 /* A line parts a section from the visible one above it. The first section of a panel sits right under the tabs. */
-.settings-panel > :not([hidden]) ~ :is(.settings-startup, .settings-presentation, .settings-permissions, .settings-about-row) {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
+.settings-panel > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--hairline); }
 .settings-startup { display: grid; gap: 12px; }
 .settings-switch-row {
   display: flex;
@@ -1112,14 +1112,7 @@ h1:focus { outline: none; }
 .permission-features li { display: flex; align-items: center; gap: 6px; }
 .permission-features .lucide { width: 13px; height: 13px; color: var(--pending-color); }
 
-/* On the desktop the main view has a fixed height, so the Settings card can reach its bottom. */
-@media (min-width: 581px) {
-  [data-module-view="settings"]:not([hidden]) { display: flex; flex-direction: column; min-height: 100%; }
-  .settings-preferences { display: flex; flex: 1; flex-direction: column; }
-  .settings-preferences > .tab-panels { flex: 1; height: auto; min-height: var(--tab-panel-height); }
-}
 @media (min-width: 800px) {
-  .settings-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-permissions {
     position: relative;
     display: grid;

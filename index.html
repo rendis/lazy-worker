@@ -375,7 +375,7 @@
               </button>
             </span>
             <span class="tip" id="add-device-tip">
-              <button class="add-device-button" id="add-device" type="button">
+              <button class="add-device-button access-action" id="add-device" type="button">
                 <i data-lucide="link"></i><span data-text="addDevice">Add device</span>
               </button>
             </span>
@@ -385,25 +385,28 @@
 
         <div data-module-view="settings" hidden>
           <div class="module-body settings-preferences" id="settings-preferences">
-            <!-- The tab bar and its panels are built by `tabset` in src/tabs.ts. -->
+            <!-- Stacked sections, as in System Settings: a heading over one card of rows each. -->
+            <h2 class="settings-heading" id="settings-heading-general"><span data-text="settingsGeneral">General</span><span class="settings-pending" id="settings-pending-general" hidden></span></h2>
             <div class="settings-panel" id="settings-panel-general">
-              <div class="settings-group" data-local-only>
-                <p class="control-label" id="language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p>
-                <div class="segments" role="group" aria-labelledby="language-label">
-                  <button type="button" data-language="en" lang="en" aria-pressed="false">English</button>
-                  <button type="button" data-language="system" data-text="system" aria-pressed="true">System</button>
-                  <button type="button" data-language="es" lang="es" aria-pressed="false">Español</button>
-                  <span class="segment-indicator" aria-hidden="true"></span>
-                </div>
+              <div class="settings-select-row" data-local-only>
+                <label for="language-select"><i data-lucide="globe"></i><span data-text="language">Language</span></label>
+                <span class="select-control">
+                  <select id="language-select" disabled>
+                    <option value="system" data-text="systemAuto">Automatic (follows this device)</option>
+                    <option value="en" lang="en">English</option>
+                    <option value="es" lang="es">Español</option>
+                  </select><i data-lucide="chevron-down"></i>
+                </span>
               </div>
-              <div class="settings-group" data-local-only>
-                <p class="control-label" id="appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p>
-                <div class="segments" role="group" aria-labelledby="appearance-label">
-                  <button type="button" data-theme-choice="light" aria-pressed="false"><i data-lucide="sun"></i><span data-text="light">Light</span></button>
-                  <button type="button" data-theme-choice="system" aria-pressed="true"><i data-lucide="monitor"></i><span data-text="system">System</span></button>
-                  <button type="button" data-theme-choice="dark" aria-pressed="false"><i data-lucide="moon"></i><span data-text="dark">Dark</span></button>
-                  <span class="segment-indicator" aria-hidden="true"></span>
-                </div>
+              <div class="settings-select-row" data-local-only>
+                <label for="theme-select"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></label>
+                <span class="select-control">
+                  <select id="theme-select" disabled>
+                    <option value="system" data-text="systemAuto">Automatic (follows this device)</option>
+                    <option value="light" data-text="light">Light</option>
+                    <option value="dark" data-text="dark">Dark</option>
+                  </select><i data-lucide="chevron-down"></i>
+                </span>
               </div>
               <div class="settings-startup">
                 <div id="login-launch-setting" hidden>
@@ -432,9 +435,10 @@
                 </div>
               </div>
             </div>
+            <h2 class="settings-heading" id="settings-heading-notifications" data-local-only><span data-text="notifications">Notifications</span><span class="settings-pending" id="settings-pending-notifications" hidden></span></h2>
             <div class="settings-panel" id="settings-panel-notifications" data-local-only>
               <div class="settings-group settings-notifications" data-local-only>
-                <p class="control-label" id="notifications-label"><i data-lucide="bell"></i><span data-text="notifications">Notifications</span></p>
+                <p class="control-label" id="notifications-label"><i data-lucide="bell"></i><span data-text="notificationsWhere">Where to tell you</span></p>
                 <p class="settings-switch-description" id="notifications-description" data-text="notificationsDescription">Where the app tells you about messages, problems and updates.</p>
                 <div class="segments" role="group" aria-labelledby="notifications-label" aria-describedby="notifications-description">
                   <button type="button" data-notification-mode="off" aria-pressed="false"><i data-lucide="bell-off"></i><span data-text="notificationsOff">Off</span></button>
@@ -474,6 +478,7 @@
                 </div>
               </div>
             </div>
+            <h2 class="settings-heading" id="settings-heading-privacy"><span data-text="settingsPrivacy">Privacy</span><span class="settings-pending" id="settings-pending-privacy" hidden></span></h2>
             <div class="settings-panel" id="settings-panel-privacy">
               <div class="settings-presentation" id="settings-presentation" hidden>
                 <div class="settings-switch-row">
@@ -536,6 +541,7 @@
                 </button>
               </section>
             </div>
+            <h2 class="settings-heading" id="settings-heading-about"><span data-text="settingsAbout">About</span><span class="settings-pending" id="settings-pending-about" hidden></span></h2>
             <div class="settings-panel" id="settings-panel-about">
               <div class="settings-about-app" id="settings-version" hidden>
                 <img src="/src/assets/logo.png" width="44" height="44" alt="" draggable="false" />
