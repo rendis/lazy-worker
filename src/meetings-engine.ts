@@ -7,7 +7,8 @@ import { fill, h, icon, setText } from "./dom";
 import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
 import { errorKey, ModelPicker, recommendedModels } from "./providers";
-import { iconAction, percent } from "./meetings-models";
+import { percent } from "./meetings-models";
+import { actionButton, chip as chipOf, copyButton, iconButton, settingRow, textField } from "./ui";
 import { mountWindow } from "./windows";
 
 /**
@@ -124,10 +125,11 @@ export function mountEnginePicker(host: EnginePickerHost) {
     heading(t("meetingsEngineAdd"));
     const planChip = (plan: MeetingPlan) => {
       const state = host.state()?.plans[plan];
-      const chip = h("button", { type: "button", class: "provider-chip meetings-plan-chip" }, anyIcon(planGlyph[plan]),
-        h("span", {}, t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0]), icon("log-in"));
+      const chip = chipOf({
+        icon: anyIcon(planGlyph[plan]), label: t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0],
+        trailing: "log-in", class: "meetings-plan-chip", onClick: () => startSignIn(plan),
+      });
       chip.disabled = Boolean(state?.needsSetup);
-      chip.addEventListener("click", () => startSignIn(plan));
       return state?.needsSetup ? h("span", { class: "tip", "data-tip": t("meetingsPlanNeedsSetupTip") }, chip) : chip;
     };
     // The catalog of Proxy: the plans of one provider share a chip that opens the first of them.
@@ -138,9 +140,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         seen.add(entry.family);
       }
       const name = entry.family ?? (entry.id === "other" ? t("meetingsEngineCustomName") : entry.name);
-      const chip = h("button", { type: "button", class: "provider-chip" }, anyIcon(entry.id === "other" ? "circle-plus" : entry.icon), h("span", {}, name), icon("plus"));
-      chip.addEventListener("click", () => openForm(entry));
-      return [chip];
+      return [chipOf({ icon: anyIcon(entry.id === "other" ? "circle-plus" : entry.icon), label: name, trailing: "plus", onClick: () => openForm(entry) })];
     });
     body.replaceChildren(
       h("p", { class: "setting-note meetings-engine-about" }, t("meetingsEngineAddNote")),
@@ -172,17 +172,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const mine = flow && flow.plan === plan ? flow : undefined;
     const parts: HTMLElement[] = [h("p", { class: "setting-note" }, t("meetingsPlanCodeNote"))];
     if (mine) {
-      const copy = h("button", { type: "button", class: "icon-button", "aria-label": t("meetingsPlanCopyCode") }, icon("copy"));
-      copy.addEventListener("click", () => void desktop.copyText(mine.userCode).catch(host.fail));
-      const page = h("button", { type: "button", class: "access-action outline" }, icon("external-link"), h("span", {}, t("meetingsPlanOpenPage")));
-      page.addEventListener("click", () => void desktop.openMeetingPlanPage(plan).catch(host.fail));
+      const copy = copyButton({ label: t("meetingsPlanCopyCode"), copy: () => desktop.copyText(mine.userCode), onError: host.fail });
+      const page = actionButton({ icon: "external-link", label: t("meetingsPlanOpenPage"), onClick: () => void desktop.openMeetingPlanPage(plan).catch(host.fail) });
       parts.push(
         h("p", { class: "meetings-plan-page" }, mine.url),
         page,
-        h("div", { class: "meetings-plan-code", role: "group", "aria-label": t("meetingsPlanCodeLabel") }, h("span", {}, mine.userCode), copy));
+        h("div", { class: "meetings-plan-code", role: "group", "aria-label": t("meetingsPlanCodeLabel") }, h("span", {}, mine.userCode), copy.root));
       if (mine.failed) {
-        const retry = h("button", { type: "button", class: "access-action outline" }, icon("rotate-ccw"), h("span", {}, t("meetingsPlanRetry")));
-        retry.addEventListener("click", () => startSignIn(plan));
+        const retry = actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), onClick: () => startSignIn(plan) });
         parts.push(h("p", { class: "setting-note meetings-plan-state", "data-tone": "bad" }, t(mine.failed as Message)), retry);
       } else {
         parts.push(h("p", { class: "setting-note meetings-plan-state", "data-waiting": "" }, icon("loader-circle"), h("span", {}, t("meetingsPlanWaiting"))));
@@ -312,10 +309,9 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const custom = template.id === "other";
     heading(custom ? t("meetingsFormCustomTitle") : templateName(current));
     const row = (glyph: string, label: string, control: HTMLElement, note?: HTMLElement | string, id?: string) =>
-      h("div", { class: "setting-row meetings-form-row" }, icon(glyph),
-        h("div", { class: "option-text" }, h("label", { class: "setting-label", for: id }, label), typeof note === "string" ? h("span", { class: "setting-note" }, note) : note), control);
+      settingRow({ icon: glyph, label: h("label", { for: id }, label), note, class: "meetings-form-row", control });
     const field = (value: string, on: (value: string) => void, id: string, attributes: Record<string, string> = {}) => {
-      const input = h("input", { class: "field provider-field", type: "text", autocomplete: "off", spellcheck: "false", id, ...attributes });
+      const input = textField({ class: "provider-field", attributes: { id, ...attributes } }) as HTMLInputElement;
       input.value = value;
       input.addEventListener("input", () => {
         on(input.value);
@@ -342,7 +338,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
       if (template.workspace) rows.push(row("building-2", t("meetingsFormWorkspace"), field(current.workspace, value => (current.workspace = value), "meetings-form-workspace", { maxlength: "63" }), undefined, "meetings-form-workspace"));
       if (custom) rows.push(row("link", t("meetingsFormAddress"), field(current.address, value => (current.address = value), "meetings-form-address", { type: "url", maxlength: "512", placeholder: "https://…/v1" }), undefined, "meetings-form-address"));
       if (template.needsKey) {
-        const key = h("input", { class: "field provider-field", type: "password", autocomplete: "off", spellcheck: "false", id: "meetings-form-key", maxlength: "4096" });
+        const key = textField({ class: "provider-field", attributes: { type: "password", id: "meetings-form-key", maxlength: "4096" } }) as HTMLInputElement;
         key.value = current.key;
         // The key is checked by itself when it is pasted, and by hand with Check.
         let wait = 0;
@@ -355,8 +351,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
           if (key.value.trim()) wait = window.setTimeout(() => void check(), 700);
           applyForm();
         });
-        const checkButton = h("button", { type: "button", class: "access-action outline", id: "meetings-form-check" }, icon("plug-zap"), h("span", {}, t("meetingsFormCheck")));
-        checkButton.addEventListener("click", () => void check());
+        const checkButton = actionButton({ icon: "plug-zap", label: t("meetingsFormCheck"), attributes: { id: "meetings-form-check" }, onClick: () => void check() });
         const status = h("span", { class: "meetings-form-status", role: "status" });
         rows.push(row("key-round", t("meetingsFormKey"), h("span", { class: "meetings-form-key" }, key, status, checkButton), t("meetingsFormKeyNote"), "meetings-form-key"));
       } else {
@@ -371,8 +366,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     });
     rows.push(row("box", t("meetingsFormModel"), picker.root, modelNote));
     const status = h("p", { class: "setting-note meetings-form-error", role: "status" });
-    const saveButton = h("button", { type: "button", class: "open-button meetings-form-save" }, icon("check"), h("span", {}, t("meetingsFormSave")));
-    saveButton.addEventListener("click", () => void save());
+    const saveButton = actionButton({ tone: "primary", icon: "check", label: h("span", {}, t("meetingsFormSave")), class: "meetings-form-save", onClick: () => void save() });
     rows.push(status, h("div", { class: "meetings-form-actions" }, saveButton));
     body.replaceChildren(...rows);
 

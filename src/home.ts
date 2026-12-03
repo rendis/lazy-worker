@@ -1,5 +1,6 @@
 import { desktop, type DevicesOverview, type MeetingItem, type MeetingsState } from "./desktop";
 import { h, icon, setText } from "./dom";
+import { actionButton, recordButton } from "./ui";
 import type { Message } from "./messages";
 import { formatMeetingLength, formatRecent, isToday } from "./time";
 import { meetingTitle } from "./meeting-live";
@@ -114,9 +115,10 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
     const line = h("div", { class: "home-empty" }, h("span", {}, t(text)));
     if (action) {
       // Record is one component everywhere: its empty dotted ring, never an icon of its own.
-      const record = action.icon === "record";
-      line.append(h("button", { type: "button", class: `access-action outline home-link${record ? " record-button" : ""}`, "data-go": action.go, id: action.id },
-        record ? h("span", { class: "record-dot", "aria-hidden": "true" }) : icon(action.icon), h("span", {}, t(action.words))));
+      const attributes = { "data-go": action.go, id: action.id };
+      line.append(action.icon === "record"
+        ? recordButton({ label: h("span", {}, t(action.words)), class: "home-link", attributes })
+        : actionButton({ icon: action.icon, label: h("span", {}, t(action.words)), class: "home-link", attributes }));
     }
     return line;
   }
@@ -137,7 +139,7 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
     }
     const recent = [...meetings].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT);
     if (!recent.length) {
-      fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings", { words: "homeRecord", icon: "record", id: "home-record-empty" })]);
+      fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings")]);
       return;
     }
     const words = { today: t("homeToday"), yesterday: t("homeYesterday") };
@@ -188,7 +190,7 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
   };
   view.addEventListener("click", async event => {
     const target = event.target as Element;
-    if (target.closest("#home-record, #home-record-empty")) return record();
+    if (target.closest("#home-record")) return record();
     // The number of tasks opens their place in the library; the sidebar entry of the stat shows Meetings.
     if (target.closest("[data-home-tasks]")) document.querySelector<HTMLButtonElement>("[data-lib-tasks]")?.click();
     if (target.closest("#home-unlock")) {

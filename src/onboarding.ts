@@ -1,6 +1,8 @@
 import type { ActivityAccessibility } from "./desktop";
 import type { Message } from "./messages";
-import { setCollapse } from "./dom";
+import { h, setCollapse } from "./dom";
+import { messages } from "./messages";
+import { textLink } from "./ui";
 import { fadeText, inTiming, outTiming, still, swap } from "./motion";
 import { tools } from "./modules";
 
@@ -19,7 +21,8 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
   const back = root.querySelector<HTMLButtonElement>("#onboarding-back")!;
   const next = root.querySelector<HTMLButtonElement>("#onboarding-next")!;
   const nextLabel = next.querySelector("span")!;
-  const skip = root.querySelector<HTMLButtonElement>("#onboarding-skip")!;
+  const skip = textLink({ label: h("span", { "data-text": "onboardingSkip" }, messages.en.onboardingSkip), attributes: { id: "onboarding-skip" } });
+  root.querySelector("#onboarding-skip")!.replaceWith(skip);
   const progress = root.querySelector<HTMLElement>("#onboarding-progress")!;
   const mirrors = [...root.querySelectorAll<HTMLInputElement>("[data-mirror]")];
   const covered = () => [...workspace.children].filter(child => child !== root && !child.classList.contains("notification-stack"));

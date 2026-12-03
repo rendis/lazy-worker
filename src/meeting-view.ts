@@ -1,10 +1,11 @@
 import "./meeting-live.css";
 import { createBridge, type Bridge } from "./meeting-bridge";
-import { collapse, fill, h, icon, labels, setAttribute, setText, tipped } from "./dom";
+import { collapse, fill, h, icon, labels, setAttribute, setText } from "./dom";
 import {
   ago, appName, clock, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
 import { tabset } from "./tabs";
+import { actionButton, iconButton } from "./ui";
 import { messages, type Language, type Message } from "./messages";
 import { desktop } from "./desktop";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
@@ -54,7 +55,7 @@ const HINT_KEY = "lazy-worker.meetings.nameHintSeen";
 
 export function mountLiveView(host: Host, bridge: Bridge = createBridge({ recording: host.previewRecording })) {
   const t = host.translate;
-  const { bind, retranslate: retranslateWords } = labels(t);
+  const { bind, track, retranslate: retranslateWords } = labels(t);
   const model = new LiveModel();
   let hintSeen = (() => {
     try {
@@ -78,9 +79,9 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const title = h("span", { class: "live-title", role: "status" }, dot, timer);
 
   /** A button with an icon and a word, as the header actions of the app draw them. */
-  function action(glyph: string, key: Message, run: () => Promise<void>, kind = ""): { root: HTMLButtonElement; word: HTMLElement } {
+  function action(glyph: string, key: Message, run: () => Promise<void>): { root: HTMLButtonElement; word: HTMLElement } {
     const label = bind(h("span", {}), key);
-    const root = h("button", { type: "button", class: `access-action live-action ${kind || "outline"}` }, icon(glyph), label);
+    const root = actionButton({ icon: glyph, label, class: "live-action" });
     root.addEventListener("click", () => {
       run().catch((error: unknown) => host.fail(error));
     });
@@ -99,19 +100,23 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     setTimeout(render, 1700);
   });
   // Pause and resume are universal icons: an icon button with a tip that follows the state.
-  const pauseButton = h("button", { type: "button", class: "icon-button live-pause" }, icon("pause"), icon("play"));
-  const pauseTip = h("span", { class: "tip" }, pauseButton);
+  const pauseControl = iconButton({ icon: "pause", label: t("livePause"), class: "live-pause" });
+  const pauseButton = pauseControl.button;
+  pauseButton.append(icon("play"));
+  const pauseTip = pauseControl.root;
   pauseButton.addEventListener("click", () => {
     (async () => {
       await bridge.pause(!model.recording?.paused);
       await poll();
     })().catch((error: unknown) => host.fail(error));
   });
-  const windowButton = bind(h("button", { type: "button", class: "icon-button live-window-button" }, icon("picture-in-picture-2")), "liveShowWindow", "aria-label");
-  windowButton.addEventListener("click", () => {
+  const windowControl = iconButton({ icon: "picture-in-picture-2", label: t("liveShowWindow"), class: "live-window-button" });
+  track(() => windowControl.setLabel(t("liveShowWindow")));
+  windowControl.button.addEventListener("click", () => {
     bridge.show().catch((error: unknown) => host.fail(error));
   });
-  const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
+  const windowTip = windowControl.root;
+  windowTip.dataset.tipText = "liveShowWindow";
   mark.root.classList.add("live-mark");
   const capsule = h("div", { class: "live-capsule", hidden: true }, title, h("span", { class: "live-actions" }, pauseTip, withTip(mark.root, "liveMark"), windowTip));
 
@@ -119,9 +124,9 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const suggestText = h("span", { class: "live-suggest-text" });
   const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, });
   bind(suggestInput, "liveTitleEdit", "aria-label");
-  const suggestAccept = h("button", { type: "button", class: "access-action live-suggest-button" }, icon("check"), bind(h("span", {}), "liveTitleAccept"));
-  const suggestEdit = h("button", { type: "button", class: "access-action outline live-suggest-button" }, icon("pencil"), bind(h("span", {}), "liveTitleEdit"));
-  const suggestSave = h("button", { type: "button", class: "access-action live-suggest-button", hidden: true }, icon("check"), bind(h("span", {}), "liveTitleSave"));
+  const suggestAccept = actionButton({ icon: "check", label: bind(h("span", {}), "liveTitleAccept"), tone: "primary", class: "live-suggest-button" });
+  const suggestEdit = actionButton({ icon: "pencil", label: bind(h("span", {}), "liveTitleEdit"), class: "live-suggest-button" });
+  const suggestSave = actionButton({ icon: "check", label: bind(h("span", {}), "liveTitleSave"), tone: "primary", class: "live-suggest-button", attributes: { hidden: true } });
   const suggestBox = collapse(h("div", { class: "live-suggest", role: "status" }, icon("sparkles"), suggestText, suggestInput, suggestAccept, suggestEdit, suggestSave));
   /** The suggestion that the person answered, so it does not show again while the next read still carries it. */
   let settledTitle: string | null = null;
@@ -163,7 +168,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const scroll = h("div", { class: "live-scroll" }, transcript);
   const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
   // A warning that has a place to go: System Settings, where the person allows the microphone or the audio of the meeting.
-  const audioSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, "");
+  const audioSettings = actionButton({ label: "", class: "live-audio-settings", attributes: { hidden: true } });
   bind(audioSettings, "meetingsAudioSettings");
   let audioPane: "audio" | "microphone" = "audio";
   audioSettings.addEventListener("click", () => {
@@ -171,7 +176,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   });
   // Why shared screens and names are read or not: the state of the watcher, with System Settings when its permission is missing.
   const screenText = h("span", {});
-  const screenSettings = h("button", { type: "button", class: "access-action outline live-audio-settings", hidden: true }, "");
+  const screenSettings = actionButton({ label: "", class: "live-audio-settings", attributes: { hidden: true } });
   bind(screenSettings, "meetingsAudioSettings");
   screenSettings.addEventListener("click", () => {
     bridge.openPrivacy("screenRecording").catch((error: unknown) => host.fail(error));
@@ -181,8 +186,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   // "Ver original": the formatted text or the words as written, for the lines that the formatting changed.
   const original = originalToggle(model, t);
   // The first time an unnamed voice shows, one line says how to name it. It goes once the person opens a name.
-  const hintDismiss = bind(h("button", { type: "button", class: "icon-button live-hint-dismiss" }, icon("x")), "liveHintDismiss", "aria-label");
-  const nameHint = collapse(h("p", { class: "setting-note live-name-hint" }, icon("info"), bind(h("span"), "liveNameHint"), tipped(hintDismiss, t("liveHintDismiss"))));
+  const hintControl = iconButton({ icon: "x", label: t("liveHintDismiss"), class: "live-hint-dismiss" });
+  track(() => hintControl.setLabel(t("liveHintDismiss")));
+  const hintDismiss = hintControl.button;
+  const nameHint = collapse(h("p", { class: "setting-note live-name-hint" }, icon("info"), bind(h("span"), "liveNameHint"), hintControl.root));
   const rememberHint = () => {
     hintSeen = true;
     try {
@@ -200,12 +207,16 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
 
   const summaryBody = h("div", { class: "live-summary" });
   const age = h("span", { class: "live-age" });
-  const refresh = bind(h("button", { type: "button", class: "icon-button" }, icon("refresh-cw")), "liveRefresh", "aria-label");
+  const refreshControl = iconButton({ icon: "refresh-cw", label: t("liveRefresh") });
+  track(() => refreshControl.setLabel(t("liveRefresh")));
+  const refresh = refreshControl.button;
   const askSummary = () => {
     if (model.meeting) bridge.refreshSummary(model.meeting).catch((error: unknown) => host.fail(error));
   };
   refresh.addEventListener("click", askSummary);
-  const refreshTip = h("span", { class: "tip live-refresh-tip", "data-tip-text": "liveRefresh" }, refresh);
+  const refreshTip = refreshControl.root;
+  refreshTip.classList.add("live-refresh-tip");
+  refreshTip.dataset.tipText = "liveRefresh";
   // The progress of "Actualizar resumen": the stage that the engine work reached, and a retry when it failed.
   const progress = progressDrawer(t, askSummary);
   const notes = h("textarea", { class: "live-notes", spellcheck: "true", });
@@ -371,8 +382,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) host.refreshIcons();
     const pauseWords = t(paused ? "liveResume" : "livePause");
     pauseButton.dataset.paused = String(paused);
-    pauseButton.setAttribute("aria-label", pauseWords);
-    pauseTip.dataset.tip = pauseWords;
+    pauseControl.setLabel(pauseWords);
     setText(mark.word, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
     mark.root.setAttribute("aria-label", mark.word.textContent ?? "");
     mark.root.dataset.done = String(Date.now() < markedUntil);

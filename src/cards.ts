@@ -1,6 +1,7 @@
 /** The pieces that cards share: the card itself, brand marks, and the motion of a card grid. */
 import { h, icon, type Child } from "./dom";
 import { moveTiming, reducedMotion } from "./motion";
+import { quickStartSwitch } from "./ui";
 
 // Brand marks from Simple Icons 16.38.1 (CC0). The marks belong to their owners.
 const brandFiles = import.meta.glob<string>("./assets/brands/*.svg", { eager: true, import: "default", query: "?url" });
@@ -34,10 +35,7 @@ export function card(parts: {
   const quickId = `${parts.id}-quick`;
   const link = h("button", { type: "button", class: "tool-row-link", ...parts.link, "aria-labelledby": nameId });
   const name = h("strong", { id: nameId }, parts.name);
-  parts.quick.input.removeAttribute("aria-label");
-  parts.quick.input.setAttribute("aria-labelledby", `${quickId} ${nameId}`);
-  const quick = h("label", { class: "switch catalog-switch", "data-quick-start-hint": parts.quick.hint },
-    parts.quick.input, h("span", { "aria-hidden": "true" }));
+  const quick = quickStartSwitch({ input: parts.quick.input, labelledBy: `${quickId} ${nameId}`, hint: parts.quick.hint }).root;
   const root = h("div", { class: `tool-row ${parts.className ?? ""}`.trim() },
     link,
     h("span", { class: "tool-name" }, parts.icon, name, parts.afterName),

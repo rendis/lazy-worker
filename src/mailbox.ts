@@ -3,7 +3,8 @@ import { formatBytes } from "./files";
 import { messages, type Language, type Message } from "./messages";
 import { age, formatCountdown, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
-import { fill } from "./dom";
+import { fill, h } from "./dom";
+import { actionButton, confirmInline, textLink } from "./ui";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -91,7 +92,8 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   const note = document.getElementById("mailbox-note")!;
   const noteText = document.getElementById("mailbox-note-text")!;
   const noteChecked = document.getElementById("mailbox-checked")!;
-  const checkNow = document.getElementById("mailbox-check-now") as HTMLButtonElement;
+  const checkNow = textLink({ label: h("span", { "data-text": "mailboxCheckNow" }, messages.en.mailboxCheckNow) });
+  document.getElementById("mailbox-check-now")!.replaceWith(checkNow);
   const list = document.getElementById("mailbox-list")!;
   const empty = document.getElementById("mailbox-empty")!;
   const drop = document.getElementById("mailbox-drop")!;
@@ -105,10 +107,20 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   const idle = document.getElementById("mailbox-footer-idle")!;
   const confirm = document.getElementById("mailbox-footer-confirm")!;
   const folderText = document.getElementById("mailbox-folder-text")!;
-  const changeFolder = document.getElementById("mailbox-change-folder") as HTMLButtonElement;
-  const clear = document.getElementById("mailbox-clear") as HTMLButtonElement;
-  const clearCancel = document.getElementById("mailbox-clear-cancel") as HTMLButtonElement;
-  const clearYes = document.getElementById("mailbox-clear-yes") as HTMLButtonElement;
+  const changeFolder = actionButton({ label: h("span", { "data-text": "mailboxChangeFolder" }, messages.en.mailboxChangeFolder) });
+  document.getElementById("mailbox-change-folder")!.replaceWith(changeFolder);
+  const clear = actionButton({ label: h("span", { "data-text": "mailboxClear" }, messages.en.mailboxClear), onClick: () => showConfirm(true) });
+  document.getElementById("mailbox-clear")!.replaceWith(clear);
+  const ask = confirmInline({
+    question: h("span", { "data-text": "mailboxClearConfirm" }, messages.en.mailboxClearConfirm),
+    yes: h("span", { "data-text": "mailboxClearYes" }, messages.en.mailboxClearYes),
+    onNo: () => showConfirm(false),
+    onYes: () => {
+      showConfirm(false);
+      if (party) run(desktop.mailboxClear(party));
+    },
+  });
+  confirm.append(ask.root);
   const rows = new Map<string, Row>();
   let party: MailboxParty | undefined;
   let name = "";
@@ -367,7 +379,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   function showConfirm(open: boolean): void {
     idle.hidden = open;
     confirm.hidden = !open;
-    (open ? clearCancel : clear).focus();
+    (open ? ask.no : clear).focus();
   }
 
   const dialog = mountWindow(overlay, close, { onClose: () => {
@@ -489,12 +501,6 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   folderButton.addEventListener("click", () => void desktop.pickFolder().then(path => path && sendPaths([path])).catch(code => showError(code)));
   changeFolder.addEventListener("click", () => {
     void desktop.pickFolder().then(path => (path ? run(desktop.mailboxSetFolder(path)) : undefined)).catch(code => showError(code));
-  });
-  clear.addEventListener("click", () => showConfirm(true));
-  clearCancel.addEventListener("click", () => showConfirm(false));
-  clearYes.addEventListener("click", () => {
-    showConfirm(false);
-    if (party) run(desktop.mailboxClear(party));
   });
   void desktop.onFileDrag(event => {
     if (!party) return;

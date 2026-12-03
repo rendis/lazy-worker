@@ -7,6 +7,7 @@ import proxyClip from "./assets/clips/proxy-loop.mp4";
 import proxyPoster from "./assets/clips/proxy-poster.jpg";
 import type { Status } from "./desktop";
 import { h, icon } from "./dom";
+import { powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel } from "./ui";
 import { messages, type Message } from "./messages";
 import { closeWindows } from "./windows";
 import { sessionTimer } from "./session-timer";
@@ -26,7 +27,7 @@ type Tool = {
    * Sidebar entry, when the module sits under a broader section. The modules of one section share one sidebar
    * entry, and a tab bar above each of them leads to the others.
    */
-  section?: { id: string; title: Message; icon: string };
+  section?: { id: string; title: Message };
   /** The name of its row in Inicio, when it differs from the title of its view. */
   row?: { title: Message };
   /** Each server of the module shows its own time on its card, so its header shows none. */
@@ -50,19 +51,19 @@ export const tools: readonly Tool[] = [
   {
     id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", note: "homeNoteCaffeinate", icon: "coffee",
     help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
-    section: { id: "awake", title: "awake", icon: "sun" },
+    section: { id: "awake", title: "awake" },
     view: "activity",
   },
   {
     id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "activity",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
-    section: { id: "awake", title: "awake", icon: "sun" },
+    section: { id: "awake", title: "awake" },
     view: "activity",
   },
   {
-    id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "server",
+    id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "sparkles",
     help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
-    section: { id: "ai", title: "ai", icon: "sparkles" },
+    section: { id: "ai", title: "ai" },
     row: { title: "ai" },
     serverTimers: true,
   },
@@ -212,7 +213,8 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     link.dataset.view = tool.id;
     link.dataset.sectionTools = tool.id;
     if (tool.section) link.dataset.section = tool.section.id;
-    link.querySelector("i")!.dataset.lucide = tool.section?.icon ?? tool.icon;
+    // A section shows the icon of its first module, so a module has one icon everywhere (`Tool.icon`).
+    link.querySelector("i")!.dataset.lucide = tool.section ? tools.find(other => other.section?.id === tool.section!.id)!.icon : tool.icon;
     label(link.querySelector("span")!, tool.section?.title ?? tool.title);
     navigation.append(link);
   }
@@ -221,7 +223,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
   const nameId = `${tool.id}-row-name`;
   const quickId = `${tool.id}-row-quick`;
   const name = h("strong", { id: nameId });
-  const rowStatus = h("span", { class: "status", "data-mode": "off", role: "status" }, "Off");
+  const rowStatus = statusLabel();
   const rowTimer = sessionTimer();
   rowTimer.dataset.toolTimer = tool.id;
   const row = h("div", { class: "home-tool" },
@@ -230,14 +232,9 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     // Off, the row says what the tool does; on, its status. Both keep one line, so the row never changes height.
     h("span", { class: "home-tool-name" }, name, h("span", { class: "home-tool-line" }, rowStatus, h("span", { class: "home-tool-note", "data-text": tool.note }, messages.en[tool.note]))),
     rowTimer,
-    h("label", { class: "switch catalog-switch", "data-quick-start-hint": "" },
-      h("input", { type: "checkbox", role: "switch", "data-tool-include": tool.id, disabled: true, "aria-labelledby": `${quickId} ${nameId}` }),
-      h("span", { "aria-hidden": "true" })),
+    quickStartSwitch({ labelledBy: `${quickId} ${nameId}`, attributes: { "data-tool-include": tool.id } }).root,
     h("span", { class: "visually-hidden", id: quickId, "data-text": "quickStart" }, messages.en.quickStart),
-    h("button", {
-      class: "power catalog-power", type: "button", role: "switch", "aria-checked": "false", "data-tool-power": tool.id,
-      "aria-labelledby": nameId, disabled: true,
-    }, icon("power")));
+    powerButton({ labelledBy: nameId, attributes: { "data-tool-power": tool.id, disabled: true } }));
   mountStatus(rowStatus, tool.id);
   label(name, tool.row?.title ?? tool.title);
   list.append(row);
@@ -281,8 +278,9 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
 
 /** The Record button of the Meetings header. `mountMeetings` gives it its action. */
 function recordButton(): HTMLElement {
-  const button = h("button", { class: "access-action outline record-button", type: "button", "data-meetings-record": "" },
-    h("span", { class: "record-dot", "aria-hidden": "true" }), icon("square"), h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord));
+  const button = recordButtonOf({
+    label: h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord), attributes: { "data-meetings-record": "" },
+  });
   return h("span", { class: "tip", "data-tip-text": "meetingsRecordTip" }, button);
 }
 

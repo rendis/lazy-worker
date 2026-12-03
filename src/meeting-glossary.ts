@@ -1,5 +1,6 @@
 import { desktop } from "./desktop";
-import { fill, h, icon, labels, note as makeNote, tipped } from "./dom";
+import { fill, h, icon, labels, note as makeNote } from "./dom";
+import { actionButton, iconButton, settingRow } from "./ui";
 import { messages, type Message } from "./messages";
 import { durations, reducedMotion, still } from "./motion";
 
@@ -32,9 +33,8 @@ export function mountGlossary(host: Host) {
   const label = bind(h("span", { class: "setting-label", id: "meetings-glossary-label" }), "meetingsGlossary");
   const note = bind(h("span", { class: "setting-note" }), "meetingsGlossaryNote");
   const input = h("input", { type: "text", class: "meetings-glossary-input", maxlength: String(MAX_WORD_CHARS), spellcheck: "false", autocomplete: "off", "aria-labelledby": "meetings-glossary-label" });
-  const add = h("button", { type: "button", class: "access-action outline" }, icon("plus"), bind(h("span"), "meetingsGlossaryAddButton"));
-  const row = h("div", { class: "setting-row meetings-row meetings-glossary-row" }, icon("message-square-text"),
-    h("span", { class: "option-text" }, label, note), h("span", { class: "meetings-end" }, input, add));
+  const add = actionButton({ icon: "plus", label: bind(h("span"), "meetingsGlossaryAddButton") });
+  const row = settingRow({ icon: "message-square-text", label, note, class: "meetings-row meetings-glossary-row", control: h("span", { class: "meetings-end" }, input, add) });
   const chips = h("div", { class: "meetings-glossary-chips", role: "list" });
   const empty = makeNote();
   const root = h("div", { class: "meetings-glossary" }, row, h("div", { class: "meetings-glossary-body" }, chips, empty.root));
@@ -42,10 +42,9 @@ export function mountGlossary(host: Host) {
   const shown = new Map<string, HTMLElement>();
 
   function chip(word: string): HTMLElement {
-    const remove = h("button", { type: "button", class: "icon-button" }, icon("x"));
+    const remove = iconButton({ icon: "x", label: fill(t("meetingsGlossaryRemove"), { word }), onClick: () => void save((words ?? []).filter(known => known !== word)) });
     const name = h("span", { class: "meetings-glossary-word", title: word }, word);
-    const node = h("span", { class: "meetings-glossary-chip", role: "listitem" }, name, tipped(remove, fill(t("meetingsGlossaryRemove"), { word })));
-    remove.addEventListener("click", () => void save((words ?? []).filter(known => known !== word)));
+    const node = h("span", { class: "meetings-glossary-chip", role: "listitem" }, name, remove.root);
     // A chip fades in where it is added.
     if (!still(chips)) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: durations.fadeIn });
     return node;

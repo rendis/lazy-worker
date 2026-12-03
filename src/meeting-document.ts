@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings, type MeetingTask } from "./desktop";
 import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText, tipped } from "./dom";
+import { actionButton, iconButton, segments as segmentsGroup } from "./ui";
 import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
@@ -139,13 +140,11 @@ export function mountMeetingDocument(host: Host) {
   back.addEventListener("click", () => {
     flush().then(() => host.back());
   });
-  const transcriptToggle = h("button", { type: "button", class: "access-action outline doc-transcript-button", "aria-pressed": "false" }, icon("file-text"), bind(h("span"), "docTranscript"));
-  const menuButton = h("button", { type: "button", class: "icon-button doc-menu-button", "aria-label": t("docMenu") }, icon("ellipsis"));
-  const menuTip = tipped(menuButton, t("docMenu"));
-  track(() => {
-    menuButton.setAttribute("aria-label", t("docMenu"));
-    menuTip.dataset.tip = t("docMenu");
-  });
+  const transcriptToggle = actionButton({ icon: "file-text", label: bind(h("span"), "docTranscript"), class: "doc-transcript-button", attributes: { "aria-pressed": "false" } });
+  const menuControl = iconButton({ icon: "ellipsis", label: t("docMenu"), class: "doc-menu-button" });
+  const menuButton = menuControl.button;
+  const menuTip = menuControl.root;
+  track(() => menuControl.setLabel(t("docMenu")));
   const menu = h("div", { class: "doc-menu", role: "menu" });
   const menuBox = h("span", { class: "doc-menu-box" }, menuTip, menu);
   const top = h("div", { class: "doc-top" }, back, h("span", { class: "doc-top-end" }, transcriptToggle, editable && menuBox));
@@ -176,8 +175,8 @@ export function mountMeetingDocument(host: Host) {
   // The title that the summary proposed, while the title is still the automatic one: the person accepts it or edits it.
   // It never replaces a title by itself, and one that the person typed is never offered a replacement.
   const suggestText = h("span", { class: "doc-suggest-text" });
-  const suggestAccept = h("button", { type: "button", class: "access-action doc-suggest-button" }, icon("check"), bind(h("span"), "liveTitleAccept"));
-  const suggestEdit = h("button", { type: "button", class: "access-action outline doc-suggest-button" }, icon("pencil"), bind(h("span"), "liveTitleEdit"));
+  const suggestAccept = actionButton({ icon: "check", label: bind(h("span"), "liveTitleAccept"), tone: "primary", class: "doc-suggest-button" });
+  const suggestEdit = actionButton({ icon: "pencil", label: bind(h("span"), "liveTitleEdit"), class: "doc-suggest-button" });
   const suggestBox = collapse(h("div", { class: "doc-suggest", role: "status" }, icon("sparkles"), suggestText, suggestAccept, suggestEdit));
   suggestBox.root.hidden = !editable;
   suggestAccept.addEventListener("click", () => {
@@ -345,23 +344,26 @@ export function mountMeetingDocument(host: Host) {
   // --- The summary -------------------------------------------------------------------------------------------------
 
   // The summary header: its title and "Regenerar resumen", which opens a small form under it (engine, model, effort).
-  const regenButton = h("button", { type: "button", class: "access-action outline doc-regen-button" }, icon("refresh-cw"), bind(h("span"), "docRegenerate"));
+  const regenButton = actionButton({ icon: "refresh-cw", label: bind(h("span"), "docRegenerate"), class: "doc-regen-button" });
   const summaryHead = h("div", { class: "doc-summary-head" }, bind(h("h2"), "docSummary"), regenButton);
   const engineSelect = h("select", { "aria-label": t("docRegenEngine") });
   const modelInput = h("input", { class: "doc-regen-model", type: "text", maxlength: "100", autocomplete: "off", spellcheck: "false", "aria-label": t("docRegenModel") });
-  const effortButtons = EFFORTS.map(([value, key]) => {
-    const button = h("button", { type: "button", "aria-pressed": "false" }, bind(h("span"), key));
+  const effortGroup = segmentsGroup({
+    name: "effort", label: t("docRegenEffort"), fit: true, class: "doc-regen-effort",
+    choices: EFFORTS.map(([value, key]) => ({ value, label: bind(h("span"), key) })),
+  });
+  const effortButtons = EFFORTS.map(([value]) => {
+    const button = effortGroup.querySelector<HTMLButtonElement>(`[data-effort="${value}"]`)!;
     button.addEventListener("click", () => {
       effort = value;
       drawEffort();
     });
     return [value, button] as const;
   });
-  const effortGroup = h("div", { class: "segments doc-regen-effort", role: "group", "aria-label": t("docRegenEffort"), "data-fit": true }, ...effortButtons.map(([, button]) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-  const regenRun = h("button", { type: "button", class: "access-action doc-regen-run" }, icon("sparkles"), bind(h("span"), "docRegenRun"));
+  const regenRun = actionButton({ icon: "sparkles", label: bind(h("span"), "docRegenRun"), tone: "primary", class: "doc-regen-run" });
   const askQuestion = h("span", { class: "doc-regen-question", role: "alert" }, bind(h("span"), "docRegenAsk"));
-  const askYes = h("button", { type: "button", class: "access-action doc-regen-yes" }, icon("check"), bind(h("span"), "docYes"));
-  const askNo = h("button", { type: "button", class: "access-action outline" }, icon("x"), bind(h("span"), "docNo"));
+  const askYes = actionButton({ icon: "check", label: bind(h("span"), "docYes"), tone: "primary", class: "doc-regen-yes" });
+  const askNo = actionButton({ icon: "x", label: bind(h("span"), "docNo") });
   const askBox = collapse(h("div", { class: "doc-regen-ask" }, askQuestion, askYes, askNo));
   const field = (key: Message, control: HTMLElement) => h("label", { class: "doc-regen-field" }, bind(h("span", { class: "doc-regen-label" }), key), control);
   const modelField = field("docRegenModel", modelInput);
@@ -390,7 +392,7 @@ export function mountMeetingDocument(host: Host) {
 
   const status = h("p", { class: "doc-status", role: "status", hidden: true });
   const statusText = h("span");
-  const makeSummary = h("button", { type: "button", class: "access-action outline doc-make-summary" }, icon("sparkles"), bind(h("span"), "docMakeSummary"));
+  const makeSummary = actionButton({ icon: "sparkles", label: bind(h("span"), "docMakeSummary"), class: "doc-make-summary" });
   status.append(icon("info"), statusText, makeSummary);
   makeSummary.addEventListener("click", () => {
     summarize().catch((error: unknown) => host.fail(error));
@@ -440,14 +442,14 @@ export function mountMeetingDocument(host: Host) {
 
   const transcriptList = h("div", { class: "doc-transcript-list", role: "log", "aria-live": "off" });
   const transcriptEmpty = h("p", { class: "doc-transcript-empty setting-note", hidden: true });
-  const panelClose = h("button", { type: "button", class: "icon-button", "aria-label": t("close") }, icon("x"));
-  const closeTip = tipped(panelClose, t("close"));
-  track(() => {
-    panelClose.setAttribute("aria-label", t("close"));
-    closeTip.dataset.tip = t("close");
-  });
-  const expand = h("button", { type: "button", class: "icon-button doc-expand", "aria-pressed": "false", "aria-label": t("docExpand") }, icon("maximize-2"), icon("minimize-2"));
-  const expandTip = tipped(expand, t("docExpand"));
+  const closeControl = iconButton({ icon: "x", label: t("close") });
+  const panelClose = closeControl.button;
+  const closeTip = closeControl.root;
+  track(() => closeControl.setLabel(t("close")));
+  const expandControl = iconButton({ icon: "maximize-2", label: t("docExpand"), class: "doc-expand", attributes: { "aria-pressed": "false" } });
+  const expand = expandControl.button;
+  expand.append(icon("minimize-2"));
+  const expandTip = expandControl.root;
   const panel = h("aside", { class: "doc-transcript", "aria-labelledby": "doc-transcript-title", inert: true },
     h("div", { class: "doc-transcript-head" }, bind(h("h2", { id: "doc-transcript-title" }), "docTranscript"), h("span", { class: "doc-transcript-tools" }, expandTip, closeTip)),
     h("div", { class: "doc-transcript-scroll" }, transcriptList, transcriptEmpty));
@@ -774,7 +776,7 @@ export function mountMeetingDocument(host: Host) {
       }
     });
     const ask = (glyph: string, label: Message, question: Message, run: () => Promise<void>, danger = false, needsAsk?: () => boolean) => {
-      const row = askRow({ glyph, label: t(label), question: t(question), yes: t("docYes"), no: t("docNo"), danger, needsAsk, run, fail: failed });
+      const row = askRow({ glyph, label: t(label), question: t(question), danger, needsAsk, run, fail: failed });
       rows.push(row);
       return row.root;
     };

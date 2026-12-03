@@ -40,19 +40,16 @@
 .menu-row { display: grid; }
 .menu-row > * { grid-area: 1 / 1; min-width: 0; }
 .menu-ask {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 4px 4px 10px;
+  margin-inline-start: 0;
+  padding: 6px 8px;
   border-radius: var(--radius-m);
   background: var(--pending-wash);
   opacity: 0;
   visibility: hidden;
   transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast);
 }
-.menu-question { min-width: 0; font-size: var(--text-xs); line-height: 1.3; }
-.menu-row[data-asking] > .menu-ask { opacity: 1; visibility: visible; transition-delay: 0s; }
+.menu-row:not([data-asking]) > .menu-ask { display: none; }
+.menu-row[data-asking] > .menu-ask { opacity: 1; visibility: visible; transition-delay: 0s; animation: view-in var(--motion-fade-in) var(--selection-easing); }
 .menu-row[data-asking] > .menu-item { opacity: 0; }
 .menu-row[data-danger="true"] .menu-item { color: var(--pending-color); }
 .menu-row[data-danger="true"] .menu-item .lucide { color: inherit; }

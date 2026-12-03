@@ -2,6 +2,7 @@ import type { AccessLevel, CapabilityId, CapabilityModule, DeclaredCapability } 
 import type { Message } from "./messages";
 import { fill, h, icon, labels, setAttribute, setText } from "./dom";
 import { setHidden } from "./motion";
+import { segments, settingRow, switchControl } from "./ui";
 import { mountWindow } from "./windows";
 
 // The levels of a device that controls this one, and the window that chooses the capabilities of a Custom level.
@@ -55,22 +56,31 @@ export function levelWord(t: (key: Message) => string, level: AccessLevel | unde
  * through `pick`. Custom brings back its last list and opens its window each time, so the person can change the list.
  */
 export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind, from: HTMLButtonElement) => void) {
-  const buttons = levels.map(item => {
+  const parts = levels.map(item => {
     const word = h("span");
     // The room of the longest word this option can show, so the width stays when its count changes.
     const room = h("span", { class: "level-room", "aria-hidden": "true" });
-    // The button is the option of the group and carries its own tip, which says what the level allows.
     // Custom also has a short word, its count alone, for a row without room for the words (`data-compact="level"` and `"all"`).
     const short = h("span");
     const shortRoom = h("span", { class: "level-room", "aria-hidden": "true" });
-    const button = h("button", { type: "button", class: "tip", "aria-pressed": "false" }, icon(item.icon),
-      h("span", { class: "level-word" }, word, room),
-      ...(item.kind === "custom" ? [h("span", { class: "level-short" }, short, shortRoom)] : []));
-    button.addEventListener("click", () => pick(item.kind, button));
-    return { ...item, button, word, room, short, shortRoom };
+    return { ...item, word, room, short, shortRoom };
   });
-  const group = h("div", { class: "segments segment-icons level-choice", role: "group" },
-    ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+  // Each option is a button of the group with its own tip, which says what the level allows.
+  const group = segments({
+    name: "level", class: "level-choice", icons: true,
+    choices: parts.map(item => ({
+      value: item.kind, icon: item.icon, class: "tip",
+      label: [
+        h("span", { class: "level-word" }, item.word, item.room),
+        ...(item.kind === "custom" ? [h("span", { class: "level-short" }, item.short, item.shortRoom)] : []),
+      ],
+    })),
+  });
+  const buttons = parts.map((item, index) => {
+    const button = group.querySelectorAll("button")[index];
+    button.addEventListener("click", () => pick(item.kind, button));
+    return { ...item, button };
+  });
   return {
     group,
     buttons,
@@ -125,7 +135,8 @@ export function mountCapabilityWindow(host: Host) {
     list.replaceChildren(...modules.map(module => {
       const rows = registry.filter(item => item.module === module).map(({ id }) => {
         const text = capabilityText[id];
-        const input = h("input", { type: "checkbox", switch: true, role: "switch" });
+        const toggle = switchControl();
+        const input = toggle.input;
         input.checked = chosen.has(id);
         input.dataset.capability = id;
         input.addEventListener("change", () => {
@@ -136,8 +147,9 @@ export function mountCapabilityWindow(host: Host) {
         });
         // A capability that this window has no words for, from a newer app there, shows its id.
         const label = h("span", { class: "setting-label" }, h("span", {}, text ? t(text.label) : id));
-        return h("label", { class: "setting-row capability-row" }, icon(text?.icon ?? "info"), label,
-          h("div", { class: "device-end" }, h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" }))));
+        return settingRow({
+          icon: text?.icon ?? "info", label, as: "label", class: "capability-row", control: h("div", { class: "device-end" }, toggle.root),
+        });
       });
       const heading = h("div", { class: "device-subhead" }, h("h3", {}, moduleNames[module] ? t(moduleNames[module]) : module));
       return h("section", { class: "capability-module" }, heading, ...rows);

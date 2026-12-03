@@ -2,21 +2,6 @@
    device it controls, and beside it the pane of the selected device. Both take the width and the height of `<main>`, so
    the view ends on the bottom edge of the sidebar. A card is one layer of glass; inside the pane, rows are parted by
    hairlines and no box sits in another. */
-.add-device-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  padding: 0 13px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: transparent;
-  font-size: 13.5px;
-  font-weight: 660;
-  transition: background-color .16s ease;
-}
-.add-device-button:hover:enabled { background: var(--glass); }
-.add-device-button .lucide { width: 16px; height: 16px; }
 /* The two ways into pairing sit side by side, each with its tip. */
 .devices-actions { display: flex; gap: 8px; }
 
@@ -65,8 +50,8 @@
 /* A tip that shows rises over the cards under it, whose own tips share its layer. */
 .device-head .tip:is(:hover, :focus-visible, :has(:focus-visible)) { z-index: 3; }
 /* A question on a card takes the card's width, and its words wrap. */
-.device-head > .device-confirm { grid-column: 1 / -1; flex-wrap: wrap; margin: 6px 0 0; }
-.device-head > .device-confirm .setting-note { flex: 1 1 100%; min-width: 0; white-space: normal; }
+.device-head > .confirm-inline { grid-column: 1 / -1; flex-wrap: wrap; margin: 6px 0 0; }
+.device-head > .confirm-inline .setting-note { flex: 1 1 100%; min-width: 0; white-space: normal; }
 /* The tile of a device is its kind as an icon, on a tint of its own. */
 .device-tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; --tile: #6f62a8; background: rgba(111, 98, 168, .16); color: var(--tile); }
 .device-tile[data-kind="desktop"] { --tile: #3b7ab0; background: rgba(59, 122, 176, .16); }
@@ -116,24 +101,10 @@
 .device-unread[hidden] { display: none; }
 /* The count sits on the corner of the tile, so it takes no room from the name. */
 .device-head .device-unread { position: absolute; top: 7px; left: 41px; z-index: 2; box-shadow: 0 0 0 2px var(--panel); }
-.device-open { padding: 5px 12px; font-size: 13px; }
-.device-open .lucide { width: 14px; height: 14px; }
-/* The ways into a device are pills under its name. Each is a shortcut to the same action as its row in Connect (the
-   mailbox for Message); an off one says why in its tip, which opens upward so the card's edge does not cut it. */
-.device-pills { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.device-pill { gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; }
-.device-pill .lucide { width: 14px; height: 14px; }
-.device-pill .mailbox-count { display: none; }
-.device-pills .tip { position: relative; }
-.device-pills .tip[data-tip]::after { top: auto; bottom: calc(100% + 8px); right: auto; left: 0; max-width: 220px; }
-.device-pills .tip:last-child[data-tip]::after { left: auto; right: 0; }
-.device-pills .tip > button:disabled { opacity: .5; cursor: default; }
 /* In a narrow column, Open keeps its icon and its tip, so the name has room. */
 @container device-master (max-width: 330px) {
-  .device-pill .lucide { display: none; }
-  .device-pill { padding-inline: 10px; }
   .device-open > span { display: none; }
-  .device-open { padding: 6px 8px; }
+  .device-open { padding-inline: 8px; }
 }
 .device-state {
   display: inline-flex;
@@ -193,8 +164,8 @@
 /* The actions of the device sit in the header of its pane, at the end. */
 .device-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; }
 /* A question in the header takes a line of its own under the name, and its words wrap. */
-.pane-head > .device-confirm { flex: 1 0 100%; flex-wrap: wrap; margin: 0; padding-block-end: 4px; }
-.pane-head > .device-confirm .setting-note { min-width: 0; white-space: normal; }
+.pane-head > .confirm-inline { flex: 1 0 100%; flex-wrap: wrap; margin: 0; padding-block-end: 4px; }
+.pane-head > .confirm-inline .setting-note { min-width: 0; white-space: normal; }
 .device-body { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 18px; }
 .section-summary { margin-inline-start: auto; color: var(--secondary); font-size: 13.5px; font-weight: 620; white-space: nowrap; }
 .device-offline { padding: 12px 2px; }
@@ -327,28 +298,13 @@
 .chip-suffix:empty { display: none; }
 .permission-chip:disabled { opacity: .55; cursor: default; }
 .permission-chip:hover:enabled:not([data-on]) { border-color: var(--secondary); color: var(--text); }
-.device-confirm { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
-.device-confirm .setting-note { margin-inline-end: 6px; color: var(--pending-color); white-space: nowrap; }
+.confirm-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-inline-start: auto; }
+.confirm-inline .setting-note { flex: 1 1 auto; min-width: 0; margin-inline-end: 6px; color: var(--pending-color); white-space: normal; }
 .device-cut-confirm .setting-label { color: var(--pending-color); }
 .permission-chip[data-on] { border-color: transparent; background: var(--choice); color: var(--choice-ink); }
 .permission-chip .lucide { flex: none; width: 14px; height: 14px; }
 
 .icon-button.outlined { border: 1px solid var(--line); }
-.round-button {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text);
-  transition: background-color .16s ease;
-}
-.round-button:hover:enabled { background: var(--glass); }
-.round-button .lucide { width: 15px; height: 15px; }
 
 .device-more {
   display: flex;
@@ -427,8 +383,8 @@
 .device-access { align-items: start; }
 /* A question in a row of Access takes no more room than a button there: its words wrap, so the state beside it
    keeps its own lines. */
-.device-access .device-confirm { max-width: 320px; }
-.device-access .device-confirm .setting-note { min-width: 0; white-space: normal; }
+.device-access .confirm-inline { max-width: 320px; }
+.device-access .confirm-inline .setting-note { min-width: 0; white-space: normal; }
 .device-access > .lucide { margin-block-start: 2px; }
 .guide-window { grid-template-rows: auto minmax(0, 1fr) auto; }
 .remote-guide { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
@@ -439,7 +395,7 @@
 
 /* A device row asks before it forgets. Its own buttons sit above the toggle that covers the row. */
 .device-head [hidden], .pair-window [hidden] { display: none; }
-.device-head .device-confirm { position: relative; z-index: 2; margin-inline-start: 0; }
+.device-head .confirm-inline { position: relative; z-index: 2; margin-inline-start: 0; }
 /* The countdown of the pairing window changes every second, so its digits keep one width. */
 .pairing-state { font-variant-numeric: tabular-nums; }
 
@@ -526,9 +482,10 @@
 .pair-result { display: grid; height: 100%; }
 
 /* The applications of a device: the play button shows progress while an application opens. */
-.round-button .play-busy, .round-button[aria-busy="true"] .play-idle { display: none; }
-.round-button[aria-busy="true"] .play-busy { display: grid; }
-.round-button[aria-busy="true"] .lucide { animation: spin 1s linear infinite; }
+.play-icons { display: inline-grid; }
+.play-icons > .lucide { grid-area: 1 / 1; }
+.play-button .lucide:last-child, .play-button[aria-busy="true"] .lucide:first-child { display: none; }
+.play-button[aria-busy="true"] .lucide:last-child { display: inline-block; animation: spin 1s linear infinite; }
 .app-icon[data-loading] .lucide { opacity: .45; }
 .apps-window { grid-template-rows: auto auto minmax(0, 1fr); }
 .apps-search { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
@@ -584,24 +541,6 @@
 .action-spacer { margin-inline-start: auto; }
 .action-remove-ask { display: inline-flex; align-items: center; gap: 6px; }
 .action-remove-ask .setting-note { margin-inline-end: 4px; color: var(--pending-color); }
-.text-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13.5px;
-  font-weight: 640;
-  cursor: pointer;
-}
-.text-button:hover:enabled { background: var(--glass); }
-.text-button:disabled { opacity: .5; cursor: default; }
-.text-button[hidden] { display: none; }
-.text-button .lucide { width: 14px; height: 14px; }
-.text-button.danger { border-color: transparent; color: var(--control-accent); padding-inline: 4px; }
 .action-repeat-row .device-end { min-width: 0; }
 .field[type="time"], .field[type="date"], select.field { min-width: 9.5em; }
 select.field { padding-inline: 4px 2px; }
@@ -670,23 +609,6 @@ select.field { padding-inline: 4px 2px; }
 .device-state::before, .device-row .status::before { transition: background-color var(--selection-duration) ease, opacity var(--selection-duration) ease, box-shadow var(--selection-duration) ease; }
 .device-row .setting-note, .access-note, .access-icon .lucide, .run-icon .lucide, .shell-end { transition: color var(--selection-duration) ease; }
 .pin-button, .pin-button .lucide { transition: color var(--selection-duration) ease, fill var(--selection-duration) ease; }
-
-/* The shell row has two buttons. The confirmation of a copy shows left of them and fades. */
-.shell-buttons { position: relative; }
-.copy-confirm {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: calc(100% + 10px);
-  translate: 0 -50%;
-  color: var(--online);
-  font-size: 12.5px;
-  font-weight: 640;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity .3s ease;
-}
-.copy-confirm[data-show] { opacity: 1; transition-duration: .14s; }
 
 /* The tabs of a device. The bar is the app's segmented choice on one line. Every panel of a device has the same height, so a change
    of tab only fades. Another device's panels hold a header line and four rows of 53px, and a panel that has more scrolls inside. */

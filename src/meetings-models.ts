@@ -1,5 +1,6 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "./desktop";
-import { collapse, fill, h, icon, note, setText, tipped } from "./dom";
+import { collapse, fill, h, icon, note, setText } from "./dom";
+import { actionButton, confirmInline, iconButton, settingRow } from "./ui";
 import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
 
@@ -61,14 +62,6 @@ export function usedBy(kind: MeetingModelKind, settings: MeetingsSettings): Mess
   }
 }
 
-/** An icon button with a tip, for a secondary action of a row. */
-export function iconAction(glyph: string, text: string, run: () => void): HTMLButtonElement {
-  const button = h("button", { type: "button", class: "icon-button" }, icon(glyph));
-  button.addEventListener("click", run);
-  tipped(button, text);
-  return button;
-}
-
 export function mountModels(host: ModelsHost) {
   const t = host.translate;
   const size = (bytes: number) => formatBytes(bytes, host.language());
@@ -90,13 +83,13 @@ export function mountModels(host: ModelsHost) {
 
   // The total size, and one button for what Meetings needs to start: the transcription and the voices.
   const totalText = h("span", { class: "setting-note meetings-models-total" });
-  const downloadNeeded = h("button", { type: "button", class: "access-action meetings-slot" }, icon("download"), h("span", {}, t("meetingsDownloadNeeded")));
+  const downloadNeeded = actionButton({ tone: "primary", class: "meetings-slot", icon: "download", label: t("meetingsDownloadNeeded") });
   downloadNeeded.addEventListener("click", () => {
     for (const { kind, needed } of kinds) {
       if (isNeeded(kind, needed) && host.models()?.[kind].status === "missing") send(kind, () => desktop.downloadMeetingModel(kind));
     }
   });
-  panel.append(h("div", { class: "setting-row meetings-row meetings-models-head" }, icon("download"), h("span", { class: "option-text" }, totalText), downloadNeeded));
+  panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: downloadNeeded }));
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
   const rows = kinds.map(({ kind, glyph, job, purpose, needed }) => {
@@ -112,26 +105,41 @@ export function mountModels(host: ModelsHost) {
     const progress = h("span", { class: "meetings-slot meetings-progress" }, bar, percentText);
     const ready = h("span", { class: "meetings-slot meetings-model-status", "data-status": "ready" }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), h("span", {}));
 
-    const download = h("button", { type: "button", class: "access-action outline" }, icon("download"), h("span", {}, t("meetingsDownload")));
+    const download = actionButton({ icon: "download", label: t("meetingsDownload") });
     download.addEventListener("click", () => send(kind, () => desktop.downloadMeetingModel(kind)));
-    const pause = iconAction("pause", t("meetingsModelPause"), () => send(kind, () => desktop.pauseMeetingModel(kind)));
-    const resume = iconAction("play", t("meetingsModelResume"), () => send(kind, () => desktop.downloadMeetingModel(kind)));
-    const cancel = iconAction("x", t("meetingsModelCancel"), () => ask("cancel"));
-    const remove = iconAction("trash-2", t("meetingsModelDelete"), () => ask("delete"));
-    const tips = [pause, resume, cancel, remove].map(button => button.closest<HTMLElement>(".tip")!);
-    const [pauseTip, resumeTip, cancelTip, removeTip] = tips;
+    const pauseIcon = iconButton({ icon: "pause", label: t("meetingsModelPause"), onClick: () => send(kind, () => desktop.pauseMeetingModel(kind)) });
+    const resumeIcon = iconButton({ icon: "play", label: t("meetingsModelResume"), onClick: () => send(kind, () => desktop.downloadMeetingModel(kind)) });
+    const cancelIcon = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => ask("cancel") });
+    const removeIcon = iconButton({ icon: "trash-2", label: t("meetingsModelDelete"), onClick: () => ask("delete") });
+    const [pause, resume, cancel, remove] = [pauseIcon, resumeIcon, cancelIcon, removeIcon].map(control => control.button);
+    const [pauseTip, resumeTip, cancelTip, removeTip] = [pauseIcon, resumeIcon, cancelIcon, removeIcon].map(control => control.root);
 
     const slots = [progress, ready, download, pauseTip, resumeTip, cancelTip, removeTip];
     for (const slot of slots) slot.classList.add("meetings-slot");
     const end = h("span", { class: "meetings-end" }, ...slots);
-    const row = h("div", { class: "setting-row meetings-row meetings-model-row" }, icon(glyph),
-      h("span", { class: "option-text" }, nameTip, about, failure.root), end);
+    const row = settingRow({ icon: glyph, label: nameTip, plain: true, note: about, class: "meetings-row meetings-model-row", control: end });
+    row.querySelector(".option-text")!.append(failure.root);
 
     // The question of Cancel and Delete sits under the row, so the row keeps its place and its words.
-    const question = h("span", { class: "setting-note meetings-confirm-text" });
-    const no = h("button", { type: "button", class: "access-action outline" }, h("span", {}));
-    const yes = h("button", { type: "button", class: "access-action outline meetings-confirm-yes" }, icon("trash-2"), h("span", {}));
-    const confirm = collapse(h("div", { class: "meetings-confirm", role: "alertdialog" }, icon("triangle-alert"), question, no, yes));
+    const question = h("span");
+    const yesWord = h("span");
+    const noWord = h("span");
+    const ask_ = confirmInline({
+      question, yes: yesWord, no: noWord, class: "meetings-confirm",
+      onYes: () => {
+        const what = asking;
+        asking = undefined;
+        confirm.set(false);
+        if (what === "delete") send(kind, () => desktop.deleteMeetingModel(kind));
+        if (what === "cancel") send(kind, () => desktop.cancelMeetingModel(kind));
+      },
+      onNo: () => {
+        asking = undefined;
+        confirm.set(false);
+      },
+    });
+    const { no } = ask_;
+    const confirm = collapse(ask_.root);
     let asking: "cancel" | "delete" | undefined;
     function ask(what: "cancel" | "delete"): void {
       asking = what;
@@ -144,29 +152,11 @@ export function mountModels(host: ModelsHost) {
       } else {
         setText(question, fill(t("meetingsCancelConfirm"), { size: size(model.disk) }));
       }
-      setText(no.querySelector("span")!, t(what === "delete" ? "meetingsDeleteNo" : "meetingsCancelNo"));
-      setText(yes.querySelector("span")!, t(what === "delete" ? "meetingsDeleteYes" : "meetingsCancelYes"));
+      setText(noWord, t(what === "delete" ? "meetingsDeleteNo" : "meetingsCancelNo"));
+      setText(yesWord, t(what === "delete" ? "meetingsDeleteYes" : "meetingsCancelYes"));
       confirm.set(true);
       no.focus();
     }
-    no.addEventListener("click", () => {
-      asking = undefined;
-      confirm.set(false);
-    });
-    yes.addEventListener("click", () => {
-      const what = asking;
-      asking = undefined;
-      confirm.set(false);
-      if (what === "delete") send(kind, () => desktop.deleteMeetingModel(kind));
-      if (what === "cancel") send(kind, () => desktop.cancelMeetingModel(kind));
-    });
-    // Escape in the question keeps the model, as the Keep button does.
-    confirm.root.addEventListener("keydown", event => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        no.click();
-      }
-    });
 
     const item = h("div", { class: "meetings-model" }, row, confirm.root);
     panel.append(item);

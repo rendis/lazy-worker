@@ -752,6 +752,9 @@ h1:focus { outline: none; }
   border-bottom: 1px solid var(--hairline);
 }
 .setting-row > .lucide { width: 18px; height: 18px; color: var(--secondary); }
+/* A label with its note under it (`settingRow` with `note`). */
+.option-text { display: grid; gap: var(--space-xs); min-width: 0; }
+.option-text .setting-label, .option-text .setting-note { min-width: 0; }
 .setting-label { font-size: 14px; font-weight: 620; }
 .section-label { margin: 20px 2px 2px; color: var(--secondary); font-size: 13px; font-weight: 650; }
 .field {
@@ -1047,24 +1050,6 @@ label.settings-title { cursor: pointer; }
 .settings-preferences[data-permission-granted] .permission-symbol .lucide:first-child { display: none; }
 .settings-preferences[data-permission-granted] .permission-symbol .lucide:last-child { display: block; }
 .settings-preferences[data-permission-granted] #accessibility-status { color: var(--online); font-weight: 650; }
-.accessibility-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 9px;
-  padding: 6px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--selected);
-  color: var(--selected-ink);
-  text-align: left;
-  font-size: 13px;
-  font-weight: 680;
-  transition: background-color var(--theme-motion, .16s ease), border-color var(--theme-motion, 0s),
-    color var(--theme-ink-motion, 0s);
-}
-.accessibility-button:hover:enabled { background: var(--glass); }
-.accessibility-button .lucide { width: 15px; height: 15px; }
 .settings-preferences[data-permission-pending] .settings-presentation .switch { opacity: .76; }
 .settings-preferences[data-permission-pending] .permission-symbol { color: var(--pending-color); }
 .settings-preferences[data-permission-pending] #accessibility-status { color: var(--pending-color); }
@@ -1150,6 +1135,23 @@ label.settings-title { cursor: pointer; }
   transform-origin: left center;
 }
 
+/* What a place shows while it has nothing yet (`emptyState` in src/ui.ts): an icon, a title, one sentence, and at most
+   the one action that changes it. */
+.empty-state {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 100%;
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--secondary);
+}
+.empty-state > .lucide:first-child { width: 30px; height: 30px; }
+.empty-state h2 { color: var(--text); font-size: var(--text-l); font-weight: 700; }
+.empty-state .setting-note { max-width: 52ch; }
+.empty-state > .access-action { margin-top: var(--space-s); }
+
 /* The notice of a place: one thin amber wash inside the pane it concerns, never against its edge, with its icon at the
    start, one line of words and its way forward at the end. `data-tone="warning"` is for what can do harm (red). Every
    notice in a view uses this class; a place only sets where it sits. */
@@ -1221,7 +1223,6 @@ label.settings-title { cursor: pointer; }
   transition: color var(--theme-ink-motion, 0s);
 }
 .notice-description:empty { display: none; }
-.notice .accessibility-button { margin-top: 6px; padding: 4px 6px; font-size: 12px; }
 .notice-dismiss {
   display: grid;
   place-items: center;
@@ -1377,23 +1378,6 @@ label.settings-title { cursor: pointer; }
   z-index: 2;
 }
 
-.round-action {
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: var(--catalog-power-size, 34px);
-  height: var(--catalog-power-size, 34px);
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--choice);
-  color: var(--choice-ink);
-  box-shadow: 0 2px 5px var(--shadow);
-  transition: background-color .16s ease;
-}
-.round-action:hover:enabled { background: var(--choice-hover); }
-.round-action .lucide { width: 15px; height: 15px; }
-.round-action:disabled { background: var(--track); color: var(--secondary); box-shadow: none; }
 
 /* The tab bar sits 19px under the top of the panel, above the view header. */
 .section-tabs { display: flex; gap: 22px; margin: calc(19px - var(--main-pad-top)) 0 18px; border-bottom: 1px solid var(--hairline); }
@@ -1572,28 +1556,8 @@ label.settings-title { cursor: pointer; }
 }
 .tool-name .lucide { width: 20px; height: 20px; color: var(--secondary); }
 .tool-name .brand-icon { width: 19px; height: 19px; }
-.open-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 13px 0 11px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--choice);
-  color: var(--choice-ink);
-  font-size: 13.5px;
-  font-weight: 660;
-  box-shadow: 0 2px 5px var(--shadow);
-  transition: background-color .16s ease;
-}
-.open-button:hover:enabled { background: var(--choice-hover); }
-.open-button .lucide { width: 14px; height: 14px; }
-.open-button:disabled { background: var(--track); color: var(--secondary); box-shadow: none; }
 /* An app that is open already: a calm outlined state, apart from a button that cannot open. */
-.open-button[data-running]:disabled { background: transparent; color: var(--online); box-shadow: inset 0 0 0 1px var(--line); }
 .proxy-app-links { display: flex; align-items: center; gap: 2px; }
-.proxy-delete-confirm .setting-note { margin-inline-end: 6px; color: var(--pending-color); white-space: nowrap; }
 .proxy-add-form .setting-row { grid-template-columns: 30px minmax(0, 1fr); }
 /* The add form is short, so its icon picker may open past the modal's edge instead of being clipped by its scroll area. */
 .proxy-modal-body:has(> .proxy-add-form:not([hidden])) { overflow: visible; }
@@ -1765,27 +1729,8 @@ label.settings-title { cursor: pointer; }
 }
 .onboarding-progress span[data-current] { width: 22px; background: var(--choice); }
 .onboarding-footer .text-link { margin-inline-end: 6px; }
-.onboarding-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 13px;
-  border: 1px solid var(--choice);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--choice);
-  font-size: 13.5px;
-  font-weight: 660;
-  transition: background-color .16s ease, border-color .16s ease;
-}
 /* As everywhere: the secondary action is outlined, the one to press next is teal. */
-.onboarding-button:hover:enabled { background: var(--glass); }
-.onboarding-button.primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
-.onboarding-button.primary:hover:enabled { background: var(--accent-hover); }
-.onboarding-button .lucide { width: 16px; height: 16px; }
 
-.onboarding .setting-row > .onboarding-button { height: 32px; padding: 0 12px; font-size: 13px; }
 #onboarding-permission-state[data-granted] { color: var(--online); }
 .onboarding-later { margin-top: 12px; }
 .onboarding-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 6px; }
@@ -1940,22 +1885,20 @@ label.settings-title { cursor: pointer; }
 .workspace[data-booting] + .boot-mark { opacity: 1; transition: none; }
 
 /* A button the user must press next draws the eye with a slow ring. */
-.onboarding-button[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
 @keyframes attention-ring {
   0% { box-shadow: 0 0 0 0 var(--attention); }
   70%, 100% { box-shadow: 0 0 0 9px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .onboarding-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
 }
 
 .command-copy { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .command-copy code { color: var(--secondary); font-size: 12px; overflow-wrap: anywhere; text-align: end; }
-#caffeinate-copy { position: relative; }
-#caffeinate-copy .lucide { transition: opacity .16s ease, transform .16s ease; }
-#caffeinate-copy .lucide:last-child { position: absolute; opacity: 0; transform: scale(.7); color: var(--online); }
-#caffeinate-copy[data-copied] .lucide:first-child { opacity: 0; transform: scale(.7); }
-#caffeinate-copy[data-copied] .lucide:last-child { opacity: 1; transform: none; }
+.copy-button { position: relative; }
+.copy-button .lucide { transition: opacity .16s ease, transform .16s ease; }
+.copy-button .lucide:last-child { position: absolute; opacity: 0; transform: scale(.7); color: var(--online); }
+.copy-button[data-copied] .lucide:first-child { opacity: 0; transform: scale(.7); }
+.copy-button[data-copied] .lucide:last-child { opacity: 1; transform: none; }
 
 /* A window that controls another device. The banner takes the first row, and the sidebar and the panel move down. */
 .workspace[data-remote] { grid-template-rows: auto minmax(0, 1fr); }
@@ -1998,7 +1941,6 @@ label.settings-title { cursor: pointer; }
 .remote-banner[data-state="lost"] .remote-banner-link { color: var(--pending-color); }
 .remote-banner[data-state="lost"] .remote-banner-dot { --pulse-dim: .35; background: var(--pending-color); animation: pulse 1.4s ease-in-out infinite; }
 .remote-banner-update { display: flex; align-items: center; gap: 10px; min-width: 0; padding-top: 6px; color: var(--secondary); }
-.remote-banner-update .accessibility-button { flex: none; margin: 0; padding: 4px 8px; font-size: 12px; }
 @media (max-width: 580px) { .workspace[data-remote] { grid-template-rows: auto auto 1fr; } }
 /* The address list belongs to the person at the device, so a window that controls it only shows the list. */
 #proxy-server-settings[data-locked] [data-remove] { pointer-events: none; opacity: .5; }
@@ -2359,7 +2301,7 @@ label.settings-title { cursor: pointer; }
 .provider-empty { padding: 4px 2px 2px; }
 /* Each chip is as wide as its name, so a name never gets cut. The rows wrap. */
 .provider-templates { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.provider-chip {
+.chip {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -2372,11 +2314,11 @@ label.settings-title { cursor: pointer; }
   font-weight: 640;
   transition: border-color .2s ease, background-color .2s ease;
 }
-.provider-chip > span { text-align: start; white-space: nowrap; }
-.provider-chip :is(.lucide, .brand-icon) { flex: none; width: 17px; height: 17px; color: var(--secondary); }
-.provider-chip .brand-icon { color: var(--text); }
-.provider-chip:hover:enabled { border-color: var(--secondary); }
-.provider-chip:disabled { opacity: .55; cursor: default; }
+.chip > span { text-align: start; white-space: nowrap; }
+.chip :is(.lucide, .brand-icon) { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.chip .brand-icon { color: var(--text); }
+.chip:hover:enabled { border-color: var(--secondary); }
+.chip:disabled { opacity: .55; cursor: default; }
 
 /* Apps de IA, by intent. The header of Share holds Add a provider and the requests; they fade out on Open my apps. */
 .proxy-header-share { transition: opacity var(--motion-fast) ease, visibility 0s linear 0s; }
@@ -2510,7 +2452,7 @@ label.settings-title { cursor: pointer; }
 .provider-panel .provider-plan-row > .setting-note { grid-column: 2 / -1; justify-self: stretch; }
 .provider-panel .setting-row > .provider-key-header { justify-self: end; }
 .provider-footer { justify-content: flex-start; }
-.provider-footer > .open-button { margin-inline-start: auto; }
+.provider-footer > .provider-save { margin-inline-start: auto; }
 .provider-save-error { margin: 0; color: var(--pending-color); }
 .provider-save-error:empty { display: none; }
 
@@ -2692,8 +2634,6 @@ label.settings-title { cursor: pointer; }
 .bell-footer-line[hidden] { display: none; }
 .bell-footer-idle { justify-content: flex-end; }
 .bell-footer .text-link:disabled { opacity: .45; cursor: default; }
-.bell-confirm-actions { display: flex; flex: none; align-items: center; gap: 12px; }
-.bell-confirm-actions .accessibility-button { margin: 0; }
 
 /* Notifications in Settings: where to tell you and the sound are rows of the pane; the sound folds away with Off. */
 .settings-preferences .segments .lucide { width: 15px; height: 15px; }
@@ -2819,7 +2759,6 @@ label.settings-title { cursor: pointer; }
 .mailbox-footer-line[hidden] { display: none; }
 .mailbox-folder-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mailbox-footer-actions { display: flex; flex: none; align-items: center; gap: 12px; }
-.mailbox-footer-actions .accessibility-button { margin: 0; }
 .mailbox-footer .text-link:disabled { opacity: .45; cursor: default; }
 /* A copied line with a key of its own shows under the command while it lives: when, the masked line, and Revoke. */
 .copy-list { display: grid; margin: 0; padding: 0; list-style: none; }
@@ -2833,6 +2772,9 @@ label.settings-title { cursor: pointer; }
 
 .access-action.outline { border: 1px solid var(--choice); background: transparent; color: var(--choice); }
 .access-action.outline:hover:enabled { background: var(--glass); }
+/* The yes of a destructive action: outlined in the warning color, like the question it answers. */
+.access-action.outline.danger { border-color: var(--pending-color); color: var(--pending-color); }
+.access-action.outline.danger:hover:enabled { background: var(--glass); }
 
 #proxy-passthrough-card .provider-card-note, .provider-card .provider-card-note { min-height: 1.3em; }
 /* In the list, a check mark and Test again take room only when they have something to say. */

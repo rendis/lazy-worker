@@ -1,4 +1,5 @@
-import { h, icon, setAttribute, tipped } from "./dom";
+import { h, icon, setAttribute } from "./dom";
+import { confirmInline } from "./ui";
 
 /**
  * A popover that opens under its trigger (the `.popover` of the app) and closes on a press outside, on Escape, and on
@@ -57,17 +58,17 @@ export function mountPopover(trigger: HTMLElement, panel: HTMLElement, options: 
  * row's words, its text wraps inside the row, and two icon buttons answer it. Nothing else of the menu moves.
  */
 export function askRow(options: {
-  glyph: string; label: string; question: string; yes: string; no: string; danger?: boolean;
+  glyph: string; label: string; question: string; danger?: boolean;
   /** Asks only when it returns true. Otherwise the action runs at once. */
   needsAsk?: () => boolean;
   run: () => void | Promise<void>;
   fail: (error: unknown) => void;
 }) {
   const face = h("button", { type: "button", class: "menu-item" }, icon(options.glyph), h("span", {}, options.label));
-  const question = h("span", { class: "menu-question", role: "alert" }, options.question);
-  const yes = h("button", { type: "button", class: "icon-button menu-yes", "aria-label": options.yes }, icon("check"));
-  const no = h("button", { type: "button", class: "icon-button menu-no", "aria-label": options.no }, icon("x"));
-  const ask = h("div", { class: "menu-ask", inert: true }, question, h("span", { class: "menu-ask-buttons" }, tipped(yes, options.yes), tipped(no, options.no)));
+  // The yes is the row's own verb ("Delete"), so the answer says what it does.
+  const confirm = confirmInline({ question: options.question, yes: options.label, tone: options.danger ? "danger" : "primary", class: "menu-ask" });
+  const { yes, no, question, root: ask } = confirm;
+  ask.inert = true;
   const root = h("div", { class: "menu-row", "data-danger": String(!!options.danger) }, face, ask);
   const set = (asking: boolean, focus = true) => {
     root.toggleAttribute("data-asking", asking);

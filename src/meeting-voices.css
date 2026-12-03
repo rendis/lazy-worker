@@ -31,10 +31,4 @@
 .known-voice-input:focus-visible { outline: none; }
 .known-voice .menu-row { margin-inline-start: auto; }
 .known-voices-empty { margin: 0; padding: 8px 0; }
-.known-voice-stack { display: grid; flex: none; margin-inline-start: auto; }
-.known-voice-stack > * { grid-area: 1 / 1; min-width: 0; justify-self: end; }
 .known-voice-actions { display: inline-flex; gap: 2px; transition: opacity var(--motion-fast) ease; }
-.known-voice-ask { display: inline-flex; align-items: center; gap: 6px; max-width: 250px; opacity: 0; visibility: hidden; transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast); }
-.known-voice-question { min-width: 0; font-size: var(--text-xs); line-height: 1.3; color: var(--pending-color); }
-.known-voice[data-asking] .known-voice-ask { opacity: 1; visibility: visible; transition-delay: 0s; }
-.known-voice[data-asking] .known-voice-actions { opacity: 0; }

@@ -1,6 +1,7 @@
 import { desktop, type VoiceInput, type VoiceReading } from "./desktop";
 import { collapse, fill, h, icon, labels, note, setText, tipped } from "./dom";
 import { messages, type Message } from "./messages";
+import { actionButton, confirmInline, iconButton, settingRow } from "./ui";
 import { startingInput } from "./voice-input";
 import { mountWindow } from "./windows";
 
@@ -33,47 +34,46 @@ export function mountMyVoice(host: Host) {
 
   // --- The row -------------------------------------------------------------------------------------------------------
 
-  const label = bind(h("span", { class: "setting-label" }), "meetingsMyVoice");
+  const label = bind(h("span"), "meetingsMyVoice");
   const noteText = h("span", { class: "setting-note" });
-  const record = h("button", { type: "button", class: "access-action outline" }, icon("mic"), h("span"));
-  const remove = h("button", { type: "button", class: "icon-button" }, icon("trash-2"));
-  const removeTip = tipped(remove, t("meetingsMyVoiceDelete"));
-  const row = h("div", { class: "setting-row meetings-row" }, icon("user-round"), h("span", { class: "option-text" }, label, noteText),
-    h("span", { class: "meetings-end" }, record, removeTip));
+  const record = actionButton({ icon: "mic", label: h("span") });
+  const removeControl = iconButton({ icon: "trash-2", label: t("meetingsMyVoiceDelete") });
+  const remove = removeControl.button;
+  const row = settingRow({
+    icon: "user-round", class: "meetings-row", label, note: noteText,
+    control: h("span", { class: "meetings-end" }, record, removeControl.root),
+  });
 
   // The question sits under the row, so the row keeps its place and its words.
-  const question = h("span", { class: "setting-note meetings-confirm-text", role: "alert" });
-  const no = h("button", { type: "button", class: "access-action outline" }, h("span"));
-  const yes = h("button", { type: "button", class: "access-action outline meetings-confirm-yes" }, icon("trash-2"), h("span"));
-  const confirm = collapse(h("div", { class: "meetings-confirm", role: "alertdialog" }, icon("triangle-alert"), question, no, yes));
+  const question = h("span");
+  const yesWord = h("span");
+  const noWord = h("span");
+  const ask = confirmInline({
+    question, yes: yesWord, no: noWord, class: "meetings-confirm",
+    onYes: () => {
+      confirm.set(false);
+      desktop.deleteMyMeetingVoice().then(() => load()).catch((error: unknown) => host.fail(error));
+    },
+    onNo: () => {
+      confirm.set(false);
+      remove.focus({ preventScroll: true });
+    },
+  });
+  const { no } = ask;
+  const confirm = collapse(ask.root);
   remove.addEventListener("click", () => {
     confirm.set(true);
     no.focus({ preventScroll: true });
-  });
-  no.addEventListener("click", () => {
-    confirm.set(false);
-    remove.focus({ preventScroll: true });
-  });
-  confirm.root.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      no.click();
-    }
-  });
-  yes.addEventListener("click", () => {
-    confirm.set(false);
-    desktop.deleteMyMeetingVoice().then(() => load()).catch((error: unknown) => host.fail(error));
   });
   const root = h("div", { class: "meetings-my-voice" }, row, confirm.root);
 
   const words = () => {
     setText(question, t("meetingsMyVoiceDeleteAsk"));
-    setText(no.querySelector("span")!, t("docNo"));
-    setText(yes.querySelector("span")!, t("meetingsMyVoiceDelete"));
+    setText(noWord, t("cancel"));
+    setText(yesWord, t("meetingsMyVoiceDelete"));
     setText(noteText, t(enrolled ? "meetingsMyVoiceDone" : "meetingsMyVoiceNote"));
     setText(record.querySelector("span")!, t(enrolled ? "meetingsMyVoiceAgain" : "meetingsMyVoiceRecord"));
-    removeTip.setAttribute("data-tip", t("meetingsMyVoiceDelete"));
-    remove.setAttribute("aria-label", t("meetingsMyVoiceDelete"));
+    removeControl.setLabel(t("meetingsMyVoiceDelete"));
   };
 
   // --- The window ----------------------------------------------------------------------------------------------------

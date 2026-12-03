@@ -1,5 +1,6 @@
 import "./tabs.css";
 import { h, setAttribute } from "./dom";
+import { segmentsGroup } from "./ui";
 import type { Message } from "./messages";
 import { durations, fadeText, inTiming, outTiming, reducedMotion, swap as fadeSwap } from "./motion";
 
@@ -42,10 +43,9 @@ export function tabset(options: {
 }): Tabs & { bar: HTMLElement; panels: HTMLElement } {
   const { id: base, translate } = options;
   const shown = options.tabs.filter(spec => !spec.panel.hidden);
-  const bar = h("div", {
-    class: `segments tab-segments ${options.className ?? ""}`.trim(), role: "tablist", "aria-label": options.label,
-    "data-summaries": options.summaries ?? false,
-  });
+  const bar = segmentsGroup({ name: "tab", class: `tab-segments ${options.className ?? ""}`.trim(), label: options.label });
+  bar.setAttribute("role", "tablist");
+  bar.setAttribute("data-summaries", String(options.summaries ?? false));
   const panels = h("div", { class: "tab-panels", "data-natural": options.natural ?? false });
   const titles: [HTMLElement, Message][] = [];
   for (const spec of shown) {

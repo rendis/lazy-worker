@@ -5,6 +5,7 @@ import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { fadeText } from "./motion";
 import { formatClock, isToday } from "./time";
 import { mountWindow } from "./windows";
+import { actionButton, iconButton, infoTip, notice, segments, settingRow, textField } from "./ui";
 
 // The window that asks which files another device may use on this one, and for how long.
 // Only the person at this device sees it. The device name comes from the other device, and the folder names from the
@@ -71,7 +72,7 @@ export function mountFilesGrantWindow(host: Host) {
 
   /** The info icon of an option: a few plain words, shown on hover or keyboard focus. */
   function info(key: Message): HTMLElement {
-    const node = h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info"));
+    const node = infoTip();
     const apply = (): void => {
       node.setAttribute("data-tip", t(key));
       node.setAttribute("aria-label", t(key));
@@ -82,13 +83,15 @@ export function mountFilesGrantWindow(host: Host) {
 
   /** A choice that shows each option with an icon beside its word. */
   function choice<T extends string>(items: { id: T; label: Message; icon: string }[], label: Message, onPick: (id: T) => void) {
-    const buttons = items.map(({ id, label: key, icon: name }) => {
-      const button = h("button", { type: "button", "aria-pressed": "false" }, icon(name), bind(h("span"), key));
+    const group = segments({
+      name: "files", class: "files-choice", icons: true,
+      choices: items.map(({ id, label: key, icon: name }) => ({ value: id, label: bind(h("span"), key), icon: name })),
+    });
+    const buttons = items.map(({ id }, index) => {
+      const button = group.querySelectorAll<HTMLButtonElement>("button[data-files]")[index];
       button.addEventListener("click", () => onPick(id));
       return { id, button };
     });
-    const group = h("div", { class: "segments segment-icons files-choice", role: "group" },
-      ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
     bind(group, label, "aria-label");
     return {
       group,
@@ -140,7 +143,9 @@ export function mountFilesGrantWindow(host: Host) {
   // The first sentence says what is shared, in bold. The warning is stronger than a note: it has its own tint and an alert icon.
   const warningLead = h("strong");
   const warningRest = h("span");
-  const warning = h("p", { class: "files-disk-warning notice-wash", "data-tone": "warning", role: "alert" }, icon("triangle-alert"), h("span", { class: "files-warning-text" }, warningLead, warningRest));
+  const warning = notice({
+    text: h("span", { class: "files-warning-text" }, warningLead, warningRest), tone: "warning", role: "alert", class: "files-disk-warning",
+  });
   // The exact folder that the home choice shares, as the device reads it.
   const homePath = h("code", { class: "files-home-path-text" });
   const homeNote = h("p", { class: "setting-note files-note files-home-path" }, icon("house"), bind(h("span"), "filesHomePath"), homePath);
@@ -168,25 +173,21 @@ export function mountFilesGrantWindow(host: Host) {
   const durationRow = h("div", { class: "shell-duration-row" },
     h("span", { class: "setting-label" }, icon("timer"), bind(h("span"), "shellDuration")), durationChoice.group);
   const digits = (text: string, length: number): string => text.replace(/\D/g, "").slice(0, length);
-  const hoursField = h("input", {
-    class: "field shell-field", type: "text", inputmode: "numeric", maxlength: "2", autocomplete: "off", spellcheck: "false",
-  });
-  const minutesField = h("input", {
-    class: "field shell-field", type: "text", inputmode: "numeric", maxlength: "2", autocomplete: "off", spellcheck: "false",
-  });
+  const hoursField = textField({ class: "shell-field", attributes: { inputmode: "numeric", maxlength: "2" } }) as HTMLInputElement;
+  const minutesField = textField({ class: "shell-field", attributes: { inputmode: "numeric", maxlength: "2" } }) as HTMLInputElement;
   bind(hoursField, "shellHoursLabel", "aria-label");
   bind(minutesField, "shellMinutesLabel", "aria-label");
   const endNote = h("span", { class: "setting-note shell-end" });
-  const timeRow = h("div", { class: "setting-row shell-time-row" },
-    icon("clock"),
-    h("div", { class: "shell-time-text" }, bind(h("span", { class: "setting-label" }), "shellTime"), endNote),
-    h("div", { class: "device-end shell-time-fields" },
+  const timeRow = settingRow({
+    icon: "clock", class: "shell-time-row", label: bind(h("span"), "shellTime"), note: endNote,
+    control: h("div", { class: "device-end shell-time-fields" },
       hoursField, bind(h("span", { class: "shell-unit" }), "shellHoursUnit"),
-      minutesField, bind(h("span", { class: "shell-unit" }), "shellMinutesUnit")));
+      minutesField, bind(h("span", { class: "shell-unit" }), "shellMinutesUnit")),
+  });
   const logNote = bind(h("p", { class: "setting-note shell-log-note" }), "filesLogNote");
   const ahead = bind(h("p", { class: "setting-note shell-log-note" }), "filesPrivacyAhead");
-  const cancel = bind(h("button", { type: "button", class: "text-button" }), "cancel");
-  const allow = h("button", { type: "submit", class: "access-action" }, icon("folder-key"), bind(h("span"), "filesAllow"));
+  const cancel = actionButton({ label: bind(h("span"), "cancel") });
+  const allow = actionButton({ type: "submit", tone: "primary", icon: "folder-key", label: bind(h("span"), "filesAllow") });
   const formStep = h("div", { class: "files-step" }, scopeRow, foldersBox.root, homeBox.root, wideBox.root, modeRow, allowsBox.root, durationRow, timeRow, logNote, ahead,
     h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), cancel, allow));
 
@@ -196,9 +197,9 @@ export function mountFilesGrantWindow(host: Host) {
   const privacyList = h("ul", { class: "files-privacy-list" });
   const privacySummary = h("p", { class: "setting-note files-note" });
   const fdaNote = bind(h("p", { class: "setting-note files-note" }), "filesFullDiskTip");
-  const fdaButton = h("button", { type: "button", class: "access-action files-fda" }, icon("shield-check"), bind(h("span"), "filesFullDiskOpen"));
+  const fdaButton = actionButton({ tone: "primary", class: "files-fda", icon: "shield-check", label: bind(h("span"), "filesFullDiskOpen") });
   const fdaBox = collapse(fdaNote, h("div", { class: "files-fda-row" }, fdaButton));
-  const done = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "filesDone"));
+  const done = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "filesDone") });
   const privacyStep = h("div", { class: "files-step", hidden: true }, progressBox.root, privacyList, privacySummary, fdaBox.root,
     h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), done));
   body.append(formStep, privacyStep);
@@ -220,15 +221,15 @@ export function mountFilesGrantWindow(host: Host) {
 
   function renderFolders(): void {
     const rows = folders.map(folder => {
-      const remove = h("button", { type: "button", class: "icon-button", "aria-label": fill(t("filesRemoveFolder"), { folder }) }, icon("circle-minus"));
-      remove.addEventListener("click", () => {
+      const removeControl = iconButton({ icon: "circle-minus", label: fill(t("filesRemoveFolder"), { folder }) });
+      removeControl.button.addEventListener("click", () => {
         folders = folders.filter(item => item !== folder);
         render();
         add.focus();
       });
       const row = h("li", { class: "files-folder" },
         icon("folder"), h("span", { class: "files-folder-path" }, folder),
-        h("span", { class: "tip", "data-tip": fill(t("filesRemoveFolder"), { folder }) }, remove));
+        removeControl.root);
       return row;
     });
     // Rows change only when the folders do, so the list does not rebuild on each clock tick.
