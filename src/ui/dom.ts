@@ -45,6 +45,11 @@ export function setAttribute(node: HTMLElement, name: string, value: string): vo
   if (node.getAttribute(name) !== value) node.setAttribute(name, value);
 }
 
+/** Turns a control on or off, touching the page only when its state changes. */
+export function setDisabled(control: HTMLButtonElement | HTMLInputElement | HTMLSelectElement, disabled: boolean): void {
+  if (control.disabled !== disabled) control.disabled = disabled;
+}
+
 /** Puts values into the `{name}` markers of a translated text. */
 export function fill(text: string, values: Record<string, string | number>): string {
   return text.replace(/\{(\w+)\}/g, (marker, key: string) => key in values ? String(values[key]) : marker);

@@ -1,0 +1,216 @@
+import { type RemoteDevice, desktop, type DevicesOverview } from "../bridge/desktop";
+import { mailboxBlocked } from "./mailbox";
+import { h, fill, setText, setAttribute } from "../ui/dom";
+import { reducedMotion, fadeText, only, setHidden } from "../ui/motion";
+import { moreMenu } from "../ui/menus";
+import { tip } from "../ui/ui";
+import type { DevicesContext } from "./device-context";
+import { type Item, type Row } from "./device-context";
+
+/** The spinner of the Refresh button shows at least this long, so the check can be seen. */
+const refreshShown = 500;
+/** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
+export type CardsApi = {
+  detailHost: HTMLDivElement;
+  selfList: { sync(items: readonly Item[]): void; };
+  groupTitle: HTMLHeadingElement;
+  groupCount: HTMLSpanElement;
+  groupEmpty: HTMLParagraphElement;
+  groupHost: HTMLDivElement;
+  devices: { sync(items: readonly Item[]): void; };
+};
+
+export function mountDeviceCards(ctx: DevicesContext): CardsApi {
+  const { checkReach, readSession, readTools, readApps, readActions, leavingRow, t, labelButton, iconButton, mailboxButton, host, forgetRemote, track, oneLine, kindTile, thisDeviceBody, remoteBody, deviceSelect, disclosures, accessMissing, mailboxOf, setTip, isOpen, setOpen, deviceList, list } = ctx;
+
+  /** The devices whose Refresh button was pressed and has not finished. */
+  const refreshing = new Set<string>();
+
+  /** The Refresh button: checks the device now and reads its session, tools, applications, and actions again. */
+  async function refreshDevice(device: RemoteDevice): Promise<void> {
+    if (refreshing.has(device.id)) return;
+    refreshing.add(device.id);
+    ctx.render();
+    const shown = new Promise(resolve => window.setTimeout(resolve, reducedMotion.matches ? 0 : refreshShown));
+    const online = await checkReach(device.id);
+    if (online !== false) {
+      await Promise.all([
+        readSession(device.id), readTools(device.id), readApps(device.id), readActions(device.id),
+        // Asks the mailbox too, so a mailbox turned on there shows here at once.
+        desktop.mailboxCheck({ device: device.id }).catch(() => {}),
+      ]);
+      void ctx.readMailboxes();
+    }
+    await shown;
+    refreshing.delete(device.id);
+    ctx.render();
+  }
+
+  /**
+   * A device is two things: its card in the list, which selects it, and its pane in the detail pane, which holds its
+   * header, its actions and its tabs. The pane is taken away with the row (`dispose`).
+   */
+  function deviceRow(item: Item): Row<Item> {
+    if (item.leaving) return leavingRow(item);
+    const name = h("strong", {}, item.name || t("thisDevice"));
+    const paneName = h("strong", {}, item.name || t("thisDevice"));
+    // The state of a paired device, in the card and in its pane. A device that does not let this one in says why in a line of its own.
+    const state = h("span", { class: "device-state" });
+    const paneState = h("span", { class: "device-state" });
+    const why = h("span", { class: "device-why", hidden: true });
+    // One labeled action on the card: Open, the window of that device. Screen and Files are rows of its Connect tab.
+    const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
+    const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
+    // Screen and Files are rows of the Connect tab, and the mailbox is in the actions bar of the open device.
+    const mailbox = mailboxButton();
+    // What is new in the mailbox shows on the card as a count on the tile.
+    const unread = tip({ class: "device-unread", attributes: { hidden: true } });
+    const remote = item.self ? undefined : item.data as RemoteDevice;
+    let latestRemote = remote;
+    mailbox.button.addEventListener("click", () => {
+      if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
+    });
+    // Check again and Forget are the one More menu of the device. Forget asks in its row what happens on the other device:
+    // its access goes now, or when it is back online. A device that refuses this one offers Forget only, and Check again
+    // stays on its card, because that is what its line tells the person to do.
+    let locked = false;
+    const more = moreMenu({
+      label: t("deviceMore"),
+      class: "outlined",
+      fail: error => host.fail(error),
+      choices: () => {
+        const device = latestRemote;
+        if (!device) return [];
+        const forgetChoice = {
+          glyph: "user-minus", label: t("forgetAccept"), danger: true, run: () => forgetRemote(device),
+          question: t(device.refusal === "denied" ? "forgetConfirmDenied" : device.online === true ? "forgetConfirm" : "forgetConfirmOffline"),
+        };
+        return locked ? [forgetChoice] : [{ glyph: "refresh-cw", label: t("refreshDevice"), run: () => refreshDevice(device) }, forgetChoice];
+      },
+    });
+    track(() => more.setLabel(t("deviceMore")));
+    open.button.addEventListener("click", () => {
+      if (remote) void desktop.openRemoteWindow(remote.id).catch(error => host.fail(error));
+    });
+    refreshButton.button.addEventListener("click", () => {
+      if (remote) void refreshDevice(remote);
+    });
+    const nameTip = oneLine(name);
+    // The tip lies above the card's toggle, so a click on the name goes on to it.
+    nameTip.addEventListener("click", () => head.querySelector<HTMLElement>(".device-toggle")?.click());
+    // This device says in a second line whether others can reach it, and how many devices control it.
+    const sub = h("span", { class: "device-sub" });
+    const paneSub = h("span", { class: "device-sub" });
+    if (!item.self) {
+      sub.append(state);
+      paneSub.append(paneState);
+    }
+    const cardEnd = h("span", { class: "device-card-end" }, !item.self && unread, !item.self && open.root);
+    const head = h("div", { class: "device-head" },
+      kindTile(item.kind),
+      h("span", { class: "device-name" },
+        item.self ? h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))) : nameTip,
+        sub),
+      cardEnd, !item.self && why);
+    // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
+    // select, so they move to its card.
+    const bar = h("div", { class: "device-actions" }, mailbox.root, more.root);
+    const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
+    const paneHead = h("div", { class: "pane-head" },
+      h("div", { class: "pane-title" },
+        item.self ? h("span", { class: "device-line" }, oneLine(paneName), h("span", { class: "device-badge" }, t("thisDevice"))) : oneLine(paneName),
+        paneSub),
+      !item.self && bar);
+    const pane = h("section", { class: "device-pane", "data-kind": item.self ? "this" : "other" }, paneHead, content.root);
+    const toggle = deviceSelect(item.id, head, name, pane);
+    const root = h("div", { class: item.self ? "device device-self-row" : "device" }, head);
+    let onCard: boolean | undefined;
+    const place = (onTheCard: boolean): void => {
+      if (onCard === onTheCard) return;
+      onCard = onTheCard;
+      if (onTheCard) cardEnd.append(refreshButton.root, more.root);
+      else bar.append(more.root);
+    };
+    const paint = (node: HTMLElement, on: boolean, warning: boolean, text: string): void => {
+      node.toggleAttribute("data-on", on);
+      node.toggleAttribute("data-warning", warning);
+      fadeText(node, text);
+    };
+    return {
+      root,
+      dispose() {
+        disclosures.delete(item.id);
+        pane.remove();
+      },
+      update(current) {
+        if (current.self) {
+          const data = current.data as DevicesOverview["thisDevice"];
+          const count = data.controllers.length;
+          const summary = accessMissing() ? t("thisSummaryOff")
+            : count === 0 ? t("thisSummaryOn").replace(" · {count}", "") : fill(t("thisSummaryOn"), { count: fill(t(count === 1 ? "controllersOne" : "controllersMany"), { count }) });
+          setText(sub, summary);
+          setText(paneSub, summary);
+          (content as ReturnType<typeof thisDeviceBody>).update(data);
+          return;
+        }
+        const device = current.data as RemoteDevice;
+        latestRemote = device;
+        // The mailbox is always there. Until that device allows it for this one, it is off and says where to turn it on.
+        const box = mailboxOf({ device: device.id });
+        const why0 = device.refusal === "denied" || device.refusal === "remoteOff";
+        place(why0);
+        only([state, open.root, refreshButton.root], why0 ? [state, refreshButton.root] : [state, open.root]);
+        // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
+        const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
+        const checking = refreshing.has(device.id);
+        const refusal = device.refusal ?? undefined;
+        const reason = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
+        // A device that allows it but was not reached keeps the button on, so what came before stays readable. A
+        // device that refuses this Mac takes no message either.
+        mailbox.set(box?.unread ?? 0, reason ?? (box?.granted === true ? undefined
+          : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name })));
+        const news = box?.unread ?? 0;
+        setText(unread, news > 99 ? "99+" : String(news));
+        setTip(unread, fill(t("mailboxUnread"), { n: news }));
+        setHidden(unread, news === 0 || reason !== undefined);
+        // A device that refuses this Mac has nothing to open: it is not selected, and only Check again and Forget stay,
+        // until it lets this Mac in again. The person decides whether to forget it.
+        locked = reason !== undefined;
+        if (locked && isOpen(item.id)) setOpen(item.id, false);
+        toggle.disabled = locked;
+        head.toggleAttribute("data-locked", locked);
+        // A device that refuses this Mac is not one to use, even when it answers on the network.
+        const usable = device.online === true && refusal === undefined;
+        const word = checking ? t("deviceChecking")
+          : refusal === "denied" ? t("deviceDenied") : refusal === "remoteOff" ? t("deviceRemoteOff")
+            : t(device.online === true ? "deviceOnline" : "deviceOffline");
+        paint(state, usable && !checking, refusal !== undefined && !checking, word);
+        paint(paneState, usable && !checking, refusal !== undefined && !checking, word);
+        // The cause and what to do show in a line of the card, not in a tip.
+        setText(why, refusal === "denied" ? t("deviceDeniedLine") : refusal === "remoteOff" ? t("deviceRemoteOffLine") : "");
+        setHidden(why, refusal === undefined);
+        setAttribute(refreshButton.button, "aria-busy", String(checking));
+        const offline = usable ? undefined : reason ?? t("deviceOfflineTip");
+        open.disable(offline, t("openDeviceTip"));
+        setHidden(mailbox.root, locked);
+        setText(open.word, t("openInterface"));
+        (content as ReturnType<typeof remoteBody>).update(device);
+      },
+    };
+  }
+
+  const selfHost = h("div", { class: "device-self" });
+  const groupTitle = h("h2", {});
+  const groupCount = h("span", { class: "setting-note" });
+  const groupEmpty = h("p", { class: "setting-note device-none" });
+  const groupHost = h("div", { class: "device-group" });
+  // The list is a column of cards, and the pane of the selected device stands beside it and takes the height of the view.
+  const detailHost = h("div", { class: "device-detail" });
+  deviceList.append(
+    h("div", { class: "device-master" }, selfHost, h("div", { class: "device-section" }, groupTitle, groupCount), groupEmpty, groupHost),
+    detailHost);
+  const rowSignature = (item: Item) => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]);
+  const selfList = list<Item>(selfHost, rowSignature, deviceRow);
+  const devices = list<Item>(groupHost, rowSignature, deviceRow);
+  return { detailHost, selfList, groupTitle, groupCount, groupEmpty, groupHost, devices };
+}

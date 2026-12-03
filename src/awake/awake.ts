@@ -1,0 +1,311 @@
+import { mountCaffeinateForm } from "./caffeinate-form";
+import { incompleteRunFor, mountRunFor, type RunForControl } from "../ui/run-for";
+import {
+  desktop, type CaffeinateSettings, type LidMode, type LidStatus, type Preferences, type RunFor, type Statuses,
+} from "../bridge/desktop";
+import { messages, type Message } from "../i18n/messages";
+import { setAttribute, setDisabled, setText } from "../ui/dom";
+import { copyButton } from "../ui/ui";
+import { formatSession } from "../ui/time";
+import type { ToolId } from "../bridge/tools";
+
+/** The places of a view that a notice can name, as far as Despierto uses them. */
+type AwakeTarget = "activity" | "caffeinate";
+/** The settings of Despierto that the frame saves, with the pending changes of the view. */
+type AwakeKey = "activityRun" | "schedule" | "activityAwake";
+
+/** What the frame gives Despierto: the words, the settings, the status, the save queue, and the notice of a view. */
+export type AwakeHost = {
+  translate(key: Message): string;
+  /** The settings as shown, with the changes that wait to be saved. */
+  preferences(): Preferences;
+  /** The settings as the device keeps them. */
+  saved(): Preferences;
+  /** Records what the device already holds, in the saved settings and, with `shown`, in the shown ones. */
+  remember(patch: Partial<Preferences>, shown?: boolean): void;
+  statuses(): Statuses;
+  setStatuses(current: Statuses): void;
+  /** Drops a status read that is still on its way, so it cannot overwrite a newer answer. */
+  invalidateStatus(): void;
+  ready(): boolean;
+  loaded(): boolean;
+  /** The end of the save queue, for what must wait for the saves before it. */
+  queue(): Promise<void>;
+  enqueue(task: () => Promise<void>): void;
+  /** Saves a setting through the frame, as a change of the Activity view. */
+  change(key: AwakeKey, apply: (current: Preferences) => Preferences): void;
+  clearFeedback(target: AwakeTarget): void;
+  setFeedback(target: AwakeTarget, message: Message): void;
+  /** Lets a notice that the person dismissed show again. */
+  reopenFeedback(target: AwakeTarget): void;
+  dropFailures(tool: ToolId): void;
+  errorMessage(error: unknown, fallback: Message): Message;
+  runProgress(steps: { label: () => string; run: () => Promise<void> }[]): Promise<void>;
+  renderFeedback(): void;
+  renderStatus(): void;
+  renderPendingPreferences(): void;
+};
+
+function element<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+/**
+ * Despierto: Keep awake (Caffeinate) and Appear active (Activity). Each keeps its own form, its own saves, and its own
+ * Run for. The frame owns the settings, the status, and the notices, and this module reaches them through `host`.
+ */
+export function mountAwake(host: AwakeHost) {
+  const caffeinate = mountCaffeinateForm();
+  const scheduleForm = element<HTMLFormElement>("schedule-form");
+  const activityRun = mountRunFor({
+    host: element("activity-run-for"), id: "activity", offers: ["untilStopped", "timer", "process", "schedule"], schedule: scheduleForm,
+    onChange: () => queueActivityRun(activityRun),
+  });
+  // The setup guide asks only the simple choices. It saves through the same setting.
+  const onboardingRun = mountRunFor({
+    host: element("onboarding-run-for"), id: "onboarding", offers: ["untilStopped", "timer"], label: "onboardingDuration",
+    onChange: () => queueActivityRun(onboardingRun),
+  });
+  const activityAwake = element("activity-awake");
+  const activityAwakeChoices = activityAwake.querySelectorAll<HTMLInputElement>("input");
+  const activityPower = element<HTMLButtonElement>("power");
+  const scheduleState = element("schedule-state");
+  const start = element<HTMLInputElement>("start");
+  const end = element<HTMLInputElement>("end");
+  const awakeRings = document.querySelectorAll<HTMLElement>("[data-tool-ring]");
+
+  const caffeinateCopy = copyButton({
+    label: messages.en.copyCommand, attributes: { "data-label": "copyCommand", id: "caffeinate-copy" },
+    copy: () => desktop.copyText(element("caffeinate-preview").textContent ?? ""),
+  });
+  caffeinateCopy.root.dataset.tipText = "copyCommand";
+  element("caffeinate-copy").replaceWith(caffeinateCopy.root);
+
+  const lidModes = element("caffeinate-lid");
+  const lidChoices = [...lidModes.querySelectorAll<HTMLInputElement>("input")];
+  const lidCollapse = element("caffeinate-lid-collapse");
+  const lidNote = element("lid-note");
+  const lidNotes: Record<Exclude<LidMode, "sleep">, Message> = { charger: "caffeinateLidChargerNote", always: "caffeinateLidAlwaysNote" };
+  let lidStatus: LidStatus | undefined;
+  let lidPending: LidMode | undefined;
+  let caffeinateSaveDelay: number | undefined;
+  let caffeinateEditRevision = 0;
+  let caffeinateSaving = false;
+  let activityRunDelay: number | undefined;
+
+  function renderLid(): void {
+    // A Mac that already stays awake shows that choice, whatever is saved.
+    // While macOS asks for the password, the row shows the requested choice.
+    const shown = lidPending ?? (lidStatus?.external ? "always" : host.preferences().lidAwake);
+    for (const choice of lidChoices) {
+      choice.checked = choice.value === shown;
+      setDisabled(choice, !host.loaded() || lidPending !== undefined || !lidStatus?.supported);
+    }
+    lidModes.dataset.selection = shown;
+    // The note keeps its last text while it closes.
+    if (shown !== "sleep") setText(lidNote, host.translate(lidStatus?.external && !lidPending ? "caffeinateLidExternalNote" : lidNotes[shown]));
+    element("lid-note-box").toggleAttribute("data-warning", shown === "always");
+    lidCollapse.toggleAttribute("data-open", shown !== "sleep");
+    lidCollapse.inert = shown === "sleep";
+  }
+
+  async function refreshLid(): Promise<void> {
+    if (lidPending) return;
+    lidStatus = await desktop.getLidStatus().catch(() => lidStatus);
+    renderLid();
+  }
+
+  async function chooseLid(mode: LidMode): Promise<void> {
+    lidPending = mode;
+    host.clearFeedback("caffeinate");
+    renderLid();
+    try {
+      lidStatus = await desktop.setLidMode(mode);
+      host.remember({ lidAwake: mode }, true);
+    } catch (error) {
+      // A canceled password prompt leaves the choice as it was, with no error.
+      if (error !== "lidAuthorizationCanceled") host.setFeedback("caffeinate", host.errorMessage(error, "lidAuthorizationFailed"));
+    } finally {
+      lidPending = undefined;
+      renderLid();
+      host.renderFeedback();
+    }
+  }
+
+  lidModes.addEventListener("input", event => {
+    event.stopPropagation();
+    void chooseLid((event.target as HTMLInputElement).value as LidMode);
+  });
+
+  /** Saves the start and end of the schedule as they change. Two equal times say so under Activity and wait. */
+  function saveSchedule(): void {
+    if (!start.value || !end.value) return;
+    host.clearFeedback("activity");
+    if (start.value === end.value) {
+      host.setFeedback("activity", "invalidSchedule");
+      host.reopenFeedback("activity");
+      host.renderFeedback();
+      return;
+    }
+    const times = { start: start.value, end: end.value };
+    host.change("schedule", current => ({ ...current, schedule: { ...current.schedule, ...times } }));
+  }
+
+  /** Saves Run for of Activity shortly after an edit, so typing a duration sends one change. A field still empty waits. */
+  function queueActivityRun(control: RunForControl): void {
+    window.clearTimeout(activityRunDelay);
+    activityRunDelay = window.setTimeout(() => {
+      let run: RunFor;
+      try {
+        run = control.forSave(host.saved().activityRun);
+      } catch (error) {
+        if (!incompleteRunFor(error)) {
+          host.setFeedback("activity", host.errorMessage(error, "saveFailed"));
+          host.renderFeedback();
+        }
+        return;
+      }
+      if (JSON.stringify(run) === JSON.stringify(host.preferences().activityRun)) return;
+      host.change("activityRun", current => ({ ...current, activityRun: run }));
+    }, control.read().mode === host.preferences().activityRun.mode ? 600 : 0);
+  }
+
+  function cancelCaffeinateAutosave(): void {
+    ++caffeinateEditRevision;
+    window.clearTimeout(caffeinateSaveDelay);
+    caffeinateSaveDelay = undefined;
+  }
+
+  async function applyCaffeinateSettings(settings: CaffeinateSettings): Promise<void> {
+    if (JSON.stringify(settings) === JSON.stringify(host.saved().caffeinate) &&
+      host.statuses().caffeinate.error !== "runForSwitchFailed") return;
+    caffeinateSaving = true;
+    host.invalidateStatus();
+    try {
+      host.setStatuses(await desktop.saveCaffeinateSettings(settings));
+      host.remember({ caffeinate: settings });
+      host.dropFailures("caffeinate");
+    } finally {
+      caffeinateSaving = false;
+    }
+  }
+
+  function queueCaffeinateAutosave(): void {
+    if (!host.ready() || !host.loaded()) return;
+    cancelCaffeinateAutosave();
+    caffeinateSaveDelay = window.setTimeout(flush, 700);
+  }
+
+  function flush(): void {
+    if (caffeinateSaveDelay === undefined) return;
+    window.clearTimeout(caffeinateSaveDelay);
+    caffeinateSaveDelay = undefined;
+    const edit = caffeinateEditRevision;
+    host.enqueue(async () => {
+      if (edit !== caffeinateEditRevision) return;
+      host.clearFeedback("caffeinate");
+      host.reopenFeedback("caffeinate");
+      try {
+        const settings = caffeinate.settingsForSave(host.saved().caffeinate);
+        // A saved setting is silent. The notice shows only while a running session takes the change.
+        if (host.statuses().caffeinate.mode === "off") await applyCaffeinateSettings(settings);
+        else {
+          await host.runProgress([{
+            label: () => host.translate("applyingChanges"),
+            run: () => applyCaffeinateSettings(settings),
+          }]);
+        }
+      } catch (error) {
+        if (edit === caffeinateEditRevision && !incompleteRunFor(error)) {
+          host.setFeedback("caffeinate", host.errorMessage(error, "saveFailed"));
+        }
+      } finally {
+        host.renderPendingPreferences();
+        host.renderStatus();
+      }
+    });
+  }
+
+  /** The ring of a tool: the share of a timer that is left, or a full ring while it runs with no end. */
+  function renderRing(ring: HTMLElement, status: Statuses[ToolId]): void {
+    const on = host.ready() && status.mode !== "off";
+    const left = on ? status.secondsLeft ?? 0 : 0;
+    const elapsed = on ? status.elapsedSeconds ?? 0 : 0;
+    ring.dataset.mode = on ? status.mode : "off";
+    const share = on ? (left ? Math.round((left / Math.max(left + elapsed, 1)) * 100) : 100) : 0;
+    ring.querySelector<SVGElement>(".awake-ring-arc")!.style.strokeDasharray = `${share} 100`;
+    setText(ring.querySelector<HTMLElement>(".awake-ring-time")!, on ? formatSession(left || elapsed) : "—");
+    setText(ring.querySelector<HTMLElement>(".awake-ring-word")!, host.translate(!on ? "awakeRingOff" : left ? "awakeRingLeft" : "awakeRingOn"));
+  }
+
+  for (const field of [start, end]) field.addEventListener("change", saveSchedule);
+  scheduleForm.addEventListener("submit", event => event.preventDefault());
+  caffeinate.onChange(queueCaffeinateAutosave);
+  activityAwake.addEventListener("input", event => {
+    const value = (event.target as HTMLInputElement).value as Preferences["activityAwake"];
+    activityAwake.dataset.selection = value;
+    if (host.preferences().activityAwake !== value) host.change("activityAwake", current => ({ ...current, activityAwake: value }));
+  });
+
+  return {
+    /** Shows the settings of the device in the forms, once they are read. */
+    load(preferences: Preferences): void {
+      if (preferences.activityRun) {
+        activityRun.set(preferences.activityRun);
+        onboardingRun.set(preferences.activityRun);
+      }
+      caffeinate.set(preferences.caffeinate);
+    },
+    /** Shows the shown settings in the forms, unless the person is editing a field. `previous` is what was shown before. */
+    renderPreferences(previous?: Preferences): void {
+      const preferences = host.preferences();
+      if (previous?.activityAwake !== preferences.activityAwake) {
+        activityAwake.dataset.selection = preferences.activityAwake;
+        for (const option of activityAwakeChoices) option.checked = option.value === preferences.activityAwake;
+      }
+      // A control shows the saved choice unless the person is editing it. A device on an older version sends none.
+      for (const control of preferences.activityRun ? [activityRun, onboardingRun] : []) {
+        const shown = control.read();
+        const editing = control.root.contains(document.activeElement);
+        if (!editing && JSON.stringify({ ...shown, ...preferences.activityRun }) !== JSON.stringify(shown)) control.set(preferences.activityRun);
+      }
+      if (document.activeElement !== start) start.value = preferences.schedule.start;
+      if (document.activeElement !== end) end.value = preferences.schedule.end;
+    },
+    /** Turns the forms on or off with the state of the tools. */
+    renderControls(unavailable: boolean): void {
+      const statuses = host.statuses();
+      const disabled = unavailable || !statuses.activity.supported;
+      activityRun.setDisabled(disabled);
+      onboardingRun.setDisabled(disabled);
+      for (const field of [start, end]) setDisabled(field, disabled);
+      const schedule = host.preferences().activityRun.mode === "schedule";
+      if (schedule) setAttribute(activityPower, "aria-describedby", "schedule-description");
+      else activityPower.removeAttribute("aria-describedby");
+      setText(scheduleState, host.translate(statuses.activity.mode === "off" ? "scheduleWaiting" : "scheduleOn"));
+      caffeinate.setDisabled(unavailable || !statuses.caffeinate.supported);
+    },
+    renderRings(): void {
+      for (const ring of awakeRings) renderRing(ring, host.statuses()[ring.dataset.toolRing as ToolId]);
+    },
+    /** Sets the words that the forms keep outside the page's `data-text` keys. */
+    retranslate(): void {
+      activityPower.removeAttribute("aria-labelledby");
+      setAttribute(activityPower, "aria-label", host.translate("activitySession"));
+      renderLid();
+    },
+    refreshLid,
+    /** True while a change of Keep awake waits to be saved, or is being saved. */
+    editing: () => caffeinateSaveDelay !== undefined,
+    saving: () => caffeinateSaving,
+    /** Saves a change of Keep awake that still waits. */
+    flush,
+    /** Saves what the form holds before Keep awake starts, so the session starts with it. */
+    async prepareStart(): Promise<void> {
+      cancelCaffeinateAutosave();
+      await applyCaffeinateSettings(caffeinate.settingsForSave(host.saved().caffeinate));
+    },
+  };
+}
+
+export type Awake = ReturnType<typeof mountAwake>;

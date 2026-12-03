@@ -1,28 +1,18 @@
 import "../ui/style.css";
 import "../ui/tips";
-import {
-  Activity, AlignLeft, AppWindow, AudioLines, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp, CircleMinus,
-  CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, File as FileIcon, FileArchive, FileImage, FileText, Folder,
-  FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Languages, Laptop, LaptopMinimal,
-  Layers, LayoutGrid, Link, List, ListChecks, ListPlus, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
-  PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2, Shield, ShieldCheck, ShieldOff,
-  SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus, UserRound, Users, Volume2, X, Zap,
-  createIcons,
-} from "lucide";
+import { renderIcons } from "./icons";
 import { BELL_AGE_WIDTH, mountBell } from "./bell";
-import { mountCaffeinateForm } from "../awake/caffeinate-form";
-import { incompleteRunFor, mountRunFor, type RunForControl } from "../ui/run-for";
+import { mountAwake } from "../awake/awake";
+import { mountSettings } from "../settings/settings";
 import { mountDevices } from "../devices/devices";
 import { mountMailbox } from "../devices/mailbox";
 import {
-  defaults, desktop, offStatus, type ActivityAccessibility, type LidMode, type LidStatus, type CaffeinateSettings, type Preferences, type RunFor,
-  type NotificationMode, type NotificationPermission, type ProxySettings, type SoundName, type Statuses, type Theme,
+  defaults, desktop, offStatus, type ActivityAccessibility, type Preferences, type ProxySettings, type Statuses,
 } from "../bridge/desktop";
 import { messages, type Language, type Message } from "../i18n/messages";
-import { setAttribute, setCollapse, setIconRenderer, setText } from "../ui/dom";
+import { setAttribute, setCollapse, setDisabled, setIconRenderer, setText } from "../ui/dom";
 import { mountSegments } from "../ui/segments";
-import { copyButton, mountUi } from "../ui/ui";
-import { tabset } from "../ui/tabs";
+import { mountUi } from "../ui/ui";
 import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
 import { mountHome } from "../home/home";
@@ -34,7 +24,7 @@ import { mountPassThroughCard, mountProxy } from "../ai/proxy";
 import { mountRemoteBanner } from "./remote-banner";
 import { setHidden, swapPage } from "../ui/motion";
 import { isLinkError, refusal, type Reason, type Session } from "../bridge/remote";
-import { SESSION_WIDTH, formatSession } from "../ui/time";
+import { SESSION_WIDTH } from "../ui/time";
 import { setSessionTimer } from "../ui/session-timer";
 import { mountUpdateNotice } from "./update-notice";
 
@@ -68,30 +58,31 @@ mountTools();
 const home = mountHome(() => renderIcons());
 const homeQuick = document.getElementById("home-quick")!;
 mountPassThroughCard();
-function renderIcons(): void {
-  createIcons({
-    icons: {
-      Activity, AlignLeft, AppWindow, AudioLines, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp,
-      CircleMinus, CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, File: FileIcon, FileArchive, FileImage, FileText,
-      Folder, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Languages, Laptop,
-      LaptopMinimal, Layers, LayoutGrid, Link, List, ListChecks, ListPlus, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon,
-      MousePointer2, Network, PanelLeftClose, PanelLeftOpen, Paperclip, Pause, Pencil, PictureInPicture2, Pin, PinOff, Play, PlugZap, Plus, Power, Radio, Receipt, RefreshCw, Repeat, Rocket, RotateCcw, Route, ScrollText, Search, Send, Server, Settings, Share2,
-      Shield, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, SquareTerminal, Sun, Sunrise, Sunset, Tag, Terminal, Timer, Trash2, TriangleAlert, Upload, UserMinus,
-      UserRound, Users, Volume2, X, Zap,
-    },
-    attrs: { "aria-hidden": "true", "stroke-width": 1.75 },
-  });
-}
-const caffeinate = mountCaffeinateForm();
-const scheduleForm = element<HTMLFormElement>("schedule-form");
-const activityRun = mountRunFor({
-  host: element("activity-run-for"), id: "activity", offers: ["untilStopped", "timer", "process", "schedule"], schedule: scheduleForm,
-  onChange: () => queueActivityRun(activityRun),
-});
-// The setup guide asks only the simple choices. It saves through the same setting.
-const onboardingRun = mountRunFor({
-  host: element("onboarding-run-for"), id: "onboarding", offers: ["untilStopped", "timer"], label: "onboardingDuration",
-  onChange: () => queueActivityRun(onboardingRun),
+const awake = mountAwake({
+  translate: key => translate(key),
+  preferences: () => preferences,
+  saved: () => savedPreferences,
+  remember(patch, shown = false) {
+    savedPreferences = { ...savedPreferences, ...patch };
+    if (shown) preferences = { ...preferences, ...patch };
+  },
+  statuses: () => statuses,
+  setStatuses: current => setStatuses(current),
+  invalidateStatus: () => { ++statusRevision; },
+  ready: () => ready,
+  loaded: () => loaded,
+  queue: () => queue,
+  enqueue: task => { queue = queue.then(task); },
+  change: (key, apply) => updatePreference("activity", { key, apply }),
+  clearFeedback: target => clearFeedback(target),
+  setFeedback: (target, message) => { feedback[target] = message; },
+  reopenFeedback: target => { delete dismissedFeedback[target]; },
+  dropFailures: id => { toolFailures = toolFailures.filter(({ tool }) => tool !== id); },
+  errorMessage: (error, fallback) => errorMessage(error, fallback),
+  runProgress: steps => progress.run(steps),
+  renderFeedback: () => renderFeedback(),
+  renderStatus: () => renderStatus(),
+  renderPendingPreferences: () => renderPendingPreferences(),
 });
 renderIcons();
 const progress = mountOperationProgress(element("operation-progress"));
@@ -105,12 +96,6 @@ if (remote) {
     wasLost = error !== undefined;
   });
 }
-const activityAwake = element("activity-awake");
-const activityAwakeChoices = activityAwake.querySelectorAll<HTMLInputElement>("input");
-const activityPower = element<HTMLButtonElement>("power");
-const scheduleState = element("schedule-state");
-const start = element<HTMLInputElement>("start");
-const end = element<HTMLInputElement>("end");
 const startSelected = element<HTMLButtonElement>("start-selected");
 const stopSelected = element<HTMLButtonElement>("stop-selected");
 const sessionTimers = document.querySelectorAll<HTMLElement>("[data-tool-timer]");
@@ -118,47 +103,8 @@ const statusLabels = document.querySelectorAll<HTMLElement>("[data-tool-status]"
 const toolNavButtons = document.querySelectorAll<HTMLButtonElement>(".tool-nav-button");
 const sectionTabs = document.querySelectorAll<HTMLElement>("[data-section-tab]");
 const powerButtons = document.querySelectorAll<HTMLButtonElement>("[data-tool-power]");
-const awakeRings = document.querySelectorAll<HTMLElement>("[data-tool-ring]");
 const includeSwitches = document.querySelectorAll<HTMLInputElement>("[data-tool-include]");
 const quickStartHints = document.querySelectorAll<HTMLElement>("[data-quick-start-hint]");
-const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
-const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
-/** How much of the desktop shows through the glass, in percent of tint: a choice of this viewer, kept where
-    public/boot.js reads it before the first paint. The glass follows the slider as it moves. */
-// The setup guide has the same slider, and the two move together.
-const glassLevels = document.querySelectorAll<HTMLInputElement>("input.glass-level");
-{
-  const current = parseFloat(document.documentElement.style.getPropertyValue("--glass-alpha"));
-  const draw = (value: number): void => {
-    document.documentElement.style.setProperty("--glass-alpha", String(value / 100));
-    for (const slider of glassLevels) {
-      if (slider.value !== String(value)) slider.value = String(value);
-      slider.style.setProperty("--fill", `${((value - Number(slider.min)) / (Number(slider.max) - Number(slider.min))) * 100}%`);
-    }
-  };
-  for (const slider of glassLevels) {
-    slider.addEventListener("input", () => draw(Number(slider.value)));
-    slider.addEventListener("change", () => {
-      try { localStorage.setItem("lazy-worker-glass", slider.value); } catch { /* The choice lasts until the window closes. */ }
-    });
-  }
-  draw(Number.isFinite(current) ? Math.round(current * 100) : Number(glassLevels[0]?.value ?? 76));
-}
-const notificationModeButtons = document.querySelectorAll<HTMLButtonElement>("[data-notification-mode]");
-const soundNameButtons = document.querySelectorAll<HTMLButtonElement>("[data-sound-name]");
-const notificationSound = element<HTMLInputElement>("notification-sound");
-const notificationSoundSection = element("notification-sound-section");
-const notificationPermission = element("notification-permission");
-const notificationPermissionBox = element("notification-permission-box");
-const notificationPermissionText = element("notification-permission-text");
-const notificationPermissionAction = element<HTMLButtonElement>("notification-permission-action");
-/** Whether macOS lets the app show banners, as last read. */
-let notificationPermissionState: NotificationPermission = "unknown";
-const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-play");
-/** A section of Settings whose content waits for the person carries the pending dot on its tab, with its word for assistive technology. */
-function sectionPending(id: "notifications" | "privacy" | "about", text: string): void {
-  settingsTabs.summary(id, text, text ? "pending" : false);
-}
 
 // The words are looked up at each change of language, so a piece that a module builds later (a builder of `src/ui.ts`) follows it too.
 const translatedTips = () => document.querySelectorAll<HTMLElement>("[data-tip-text]");
@@ -177,21 +123,9 @@ const permissionRegion = element("permission-notice");
 const permissionTitle = element("permission-notice-title");
 const permissionAccessibility = element<HTMLButtonElement>("permission-notice-accessibility");
 const permissionDismiss = element<HTMLButtonElement>("permission-notice-dismiss");
-const accessibilityStatus = element("accessibility-status");
-const settingsAccessibility = element<HTMLButtonElement>("settings-accessibility");
-const settingsButton = element<HTMLButtonElement>("settings-button");
-const settingsPreferences = element("settings-preferences");
-const settingsPermissionDot = element("settings-permission-dot");
-const settingsPermissionState = element("settings-permission-state");
-const permissionFeatures = element("permission-features");
-const loginLaunch = element<HTMLInputElement>("login-launch");
-const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
-const hideWhileSharing = element<HTMLInputElement>("hide-while-sharing");
 const permissionWarnings = document.querySelectorAll<HTMLButtonElement>("[data-permission-warning]");
 const activityWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="activity"]')!;
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
-setHidden(element("settings-presentation"), !desktop.showPresentationPrivacy);
-setHidden(element("login-launch-setting"), !desktop.macApp);
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
 type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
@@ -203,16 +137,9 @@ type PreferenceChange = {
 const calmMessages = new Set<Message>([
   "saved", "forgetRemoveThere", "localOnly", "notPermitted", "lidNeedsLocalPermission", "remoteLost", "meetingsNotYet",
 ]);
-const accessibilityLabels: Record<ActivityAccessibility, Message> = {
-  granted: "accessibilityGranted",
-  required: "accessibilityRequired",
-  unsupported: "accessibilityUnsupported",
-  unavailable: "accessibilityUnavailable",
-};
 
 let savedPreferences = defaults;
 let preferences = savedPreferences;
-const systemAppearance = window.matchMedia("(prefers-color-scheme: dark)");
 let systemLanguage: Language = "en";
 let renderedLanguage: Language | undefined;
 const pendingPreferences: PreferenceChange[] = [];
@@ -238,16 +165,12 @@ let visibleNotice: { target: FeedbackTarget; key: string } | undefined;
 let accessibility: ActivityAccessibility | undefined;
 let accessibilityRefresh: Promise<void> | undefined;
 let accessibilityOpening = false;
-let loginLaunchPending = false;
 let accessibilityRequestIssue: FeedbackTarget | undefined;
 let permissionNotice: { trigger: HTMLButtonElement; pinned: boolean } | undefined;
 let permissionNoticeDismissal: number | undefined;
 let activityResultRevision = 0;
 let activityPermissionErrorRetired = false;
 
-let caffeinateSaveDelay: number | undefined;
-let caffeinateEditRevision = 0;
-let caffeinateSaving = false;
 
 function preferredLanguage(): Language {
   return preferences.language === "system" ? systemLanguage : preferences.language;
@@ -259,19 +182,25 @@ function translate(key: Message): string {
   return remote ? text.split("{name}").join(remoteName) : text;
 }
 
-/** Settings is a tab bar over one pane of rows per section. A local-only section, hidden in a window that controls another device, gets no tab. */
-const settingsTabs = tabset({
-  id: "settings", label: translate("settings"), labelKey: "settings", translate, natural: true, summaries: true, className: "settings-tabs",
-  tabs: [
-    { id: "general", title: "settingsGeneral", panel: element("settings-panel-general") },
-    { id: "notifications", title: "notifications", panel: element("settings-panel-notifications") },
-    { id: "privacy", title: "settingsPrivacy", panel: element("settings-panel-privacy") },
-    { id: "about", title: "settingsAbout", panel: element("settings-panel-about") },
-  ],
+const settings = mountSettings({
+  translate: key => translate(key),
+  remote: !!remote,
+  preferences: () => preferences,
+  loaded: () => loaded,
+  accessibility: () => accessibility,
+  accessibilityOpening: () => accessibilityOpening,
+  change: (key, apply) => updatePreference("settings", { key, apply }),
+  errorMessage: (error, fallback) => errorMessage(error, fallback),
+  fail(message) {
+    feedback.settings = message;
+    delete dismissedFeedback.settings;
+    renderFeedback();
+  },
+  clearFeedback: () => clearFeedback("settings"),
+  renderFeedback: () => renderFeedback(),
+  showSharingNotice: () => showPermissionNotice(sharingWarning, true),
+  openAccessibility: () => { void openAccessibility("settings"); },
 });
-// Each tab is as wide as its words, and the pill follows the chosen one.
-settingsTabs.bar.toggleAttribute("data-fit", true);
-settingsPreferences.prepend(settingsTabs.bar, settingsTabs.panels);
 
 function errorMessage(error: unknown, fallback: Message): Message {
   if (remote && isLinkError(error)) return "remoteLost";
@@ -281,9 +210,6 @@ function errorMessage(error: unknown, fallback: Message): Message {
 
 
 
-function setDisabled(control: HTMLButtonElement | HTMLInputElement | HTMLSelectElement, disabled: boolean): void {
-  if (control.disabled !== disabled) control.disabled = disabled;
-}
 
 function activeView(): HTMLElement {
   return document.querySelector<HTMLElement>("[data-module-view]:not([hidden])")!;
@@ -316,60 +242,6 @@ const onboarding = mountOnboarding({
     updates.render();
   },
 });
-const caffeinateCopy = copyButton({
-  label: messages.en.copyCommand, attributes: { "data-label": "copyCommand", id: "caffeinate-copy" },
-  copy: () => desktop.copyText(element("caffeinate-preview").textContent ?? ""),
-});
-caffeinateCopy.root.dataset.tipText = "copyCommand";
-element("caffeinate-copy").replaceWith(caffeinateCopy.root);
-const lidModes = element("caffeinate-lid");
-const lidChoices = [...lidModes.querySelectorAll<HTMLInputElement>("input")];
-const lidCollapse = element("caffeinate-lid-collapse");
-const lidNote = element("lid-note");
-const lidNotes: Record<Exclude<LidMode, "sleep">, Message> = { charger: "caffeinateLidChargerNote", always: "caffeinateLidAlwaysNote" };
-let lidStatus: LidStatus | undefined;
-let lidPending: LidMode | undefined;
-function renderLid(): void {
-  // A Mac that already stays awake shows that choice, whatever is saved.
-  // While macOS asks for the password, the row shows the requested choice.
-  const shown = lidPending ?? (lidStatus?.external ? "always" : preferences.lidAwake);
-  for (const choice of lidChoices) {
-    choice.checked = choice.value === shown;
-    setDisabled(choice, !loaded || lidPending !== undefined || !lidStatus?.supported);
-  }
-  lidModes.dataset.selection = shown;
-  // The note keeps its last text while it closes.
-  if (shown !== "sleep") setText(lidNote, translate(lidStatus?.external && !lidPending ? "caffeinateLidExternalNote" : lidNotes[shown]));
-  element("lid-note-box").toggleAttribute("data-warning", shown === "always");
-  lidCollapse.toggleAttribute("data-open", shown !== "sleep");
-  lidCollapse.inert = shown === "sleep";
-}
-async function refreshLid(): Promise<void> {
-  if (lidPending) return;
-  lidStatus = await desktop.getLidStatus().catch(() => lidStatus);
-  renderLid();
-}
-async function chooseLid(mode: LidMode): Promise<void> {
-  lidPending = mode;
-  clearFeedback("caffeinate");
-  renderLid();
-  try {
-    lidStatus = await desktop.setLidMode(mode);
-    preferences = { ...preferences, lidAwake: mode };
-    savedPreferences = { ...savedPreferences, lidAwake: mode };
-  } catch (error) {
-    // A canceled password prompt leaves the choice as it was, with no error.
-    if (error !== "lidAuthorizationCanceled") feedback.caffeinate = errorMessage(error, "lidAuthorizationFailed");
-  } finally {
-    lidPending = undefined;
-    renderLid();
-    renderFeedback();
-  }
-}
-lidModes.addEventListener("input", event => {
-  event.stopPropagation();
-  void chooseLid((event.target as HTMLInputElement).value as LidMode);
-});
 const changelog = mountChangelog({ translate, language: preferredLanguage, onClose: markVersionSeen });
 /** Opens a place of the panel that a notification names. Only the views of this panel are known. */
 function openRoute(route: string): void {
@@ -390,7 +262,7 @@ function openRoute(route: string): void {
   }
   if (!/^[a-z]+$/.test(route)) return;
   // Only an update sends people to Settings, and its section is under About.
-  if (route === "settings") settingsTabs.select("about");
+  if (route === "settings") settings.select("about");
   document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
 }
 if (!remote) {
@@ -419,12 +291,12 @@ const updates = mountUpdateNotice({
   translate,
   setNoticeOpen,
   beforeRestart: () => {
-    flushCaffeinateAutosave();
+    awake.flush();
     return queue;
   },
   moveFocus: () => activeView().querySelector("h1")?.focus({ preventScroll: true }),
   held: () => onboarding.isOpen(),
-  showWaiting: waiting => sectionPending("about", waiting ? translate("updates") : ""),
+  showWaiting: waiting => settings.pending("about", waiting ? translate("updates") : ""),
 });
 
 function quickStartHint(): string {
@@ -489,23 +361,7 @@ const mailbox = mountMailbox({ translate, language: preferredLanguage, refreshIc
 
 function renderFeedback(): void {
   const unsupported = accessibility === "unsupported";
-  const permissionPending = desktop.showsAccessibility && accessibility === "required";
-  settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
-  settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
-  setHidden(settingsPermissionDot, !permissionPending);
-  sectionPending("privacy", permissionPending ? translate("accessibilityPending") : "");
-  setHidden(settingsPermissionState, !permissionPending);
-  setHidden(permissionFeatures, !permissionPending);
-  if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
-  else settingsButton.removeAttribute("aria-describedby");
-  hideWhileSharing.checked = preferences.hideWhileSharing && (!desktop.macApp || accessibility === "granted");
-  setDisabled(hideWhileSharing, !loaded || (desktop.macApp &&
-    (accessibility === undefined || unsupported || accessibilityOpening)));
-  setText(accessibilityStatus, translate(accessibility ? accessibilityLabels[accessibility] : "accessibilityChecking"));
-  setDisabled(settingsAccessibility, accessibility === undefined || unsupported);
-  // Teal while the permission waits, the action to take; outlined once it is granted.
-  settingsAccessibility.classList.toggle("outline", accessibility === "granted");
-  setAttribute(settingsAccessibility, "aria-disabled", String(accessibilityOpening || settingsAccessibility.disabled));
+  settings.renderPermission();
   setAttribute(noticeAccessibility, "aria-disabled", String(accessibilityOpening));
 
   const view = activeView();
@@ -580,7 +436,7 @@ function renderBlocks(): void {
     const tool = power.dataset.toolPower as ToolId;
     setBlock(power, refusal("setToolActive", { tool, active: statuses[tool].mode === "off" }, session?.permissions));
   }
-  for (const button of [settingsAccessibility, noticeAccessibility, permissionAccessibility]) {
+  for (const button of [settings.accessibilityButton, noticeAccessibility, permissionAccessibility]) {
     setBlock(button, refusal("requestActivityAccessibility", undefined, session?.permissions));
   }
 }
@@ -691,37 +547,14 @@ function renderStatus(): void {
     const status = statuses[timer.dataset.toolTimer as ToolId];
     setSessionTimer(timer, { elapsed: status.elapsedSeconds, left: status.secondsLeft }, translate);
   }
-  for (const ring of awakeRings) renderRing(ring, statuses[ring.dataset.toolRing as ToolId]);
+  awake.renderRings();
   renderControls();
   renderFeedback();
-}
-
-/** The ring of a tool: the share of a timer that is left, or a full ring while it runs with no end. */
-function renderRing(ring: HTMLElement, status: Statuses[ToolId]): void {
-  const on = ready && status.mode !== "off";
-  const left = on ? status.secondsLeft ?? 0 : 0;
-  const elapsed = on ? status.elapsedSeconds ?? 0 : 0;
-  ring.dataset.mode = on ? status.mode : "off";
-  const share = on ? (left ? Math.round((left / Math.max(left + elapsed, 1)) * 100) : 100) : 0;
-  ring.querySelector<SVGElement>(".awake-ring-arc")!.style.strokeDasharray = `${share} 100`;
-  setText(ring.querySelector<HTMLElement>(".awake-ring-time")!, on ? formatSession(left || elapsed) : "—");
-  setText(ring.querySelector<HTMLElement>(".awake-ring-word")!, translate(!on ? "awakeRingOff" : left ? "awakeRingLeft" : "awakeRingOn"));
 }
 
 function canChangeTool(id: ToolId, active: boolean): boolean {
   const current = statuses[id];
   return current.supported && (current.mode === "off") === active;
-}
-
-function renderActivityControls(unavailable: boolean): void {
-  const disabled = unavailable || !statuses.activity.supported;
-  activityRun.setDisabled(disabled);
-  onboardingRun.setDisabled(disabled);
-  for (const field of [start, end]) setDisabled(field, disabled);
-  const schedule = preferences.activityRun.mode === "schedule";
-  if (schedule) setAttribute(activityPower, "aria-describedby", "schedule-description");
-  else activityPower.removeAttribute("aria-describedby");
-  setText(scheduleState, translate(statuses.activity.mode === "off" ? "scheduleWaiting" : "scheduleOn"));
 }
 
 function renderControls(): void {
@@ -760,73 +593,14 @@ function renderControls(): void {
   setAttribute(startSelected, "aria-disabled", pending);
   setAttribute(stopSelected, "aria-disabled", pending);
 
-  renderActivityControls(unavailable);
-  startToolsOnLaunch.checked = preferences.startToolsOnLaunch;
-  setDisabled(startToolsOnLaunch, !loaded);
-  for (const button of [...languageButtons, ...themeButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
-  // With the sound off, its choices keep their place and turn off.
-  const soundOff = !loaded || !preferences.notifications.sound;
-  for (const button of soundNameButtons) setDisabled(button, soundOff);
-  setDisabled(notificationSoundPlay, soundOff);
-  setDisabled(notificationSound, !loaded);
-  caffeinate.setDisabled(unavailable || !statuses.caffeinate.supported);
+  awake.renderControls(unavailable);
+  settings.renderControls();
   renderBlocks();
 }
 
-function renderTheme(animate: boolean): void {
-  const theme = preferences.theme === "system"
-    ? (systemAppearance.matches ? "dark" : "light")
-    : preferences.theme;
-  // The boot script reads this before the first paint of the next launch.
-  if (loaded) {
-    try {
-      localStorage.setItem("lazy-worker-theme", preferences.theme);
-    } catch {
-      // Without storage, the next launch starts with the system theme.
-    }
-  }
-  if (document.documentElement.dataset.theme === theme) return;
-  if (animate) document.documentElement.setAttribute("data-theme-transition", "");
-  document.documentElement.dataset.theme = theme;
-}
-
 function renderPreferences(previous?: Preferences): void {
-  if (previous?.theme !== preferences.theme) {
-    desktop.setTheme(preferences.theme);
-    for (const button of themeButtons) {
-      setAttribute(button, "aria-pressed", String(button.dataset.themeChoice === preferences.theme));
-    }
-  }
-  renderTheme(previous !== undefined);
-  if (previous?.activityAwake !== preferences.activityAwake) {
-    activityAwake.dataset.selection = preferences.activityAwake;
-    for (const option of activityAwakeChoices) option.checked = option.value === preferences.activityAwake;
-  }
-  // A control shows the saved choice unless the person is editing it. A device on an older version sends none.
-  for (const control of preferences.activityRun ? [activityRun, onboardingRun] : []) {
-    const shown = control.read();
-    const editing = control.root.contains(document.activeElement);
-    if (!editing && JSON.stringify({ ...shown, ...preferences.activityRun }) !== JSON.stringify(shown)) control.set(preferences.activityRun);
-  }
-  if (document.activeElement !== start) start.value = preferences.schedule.start;
-  if (document.activeElement !== end) end.value = preferences.schedule.end;
-  if (JSON.stringify(previous?.notifications) !== JSON.stringify(preferences.notifications)) {
-    const { mode, sound, soundName } = preferences.notifications;
-    for (const button of notificationModeButtons) {
-      setAttribute(button, "aria-pressed", String(button.dataset.notificationMode === mode));
-    }
-    for (const button of soundNameButtons) {
-      setAttribute(button, "aria-pressed", String(button.dataset.soundName === soundName));
-    }
-    notificationSound.checked = sound;
-    setCollapse(notificationSoundSection, mode !== "off");
-    renderNotificationPermission();
-  }
-  if (previous?.language !== preferences.language) {
-    for (const button of languageButtons) {
-      setAttribute(button, "aria-pressed", String(button.dataset.language === preferences.language));
-    }
-  }
+  settings.renderPreferences(previous);
+  awake.renderPreferences(previous);
   const language = preferredLanguage();
   if (renderedLanguage !== language) {
     // The first words of the page come at once; a later change of language dissolves into the new words.
@@ -845,8 +619,7 @@ function applyLanguage(language: Language): void {
     document.documentElement.lang = language;
     // A module may take over a node's words after this list was read (Apps de IA sets its description per tab).
     document.querySelectorAll<HTMLElement>("[data-text]").forEach(node => { if (node.dataset.text) setText(node, translate(node.dataset.text as Message)); });
-    settingsTabs.retranslate();
-    setAttribute(settingsTabs.bar, "aria-label", translate("settings"));
+    settings.retranslate();
     document.querySelectorAll<HTMLElement>("[data-label]").forEach(node => setAttribute(node, "aria-label", translate(node.dataset.label as Message)));
     translatedTips().forEach(node => {
       const tip = translate(node.dataset.tipText as Message);
@@ -857,16 +630,13 @@ function applyLanguage(language: Language): void {
     });
     setAttribute(element("tool-navigation"), "aria-label", translate("tools"));
     translateSidebar(translate);
-    activityPower.removeAttribute("aria-labelledby");
-    setAttribute(activityPower, "aria-label", translate("activitySession"));
+    awake.retranslate();
     progress.renderLabel();
     updates.render();
     if (remote) banner.render();
     onboarding.render();
     changelog.render();
     bell?.render();
-    renderNotificationPermission();
-    renderLid();
     meetings.retranslate();
     renderStatus();
   }
@@ -963,7 +733,7 @@ async function openAccessibility(target: FeedbackTarget): Promise<void> {
 let statusPending = false;
 
 async function refreshStatus(): Promise<void> {
-  if (workerAction?.running || caffeinateSaving || statusPending) return;
+  if (workerAction?.running || awake.saving() || statusPending) return;
   const revision = ++statusRevision;
   statusPending = true;
   try {
@@ -989,27 +759,6 @@ function clearFeedback(target: FeedbackTarget): void {
   delete feedback[target];
   if (target === "tools") toolFailures = [];
   if (target === accessibilityRequestIssue) accessibilityRequestIssue = undefined;
-}
-
-async function updateLoginLaunch(enabled?: boolean): Promise<void> {
-  if (!desktop.macApp || loginLaunchPending) return;
-  loginLaunchPending = true;
-  const previous = enabled === undefined ? loginLaunch.checked : !enabled;
-  const wasDisabled = loginLaunch.disabled;
-  loginLaunch.disabled = true;
-  try {
-    if (enabled === undefined) loginLaunch.checked = await desktop.getLoginLaunch();
-    else await desktop.setLoginLaunch(enabled);
-    loginLaunch.disabled = false;
-  } catch (error) {
-    loginLaunch.checked = previous;
-    loginLaunch.disabled = wasDisabled;
-    feedback.settings = errorMessage(error, enabled === undefined ? "loginLaunchCheckFailed" : "loginLaunchSaveFailed");
-    delete dismissedFeedback.settings;
-    renderFeedback();
-  } finally {
-    loginLaunchPending = false;
-  }
 }
 
 type SaveStep = { changed: boolean; send: () => Promise<void>; done: (saved: Preferences) => Preferences };
@@ -1124,105 +873,13 @@ function updateWorker(
   });
 }
 
-/** Saves the start and end of the schedule as they change. Two equal times say so under Activity and wait. */
-function saveSchedule(): void {
-  if (!start.value || !end.value) return;
-  clearFeedback("activity");
-  if (start.value === end.value) {
-    feedback.activity = "invalidSchedule";
-    delete dismissedFeedback.activity;
-    renderFeedback();
-    return;
-  }
-  const times = { start: start.value, end: end.value };
-  updatePreference("activity", { key: "schedule", apply: current => ({ ...current, schedule: { ...current.schedule, ...times } }) });
-}
-
-let activityRunDelay: number | undefined;
-
-/** Saves Run for of Activity shortly after an edit, so typing a duration sends one change. A field still empty waits. */
-function queueActivityRun(control: RunForControl): void {
-  window.clearTimeout(activityRunDelay);
-  activityRunDelay = window.setTimeout(() => {
-    let run: RunFor;
-    try {
-      run = control.forSave(savedPreferences.activityRun);
-    } catch (error) {
-      if (!incompleteRunFor(error)) {
-        feedback.activity = errorMessage(error, "saveFailed");
-        renderFeedback();
-      }
-      return;
-    }
-    if (JSON.stringify(run) === JSON.stringify(preferences.activityRun)) return;
-    updatePreference("activity", { key: "activityRun", apply: current => ({ ...current, activityRun: run }) });
-  }, control.read().mode === preferences.activityRun.mode ? 600 : 0);
-}
-
-function cancelCaffeinateAutosave(): void {
-  ++caffeinateEditRevision;
-  window.clearTimeout(caffeinateSaveDelay);
-  caffeinateSaveDelay = undefined;
-}
-
-async function applyCaffeinateSettings(settings: CaffeinateSettings): Promise<void> {
-  if (JSON.stringify(settings) === JSON.stringify(savedPreferences.caffeinate) &&
-    statuses.caffeinate.error !== "runForSwitchFailed") return;
-  caffeinateSaving = true;
-  ++statusRevision;
-  try {
-    setStatuses(await desktop.saveCaffeinateSettings(settings));
-    savedPreferences = { ...savedPreferences, caffeinate: settings };
-    toolFailures = toolFailures.filter(({ tool }) => tool !== "caffeinate");
-  } finally {
-    caffeinateSaving = false;
-  }
-}
-
-function queueCaffeinateAutosave(): void {
-  if (!ready || !loaded) return;
-  cancelCaffeinateAutosave();
-  caffeinateSaveDelay = window.setTimeout(flushCaffeinateAutosave, 700);
-}
-
-function flushCaffeinateAutosave(): void {
-  if (caffeinateSaveDelay === undefined) return;
-  window.clearTimeout(caffeinateSaveDelay);
-  caffeinateSaveDelay = undefined;
-  const edit = caffeinateEditRevision;
-  queue = queue.then(async () => {
-    if (edit !== caffeinateEditRevision) return;
-    clearFeedback("caffeinate");
-    delete dismissedFeedback.caffeinate;
-    try {
-      const settings = caffeinate.settingsForSave(savedPreferences.caffeinate);
-      // A saved setting is silent. The notice shows only while a running session takes the change.
-      if (statuses.caffeinate.mode === "off") await applyCaffeinateSettings(settings);
-      else {
-        await progress.run([{
-          label: () => translate("applyingChanges"),
-          run: () => applyCaffeinateSettings(settings),
-        }]);
-      }
-    } catch (error) {
-      if (edit === caffeinateEditRevision && !incompleteRunFor(error)) {
-        feedback.caffeinate = errorMessage(error, "saveFailed");
-      }
-    } finally {
-      renderPendingPreferences();
-      renderStatus();
-    }
-  });
-}
-
 function toolActionLabel(id: ToolId, active: boolean): string {
   return translate(active ? "toolStarting" : "toolStopping").replace("{tool}", translate(id));
 }
 
 async function setToolActive(id: ToolId, active: boolean): Promise<void> {
   if (id === "caffeinate" && active) {
-    cancelCaffeinateAutosave();
-    await applyCaffeinateSettings(caffeinate.settingsForSave(savedPreferences.caffeinate));
+    await awake.prepareStart();
   }
   setStatuses(await desktop.setToolActive(id, active), id === "activity" && active);
   if (id === "activity" && active) refreshPermissions();
@@ -1337,81 +994,6 @@ function changeSelected(active: boolean): void {
 
 startSelected.addEventListener("click", () => changeSelected(true));
 stopSelected.addEventListener("click", () => changeSelected(false));
-languageButtons.forEach(button => button.addEventListener("click", () => {
-  updateChoice("settings", "language", button.dataset.language as Preferences["language"]);
-}));
-themeButtons.forEach(button => button.addEventListener("click", () => {
-  updateChoice("settings", "theme", button.dataset.themeChoice as Theme);
-}));
-function renderNotificationPermission(): void {
-  const state = notificationPermissionState;
-  const shown = !remote && preferences.notifications.mode === "system" && (state === "notDetermined" || state === "denied");
-  // The note keeps its last text while it closes.
-  if (shown) {
-    notificationPermissionBox.dataset.state = state;
-    setText(notificationPermissionText, translate(state === "denied" ? "notificationsBlocked" : "notificationsAsk"));
-    setText(notificationPermissionAction, translate(state === "denied" ? "notificationsOpenSettings" : "notificationsAllow"));
-  }
-  notificationPermissionAction.toggleAttribute("data-attention", shown && state === "denied");
-  setCollapse(notificationPermission, shown);
-  sectionPending("notifications", shown ? translate(state === "denied" ? "notificationsBlocked" : "notificationsAsk") : "");
-}
-async function refreshNotificationPermission(): Promise<void> {
-  if (remote) return;
-  notificationPermissionState = await desktop.getNotificationPermission().catch(() => "unknown" as const);
-  renderNotificationPermission();
-}
-notificationPermissionAction.addEventListener("click", () => {
-  const blocked = notificationPermissionState === "denied";
-  const action = blocked ? desktop.openNotificationSettings() : desktop.requestNotificationPermission();
-  void action.then(() => refreshNotificationPermission()).catch(error => {
-    feedback.settings = errorMessage(error, "notificationSettingsFailed");
-    delete dismissedFeedback.settings;
-    renderFeedback();
-  });
-});
-if (!remote) {
-  void desktop.onNotificationPermission(() => void refreshNotificationPermission());
-  void refreshNotificationPermission();
-}
-function updateNotifications(change: Partial<Preferences["notifications"]>): void {
-  updatePreference("settings", {
-    key: "notifications",
-    apply: current => ({ ...current, notifications: { ...current.notifications, ...change } }),
-  });
-}
-notificationModeButtons.forEach(button => button.addEventListener("click", () => {
-  const mode = button.dataset.notificationMode as NotificationMode;
-  if (preferences.notifications.mode !== mode) updateNotifications({ mode });
-}));
-soundNameButtons.forEach(button => button.addEventListener("click", () => {
-  const soundName = button.dataset.soundName as SoundName;
-  void desktop.playNotificationSound(soundName).catch(() => {});
-  if (preferences.notifications.soundName !== soundName) updateNotifications({ soundName });
-}));
-notificationSound.addEventListener("change", () => updateNotifications({ sound: notificationSound.checked }));
-notificationSoundPlay.addEventListener("click", () => {
-  void desktop.playNotificationSound(preferences.notifications.soundName).catch(() => {});
-});
-loginLaunch.addEventListener("change", () => {
-  clearFeedback("settings");
-  renderFeedback();
-  void updateLoginLaunch(loginLaunch.checked);
-});
-startToolsOnLaunch.addEventListener("change", () => {
-  updateChoice("settings", "startToolsOnLaunch", startToolsOnLaunch.checked);
-});
-hideWhileSharing.addEventListener("change", () => {
-  if (hideWhileSharing.checked && desktop.macApp && accessibility !== "granted") {
-    hideWhileSharing.checked = false;
-    showPermissionNotice(sharingWarning, true);
-    return;
-  }
-  updateChoice("settings", "hideWhileSharing", hideWhileSharing.checked);
-});
-for (const field of [start, end]) field.addEventListener("change", saveSchedule);
-scheduleForm.addEventListener("submit", event => event.preventDefault());
-caffeinate.onChange(queueCaffeinateAutosave);
 for (const button of permissionWarnings) {
   button.addEventListener("pointerenter", event => {
     if (event.pointerType !== "touch") showPermissionNotice(button);
@@ -1452,7 +1034,6 @@ noticeDismiss.addEventListener("click", dismissNotice);
 noticeAccessibility.addEventListener("click", () => {
   if (visibleNotice) void openAccessibility(visibleNotice.target);
 });
-settingsAccessibility.addEventListener("click", () => { void openAccessibility("settings"); });
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
   button.addEventListener("click", () => {
     renderFeedback();
@@ -1460,8 +1041,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")
     if (!remote && button.dataset.view) void desktop.dismissNotificationRoute(button.dataset.view, "error").catch(() => {});
     if (button.dataset.view === "settings") {
       refreshPermissions();
-      void updateLoginLaunch();
-      void refreshNotificationPermission();
+      settings.refresh();
     }
     if (button.dataset.view === "devices") void devices.refresh();
     else devices.reset();
@@ -1474,7 +1054,6 @@ async function refreshSystemLanguage(): Promise<void> {
   renderPreferences(preferences);
 }
 
-systemAppearance.addEventListener("change", () => renderTheme(true));
 // The panel is an app, not a page: a right click offers nothing, except the editing menu of a text
 // field and Copy for text the person selected.
 document.addEventListener("contextmenu", event => {
@@ -1489,10 +1068,9 @@ desktop.onFocus(() => {
   void meetings.refresh().catch(() => {});
   if (!remote && activeView().dataset.moduleView === "devices") void devices.refresh();
   refreshPermissions();
-  void refreshLid();
+  void awake.refreshLid();
   if (activeView().dataset.moduleView === "settings") {
-    void updateLoginLaunch();
-    void refreshNotificationPermission();
+    settings.refresh();
   }
   void refreshSystemLanguage();
   if (remote) void refreshViewer();
@@ -1514,15 +1092,14 @@ async function readRemote(): Promise<void> {
   remoteName = next.device.name;
   banner.setSession(next);
   savedPreferences = { ...device, language: viewer.language, theme: viewer.theme };
-  setText(element("app-version"), next.version);
-  setHidden(element("settings-version"), false);
+  settings.setVersion(next.version);
   if (document.title !== `${remoteName} — Lazy Worker`) document.title = `${remoteName} — Lazy Worker`;
 }
 
 /** Reads the session and the settings again after the link came back. A change in progress keeps the settings it has. */
 async function reloadRemote(): Promise<void> {
   try {
-    const keep = pendingPreferences.length > 0 || caffeinateSaveDelay !== undefined;
+    const keep = pendingPreferences.length > 0 || awake.editing();
     const before = savedPreferences;
     await readRemote();
     if (keep) savedPreferences = before;
@@ -1581,12 +1158,11 @@ async function loadRemote(): Promise<void> {
 }
 
 async function initialize(): Promise<void> {
-  renderTheme(false);
+  settings.renderTheme(false);
   renderStatus();
   if (!remote) {
     void desktop.getVersion().then(version => {
-      setText(element("app-version"), version);
-      setHidden(element("settings-version"), false);
+      settings.setVersion(version);
     }).catch(() => {});
   }
   try {
@@ -1601,11 +1177,7 @@ async function initialize(): Promise<void> {
       preferences = savedPreferences;
       loaded = true;
     }
-    if (preferences.activityRun) {
-      activityRun.set(preferences.activityRun);
-      onboardingRun.set(preferences.activityRun);
-    }
-    caffeinate.set(preferences.caffeinate);
+    awake.load(preferences);
     desktop.startPreviewTools(preferences);
   } catch {
     feedback.tools = "saveFailed";
@@ -1613,7 +1185,7 @@ async function initialize(): Promise<void> {
   renderPreferences();
   // The state of this device is read before the panel shows, so a device that cannot follow meetings never flashes its tabs.
   await meetings.refresh().catch(() => {});
-  void refreshLid();
+  void awake.refreshLid();
   // The setup guide, What’s new, and the update notice belong to this app, so a window of a device shows none of them.
   if (!remote) {
     void devices.refresh();
@@ -1635,9 +1207,3 @@ async function initialize(): Promise<void> {
 }
 
 void initialize();
-
-activityAwake.addEventListener("input", event => {
-  const value = (event.target as HTMLInputElement).value as Preferences["activityAwake"];
-  activityAwake.dataset.selection = value;
-  updateChoice("activity", "activityAwake", value);
-});
