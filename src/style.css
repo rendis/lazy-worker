@@ -10,12 +10,13 @@
   --scrollbar: 9px;
   /* The motion of the interface. src/motion.ts holds the same values for animations made in TypeScript. */
   --selection-easing: cubic-bezier(.22, .7, .36, 1);
-  --motion-fade-out: .11s;
-  --motion-fade-in: .18s;
-  --motion-move: .24s;
-  --motion-glide: .32s;
+  /* Calm, never abrupt: what leaves goes a little faster than what comes, and nothing snaps. */
+  --motion-fade-out: .15s;
+  --motion-fade-in: .26s;
+  --motion-move: .3s;
+  --motion-glide: .38s;
   /* A small change of state, such as a hover or a color. */
-  --motion-fast: .16s;
+  --motion-fast: .2s;
   --selection-duration: var(--motion-move);
   /* The scales of the shared components (views, tabs, choices, popovers, windows, cards). A new component takes its
      corners, text sizes, room, and shadows from here. */
@@ -78,6 +79,10 @@ button:enabled:not([aria-disabled="true"]):active,
 :root .sidebar button:enabled:not([aria-disabled="true"]):active {
   box-shadow: var(--pressed-shadow);
 }
+/* A press gives a little under the finger and springs back, on every button. `scale` leaves `transform` to the
+   components that move their buttons. A segment, a tab and a row keep still: their pill or their list moves instead. */
+:where(button) { transition: scale var(--motion-fast) var(--selection-easing); }
+:where(button):enabled:not([aria-disabled="true"], [role="tab"], .segments button, .nav-button, .home-tool-link, .bell-row):active { scale: .97; }
 /* The one focus ring of every control and every focusable list or panel: thin and close to its edge. An element whose
    ring a scroll area would clip sets `--focus-offset` while focused, to draw it inside. A bordered field shows focus on its own border
    instead. A control that draws its look on another element puts `--focus-ring` there. */
@@ -314,6 +319,8 @@ main {
    of `<main>`, and its areas scroll inside themselves, never the page. */
 main > [data-module-view][data-view-wide]:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
 main > [data-module-view][data-view-wide] > .module-body { flex: 1; min-height: 0; }
+/* A change of the whole page, such as its language (`swapPage` in src/motion.ts), dissolves the old page into the new. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .46s; animation-timing-function: var(--selection-easing); }
 [data-module-view]:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
@@ -1672,6 +1679,11 @@ label.settings-title { cursor: pointer; }
   animation: view-in var(--motion-fade-in) var(--selection-easing);
 }
 .onboarding[hidden] { display: none; }
+.onboarding-footer [data-gone] { opacity: 0; pointer-events: none; }
+#onboarding-back, #onboarding-skip { transition: opacity var(--motion-fade-in) ease, background-color .16s ease, border-color .16s ease; }
+/* The guide has no pane of its own, so the window glass would show the windows behind it. Three layers of the tint
+   make it read as one calm surface. */
+:root[data-glass] .onboarding { background: linear-gradient(var(--glass-tint), var(--glass-tint)), linear-gradient(var(--glass-tint), var(--glass-tint)); }
 /* A column with the footer pinned to the bottom, so the buttons stay in place on every step. */
 .onboarding-card { display: flex; flex-direction: column; width: min(620px, 100%); height: min(520px, 100%); }
 .onboarding-mark { flex: none; align-self: flex-start; margin-bottom: 18px; border-radius: 12px; }

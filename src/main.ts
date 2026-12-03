@@ -31,7 +31,7 @@ import { mountOnboarding } from "./onboarding";
 import { mountMeetings } from "./meetings";
 import { mountPassThroughCard, mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
-import { reducedMotion, setHidden } from "./motion";
+import { reducedMotion, setHidden, swapPage } from "./motion";
 import { isLinkError, refusal, type Reason, type Session } from "./remote";
 import { SESSION_WIDTH, formatSession } from "./time";
 import { setSessionTimer } from "./session-timer";
@@ -818,7 +818,19 @@ function renderPreferences(previous?: Preferences): void {
   }
   const language = preferredLanguage();
   if (renderedLanguage !== language) {
+    // The first words of the page come at once; a later change of language dissolves into the new words.
+    const first = renderedLanguage === undefined;
     renderedLanguage = language;
+    (first ? (apply: () => void) => apply() : swapPage)(() => applyLanguage(language));
+  } else {
+    renderControls();
+    renderFeedback();
+  }
+}
+
+/** Sets every word of the page in `language`. */
+function applyLanguage(language: Language): void {
+  {
     document.documentElement.lang = language;
     // A module may take over a node's words after this list was read (Apps de IA sets its description per tab).
     translated.forEach(node => { if (node.dataset.text) setText(node, translate(node.dataset.text as Message)); });
@@ -846,9 +858,6 @@ function renderPreferences(previous?: Preferences): void {
     renderLid();
     meetings.retranslate();
     renderStatus();
-  } else {
-    renderControls();
-    renderFeedback();
   }
 }
 
