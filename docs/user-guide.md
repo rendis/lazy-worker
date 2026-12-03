@@ -162,7 +162,7 @@ Meetings follows a meeting on this device and keeps a private record of it: who 
 
 It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other device the section says so and does nothing.
 
-**You are responsible for how you record.** Many places require everyone in a meeting to agree before it is recorded, and some meeting services and workplaces have their own rules. Tell the others, and get their consent where the law or the rules require it. Lazy Worker asks you before it records and never starts by itself unless you choose that, but it cannot know the rules that apply to you. When you use your ChatGPT or Copilot plan as the AI engine, you are also responsible for following the terms of that plan.
+**You are responsible for how you record.** Many places require everyone in a meeting to agree before it is recorded, and some meeting services and workplaces have their own rules. Tell the others, and get their consent where the law or the rules require it. Lazy Worker asks you before it records and never starts by itself unless you choose that, but it cannot know the rules that apply to you. When you use your ChatGPT plan as the AI engine, you are also responsible for following the terms of that plan.
 
 ### Set it up
 
@@ -206,7 +206,7 @@ A voice with no name shows as **Person 1** with a dashed outline. When Meetings 
 
 Transcription always runs on this device. The engine only gets the text of the meeting, never the audio and never a picture.
 
-- **With your plan:** ChatGPT, or Copilot. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it.
+- **With your plan:** ChatGPT. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it.
 - **Your providers:** the same list as [AI apps](#ai-apps), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
 - **On this device:** Gemma 4 E4B, about 8 GB, downloaded once. Nothing leaves the device. Turn on **If the engine does not answer, use this device** so a meeting is never left without a summary.
 

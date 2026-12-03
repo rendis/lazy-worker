@@ -188,7 +188,7 @@ fn a_recording_becomes_segments_in_the_vault_and_events_for_the_live_view() {
     // The live view heard the same segments, with the same ids, between "ready" and "done".
     let events = f.events.lock().unwrap().clone();
     let heard: Vec<Segment> = events.iter().filter_map(|e| if let Event::Segments { segments, .. } = e { Some(segments.clone()) } else { None }).flatten().collect();
-    assert_eq!(heard, read.segments.iter().cloned().collect::<Vec<_>>().into_iter().map(|s| heard.iter().find(|h| h.id == s.id).cloned().unwrap()).collect::<Vec<_>>());
+    assert_eq!(heard, read.segments.iter().map(|s| heard.iter().find(|h| h.id == s.id).cloned().unwrap()).collect::<Vec<_>>());
     assert_eq!(heard.len(), 2);
     let states: Vec<&str> = events.iter().filter_map(|e| if let Event::State { state, .. } = e { Some(*state) } else { None }).collect();
     assert_eq!(states, vec!["loading", "ready", "done"]);

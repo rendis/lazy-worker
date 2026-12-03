@@ -132,7 +132,7 @@ impl Pipeline {
         let longest = self.lanes.iter().map(|lane| lane.buffer.len()).max().unwrap_or(0);
         for lane in &mut self.lanes {
             let missing = longest - lane.buffer.len();
-            lane.buffer.extend(std::iter::repeat(0.0).take(missing));
+            lane.buffer.extend(std::iter::repeat_n(0.0, missing));
         }
         self.process(&mut signals);
         self.flush(&mut signals);
@@ -164,7 +164,7 @@ impl Pipeline {
             if start > end + TOLERANCE {
                 let missing = start - end;
                 if missing <= FILL_MAX {
-                    lane.buffer.extend(std::iter::repeat(0.0).take(missing as usize));
+                    lane.buffer.extend(std::iter::repeat_n(0.0, missing as usize));
                     lane.end = Some(start);
                 } else {
                     // Too long to fill: this lane starts again at the new chunk.
@@ -188,7 +188,7 @@ impl Pipeline {
                 samples = &samples[skip..];
                 start = clock;
             }
-            lane.buffer.extend(std::iter::repeat(0.0).take((start - clock) as usize));
+            lane.buffer.extend(std::iter::repeat_n(0.0, (start - clock) as usize));
             lane.end = Some(start);
         }
         lane.buffer.extend(samples.iter().copied());
@@ -237,7 +237,7 @@ impl Pipeline {
     fn catch_up(&mut self, which: usize, target: usize) {
         let lane = &mut self.lanes[which];
         let missing = target.saturating_sub(lane.buffer.len());
-        lane.buffer.extend(std::iter::repeat(0.0).take(missing));
+        lane.buffer.extend(std::iter::repeat_n(0.0, missing));
         lane.end = Some(lane.end.unwrap_or(self.clock.unwrap_or(0)) + missing as u64);
     }
 
@@ -431,7 +431,7 @@ mod tests {
         let frames: Vec<&Frame> = signals.iter().filter_map(|signal| if let Signal::Audio(frame) = signal { Some(frame) } else { None }).collect();
         let total: usize = frames.iter().filter(|frame| frame.speaker == Speaker::You).map(|frame| frame.samples.len()).sum();
         assert!(total <= 2 * RATE as usize, "the pause was not filled: {total} samples");
-        let last = frames.iter().filter(|frame| frame.speaker == Speaker::You).last().unwrap();
+        let last = frames.iter().rfind(|frame| frame.speaker == Speaker::You).unwrap();
         assert!(last.start_ms >= 599_000, "the clock went on through the pause: {}", last.start_ms);
     }
 

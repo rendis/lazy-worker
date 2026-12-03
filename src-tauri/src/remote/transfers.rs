@@ -453,14 +453,14 @@ impl Shared {
             file.read_exact(&mut buffer[..want]).map_err(|_| cancel("filesChanged"))?;
             let data = base64::engine::general_purpose::STANDARD.encode(&buffer[..want]);
             self.ask(device, "writeFileChunk", json!({ "uploadId": upload_id, "offset": offset, "data": data }))
-                .map_err(|code| cancel(code))?;
+                .map_err(&cancel)?;
             offset += want as u64;
             self.progress(id, None, offset);
         }
         if stop.load(Ordering::Acquire) {
             return Err(cancel("stopped"));
         }
-        self.ask(device, "finishUpload", json!({ "uploadId": upload_id })).map_err(|code| cancel(code))?;
+        self.ask(device, "finishUpload", json!({ "uploadId": upload_id })).map_err(cancel)?;
         Ok(())
     }
 
@@ -498,14 +498,14 @@ impl Shared {
             file.read_exact(&mut buffer[..want]).map_err(|_| cancel("filesChanged"))?;
             let data = base64::engine::general_purpose::STANDARD.encode(&buffer[..want]);
             self.ask(device, "mailboxWrite", json!({ "uploadId": upload_id, "offset": offset, "data": data }))
-                .map_err(|code| cancel(code))?;
+                .map_err(&cancel)?;
             offset += want as u64;
             self.progress(id, None, offset);
         }
         if stop.load(Ordering::Acquire) {
             return Err(cancel("stopped"));
         }
-        self.ask(device, "mailboxFinish", json!({ "uploadId": upload_id })).map_err(|code| cancel(code))?;
+        self.ask(device, "mailboxFinish", json!({ "uploadId": upload_id })).map_err(cancel)?;
         Ok(())
     }
 

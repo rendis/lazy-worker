@@ -163,7 +163,7 @@ impl Detector {
                 Some(Step::Withdraw)
             }
             (State::Asked { app, since }, _) if now.duration_since(*since) >= PROMPT => {
-                self.state = State::Declined(*app);
+                self.state = State::Declined(app);
                 Some(Step::Withdraw)
             }
             (State::Declined(app), found) if found != Some(*app) => {

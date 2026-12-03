@@ -2152,6 +2152,10 @@ mod tests {
         }
     }
 
+    type Removed = Arc<Mutex<Vec<(Party, Option<String>)>>>;
+    type Arrived = Arc<Mutex<Vec<Item>>>;
+    type LinkError = Arc<Mutex<Option<&'static str>>>;
+
     struct TestHost {
         name: &'static str,
         to_b: Option<ToB>,
@@ -2159,7 +2163,7 @@ mod tests {
         allowed: Arc<AtomicBool>,
         arrived: Arc<Mutex<Vec<Item>>>,
         failed: Arc<Mutex<Vec<Item>>>,
-        removed: Arc<Mutex<Vec<(Party, Option<String>)>>>,
+        removed: Removed,
     }
 
     impl Host for TestHost {
@@ -2210,8 +2214,8 @@ mod tests {
         b_arrived: Arc<Mutex<Vec<Item>>>,
         refuse: Arc<AtomicBool>,
         a_failed: Arc<Mutex<Vec<Item>>>,
-        link_error: Arc<Mutex<Option<&'static str>>>,
-        b_removed: Arc<Mutex<Vec<(Party, Option<String>)>>>,
+        link_error: LinkError,
+        b_removed: Removed,
     }
 
     impl Drop for Pair {
@@ -2224,11 +2228,11 @@ mod tests {
         let root = scratch("mailbox");
         let slot: Arc<OnceLock<Arc<Mailbox>>> = Arc::default();
         let b_allowed = Arc::new(AtomicBool::new(true));
-        let (a_arrived, b_arrived): (Arc<Mutex<Vec<Item>>>, Arc<Mutex<Vec<Item>>>) = Default::default();
+        let (a_arrived, b_arrived): (Arrived, Arrived) = Default::default();
         let refuse = Arc::new(AtomicBool::new(false));
-        let link_error: Arc<Mutex<Option<&'static str>>> = Arc::default();
+        let link_error: LinkError = Arc::default();
         let a_failed: Arc<Mutex<Vec<Item>>> = Arc::default();
-        let b_removed: Arc<Mutex<Vec<(Party, Option<String>)>>> = Arc::default();
+        let b_removed: Removed = Arc::default();
         let b = Mailbox::open(
             root.join("b"),
             None,

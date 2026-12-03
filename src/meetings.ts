@@ -288,21 +288,19 @@ export function mountMeetings(host: Host) {
     const signOutTip = tip({ class: "meetings-slot" }, signOut);
     const signIn = actionButton({ icon: "log-in", label: bind(h("span"), "meetingsPlanSignIn"), onClick: () => picker.openSignIn(signIn, plan) });
     const signInSlot = h("span", { class: "meetings-slot" }, signIn);
-    const unavailable = tip({ class: "meetings-slot meetings-item-end", attributes: { tabindex: "0" } }, icon("info"), bind(h("span"), "meetingsPlanNeedsSetup"));
-    track(() => unavailable.setAttribute("data-tip", t("meetingsPlanNeedsSetupTip")));
-    row.end.append(connected, signOutTip, disconnected, signInSlot, unavailable);
+    row.end.append(connected, signOutTip, disconnected, signInSlot);
     renders.push(() => {
       const known = state?.plans[plan];
       const setup = Boolean(known?.needsSetup) && !known?.signedIn;
       const on = Boolean(known?.signedIn);
       const uses = (engine: MeetingEngine) => engine.kind === "plan" && engine.plan === plan;
       const used = uses(settings.format.engine) || uses(settings.summary.engine);
-      row.root.toggleAttribute("data-dim", setup);
+      // A plan that this build cannot sign in to (its app is not registered yet) is not offered at all.
+      setHidden(row.root, setup);
       setSlot(connected, on);
       setSlot(signOutTip, on);
-      setSlot(disconnected, !on && !setup);
-      setSlot(signInSlot, !on && !setup);
-      setSlot(unavailable, setup);
+      setSlot(disconnected, !on);
+      setSlot(signInSlot, !on);
       // A plan that a task uses stays signed in, and its button says why.
       signOut.disabled = !enabled || used;
       if (used) signOutTip.setAttribute("data-tip", t("meetingsPlanInUse"));

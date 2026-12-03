@@ -32,7 +32,7 @@ import { mountOnboarding } from "./onboarding";
 import { mountMeetings } from "./meetings";
 import { mountPassThroughCard, mountProxy } from "./proxy";
 import { mountRemoteBanner } from "./remote-banner";
-import { reducedMotion, setHidden, swapPage } from "./motion";
+import { setHidden, swapPage } from "./motion";
 import { isLinkError, refusal, type Reason, type Session } from "./remote";
 import { SESSION_WIDTH, formatSession } from "./time";
 import { setSessionTimer } from "./session-timer";
@@ -739,7 +739,7 @@ function renderControls(): void {
     if (toggle.checked !== preferences.quickStart[tool]) toggle.checked = preferences.quickStart[tool];
   }
   for (const hint of quickStartHints) setAttribute(hint, "data-quick-start-hint", quickStartHint());
-  proxy.render(preferences.proxy, preferences.quickStart.proxy, statuses.proxy.mode !== "off", loaded);
+  proxy.render(preferences.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
   home.render(translate);

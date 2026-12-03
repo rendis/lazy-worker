@@ -90,7 +90,7 @@ mod tests {
         let text = prompt(&many);
         assert!(text.len() <= MAX_PROMPT_BYTES && text.starts_with("palabra-larga-0, palabra-larga-1"), "{text}");
         assert!(!text.ends_with(", "), "a word is never cut");
-        assert!(MAX_PROMPT_BYTES <= meetings_wire::MAX_PROMPT);
+        const _: () = assert!(MAX_PROMPT_BYTES <= meetings_wire::MAX_PROMPT);
         assert_eq!(format_words(&[]), None);
         assert_eq!(format_words(&list(&["Laura", "Zoom"])).as_deref(), Some("Laura\nZoom"));
     }

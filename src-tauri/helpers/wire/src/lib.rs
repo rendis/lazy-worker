@@ -192,7 +192,7 @@ pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
     let json = payload.get(4..).and_then(|rest| rest.get(..length)).ok_or_else(|| bad("request"))?;
     let request = serde_json::from_slice(json).map_err(|_| bad("request"))?;
     let audio = &payload[4 + length..];
-    if audio.len() % 4 != 0 || audio.len() / 4 > MAX_SAMPLES {
+    if !audio.len().is_multiple_of(4) || audio.len() / 4 > MAX_SAMPLES {
         return Err(bad("audio"));
     }
     let prompt = match &request {

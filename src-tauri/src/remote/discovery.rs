@@ -440,7 +440,7 @@ mod tests {
     fn a_name_is_cleaned_and_falls_back_to_the_host() {
         assert_eq!(found_from("  Of\u{7}fice \n", "office.local", 22).unwrap().name, "Office");
         assert_eq!(found_from("\u{7}", "office.local", 22).unwrap().name, "office.local");
-        assert_eq!(found_from(&"n".repeat(500), "office.local", 22).unwrap().name.chars().count() <= super::super::peers::MAX_NAME, true);
+        assert!(found_from(&"n".repeat(500), "office.local", 22).unwrap().name.chars().count() <= super::super::peers::MAX_NAME);
     }
 
     #[test]

@@ -99,6 +99,7 @@ fn cosine_distance(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// The cosine similarity that `THRESHOLD` stands for between two unit vectors.
+#[cfg(test)]
 pub fn same_voice_similarity() -> f32 {
     1.0 - THRESHOLD * THRESHOLD / 2.0
 }
@@ -422,7 +423,7 @@ mod tests {
 
     #[test]
     fn the_threshold_is_pyannotes_and_means_a_cosine_of_about_075() {
-        assert!((THRESHOLD - 0.7045654963945799).abs() < 1e-6);
+        assert!((THRESHOLD - 0.704_565_5).abs() < 1e-6);
         assert!((same_voice_similarity() - 0.7518).abs() < 1e-3);
     }
 

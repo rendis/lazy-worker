@@ -497,9 +497,9 @@ pub(crate) mod tests {
         let first = sample();
         let mut second = sample();
         second.id = "p-two".into();
-        assert_eq!(second.clone().validated(&[first.clone()], &[]).err(), Some("providerPortTaken"));
+        assert_eq!(second.clone().validated(std::slice::from_ref(&first), &[]).err(), Some("providerPortTaken"));
         // The server itself does not count as a duplicate of its saved copy.
-        assert!(first.clone().validated(&[first.clone()], &[]).is_ok());
+        assert!(first.clone().validated(std::slice::from_ref(&first), &[]).is_ok());
         second.port = 8902;
         let mut broken = sample();
         broken.id = "p-bad".into();

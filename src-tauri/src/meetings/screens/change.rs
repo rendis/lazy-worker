@@ -131,19 +131,19 @@ mod tests {
                     let tile = (x / 48) as u8;
                     (r, g, b) = (60 + tile * 30, 90, 150 - tile * 20);
                 }
-                if ring && (6..30).contains(&y) && ((x >= 100 && x <= 103) || (x >= 138 && x <= 141) || y == 6 || y == 29) && x >= 100 && x <= 141 {
+                if ring && (6..30).contains(&y) && ((100..=103).contains(&x) || (138..=141).contains(&x) || y == 6 || y == 29) && (100..=141).contains(&x) {
                     (r, g, b) = (98, 100, 199);
                 }
                 // The slide: white, with lines of text that differ for each slide.
                 if (36..140).contains(&y) && (10..246).contains(&x) {
                     (r, g, b) = (245, 245, 245);
                     let line = (y - 36) / 10;
-                    let dark = (y - 36) % 10 < 3 && ((x as usize * (slide + 3) + line as usize * 17 * (slide + 1)) % 61) < 40 + (line as usize * slide % 7) as usize;
+                    let dark = (y - 36) % 10 < 3 && ((x as usize * (slide + 3) + line as usize * 17 * (slide + 1)) % 61) < 40 + (line as usize * slide % 7);
                     if dark {
                         (r, g, b) = (30, 30, 40);
                     }
                 }
-                if cursor && (x >= 120 && x < 126) && (y >= 70 && y < 80) {
+                if cursor && (120..126).contains(&x) && (70..80).contains(&y) {
                     (r, g, b) = (0, 0, 0);
                 }
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);

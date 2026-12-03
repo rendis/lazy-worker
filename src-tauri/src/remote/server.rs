@@ -599,7 +599,7 @@ fn serve_stream(
         return refuse(&mut writer, "badHello");
     }
     let key = shared.peers.get(id).map(|peer| peer.public_key).unwrap_or_default();
-    match confirms(&*shared, &registered, askpass::Claim::Peer { id, key: &key }) {
+    match confirms(shared, &registered, askpass::Claim::Peer { id, key: &key }) {
         Ok(()) => {}
         Err("peerCaller") => return refuse(&mut writer, "streamCaller"),
         Err(code) => return refuse(&mut writer, code),
@@ -732,7 +732,7 @@ fn serve_attach(reader: BufReader<Dripped>, mut writer: UnixStream, registered: 
     if !reader.buffer().is_empty() {
         return refuse(&mut writer, "badHello");
     }
-    if confirms(&*shared, &writer, askpass::Claim::Attach).is_err() {
+    if confirms(shared, &writer, askpass::Claim::Attach).is_err() {
         return refuse(&mut writer, "shellCaller");
     }
     let Ok(listed) = registered.try_clone() else { return refuse(&mut writer, "shellUnavailable") };
@@ -823,7 +823,7 @@ fn connection(stream: UnixStream, mut slot: Slot) {
             }
         },
         (None, Some(true), None) if stream.is_none() => {
-            if let Err(code) = confirms(&*shared, &registered, askpass::Claim::Pair) {
+            if let Err(code) = confirms(&shared, &registered, askpass::Claim::Pair) {
                 return refuse_caller(&shared, &mut writer, code);
             }
             if register(&shared, &mut slot, PAIRING_CONNECTION, MAX_PAIRING, registered, Use::Requests).is_err() {
@@ -841,7 +841,7 @@ fn connection(stream: UnixStream, mut slot: Slot) {
     }
     // A stream answers its own refusal above, as a refused stream.
     let key = shared.peers.get(&id).map(|peer| peer.public_key).unwrap_or_default();
-    if let Err(code) = confirms(&*shared, &registered, askpass::Claim::Peer { id: &id, key: &key }) {
+    if let Err(code) = confirms(&shared, &registered, askpass::Claim::Peer { id: &id, key: &key }) {
         return refuse_caller(&shared, &mut writer, code);
     }
     if shell == Some(true) {
@@ -2226,8 +2226,8 @@ mod tests {
     }
 
     /// The stand-in shell writes the id of its `sleep` to the file.
-    fn start_shell(setup: &Setup, id: &str, pids: &PathBuf) -> ShellRun {
-        let pids = pids.clone();
+    fn start_shell(setup: &Setup, id: &str, pids: &std::path::Path) -> ShellRun {
+        let pids = pids.to_path_buf();
         run_shell(setup, id, move |_| {
             let mut command = crate::spawn::command("/bin/sh");
             command.args(["-c", &format!("sleep 60 & echo $! > '{}'; wait", pids.display())]);

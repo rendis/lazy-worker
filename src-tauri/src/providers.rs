@@ -984,7 +984,7 @@ impl Providers {
             .lock()
             .map(|relays| relays.values().flat_map(pass_through::Relay::log).collect())
             .unwrap_or_default();
-        entries.sort_by(|a, b| b.time.cmp(&a.time));
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.time));
         entries
     }
 
@@ -1254,11 +1254,11 @@ mod tests {
         let server = sample();
         providers.set_key(&server.id, "sk-very-secret").unwrap();
         assert_eq!(providers.has_key(&server.id), Ok(true));
-        let public = serde_json::to_string(&providers.public(&[server.clone()])).unwrap();
+        let public = serde_json::to_string(&providers.public(std::slice::from_ref(&server))).unwrap();
         assert!(!public.contains("sk-very-secret"));
         assert!(!public.contains("moonshot"), "no address goes to another device: {public}");
         assert!(public.contains("\"hasKey\":true"));
-        let statuses = serde_json::to_string(&providers.statuses(&[server.clone()])).unwrap();
+        let statuses = serde_json::to_string(&providers.statuses(std::slice::from_ref(&server))).unwrap();
         assert!(!statuses.contains("sk-very-secret"));
         assert_eq!(providers.set_key(&server.id, "bad key"), Err("providerKeyInvalid"));
         providers.delete_server(&server.id).unwrap();

@@ -861,8 +861,7 @@ mod tests {
         assert!(ProxySettings::default().remote_power);
         let old: ProxySettings = serde_json::from_str(r#"{"port": 9000}"#).unwrap();
         assert!(old.remote_power, "preferences saved before the switch allow it");
-        let mut settings = ProxySettings::default();
-        settings.remote_power = false;
+        let settings = ProxySettings { remote_power: false, ..ProxySettings::default() };
         let saved: ProxySettings = serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
         assert!(!saved.remote_power);
     }

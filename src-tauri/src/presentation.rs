@@ -202,8 +202,7 @@ mod tests {
 
     #[test]
     fn a_capture_covers_only_what_the_settings_ask() {
-        let mut state = Presentation::default();
-        state.hidden = true;
+        let mut state = Presentation { hidden: true, ..Presentation::default() };
         assert!(!state.covering());
         state.want = Want { everything: false, meetings: true };
         assert!(state.covering());

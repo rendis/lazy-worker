@@ -11,6 +11,7 @@
 //!   written.
 //! - **Names** (setting "Proponer nombres de voces", Zoom and Meet): every few seconds the window is read once, the
 //!   name on the tile that the program marks is a sighting for `naming`, and the frame is gone at once.
+//!
 //! The pictures never go to the AI engine, and nothing here reaches a log, a title or a notification. The system's
 //! permission to read other programs' windows is asked when the watch starts, which only happens while the person
 //! records with a setting on.
@@ -188,6 +189,7 @@ impl Screens {
     }
 
     /// The least time between two analyses (tests shorten it).
+    #[cfg(test)]
     pub fn set_analyze_every(&self, every: Duration) {
         *self.analyze_every.lock().unwrap() = every;
     }
@@ -407,7 +409,6 @@ impl Screens {
             if let (true, Some(name), Some(at_ms)) = (current.names, reading::highlighted_name(&look), asked.or_else(|| self.clock(&current.meeting))) {
                 self.naming.sighted(&current.meeting, at_ms, &name, match look.layout { Layout::Meet => "meet", Layout::Teams => "teams", _ => "zoom" });
             }
-            return;
         }
     }
 

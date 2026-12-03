@@ -130,7 +130,7 @@ fn load() -> Result<Engine, &'static str> {
     parameters.flash_attn(true);
     // The state keeps the context alive, and both are freed with the engine: ggml aborts a program that exits with a
     // context still open.
-    let whisper = WhisperContext::new_with_params(&fd_path(0), parameters).map_err(failed)?.create_state().map_err(failed)?;
+    let whisper = WhisperContext::new_with_params(fd_path(0), parameters).map_err(failed)?.create_state().map_err(failed)?;
 
     let (segmentation, embedding_file, activity_file) = (Staged::new(1).map_err(failed)?, Staged::new(2).map_err(failed)?, Staged::new(3).map_err(failed)?);
     let embedding = SpeakerEmbeddingExtractorConfig { model: Some(embedding_file.path()), num_threads: 2, debug: false, provider: Some("cpu".into()) };
@@ -454,28 +454,6 @@ fn separate(engine: &EngineRef, samples: &[f32]) -> (Vec<OfflineSpeakerDiarizati
     (turns, voices)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::clean;
-
-    #[test]
-    fn marks_go_and_speech_stays() {
-        assert_eq!(clean("[BLANK_AUDIO]"), "");
-        assert_eq!(clean(" [Music] Hola a todos (applause) y bienvenidos "), "Hola a todos y bienvenidos");
-        assert_eq!(clean("[ Silence ]"), "");
-        assert_eq!(clean("(Music)"), "");
-    }
-
-    #[test]
-    fn a_spoken_aside_and_an_open_bracket_keep_their_words() {
-        assert_eq!(clean("ocho (8) personas"), "ocho (8) personas");
-        assert_eq!(clean("lo dijo (el director) ayer"), "lo dijo (el director) ayer");
-        assert_eq!(clean("sigue (y no cierra"), "sigue (y no cierra");
-        assert_eq!(clean("sigue [y no cierra"), "sigue [y no cierra");
-        assert_eq!(clean("a (music) b (c"), "a b (c");
-    }
-}
-
 /// Whether the system refuses this program a network socket, which the sandbox does.
 fn sandboxed() -> bool {
     std::net::UdpSocket::bind(("127.0.0.1", 0)).is_err()
@@ -545,7 +523,8 @@ fn main() {
     }
     // Any frame that breaks the rules, and the end of the input, end the helper.
     while let Ok(Some((kind, payload))) = read_frame(&mut input) {
-        let Ok((request, samples)) = (kind == REQUEST).then(|| decode_request(&payload)).unwrap_or_else(|| Err(io::ErrorKind::InvalidData.into())) else {
+        let decoded = if kind == REQUEST { decode_request(&payload) } else { Err(io::ErrorKind::InvalidData.into()) };
+        let Ok((request, samples)) = decoded else {
             break;
         };
         let reply = match request {
@@ -566,5 +545,27 @@ fn main() {
         if check_answer(&reply).is_err() || write_answer(&mut output, &reply).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean;
+
+    #[test]
+    fn marks_go_and_speech_stays() {
+        assert_eq!(clean("[BLANK_AUDIO]"), "");
+        assert_eq!(clean(" [Music] Hola a todos (applause) y bienvenidos "), "Hola a todos y bienvenidos");
+        assert_eq!(clean("[ Silence ]"), "");
+        assert_eq!(clean("(Music)"), "");
+    }
+
+    #[test]
+    fn a_spoken_aside_and_an_open_bracket_keep_their_words() {
+        assert_eq!(clean("ocho (8) personas"), "ocho (8) personas");
+        assert_eq!(clean("lo dijo (el director) ayer"), "lo dijo (el director) ayer");
+        assert_eq!(clean("sigue (y no cierra"), "sigue (y no cierra");
+        assert_eq!(clean("sigue [y no cierra"), "sigue [y no cierra");
+        assert_eq!(clean("a (music) b (c"), "a b (c");
     }
 }

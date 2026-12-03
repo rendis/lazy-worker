@@ -38,6 +38,7 @@ const DIP_SEARCH_MS: usize = 6_000;
 const MIN_SPEECH_MS: usize = 250;
 
 /// The most audio one chunk holds. The helper refuses more than 30 s.
+#[cfg(test)]
 pub const MAX_CHUNK_MS: usize = HARD_MS + TAIL_MS + PAUSE_MS;
 
 #[derive(Clone, Debug, PartialEq)]

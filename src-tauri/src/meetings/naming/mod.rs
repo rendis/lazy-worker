@@ -199,7 +199,7 @@ impl Naming {
             if live.sightings.is_empty() {
                 return None;
             }
-            let Some(voices) = live.voices.as_mut() else { return None };
+            let voices = live.voices.as_mut()?;
             let turns: Vec<Turn> = live.turns.values().map(|turn| Turn { voice: voices.resolve(&turn.voice).to_owned(), ..turn.clone() }).collect();
             let mut proposals: BTreeMap<String, Proposal> = BTreeMap::new();
             for (voice, tally) in vote::tally(&live.sightings, &turns) {

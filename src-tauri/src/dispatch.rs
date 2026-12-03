@@ -167,6 +167,8 @@ pub enum MeetingPermission {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+// The variant names are the command names on the wire (`requestActivityAccessibility`), which the webview sends.
+#[allow(clippy::enum_variant_names)]
 pub enum Request {
     GetPreferences,
     GetFirstRun,
@@ -1883,10 +1885,10 @@ async fn run(
                 app.state::<crate::remote::service::Service>()
                     .device(&id)
                     .ok_or("notPermitted")?;
-                return app
+                app
                     .state::<crate::remote::transfers::Transfers>()
                     .queue_uploads(&id, &root, &path, &files)
-                    .map(|()| Value::Null);
+                    .map(|()| Value::Null)
             }
             #[cfg(not(unix))]
             {
@@ -1900,10 +1902,10 @@ async fn run(
                 app.state::<crate::remote::service::Service>()
                     .device(&id)
                     .ok_or("notPermitted")?;
-                return app
+                app
                     .state::<crate::remote::transfers::Transfers>()
                     .queue_downloads(&id, &root, &paths, &destination)
-                    .map(|()| Value::Null);
+                    .map(|()| Value::Null)
             }
             #[cfg(not(unix))]
             {
@@ -1919,10 +1921,10 @@ async fn run(
                     .ok_or("notPermitted")?;
                 let base = app.path().app_config_dir().map_err(|_| "remoteIo")?;
                 let folder = crate::remote::transfers::open_folder(&base)?;
-                return app
+                app
                     .state::<crate::remote::transfers::Transfers>()
                     .queue_open(&id, &root, &path, &folder)
-                    .map(|()| Value::Null);
+                    .map(|()| Value::Null)
             }
             #[cfg(not(unix))]
             {
@@ -1940,7 +1942,7 @@ async fn run(
             #[cfg(unix)]
             {
                 app.state::<crate::remote::transfers::Transfers>().stop(id);
-                return Ok(Value::Null);
+                Ok(Value::Null)
             }
             #[cfg(not(unix))]
             {
@@ -1952,7 +1954,7 @@ async fn run(
             #[cfg(unix)]
             {
                 app.state::<crate::remote::transfers::Transfers>().clear();
-                return Ok(Value::Null);
+                Ok(Value::Null)
             }
             #[cfg(not(unix))]
             Err("unsupported")
@@ -2203,7 +2205,7 @@ async fn run(
             #[cfg(target_os = "macos")]
             {
                 crate::notifications::request_permission(app);
-                return Ok(Value::Null);
+                Ok(Value::Null)
             }
             #[cfg(not(target_os = "macos"))]
             Err("unsupported")
@@ -2218,7 +2220,7 @@ async fn run(
             #[cfg(target_os = "macos")]
             {
                 crate::notifications::play(app, sound_name);
-                return Ok(Value::Null);
+                Ok(Value::Null)
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -2335,7 +2337,7 @@ async fn run(
                     // The route lists show the group of the hub at once, with no refresh.
                     let _ = tauri::Emitter::emit_to(app, "main", crate::remote::hub_channels::CHANGED_EVENT, ());
                 }
-                return outcome.map(|_| Value::Null);
+                outcome.map(|_| Value::Null)
             }
             #[cfg(not(unix))]
             {
@@ -2369,7 +2371,7 @@ async fn run(
                         serde_json::json!({ "hub": hub, "name": name, "shares": shares, "ready": ready })
                     })
                     .collect();
-                return Ok(Value::Array(list));
+                Ok(Value::Array(list))
             }
             #[cfg(not(unix))]
             Err("unsupported")
@@ -2440,7 +2442,7 @@ async fn run(
             #[cfg(unix)]
             {
                 log.extend(tools.providers.connections());
-                log.sort_by(|a, b| b.time.cmp(&a.time));
+                log.sort_by_key(|entry| std::cmp::Reverse(entry.time));
             }
             json(log)
         }
@@ -2544,7 +2546,7 @@ async fn run(
                         mailbox.revoke_peer(&id);
                     }
                 }
-                return Ok(Value::Null);
+                Ok(Value::Null)
             }
             #[cfg(not(unix))]
             {
@@ -3106,7 +3108,8 @@ async fn providers_request(request: Request, origin: Origin, app: &AppHandle, co
             let peer = origin.peer().map(str::to_owned);
             let app = app.clone();
             blocking(Box::new(move || {
-                let outcome = if active { providers.start(&server) } else { Ok(providers.stop(&server.id)) };
+                let outcome = if active { providers.start(&server) } else { let _: () = providers.stop(&server.id);
+                Ok(()) };
                 // A device that turns a gateway of this Mac on or off leaves a security event.
                 if let Some(peer) = peer {
                     app.state::<Service>().record(gateway_event(&peer, &server.id, active, outcome.err().unwrap_or("ok")));
@@ -3628,7 +3631,7 @@ async fn session(app: &AppHandle, origin: Origin) -> Result<Value, &'static str>
         app.state::<crate::remote::service::Service>().own_device(),
         app.package_info().version.to_string(),
     );
-    let own = tauri::async_runtime::spawn_blocking(move || own())
+    let own = tauri::async_runtime::spawn_blocking(own)
         .await
         .map_err(|_| "workerUnavailable")??;
     json(serde_json::json!({
@@ -3773,11 +3776,10 @@ mod tests {
         // Without Control the old refusal comes first.
         assert_eq!(authorize(NONE, &provider, &preferences), Err("notPermitted"));
         // Only the person here changes it.
-        for value in [json!({"command": "setRemotePower", "args": {"allowed": true}})] {
-            let parsed = request(value.clone());
-            assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
-            assert!(!parsed.is_read() && !parsed.runs_on_viewer(), "{value}");
-        }
+        let value = json!({"command": "setRemotePower", "args": {"allowed": true}});
+        let parsed = request(value.clone());
+        assert_eq!(parsed.access(&preferences), Access::LocalOnly, "{value}");
+        assert!(!parsed.is_read() && !parsed.runs_on_viewer(), "{value}");
     }
 
     #[test]

@@ -2,7 +2,10 @@
 //! (`image-webp`, the pure Rust encoder of the image-rs project), so text on a slide stays sharp. The bytes go to the
 //! vault sealed, and nowhere else.
 
-use image_webp::{ColorType, WebPDecoder, WebPEncoder};
+use image_webp::{ColorType, WebPEncoder};
+#[cfg(test)]
+use image_webp::WebPDecoder;
+#[cfg(test)]
 use std::io::Cursor;
 
 pub const MIME: &str = "image/webp";
@@ -36,6 +39,7 @@ pub fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 /// The size of a WebP file, read from its header. Anything else is no picture.
+#[cfg(test)]
 pub fn size(bytes: &[u8]) -> Option<(u32, u32)> {
     WebPDecoder::new(Cursor::new(bytes)).ok().map(|decoder| decoder.dimensions())
 }

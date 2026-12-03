@@ -235,7 +235,7 @@ fn a_meeting_round_trips_through_a_restart() {
     assert_eq!(meeting.segments[1].speaker.as_deref(), Some("v1"));
     assert_eq!(meeting.summary.unwrap()["items"][0]["sources"], json!([1]));
     assert_eq!(meeting.notes, "new notes");
-    assert_eq!(meeting.pictures, [picture.clone()]);
+    assert_eq!(meeting.pictures, std::slice::from_ref(&picture));
     let (info, bytes) = f.vault.picture(&id, 7).unwrap();
     assert_eq!((info, bytes.len()), (picture, 6000));
     assert_eq!(f.vault.voiceprints(Some(&id)).unwrap().len(), 1);

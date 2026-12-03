@@ -127,7 +127,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Transcribes Spanish, English and mixed speech with a model that runs on this device, in a program with no network access. Voices stay apart: you are "You", and the others are named from the meeting window or by you.
 - Keeps the shared screens, cut to their area and only when they change. It never keeps people, and never sends pictures to the AI engine.
 - Writes a running summary and a final summary whose items link to the lines they come from. Choose how often it updates, and its language.
-- Uses the AI engine you choose: your ChatGPT or Copilot plan, a provider with your own key (the same list as AI apps, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
+- Uses the AI engine you choose: your ChatGPT plan, a provider with your own key (the same list as AI apps, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
 - Opens each meeting as a document you can edit, with your own notes. Put meetings in folders and tags, search them by meaning or by words, and see the pending items of all of them.
 - Copies a summary or exports a meeting as Markdown. Delete a meeting, or keep only its summary.
 - Keeps every meeting in one encrypted store on this device, with its key in the Keychain. Touch ID opens it, it locks with the screen or after 10 minutes idle, and a 24-word recovery phrase restores it.

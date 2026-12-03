@@ -1037,11 +1037,6 @@ export function mountDevices(host: Host) {
     };
   }
 
-  function settingRow(name: string, label: Message, ...end: Child[]) {
-    const text = h("span", { class: "setting-label" }, t(label));
-    return { text, root: settingRowOf({ icon: name, label: text, control: h("div", { class: "device-end" }, ...end) }) };
-  }
-
   function thisDeviceBody() {
     const accessInfo = infoTip();
     const accessLabel = h("span", { class: "setting-label" }, t("remoteAccess"), " ", accessInfo);

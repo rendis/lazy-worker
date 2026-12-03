@@ -1,6 +1,6 @@
 import type { AccessLevel, CapabilityId, CapabilityModule, DeclaredCapability } from "./desktop";
 import type { Message } from "./messages";
-import { fill, h, icon, labels, setAttribute, setText } from "./dom";
+import { fill, h, labels, setAttribute, setText } from "./dom";
 import { setHidden } from "./motion";
 import { segments, settingRow, switchControl } from "./ui";
 import { mountWindow } from "./windows";

@@ -282,7 +282,7 @@ fn formatting_runs_with_a_service_through_its_own_profile_and_citations_stay_on_
     let summary: Summary = serde_json::from_value(read.summary.unwrap()).unwrap();
     assert!(summary.decisions.iter().all(|item| item.sources.iter().all(|source| read.segments.iter().any(|segment| segment.id == *source))));
     // The final summary reads the real lines, not the mask.
-    let final_call = service.requests().into_iter().filter(|seen| !seen.body.contains("NEW LINES")).last().unwrap();
+    let final_call = service.requests().into_iter().rfind(|seen| !seen.body.contains("NEW LINES")).unwrap();
     assert!(final_call.body.contains("hola a todos empezamos") && !final_call.body.contains("Hola a todos, empezamos."));
 }
 

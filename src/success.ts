@@ -6,7 +6,6 @@
  * fills, and a check appears. It plays each time `play` is called. Reduced motion shows its end at once.
  */
 import { h, icon, setText, type Child } from "./dom";
-import { reducedMotion } from "./motion";
 
 /** Two devices and the link between them. `play` runs the motion again from its start. */
 export function connectVisual(left = "laptop", right = "monitor") {

@@ -1212,25 +1212,6 @@ export function mountProxy(host: Host) {
     };
   }
 
-  /** What a device route says when no option shows it, or nothing while it shows or this Mac still asks. */
-  function deviceRouteUnseen(route: Extract<ClientRoute, { kind: "deviceProvider" | "devicePlan" }>): Message | undefined {
-    if (locked !== undefined) return route.kind === "devicePlan" ? "routeDevicePlanHidden" : "routeDeviceHidden";
-    if (devicesLoaded && !pairedDevices.some(device => device.id === route.device)) return "routeDeviceGone";
-    const cached = sharedCache.get(route.device);
-    if (route.kind === "deviceProvider" && cached && cached !== "failed" && !sharedOf(route)) return "providerNotShared";
-  }
-
-  /** What a route through a hub says when no option shows it, or nothing while it shows or this Mac still asks. */
-  function hubRouteUnseen(route: Extract<ClientRoute, { kind: "hubProvider" | "hubPassThrough" }>): Message | undefined {
-    if (locked !== undefined) return route.kind === "hubProvider" ? "routeDeviceHidden" : "routeDevicePlanHidden";
-    if (!hubsLoaded) return;
-    const hub = hubOf(route.hub);
-    if (route.kind === "hubPassThrough" && route.via !== undefined) return bridgedOf(route)?.passThrough ? undefined : "routeHubGone";
-    if (route.kind === "hubPassThrough") return !hub?.shares.passThrough ? "routeHubGone" : hub.shares.passThroughOn ? undefined : "passThroughOffOn";
-    const server = sharedOf(route);
-    return !server ? "routeHubGone" : server.on ? undefined : "providerOffOn";
-  }
-
   /** The power button of a provider server in the route list. The wrapper holds its tip, which says why it is off. */
   function routePower() {
     // While a change runs, a spinner takes the place of the power mark.
@@ -2478,7 +2459,7 @@ export function mountProxy(host: Host) {
 
   return {
     refresh: refreshEnvironment,
-    render(current: ProxySettings, quickStart: boolean, active: boolean, isEnabled: boolean): void {
+    render(current: ProxySettings, active: boolean, isEnabled: boolean): void {
       settings = current;
       running = active;
       enabled = isEnabled;
