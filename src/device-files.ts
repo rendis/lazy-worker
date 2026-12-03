@@ -140,7 +140,7 @@ export function mountFilesGrantWindow(host: Host) {
   // The first sentence says what is shared, in bold. The warning is stronger than a note: it has its own tint and an alert icon.
   const warningLead = h("strong");
   const warningRest = h("span");
-  const warning = h("p", { class: "shell-warning files-disk-warning", role: "alert" }, icon("triangle-alert"), h("span", { class: "files-warning-text" }, warningLead, warningRest));
+  const warning = h("p", { class: "files-disk-warning notice-wash", "data-tone": "warning", role: "alert" }, icon("triangle-alert"), h("span", { class: "files-warning-text" }, warningLead, warningRest));
   // The exact folder that the home choice shares, as the device reads it.
   const homePath = h("code", { class: "files-home-path-text" });
   const homeNote = h("p", { class: "setting-note files-note files-home-path" }, icon("house"), bind(h("span"), "filesHomePath"), homePath);

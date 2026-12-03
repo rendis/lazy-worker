@@ -70,7 +70,12 @@ body::before {
 :root[data-theme="dark"] body::before { opacity: 1; }
 /* On the system glass (`data-glass`, set by public/boot.js in a window of the app), the page is a light tint over it:
    the person's own desktop shows through, blurred by the system. The browser preview keeps the canvas. */
-:root[data-glass] body { background: var(--glass-tint); transition: color var(--theme-ink-motion, 0s), background-color var(--theme-motion, 0s); }
+:root[data-glass] body { background: var(--glass-tint); transition: color var(--theme-ink-motion, 0s), background-color var(--theme-motion, .45s) ease; }
+/* How much of the desktop shows through the glass, chosen in Settings and set before the first paint (public/boot.js). */
+:root[data-glass-level="clear"] { --glass-alpha: .34; }
+:root[data-glass-level="solid"] { --glass-alpha: .93; }
+/* The choice means something only over the system glass. */
+:root:not([data-glass]) #glass-level-setting { display: none; }
 :root[data-glass] body::before { display: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -1129,6 +1134,32 @@ label.settings-title { cursor: pointer; }
   transform: scaleX(0);
   transform-origin: left center;
 }
+
+/* The notice of a place: one thin amber wash inside the pane it concerns, never against its edge, with its icon at the
+   start, one line of words and its way forward at the end. `data-tone="warning"` is for what can do harm (red). Every
+   notice in a view uses this class; a place only sets where it sits. */
+.notice-wash {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--pending-border);
+  border-radius: var(--radius-l);
+  background: var(--pending-wash);
+  color: var(--text);
+  font-size: var(--text-s);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.notice-wash > .lucide:first-child { flex: none; width: 16px; height: 16px; color: var(--pending-color); }
+.notice-wash > :is(span, p):not(.tip) { flex: 1 1 0; min-width: 0; margin: 0; }
+.notice-wash .access-action { flex: none; padding-block: 5px; }
+.notice-wash .access-action .lucide { color: currentColor; }
+.notice-wash[data-tone="warning"] { border-color: var(--warning-border); background: var(--warning-panel); }
+.notice-wash[data-tone="warning"] > .lucide:first-child { color: var(--warning); }
+/* In a pane of rows, a notice keeps the room of a row around it. */
+:is(.settings-panel, .meetings-panel) > :is(.notice-wash, .collapse:has(> div > .notice-wash)) { margin-block: 14px 6px; }
 
 .notice {
   display: grid;
@@ -2681,24 +2712,10 @@ label.settings-title { cursor: pointer; }
 .notification-sound-row .segments { width: 240px; }
 .notification-sound-row .switch { margin-inline-start: 4px; }
 /* macOS keeps banners off until the person allows them there. */
-.notification-permission {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin-block: 0 14px;
-  padding: 8px 10px 8px 12px;
-  border: 1px solid var(--warning-border);
-  border-radius: 9px;
-  background: var(--warning-panel);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 640;
-}
-.notification-permission .lucide { flex: none; width: 17px; height: 17px; color: var(--warning); }
-.notification-permission[data-state="notDetermined"] { border-color: var(--line); background: var(--glass); }
-.notification-permission[data-state="notDetermined"] .lucide { color: var(--secondary); }
-.notification-permission span { flex: 1; min-width: 0; }
-.notification-permission .access-action { flex: none; }
+.notification-permission { margin-block: 0 14px; }
+/* Banners refused in macOS can hide what matters: the warning tone. Not asked yet is only a question: the amber one. */
+.notification-permission[data-state="denied"] { border-color: var(--warning-border); background: var(--warning-panel); }
+.notification-permission[data-state="denied"] > .lucide:first-child { color: var(--warning); }
 
 /* The mailbox with one device: a conversation, then the composer. Mine on the right, theirs on the left. */
 /* One column no wider than the window. Safari 15 grows an auto column to its widest line, which cut the footer at the right edge. */

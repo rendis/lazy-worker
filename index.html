@@ -345,7 +345,7 @@
               <!-- With no service anywhere, a thin notice under the apps says how to get one. -->
               <div class="collapse" id="proxy-empty" inert>
                 <div>
-                  <div class="proxy-empty-banner">
+                  <div class="proxy-empty-banner notice-wash">
                     <i data-lucide="sparkles" aria-hidden="true"></i>
                     <p class="proxy-empty-text"><strong data-text="emptyServersTitle">Use another AI service</strong> <span data-text="emptyServersText"></span></p>
                     <div class="proxy-empty-actions">
@@ -385,24 +385,35 @@
             <!-- Tabs over one pane of rows, as in System Settings: every row is its words at the start and its control at the end. -->
             <div class="settings-panel" id="settings-panel-general">
               <div class="settings-row" data-local-only>
-                <div class="settings-text"><label class="settings-title" for="language-select"><i data-lucide="globe"></i><span data-text="language">Language</span></label></div>
-                <span class="select-control">
-                  <select id="language-select" disabled>
-                    <option value="system" data-text="systemAuto">Automatic (follows this device)</option>
-                    <option value="en" lang="en">English</option>
-                    <option value="es" lang="es">Español</option>
-                  </select><i data-lucide="chevron-down"></i>
-                </span>
+                <div class="settings-text"><p class="settings-title" id="settings-language-label"><i data-lucide="globe"></i><span data-text="language">Language</span></p></div>
+                <!-- The choices show at once, as in the setup guide: the same buttons drive the same setting. -->
+                <div class="segments" role="group" aria-labelledby="settings-language-label">
+                  <button type="button" data-language="en" lang="en" aria-pressed="false">English</button>
+                  <button type="button" data-language="system" data-text="system" aria-pressed="true">System</button>
+                  <button type="button" data-language="es" lang="es" aria-pressed="false">Español</button>
+                  <span class="segment-indicator" aria-hidden="true"></span>
+                </div>
               </div>
               <div class="settings-row" data-local-only>
-                <div class="settings-text"><label class="settings-title" for="theme-select"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></label></div>
-                <span class="select-control">
-                  <select id="theme-select" disabled>
-                    <option value="system" data-text="systemAuto">Automatic (follows this device)</option>
-                    <option value="light" data-text="light">Light</option>
-                    <option value="dark" data-text="dark">Dark</option>
-                  </select><i data-lucide="chevron-down"></i>
-                </span>
+                <div class="settings-text"><p class="settings-title" id="settings-appearance-label"><i data-lucide="contrast"></i><span data-text="appearance">Appearance</span></p></div>
+                <div class="segments segment-icons" role="group" aria-labelledby="settings-appearance-label">
+                  <button type="button" data-theme-choice="light" aria-pressed="false"><i data-lucide="sun"></i><span data-text="light">Light</span></button>
+                  <button type="button" data-theme-choice="system" aria-pressed="true"><i data-lucide="monitor"></i><span data-text="system">System</span></button>
+                  <button type="button" data-theme-choice="dark" aria-pressed="false"><i data-lucide="moon"></i><span data-text="dark">Dark</span></button>
+                  <span class="segment-indicator" aria-hidden="true"></span>
+                </div>
+              </div>
+              <div class="settings-row" id="glass-level-setting" data-local-only>
+                <div class="settings-text">
+                  <p class="settings-title" id="glass-level-label"><i data-lucide="layers"></i><span data-text="glassLevel">Transparency</span></p>
+                  <p class="settings-switch-description" id="glass-level-description" data-text="glassLevelDescription">How much of what is behind the window shows through.</p>
+                </div>
+                <div class="segments" role="group" aria-labelledby="glass-level-label" aria-describedby="glass-level-description">
+                  <button type="button" data-glass-level="clear" aria-pressed="false" data-text="glassClear">Clear</button>
+                  <button type="button" data-glass-level="balanced" aria-pressed="true" data-text="glassBalanced">Balanced</button>
+                  <button type="button" data-glass-level="solid" aria-pressed="false" data-text="glassSolid">Solid</button>
+                  <span class="segment-indicator" aria-hidden="true"></span>
+                </div>
               </div>
               <div class="settings-row" id="login-launch-setting" hidden>
                 <div class="settings-text">
@@ -440,7 +451,7 @@
               </div>
               <div class="collapse settings-fold" id="notification-permission" inert>
                 <div>
-                  <div class="notification-permission" id="notification-permission-box" role="status">
+                  <div class="notification-permission notice-wash" id="notification-permission-box" role="status">
                     <i data-lucide="triangle-alert"></i>
                     <span id="notification-permission-text"></span>
                     <button type="button" class="access-action" id="notification-permission-action"></button>

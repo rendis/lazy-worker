@@ -350,11 +350,6 @@
 .meetings-label-line { display: flex; align-items: center; gap: 6px; }
 .meetings-label-line .option-info { display: inline-grid; }
 /* A notice is thin and quiet: a light amber wash, no border, and its way forward as a secondary button. */
-.meetings-readiness { display: flex; align-items: center; gap: var(--space-s); min-height: 36px; padding: 4px 6px 4px var(--space-m); border-radius: var(--radius-m, 10px); background: var(--pending-panel); color: var(--text); }
-.meetings-readiness .access-action { padding-block: 5px; }
-.meetings-readiness > span { flex: 1 1 0; min-width: 0; font-weight: 600; }
-.meetings-readiness .lucide { flex: none; width: 16px; height: 16px; color: var(--pending-color); }
-.meetings-readiness .access-action .lucide { color: currentColor; }
 
 /* The settings button of Meetings opens the group of the tool, apart from Record. Pressed, it takes a light ink tint:
    solid ink means the selection and the primary action, never a toggle. */
