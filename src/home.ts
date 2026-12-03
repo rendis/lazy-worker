@@ -113,8 +113,10 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
   function empty(text: Message, action?: { words: Message; icon: string; go?: string; id?: string }): HTMLElement {
     const line = h("div", { class: "home-empty" }, h("span", {}, t(text)));
     if (action) {
-      line.append(h("button", { type: "button", class: "access-action outline home-link", "data-go": action.go, id: action.id },
-        icon(action.icon), h("span", {}, t(action.words))));
+      // Record is one component everywhere: its empty dotted ring, never an icon of its own.
+      const record = action.icon === "record";
+      line.append(h("button", { type: "button", class: `access-action outline home-link${record ? " record-button" : ""}`, "data-go": action.go, id: action.id },
+        record ? h("span", { class: "record-dot", "aria-hidden": "true" }) : icon(action.icon), h("span", {}, t(action.words))));
     }
     return line;
   }
@@ -135,7 +137,7 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
     }
     const recent = [...meetings].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT);
     if (!recent.length) {
-      fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings", { words: "homeRecord", icon: "circle", id: "home-record-empty" })]);
+      fill(box, `none:${t("homeNoMeetings")}`, () => [empty("homeNoMeetings", { words: "homeRecord", icon: "record", id: "home-record-empty" })]);
       return;
     }
     const words = { today: t("homeToday"), yesterday: t("homeYesterday") };

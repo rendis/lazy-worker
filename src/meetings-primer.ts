@@ -64,7 +64,7 @@ export function mountPrimer(host: PrimerHost) {
   const next = h("button", { type: "button", class: "access-action" }, h("span"));
   const nextTip = h("span", { class: "tip primer-next-tip" }, next);
   const done = h("button", { type: "button", class: "access-action outline" }, bind(h("span"), "primerDone"));
-  const record = h("button", { type: "button", class: "access-action primer-record" }, icon("circle"), bind(h("span"), "primerRecord"));
+  const record = h("button", { type: "button", class: "access-action outline record-button primer-record" }, h("span", { class: "record-dot", "aria-hidden": "true" }), bind(h("span"), "primerRecord"));
   const recordTip = h("span", { class: "tip primer-next-tip" }, record);
   // Why Continuar waits, in the foot where it can be read: a disabled button never explains itself.
   const reason = h("span", { class: "setting-note primer-reason", role: "status" });

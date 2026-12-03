@@ -399,7 +399,8 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 32px;
+  /* A fixed height: a row that stretches its items never makes one action taller than the others. */
+  height: 32px;
   padding: 0 13px;
   border: 1px solid transparent;
   border-radius: 9px;
