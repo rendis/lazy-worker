@@ -44,20 +44,21 @@ async function playwright() {
 
 /** Web storage in the sources of the meeting views: file, number of calls, and what they keep (never meeting content). */
 const STORAGE_USES = {
-  "meeting-library.ts": 2, // folder ids, fold state, sort key, side column open and its width (a number)
-  "meeting-document.ts": 2, // the width of the transcript panel, a number (read and write)
-  "meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
-  "meeting-view.ts": 4, // the split between the columns (a number) and whether the name hint was seen ("1")
-  "meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
-  "meetings.ts": 2, // which Intelligence sections are folded (section ids and flags)
+  "meetings/meeting-library.ts": 2, // folder ids, fold state, sort key, side column open and its width (a number)
+  "meetings/meeting-document.ts": 2, // the width of the transcript panel, a number (read and write)
+  "meetings/meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
+  "meetings/meeting-view.ts": 4, // the split between the columns (a number) and whether the name hint was seen ("1")
+  "meetings/meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
+  "meetings/meetings.ts": 2, // which Intelligence sections are folded (section ids and flags)
 };
 const STORAGE_API = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.(open|match))\b/g;
 
 function checkStorageUses() {
   const problems = [];
   const src = join(root, "src");
-  for (const name of readdirSync(src)) {
-    if (!/^(meeting|meetings|floating)[-.\w]*\.ts$/.test(name)) continue;
+  const names = [...readdirSync(join(src, "meetings")).map(name => `meetings/${name}`), ...readdirSync(join(src, "bridge")).map(name => `bridge/${name}`)];
+  for (const name of names) {
+    if (!/^(meetings\/[\w.-]+|bridge\/meeting[-\w]*)\.ts$/.test(name) || name.endsWith(".test.ts")) continue;
     const text = readFileSync(join(src, name), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
     const uses = [...text.matchAll(STORAGE_API)].map(match => match[0]);
     const allowed = STORAGE_USES[name] ?? 0;

@@ -1,0 +1,681 @@
+/**
+ * The component library of the interface. Every button, notice, field, switch, choice, row and empty state of a view
+ * is built here, and only here: a view composes these and never builds one of them by hand
+ * (`npm run check:ui`, scripts/check-ui.mjs, refuses it). A piece that is missing is added here, with its one CSS
+ * class, and then used everywhere. Larger pieces have their own module and are listed in AGENTS.md ("Building views"):
+ * `tabset` (tabs.ts), `card` (cards.ts), `mountWindow` (windows.ts), `collapse`, `note` and `disclosure` (dom.ts).
+ *
+ * Words: a `label` is a string, or a node from `bind` when the words follow the language.
+ *
+ * Pages: index.html writes none of these pieces. It leaves a slot, `<tag data-ui="builder" data-ui-...>`, or for a window
+ * `<template data-ui="window" id="...-window">`, and `mountUi` (the first call of main.ts) replaces each slot with what its
+ * builder makes. A slot keeps its `id`, its `class` and every other attribute (`data-label`, `aria-*`, `hidden`, `disabled`),
+ * which go to the piece it becomes; `data-ui-*` attributes are the options of the builder, and words are `data-ui-words`
+ * (a key of `messages`, which main.ts keeps in the language), or the text of the slot where no key exists.
+ */
+import { disclosureTrigger, h, icon, type Child } from "./dom";
+import { messages, type Message } from "../i18n/messages";
+
+export type Label = string | HTMLElement;
+type Attributes = Record<string, string | boolean | undefined>;
+
+function words(label: Label | undefined): Child {
+  if (label === undefined) return undefined;
+  return typeof label === "string" ? h("span", {}, label) : label;
+}
+
+function classes(...names: (string | false | undefined)[]): string {
+  return names.filter(Boolean).join(" ");
+}
+
+// --- Buttons ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The one action button (`.access-action`, devices.css): 32 px, 9 px corners. `primary` is the teal action a place
+ * leads to (one per place); `secondary` is outlined and is every other action; `danger` is outlined in the warning
+ * color and is the yes of every destructive action. An icon, when given, comes first.
+ */
+export function actionButton(options: {
+  label?: Label | Child[];
+  icon?: string;
+  /** An icon after the words, such as an arrow that leads on. */
+  trailing?: string;
+  tone?: "primary" | "secondary" | "danger";
+  type?: "button" | "submit";
+  class?: string;
+  attributes?: Attributes;
+  onClick?: (event: MouseEvent) => void;
+}): HTMLButtonElement {
+  const button = h("button", {
+    type: options.type ?? "button",
+    class: classes("access-action", options.tone !== "primary" && "outline", options.tone === "danger" && "danger", options.class),
+    ...options.attributes,
+  }, options.icon ? icon(options.icon) : undefined, ...(Array.isArray(options.label) ? options.label : [words(options.label)]),
+  options.trailing ? icon(options.trailing) : undefined);
+  if (options.onClick) button.addEventListener("click", options.onClick);
+  return button;
+}
+
+/** Changes the tone of an `actionButton` that is on the page: the forward action of a flow is primary only while nothing blocks it. */
+export function setTone(button: HTMLElement, tone: "primary" | "secondary"): void {
+  button.classList.toggle("outline", tone !== "primary");
+}
+
+/** A link inside a sentence (`.text-link`): underlined words, never a way to run a command. `danger` is for a destructive one. */
+export function textLink(options: { label: Label | Child[]; tone?: "danger"; class?: string; attributes?: Attributes; onClick?: (event: MouseEvent) => void }): HTMLButtonElement {
+  const link = h("button", { type: "button", class: classes("text-link", options.tone === "danger" && "danger-link", options.class), ...options.attributes },
+    ...(Array.isArray(options.label) ? options.label : [words(options.label)]));
+  if (options.onClick) link.addEventListener("click", options.onClick);
+  return link;
+}
+
+/**
+ * A tip around its content (`.tip`): `text` shows on hover and keyboard focus, or `textKey` (a message key that main.ts
+ * translates and keeps in the language). Put any element in it; a disabled button needs it to say why it is off.
+ */
+export function tip(options: { as?: "span" | "div"; text?: string; textKey?: Message; class?: string; attributes?: Attributes }, ...children: Child[]): HTMLElement {
+  return h(options.as ?? "span", { class: classes("tip", options.class), "data-tip": options.text, "data-tip-text": options.textKey, ...options.attributes }, ...children);
+}
+
+/** The sliding pill of a `segments` group or of a tab bar (`.segment-indicator`), which segments.ts places. */
+export function segmentIndicator(): HTMLElement {
+  return h("span", { class: "segment-indicator", "aria-hidden": "true" });
+}
+
+/** Gives an element that exists already its tip, or takes it away: its `data-tip` is set where its words change. */
+export function setTip(node: HTMLElement, on: boolean): void {
+  node.classList.toggle("tip", on);
+}
+
+/**
+ * The "i" that explains an option (`.option-info`): its words show as a tip on hover and keyboard focus. Give `text`, or
+ * `textKey` (a message key that main.ts translates and keeps in the language). `glyph` changes the icon.
+ */
+export function infoTip(options: { text?: string; textKey?: string; glyph?: string; class?: string; attributes?: Attributes } = {}): HTMLElement {
+  return h("span", {
+    class: classes("tip option-info", options.class), tabindex: "0", role: "img",
+    "data-tip": options.text, "aria-label": options.text, "data-tip-text": options.textKey, ...options.attributes,
+  }, icon(options.glyph ?? "info"));
+}
+
+/**
+ * One question asked where the action started (`.confirm-inline`): the question, the verb of the action as a danger
+ * button, and Cancel. Nothing else of the row moves; the caller shows and hides `root`. Escape in it answers no.
+ */
+export function confirmInline(options: {
+  question: Label; yes: Label; no?: Label; onYes?: () => void; onNo?: () => void; hidden?: boolean; class?: string;
+  yesAttributes?: Attributes; noAttributes?: Attributes;
+  /** `danger` (the default) is for what cannot be undone; `primary` is for a question about something safe, such as an export. */
+  tone?: "danger" | "primary";
+}): { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement } {
+  const question = typeof options.question === "string" ? h("span", { class: "setting-note" }, options.question) : options.question;
+  question.classList.add("setting-note");
+  question.setAttribute("role", "alert");
+  const yes = actionButton({ tone: options.tone ?? "danger", label: options.yes, onClick: options.onYes, attributes: options.yesAttributes });
+  const no = actionButton({
+    label: options.no ?? h("span", { "data-text": "cancel" }, messages.en.cancel), onClick: options.onNo, attributes: options.noAttributes,
+  });
+  const root = h("div", { class: classes("confirm-inline", options.class), hidden: options.hidden }, question, yes, no);
+  root.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !options.onNo) return;
+    event.stopPropagation();
+    options.onNo();
+  });
+  return { root, question, yes, no };
+}
+
+/** A tool's status in words (`.status`, with its dot): `data-mode` says off, manual or another state, and the caller sets the words. */
+export function statusLabel(options: { class?: string; attributes?: Attributes } = {}): HTMLElement {
+  return h("span", { class: classes("status", options.class), "data-mode": "off", role: "status", ...options.attributes }, "Off");
+}
+
+/** The status as its dot alone (`.status-dot`), with its word as a tip: the header of a tool, where a word would read as a label. */
+export function statusDot(options: { attributes?: Attributes } = {}): HTMLElement {
+  return statusLabel({ class: "tip status-dot", attributes: { tabindex: "0", ...options.attributes } });
+}
+
+/**
+ * The power button of a tool, a card or a server (`.power`): a switch that stays recessed in teal while on. `busy` adds
+ * the spinner that takes the place of the power mark while a change runs. `route` is the small size of a route list, and `header` the size of a view header.
+ */
+export function powerButton(options: { label?: string; labelledBy?: string; size?: "route" | "header"; busy?: boolean; attributes?: Attributes; onClick?: (event: MouseEvent) => void } = {}): HTMLButtonElement {
+  const button = h("button", {
+    type: "button", class: options.size === "route" ? "power route-power" : options.size === "header" ? "power" : "power catalog-power", role: "switch", "aria-checked": "false",
+    "aria-label": options.label, "aria-labelledby": options.labelledBy, ...options.attributes,
+  }, icon("power"), options.busy && icon("loader-circle"));
+  if (options.onClick) button.addEventListener("click", options.onClick);
+  return button;
+}
+
+/**
+ * The Quick start switch of a tool (`.switch.catalog-switch`): `labelledBy` names the word and the tool it belongs to,
+ * and `hint` is what its tip says. Give `input` to adopt one that is made already. The input is returned to be wired.
+ */
+export function quickStartSwitch(options: { labelledBy?: string; hint?: string; attributes?: Attributes; input?: HTMLInputElement }): { root: HTMLLabelElement; input: HTMLInputElement } {
+  const input = options.input ?? h("input", { type: "checkbox", role: "switch", disabled: true, ...options.attributes });
+  if (options.labelledBy) {
+    input.removeAttribute("aria-label");
+    input.setAttribute("aria-labelledby", options.labelledBy);
+  }
+  return { input, root: h("label", { class: "switch catalog-switch", "data-quick-start-hint": options.hint ?? "" }, input, h("span", { "aria-hidden": "true" })) };
+}
+
+/**
+ * A button that copies text (`.icon-button`, icon only): `copy` does the copying through the app's pasteboard, and the icon
+ * turns into a check for a moment when it worked. `onError` gets a failure. `label` is the tip, "Copy the ...".
+ */
+export function copyButton(options: {
+  label: string; copy: () => Promise<unknown>; onError?: (error: unknown) => void; class?: string; attributes?: Attributes;
+  /** What the tip says for a moment after the copy ("Copied"). */
+  copied?: string;
+}): ReturnType<typeof iconButton> {
+  let timer: number | undefined;
+  let label = options.label;
+  const made = iconButton({ icon: "copy", label, class: classes("copy-button", options.class), attributes: options.attributes });
+  made.button.append(icon("check"));
+  made.button.addEventListener("click", () => {
+    void options.copy().then(() => {
+      made.button.setAttribute("data-copied", "");
+      if (options.copied) made.setLabel(options.copied);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        made.button.removeAttribute("data-copied");
+        made.setLabel(label);
+      }, 1400);
+    }).catch(error => options.onError?.(error));
+  });
+  return { ...made, setLabel(text: string): void { label = text; made.setLabel(text); } };
+}
+
+/** A small option you press (`.chip`): an icon, words, and an icon at the end when given. */
+export function chip(options: { label: Label; icon?: string | HTMLElement; trailing?: string; class?: string; attributes?: Attributes; onClick?: (event: MouseEvent) => void }): HTMLButtonElement {
+  const button = h("button", { type: "button", class: classes("chip", options.class), ...options.attributes },
+    typeof options.icon === "string" ? icon(options.icon) : options.icon, words(options.label), options.trailing ? icon(options.trailing) : undefined);
+  if (options.onClick) button.addEventListener("click", options.onClick);
+  return button;
+}
+
+/** The number at the end of a line of a list (`.count-badge`). An empty text shows nothing. */
+export function countBadge(text = "", options: { class?: string } = {}): HTMLElement {
+  return h("span", { class: classes("count-badge", options.class) }, text);
+}
+
+/**
+ * Record, wherever a recording can start: an outlined action with an empty dotted ring (`.record-dot`) that fills under
+ * a hover and a press, and, while `aria-pressed` is true, a red fill and the square of Stop (meetings.css).
+ */
+export function recordButton(options: { label: Label; class?: string; attributes?: Attributes; onClick?: (event: MouseEvent) => void }): HTMLButtonElement {
+  const button = h("button", { type: "button", class: classes("access-action outline record-button", options.class), ...options.attributes },
+    h("span", { class: "record-dot", "aria-hidden": "true" }), icon("square"), words(options.label));
+  if (options.onClick) button.addEventListener("click", options.onClick);
+  return button;
+}
+
+/**
+ * A button with an icon only (`.icon-button`): its words are its accessible name and its tip, which shows on hover and
+ * keyboard focus. `root` is what goes in the page (the tip around the button). Pass `tip: false` only where another
+ * element already shows the words.
+ */
+export function iconButton(options: {
+  /** A Lucide name, or a node of its own such as a brand mark. */
+  icon: string | HTMLElement;
+  label: string;
+  class?: string;
+  attributes?: Attributes;
+  tip?: boolean;
+  onClick?: (event: MouseEvent) => void;
+}): Explained & { setLabel(text: string): void } {
+  const button = h("button", { type: "button", class: classes("icon-button", options.class), "aria-label": options.label, ...options.attributes },
+    typeof options.icon === "string" ? icon(options.icon) : options.icon);
+  if (options.onClick) button.addEventListener("click", options.onClick);
+  if (options.tip === false) {
+    return { button, root: button, setLabel: text => button.setAttribute("aria-label", text), disable: off => { button.disabled = off !== undefined; } };
+  }
+  const explained = withReason(button, options.label);
+  return {
+    ...explained,
+    setLabel(text: string): void {
+      button.setAttribute("aria-label", text);
+      explained.rename(text);
+    },
+  };
+}
+
+/** A button in its tip (`root`), whose tip gives its name, or, while it is off, the reason why. */
+export type Explained = {
+  button: HTMLButtonElement;
+  root: HTMLElement;
+  /** Turns the button off with `reason` as its tip, or back on (no reason) with its name. */
+  disable(reason: string | undefined, name?: string): void;
+};
+
+/**
+ * Puts a button in a tip that says its name, and, while it is off, why: the wrapper carries the tip, because a disabled
+ * button shows none. Use it for any button that can be off for a reason the person should read.
+ */
+export function withReason(button: HTMLButtonElement, label: string): Explained & { rename(text: string): void } {
+  const root = tip({ text: label }, button);
+  let name = label;
+  let reason: string | undefined;
+  const draw = (): void => { if (root.dataset.tip !== (reason ?? name)) root.dataset.tip = reason ?? name; };
+  return {
+    button,
+    root,
+    disable(why: string | undefined, newName?: string): void {
+      if (newName !== undefined) name = newName;
+      reason = why;
+      const off = why !== undefined;
+      if (button.disabled !== off) button.disabled = off;
+      draw();
+    },
+    rename(text: string): void {
+      name = text;
+      draw();
+    },
+  };
+}
+
+// --- Notices ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The notice of a place (`.notice-wash`, style.css): a thin wash inside the pane it concerns, its icon at the start, one
+ * line of words, and its way forward at the end. `warning` is for what can do harm.
+ */
+export function notice(options: { text: Label; icon?: string; action?: HTMLElement; tone?: "pending" | "warning"; class?: string; role?: "status" | "alert"; attributes?: Attributes }): HTMLElement {
+  return h("div", {
+    class: classes("notice-wash", options.class), role: options.role ?? "status",
+    "data-tone": options.tone === "warning" ? "warning" : undefined, ...options.attributes,
+  }, icon(options.icon ?? "triangle-alert"), words(options.text), options.action);
+}
+
+/**
+ * What a place shows while it has nothing yet (`.empty-state`, style.css): an icon, a title, one sentence that says why,
+ * and at most the one action that changes it. When the header of the view already offers that action, give none.
+ */
+export function emptyState(options: { icon: string; title: Label; text?: Label; action?: HTMLElement; /** More below the action, for a place that asks for something, such as the locked vault. */ more?: Child[]; class?: string; attributes?: Attributes }): HTMLElement {
+  return h("div", { class: classes("empty-state", options.class), ...options.attributes }, icon(options.icon),
+    typeof options.title === "string" ? h("h2", {}, options.title) : options.title,
+    options.text === undefined ? undefined : typeof options.text === "string" ? h("p", { class: "setting-note" }, options.text) : options.text,
+    options.action, ...(options.more ?? []));
+}
+
+/**
+ * The title that a summary proposes (`.suggest-bar`, style.css): a sparkle, the proposal, and its Accept and Edit. The person
+ * answers; nothing renames a meeting by itself. `before` goes between the proposal and the buttons (the field that Edit asks
+ * in place), `after` at the end (its Save).
+ */
+export function suggestionBar(options: { accept: Label; edit: Label; before?: Child[]; after?: Child[]; class?: string }): {
+  root: HTMLElement; text: HTMLElement; accept: HTMLButtonElement; edit: HTMLButtonElement;
+} {
+  const text = h("span", { class: "suggest-text" });
+  const accept = actionButton({ icon: "check", label: options.accept, tone: "primary" });
+  const edit = actionButton({ icon: "pencil", label: options.edit });
+  const root = h("div", { class: classes("suggest-bar", options.class), role: "status" }, icon("sparkles"), text, ...(options.before ?? []), accept, edit, ...(options.after ?? []));
+  return { root, text, accept, edit };
+}
+
+// --- Fields and controls -------------------------------------------------------------------------------------------------
+
+/** A text field (`.field`): an input, or a text area with `rows`. */
+export function textField(options: { attributes?: Attributes; class?: string; rows?: number }): HTMLInputElement | HTMLTextAreaElement {
+  const attributes = { class: classes("field", options.class), autocomplete: "off", spellcheck: "false", ...options.attributes };
+  return options.rows ? h("textarea", { rows: String(options.rows), ...attributes }) : h("input", { type: "text", ...attributes });
+}
+
+/** A native menu in the look of a field (`.field`). */
+export function selectField(options: { class?: string; attributes?: Attributes; choices?: { value: string; label: Label }[] }): HTMLSelectElement {
+  const select = h("select", { class: classes("field", options.class), ...options.attributes });
+  for (const choice of options.choices ?? []) {
+    select.append(h("option", { value: choice.value }, typeof choice.label === "string" ? choice.label : choice.label.textContent ?? ""));
+  }
+  return select;
+}
+
+/** An on/off switch (`.switch`): `input` is the checkbox, `root` what goes in the page. */
+export function switchControl(options: { attributes?: Attributes; class?: string; /** Attributes of `root`, such as the Quick start hint. */ root?: Attributes } = {}): { root: HTMLElement; input: HTMLInputElement } {
+  const input = h("input", { type: "checkbox", switch: true, role: "switch", ...options.attributes });
+  return { input, root: h("span", { class: classes("switch", options.class), ...options.root }, input, h("span", { "aria-hidden": "true" })) };
+}
+
+/** One option of `segments`: its value, its words (a label, or several nodes), an icon, and a class or attributes of its own, such as a tip. */
+export type SegmentChoice = { value: string; /** Shows a tip, whose words the caller sets in `data-tip`. */ tip?: boolean; label: Label | Child[]; icon?: string; class?: string; attributes?: Attributes; /** Attributes of the radio input of a `radio` group. */ input?: Attributes };
+
+function segmentOption(options: { name: string; radio?: string }, choice: SegmentChoice): HTMLElement {
+  const content = [choice.icon ? icon(choice.icon) : undefined, ...(Array.isArray(choice.label) ? choice.label : [words(choice.label)])];
+  if (options.radio) {
+    return h("label", { class: classes(choice.tip && "tip", choice.class) || undefined, ...choice.attributes },
+      h("input", { type: "radio", name: options.radio, value: choice.value, ...choice.input }), h("span", {}, ...content));
+  }
+  return h("button", { type: "button", class: classes(choice.tip && "tip", choice.class) || undefined, [`data-${options.name}`]: choice.value, "aria-pressed": "false", ...choice.attributes }, ...content);
+}
+
+/**
+ * An exclusive choice (`.segments`, its pill placed by segments.ts). Each option is a button with its value in
+ * `data-<name>`, or a radio when `radio` names the group. `icons` shows the icon of each option beside its words.
+ * Give every option in `choices`; a list that changes with the data is set again with `fillSegments`.
+ */
+export function segments(options: SegmentsOptions & { choices: SegmentChoice[] }): HTMLElement {
+  const group = segmentsGroup(options);
+  fillSegments(group, options, options.choices);
+  return group;
+}
+
+type SegmentsOptions = {
+  name: string;
+  label?: string;
+  labelledBy?: string;
+  radio?: string;
+  icons?: boolean;
+  fit?: boolean;
+  class?: string;
+  /** Any other attribute of the group, such as `data-selection` or `aria-describedby`. */
+  attributes?: Attributes;
+};
+
+/** An empty `segments` group, for a list of options that comes with the data. Fill it with `fillSegments`. */
+export function segmentsGroup(options: SegmentsOptions): HTMLElement {
+  return h("div", {
+    class: classes("segments", options.icons && "segment-icons", options.radio && "radio-segments", options.class),
+    role: options.radio ? "radiogroup" : "group", "aria-label": options.label, "aria-labelledby": options.labelledBy, "data-fit": options.fit,
+    ...options.attributes,
+  });
+}
+
+/** Sets the options of a `segments` group again, with its pill. */
+export function fillSegments(group: HTMLElement, options: { name: string; radio?: string }, choices: SegmentChoice[]): void {
+  group.replaceChildren(...choices.map(choice => segmentOption(options, choice)), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+}
+
+// --- Rows ------------------------------------------------------------------------------------------------------------
+
+/** A title with its note under it (`.option-text`): the words of a row or a choice card. */
+export function textBlock(label: Label, note?: Label | Child, options: { plain?: boolean } = {}): HTMLElement {
+  const title = typeof label === "string" ? h("span", {}, label) : label;
+  if (!options.plain) title.classList.add("setting-label");
+  const under = typeof note === "string" ? h("span", { class: "setting-note" }, note) : note;
+  return h("span", { class: "option-text" }, title, under);
+}
+
+/**
+ * A line of settings in a tool (`.setting-row`): its icon, its label, a `note` under the label when given (the two in
+ * `.option-text`), and its control at the end. `icon` is a name, a node of its own (a brand mark), or nothing, which
+ * keeps its place empty so the words line up. A `label` element row (`as: "label"`) lets a click on the words reach
+ * the control; a `button` row (`as: "button"`) is a whole line that does one thing, such as adding an item. `plain` keeps a label node as it is, for words that are not a title (a total, a status line).
+ */
+export function settingRow(options: {
+  icon?: string | HTMLElement;
+  label: Label;
+  note?: Label | Child;
+  control?: Child | Child[];
+  class?: string;
+  as?: "div" | "label" | "button";
+  plain?: boolean;
+  attributes?: Attributes;
+}): HTMLElement {
+  const lead = typeof options.icon === "string" ? icon(options.icon) : options.icon ?? h("span", { "aria-hidden": "true" });
+  let text: HTMLElement;
+  if (options.note === undefined) {
+    text = typeof options.label === "string" ? h("span", {}, options.label) : options.label;
+    if (!options.plain) text.classList.add("setting-label");
+  } else {
+    text = textBlock(options.label, options.note, { plain: options.plain });
+  }
+  const controls = Array.isArray(options.control) ? options.control : [options.control];
+  const tag = options.as ?? "div";
+  const attributes = { class: classes("setting-row", options.class), ...(tag === "button" ? { type: "button" } : {}), ...options.attributes };
+  return h(tag, attributes, lead, text, ...controls);
+}
+
+// --- Help, warnings, disclosure triggers and bulk actions ---------------------------------------------------------------
+
+/**
+ * A help button with its popover (`.help-button`, `.help-panel`): `root` holds both. The popover shows the `content` you
+ * give, or, with `clip`, a paragraph and the clip of the tool (`.help-clip`, a video that modules.ts plays while it
+ * shows). `mountTools` (modules.ts) wires every `[data-help-button]`, so a button built here needs nothing more.
+ */
+export function helpPopover(options: {
+  labelKey: Message; glyph?: string; class?: string; buttonClass?: string; panelClass?: string; panelId?: string; content?: Node[]; clip?: boolean;
+  attributes?: Attributes;
+}): { root: HTMLElement; button: HTMLButtonElement; panel: HTMLElement } {
+  const button = h("button", {
+    type: "button", class: classes("help-button", options.buttonClass), "data-help-button": true, "data-label": options.labelKey,
+    "aria-label": english(options.labelKey), "aria-expanded": "false", "aria-controls": options.panelId,
+  }, icon(options.glyph ?? "circle-help"));
+  const clip = options.clip ? [
+    h("p"),
+    h("button", { type: "button", class: "help-clip", "data-label": "enlargeClip", "aria-label": messages.en.enlargeClip, "aria-pressed": "false" },
+      h("video", { muted: true, loop: true, playsinline: true, preload: "none", tabindex: "-1" }), icon("maximize-2")),
+  ] : [];
+  const panel = h("div", { class: classes("popover help-panel", options.panelClass), id: options.panelId, "aria-hidden": "true", inert: true }, ...clip, ...(options.content ?? []));
+  return { root: h("div", { class: options.class, ...options.attributes }, button, panel), button, panel };
+}
+
+/**
+ * The warning that a feature waits for the Accessibility permission (`.permission-warning`): it opens the permission
+ * notice, and main.ts shows it (`hidden` is lifted) only while the permission is missing.
+ */
+export function permissionWarning(options: { feature: string; attributes?: Attributes }): HTMLButtonElement {
+  return h("button", {
+    type: "button", class: "permission-warning", "data-permission-warning": options.feature, "data-label": "showPermissionWarning",
+    "aria-label": messages.en.showPermissionWarning, "aria-controls": "permission-notice", "aria-expanded": "false", hidden: true, ...options.attributes,
+  }, icon("triangle-alert"));
+}
+
+/**
+ * The Quick start bulk actions (`.selected-action`): Start selected and Stop selected on one surface that crossfades
+ * between them (`updateQuickStartMode` in modules.ts sets `data-mode`). The one place that writes them.
+ */
+export function bulkActions(options: { class?: string; attributes?: Attributes } = {}): HTMLElement {
+  const action = (id: string, glyph: string, key: Message, hidden: boolean): HTMLButtonElement => h("button", {
+    id, class: "selected-action", type: "button", disabled: true, "aria-hidden": hidden ? "true" : undefined, tabindex: hidden ? "-1" : undefined,
+  }, icon(glyph), h("span", { "data-text": key }, english(key)));
+  return h("div", { class: options.class, "data-mode": "start", ...options.attributes },
+    action("start-selected", "power", "startSelected", false), action("stop-selected", "square", "stopSelected", true),
+    h("span", { class: "selected-action-surface", "aria-hidden": "true" }));
+}
+
+// --- Windows ---------------------------------------------------------------------------------------------------------
+
+/**
+ * A window over the view (`.log-overlay` with its `.log-window`), the only place that writes their markup. `id` is the
+ * overlay's, and the ids of the rest follow it (`<base>-title`, `<base>-close`, `<base>-back`, with `base` the id without
+ * "-window"). The header holds a `back` button when given, the icon, the title, `headerActions`, a divider when asked, and
+ * the close button; `body` follows, then `footer`. Open it with `mountWindow` (windows.ts), which takes `root` and `close`.
+ */
+export function windowShell(options: {
+  id: string;
+  /** Classes of the window itself, after `log-window`. */
+  class?: string;
+  /** Attributes of the window itself, such as `aria-describedby`. `role` and `aria-labelledby` are set here. */
+  attributes?: Attributes;
+  /** A Lucide name, or a node of its own that keeps its place for the page to fill. */
+  icon?: string | HTMLElement;
+  title?: string;
+  /** `data-text` of the title, so main.ts keeps it in the language. */
+  titleKey?: Message;
+  /** A line under the title (the heading then groups the two, in `headingClass`). */
+  subtitle?: HTMLElement;
+  headingClass?: string;
+  /** Wraps the title and `titleActions` in a row of this class. */
+  titleClass?: string;
+  titleActions?: Node[];
+  headerActions?: Node[];
+  divider?: boolean;
+  back?: { label: string; key?: Message };
+  /** No header at all: the window labels itself through its attributes. */
+  headerless?: boolean;
+  body?: Node[];
+  footer?: HTMLElement;
+}): { root: HTMLElement; section: HTMLElement } {
+  const base = options.id.replace(/-window$/, "");
+  const section = h("section", {
+    class: classes("log-window", options.class), role: "dialog", "aria-labelledby": options.headerless ? undefined : `${base}-title`, ...options.attributes,
+  });
+  if (!options.headerless) {
+    const title = h("h2", { id: `${base}-title`, "data-text": options.titleKey }, options.title ?? (options.titleKey ? english(options.titleKey) : undefined));
+    const heading = options.titleClass ? h("div", { class: options.titleClass }, title, ...(options.titleActions ?? [])) : title;
+    const lead = options.icon === undefined ? undefined : typeof options.icon === "string" ? icon(options.icon) : options.icon;
+    const back = options.back && iconButton({
+      icon: "arrow-left", label: options.back.label, tip: false, attributes: { id: `${base}-back`, "data-label": options.back.key, hidden: true },
+    }).button;
+    const close = iconButton({ icon: "x", label: messages.en.close, tip: false, attributes: { id: `${base}-close`, "data-label": "close" } }).button;
+    const grouped = options.subtitle ? h("div", { class: options.headingClass }, heading, options.subtitle) : heading;
+    section.append(h("header", {}, back, lead, grouped, ...(options.headerActions ?? []),
+      options.divider ? h("span", { class: "header-divider", "aria-hidden": "true" }) : undefined, close));
+  }
+  section.append(...(options.body ?? []), ...(options.footer ? [options.footer] : []));
+  return { root: h("div", { class: "log-overlay", id: options.id, inert: true }, section), section };
+}
+
+// --- Slots -----------------------------------------------------------------------------------------------------------
+
+const english = (key: string): string => (messages.en as Record<string, string>)[key] ?? "";
+const option = (node: Element, name: string): string | undefined => node.getAttribute(`data-ui-${name}`) ?? undefined;
+const flag = (node: Element, name: string): boolean => node.hasAttribute(`data-ui-${name}`);
+
+/** The attributes a slot keeps for the piece it becomes: all but its options, its class, and the names in `skip`. */
+function carried(slot: Element, ...skip: string[]): Attributes {
+  const kept: Attributes = {};
+  for (const { name, value } of slot.attributes) {
+    if (name === "data-ui" || name.startsWith("data-ui-") || name === "class" || skip.includes(name)) continue;
+    kept[name] = value;
+  }
+  return kept;
+}
+
+/** The words of a slot: a `data-text` span for its key, or the plain text it holds. */
+function wordsOf(slot: Element): Label | undefined {
+  const key = option(slot, "words");
+  const id = option(slot, "label-id");
+  if (key) return h("span", { id, "data-text": key }, english(key));
+  const text = slot.textContent?.trim();
+  return text ? (id ? h("span", { id }, text) : text) : undefined;
+}
+
+/** Elements only: a slot's content without the white space between its tags. */
+const elementsOf = (slot: Element): HTMLElement[] => [...slot.children].filter((child): child is HTMLElement => child instanceof HTMLElement);
+
+/** The label of a row: the words of its key, with its info tip when it has one. */
+function labelOf(slot: Element): HTMLElement | undefined {
+  const key = option(slot, "words");
+  if (!key) return undefined;
+  const target = option(slot, "for");
+  const label = h(target ? "label" : "span", { class: "setting-label", id: option(slot, "label-id"), for: target, "data-text": key }, english(key));
+  if (!slot.hasAttribute("data-ui-info")) return label;
+  const infoId = option(slot, "info-id");
+  return h("span", { class: "option-name" }, label, infoTip({ textKey: option(slot, "info") || undefined, attributes: infoId ? { id: infoId } : undefined }));
+}
+
+const SLOTS: Record<string, (slot: HTMLElement) => Node> = {
+  tip: slot => tip({ text: option(slot, "text"), textKey: option(slot, "text-key") as Message | undefined, class: slot.className || undefined, attributes: carried(slot) },
+    ...[...slot.childNodes].filter(node => node.nodeType !== Node.TEXT_NODE || node.textContent?.trim())),
+  help: slot => helpPopover({
+    labelKey: (slot.getAttribute("data-label") ?? "howItWorks") as Message, glyph: option(slot, "icon"), class: slot.className || undefined,
+    buttonClass: option(slot, "button-class"), panelClass: option(slot, "panel-class"), panelId: option(slot, "panel-id"), clip: flag(slot, "clip"),
+    content: elementsOf(slot), attributes: carried(slot, "data-label"),
+  }).root,
+  permissionWarning: slot => permissionWarning({ feature: option(slot, "feature") ?? "", attributes: carried(slot) }),
+  bulkActions: slot => bulkActions({ class: slot.className || undefined, attributes: carried(slot) }),
+  disclosureRow: slot => disclosureTrigger([
+    h("span", { class: "setting-label", "data-text": option(slot, "words") }, english(option(slot, "words") ?? "")),
+    h("span", { class: "setting-note", "data-text": option(slot, "note") }, english(option(slot, "note") ?? "")),
+  ], { attributes: carried(slot) }),
+  actionButton: slot => actionButton({
+    label: wordsOf(slot), icon: option(slot, "icon"), trailing: option(slot, "icon-end"), tone: (option(slot, "tone") ?? "primary") as "primary" | "secondary" | "danger",
+    class: slot.className || undefined, attributes: carried(slot),
+  }),
+  recordButton: slot => recordButton({ label: wordsOf(slot) ?? "", class: slot.className || undefined, attributes: carried(slot) }),
+  iconButton: slot => {
+    const glyphs = [...(option(slot, "icon")?.split(" ") ?? []).map(icon), ...elementsOf(slot)];
+    const key = slot.getAttribute("data-label");
+    const label = slot.getAttribute("aria-label") ?? (key ? english(key) : "");
+    const made = iconButton({ icon: glyphs[0] as HTMLElement, label, tip: flag(slot, "tip"), class: slot.className || undefined, attributes: carried(slot, "aria-label") });
+    if (!label) made.button.removeAttribute("aria-label");
+    made.button.append(...glyphs.slice(1));
+    return made.root;
+  },
+  infoTip: slot => infoTip({ textKey: option(slot, "text"), class: slot.className || undefined, attributes: carried(slot) }),
+  field: slot => textField({ class: slot.className || undefined, attributes: carried(slot) }),
+  statusDot: slot => statusDot({ attributes: carried(slot) }),
+  powerButton: slot => powerButton({ size: "header", attributes: carried(slot) }),
+  switch: slot => {
+    const hint = slot.getAttribute("data-quick-start-hint");
+    return switchControl({
+      class: slot.className || undefined, attributes: carried(slot, "data-quick-start-hint"), root: hint === null ? undefined : { "data-quick-start-hint": hint },
+    }).root;
+  },
+  segments: slot => segments({
+    name: option(slot, "name") ?? "", radio: option(slot, "radio"), icons: flag(slot, "icons"), fit: flag(slot, "fit"),
+    class: slot.className || undefined, attributes: carried(slot),
+    choices: elementsOf(slot).filter(choice => choice.hasAttribute("data-ui-choice")).map(choice => ({
+      value: option(choice, "value") ?? "", label: wordsOf(choice) ?? "", icon: option(choice, "icon"), class: choice.className || undefined,
+      attributes: carried(choice, "checked"), input: choice.hasAttribute("checked") ? { checked: true } : undefined,
+    })),
+  }),
+  settingRow: slot => {
+    const kids = elementsOf(slot);
+    const partOf = (name: string): HTMLElement | undefined => kids.find(kid => kid.getAttribute("data-ui-part") === name);
+    const [lead, own, aside] = [partOf("lead"), partOf("label"), partOf("note")];
+    const noteKey = option(slot, "note");
+    aside?.classList.add("setting-note");
+    for (const kid of [lead, own, aside]) kid?.removeAttribute("data-ui-part");
+    return settingRow({
+      icon: lead ?? option(slot, "icon"), label: own ?? labelOf(slot) ?? "",
+      note: noteKey ? h("span", { class: "setting-note", id: option(slot, "note-id"), "data-text": noteKey }, english(noteKey)) : aside,
+      as: option(slot, "as") as "label" | undefined, plain: flag(slot, "plain") || slot.hasAttribute("data-ui-info") || own !== undefined,
+      class: slot.className || undefined, attributes: carried(slot), control: kids.filter(kid => kid !== lead && kid !== own && kid !== aside),
+    });
+  },
+  notice: slot => {
+    const [text, action] = elementsOf(slot);
+    return notice({
+      text: text ?? "", icon: option(slot, "icon"), action, tone: option(slot, "tone") as "warning" | undefined,
+      class: slot.className || undefined, role: slot.getAttribute("role") === "alert" ? "alert" : undefined, attributes: carried(slot, "role"),
+    });
+  },
+};
+
+/** What a `<template data-ui="window">` becomes: its attributes and its marked children shape the shell, the rest is the body. */
+function windowOf(template: HTMLTemplateElement): HTMLElement {
+  const content = [...template.content.cloneNode(true).childNodes];
+  const take = (name: string): HTMLElement[] => {
+    const found = content.filter((node): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute(`data-ui-${name}`));
+    for (const node of found) {
+      node.removeAttribute(`data-ui-${name}`);
+      content.splice(content.indexOf(node), 1);
+    }
+    return found;
+  };
+  const headerActions = take("header");
+  const titleActions = take("title-extra");
+  const [subtitle] = take("subtitle");
+  const [footer] = take("footer");
+  const iconId = option(template, "icon-id");
+  return windowShell({
+    id: template.id, class: template.className || undefined, attributes: carried(template, "id"),
+    icon: iconId ? h("span", { class: option(template, "icon-class"), id: iconId }) : option(template, "icon"),
+    titleKey: option(template, "title") as Message | undefined, title: option(template, "title-text"),
+    subtitle, headingClass: option(template, "heading-class"), titleClass: option(template, "title-class"), titleActions, headerActions,
+    divider: flag(template, "divider"), headerless: flag(template, "headerless"), back: flag(template, "back") ? { label: english("back"), key: "back" } : undefined,
+    body: content.filter(node => node.nodeType !== Node.TEXT_NODE || node.textContent?.trim()), footer,
+  }).root;
+}
+
+/** Replaces each slot below `root` with its builder's piece, the innermost first, so a slot that holds others reads them built. */
+function mountSlots(root: ParentNode): void {
+  for (const slot of [...root.querySelectorAll<HTMLElement>("[data-ui]")].reverse()) {
+    const builder = SLOTS[slot.dataset.ui ?? ""];
+    if (!builder) throw new Error(`No builder for the slot "${slot.dataset.ui}"`);
+    slot.replaceWith(builder(slot));
+  }
+}
+
+/**
+ * Builds every piece that a page leaves as a slot. Run it first, before anything looks for an id: windows first (their
+ * bodies hold slots too), then the slots of the page and of its templates.
+ */
+export function mountUi(root: Document = document): void {
+  for (const template of root.querySelectorAll<HTMLTemplateElement>('template[data-ui="window"]')) template.replaceWith(windowOf(template));
+  for (const template of root.querySelectorAll<HTMLTemplateElement>("template:not([data-ui])")) mountSlots(template.content);
+  mountSlots(root);
+}

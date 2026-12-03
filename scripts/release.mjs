@@ -177,8 +177,8 @@ if (dryRun) {
 }
 
 // The panel shows the changes of each release from this file.
-if (!read("src/changelog.ts").includes(`version: "${version}"`)) {
-  const missing = `src/changelog.ts has no entry for ${version}`;
+if (!read("src/app/changelog.ts").includes(`version: "${version}"`)) {
+  const missing = `src/app/changelog.ts has no entry for ${version}`;
   if (dryRun) console.log(`Note: ${missing}. A release needs one.`);
   else fail(`${missing}. Add its changes in English and Spanish first.`);
 }

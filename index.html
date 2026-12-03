@@ -46,7 +46,7 @@
           <button class="nav-button" type="button" data-view="tools">
             <i data-lucide="house"></i><span data-text="home">Home</span>
           </button>
-          <!-- Shows only while a meeting records, under Meetings (src/home.ts). -->
+          <!-- Shows only while a meeting records, under Meetings (src/home/home.ts). -->
           <button class="nav-button live-nav" id="live-nav" type="button" hidden>
             <i data-lucide="mic"></i><span data-text="liveNav">In progress</span><span class="live-nav-dot" aria-hidden="true"></span>
           </button>
@@ -69,7 +69,7 @@
       <span class="rail-tip" id="rail-tip" aria-hidden="true" hidden></span>
 
       <main>
-        <!-- Inicio: what happens on this device today (src/home.ts). Its view keeps the id "tools", which the tool
+        <!-- Inicio: what happens on this device today (src/home/home.ts). Its view keeps the id "tools", which the tool
              controls and their feedback use. -->
         <div data-module-view="tools">
           <!-- The one primary action of Inicio goes to the actions of its header (`mountTools`). -->
@@ -99,7 +99,7 @@
                   <h2 class="home-card-title" id="home-tools-title" data-text="homeTools">Your tools</h2>
                   <span class="home-column-label" data-text="quickStart" aria-hidden="true">Quick start</span>
                 </div>
-                <!-- One row for each tool, with its note or status, its timer, Quick start and power (`mountTool` in src/modules.ts). -->
+                <!-- One row for each tool, with its note or status, its timer, Quick start and power (`mountTool` in src/app/modules.ts). -->
                 <div class="home-tools" id="home-tools"></div>
                 <!-- Quick start: the bulk actions when a tool is marked, and how to mark one when none is. -->
                 <div class="home-quick" id="home-quick">
@@ -132,7 +132,7 @@
         </div>
 
         <!-- Despierto: Keep awake (Caffeinate) and Appear active (Activity) in one view, each in its card with its own
-             status, timer, Quick start and power (`view` in src/modules.ts). Both may run at once. -->
+             status, timer, Quick start and power (`view` in src/app/modules.ts). Both may run at once. -->
         <div data-module-view="activity" hidden>
           <section class="module-body awake" aria-labelledby="activity-heading">
             <section class="awake-card" data-tool-card="caffeinate" aria-labelledby="caffeinate-card-title">
@@ -236,7 +236,7 @@
         <div data-module-view="proxy" data-role="server" hidden>
           <section class="module-body" aria-labelledby="proxy-heading">
             <div class="proxy-role" id="proxy-role-host">
-              <!-- The Open and Share tabs, built by `tabset` in src/tabs.ts. The panels below move under them. -->
+              <!-- The Open and Share tabs, built by `tabset` in src/ui/tabs.ts. The panels below move under them. -->
             </div>
 
             <div id="proxy-server">
@@ -246,12 +246,12 @@
                 <span><i data-lucide="power"></i><span data-text="powerLegend">Turn on or off</span></span>
               </p>
               <div class="proxy-rows" id="proxy-server-cards">
-                <!-- The Shared internet row, built by `mountPassThroughCard` in src/proxy.ts. -->
+                <!-- The Shared internet row, built by `mountPassThroughCard` in src/ai/proxy.ts. -->
               </div>
               <div class="collapse" id="provider-empty" inert>
                 <p class="setting-note provider-empty" data-text="providerEmpty"></p>
               </div>
-              <!-- The requests are a technical log: their button moves to the tool group of the header (src/proxy.ts). -->
+              <!-- The requests are a technical log: their button moves to the tool group of the header (src/ai/proxy.ts). -->
               <span data-ui="tip" class="proxy-log-tip" id="proxy-log-tip">
                 <span data-ui="iconButton" class="proxy-log-button" id="proxy-log-toggle" data-label="proxyLogShow" aria-haspopup="dialog" aria-expanded="false"
                   aria-controls="proxy-log-window" data-ui-icon="scroll-text"></span>
@@ -260,7 +260,7 @@
 
             <div id="proxy-client">
               <div class="tool-catalog proxy-cards proxy-apps" id="proxy-apps">
-                <!-- One card for each app, built by `clientRow` in src/proxy.ts. -->
+                <!-- One card for each app, built by `clientRow` in src/ai/proxy.ts. -->
               </div>
               <span data-ui="actionButton" data-ui-tone="secondary" class="proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
                 aria-controls="proxy-modal" disabled data-ui-icon="plus" data-ui-words="proxyAddCommand"></span>
@@ -281,7 +281,7 @@
         </div>
 
         <div data-module-view="meetings" data-view-wide hidden>
-          <!-- The tabs, the library, and the settings card are built by `mountMeetings` in src/meetings.ts. -->
+          <!-- The tabs, the library, and the settings card are built by `mountMeetings` in src/meetings/meetings.ts. -->
           <section class="module-body meetings" id="meetings-body" aria-labelledby="meetings-heading"></section>
         </div>
 
@@ -565,7 +565,7 @@
           </footer>
         </div>
       </section>
-      <!-- Every window is a slot: `mountUi` (src/ui.ts) builds its overlay, header, title and close button (`windowShell`). The body is what follows. -->
+      <!-- Every window is a slot: `mountUi` (src/ui/ui.ts) builds its overlay, header, title and close button (`windowShell`). The body is what follows. -->
       <template data-ui="window" id="proxy-modal" class="proxy-modal" aria-describedby="proxy-modal-note" data-ui-icon-id="proxy-modal-icon" data-ui-icon-class="proxy-modal-icon"
         data-ui-heading-class="proxy-modal-heading" data-ui-title-class="proxy-modal-title">
         <span id="proxy-modal-lock" aria-hidden="true" hidden data-ui-title-extra><i data-lucide="lock-keyhole"></i></span>
@@ -636,7 +636,7 @@
           <i data-lucide="search"></i>
           <input data-ui="field" id="provider-add-search" type="search" />
         </div>
-        <!-- The providers by group, built by `renderChips` in src/providers.ts. A row opens the provider form. -->
+        <!-- The providers by group, built by `renderChips` in src/ai/providers.ts. A row opens the provider form. -->
         <div class="provider-add-list" id="provider-templates"></div>
       </template>
       <template data-ui="window" id="proxy-route-window" class="route-window" aria-describedby="proxy-route-note" data-ui-icon="route">
@@ -844,6 +844,6 @@
         <p class="module-description"></p>
       </header>
     </template>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/app/main.ts"></script>
   </body>
 </html>
