@@ -544,7 +544,7 @@ On the development Mac (Apple M2 Max, macOS 26.6.2), by tests: the vault (kill, 
 4. **PDF export.** Say whether version 1 needs it (see Open items).
 5. **The clip.** Meetings needs its clay episode before the release (README poster, help popover, setup guide card).
 6. **The release number.** The changelog entry is `0.10.0` (a new tool). Change it if the release is numbered otherwise: the release command stops without an entry for its version.
-7. **A line of consent in the app.** The disclaimer is in the README and the guide. Say if the first Record or the help popover must show it too.
+7. **A line of consent in the app.** Done (the safest choice): the help popover of Meetings and the first step of its first use (Permisos) say to tell the others and ask for consent where the law requires it.
 
 ## Review against official sources (2026-11-30)
 
