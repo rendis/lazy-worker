@@ -150,8 +150,9 @@ button { font: inherit; color: inherit; }
 @keyframes float-spin { to { transform: rotate(360deg); } }
 .float-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: italic; opacity: .65; }
 .float-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; padding-bottom: 14px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
-.float-heading-row .float-refresh { display: inline-flex; align-items: center; width: auto; gap: 6px; padding: 0 8px; font-size: 12px; font-weight: 650; opacity: 1; }
-.float-heading-row .float-refresh span { white-space: nowrap; }
+/* "Actualizar resumen" is an icon with its tip, as in the panel: its words never take room from the column. */
+.float-heading-row .float-refresh { opacity: 1; }
+.float-heading-row .float-refresh span { display: none; }
 .float-heading-row .float-refresh[data-busy="true"] svg { animation: float-spin 1s linear infinite; }
 .float-scroll::-webkit-scrollbar { width: 7px; }
 .float-scroll::-webkit-scrollbar-track { background: transparent; }
@@ -192,6 +193,16 @@ button { font: inherit; color: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* A narrow window (down to the 360 px minimum) keeps every control and cuts none: Mark drops its word, and the bar wraps its
+   actions under the time and the modes instead of running past the edge, so Stop is always whole. */
+@media (max-width: 479px) {
+  .float:not([data-size="minimal"]) { grid-template-rows: auto minmax(0, 1fr); }
+  .float:not([data-size="minimal"]) .float-bar { flex-wrap: wrap; row-gap: 2px; padding-block: 8px 6px; min-height: 44px; box-sizing: border-box; }
+  .float-actions { flex: 1 1 auto; justify-content: flex-end; }
+  .float-actions .float-button-with-word:not(.float-stop) .float-button-word { display: none; }
+  .float-actions .float-button-with-word:not(.float-stop) { width: 28px; padding: 0; }
 }
 
 /* The bar holds Update summary only where no summary column does (the text mode). */

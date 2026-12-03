@@ -30,6 +30,8 @@ type Host = {
   settings(): MeetingsSettings;
   /** The live view of the meeting that runs (`meeting-view.ts`). */
   live: { root: HTMLElement; show(on: boolean): Promise<void>; retranslate(): void };
+  /** Starts a recording: the action of the empty library. */
+  record(): void;
 };
 
 type View =
@@ -117,7 +119,7 @@ export function mountLibrary(host: Host) {
 
   const lockTitle = bind(h("h2"), "libLockedTitle");
   const lockBody = h("p", { class: "setting-note" });
-  const unlock = h("button", { type: "button", class: "access-action outline lib-unlock" }, icon("fingerprint"), bind(h("span"), "libUnlock"));
+  const unlock = h("button", { type: "button", class: "access-action lib-unlock" }, icon("fingerprint"), bind(h("span"), "libUnlock"));
   const phrase = h("textarea", { class: "field lib-phrase", rows: "3", autocomplete: "off", spellcheck: "false", "aria-label": t("libRecoverPlaceholder") });
   track(() => {
     phrase.placeholder = t("libRecoverPlaceholder");
@@ -172,7 +174,9 @@ export function mountLibrary(host: Host) {
   const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
   const foldersBox = h("div", { class: "lib-tree", role: "tree" });
   const tagsBox = h("div", { class: "lib-tags" });
-  const column = h("aside", { class: "lib-column", id: "lib-column" }, tools,
+  // What the column is told about the vault or the summaries: `meetings.ts` puts its notices here, in the pane they concern.
+  const notices = h("div", { class: "lib-notices" });
+  const column = h("aside", { class: "lib-column", id: "lib-column" }, tools, notices,
     h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, recentItem, tasksItem, foldersHead, foldersBox, bind(h("h3", { class: "lib-head" }), "libTags"), tagsBox));
   track(() => column.querySelector("nav")!.setAttribute("aria-label", t("meetings")));
 
@@ -511,10 +515,18 @@ export function mountLibrary(host: Host) {
   });
   mountDisclosure(funnel, filterBox.root);
   // The toggle of the left column sits in the main area, so it stays where the person left it when the column is closed.
-  const columnToggle = h("button", { type: "button", class: "icon-button lib-column-toggle", "aria-controls": "lib-column" }, icon("panel-left-close"), icon("panel-left-open"));
+  // Closing the column is a button at the end of its tools. Open again, it is one row at the top of the main area, so it stays where the person left it.
+  const columnToggle = h("button", { type: "button", class: "icon-button lib-column-toggle", "aria-controls": "lib-column" }, icon("panel-left-close"));
   const columnTip = tipped(columnToggle, t("libColumnClose"));
-  const searchRow = h("div", { class: "lib-search-row" }, columnTip, searchBox, funnelTip);
+  columnTip.classList.add("lib-column-close");
+  tools.append(columnTip);
+  const columnReopen = h("button", { type: "button", class: "icon-button lib-column-toggle", "aria-controls": "lib-column" }, icon("panel-left-open"));
+  const reopenTip = tipped(columnReopen, t("libColumnOpen"));
+  const reopenBox = collapse(h("div", { class: "lib-reopen" }, reopenTip));
+  const searchRow = h("div", { class: "lib-search-row" }, searchBox, funnelTip);
   const find = h("div", { class: "lib-find" }, searchRow, filterBox.root);
+  // The search belongs to the list: it sits at the top of the column, under its tools.
+  tools.after(find);
 
   const filtering = () => Object.values(filter).some(value => value !== undefined && value !== "");
 
@@ -642,26 +654,34 @@ export function mountLibrary(host: Host) {
       void reload().then(() => go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom));
     },
   });
-  const main = h("div", { class: "lib-main" }, find, content, host.live.root, doc.root);
+  const main = h("div", { class: "lib-main" }, reopenBox.root, content, host.live.root, doc.root);
   const root = h("div", { class: "lib" }, column, main, lockScreen);
 
   /** Opens or closes the left column: the grid animates it (`--motion-move`), and a closed column takes no focus. */
   function drawColumnState(): void {
     root.toggleAttribute("data-collapsed", !columnOpen);
-    column.inert = !columnOpen;
-    const word = t(columnOpen ? "libColumnClose" : "libColumnOpen");
-    columnToggle.setAttribute("aria-expanded", String(columnOpen));
-    columnToggle.setAttribute("aria-label", word);
-    columnTip.dataset.tip = word;
+    column.inert = !columnOpen || view.kind === "live";
+    // The way back to the list shows only while the column is closed and no recording takes the whole width.
+    reopenBox.set(!columnOpen && view.kind !== "live" && lock === null);
+    for (const [button, wrapper, key] of [[columnToggle, columnTip, "libColumnClose"], [columnReopen, reopenTip, "libColumnOpen"]] as const) {
+      button.setAttribute("aria-expanded", String(columnOpen));
+      button.setAttribute("aria-label", t(key));
+      wrapper.dataset.tip = t(key);
+    }
   }
-  columnToggle.addEventListener("click", () => {
-    columnOpen = !columnOpen;
-    store(STORE.column, columnOpen);
-    drawColumnState();
-  });
+  for (const button of [columnToggle, columnReopen]) {
+    button.addEventListener("click", () => {
+      columnOpen = !columnOpen;
+      store(STORE.column, columnOpen);
+      drawColumnState();
+    });
+  }
   track(drawColumnState);
 
-  const emptyState = h("div", { class: "meetings-empty" }, icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"));
+  // The first thing a person sees with no meeting: what happens, and the one action that starts it.
+  const emptyRecord = h("button", { type: "button", class: "access-action home-primary meetings-empty-action" }, icon("circle-dot"), bind(h("span"), "meetingsEmptyAction"));
+  emptyRecord.addEventListener("click", () => host.record());
+  const emptyState = h("div", { class: "meetings-empty" }, icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"), host.remote ? false : emptyRecord);
 
   function go(next: View): void {
     if (view.kind === "meeting") void closeDocument();
@@ -711,14 +731,17 @@ export function mountLibrary(host: Host) {
     const locale = host.language();
     const when = [options.day ? formatShortDay(item.startedAt, locale) : "", formatHourMinute(item.startedAt, locale)].filter(Boolean).join(" ");
     const line = [when, formatMeetingLength(item.seconds), item.people.join(", ")].filter(Boolean).join(" · ");
-    const tags = h("span", { class: "lib-row-tags" }, ...item.tags.slice(0, 2).map(tag => h("span", { class: "lib-row-tag", style: `--tag-color: ${tagColor(tag)}` }, `#${tag}`)));
+    const tags = h("span", { class: "lib-row-tags" }, ...item.tags.slice(0, 2).map(tag => h("span", { class: "lib-row-tag", style: `--tag-color: ${tagColor(tag)}` }, `#${tag}`)),
+      item.tags.length > 2 ? h("span", { class: "lib-row-tag lib-row-more" }, `+${item.tags.length - 2}`) : false);
     // "2 voces sin nombre", or the general words when something else waits.
     const waitingTip = item.unnamed > 0 ? (item.unnamed === 1 ? t("libUnnamedOne") : fill(t("libUnnamedMany"), { n: item.unnamed })) : t("libWaitingTip");
     const waiting = item.waiting ? h("span", { class: "lib-waiting", "data-tip": waitingTip, tabindex: "0", role: "img", "aria-label": waitingTip }) : false;
     // A title that the summary proposed and the person has not confirmed: a small mark, with its words as a tip.
     const suggested = item.suggestedTitle ? h("span", { class: "lib-suggested", "data-tip": t("libTitleSuggested"), tabindex: "0", role: "img", "aria-label": t("libTitleSuggested") }, icon("sparkles")) : false;
-    const row = h("button", { type: "button", class: "lib-row" }, icon("calendar"),
-      h("span", { class: "lib-row-text" }, h("span", { class: "lib-row-title" }, meetingTitle(item, t)), h("span", { class: "lib-row-line" }, line)), tags, suggested || undefined, waiting || undefined);
+    // The title, then the time and the people with the tags after them, all at the start; only the two marks sit at the end.
+    const row = h("button", { type: "button", class: "lib-row" },
+      h("span", { class: "lib-row-text" }, h("span", { class: "lib-row-title" }, meetingTitle(item, t)), h("span", { class: "lib-row-meta" }, h("span", { class: "lib-row-line" }, line), tags)),
+      h("span", { class: "lib-row-marks" }, suggested || undefined, waiting || undefined));
     row.addEventListener("click", () => openMeeting(item.id));
     if (editable) dragger(row, { kind: "meeting", id: item.id }, item.title);
     return row;
@@ -849,9 +872,10 @@ export function mountLibrary(host: Host) {
     root.toggleAttribute("data-locked", shown);
     // The live view brings its own panes of glass, so the main area drops its own while it shows.
     root.toggleAttribute("data-live", !shown && view.kind === "live");
+    root.toggleAttribute("data-doc", !shown && view.kind === "meeting");
+    drawColumnState();
     column.hidden = shown;
     main.hidden = shown;
-    find.hidden = shown;
     content.hidden = shown || view.kind === "meeting" || view.kind === "live";
     host.live.root.hidden = shown || view.kind !== "live";
     doc.root.hidden = shown || view.kind !== "meeting";
@@ -863,7 +887,8 @@ export function mountLibrary(host: Host) {
       return;
     }
     if (view.kind !== "meeting" && view.kind !== "live") {
-      const nothing = loaded && data.meetings.length === 0 && data.folders.length === 0 && view.kind === "dashboard";
+      // With no meeting, the dashboard of empty weeks gives way to one block: what happens, and the action that starts it.
+      const nothing = loaded && data.meetings.length === 0 && view.kind === "dashboard";
       const child = nothing ? [emptyState]
         : view.kind === "dashboard" ? dashboard()
         : view.kind === "tasks" ? taskList()
@@ -982,6 +1007,8 @@ export function mountLibrary(host: Host) {
 
   const api = {
     root,
+    /** Where the notices of the view go: at the top of the column. */
+    notices,
     /** The state of the tool, read by the Meetings view: a recording that starts shows "En curso", and one that ends shows its meeting. */
     async state(next: MeetingsState): Promise<void> {
       const was = recording;

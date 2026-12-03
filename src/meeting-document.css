@@ -1,8 +1,10 @@
 /* A past meeting as a document (`src/meeting-document.ts`, mockup 02): one column of text that grows with the window, with the
    transcript in a panel beside it. No boxes inside boxes: the structure comes from whitespace, hairlines and type. */
 
-.doc-view { display: grid; gap: 4px; min-width: 0; }
-.doc-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); padding-bottom: 8px; border-bottom: 1px solid var(--hairline); }
+/* The document and its transcript are two panes of glass side by side, each as tall as the area: the document scrolls inside its pane and
+   the transcript inside its own, so neither sits inside the other. */
+.doc-view { min-width: 0; height: 100%; min-height: 0; }
+.doc-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); }
 .doc-back { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 2px; border: 0; border-radius: var(--radius-m); background: transparent; font-size: var(--text-l); font-weight: 650; }
 .doc-back:hover { background: var(--glass); }
 .doc-back .lucide { width: 18px; height: 18px; color: var(--secondary); }
@@ -56,8 +58,16 @@
 .menu-row[data-danger="true"] .menu-item .lucide { color: inherit; }
 
 /* The page: a title as large as the app's titles, the properties in small type, then the sections. */
-.doc-layout { --transcript-width: 400px; --divider-width: 10px; position: relative; display: flex; align-items: flex-start; gap: 0; min-width: 0; }
-.doc { flex: 1 1 0; min-width: 0; max-width: 760px; margin-inline: auto; padding: 28px var(--space-m) 80px; transition: padding-inline var(--motion-move) var(--selection-easing), opacity var(--motion-move) ease; }
+.doc-layout { --transcript-width: 400px; --divider-width: 10px; position: relative; display: flex; align-items: stretch; gap: 0; min-width: 0; height: 100%; }
+.doc {
+  flex: 1 1 0; min-width: 0; height: 100%; padding: 14px 28px var(--scroll-end); overflow: hidden auto;
+  border: 1px solid var(--glass-edge); border-radius: var(--radius-xl); background: var(--paper), var(--glass);
+  box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
+  transition: padding-inline var(--motion-move) var(--selection-easing), opacity var(--motion-move) ease;
+}
+/* The text keeps a reading width inside its pane, centered, so the pane itself uses the whole width. */
+.doc > * { max-width: 820px; margin-inline: auto; }
+.doc > .doc-top { margin-bottom: 18px; }
 .doc-title {
   display: block;
   width: 100%;
@@ -75,8 +85,9 @@
 .doc-title:focus-visible { outline: none; }
 .doc-title::placeholder { color: var(--secondary); }
 
-.doc-props { display: grid; gap: 0; margin: 14px 0 6px; padding-bottom: 14px; border-bottom: 1px solid var(--hairline); }
-.doc-prop { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; min-height: 36px; font-size: var(--text-m); }
+/* The four properties in two columns: half the height, and the summary comes into view. */
+.doc-props { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; margin: 10px auto 4px; padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
+.doc-prop { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; min-height: 32px; font-size: var(--text-m); }
 .doc-prop-label { display: flex; align-items: center; gap: 10px; color: var(--secondary); }
 .doc-prop-label .lucide { width: 16px; height: 16px; }
 .doc-prop-value { min-width: 0; }
@@ -195,29 +206,34 @@
 .doc-layout[data-dragging] :is(.doc, .doc-transcript, .doc-divider) { transition: none; }
 
 .doc-transcript {
-  position: sticky;
-  top: 0;
   flex: none;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
   width: 0;
-  max-height: calc(100vh - 150px);
+  height: 100%;
   overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  background: var(--paper), var(--glass);
   opacity: 0;
-  transition: width var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease;
+  transition: width var(--motion-move) var(--selection-easing), opacity var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
+.doc-transcript[data-open] { border-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05); }
 .doc-transcript[data-open] { width: min(var(--transcript-width), calc(var(--layout-width, 100vw) - 370px)); opacity: 1; }
 /* Its content keeps the width of the panel while the panel opens, so the lines do not wrap again at every frame. */
 .doc-transcript > * { width: 100%; min-width: var(--transcript-width); }
 .doc-layout[data-wide] .doc-transcript[data-open] { width: calc(var(--layout-width) - var(--divider-width)); }
 .doc-layout[data-wide] .doc-transcript > * { min-width: 0; }
-.doc-layout[data-wide] .doc { flex-basis: 0; padding-inline: 0; opacity: 0; pointer-events: none; }
+.doc-layout[data-wide] .doc { flex-basis: 0; padding-inline: 0; border-color: transparent; opacity: 0; pointer-events: none; }
 .doc-layout[data-wide] .doc-divider { cursor: default; }
-.doc-transcript-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); padding: 6px 8px 8px 20px; }
+.doc-transcript-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--space-s); padding: 14px 12px 8px 20px; }
 .doc-transcript-head h2 { font-size: var(--text-l); font-weight: 750; }
 .doc-transcript-tools { display: flex; align-items: center; gap: var(--space-s); }
 .doc-expand .lucide { width: 15px; height: 15px; }
 .doc-expand .lucide:nth-of-type(2), .doc-expand[aria-pressed="true"] .lucide:nth-of-type(1) { display: none; }
 .doc-expand[aria-pressed="true"] .lucide:nth-of-type(2) { display: inline-block; }
-.doc-transcript-scroll { max-height: calc(100vh - 210px); padding: 0 12px 24px 20px; overflow-y: auto; }
+.doc-transcript-scroll { flex: 1; min-height: 0; padding: 0 12px var(--scroll-end) 20px; overflow-y: auto; }
 .doc-layout[data-wide] .doc-transcript-scroll { padding-inline: 20px 28px; }
 .doc-transcript .turn-line[data-cited] { padding: 1px 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: var(--radius-s); background: var(--choice-wash-strong); }
 .doc-transcript-empty { padding: 8px 0; }
@@ -248,7 +264,8 @@
 .doc-quote-pictures .doc-thumb img { width: 100%; }
 
 /* The title that the summary proposed, under the title: the words, and Aceptar / Editar. It opens and closes as a collapse. */
-.doc-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); margin-top: 10px; padding: 8px 8px 8px 14px; border: 1px solid var(--glass-edge); border-radius: var(--radius-l, 12px); background: var(--glass); }
+/* A thin wash on the page, with no border: a suggestion is not a box of its own. */
+.doc-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); margin-top: 10px; padding: 8px 8px 8px 14px; border-radius: var(--radius-m); background: var(--track); }
 .doc-suggest > .lucide { flex: none; width: 17px; height: 17px; color: var(--choice); }
 .doc-suggest-text { min-width: 0; flex: 1 1 160px; overflow-wrap: anywhere; color: var(--secondary); font-size: var(--text-s); font-weight: 550; }
 .doc-suggest-button .lucide { width: 15px; height: 15px; }

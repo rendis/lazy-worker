@@ -579,12 +579,14 @@ export function mountProviders(host: ProvidersHost) {
   const advanced = disclosure({
     label: [word("span", "providerAdvanced", { class: "setting-label" }), word("span", "providerAdvancedNote", { class: "setting-note" })],
     onChange: open => { if (draft) draft.advanced = open; },
-  }, headerRow,
+  }, portRow, headerRow,
   pairsRow("list-plus", "providerHeaders", "providerHeadersTip", headerList, addHeader),
   pairsRow("sliders-horizontal", "providerEnv", "providerEnvTip", envList, addEnv));
   const advancedBody = advanced.root.firstElementChild as HTMLElement;
 
-  const gated = h("fieldset", { class: "provider-gated" }, claudeWrap, codexWrap, portRow, whoRow, quickRow, advanced.trigger, advanced.root);
+  const gated = h("fieldset", { class: "provider-gated" }, claudeWrap, codexWrap, whoRow, quickRow, advanced.trigger, advanced.root);
+  // Everything under the key stays folded away until a Test passes, so the form starts as a name, a key, and one line.
+  const gatedWrap = h("div", { class: "collapse provider-gated-wrap", inert: true }, h("div", {}, gated));
   const saveError = h("p", { class: "setting-note provider-save-error", role: "alert" });
   const deleteButton = h("button", { type: "button", class: "text-link danger-link provider-delete" }, word("span", "providerDelete"));
   const deleteConfirm = h("span", { class: "provider-key-links" },
@@ -596,7 +598,7 @@ export function mountProviders(host: ProvidersHost) {
   const startWord = word("span", "providerSaveAndStart");
   const save = h("button", { type: "button", class: "open-button" }, icon("check"), saveWord, startWord);
   const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteButton, deleteConfirm, saveError, save);
-  panel.append(iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gated, footer);
+  panel.append(iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gatedWrap, footer);
 
   function setModel(field: keyof ProviderServer["models"], value: string): void {
     if (!draft) return;
@@ -751,7 +753,8 @@ export function mountProviders(host: ProvidersHost) {
     for (const control of [replace, removeKey, key]) control.toggleAttribute("disabled", Boolean(locked));
 
     const open = unlocked();
-    gated.disabled = !open || Boolean(locked);
+    setCollapse(gatedWrap, open);
+    gated.disabled = Boolean(locked);
     const current = effective();
     setCollapse(claudeWrap, Boolean(current.anthropicUrl));
     setCollapse(codexWrap, Boolean(current.responsesUrl));
@@ -780,6 +783,8 @@ export function mountProviders(host: ProvidersHost) {
     if (document.activeElement !== port) port.value = server.port ? String(server.port) : "";
     const problem = portProblem();
     if (problem) suggest();
+    // The port lives under Advanced, so a problem with it opens that part.
+    if (problem && !draft.advanced) draft.advanced = true;
     const replacement = draft.suggestion && draft.suggestion !== server.port ? draft.suggestion : undefined;
     portNote.textContent = problem ? t(problem).replace("{port}", String(problem === "providerPortPassThrough" ? host.proxyPort() : server.port)) : "";
     portNote.dataset.tone = problem ? "error" : "idle";
@@ -850,9 +855,9 @@ export function mountProviders(host: ProvidersHost) {
 
   function serverCard(server: ProviderServerState): Card {
     const tagName = templateName(server.template);
-    // One line with an ellipsis, and a tip with the full name, as every name in a row.
-    const tag = h("span", { class: "tip provider-tag-wrap", "data-tip": tagName }, h("span", { class: "provider-tag" }, tagName));
-    const portText = h("span", { class: "proxy-card-port" });
+    // The plan shows beside the name only when it says more than the name. One line, with the full name in a tip.
+    const tag = tagName !== server.name
+      ? h("span", { class: "tip provider-tag-wrap", "data-tip": tagName }, h("span", { class: "provider-tag" }, tagName)) : undefined;
     const status = h("span", { class: "status", role: "status" });
     const timer = sessionTimer();
     const note = h("span", { class: "provider-card-note" });
@@ -870,7 +875,8 @@ export function mountProviders(host: ProvidersHost) {
       link: { "data-provider": server.id, "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
       icon: anyIcon(server.icon),
       name: server.name,
-      middle: [tag, h("span", { class: "proxy-card-line" }, portText, status, note)],
+      afterName: tag,
+      middle: [h("span", { class: "proxy-card-line" }, status, note)],
       timer,
       quick: { input: quickInput, hint: host.quickStartHint(), label: t("quickStart") },
       end: [powerTip],
@@ -878,7 +884,6 @@ export function mountProviders(host: ProvidersHost) {
     return {
       root,
       update(current) {
-        portText.textContent = `:${current.port}`;
         status.dataset.mode = current.on ? "manual" : "off";
         status.textContent = t(current.on ? "providerOn" : "off");
         const elapsed = current.on && current.elapsedSeconds !== null ? current.elapsedSeconds + (performance.now() - readAt) / 1000 : null;

@@ -29,12 +29,12 @@ export type ModelsHost = {
 };
 
 /** The models in the order of the section, each with its icon and the one line that says what it is for. */
-const kinds: readonly { kind: MeetingModelKind; glyph: string; purpose: Message; needed: boolean }[] = [
-  { kind: "transcription", glyph: "mic", purpose: "meetingsPurposeTranscription", needed: true },
-  { kind: "voices", glyph: "audio-lines", purpose: "meetingsPurposeVoices", needed: true },
-  { kind: "screens", glyph: "monitor", purpose: "meetingsPurposeScreens", needed: false },
-  { kind: "embedding", glyph: "search", purpose: "meetingsPurposeSearch", needed: false },
-  { kind: "local", glyph: "cpu", purpose: "meetingsPurposeLocal", needed: false },
+const kinds: readonly { kind: MeetingModelKind; glyph: string; job: Message; purpose: Message; needed: boolean }[] = [
+  { kind: "transcription", glyph: "mic", job: "meetingsJobTranscription", purpose: "meetingsPurposeTranscription", needed: true },
+  { kind: "voices", glyph: "audio-lines", job: "meetingsJobVoices", purpose: "meetingsPurposeVoices", needed: true },
+  { kind: "screens", glyph: "monitor", job: "meetingsJobScreens", purpose: "meetingsPurposeScreens", needed: false },
+  { kind: "embedding", glyph: "search", job: "meetingsJobSearch", purpose: "meetingsPurposeSearch", needed: false },
+  { kind: "local", glyph: "cpu", job: "meetingsJobLocal", purpose: "meetingsPurposeLocal", needed: false },
 ];
 
 /** Shows or hides a control that shares a line with others, over a short time and without moving what stays. */
@@ -97,10 +97,14 @@ export function mountModels(host: ModelsHost) {
     }
   });
   panel.append(h("div", { class: "setting-row meetings-row meetings-models-head" }, icon("download"), h("span", { class: "option-text" }, totalText), downloadNeeded));
+  // The primary action of the section: teal, and only while something that Meetings needs is missing.
+  downloadNeeded.classList.add("home-primary");
 
-  const rows = kinds.map(({ kind, glyph, purpose, needed }) => {
-    const name = h("span", { class: "setting-label meetings-item-name" });
-    const nameTip = h("span", { class: "tip meetings-name-tip" }, name);
+  const rows = kinds.map(({ kind, glyph, job, purpose, needed }) => {
+    // A row is named for the job it does; the model's own name is small and grey after it, and the tip of the row.
+    const name = h("span", { class: "meetings-job" });
+    const tech = h("span", { class: "meetings-model-tech" });
+    const nameTip = h("span", { class: "tip meetings-name-tip" }, h("span", { class: "setting-label meetings-item-name" }, name, tech));
     const about = h("span", { class: "setting-note" });
     // Why a download failed, until the next one starts.
     const failure = note(true);
@@ -182,7 +186,8 @@ export function mountModels(host: ModelsHost) {
       if (!model) return;
       if (waiting.get(kind) !== undefined && waiting.get(kind) !== model.status) waiting.delete(kind);
       const busy = waiting.has(kind) || !host.enabled();
-      setText(name, model.name);
+      setText(name, t(job));
+      setText(tech, model.name);
       nameTip.setAttribute("data-tip", model.name);
       item.hidden = !shown(kind);
       setText(about, `${t(isNeeded(kind, needed) ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
@@ -210,13 +215,12 @@ export function mountModels(host: ModelsHost) {
   });
 
   for (const row of rows) row.words();
-  setText(downloadNeeded.querySelector("span")!, t("meetingsDownloadNeeded"));
-
   function render(): void {
     const models = host.models();
     if (models) {
       const sum = (only: boolean) => kinds.filter(({ kind, needed }) => shown(kind) && (!only || isNeeded(kind, needed))).reduce((total, { kind }) => total + models[kind].bytes, 0);
       setText(totalText, host.only ? fill(t("primerDownloadsTotal"), { total: size(sum(false)) }) : fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(sum(true)) }));
+      setText(downloadNeeded.querySelector("span")!, fill(t("meetingsDownloadNeededSize"), { size: size(sum(true)) }));
       const missing = kinds.some(({ kind, needed }) => isNeeded(kind, needed) && models[kind].status === "missing");
       setSlot(downloadNeeded, missing);
       downloadNeeded.disabled = !host.enabled();
@@ -229,7 +233,6 @@ export function mountModels(host: ModelsHost) {
     root: panel,
     render,
     retranslate(): void {
-      setText(downloadNeeded.querySelector("span")!, t("meetingsDownloadNeeded"));
       for (const row of rows) row.words();
       render();
     },

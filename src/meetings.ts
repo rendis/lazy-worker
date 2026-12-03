@@ -12,7 +12,7 @@ import { iconAction, mountModels, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, reducedMotion, setHidden } from "./motion";
+import { durations, enterNode, inTiming, outTiming, reducedMotion, setHidden, still } from "./motion";
 import { tabset } from "./tabs";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
@@ -147,7 +147,11 @@ export function mountMeetings(host: Host) {
   const firstStepsRow = row("list-checks", "meetingsFirstSteps", "meetingsFirstStepsNote");
   const firstSteps = h("button", { type: "button", class: "access-action outline" }, icon("arrow-right"), bind(h("span"), "meetingsFirstStepsOpen"));
   firstStepsRow.root.append(firstSteps);
-  renders.push(() => { firstSteps.disabled = !enabled; });
+  // The highest-value row for a new person is teal until the first use is done, outlined after.
+  renders.push(() => {
+    firstSteps.disabled = !enabled;
+    firstSteps.classList.toggle("outline", settings.firstUseDone);
+  });
   const myVoice = mountMyVoice({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
   const glossary = mountGlossary({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
   renders.push(() => {
@@ -240,7 +244,7 @@ export function mountMeetings(host: Host) {
     }
   }
   /** A section: its name in capitals is the trigger of a disclosure. All are open until the person closes one. */
-  function section(id: string, title: Message, ...children: HTMLElement[]) {
+  function section(id: string, title: Message, children: HTMLElement[], closedAtFirst = false) {
     const fold = disclosure({
       label: [bind(h("span"), title)], class: "meetings-section-trigger",
       onChange: open => {
@@ -251,7 +255,7 @@ export function mountMeetings(host: Host) {
         }
       },
     }, ...children);
-    fold.set(readFolds()[id] !== false);
+    fold.set(closedAtFirst ? readFolds()[id] === true : readFolds()[id] !== false);
     return { fold, root: h("section", { class: "meetings-section" }, h("h3", { class: "meetings-section-head" }, fold.trigger), fold.root) };
   }
 
@@ -633,10 +637,13 @@ export function mountMeetings(host: Host) {
   renders.push(() => modelsPanel.render());
 
   const intelligence = h("div", { class: "meetings-panel meetings-intelligence" });
-  const enginesSection = section("engines", "meetingsSectionEngines", engines);
-  const tasksSection = section("tasks", "meetingsSectionTasks", h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root));
-  const modelsSection = section("models", "meetingsSectionModels", modelsPanel.root);
-  intelligence.append(enginesSection.root, tasksSection.root, modelsSection.root);
+  const enginesSection = section("engines", "meetingsSectionEngines", [engines]);
+  const tasksSection = section("tasks", "meetingsSectionTasks", [h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root)]);
+  const modelsSection = section("models", "meetingsSectionModels", [modelsPanel.root]);
+  // How the connection to an AI service leaves, and a test of the services, are rare: they sit last, closed at first.
+  const connection = h("div", { class: "meetings-rows" });
+  const advancedSection = section("advanced", "meetingsSectionAdvanced", [connection], true);
+  intelligence.append(enginesSection.root, tasksSection.root, modelsSection.root, advancedSection.root);
 
   /** Leads to the models of this device: the Intelligence tab with its last section open and in view. */
   function goModels(): HTMLButtonElement {
@@ -691,7 +698,6 @@ export function mountMeetings(host: Host) {
     return Math.max(summaryMillis, formatMillis);
   }
 
-  const connection = h("div", { class: "meetings-panel" });
   {
     const output = row("arrow-up-right", "meetingsOutput", "meetingsOutputNote");
     const outputChoice = choice(output.label, [["direct", "meetingsOutputDirect", "globe"], ["device", "meetingsOutputDevice", "laptop"]] as const,
@@ -901,11 +907,10 @@ export function mountMeetings(host: Host) {
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
   const settingsTabs = tabset({
-    id: "meetings-settings", label: t("meetingsTabSettings"), translate: t,
+    id: "meetings-settings", label: t("meetingsTabSettings"), translate: t, className: "settings-tabs",
     tabs: [
       { id: "general", title: "settingsGeneral", panel: general, icon: "settings" },
       { id: "intelligence", title: "meetingsTabIntelligence", panel: intelligence, icon: "brain" },
-      { id: "connection", title: "meetingsTabConnection", panel: connection, icon: "link" },
       { id: "privacy", title: "settingsPrivacy", panel: privacy, icon: "shield" },
     ],
   });
@@ -919,17 +924,17 @@ export function mountMeetings(host: Host) {
     recordingChanged: () => void api.refresh().catch(() => {}),
     fail: error => host.fail(error),
     previewRecording: async () => (await desktop.getMeetingsState()).recording,
+    headline: words => { liveWords = words; drawHeader(); },
   });
   const library = mountLibrary({
     translate: t, language: host.language, refreshIcons: host.refreshIcons, fail: error => host.fail(error), remote: host.remote,
-    settings: () => settings, live,
+    settings: () => settings, live, record: () => record.click(),
   });
+  // The tabs fit their words, at the start, over one full-width pane of rows, as the Settings view.
+  settingsTabs.bar.toggleAttribute("data-fit", true);
   const settingsPanel = h("div", { class: "meetings-settings" }, settingsTabs.bar, settingsTabs.panels);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
   settingsPanel.hidden = host.remote;
-  // The notices above the library: a vault opened read-only, and what the chosen engines still miss.
-  const notices = collapse();
-  notices.set(true);
   const tabs = tabset({
     id: "meetings", label: t("meetings"), translate: t, natural: true,
     tabs: [
@@ -967,10 +972,40 @@ export function mountMeetings(host: Host) {
     setAttribute(back, "aria-label", t("meetingsSettingsBack"));
     back.tabIndex = open ? 0 : -1;
     heading.toggleAttribute("data-subview", open);
-    // The line under the title says what the place is for, and the notices of the library stay in the library.
-    description.dataset.text = open ? "meetingsSettingsDescription" : "meetingsDescription";
-    setText(description, t(open ? "meetingsSettingsDescription" : "meetingsDescription"));
-    notices.set(!open);
+    drawHeader();
+  }
+
+  /** While a recording shows, the title is the meeting's and the line under it says what it listens to; the capsule sits on the title line. */
+  let liveWords: { title: string; source: string } | null = null;
+  const titleKey = title.dataset.text as Message;
+  /** Sets a text of the header over a short fade, so a new title never jumps. */
+  function swapText(node: HTMLElement, text: string): void {
+    if (node.textContent === text) return;
+    if (still(node) || node.textContent === "") {
+      node.textContent = text;
+      return;
+    }
+    const out = node.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
+    const done = () => {
+      node.textContent = text;
+      out.cancel();
+      node.animate([{ opacity: 0 }, { opacity: 1 }], inTiming);
+    };
+    out.finished.then(done, done);
+  }
+  function drawHeader(): void {
+    const recording = liveWords !== null && !settingsOpen;
+    // The words of a recording are set by the view, so the language change must not set the others over them.
+    if (recording) {
+      delete title.dataset.text;
+      delete description.dataset.text;
+    } else {
+      title.dataset.text = titleKey;
+      description.dataset.text = settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription";
+    }
+    swapText(title, recording ? liveWords!.title : t(titleKey));
+    swapText(description, recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
+    heading.toggleAttribute("data-live", recording);
   }
   function openSettings(open: boolean): void {
     tabs.select(open ? "settings" : "library");
@@ -991,6 +1026,9 @@ export function mountMeetings(host: Host) {
   });
   showGear(false);
 
+  // The recording capsule sits on the title line, before the one Stop of the view.
+  actions.prepend(live.capsule);
+
   const unsupportedReason = h("p", { class: "setting-note" });
   const unsupportedBox = h("div", { class: "meetings-state", hidden: true }, icon("triangle-alert"),
     bind(h("h2"), "meetingsNotSupported"), unsupportedReason);
@@ -1002,8 +1040,9 @@ export function mountMeetings(host: Host) {
     damagedBox.toggleAttribute("data-open", open);
     damagedBox.inert = !open;
   });
-  notices.root.firstElementChild!.append(damagedBox, readiness());
-  const shown = h("div", { class: "meetings-shown" }, notices.root, tabs.panels);
+  // What the vault or the summaries still need is said in the column of the library, the pane it concerns, and in the settings of the engines.
+  library.notices.append(damagedBox, readiness());
+  const shown = h("div", { class: "meetings-shown" }, tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.
   concealCopies(body, desktop.copyMeetingText, error => host.fail(error));

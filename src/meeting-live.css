@@ -30,14 +30,16 @@
 .turn { display: grid; gap: 2px; padding-block: 6px; }
 .turn-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .turn-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--speaker, var(--speaker-none)); }
-.turn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+/* A name is its words in the speaker's color, as in the references: no box, so it never reads as a field. */
+.turn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; color: color-mix(in srgb, var(--speaker, var(--speaker-none)) 86%, var(--text)); }
 .turn-text { margin: 0; padding-inline-start: 17px; overflow-wrap: anywhere; line-height: 1.45; }
 .turn-time { flex: none; color: var(--secondary); font-size: var(--text-s, 12px); font-variant-numeric: tabular-nums; }
-/* A voice that has no name yet shows its words with a dashed outline. A press on it names it, so it shows it can be pressed. */
-.turn-head[data-unnamed] .turn-name, .turn-head[data-proposed] .turn-name { padding: 0 8px; border: 1px dashed var(--line); border-radius: 9px; }
-.turn-head[data-proposed] .turn-name { border-color: var(--choice, #9a5946); }
+/* A voice that has no name yet keeps a dotted underline: a press on it names it, and the underline firms up on hover. No border. */
+.turn-head[data-unnamed] .turn-name, .turn-head[data-proposed] .turn-name { text-decoration: underline dotted var(--line); text-underline-offset: 3px; }
+.turn-head[data-proposed] .turn-name { text-decoration-color: var(--choice, #9a5946); }
 .turn-head[role="button"] { cursor: pointer; border-radius: var(--radius-s, 6px); }
-.turn-head[role="button"]:hover .turn-name { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.turn-head[role="button"] .turn-name { transition: text-decoration-color var(--motion-fast, .16s) ease; }
+.turn-head[role="button"]:hover .turn-name { text-decoration-style: solid; text-decoration-color: var(--secondary); }
 /* A picture of a shared screen, at its moment of the meeting, between the turns. */
 .turn-picture { display: grid; gap: 4px; margin: 6px 0; padding-inline-start: 17px; }
 .turn-picture figcaption { color: var(--secondary); font-size: var(--text-s, 12px); }

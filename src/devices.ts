@@ -62,7 +62,6 @@ const sessionPoll = 5000;
 const copiedFor = 1400;
 /** How often the actions of an open device are read, in milliseconds. */
 const actionPoll = 5000;
-const settleDelay = 260;
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
@@ -104,7 +103,7 @@ type Host = {
   /** Opens the mailbox with a device. `online` is nothing for a device that controls this one. */
   openMailbox(party: MailboxParty, name: string, online: boolean | null, trigger: HTMLElement): void;
 };
-type Row<T> = { root: HTMLElement; update(item: T): void };
+type Row<T> = { root: HTMLElement; update(item: T): void; /** Takes away what the row put outside its own element, when the row goes. */ dispose?(): void };
 type AppItem = RemoteApp & { id: string };
 type AppsState = {
   /** What the device itself said about the Applications permission, once it has answered. */
@@ -168,10 +167,6 @@ export function mountDevices(host: Host) {
   const t = host.translate;
   const deviceList = document.getElementById("device-list")!;
   const view = deviceList.closest<HTMLElement>("[data-module-view]")!;
-  // The heading of the view has a backing only while the list scrolls under it.
-  const heading = document.querySelector<HTMLElement>(".devices-header")!;
-  const scroller = document.querySelector("main")!;
-  scroller.addEventListener("scroll", () => heading.toggleAttribute("data-stuck", scroller.scrollTop > 12), { passive: true });
   const addButton = document.getElementById("add-device") as HTMLButtonElement;
   const addTip = addButton.parentElement!;
   // The other way into pairing: let another Mac control this one. It shows the code while the window waits.
@@ -273,7 +268,10 @@ export function mountDevices(host: Host) {
   // Leaving the view closes every device, so it opens again with all of them closed. The view is hidden then, so
   // nothing animates.
   new MutationObserver(() => {
-    if (!view.hidden) return;
+    if (!view.hidden) {
+      ensureSelected();
+      return;
+    }
     for (const key of new Set([...Object.keys(opened), ...disclosures.keys(), "this"])) {
       if (!isOpen(key)) continue;
       remember(key, false);
@@ -313,6 +311,35 @@ export function mountDevices(host: Host) {
       }
     }
     disclosures.get(key)?.(open, animate);
+  }
+
+  /** Selects a device: its pane shows beside the list, and it reads itself now. The other devices stop reading. */
+  function select(key: string, animate = true): void {
+    const was = isOpen(key);
+    if (!was) setOpen(key, true, animate);
+    watchTools(true);
+    watchApps(true);
+    watchActions(true);
+    watchSessions(true);
+    watchLog(true);
+    const id = key.startsWith("r:") ? key.slice(2) : undefined;
+    if (id !== undefined && !was && !reaching.has(id)) void checkReach(id);
+  }
+
+  /** The devices whose pane can show: this one, and each paired device that lets this one in. */
+  function selectable(): string[] {
+    const leaving = new Set((overview?.leaving ?? []).map(({ id }) => id));
+    return ["this", ...(overview?.devices ?? [])
+      .filter(device => !leaving.has(device.id) && device.refusal == null)
+      .map(device => `r:${device.id}`)];
+  }
+
+  /** One device is always selected while the view shows: the first paired one, or this one when there is none. */
+  function ensureSelected(): void {
+    if (!overview || view.hidden) return;
+    const keys = selectable();
+    if (keys.some(key => isOpen(key))) return;
+    select(keys.find(key => key !== "this") ?? "this", false);
   }
 
   /** The tab that shows in a device now: the last one chosen, or the first when that one is not a tab of the device. */
@@ -455,45 +482,28 @@ export function mountDevices(host: Host) {
   }
 
   /**
-   * The device row that opens and closes `body`, one open device per list. A button over the whole row keeps the row's own
-   * buttons clickable, so the trigger holds no chevron and the head shows it. Other disclosures use `disclosure` in `src/dom.ts`.
+   * The card of a device, which selects it. Its `pane` stands in the detail pane beside the list, which shows the selected
+   * one only. A button over the whole card keeps the card's own buttons clickable.
    */
-  function deviceDisclosure(key: string, head: HTMLElement, label: HTMLElement, body: HTMLElement, fallback = false): HTMLButtonElement {
+  function deviceSelect(key: string, head: HTMLElement, label: HTMLElement, pane: HTMLElement): HTMLButtonElement {
     const id = `device-panel-${++sequence}`;
     label.id = `${id}-label`;
-    body.id = id;
+    pane.id = id;
+    pane.setAttribute("aria-labelledby", label.id);
     const toggle = h("button", {
-      type: "button", class: "device-toggle", "aria-labelledby": label.id, "aria-controls": id,
+      type: "button", class: "device-toggle", "aria-labelledby": label.id, "aria-controls": id, "aria-pressed": "false",
     });
-    // A tall body clips its content while it opens, so it does not cover the rows under it. Then tips can show past its edge.
-    body.setAttribute("data-settle", "");
-    let settling: number | undefined;
-    const apply = (open: boolean, animate: boolean): void => {
-      window.clearTimeout(settling);
+    const apply = (open: boolean): void => {
       head.toggleAttribute("data-open", open);
-      setCollapse(body, open);
-      toggle.setAttribute("aria-expanded", String(open));
-      if (open && animate && !reducedMotion.matches) {
-        body.removeAttribute("data-settled");
-        settling = window.setTimeout(() => body.setAttribute("data-settled", ""), settleDelay);
-      } else {
-        body.toggleAttribute("data-settled", open);
-      }
+      pane.toggleAttribute("data-open", open);
+      pane.inert = !open;
+      toggle.setAttribute("aria-pressed", String(open));
     };
     disclosures.set(key, apply);
-    apply(isOpen(key, fallback), false);
-    toggle.addEventListener("click", () => {
-      setOpen(key, !body.hasAttribute("data-open"));
-      // An opened device reads itself now. A closed one stops the reading.
-      watchTools(true);
-      watchApps(true);
-      watchActions(true);
-      watchSessions(true);
-      watchLog(true);
-      const id = key.startsWith("r:") ? key.slice(2) : undefined;
-      if (id !== undefined && body.hasAttribute("data-open") && !reaching.has(id)) void checkReach(id);
-    });
+    apply(isOpen(key));
+    toggle.addEventListener("click", () => select(key));
     head.prepend(toggle);
+    detailHost.append(pane);
     return toggle;
   }
 
@@ -609,6 +619,7 @@ export function mountDevices(host: Host) {
           let entry = entries.get(item.id);
           let created = false;
           if (entry && entry.signature !== current) {
+            entry.row.dispose?.();
             entry.shell.remove();
             entries.delete(item.id);
             entry = undefined;
@@ -636,6 +647,7 @@ export function mountDevices(host: Host) {
         }
         for (const [id, { shell }] of entries) {
           if (seen.has(id)) continue;
+          entries.get(id)?.row.dispose?.();
           entries.delete(id);
           shell.removeAttribute("data-open");
           shell.setAttribute("inert", "");
@@ -694,10 +706,9 @@ export function mountDevices(host: Host) {
     return node;
   }
 
-  function chevron(): HTMLElement {
-    const node = icon("chevron-right");
-    node.classList.add("device-chevron");
-    return node;
+  /** The tile of a device: its kind as an icon on a tint of its own. */
+  function kindTile(kind: DeviceKind): HTMLElement {
+    return h("span", { class: "device-tile", "data-kind": kind }, kindIcon(kind));
   }
 
   /** Runs an action and opens the window of its result. A device that refuses, or an action that is busy, says so as a notice. */
@@ -1784,7 +1795,8 @@ export function mountDevices(host: Host) {
     others.set(showOthers);
     const othersText = showOthers ? t("addOthersHide")
       : rest.length === 1 ? t("addOthersOne") : fill(t("addOthersMany"), { count: String(rest.length) });
-    if (othersLabel.textContent !== othersText) fadeText(othersLabel, othersText);
+    // With nothing behind it the row closes, and it keeps its last words while it does.
+    if (rest.length > 0 && othersLabel.textContent !== othersText) fadeText(othersLabel, othersText);
     const text = scanning && !found.length ? t("addSearching")
       : scanError ? t(scanError) : !found.length ? t("addNoneFound") : pairing.length ? "" : t("addNonePairing");
     foundNote.set(text);
@@ -2078,7 +2090,8 @@ export function mountDevices(host: Host) {
   // Allow control opens the window at once. While it opens, this step is a loader in the middle of the window; when
   // it could not open, it says so with a way to try again.
   const loader = h("div", { class: "pair-loader", role: "status" },
-    h("span", { class: "pair-loader-spin", "aria-hidden": "true" }, icon("loader-circle")), bind(h("p", { class: "setting-note" }), "pairOpening"));
+    h("span", { class: "pair-loader-spin", "aria-hidden": "true" }, icon("loader-circle")), bind(h("p", { class: "setting-note" }), "pairOpening"),
+    bind(h("p", { class: "setting-note pair-wait" }), "pairOpenWait"));
   const retry = h("div", { class: "pair-retry" }, openError.root, h("div", { class: "guide-actions" }, openButton));
   const setupStage = h("div", { class: "pair-step pair-setup" }, loader, retry);
   // The choices start at the safe default and can change while the code waits. The device that pairs gets the last one.
@@ -3314,8 +3327,9 @@ export function mountDevices(host: Host) {
       cancel.button.focus();
     });
     const head = h("div", { class: "device-head" },
-      kindIcon(item.kind), h("span", { class: "device-name" }, oneLine(h("strong", {}, item.name))),
-      state, info, undo.root, drop.root, confirm);
+      kindTile(item.kind),
+      h("span", { class: "device-name" }, oneLine(h("strong", {}, item.name)), h("span", { class: "device-sub" }, state, info)),
+      h("span", { class: "device-card-end" }, undo.root, drop.root), confirm);
     const root = h("div", { class: "device", "data-leaving": "" }, head);
     return {
       root,
@@ -3348,17 +3362,24 @@ export function mountDevices(host: Host) {
     await refresh();
   }
 
+  /**
+   * A device is two things: its card in the list, which selects it, and its pane in the detail pane, which holds its
+   * header, its actions and its tabs. The pane is taken away with the row (`dispose`).
+   */
   function deviceRow(item: Item): Row<Item> {
     if (item.leaving) return leavingRow(item);
     const name = h("strong", {}, item.name || t("thisDevice"));
-    // The state says why a device that is there does not let this Mac in, with what to do in its tip.
-    const state = h("span", { class: "device-state tip" });
-    // One labeled action on the row: Open, the window of that device. Screen and Files are rows of its Connect tab.
+    const paneName = h("strong", {}, item.name || t("thisDevice"));
+    // The state of a paired device, in the card and in its pane. A device that does not let this one in says why in a line of its own.
+    const state = h("span", { class: "device-state" });
+    const paneState = h("span", { class: "device-state" });
+    const why = h("span", { class: "device-why", hidden: true });
+    // One labeled action on the card: Open, the window of that device. Screen and Files are rows of its Connect tab.
     const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     const forget = iconButton(t("forgetDevice"), "user-minus");
     const mailbox = mailboxButton();
-    // What is new in the mailbox shows on the row as a count; the mailbox itself opens from the open device.
+    // What is new in the mailbox shows on the card as a count; the mailbox itself opens from the pane.
     const unread = h("span", { class: "device-unread tip", hidden: true });
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
@@ -3386,39 +3407,65 @@ export function mountDevices(host: Host) {
       cancel.button.focus();
     });
     const nameTip = oneLine(name);
-    // The tip lies above the row's toggle, so a click on the name goes on to it.
+    // The tip lies above the card's toggle, so a click on the name goes on to it.
     nameTip.addEventListener("click", () => head.querySelector<HTMLElement>(".device-toggle")?.click());
     // This device says in a second line whether others can reach it, and how many devices control it.
     const sub = h("span", { class: "device-sub" });
-    const end = chevron();
+    const paneSub = h("span", { class: "device-sub" });
+    if (!item.self) {
+      sub.append(state);
+      paneSub.append(paneState);
+    }
+    const cardEnd = h("span", { class: "device-card-end" }, !item.self && unread, !item.self && open.root);
     const head = h("div", { class: "device-head" },
-      kindIcon(item.kind),
-      item.self
-        ? h("span", { class: "device-name device-name-self" },
-          h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))), sub)
-        : h("span", { class: "device-name" }, nameTip),
-      !item.self && state, !item.self && unread, !item.self && open.root, end);
-    // The actions of an open device sit over its tabs. A device that refuses this Mac cannot open, so they move to its row.
-    const bar = h("div", { class: "device-actions" }, refreshButton.root, mailbox.root, forget.root, confirm);
+      kindTile(item.kind),
+      h("span", { class: "device-name" },
+        item.self ? h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))) : nameTip,
+        sub, !item.self && why),
+      cardEnd);
+    // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
+    // select, so they move to its card.
+    const bar = h("div", { class: "device-actions" }, refreshButton.root, mailbox.root, forget.root);
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
-    const body = h("div", { class: "collapse" }, item.self ? content.root : h("div", { class: "device-open-body" }, bar, content.root));
-    const toggle = deviceDisclosure(item.id, head, name, body, false);
-    const root = h("div", { class: item.self ? "device device-self-row" : "device" }, head, body);
-    let onRow: boolean | undefined;
+    const paneHead = h("div", { class: "pane-head" },
+      h("div", { class: "pane-title" },
+        item.self ? h("span", { class: "device-line" }, oneLine(paneName), h("span", { class: "device-badge" }, t("thisDevice"))) : oneLine(paneName),
+        paneSub),
+      !item.self && bar, !item.self && confirm);
+    const pane = h("section", { class: "device-pane", "data-kind": item.self ? "this" : "other" }, paneHead, content.root);
+    const toggle = deviceSelect(item.id, head, name, pane);
+    const root = h("div", { class: item.self ? "device device-self-row" : "device" }, head);
+    let onCard: boolean | undefined;
     const place = (locked: boolean): void => {
-      if (onRow === locked) return;
-      onRow = locked;
-      if (locked) for (const node of [refreshButton.root, forget.root, confirm]) head.insertBefore(node, end);
-      else bar.append(refreshButton.root, mailbox.root, forget.root, confirm);
+      if (onCard === locked) return;
+      onCard = locked;
+      if (locked) {
+        cardEnd.append(refreshButton.root, forget.root);
+        head.append(confirm);
+      } else {
+        bar.append(refreshButton.root, mailbox.root, forget.root);
+        paneHead.append(confirm);
+      }
+    };
+    const paint = (node: HTMLElement, on: boolean, warning: boolean, text: string): void => {
+      node.toggleAttribute("data-on", on);
+      node.toggleAttribute("data-warning", warning);
+      fadeText(node, text);
     };
     return {
       root,
+      dispose() {
+        disclosures.delete(item.id);
+        pane.remove();
+      },
       update(current) {
         if (current.self) {
           const data = current.data as DevicesOverview["thisDevice"];
           const count = data.controllers.length;
-          setText(sub, accessMissing() ? t("thisSummaryOff")
-            : count === 0 ? t("thisSummaryOn").replace(" · {count}", "") : fill(t("thisSummaryOn"), { count: fill(t(count === 1 ? "controllersOne" : "controllersMany"), { count }) }));
+          const summary = accessMissing() ? t("thisSummaryOff")
+            : count === 0 ? t("thisSummaryOn").replace(" · {count}", "") : fill(t("thisSummaryOn"), { count: fill(t(count === 1 ? "controllersOne" : "controllersMany"), { count }) });
+          setText(sub, summary);
+          setText(paneSub, summary);
           (content as ReturnType<typeof thisDeviceBody>).update(data);
           return;
         }
@@ -3438,33 +3485,33 @@ export function mountDevices(host: Host) {
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
         const checking = refreshing.has(device.id);
         const refusal = device.refusal ?? undefined;
-        const why = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
+        const reason = refusal === "denied" ? t("deviceDeniedTip") : refusal === "remoteOff" ? t("deviceRemoteOffTip") : undefined;
         // A device that allows it but was not reached keeps the button on, so what came before stays readable. A
         // device that refuses this Mac takes no message either.
-        mailbox.set(box?.unread ?? 0, why ?? (box?.granted === true ? undefined
+        mailbox.set(box?.unread ?? 0, reason ?? (box?.granted === true ? undefined
           : blocked ? `${blocked.text} ${blocked.checked}`.trim() : fill(t("mailboxNotOn"), { name: device.name })));
         const news = box?.unread ?? 0;
         setText(unread, news > 99 ? "99+" : String(news));
         setTip(unread, fill(t("mailboxUnread"), { n: news }));
-        setHidden(unread, news === 0 || why !== undefined);
-        // A device that refuses this Mac has nothing to open: it closes, and only Check again and Forget stay, until
-        // it lets this Mac in again. The person decides whether to forget it.
-        const locked = why !== undefined;
-        if (locked && isOpen(`r:${device.id}`)) setOpen(`r:${device.id}`, false);
+        setHidden(unread, news === 0 || reason !== undefined);
+        // A device that refuses this Mac has nothing to open: it is not selected, and only Check again and Forget stay,
+        // until it lets this Mac in again. The person decides whether to forget it.
+        const locked = reason !== undefined;
+        if (locked && isOpen(item.id)) setOpen(item.id, false);
         toggle.disabled = locked;
         head.toggleAttribute("data-locked", locked);
         // A device that refuses this Mac is not one to use, even when it answers on the network.
         const usable = device.online === true && refusal === undefined;
-        state.toggleAttribute("data-on", usable && !checking);
-        state.toggleAttribute("data-warning", refusal !== undefined && !checking);
-        fadeText(state, checking ? t("deviceChecking")
+        const word = checking ? t("deviceChecking")
           : refusal === "denied" ? t("deviceDenied") : refusal === "remoteOff" ? t("deviceRemoteOff")
-            : t(device.online === true ? "deviceOnline" : "deviceOffline"));
-        if (why) setTip(state, why);
-        else state.removeAttribute("data-tip");
-        state.tabIndex = why ? 0 : -1;
+            : t(device.online === true ? "deviceOnline" : "deviceOffline");
+        paint(state, usable && !checking, refusal !== undefined && !checking, word);
+        paint(paneState, usable && !checking, refusal !== undefined && !checking, word);
+        // The cause and what to do show in a line of the card, not in a tip.
+        setText(why, refusal === "denied" ? t("deviceDeniedLine") : refusal === "remoteOff" ? t("deviceRemoteOffLine") : "");
+        setHidden(why, refusal === undefined);
         setAttribute(refreshButton.button, "aria-busy", String(checking));
-        const offline = usable ? undefined : why ?? t("deviceOfflineTip");
+        const offline = usable ? undefined : reason ?? t("deviceOfflineTip");
         open.disable(offline, t("openDeviceTip"));
         setText(open.word, t("openInterface"));
         (content as ReturnType<typeof remoteBody>).update(device);
@@ -3477,7 +3524,11 @@ export function mountDevices(host: Host) {
   const groupCount = h("span", { class: "setting-note" });
   const groupEmpty = h("p", { class: "setting-note device-none" });
   const groupHost = h("div", { class: "device-group" });
-  deviceList.append(selfHost, h("div", { class: "device-section" }, groupTitle, groupCount), groupEmpty, groupHost);
+  // The list is a column of cards, and the pane of the selected device stands beside it and takes the height of the view.
+  const detailHost = h("div", { class: "device-detail" });
+  deviceList.append(
+    h("div", { class: "device-master" }, selfHost, h("div", { class: "device-section" }, groupTitle, groupCount), groupEmpty, groupHost),
+    detailHost);
   const rowSignature = (item: Item) => JSON.stringify([host.language(), item.self, item.leaving, item.name, item.kind]);
   const selfList = list<Item>(selfHost, rowSignature, deviceRow);
   const devices = list<Item>(groupHost, rowSignature, deviceRow);
@@ -3516,6 +3567,7 @@ export function mountDevices(host: Host) {
         id: `l:${entry.id}`, self: false, leaving: true as const, name: entry.name, kind: entry.kind, data: entry,
       })),
     ]);
+    ensureSelected();
     renderAppsWindow();
     renderHeaderActions();
     if (shownLanguage !== host.language()) {
@@ -3591,7 +3643,7 @@ export function mountDevices(host: Host) {
       return;
     }
     pairAfterAccess = true;
-    setOpen("this", true);
+    select("this");
     revealAccess?.();
   });
   addButton.disabled = false;
