@@ -1,0 +1,132 @@
+/* The Vidrio palette (docs/design/redesign/vidrio): glass on the system's material, ink for selection, deep teal for
+   primary actions and on-states, amber for what waits, red only for recording and warnings. Colors are fixed values,
+   because color-mix() needs Safari 16.2 and the target is 15. */
+:root {
+  /* The canvas of the browser preview, where no system glass is behind the page: a warm room in daylight. */
+  --canvas-light: radial-gradient(ellipse at 18% 0%, rgba(239, 230, 212, .85), transparent 60%),
+    radial-gradient(ellipse at 90% 30%, rgba(196, 210, 178, .55), transparent 55%),
+    linear-gradient(150deg, #e2d6c1, #cdbd9f);
+  /* The same at blue hour. */
+  --canvas-dark: radial-gradient(ellipse at 50% 0%, rgba(58, 82, 128, .7), transparent 62%),
+    radial-gradient(ellipse at 50% 100%, rgba(150, 105, 90, .18), transparent 55%),
+    linear-gradient(170deg, #17223c, #0b1222);
+  /* The tint over the system glass, so text keeps its contrast on any desktop (`data-glass`, set by public/boot.js).
+     Its strength is the person's choice of transparency (`--glass-alpha`, set from Settings and public/boot.js). */
+  --glass-tint: rgba(232, 224, 209, var(--glass-alpha, .76));
+  --titlebar: transparent;
+  /* Warm charcoal, not black: softer on a light page, still far above AA. */
+  --text: #2b2723;
+  --secondary: #5f584f;
+  /* Oat, not white: the light mode is warm paper at about 88 percent light, easy on the eye. */
+  --glass: rgba(242, 235, 221, .5);
+  --glass-strong: rgba(242, 235, 221, .7);
+  --glass-edge: rgba(248, 242, 230, .6);
+  --panel: #ede6d8;
+  --track: rgba(40, 30, 20, .08);
+  --line: rgba(40, 30, 20, .14);
+  --light-edge: rgba(250, 245, 235, .55);
+  --shadow: rgba(70, 50, 30, .14);
+  --pressed-shadow: inset 0 2px 5px var(--shadow), inset 0 0 0 1px var(--line);
+  --action-press-shadow: inset 0 3px 7px rgba(15, 60, 54, .4), inset 0 -1px 0 rgba(255, 255, 255, .25);
+  --accent: #17594f;
+  --accent-hover: #1f7064;
+  --accent-ink: #f1ece2;
+  --accent-em: #2f7a66;
+  --control-accent: #1f7064;
+  /* The selection: an ink pill that slides. */
+  --choice: #2b2723;
+  --choice-hover: #423d37;
+  --choice-ink: #f3ede1;
+  /* Washes of the accent at 12%, 16%, 20% and of the pending amber at 10%. */
+  --choice-wash: rgba(23, 89, 79, .12);
+  --choice-wash-strong: rgba(23, 89, 79, .16);
+  --choice-wash-drop: rgba(23, 89, 79, .2);
+  --pending-wash: rgba(217, 154, 43, .1);
+  --hairline: rgba(40, 30, 20, .08);
+  --online: #226b44;
+  --online-border: rgba(47, 143, 91, .42);
+  --online-panel: rgba(47, 143, 91, .12);
+  --pending-color: #7a4f0a;
+  --pending-border: rgba(217, 154, 43, .38);
+  --pending-panel: rgba(217, 154, 43, .07);
+  --pending-badge: rgba(217, 154, 43, .12);
+  --pending-icon: rgba(217, 154, 43, .16);
+  --launch: #e5484d;
+  --attention: rgba(23, 89, 79, .5);
+  --warning: #a32822;
+  --warning-border: rgba(196, 52, 45, .5);
+  --warning-panel: rgba(196, 52, 45, .09);
+  --launch-ink: #191410;
+  --selected: #2b2723;
+  --selected-ink: #f3ede1;
+  --dial-top: #f4efe6;
+  --dial-bottom: #ddd6ca;
+  --power-depth: #c6c0b6;
+  --power-on-top: #2a8073;
+  --power-on-bottom: #17594f;
+  --running-background: rgba(23, 89, 79, .13);
+  --running-ink: #0f4c45;
+  --running-border: #17594f;
+  --focus: #2b2723;
+  --paper: url("../assets/paper.svg");
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --glass-tint: rgba(10, 14, 28, var(--glass-alpha, .76));
+  --titlebar: transparent;
+  --text: #f2f4f9;
+  --secondary: #b6bccb;
+  --glass: rgba(255, 255, 255, .065);
+  --glass-strong: rgba(255, 255, 255, .11);
+  --glass-edge: rgba(255, 255, 255, .12);
+  --panel: #1e2638;
+  --track: rgba(0, 0, 0, .3);
+  --line: rgba(255, 255, 255, .14);
+  --light-edge: rgba(255, 255, 255, .1);
+  --shadow: rgba(0, 0, 0, .35);
+  --action-press-shadow: inset 0 3px 7px rgba(0, 0, 0, .55), inset 0 -1px 0 var(--light-edge);
+  --accent: #8fd3c1;
+  --accent-hover: #a6e0d0;
+  --accent-ink: #0f2a26;
+  --accent-em: #9ad9c6;
+  --control-accent: #6fc2ae;
+  --choice: #f4f5f8;
+  --choice-hover: #ffffff;
+  --choice-ink: #12151d;
+  --choice-wash: rgba(143, 211, 193, .14);
+  --choice-wash-strong: rgba(143, 211, 193, .18);
+  --choice-wash-drop: rgba(143, 211, 193, .22);
+  --pending-wash: rgba(233, 180, 90, .1);
+  --hairline: rgba(255, 255, 255, .08);
+  --online: #5fc48a;
+  --online-border: rgba(95, 196, 138, .5);
+  --online-panel: rgba(95, 196, 138, .14);
+  --pending-color: #e9b45a;
+  --pending-border: rgba(233, 180, 90, .34);
+  --pending-panel: rgba(233, 180, 90, .06);
+  --pending-badge: rgba(233, 180, 90, .1);
+  --pending-icon: rgba(233, 180, 90, .14);
+  --launch: #ff6369;
+  --attention: rgba(143, 211, 193, .55);
+  --warning: #ff8a7a;
+  --warning-border: rgba(255, 138, 122, .55);
+  --warning-panel: rgba(255, 110, 95, .14);
+  --launch-ink: #191410;
+  --selected: #f4f5f8;
+  --selected-ink: #12151d;
+  --dial-top: #3a4256;
+  --dial-bottom: #262d3e;
+  --power-depth: #0d111b;
+  --power-on-top: #4fb3a0;
+  --power-on-bottom: #2a7f70;
+  --running-background: rgba(143, 211, 193, .16);
+  --running-ink: #c9f0e6;
+  --running-border: #6fc2ae;
+  --focus: #f2f4f9;
+  /* Paper grain only shows on light glass. */
+  --paper: none;
+}
+
+:root .switch > span::after { background: var(--knob-glyph, none) center / 11px 11px no-repeat, linear-gradient(#ffffff, #f4f2ee); }
+:root[data-theme="dark"] .switch > span::after { background: var(--knob-glyph, none) center / 11px 11px no-repeat, linear-gradient(#ffffff, #eceef3); }
