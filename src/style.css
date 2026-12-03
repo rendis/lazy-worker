@@ -301,25 +301,19 @@ p, h1, h2 { margin: 0; }
 /* `--main-pad-top` is the room above every view. The section tabs and the sticky Devices header are placed from it. */
 main {
   --card-width: 260px;
-  --view-width: 1120px;
   --main-pad-top: 33px;
   /* The room between a view header and the body of the view. */
   --view-gap: 18px;
   min-width: 0;
-  padding: var(--main-pad-top) var(--content-inset) 26px;
+  /* The bottom inset is the sidebar's, so the end of a view meets the bottom edge of the sidebar pane. */
+  padding: var(--main-pad-top) var(--content-inset) 10px;
 }
-/* A larger window gives the views room up to a width that still reads in one glance, centered so the space left over
-   is shared on both sides. A row of settings keeps its label near its control. Views of cards take a wider column and
-   more cards to a row. */
-/* Every view uses one frame: the same width and the same left edge, so a change of view never moves the page sideways. */
-main > [data-module-view] { max-width: var(--view-width); margin-left: var(--center-shift, 0px); }
-/* The one exception to the frame: Meetings is a workspace (a library column beside a document, a live transcript), so its view
-   takes the whole width and exactly the height of `<main>`: its areas scroll inside themselves, never the page. `src/glide.ts` reads the missing `max-width` as no shift. */
-main > [data-module-view][data-view-wide] { max-width: none; margin-left: 0; }
+/* Every view takes the width of `<main>` from one left edge, the inset after the sidebar, so a larger window gives
+   it room instead of empty margins, and a change of view never moves the page sideways. */
+/* Meetings is a workspace (a library column beside a document, a live transcript): its view takes exactly the height
+   of `<main>`, and its areas scroll inside themselves, never the page. */
 main > [data-module-view][data-view-wide]:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
 main > [data-module-view][data-view-wide] > .module-body { flex: 1; min-height: 0; }
-/* `src/glide.ts` sets the shift. It glides only after a resize ends, so content never moves while the panel changes size. */
-main[data-gliding] > [data-module-view] { transition: margin-left var(--motion-glide) var(--selection-easing); }
 [data-module-view]:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
@@ -929,56 +923,40 @@ h1:focus { outline: none; }
 .option-info .lucide { width: 15px; height: 15px; }
 /* The tip opens to the right, because the icon sits near the left edge of the view. */
 .option-info[data-tip]::after { right: auto; left: -4px; }
-/* Settings is one column of sections, as in System Settings: a heading over one card of rows each, at most 640 px wide. */
-.settings-preferences { max-width: 640px; padding-bottom: var(--scroll-end, 40px); }
-.settings-heading { display: flex; align-items: center; gap: 10px; margin: 26px 2px 10px; color: var(--text); font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-.settings-heading:first-child { margin-top: 4px; }
-.settings-pending { display: inline-flex; align-items: center; gap: 6px; color: var(--pending-color); font-size: 12px; font-weight: 650; letter-spacing: 0; }
-.settings-pending::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.settings-pending[hidden] { display: none; }
+/* Settings is a tab bar over one pane of rows, as in System Settings. The pane takes the width of the view, and each
+   row is its words at the start and its control at the end, so no box sits inside another. */
+.settings-tabs.tab-segments { width: fit-content; margin-block-end: var(--space-m); }
+.settings-tabs.tab-segments button { padding-inline: 16px; }
 .settings-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  padding: 2px 18px;
+  padding: 0 22px;
   border: 1px solid var(--glass-edge);
   border-radius: var(--radius-xl);
   background: var(--paper), var(--glass);
   box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
 }
-.settings-panel > * { padding-block: 13px; }
-.settings-select-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 700; }
-.settings-select-row label { display: flex; align-items: center; gap: 7px; }
-.settings-select-row label .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
-.settings-select-row .select-control { flex: 0 1 260px; font-weight: 500; }
-.settings-group .lucide { width: 16px; height: 16px; }
-.settings-group .control-label { display: flex; align-items: center; gap: 7px; transition: color var(--theme-ink-motion, 0s); }
-.settings-group .segments { display: grid; color: var(--text); }
-.settings-group .segments button { gap: 4px; padding-inline: 5px; }
-.settings-preferences, .settings-group .segments, .settings-permissions, .permission-symbol, .notice-symbol {
+.settings-panel > :not(.settings-fold) { padding-block: 15px; }
+/* A hairline parts a row from the visible one above it. A row that folds away carries its own line, so a closed fold leaves none. */
+.settings-panel > :not([hidden], .settings-fold) ~ :not([hidden], .settings-fold) { border-top: 1px solid var(--hairline); }
+.settings-fold > div > * { border-top: 1px solid var(--hairline); }
+.settings-fold > div > .settings-row { padding-block: 15px; }
+.settings-row { display: flex; align-items: center; gap: 18px; }
+.settings-row[hidden] { display: none; }
+.settings-row > :not(.settings-text) { flex: none; }
+.settings-text { flex: 1; min-width: 0; }
+.settings-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 650; }
+.settings-title label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+label.settings-title { cursor: pointer; }
+.settings-title .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
+/* The words under a title start where its text starts, after the icon. */
+.settings-text > :not(.settings-title) { margin-inline-start: 24px; }
+.settings-row > .select-control { flex: 0 1 300px; font-weight: 500; }
+.settings-preferences .segments, .settings-permissions, .permission-symbol, .notice-symbol {
   transition: background-color var(--theme-motion, 0s), border-color var(--theme-motion, 0s),
     box-shadow var(--theme-motion, 0s), color var(--theme-ink-motion, 0s);
 }
-.settings-startup, .settings-presentation, .settings-permissions { grid-column: 1 / -1; }
-/* A line parts a section from the visible one above it. The first section of a panel sits right under the tabs. */
-.settings-panel > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--hairline); }
-.settings-startup { display: grid; gap: 12px; }
-.settings-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 14px;
-  font-weight: 700;
-}
-.settings-switch-row label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-}
-.settings-switch-row label .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
-.settings-switch-row .permission-heading-title { gap: 5px; }
 .permission-warning:not([hidden]) {
   display: inline-grid;
   place-items: center;
@@ -995,7 +973,7 @@ h1:focus { outline: none; }
 .permission-warning:is(:hover, [aria-expanded="true"]) { background: var(--glass); }
 .permission-warning .lucide { width: 14px; height: 14px; }
 .settings-switch-description {
-  margin-top: 2px;
+  margin-top: 3px;
   color: var(--secondary);
   font-size: 13px;
   line-height: 1.4;
@@ -1005,34 +983,18 @@ h1:focus { outline: none; }
 .settings-about-app img { flex: none; border-radius: 11px; }
 .settings-about-app strong { font-size: 17px; font-weight: 750; }
 .settings-about-app p { margin-top: 1px; color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
-.settings-about-row { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 10px; }
-.settings-about-row > .lucide { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--secondary); }
-.settings-about-text { flex: 1; min-width: 0; }
-.settings-about-text strong { font-size: 14px; font-weight: 700; }
-.settings-about-text > p { margin-top: 2px; color: var(--secondary); font-size: 13px; line-height: 1.4; }
 #update-check-status:not(:empty) + .update-automatic { display: none; }
-.settings-about-row .access-action { flex: none; }
-.settings-about-row .access-action[aria-disabled="true"] { opacity: .5; cursor: default; }
-.settings-update {
-  margin-top: 10px;
-  padding: 11px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--glass);
-}
+.settings-row .access-action[aria-disabled="true"] { opacity: .5; cursor: default; }
+.settings-update { padding-top: 10px; }
 .settings-update h2 { font-size: 13px; font-weight: 700; }
 .settings-update .access-action { margin-top: 8px; }
-/* The icon lines up with the title and the first line of the status. */
-.permissions-heading { display: flex; align-items: flex-start; gap: 10px; }
-.permissions-heading h2 { font-size: 14px; font-weight: 700; }
-#accessibility-status {
-  min-height: 2.8em;
-  margin-top: 2px;
-  color: var(--secondary);
-  font-size: 13px;
-  line-height: 1.4;
-  transition: color var(--theme-ink-motion, 0s);
-}
+/* Accessibility is a row like the others: its lock is the icon of the row, and its help opens under the row. */
+.settings-permissions { position: relative; }
+.settings-permissions h2 { font-size: 14px; font-weight: 650; }
+.settings-title.permission-heading-title { flex-wrap: wrap; }
+#accessibility-status { transition: color var(--theme-ink-motion, 0s); }
+.settings-permissions .permission-symbol { display: inline-grid; width: 16px; height: 16px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--secondary); }
+.settings-permissions .permission-symbol .lucide { width: 16px; height: 16px; }
 .permission-symbol, .notice-symbol {
   display: grid;
   place-items: center;
@@ -1047,11 +1009,7 @@ h1:focus { outline: none; }
 }
 .permission-symbol .lucide:last-child { display: none; }
 /* A granted permission reads at a glance: an open lock and the status in green. */
-.settings-preferences[data-permission-granted] .permission-symbol {
-  border-color: var(--online-border);
-  background: var(--online-panel);
-  color: var(--online);
-}
+.settings-preferences[data-permission-granted] .permission-symbol { color: var(--online); }
 .settings-preferences[data-permission-granted] .permission-symbol .lucide:first-child { display: none; }
 .settings-preferences[data-permission-granted] .permission-symbol .lucide:last-child { display: block; }
 .settings-preferences[data-permission-granted] #accessibility-status { color: var(--online); font-weight: 650; }
@@ -1073,23 +1031,9 @@ h1:focus { outline: none; }
 }
 .accessibility-button:hover:enabled { background: var(--glass); }
 .accessibility-button .lucide { width: 15px; height: 15px; }
-.settings-preferences[data-permission-pending] .settings-presentation { padding-bottom: 2px; }
 .settings-preferences[data-permission-pending] .settings-presentation .switch { opacity: .76; }
-.settings-preferences[data-permission-pending] .settings-permissions {
-  margin-top: 0;
-  padding: 13px;
-  border: 1px solid var(--pending-border);
-  border-radius: 10px;
-  background: var(--pending-panel);
-}
-.settings-preferences[data-permission-pending] .permissions-heading { align-items: flex-start; gap: 10px; }
-.settings-preferences[data-permission-pending] .permission-symbol {
-  color: var(--pending-color);
-  border-color: var(--pending-border);
-  background: var(--pending-icon);
-}
-.settings-preferences[data-permission-pending] .permissions-heading .permission-heading-title { gap: 8px; flex-wrap: wrap; }
-.settings-preferences[data-permission-pending] #accessibility-status { margin-top: 5px; }
+.settings-preferences[data-permission-pending] .permission-symbol { color: var(--pending-color); }
+.settings-preferences[data-permission-pending] #accessibility-status { color: var(--pending-color); }
 .permission-status-badge {
   padding: 2px 7px;
   border: 1px solid var(--pending-border);
@@ -1112,19 +1056,7 @@ h1:focus { outline: none; }
 .permission-features li { display: flex; align-items: center; gap: 6px; }
 .permission-features .lucide { width: 13px; height: 13px; color: var(--pending-color); }
 
-@media (min-width: 800px) {
-  .settings-permissions {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 14rem;
-    align-items: center;
-    gap: 16px;
-  }
-  .settings-permissions .access-action { justify-content: center; margin-top: 0; }
-  .settings-preferences[data-permission-pending] #settings-accessibility { justify-self: end; padding-inline: 10px; }
-  .settings-permissions .permissions-heading { position: static; }
-  .permission-guide.help-panel { top: calc(100% + 6px); bottom: auto; width: min(400px, 100%); }
-}
+.permission-guide.help-panel { top: calc(100% - 6px); bottom: auto; width: min(400px, 100%); }
 
 .notification-stack {
   position: fixed;
@@ -2763,22 +2695,17 @@ h1:focus { outline: none; }
 .bell-confirm-actions { display: flex; flex: none; align-items: center; gap: 12px; }
 .bell-confirm-actions .accessibility-button { margin: 0; }
 
-/* Notifications in Settings. */
-.settings-notifications { grid-column: 1 / -1; }
-.settings-notifications > .settings-switch-description { margin: -3px 0 9px; }
-.settings-notifications .segments .lucide { width: 15px; height: 15px; }
-/* The sound on one line: its name, the sounds, a play button, and the switch at the end. */
-.notification-sound-row { display: flex; align-items: center; gap: 12px; margin-top: 13px; font-size: 14px; font-weight: 700; }
-.notification-sound-row label { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; cursor: pointer; }
-.notification-sound-row label .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
-.settings-notifications .notification-sound-row .segments { flex: none; width: 260px; }
+/* Notifications in Settings: where to tell you and the sound are rows of the pane; the sound folds away with Off. */
+.settings-preferences .segments .lucide { width: 15px; height: 15px; }
+.settings-notifications .segments { width: 400px; max-width: 52%; }
+.notification-sound-row .segments { width: 240px; }
 .notification-sound-row .switch { margin-inline-start: 4px; }
 /* macOS keeps banners off until the person allows them there. */
 .notification-permission {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-top: 10px;
+  margin-block: 0 14px;
   padding: 8px 10px 8px 12px;
   border: 1px solid var(--warning-border);
   border-radius: 9px;
@@ -2791,11 +2718,7 @@ h1:focus { outline: none; }
 .notification-permission[data-state="notDetermined"] { border-color: var(--line); background: var(--glass); }
 .notification-permission[data-state="notDetermined"] .lucide { color: var(--secondary); }
 .notification-permission span { flex: 1; min-width: 0; }
-.notification-permission .accessibility-button { flex: none; margin: 0; }
-.notification-permission .accessibility-button[data-attention] { animation: attention-ring 1.8s ease-out infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .notification-permission .accessibility-button[data-attention] { box-shadow: 0 0 0 3px var(--attention); }
-}
+.notification-permission .access-action { flex: none; }
 
 /* The mailbox with one device: a conversation, then the composer. Mine on the right, theirs on the left. */
 /* One column no wider than the window. Safari 15 grows an auto column to its widest line, which cut the footer at the right edge. */
