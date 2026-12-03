@@ -14,7 +14,7 @@ import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { durations, enterNode, inTiming, only, outTiming, reducedMotion, setHidden, still } from "./motion";
 import { tabset } from "./tabs";
-import { actionButton, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "./ui";
+import { actionButton, emptyState, iconButton, infoTip, notice, segments, setTone, settingRow, switchControl, textField, tip } from "./ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -152,7 +152,7 @@ export function mountMeetings(host: Host) {
   // The highest-value row for a new person is teal until the first use is done, outlined after.
   renders.push(() => {
     firstSteps.disabled = !enabled;
-    firstSteps.classList.toggle("outline", settings.firstUseDone);
+    setTone(firstSteps, settings.firstUseDone ? "secondary" : "primary");
   });
   const myVoice = mountMyVoice({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
   const glossary = mountGlossary({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
@@ -875,14 +875,6 @@ export function mountMeetings(host: Host) {
 
   // --- The engine window --------------------------------------------------------------------------------------------
 
-  function engineLabel(engine: MeetingEngine): [string, string] {
-    switch (engine.kind) {
-      case "local": return ["cpu", `${t("meetingsEngineLocal")} · ${state?.models.local.name ?? ""}`];
-      case "plan": return engine.plan === "chatgpt" ? ["message-square", t("meetingsEngineChatgpt")] : ["bot", t("meetingsEngineCopilot")];
-      case "provider": return ["server", fill(t("meetingsEngineProvider"), { name: servers.find(server => server.id === engine.server)?.name ?? engine.server, model: engine.model })];
-    }
-  }
-
   const picker = mountEnginePicker({
     translate: t,
     language: host.language,
@@ -1053,8 +1045,7 @@ export function mountMeetings(host: Host) {
   actions.prepend(live.capsule);
 
   const unsupportedReason = h("p", { class: "setting-note" });
-  const unsupportedBox = h("div", { class: "meetings-state", hidden: true }, icon("triangle-alert"),
-    bind(h("h2"), "meetingsNotSupported"), unsupportedReason);
+  const unsupportedBox = emptyState({ icon: "triangle-alert", title: bind(h("h2"), "meetingsNotSupported"), text: unsupportedReason, class: "meetings-state", attributes: { hidden: true } });
   // A vault that opened read-only after damage says so, and that nothing was deleted.
   const damagedNote = notice({ text: bind(h("span"), "vaultReadOnly") });
   const damagedBox = h("div", { class: "collapse", inert: true }, h("div", {}, damagedNote));

@@ -5,8 +5,9 @@ import {
 } from "./desktop";
 import { formatBytes } from "./files";
 import { messages, type Message } from "./messages";
+import { moreMenu } from "./menus";
 import { mountStatus } from "./modules";
-import { errorKey, ModelPicker, mountProviders } from "./providers";
+import { errorKey, ModelPicker, modelName, mountProviders } from "./providers";
 import { flowText, only, setHidden } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
@@ -245,7 +246,7 @@ export function mountProxy(host: Host) {
     const width = apps.clientWidth;
     if (!count || !width) return;
     const gap = 12;
-    const min = 230;
+    const min = 270;
     let columns = Math.max(1, Math.min(count, Math.floor((width + gap) / (min + gap))));
     while (columns > 1 && count > columns && count % columns === 1) columns--;
     apps.style.setProperty("--proxy-columns", `repeat(${columns}, minmax(0, 1fr))`);
@@ -391,7 +392,6 @@ export function mountProxy(host: Host) {
     }
     renderLists();
   }
-  let deletingApp: string | undefined;
   let addIcon = customIcons[0];
   const signatures: Record<string, string> = {};
   /**
@@ -1277,20 +1277,28 @@ export function mountProxy(host: Host) {
     const code = h("code");
     const field = (textField({ class: "proxy-command-field", attributes: { type: "text", "data-command": app.id, hidden: true, "aria-label": t("proxyCommand"), autocomplete: "off", spellcheck: "false" } }) as HTMLInputElement);
     // A built-in tool is copy only: its line is the one its route runs.
-    const edit = custom && tipButton("edit", app, "pencil", "edit");
-    const remove = custom && tipButton("delete", app, "trash-2", "remove", "danger");
-    const viewLinks = h("span", { class: "proxy-app-links" }, copy.root, edit, remove);
+    // Copy is the main action of the line. Edit and Delete are in its More menu, and Delete asks in its row, because it cannot be undone.
+    const more = custom && moreMenu({
+      label: t("proxyCommandMore"), class: "outlined", fail: error => host.fail(errorKey(error, "saveFailed")),
+      choices: () => [{
+        glyph: "pencil", label: t("edit"), run: () => {
+          if (locked) return;
+          editingApp = app.id;
+          renderLists();
+          field.focus();
+        },
+      }, {
+        glyph: "trash-2", label: t("remove"), danger: true, question: t("proxyDeleteConfirm"),
+        run: () => { if (!locked) host.update(current => ({ ...current, apps: current.apps.filter(entry => entry.id !== app.id) })); },
+      }],
+    });
+    const viewLinks = h("span", { class: "proxy-app-links" }, copy.root, more ? more.root : undefined);
     // A copied line with a key of its own is listed under the command while it lives: when, the line with its key
     // masked, and Revoke, like an API key.
     const copyList = h("ul", { class: "copy-list", "aria-label": t("copiedLines") });
     const copyBlock = h("div", { class: "collapse copy-block", inert: true }, h("div", {}, copyList));
     const editLinks = h("span", { class: "proxy-app-links", hidden: true },
       tipButton("save", app, "check", "save", "confirm"), tipButton("cancel", app, "x", "cancel"));
-    // Deleting asks first, in the same place, because it cannot be undone.
-    const confirmLinks = confirmInline({
-      question: t("proxyDeleteConfirm"), yes: t("remove"), no: t("cancel"), hidden: true,
-      yesAttributes: { "data-action": "confirm-delete", "data-app": app.id }, noAttributes: { "data-action": "cancel", "data-app": app.id },
-    }).root;
     const hint = h("p", { class: "setting-note proxy-command-hint", hidden: true }, t("proxyCommandHint"));
 
     // Where it goes: a chip on the card opens the list of every server, grouped by the computer it leaves from.
@@ -1388,7 +1396,7 @@ export function mountProxy(host: Host) {
           recommended: [...serverModels, ...side.flatMap(name => recommended[name])],
           options: listed ? side.flatMap(name => listed[name]) : [],
           value: current.models[field],
-          empty: set ? t("modelServer").replace("{model}", set) : t("modelServerNone"),
+          empty: set ? t("modelServer").replace("{model}", modelName(set)) : t("modelServerNone"),
           disabled: locked !== undefined,
           loading: latest.loading,
           note: latest.note,
@@ -1866,7 +1874,7 @@ export function mountProxy(host: Host) {
       label: h("div", { class: "proxy-command-main" },
         h("span", { class: "proxy-command-title" }, h("span", { class: "setting-label" }, t("proxyCommand")), infoTip({ text: t("clientCommandTip") })),
         code, field, hint, copyBlock),
-      control: h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks),
+      control: h("span", { class: "proxy-command-actions" }, viewLinks, editLinks),
     });
     // The line for a terminal is for one who wants it, so it waits in a disclosure.
     const terminal = disclosure({ label: [h("span", { class: "setting-label" }, t("terminalUse"))] }, commandRow);
@@ -1964,10 +1972,9 @@ export function mountProxy(host: Host) {
           input.checked = current.quickStart;
           input.disabled = !present || locked !== undefined;
         }
-        for (const [button, name] of [[edit, "edit"], [remove, "remove"]] as const) {
-          if (!button) continue;
-          button.querySelector("button")!.disabled = locked !== undefined;
-          lock(button, t(name));
+        if (more) {
+          more.button.disabled = locked !== undefined;
+          more.setLabel(locked ?? t("proxyCommandMore"));
         }
         open.update(current);
         cardOpen.update(current);
@@ -1997,7 +2004,6 @@ export function mountProxy(host: Host) {
         code.toggleAttribute("data-muted", fresh?.line === undefined);
         if (!editing) field.value = command(current);
         only([code, field], editing ? [field] : [code]);
-        const deleting = isOpen && deletingApp === current.id;
         // A command that is being edited stays in view.
         if (editing) terminal.set(true);
         // A route with a key copies a line with a key of its own. A desktop app through a device cannot use one.
@@ -2028,7 +2034,7 @@ export function mountProxy(host: Host) {
           host.refreshIcons();
         }
         setCollapse(copyBlock, own.length > 0);
-        only([viewLinks, editLinks, confirmLinks], [...(editing || deleting ? [] : [viewLinks]), ...(editing ? [editLinks] : []), ...(deleting ? [confirmLinks] : [])]);
+        only([viewLinks, editLinks], editing ? [editLinks] : [viewLinks]);
         setHidden(hint, !editing);
       },
     };
@@ -2135,7 +2141,6 @@ export function mountProxy(host: Host) {
     if (next?.kind !== "provider") providers.discard();
     if (next?.kind === "server") advanced.set(false);
     editingApp = undefined;
-    deletingApp = undefined;
     reopening = undefined;
     setHidden(addIcons, true);
     addIconButton.setAttribute("aria-expanded", "false");
@@ -2258,7 +2263,7 @@ export function mountProxy(host: Host) {
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
     if (event.type === "click" && ["quick", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "route", "edit", "delete", "confirm-delete", "save", "revoke-copy", "reopen", "confirm-reopen"];
+    const saving = ["quick", "route", "save", "revoke-copy", "reopen", "confirm-reopen"];
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
@@ -2307,16 +2312,7 @@ export function mountProxy(host: Host) {
       setModal({ kind: "app", id: app.id }, (event.target as Element).closest<HTMLElement>("[data-action]")!);
       return;
     }
-    if (action === "edit") editingApp = app.id;
-    if (action === "cancel") {
-      editingApp = undefined;
-      deletingApp = undefined;
-    }
-    if (action === "delete") deletingApp = app.id;
-    if (action === "confirm-delete") {
-      deletingApp = undefined;
-      host.update(current => ({ ...current, apps: current.apps.filter(entry => entry.id !== app.id) }));
-    }
+    if (action === "cancel") editingApp = undefined;
     if (action === "save") {
       const value = appPanels.querySelector<HTMLInputElement>(`[data-command="${app.id}"]`)!.value.trim();
       if (!value) return;
@@ -2324,7 +2320,6 @@ export function mountProxy(host: Host) {
       editingApp = undefined;
     }
     renderLists();
-    if (action === "edit") appPanels.querySelector<HTMLInputElement>(`[data-command="${app.id}"]`)?.focus();
     // The focus follows the question of Reopen and comes back to its button.
     const slot = (event.target as Element).closest(".proxy-open-slot");
     if (action === "reopen") slot?.querySelector<HTMLElement>('[data-action="confirm-reopen"]')?.focus();
@@ -2442,10 +2437,6 @@ export function mountProxy(host: Host) {
     chooseIcon(name);
     setHidden(addIcons, true);
     addIconButton.setAttribute("aria-expanded", "false");
-  });
-  addForm.addEventListener("reset", event => {
-    event.preventDefault();
-    setModal(undefined);
   });
   addForm.addEventListener("submit", event => {
     event.preventDefault();

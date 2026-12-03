@@ -5,7 +5,7 @@ import type { EnginePicker } from "./meetings-engine";
 import { mountModels } from "./meetings-models";
 import { messages, type Language, type Message } from "./messages";
 import { only } from "./motion";
-import { actionButton, iconButton, recordButton, settingRow, textBlock, tip } from "./ui";
+import { actionButton, iconButton, recordButton, setTone, settingRow, textBlock, tip } from "./ui";
 import { mountWindow } from "./windows";
 
 /**
@@ -42,7 +42,7 @@ const STEPS: readonly Message[] = ["primerStepPermissions", "primerStepSummaries
 
 export function mountPrimer(host: PrimerHost) {
   const t = host.translate;
-  const { bind, track, retranslate } = labels(t);
+  const { bind, retranslate } = labels(t);
   const shell = document.getElementById("meetings-primer-window")!;
   const windowBox = shell.querySelector<HTMLElement>(".primer-window")!;
   let step = 0;
@@ -63,9 +63,9 @@ export function mountPrimer(host: PrimerHost) {
   bind(close, "close", "aria-label");
   const pagesHost = h("div", { class: "primer-pages" });
   const back = actionButton({ label: "" });
-  const next = actionButton({ tone: "primary", label: "" });
+  const next = actionButton({ label: "" });
   const nextTip = tip({ class: "primer-next-tip" }, next);
-  const done = actionButton({ label: bind(h("span"), "primerDone") });
+  const done = actionButton({ tone: "primary", label: bind(h("span"), "primerDone") });
   const record = recordButton({ label: bind(h("span"), "primerRecord"), class: "primer-record" });
   const recordTip = tip({ class: "primer-next-tip" }, record);
   // Why Continuar waits, in the foot where it can be read: a disabled button never explains itself.
@@ -142,7 +142,7 @@ export function mountPrimer(host: PrimerHost) {
   });
   // What the chosen card still needs, with the one action that gives it.
   const needText = h("span", { class: "setting-note primer-need-text" });
-  const needAction = actionButton({ label: "" });
+  const needAction = actionButton({ tone: "primary", label: "" });
   const need = h("div", { class: "primer-need", role: "status" }, h("span", { class: "primer-need-icon" }), needText, needAction);
   needAction.addEventListener("click", () => {
     if (choice === "chatgpt") host.picker.openSignIn(needAction, "chatgpt");
@@ -249,10 +249,7 @@ export function mountPrimer(host: PrimerHost) {
     focus(0);
   }
 
-  back.addEventListener("click", () => {
-    if (step === 0) dialog.close();
-    else go(step - 1);
-  });
+  back.addEventListener("click", () => go(step - 1));
   next.addEventListener("click", () => {
     if (next.disabled) return;
     if (step === 1) applyChoice();
@@ -296,7 +293,9 @@ export function mountPrimer(host: PrimerHost) {
       if (at === step) mark.setAttribute("aria-current", "step");
       else mark.removeAttribute("aria-current");
     });
-    setText(back.querySelector("span")!, t(step === 0 ? "primerNotNow" : "primerBack"));
+    // The first step has no Back: the close button is its one way out.
+    setText(back.querySelector("span")!, t("primerBack"));
+    only([back], step === 0 ? [] : [back]);
 
     // 1. The microphone shows its state, or the one action that changes it.
     const access = state?.microphone ?? "allowed";
@@ -339,8 +338,12 @@ export function mountPrimer(host: PrimerHost) {
       : step === 2 && !downloadsStarted() ? "primerDownloadFirst"
       : null;
     next.disabled = blocked !== null;
-    setText(reason, blocked ? t(blocked) : "");
-    reason.toggleAttribute("data-empty", blocked === null);
+    // One filled button in the window: the step's own action leads while Continuar waits, then Continuar leads.
+    setTone(next, blocked === null ? "primary" : "secondary");
+    // The summaries step already says it in the line above, with the action that fixes it: the foot does not repeat it.
+    const footReason = blocked !== null && step !== 1;
+    setText(reason, footReason ? t(blocked) : "");
+    reason.toggleAttribute("data-empty", !footReason);
     setText(next.querySelector("span")!, t("primerContinue"));
     if (blocked) nextTip.setAttribute("data-tip", t(blocked));
     else nextTip.removeAttribute("data-tip");

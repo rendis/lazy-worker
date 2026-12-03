@@ -224,12 +224,9 @@
 .meetings-instructions-actions { display: flex; justify-content: flex-end; gap: 10px; }
 
 /* The title that the summary proposes, under the top line: the words, and Aceptar / Editar. It opens and closes as a collapse. */
-.live-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding: 2px 0 var(--space-xs, 4px); }
-.live-suggest > .lucide { flex: none; width: 17px; height: 17px; color: var(--choice); }
-.live-suggest-text { min-width: 0; flex: 1 1 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-l); font-weight: 650; }
+.live-suggest { background: transparent; padding-inline: 0; }
+.live-suggest .suggest-text { flex-basis: 240px; font-size: var(--text-l); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .live-suggest-input { flex: 1 1 240px; font-size: var(--text-l); }
-.live-suggest-button .lucide { width: 15px; height: 15px; }
-.live-suggest-text[hidden], .live-suggest-input[hidden], .live-suggest-button[hidden] { display: none; }
 /* The screen watcher's line, with System Settings when its permission is missing. */
 .live-screen { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--secondary); font-size: var(--text-s); }
 .live-screen .lucide { flex: none; width: 15px; height: 15px; }

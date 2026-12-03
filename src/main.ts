@@ -19,7 +19,7 @@ import {
   type NotificationMode, type NotificationPermission, type ProxySettings, type SoundName, type Statuses, type Theme,
 } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
-import { setAttribute, setCollapse, setText } from "./dom";
+import { setAttribute, setCollapse, setIconRenderer, setText } from "./dom";
 import { mountSegments } from "./segments";
 import { copyButton, mountUi } from "./ui";
 import { tabset } from "./tabs";
@@ -61,6 +61,7 @@ const windowButtons = desktop.onWindowButtons(({ center, end }) => {
   document.documentElement.style.setProperty("--window-buttons-center", `${center}px`);
   document.documentElement.style.setProperty("--window-buttons-end", `${end}px`);
 }).catch(() => {});
+setIconRenderer(() => renderIcons());
 const translateSidebar = mountSidebar();
 mountSegments();
 mountTools();
@@ -155,7 +156,7 @@ const notificationPermissionAction = element<HTMLButtonElement>("notification-pe
 let notificationPermissionState: NotificationPermission = "unknown";
 const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-play");
 /** A section of Settings whose content waits for the person carries the pending dot on its tab, with its word for assistive technology. */
-function sectionPending(id: "privacy" | "about", text: string): void {
+function sectionPending(id: "notifications" | "privacy" | "about", text: string): void {
   settingsTabs.summary(id, text, text ? "pending" : false);
 }
 
@@ -297,7 +298,7 @@ function toolError(tool: ToolId): Message | undefined {
 }
 
 function needsAccessibility(): boolean {
-  return desktop.macApp && (accessibility === "required" || accessibility === "unavailable");
+  return desktop.showsAccessibility && (accessibility === "required" || accessibility === "unavailable");
 }
 
 function setNoticeOpen(region: HTMLElement, open: boolean): void {
@@ -488,7 +489,7 @@ const mailbox = mountMailbox({ translate, language: preferredLanguage, refreshIc
 
 function renderFeedback(): void {
   const unsupported = accessibility === "unsupported";
-  const permissionPending = desktop.macApp && accessibility === "required";
+  const permissionPending = desktop.showsAccessibility && accessibility === "required";
   settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
   settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
   setHidden(settingsPermissionDot, !permissionPending);
@@ -1353,6 +1354,7 @@ function renderNotificationPermission(): void {
   }
   notificationPermissionAction.toggleAttribute("data-attention", shown && state === "denied");
   setCollapse(notificationPermission, shown);
+  sectionPending("notifications", shown ? translate(state === "denied" ? "notificationsBlocked" : "notificationsAsk") : "");
 }
 async function refreshNotificationPermission(): Promise<void> {
   if (remote) return;

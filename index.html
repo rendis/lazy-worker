@@ -73,7 +73,7 @@
              controls and their feedback use. -->
         <div data-module-view="tools">
           <!-- The one primary action of Inicio goes to the actions of its header (`mountTools`). -->
-          <span data-ui="recordButton" id="home-record" data-ui-words="homeRecord"></span>
+          <span data-ui="recordButton" id="home-record" data-local-only data-ui-words="homeRecord"></span>
           <section class="module-body home" aria-labelledby="tools-heading">
             <div class="home-stats">
               <button class="home-card home-stat" type="button" data-view="meetings">
@@ -613,7 +613,6 @@
             </div>
             <p class="setting-note proxy-add-hint" data-text="proxyCustomHint">The proxy is added to the command.</p>
             <footer class="proxy-modal-footer">
-              <span data-ui="actionButton" data-ui-tone="secondary" data-ui-words="cancel" type="reset"></span>
               <span data-ui="actionButton" data-ui-icon="check" data-ui-words="save" type="submit"></span>
             </footer>
           </form>
@@ -687,7 +686,7 @@
       <template data-ui="window" id="meetings-phrase-window" class="meetings-phrase-window" data-ui-icon="key-round" data-ui-title="meetingsPhraseTitle">
         <p class="setting-note" data-text="meetingsPhraseNote"></p>
         <ol class="meetings-phrase-words" id="meetings-phrase-words"></ol>
-        <span data-ui="actionButton" data-ui-tone="secondary" id="meetings-phrase-done" data-ui-icon="check" data-ui-words="meetingsPhraseDone"></span>
+        <span data-ui="actionButton" id="meetings-phrase-done" data-ui-icon="check" data-ui-words="meetingsPhraseDone"></span>
       </template>
       <template data-ui="window" id="meetings-voices-window" class="meetings-voices-window" data-ui-icon="users" data-ui-title="meetingsKnownVoices">
         <div class="known-voices" id="meetings-voices-list"></div>
@@ -760,8 +759,7 @@
           <p class="mailbox-drop" id="mailbox-drop"><i data-lucide="upload"></i><span id="mailbox-drop-text" data-text="mailboxDrop">Drop files or folders. Folders are compressed before sending.</span></p>
           <div class="mailbox-composer">
             <textarea id="mailbox-input" rows="1" maxlength="8192" data-placeholder="mailboxWrite" aria-label="Write a message"></textarea>
-            <span data-ui="tip" data-ui-text-key="mailboxFiles"><span data-ui="iconButton" class="outlined" id="mailbox-files" data-label="mailboxFiles" data-ui-icon="paperclip"></span></span>
-            <span data-ui="tip" data-ui-text-key="mailboxFolder"><span data-ui="iconButton" class="outlined" id="mailbox-folder" data-label="mailboxFolder" data-ui-icon="folder-up"></span></span>
+            <span id="mailbox-attach"></span>
             <span data-ui="tip" class="mailbox-secret-tip" data-ui-text-key="mailboxSecretMode"><span data-ui="iconButton" class="outlined" id="mailbox-secret" data-label="mailboxSecretMode" aria-pressed="false"><i data-lucide="lock-keyhole-open" data-secret-icon="off"></i><i data-lucide="lock-keyhole" data-secret-icon="on"></i></span></span>
             <span data-ui="tip" data-ui-text-key="mailboxSend"><span data-ui="iconButton" class="mailbox-send" id="mailbox-send" data-label="mailboxSend" data-ui-icon="send"></span></span>
           </div>

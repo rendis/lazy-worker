@@ -65,6 +65,7 @@
 .device-line > .name-tip { flex: 0 1 auto; cursor: pointer; }
 .device-sub { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--secondary); font-size: 13px; font-weight: 500; }
 /* Why a device does not let this one in, and what to do: a line of the card, never only a tip. */
+.device-head > .device-why { grid-column: 1 / -1; }
 .device-why { color: var(--pending-color); font-size: 12.5px; font-weight: 560; line-height: 1.35; }
 .device-why[hidden] { display: none; }
 .device-card-end { display: flex; align-items: center; gap: 8px; }
@@ -115,6 +116,9 @@
   font-weight: 640;
   white-space: nowrap;
 }
+/* On a card that refuses this device the state wraps beside its two buttons instead of running under them. */
+.device-head[data-locked] .device-state { align-items: flex-start; min-width: 0; white-space: normal; }
+.device-head[data-locked] .device-state::before { flex: none; margin-block-start: 6px; }
 .device-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
 .device-state[data-on] { color: var(--text); }
 .device-state[data-on]::before { background: var(--online); opacity: 1; }
@@ -510,7 +514,7 @@
 .action-heading { display: grid; gap: 2px; min-width: 0; }
 .action-heading .setting-note { margin: 0; overflow-wrap: anywhere; }
 .action-heading h2 { overflow-wrap: anywhere; }
-.action-body { display: grid; align-content: start; gap: 2px; min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
+.action-body { display: grid; align-content: start; gap: 2px; min-height: 0; overflow: hidden auto; padding-inline-end: 4px; padding-block-end: 6px; }
 .action-body [hidden] { display: none; }
 .action-body .collapse .setting-note { padding: 8px 2px; }
 .action-field { display: grid; gap: 8px; padding: 10px 2px; border-bottom: 1px solid var(--hairline); }
@@ -710,7 +714,6 @@ strong.files-crumb { color: var(--text); font-weight: 700; cursor: default; }
 .files-selection-text[data-empty] { color: var(--secondary); font-weight: 520; }
 .files-selection-text[data-warning] { color: var(--pending-color); }
 .files-selection-actions { flex: none; }
-.files-selection .files-confirm { min-width: 0; }
 .files-rename-field { flex: 1; min-width: 0; height: 28px; padding-block: 2px; background: var(--panel); color: var(--text); font-weight: 520; user-select: text; }
 .files-rename-field[hidden] { display: none; }
 .files-name-text[hidden] { display: none; }

@@ -1,5 +1,5 @@
 import { desktop, type VoiceInput, type VoiceReading } from "./desktop";
-import { collapse, fill, h, icon, labels, note, setText, tipped } from "./dom";
+import { collapse, fill, h, labels, note, setText, tipped } from "./dom";
 import { messages, type Message } from "./messages";
 import { actionButton, confirmInline, iconButton, settingRow } from "./ui";
 import { startingInput } from "./voice-input";

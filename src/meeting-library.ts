@@ -8,7 +8,8 @@ import { mountMeetingDocument } from "./meeting-document";
 import { messages, type Language, type Message } from "./messages";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "./time";
 import { meetingTitle } from "./meeting-live";
-import { actionButton, confirmInline, countBadge, emptyState as emptyStateView, iconButton, textField } from "./ui";
+import { moreMenu } from "./menus";
+import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, textField } from "./ui";
 import { only, setHidden } from "./motion";
 
 /**
@@ -113,7 +114,6 @@ export function mountLibrary(host: Host) {
   let lock: "locked" | "recover" | null = null;
   let loaded = false;
   let editing: { kind: "new"; parent: string | null } | { kind: "rename"; id: string } | undefined;
-  let asking: string | undefined;
   let searchSeq = 0;
   let searchTimer = 0;
   let answer: SearchAnswer | undefined;
@@ -133,9 +133,11 @@ export function mountLibrary(host: Host) {
     phrase.placeholder = t("libRecoverPlaceholder");
     phrase.setAttribute("aria-label", t("libRecoverPlaceholder"));
   });
-  const recover = actionButton({ icon: "key-round", label: bind(h("span"), "libRecover"), class: "lib-unlock" });
+  const recover = actionButton({ icon: "key-round", label: bind(h("span"), "libRecover"), tone: "primary", class: "lib-unlock" });
   const lockError = h("p", { class: "setting-note lib-lock-error", role: "alert", hidden: true });
-  const lockScreen = h("div", { class: "meetings-state lib-lock", hidden: true }, icon("lock"), lockTitle, lockBody, unlock, phrase, recover, lockError, lockEncrypted);
+  const lockScreen = emptyStateView({
+    icon: "lock", title: lockTitle, text: lockBody, action: unlock, more: [phrase, recover, lockError, lockEncrypted], class: "meetings-state lib-lock", attributes: { hidden: true },
+  });
   unlock.addEventListener("click", () => {
     attempt(() => desktop.unlockMeetings());
   });
@@ -255,37 +257,34 @@ export function mountLibrary(host: Host) {
       setCollapse(box.root, open.has(folder.id));
       go({ kind: "folder", id: folder.id });
     });
-    const actions = h("span", { class: "lib-actions" });
-    const action = (glyph: string, key: Message, run: () => void) => {
-      const control = iconButton({ icon: glyph, label: t(key) });
-      control.button.addEventListener("click", event => {
-        event.stopPropagation();
-        run();
-      });
-      actions.append(control.root);
-    };
-    if (editable) {
-      action("folder-plus", "libAddSubfolder", () => {
-        open.add(folder.id);
-        editing = { kind: "new", parent: folder.id };
-        drawColumn();
-        foldersBox.querySelector<HTMLInputElement>(".lib-name-input")?.focus();
-      });
-      action("pencil", "libRename", () => {
-        editing = { kind: "rename", id: folder.id };
-        drawColumn();
-        foldersBox.querySelector<HTMLInputElement>(".lib-name-input")?.select();
-      });
-      action("trash-2", "libDeleteFolder", () => {
-        asking = folder.id;
-        drawColumn();
-      });
-    }
-    const head = asking === folder.id
-      ? askFolder(folder.id)
-      : editing?.kind === "rename" && editing.id === folder.id
-        ? nameInput(folder.name, name => renameFolder(folder.id, name))
-        : h("div", { class: "lib-row-tree", "data-drop": "folder", "data-folder-id": folder.id }, toggle, actions);
+    // A folder row has no main action of its own (a press opens it), so its three actions sit in one More menu.
+    const more = moreMenu({
+      label: fill(t("libFolderMore"), { folder: folder.name }), fail: error => host.fail(error), refreshIcons: () => host.refreshIcons(),
+      choices: () => [
+        {
+          glyph: "folder-plus", label: t("libAddSubfolder"),
+          run: () => {
+            open.add(folder.id);
+            editing = { kind: "new", parent: folder.id };
+            drawColumn();
+            foldersBox.querySelector<HTMLInputElement>(".lib-name-input")?.focus();
+          },
+        },
+        {
+          glyph: "pencil", label: t("libRename"),
+          run: () => {
+            editing = { kind: "rename", id: folder.id };
+            drawColumn();
+            foldersBox.querySelector<HTMLInputElement>(".lib-name-input")?.select();
+          },
+        },
+        { glyph: "trash-2", label: t("libDeleteFolder"), question: t("libDeleteFolderAsk"), danger: true, run: () => removeFolder(folder.id) },
+      ],
+    });
+    const actions = h("span", { class: "lib-actions" }, ...(editable ? [more.root] : []));
+    const head = editing?.kind === "rename" && editing.id === folder.id
+      ? nameInput(folder.name, name => renameFolder(folder.id, name))
+      : h("div", { class: "lib-row-tree", "data-drop": "folder", "data-folder-id": folder.id }, toggle, actions);
     if (editable && head.dataset.folderId) dragger(head, { kind: "folder", id: folder.id }, folder.name);
     const inner: HTMLElement[] = [
       ...(editing?.kind === "new" && editing.parent === folder.id ? [nameInput("", name => createFolder(name, folder.id))] : []),
@@ -295,21 +294,6 @@ export function mountLibrary(host: Host) {
     const box = { root: h("div", { class: "collapse", inert: true }, h("div", {}, ...inner)) };
     setCollapse(box.root, isOpen);
     return h("div", { class: "lib-node", style: `--depth: ${depth}`, role: "group" }, head, box.root);
-  }
-
-  /** The question of a folder that is about to go, in the place of its row. */
-  function askFolder(id: string): HTMLElement {
-    return confirmInline({
-      question: t("libDeleteFolderAsk"), yes: t("docDelete"), class: "lib-row-tree lib-asking",
-      onYes: () => {
-        asking = undefined;
-        removeFolder(id);
-      },
-      onNo: () => {
-        asking = undefined;
-        drawColumn();
-      },
-    }).root;
   }
 
   function dateGroups(items: MeetingItem[]): { title: string; items: MeetingItem[] }[] {
@@ -910,14 +894,16 @@ export function mountLibrary(host: Host) {
       get.addEventListener("click", () => {
         desktop.downloadMeetingModel("embedding").then(() => poll()).catch(host.fail);
       });
-      notes.push(h("p", { class: "lib-note", role: "status" }, icon("info"), h("span", {}, words), getTip));
+      notes.push(notice({ icon: "info", text: words, action: getTip }));
     } else if (answer && answer.pending > 0 && query.trim() !== "") {
-      notes.push(h("p", { class: "lib-note", role: "status" }, icon("loader-circle"), h("span", {}, fill(t("libIndexing"), { n: answer.pending }))));
+      notes.push(notice({ icon: "loader-circle", text: fill(t("libIndexing"), { n: answer.pending }) }));
     }
+    // Nothing found says so and what to try, as every empty place does; while the search runs it only says that it runs.
+    const nothing = () => emptyStateView({ icon: "search", title: t("libNoResults"), text: t("libNoResultsHint") });
     if (!answer || searching && answer.hits.length === 0) {
-      return [...notes, h("p", { class: "lib-hint", role: "status" }, t(searching ? "libSearching" : "libNoResults"))];
+      return [...notes, searching ? h("p", { class: "lib-hint", role: "status" }, t("libSearching")) : nothing()];
     }
-    if (answer.hits.length === 0) return [...notes, h("p", { class: "lib-hint", role: "status" }, t("libNoResults"))];
+    if (answer.hits.length === 0) return [...notes, nothing()];
     const kinds: Record<string, string> = { title: "type", properties: "tag", summary: "list-checks", notes: "notebook-pen", transcript: "message-square-text" };
     const locale = host.language();
     return [

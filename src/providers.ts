@@ -8,6 +8,7 @@ import { disclosure, h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, only, reducedMotion, setHidden } from "./motion";
 import { sessionTimer, setSessionTimer } from "./session-timer";
 import { actionButton, confirmInline, fillSegments, iconButton, infoTip, powerButton, segments, segmentsGroup, settingRow, setTip, statusLabel, switchControl, textField, textLink, tip } from "./ui";
+import { moreMenu } from "./menus";
 import { mountWindow } from "./windows";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
@@ -380,8 +381,8 @@ type Draft = {
   workspace: string;
   /** The saved server this form changes, or nothing for a new one. */
   saved: ProviderServerState | undefined;
-  /** The saved key shows as Saved. Replace opens the field, and Remove asks first. */
-  keyMode: "saved" | "enter" | "confirm";
+  /** The saved key shows as Saved. Replace opens the field, and Delete (in the More menu) asks first. */
+  keyMode: "saved" | "enter";
   test: ProviderTest | "testing" | undefined;
   more: boolean;
   advanced: boolean;
@@ -512,23 +513,20 @@ export function mountProviders(host: ProvidersHost) {
   const keyNote = h("span", { class: "setting-note" });
   const savedKey = h("span", { class: "provider-key-saved" }, icon("check"), word("span", "providerKeySaved"));
   const replace = actionButton({ label: word("span", "providerKeyReplace") });
-  const removeKey = actionButton({ label: word("span", "providerKeyRemove") });
   const keepKey = actionButton({ label: word("span", "cancel") });
-  const savedLinks = h("span", { class: "provider-key-links" }, savedKey, replace, removeKey);
-  const keyAsk = confirmInline({
-    question: word("span", "providerKeyRemoveConfirm", { class: "provider-warning" }), yes: word("span", "providerKeyRemove"),
-    no: word("span", "cancel"), class: "provider-key-links",
-    onYes: () => void forgetKey(),
-    onNo: () => { if (draft) { draft.keyMode = "saved"; render(); } },
+  const savedLinks = h("span", { class: "provider-key-links" }, replace);
+  // Delete is the one secondary action of a saved key, so it sits in the More menu and asks in its row.
+  const keyMore = moreMenu({
+    label: t("providerKeyMore"), class: "outlined", fail: error => host.fail(errorKey(error, "providerKeyFailed")),
+    choices: () => [{ glyph: "trash-2", label: t("providerKeyDelete"), danger: true, question: t("providerKeyDeleteConfirm"), run: forgetKey }],
   });
-  const confirmKey = keyAsk.root;
-  const test = h("button", { type: "button", class: "provider-test" }, icon("plug-zap"), word("span", "providerTest"));
+  const test = actionButton({ icon: "plug-zap", label: word("span", "providerTest"), class: "provider-test" });
   const testState = h("p", { class: "setting-note provider-test-state", role: "status" });
   const keyRow = settingRow({
     icon: "key-round", class: "provider-key-row", plain: true,
-    label: h("div", {}, word("label", "providerKey", { class: "setting-label", for: "provider-key" }), keyNote),
+    label: h("div", {}, h("div", { class: "provider-key-title" }, word("label", "providerKey", { class: "setting-label", for: "provider-key" }), savedKey), keyNote),
     control: h("div", { class: "provider-key-entry" },
-      h("div", { class: "provider-key-control" }, key, keepKey, savedLinks, confirmKey, test),
+      h("div", { class: "provider-key-control" }, key, keepKey, savedLinks, test, keyMore.root),
       testState),
   });
 
@@ -777,14 +775,15 @@ export function mountProviders(host: ProvidersHost) {
 
     keyNote.textContent = t(draft.template.needsKey ? "providerKeyNote" : "providerKeyOptional");
     const mode = draft.saved?.hasKey ? draft.keyMode : "enter";
-    const keyParts = mode === "enter" ? (draft.saved?.hasKey ? [key, keepKey] : [key]) : mode === "saved" ? [savedLinks] : [confirmKey];
-    only([key, keepKey, savedLinks, confirmKey], keyParts);
+    const keyParts = mode === "enter" ? (draft.saved?.hasKey ? [key, keepKey] : [key]) : [savedLinks, keyMore.root, savedKey];
+    only([key, keepKey, savedLinks, keyMore.root, savedKey], keyParts);
+    keyMore.setLabel(t("providerKeyMore"));
     key.placeholder = draft.template.needsKey ? t("providerKeyPlaceholder") : t("providerKeyOptionalPlaceholder");
     test.disabled = !canTest();
     test.dataset.state = draft.test === "testing" ? "testing" : "";
     const line = testLine();
     flowText(testState, line.text, () => { testState.dataset.tone = line.tone; });
-    for (const control of [replace, removeKey, key]) control.toggleAttribute("disabled", Boolean(locked));
+    for (const control of [replace, keyMore.button, key]) control.toggleAttribute("disabled", Boolean(locked));
 
     const open = unlocked();
     setCollapse(gatedWrap, open);
@@ -1412,11 +1411,6 @@ export function mountProviders(host: ProvidersHost) {
     draft.keyMode = "saved";
     render();
   });
-  removeKey.addEventListener("click", () => {
-    if (!draft) return;
-    draft.keyMode = "confirm";
-    render();
-  });
   port.addEventListener("input", () => {
     if (!draft) return;
     draft.server.port = port.valueAsNumber;
@@ -1558,7 +1552,7 @@ export function mountProviders(host: ProvidersHost) {
       return lastHeading = {
         title: draft.saved ? draft.saved.name : other ? t("providerNewOther")
           : t("providerNew").replace("{name}", draft.template.family ?? draft.template.name),
-        note: draft.saved ? draft.template.name : other ? t("providerOwn") : "",
+        note: draft.saved ? (draft.saved.name === draft.template.name ? "" : draft.template.name) : other ? t("providerOwn") : "",
         icon: draft.server.icon,
       };
     },

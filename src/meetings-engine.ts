@@ -4,11 +4,9 @@ import {
 } from "./desktop";
 import { anyIcon } from "./cards";
 import { fill, h, icon, setText } from "./dom";
-import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
 import { errorKey, ModelPicker, recommendedModels } from "./providers";
-import { percent } from "./meetings-models";
-import { actionButton, chip as chipOf, copyButton, iconButton, settingRow, textField, tip } from "./ui";
+import { actionButton, chip as chipOf, copyButton, settingRow, textField, tip } from "./ui";
 import { mountWindow } from "./windows";
 import { setHidden } from "./motion";
 
@@ -109,13 +107,14 @@ export function mountEnginePicker(host: EnginePickerHost) {
   let trigger: HTMLElement | undefined;
   /** The plan whose sign-in this window started, so it is chosen when the sign-in ends. */
   let signing: MeetingPlan | undefined;
+  /** The catalog was shown since the window opened, so Back has a catalog to return to. Opened on a sign-in or a form directly, the window has no Back. */
+  let fromCatalog = false;
 
-  const size = (bytes: number) => formatBytes(bytes, host.language());
   const templateOf = (id: string) => templates.find(entry => entry.id === id);
 
   function heading(text: string): void {
     setText(title, text);
-    setHidden(back, view === "add");
+    setHidden(back, !(fromCatalog && view !== "add"));
     back.setAttribute("aria-label", t("meetingsEngineBack"));
   }
 
@@ -123,6 +122,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   function showAdd(): void {
     view = "add";
+    fromCatalog = true;
     heading(t("meetingsEngineAdd"));
     const planChip = (plan: MeetingPlan) => {
       const state = host.state()?.plans[plan];
@@ -174,13 +174,13 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const parts: HTMLElement[] = [h("p", { class: "setting-note" }, t("meetingsPlanCodeNote"))];
     if (mine) {
       const copy = copyButton({ label: t("meetingsPlanCopyCode"), copy: () => desktop.copyText(mine.userCode), onError: host.fail });
-      const page = actionButton({ icon: "external-link", label: t("meetingsPlanOpenPage"), onClick: () => void desktop.openMeetingPlanPage(plan).catch(host.fail) });
+      const page = actionButton({ icon: "external-link", label: t("meetingsPlanOpenPage"), tone: mine.failed ? "secondary" : "primary", onClick: () => void desktop.openMeetingPlanPage(plan).catch(host.fail) });
       parts.push(
         h("p", { class: "meetings-plan-page" }, mine.url),
         page,
         h("div", { class: "meetings-plan-code", role: "group", "aria-label": t("meetingsPlanCodeLabel") }, h("span", {}, mine.userCode), copy.root));
       if (mine.failed) {
-        const retry = actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), onClick: () => startSignIn(plan) });
+        const retry = actionButton({ icon: "rotate-ccw", label: t("meetingsPlanRetry"), tone: "primary", onClick: () => startSignIn(plan) });
         parts.push(h("p", { class: "setting-note meetings-plan-state", "data-tone": "bad" }, t(mine.failed as Message)), retry);
       } else {
         parts.push(h("p", { class: "setting-note meetings-plan-state", "data-waiting": "" }, icon("loader-circle"), h("span", {}, t("meetingsPlanWaiting"))));
@@ -440,10 +440,16 @@ export function mountEnginePicker(host: EnginePickerHost) {
     }, 1000);
   }
 
-  /** One step back: from a form of the catalog to the catalog, from the rest out of the window. A sign-in that waits is given up. */
+  /** One step back: from a sign-in or a form of the catalog to the catalog (a sign-in that waits is given up), from the rest out of the window. */
   function leave(): void {
-    if (view === "form" && !form?.existing) show("add");
-    else dialog.close();
+    if (!fromCatalog || view === "add") {
+      dialog.close();
+      return;
+    }
+    if (signing) void desktop.cancelMeetingPlanSignIn().catch(() => {});
+    signing = undefined;
+    form = undefined;
+    show("add");
   }
   back.addEventListener("click", leave);
   // The person signs in on a page outside the app. When this window gets the focus back, they may have just finished: ask the service now.
@@ -457,6 +463,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     trigger = from;
     role = forRole;
     form = undefined;
+    fromCatalog = false;
     dialog.open(from, undefined);
     void (async () => {
       if (templates.length === 0) templates = await desktop.getProviderTemplates().catch(() => []);

@@ -5,7 +5,7 @@ import {
   ago, appName, clock, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
 import { tabset } from "./tabs";
-import { actionButton, iconButton, tip } from "./ui";
+import { actionButton, iconButton, suggestionBar, tip } from "./ui";
 import { messages, type Language, type Message } from "./messages";
 import { desktop } from "./desktop";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
@@ -122,13 +122,12 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const capsule = h("div", { class: "live-capsule", hidden: true }, title, h("span", { class: "live-actions" }, pauseTip, withTip(mark.root, "liveMark"), windowTip));
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
-  const suggestText = h("span", { class: "live-suggest-text" });
   const suggestInput = h("input", { class: "voice-input live-suggest-input", type: "text", maxlength: "300", autocomplete: "off", spellcheck: "true", hidden: true, });
   bind(suggestInput, "liveTitleEdit", "aria-label");
-  const suggestAccept = actionButton({ icon: "check", label: bind(h("span", {}), "liveTitleAccept"), tone: "primary", class: "live-suggest-button" });
-  const suggestEdit = actionButton({ icon: "pencil", label: bind(h("span", {}), "liveTitleEdit"), class: "live-suggest-button" });
-  const suggestSave = actionButton({ icon: "check", label: bind(h("span", {}), "liveTitleSave"), tone: "primary", class: "live-suggest-button", attributes: { hidden: true } });
-  const suggestBox = collapse(h("div", { class: "live-suggest", role: "status" }, icon("sparkles"), suggestText, suggestInput, suggestAccept, suggestEdit, suggestSave));
+  const suggestSave = actionButton({ icon: "check", label: bind(h("span", {}), "liveTitleSave"), tone: "primary", attributes: { hidden: true } });
+  const bar = suggestionBar({ accept: bind(h("span", {}), "liveTitleAccept"), edit: bind(h("span", {}), "liveTitleEdit"), before: [suggestInput], after: [suggestSave], class: "live-suggest" });
+  const { text: suggestText, accept: suggestAccept, edit: suggestEdit } = bar;
+  const suggestBox = collapse(bar.root);
   /** The suggestion that the person answered, so it does not show again while the next read still carries it. */
   let settledTitle: string | null = null;
   let editingTitle = false;
@@ -378,6 +377,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     refresh.dataset.busy = String(working);
     progress.draw(model, working);
     setText(age, working ? t("liveUpdating") : model.summaryAt === null ? "" : fill(t("liveUpdated"), { age: ago((Date.now() - model.summaryAt) / 1000) }));
+    // A narrow pane cuts the words with an ellipsis; the whole text is the tip.
+    setAttribute(age, "title", age.textContent ?? "");
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) host.refreshIcons();
     const pauseWords = t(paused ? "liveResume" : "livePause");
     pauseButton.dataset.paused = String(paused);

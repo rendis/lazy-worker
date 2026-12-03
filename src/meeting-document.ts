@@ -1,9 +1,9 @@
 import "./meeting-document.css";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings, type MeetingTask } from "./desktop";
+import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings } from "./desktop";
 import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText, tipped } from "./dom";
-import { actionButton, iconButton, segments as segmentsGroup } from "./ui";
+import { actionButton, iconButton, segments as segmentsGroup, suggestionBar } from "./ui";
 import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
@@ -11,7 +11,7 @@ import { createBridge } from "./meeting-bridge";
 import { clock, LiveModel, markedIds, meetingTitle, originalToggle, progressOf, speakerColor, speakerName, stageWords, transcriptDrawer, turnsOf, type LiveRecording, type LiveSegment, type SummaryEvent, type SummaryStage } from "./meeting-live";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
 import { mountTasks } from "./meeting-tasks";
-import { askRow, mountPopover } from "./menus";
+import { moreMenu, mountPopover, type MenuChoice } from "./menus";
 import type { Language, Message } from "./messages";
 import { formatMeetingDate, formatMeetingLength } from "./time";
 import { setHidden, swap } from "./motion";
@@ -82,7 +82,6 @@ export function mountMeetingDocument(host: Host) {
   let liveToken = 0;
   const bridge = createBridge({ recording: async () => host.recording() });
   let editors = new Map<Section, SectionEditor>();
-  let tasks: MeetingTask[] = [];
   let pending: MeetingChange = {};
   let docDirty = false;
   let timer = 0;
@@ -142,12 +141,11 @@ export function mountMeetingDocument(host: Host) {
     flush().then(() => host.back());
   });
   const transcriptToggle = actionButton({ icon: "file-text", label: bind(h("span"), "docTranscript"), class: "doc-transcript-button", attributes: { "aria-pressed": "false" } });
-  const menuControl = iconButton({ icon: "ellipsis", label: t("docMenu"), class: "doc-menu-button" });
-  const menuButton = menuControl.button;
-  const menuTip = menuControl.root;
-  track(() => menuControl.setLabel(t("docMenu")));
-  const menu = h("div", { class: "doc-menu", role: "menu" });
-  const menuBox = h("span", { class: "doc-menu-box" }, menuTip, menu);
+  // The document's own actions sit in the one More menu of the app; `choices` is read each time it opens.
+  const failed = (error: unknown) => host.fail(error);
+  const more = moreMenu({ label: t("docMenu"), fail: failed, choices: () => menuChoices(), refreshIcons: () => host.refreshIcons() });
+  track(() => more.setLabel(t("docMenu")));
+  const menuBox = more.root;
   const top = h("div", { class: "doc-top" }, back, h("span", { class: "doc-top-end" }, transcriptToggle, editable && menuBox));
 
   // --- Title and properties ----------------------------------------------------------------------------------------
@@ -175,10 +173,9 @@ export function mountMeetingDocument(host: Host) {
 
   // The title that the summary proposed, while the title is still the automatic one: the person accepts it or edits it.
   // It never replaces a title by itself, and one that the person typed is never offered a replacement.
-  const suggestText = h("span", { class: "doc-suggest-text" });
-  const suggestAccept = actionButton({ icon: "check", label: bind(h("span"), "liveTitleAccept"), tone: "primary", class: "doc-suggest-button" });
-  const suggestEdit = actionButton({ icon: "pencil", label: bind(h("span"), "liveTitleEdit"), class: "doc-suggest-button" });
-  const suggestBox = collapse(h("div", { class: "doc-suggest", role: "status" }, icon("sparkles"), suggestText, suggestAccept, suggestEdit));
+  const bar = suggestionBar({ accept: bind(h("span"), "liveTitleAccept"), edit: bind(h("span"), "liveTitleEdit"), class: "doc-suggest" });
+  const { text: suggestText, accept: suggestAccept, edit: suggestEdit } = bar;
+  const suggestBox = collapse(bar.root);
   setHidden(suggestBox.root, !editable);
   suggestAccept.addEventListener("click", () => {
     const suggestion = meeting?.suggestedTitle;
@@ -359,7 +356,7 @@ export function mountMeetingDocument(host: Host) {
     });
     return [value, button] as const;
   });
-  const regenRun = actionButton({ icon: "sparkles", label: bind(h("span"), "docRegenRun"), tone: "primary", class: "doc-regen-run" });
+  const regenRun = actionButton({ icon: "sparkles", label: bind(h("span"), "docRegenRun"), class: "doc-regen-run" });
   const askQuestion = h("span", { class: "doc-regen-question", role: "alert" }, bind(h("span"), "docRegenAsk"));
   const askYes = actionButton({ icon: "check", label: bind(h("span"), "docYes"), tone: "primary", class: "doc-regen-yes" });
   const askNo = actionButton({ icon: "x", label: bind(h("span"), "docNo") });
@@ -407,7 +404,6 @@ export function mountMeetingDocument(host: Host) {
     translate: t, refreshIcons: host.refreshIcons, editable,
     strip: ids => strip(ids, ITEM_PICTURES),
     changed: next => {
-      tasks = next;
       if (meeting) meeting.tasks = next;
       queue({ tasks: next });
     },
@@ -461,7 +457,28 @@ export function mountMeetingDocument(host: Host) {
     divider.inert = !open;
     setAttribute(transcriptToggle, "aria-pressed", String(open));
     layout.toggleAttribute("data-panel", open);
-    if (!open) setWide(false);
+    if (!open) {
+      autoWide = false;
+      setWide(false);
+    } else fitPanel();
+  }
+  /**
+   * Too narrow for the document and the transcript side by side (the least window): the transcript takes the area and the
+   * document steps aside until it closes, so neither is cut. "Ampliar" has nothing to offer there.
+   */
+  let autoWide = false;
+  const tooNarrow = () => layout.clientWidth > 0 && layout.clientWidth < DOC_MIN + PANEL_MIN + DIVIDER;
+  function fitPanel(): void {
+    const narrow = tooNarrow();
+    setHidden(expandTip, narrow);
+    if (!panel.hasAttribute("data-open")) return;
+    if (narrow && !layout.hasAttribute("data-wide")) {
+      autoWide = true;
+      setWide(true);
+    } else if (!narrow && autoWide) {
+      autoWide = false;
+      setWide(false);
+    }
   }
   /** "Ampliar": the transcript takes the whole area and the document steps aside; the same button restores it. */
   function setWide(on: boolean): void {
@@ -480,7 +497,10 @@ export function mountMeetingDocument(host: Host) {
   track(drawExpandWords);
   transcriptToggle.addEventListener("click", () => setPanel(!panel.hasAttribute("data-open")));
   panelClose.addEventListener("click", () => setPanel(false));
-  expand.addEventListener("click", () => setWide(!layout.hasAttribute("data-wide")));
+  expand.addEventListener("click", () => {
+    autoWide = false;
+    setWide(!layout.hasAttribute("data-wide"));
+  });
 
   // The divider between the document and the transcript: drag it, or use the arrow keys. The width is kept for this viewer.
   const divider = h("div", { class: "doc-divider", role: "separator", "aria-orientation": "vertical", tabindex: "0", inert: true, "aria-label": t("docDivider") });
@@ -743,63 +763,54 @@ export function mountMeetingDocument(host: Host) {
   new ResizeObserver(() => {
     layout.style.setProperty("--layout-width", `${layout.clientWidth}px`);
     setWidth(panelWidth);
+    fitPanel();
   }).observe(layout);
   const voices = mountVoicePopover({ translate: t, refreshIcons: host.refreshIcons, fail: host.fail }, layout);
   const root = h("div", { class: "doc-view", hidden: true }, layout);
 
   // --- The menu ----------------------------------------------------------------------------------------------------
 
-  const menuPopover = mountPopover(menuButton, menu, { onClose: () => rows.forEach(row => row.reset()) });
-  const failed = (error: unknown) => host.fail(error);
-  const rows: { reset(): void }[] = [];
-
   /**
-   * Shows the menu. It holds only what the page does not show: the folder is a property under the title and "Regenerar
+   * What the menu holds: only what the page does not show. The folder is a property under the title and "Regenerar
    * resumen" is a button of the summary, so neither is here.
    */
-  function showMenu(): void {
-    rows.length = 0;
-    if (!meeting) return;
+  function menuChoices(): MenuChoice[] {
+    if (!meeting) return [];
     const id = meeting.id;
-    const copy = h("button", { type: "button", class: "menu-item" }, icon("copy"), h("span", {}, t("docCopy")));
-    copy.addEventListener("click", async () => {
-      try {
-        await flush();
-        await desktop.copyMeeting(id, host.language());
-        setText(copy.querySelector("span")!, t("docCopied"));
-        copy.querySelector("svg, i")?.setAttribute("data-lucide", "check");
-        host.refreshIcons();
-        window.setTimeout(menuPopover.close, 700);
-      } catch (error) {
-        failed(error);
-      }
-    });
-    const ask = (glyph: string, label: Message, question: Message, run: () => Promise<void>, danger = false, needsAsk?: () => boolean) => {
-      const row = askRow({ glyph, label: t(label), question: t(question), danger, needsAsk, run, fail: failed });
-      rows.push(row);
-      return row.root;
-    };
-    const exporting = ask("upload", "docExport", "docExportAsk", async () => {
-      await flush();
-      await desktop.exportMeeting(id, host.language());
-      menuPopover.close();
-    });
-    const keep = ask("scissors", "docKeepSummary", "docKeepAsk", async () => {
-      menuPopover.close();
-      await flush();
-      await desktop.keepOnlyMeetingSummary(id);
-      await reload();
-      host.changed();
-    }, true);
-    const remove = ask("trash-2", "docDelete", "docDeleteAsk", async () => {
-      menuPopover.close();
-      pending = {};
-      docDirty = false;
-      await desktop.deleteMeeting(id);
-      host.gone();
-    }, true);
-    menu.replaceChildren(copy, exporting, h("hr", { class: "menu-rule" }), ...(meeting.summaryOnly ? [] : [keep]), remove);
-    host.refreshIcons();
+    return [
+      {
+        glyph: "copy", label: t("docCopy"), done: { glyph: "check", label: t("docCopied") },
+        run: async () => {
+          await flush();
+          await desktop.copyMeeting(id, host.language());
+        },
+      },
+      {
+        glyph: "upload", label: t("docExport"), question: t("docExportAsk"),
+        run: async () => {
+          await flush();
+          await desktop.exportMeeting(id, host.language());
+        },
+      },
+      ...(meeting.summaryOnly ? [] : [{
+        glyph: "scissors", label: t("docKeepSummary"), question: t("docKeepAsk"), danger: true, rule: true,
+        run: async () => {
+          await flush();
+          await desktop.keepOnlyMeetingSummary(id);
+          await reload();
+          host.changed();
+        },
+      }]),
+      {
+        glyph: "trash-2", label: t("docDelete"), question: t("docDeleteAsk"), danger: true, rule: meeting.summaryOnly,
+        run: async () => {
+          pending = {};
+          docDirty = false;
+          await desktop.deleteMeeting(id);
+          host.gone();
+        },
+      },
+    ];
   }
 
   // --- Opening a meeting -------------------------------------------------------------------------------------------
@@ -933,7 +944,6 @@ export function mountMeetingDocument(host: Host) {
   function show(next: MeetingDocument): void {
     meeting = next;
     segments = new Map(next.segments.map(line => [line.id, line]));
-    tasks = next.tasks;
     if (title !== document.activeElement) {
       // A title that is still the recorder's shows as "Reunión de Zoom"; nothing is saved until the person types.
       title.value = meetingTitle(next, t);
@@ -949,7 +959,6 @@ export function mountMeetingDocument(host: Host) {
     tasksList.set(next.tasks);
     drawSegments();
     showStatus();
-    showMenu();
     setHidden(transcriptToggle, false);
     host.refreshIcons();
   }
@@ -1023,7 +1032,7 @@ export function mountMeetingDocument(host: Host) {
       poll = 0;
       closeQuote();
       stopLive();
-      menuPopover.close();
+      more.close();
       folderPopover.close();
       for (const editor of editors.values()) editor.destroy();
       editors = new Map();
@@ -1046,7 +1055,6 @@ export function mountMeetingDocument(host: Host) {
       tasksList.retranslate();
       if (meeting) {
         showProperties();
-        showMenu();
         showStatus();
         drawSegments();
       }

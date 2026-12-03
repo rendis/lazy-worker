@@ -997,7 +997,8 @@ const previewMyVoice: { enrolled: boolean; open: boolean; device: string | null;
   enrolled: false, open: false, device: null, started: undefined, recording: undefined, error: null, gone: false,
 };
 let previewGlossary: string[] = ["Kubernetes", "Laura Pérez"];
-let previewLocked = previewQuery.get("meetings") === "locked";
+let previewKeyMissing = previewQuery.get("meetings") === "key-missing";
+let previewLocked = previewQuery.get("meetings") === "locked" || previewKeyMissing;
 const previewLibrary = (): PreviewLibrary => {
   if (!previewMeetings) {
     previewMeetings = new PreviewLibrary();
@@ -1598,7 +1599,7 @@ function previewRemoteStatuses(id: string): Statuses {
 /** The bell of a browser preview: a sample of each kind, some read. `?bell-empty` starts it empty. */
 const previewNow = Math.floor(Date.now() / 1000);
 let previewNotifications: AppNotification[] = previewQuery.has("bell-empty") ? [] : [
-  { id: "p1", at: previewNow - 10, kind: "update", key: "notifyUpdate", params: { version: "0.7.1", detail: "restartToUpdate" }, route: "settings", live: true },
+  { id: "p1", at: previewNow - 10, kind: "update", key: "notifyUpdate", params: { version: "0.9.2", detail: "restartToUpdate" }, route: "settings", live: true },
   { id: "p2", at: previewNow - 480, kind: "error", key: "caffeinate", params: { detail: "workerUnavailable" }, route: "caffeinate", live: true },
   { id: "p4", at: previewNow - 3 * 3600, kind: "info", key: "peerLeft", params: { name: "MacBook Air" }, route: "devices" },
 ];
@@ -1762,6 +1763,8 @@ export const desktop = {
     Object.assign(previewAction(target, "clearSchedule", id), { schedule: null, scheduledBy: null, scheduledByName: null, nextRun: null });
   },
   macApp,
+  /** The permission states of Accessibility show on macOS, and in a browser preview with `?accessibility=<state>`. */
+  showsAccessibility: macApp || (!native && previewQuery.has("accessibility")),
   /** True when the Devices view shows sample data, because no native app answers. */
   sampleDevices: !native,
   showWindowTitlebar: !native || macApp,
@@ -2169,6 +2172,8 @@ export const desktop = {
   /** Opens the vault: Touch ID or the account password when Settings ask for it. */
   async unlockMeetings(): Promise<void> {
     if (native) return call("unlockMeetings");
+    // `?meetings=key-missing` is a vault whose key is gone from the Keychain: only the recovery phrase opens it.
+    if (previewKeyMissing) throw "vaultKeyMissing";
     previewLocked = false;
   },
   async lockMeetings(): Promise<void> {
@@ -2179,6 +2184,7 @@ export const desktop = {
   async recoverMeetings(phrase: string): Promise<void> {
     if (native) return call("recoverMeetings", { phrase });
     previewGate("recoverMeetings");
+    previewKeyMissing = false;
     previewLocked = false;
   },
   /** The meetings that the filter keeps, newest first, with the folders and the tags. A locked vault answers `meetingsLocked`. */

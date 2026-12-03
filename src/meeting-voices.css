@@ -30,5 +30,4 @@
 .known-voice-input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--choice); border-radius: var(--radius-s); background: var(--panel); color: inherit; font-size: var(--text-m); }
 .known-voice-input:focus-visible { outline: none; }
 .known-voice .menu-row { margin-inline-start: auto; }
-.known-voices-empty { margin: 0; padding: 8px 0; }
 .known-voice-actions { display: inline-flex; gap: 2px; transition: opacity var(--motion-fast) ease; }

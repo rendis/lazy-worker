@@ -8,6 +8,7 @@ import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { isLinkError } from "./remote";
 import { formatModified } from "./time";
 import { mountWindow } from "./windows";
+import { moreMenu } from "./menus";
 import { confirmInline, iconButton as iconButtonOf, textField, tip } from "./ui";
 
 // The window that opens the files that a device shares with this one: its folders, a list, and the transfers.
@@ -81,7 +82,6 @@ export function mountFilesExplorer(host: Host) {
   let sortAscending = true;
   let selected = new Set<string>();
   let anchor: string | undefined;
-  let confirmingDelete = false;
   /** The local paths that wait for the answer to "Replace?", because a file of the same name is already there. */
   let replacing: string[] | undefined;
   /** The name of the entry that is being renamed in its row. */
@@ -101,9 +101,16 @@ export function mountFilesExplorer(host: Host) {
   const crumbs = h("nav", { class: "files-crumbs" });
   bind(crumbs, "filesPath", "aria-label");
   const upload = iconButton("filesUpload", "upload", "outlined");
-  const makeFolder = iconButton("filesNewFolder", "folder-plus", "outlined");
-  const refresh = iconButton("filesRefresh", "refresh-cw", "outlined");
-  const toolbar = h("div", { class: "device-end files-tools" }, upload.root, makeFolder.root, refresh.root);
+  // The toolbar shows the one main action, and the rest of the window's own actions sit in its More menu.
+  const toolMore = moreMenu({
+    label: t("filesMore"), class: "outlined", fail: error => host.fail(error),
+    choices: () => [
+      ...writable() ? [{ glyph: "folder-plus", label: t("filesNewFolder"), run: startNewFolder }] : [],
+      ...current() ? [{ glyph: "refresh-cw", label: t("filesRefresh"), run: reload }] : [],
+    ],
+  });
+  track(() => toolMore.setLabel(t("filesMore")));
+  const toolbar = h("div", { class: "device-end files-tools" }, upload.root, toolMore.root);
   // A file of the same name is there already: the question is asked where the files were sent from.
   const replaceText = h("span", { class: "setting-note files-confirm-text" });
   const replaceAsk = confirmInline({ question: replaceText, yes: bind(h("span"), "filesReplaceAccept"), class: "files-confirm", hidden: true });
@@ -113,14 +120,26 @@ export function mountFilesExplorer(host: Host) {
   // What can be done with the selection: the bar says what is selected, and each button says why it is off.
   const download = iconButton("filesDownload", "download", "outlined");
   const openFile = iconButton("filesOpen", "external-link", "outlined", "filesOpenTip");
-  const rename = iconButton("filesRename", "pencil", "outlined");
-  const remove = iconButton("filesDelete", "trash-2", "outlined");
+  // Open and Save a copy are the main actions of a selection. Rename and Delete sit in its More menu, and Delete asks there.
+  const selectionMore = moreMenu({
+    label: t("filesMore"), class: "outlined", fail: error => host.fail(error),
+    choices: () => {
+      const picked = selectedEntries();
+      return [
+        ...writable() && picked.length === 1 ? [{ glyph: "pencil", label: t("filesRename"), run: startRename }] : [],
+        ...writable() && picked.length > 0 ? [{
+          glyph: "trash-2", label: t("filesDeleteAccept"), danger: true, run: deleteSelected,
+          question: picked.length > 1 ? fill(t("filesDeleteMany"), { count: picked.length })
+            : picked[0].kind === "folder" ? fill(t("filesDeleteFolder"), { name: picked[0].name })
+            : fill(t("filesDeleteOne"), { name: picked[0].name }),
+        }] : [],
+      ];
+    },
+  });
+  track(() => selectionMore.setLabel(t("filesMore")));
   const selectionText = h("span", { class: "files-selection-text" });
-  const selectionActions = h("div", { class: "device-end files-selection-actions" }, download.root, openFile.root, rename.root, remove.root);
-  const deleteText = h("span", { class: "setting-note files-confirm-text" });
-  const deleteAsk = confirmInline({ question: deleteText, yes: bind(h("span"), "filesDeleteAccept"), class: "files-confirm", hidden: true });
-  const confirm = deleteAsk.root;
-  const selectionBar = h("div", { class: "files-selection", role: "toolbar" }, selectionText, selectionActions, confirm);
+  const selectionActions = h("div", { class: "device-end files-selection-actions" }, openFile.root, download.root, selectionMore.root);
+  const selectionBar = h("div", { class: "files-selection", role: "toolbar" }, selectionText, selectionActions);
   bind(selectionBar, "filesSelection", "aria-label");
 
   const rootList = h("div", { class: "files-roots-list" });
@@ -340,24 +359,15 @@ export function mountFilesExplorer(host: Host) {
     const files = selectedEntries();
     const readOnly = t("filesReadOnlyReason");
     upload.disable(!current() ? readOnly : writable() ? undefined : readOnly);
-    makeFolder.disable(!current() ? readOnly : writable() ? undefined : readOnly);
     const picked = selectedEntries();
     download.disable(files.length === 0 ? t("filesSelectFirst") : files.some(entry => entry.kind === "folder") ? t("filesSelectFiles") : undefined);
     openFile.disable(picked.length !== 1 || picked[0].kind !== "file" ? t("filesOpenOne") : undefined);
-    rename.disable(!writable() ? readOnly : picked.length !== 1 ? t("filesRenameOne") : undefined);
-    remove.disable(!writable() ? readOnly : files.length === 0 ? t("filesSelectFirst") : undefined);
-    refresh.disable(current() ? undefined : t("filesNoRoots"));
+    toolMore.disable(current() ? undefined : t("filesNoRoots"));
+    selectionMore.disable(!writable() ? readOnly : picked.length === 0 ? t("filesSelectFirst") : undefined);
     only([toolbar, replaceConfirm], replacing ? [replaceConfirm] : [toolbar]);
-    only([selectionActions, confirm], confirmingDelete ? [confirm] : [selectionActions]);
     if (replacing) {
       const names = replacing.map(file => file.split("/").pop() ?? file).filter(name => entries.some(entry => entry.kind === "file" && entry.name === name));
       setText(replaceText, names.length === 1 ? fill(t("filesReplaceOne"), { name: names[0] }) : fill(t("filesReplaceMany"), { count: names.length }));
-    }
-    if (confirmingDelete) {
-      const picked = selectedEntries();
-      setText(deleteText, picked.length > 1 ? fill(t("filesDeleteMany"), { count: picked.length })
-        : picked[0]?.kind === "folder" ? fill(t("filesDeleteFolder"), { name: picked[0].name })
-        : fill(t("filesDeleteOne"), { name: picked[0]?.name ?? "" }));
     }
     nameSort.setAttribute("aria-label", t("filesColName"));
     nameSort.dataset.direction = sortAscending ? "ascending" : "descending";
@@ -426,7 +436,6 @@ export function mountFilesExplorer(host: Host) {
     const [entry] = selectedEntries();
     if (!entry || !writable() || selectedEntries().length !== 1) return;
     renaming = entry.name;
-    confirmingDelete = false;
     render();
   }
 
@@ -476,7 +485,6 @@ export function mountFilesExplorer(host: Host) {
       selected = new Set([name]);
       anchor = name;
     }
-    confirmingDelete = false;
     renaming = undefined;
     render();
   }
@@ -556,7 +564,6 @@ export function mountFilesExplorer(host: Host) {
     path = to;
     selected = new Set();
     anchor = undefined;
-    confirmingDelete = false;
     replacing = undefined;
     renaming = undefined;
     creating = false;
@@ -585,7 +592,6 @@ export function mountFilesExplorer(host: Host) {
     const taken = files.some(file => entries.some(entry => entry.kind === "file" && entry.name === (file.split("/").pop() ?? file)));
     if (taken && !replace) {
       replacing = files;
-      confirmingDelete = false;
       render();
       replaceAsk.no.focus();
       return;
@@ -628,31 +634,18 @@ export function mountFilesExplorer(host: Host) {
     if (!device || !root || !entry || entry.kind !== "file") return;
     void desktop.openRemoteFile(device.id, root.id, joinPath(path, entry.name)).then(() => readTransfers(), (error: unknown) => host.fail(error));
   });
-  rename.button.addEventListener("click", startRename);
 
-  refresh.button.addEventListener("click", () => {
+  function reload(): void {
     void readShare();
     void load();
-  });
+  }
 
-  remove.button.addEventListener("click", () => {
-    confirmingDelete = true;
-    renaming = undefined;
-    render();
-    deleteAsk.no.focus();
-  });
-  deleteAsk.no.addEventListener("click", () => {
-    confirmingDelete = false;
-    render();
-    remove.button.focus();
-  });
-  deleteAsk.yes.addEventListener("click", () => {
+  function deleteSelected(): void {
     const root = current();
     const doomed = selectedEntries();
     if (!device || !root) return;
     const id = device.id;
-    confirmingDelete = false;
-    render();
+    renaming = undefined;
     void (async () => {
       for (const entry of doomed) {
         await desktop.remoteDeleteEntry(id, root.id, joinPath(path, entry.name), entry.kind === "folder");
@@ -660,20 +653,20 @@ export function mountFilesExplorer(host: Host) {
     })().catch((error: unknown) => host.fail(error)).finally(() => {
       selected = new Set();
       void load();
-      remove.button.focus();
+      selectionMore.button.focus();
     });
-  });
+  }
 
-  makeFolder.button.addEventListener("click", () => {
+  function startNewFolder(): void {
     creating = true;
     newName.value = "";
     render();
     newName.focus();
-  });
+  }
   newCancel.button.addEventListener("click", () => {
     creating = false;
     render();
-    makeFolder.button.focus();
+    toolMore.button.focus();
   });
   newName.addEventListener("input", render);
   newName.addEventListener("keydown", event => {
@@ -689,7 +682,7 @@ export function mountFilesExplorer(host: Host) {
     void desktop.remoteMakeFolder(device.id, root.id, path, name).then(() => {
       creating = false;
       void load();
-      makeFolder.button.focus();
+      toolMore.button.focus();
     }, (error: unknown) => host.fail(error));
   };
   newCreate.button.addEventListener("click", createFolder);
@@ -811,8 +804,7 @@ export function mountFilesExplorer(host: Host) {
     },
     // The first press of Escape leaves what is open inside the window, such as a question or a new folder.
     escape: () => {
-      if (!confirmingDelete && !creating && replacing === undefined && renaming === undefined) return false;
-      confirmingDelete = false;
+      if (!creating && replacing === undefined && renaming === undefined) return false;
       creating = false;
       replacing = undefined;
       renaming = undefined;
@@ -831,7 +823,6 @@ export function mountFilesExplorer(host: Host) {
     loaded = false;
     selected = new Set();
     anchor = undefined;
-    confirmingDelete = false;
     replacing = undefined;
     renaming = undefined;
     creating = false;

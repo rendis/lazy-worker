@@ -81,10 +81,9 @@ export function mountShellWindow(host: Host) {
       minutesField, bind(h("span", { class: "shell-unit" }), "shellMinutesUnit")),
   });
   const logNote = bind(h("p", { class: "setting-note shell-log-note" }), "shellLogNote");
-  const cancel = actionButton({ label: bind(h("span"), "cancel") });
   const allow = actionButton({ type: "submit", tone: "primary", icon: "terminal", label: bind(h("span"), "shellAllow") });
   body.append(warning, disk, own, durationRow, timeRow, logNote,
-    h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), cancel, allow));
+    h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), allow));
 
   /** Puts a number of minutes in the two fields, or empties them. */
   function fields(minutes: number | undefined): void {
@@ -150,7 +149,6 @@ export function mountShellWindow(host: Host) {
       render();
     });
   }
-  cancel.addEventListener("click", () => dialog.close());
   body.addEventListener("submit", event => {
     event.preventDefault();
     const minutes = chosen();

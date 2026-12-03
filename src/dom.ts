@@ -20,6 +20,16 @@ export function icon(name: string): HTMLElement {
   return h("i", { "data-lucide": name });
 }
 
+let iconRenderer = (): void => {};
+/** The page says once how its `data-lucide` marks become icons (`main.ts`), so a piece that builds icons later can draw them. */
+export function setIconRenderer(render: () => void): void {
+  iconRenderer = render;
+}
+/** Draws the icons of what was added since the last call. */
+export function drawIcons(): void {
+  iconRenderer();
+}
+
 /** An icon-only control with its tip and its accessible name, both `text`. The tip shows on hover and on keyboard focus. */
 export function tipped(button: HTMLElement, text: string): HTMLElement {
   button.setAttribute("aria-label", text);

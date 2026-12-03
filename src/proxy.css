@@ -6,7 +6,7 @@
 
 /* ---- Open my apps: one card for each app, in as many columns as fit ------------------------------------------------ */
 /* `--proxy-columns` comes from `balance` in src/proxy.ts, so a row is never left with one card on its own. */
-.proxy-apps { grid-template-columns: var(--proxy-columns, repeat(auto-fit, minmax(230px, 1fr))); justify-content: stretch; margin-top: 0; }
+.proxy-apps { grid-template-columns: var(--proxy-columns, repeat(auto-fit, minmax(270px, 1fr))); justify-content: stretch; margin-top: 0; }
 .tool-catalog > .proxy-app-card {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:

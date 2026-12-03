@@ -1,7 +1,7 @@
 import "./meeting-voices.css";
 import { desktop, type MeetingVoice } from "./desktop";
 import { collapse, h, icon, setText } from "./dom";
-import { confirmInline, iconButton } from "./ui";
+import { confirmInline, emptyState, iconButton } from "./ui";
 import type { Message } from "./messages";
 import { mountWindow } from "./windows";
 
@@ -78,7 +78,7 @@ export function mountKnownVoices(host: Host) {
 
   function draw(): void {
     if (voices.length === 0) {
-      list.replaceChildren(h("p", { class: "known-voices-empty setting-note" }, t("knownEmpty")));
+      list.replaceChildren(emptyState({ icon: "users", title: t("knownEmpty"), text: t("knownEmptyHint") }));
     } else {
       list.replaceChildren(...voices.map(row));
     }
