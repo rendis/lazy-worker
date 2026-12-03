@@ -66,7 +66,7 @@ pub fn summary_markdown(meeting: &Meeting, language: Language) -> String {
     format!("# {}\n\n{}", one_line(&meeting.item.title), summary(meeting, language))
 }
 
-/// A pause longer than this between two lines of one speaker starts a new paragraph. Same rules as `src/transcript-paragraphs.ts`.
+/// A pause longer than this between two lines of one speaker starts a new paragraph. Same rules as `src/meetings/transcript-paragraphs.ts`.
 const PAUSE_MS: u64 = 4000;
 /// A line of this many words or fewer is a fragment, which joins the open paragraph.
 const SHORT_WORDS: usize = 2;

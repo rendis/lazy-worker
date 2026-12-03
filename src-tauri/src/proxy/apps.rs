@@ -55,7 +55,7 @@ impl BuiltIn {
         }
     }
 
-    /// The command it runs. Keep it equal to `src/proxy.ts`.
+    /// The command it runs. Keep it equal to `src/ai/proxy.ts`.
     pub fn command(self) -> &'static str {
         match self {
             Self::ClaudeApp => "open -a Claude",

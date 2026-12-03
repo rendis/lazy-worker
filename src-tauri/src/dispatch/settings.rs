@@ -1,0 +1,109 @@
+//! Preferences, language and theme, updates, login launch, and the small requests of the webview itself.
+
+use super::*;
+
+pub(super) async fn run(
+    request: Request,
+    origin: Origin,
+    app: &AppHandle,
+    controller: &Controller,
+) -> Result<Value, &'static str> {
+    let locked = |code: &'static str| controller.lock().map_err(move |_| code);
+    match request {
+        Request::GetPreferences => {
+            let preferences = locked("workerUnavailable")?.activity.preferences();
+            preferences_view(&preferences, origin)
+        }
+        Request::GetFirstRun => json(app.state::<FirstRun>().0),
+        Request::GetSystemLanguage => {
+            #[cfg(target_os = "macos")]
+            return json(Some(crate::preferences::system_language()));
+            #[cfg(not(target_os = "macos"))]
+            json(None::<Language>)
+        }
+        Request::GetViewer => {
+            let preferences = locked("workerUnavailable")?.activity.preferences();
+            json(serde_json::json!({
+                "language": preferences.language,
+                "theme": preferences.theme,
+            }))
+        }
+        Request::CopyText { text } => crate::clipboard::write(&text).map(|()| Value::Null),
+        // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
+        Request::WindowReady => Err("notPermitted"),
+        Request::GetLoginLaunch => {
+            #[cfg(target_os = "macos")]
+            return json(crate::login_launch::get_login_launch(app.clone())?);
+            #[cfg(not(target_os = "macos"))]
+            Err("unsupported")
+        }
+        Request::GetUpdateStatus => {
+            #[cfg(target_os = "macos")]
+            return json(crate::updates::get_update_status(app.clone()));
+            #[cfg(not(target_os = "macos"))]
+            Err("unsupported")
+        }
+        Request::CheckForUpdate => {
+            #[cfg(target_os = "macos")]
+            return json(crate::updates::check_for_update(app.clone()).await?);
+            #[cfg(not(target_os = "macos"))]
+            Err("unsupported")
+        }
+        Request::RestartToUpdate => {
+            #[cfg(target_os = "macos")]
+            return json(crate::updates::restart_to_update(app.clone()).await?);
+            #[cfg(not(target_os = "macos"))]
+            Err("unsupported")
+        }
+        Request::SetLanguage { language } => update(app, controller, |p| p.language = language),
+        Request::SetTheme { theme } => update(app, controller, |p| p.theme = theme),
+        Request::SetSeenVersion { version } => {
+            update(app, controller, |p| p.seen_version = version)
+        }
+        Request::SetLoginLaunch { enabled } => {
+            #[cfg(target_os = "macos")]
+            return json(crate::login_launch::set_login_launch(app.clone(), enabled)?);
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = enabled;
+                Err("unsupported")
+            }
+        }
+        _ => Err("badRequest"),
+    }
+}
+
+/// The preferences as one origin may read them. Every proxy app says whether it has its own command
+/// (`custom`). A remote origin never gets the command text, because it can hold a secret.
+pub(super) fn preferences_view(preferences: &Preferences, origin: Origin) -> Result<Value, &'static str> {
+    let mut value = json(preferences)?;
+    let apps = value
+        .pointer_mut("/proxy/apps")
+        .and_then(Value::as_array_mut)
+        .ok_or("workerUnavailable")?;
+    for app in apps {
+        let Some(app) = app.as_object_mut() else {
+            continue;
+        };
+        let custom = app.get("command").is_some_and(|command| !command.is_null());
+        app.insert("custom".into(), Value::Bool(custom));
+        if matches!(origin, Origin::Remote(_)) {
+            app.insert("command".into(), Value::Null);
+        }
+    }
+    // The settings of Meetings name an engine and a way out. Only the person here reads them.
+    if let (Origin::Remote(_), Some(settings)) = (origin, value.get_mut("meetings")) {
+        *settings = json(meetings::Settings::default())?;
+    }
+    // A provider server names where its key goes and holds headers. Another device reads what it is only.
+    if let (Origin::Remote(_), Some(servers)) = (origin, value.get_mut("providers").and_then(Value::as_array_mut)) {
+        for server in servers {
+            let public: serde_json::Map<String, Value> = ["id", "name", "template", "icon", "port"]
+                .into_iter()
+                .filter_map(|field| Some((field.to_owned(), server.get(field)?.clone())))
+                .collect();
+            *server = Value::Object(public);
+        }
+    }
+    Ok(value)
+}

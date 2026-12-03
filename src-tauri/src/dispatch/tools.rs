@@ -1,0 +1,113 @@
+//! The tools of the panel: their status, Quick start, power, and the settings of Caffeinate, Activity and the lid.
+
+use super::*;
+
+pub(super) async fn run(
+    request: Request,
+    origin: Origin,
+    app: &AppHandle,
+    controller: &Controller,
+) -> Result<Value, &'static str> {
+    let locked = |code: &'static str| controller.lock().map_err(move |_| code);
+    match request {
+        Request::GetStatuses => json(locked("workerUnavailable")?.statuses()),
+        Request::GetLidStatus => json(locked("workerUnavailable")?.lid.status()),
+        Request::GetActivityAccessibility => json(
+            tauri::async_runtime::spawn_blocking(activity::accessibility_status)
+                .await
+                .unwrap_or("unavailable"),
+        ),
+        Request::ListCaffeinateProcesses => json(
+            tauri::async_runtime::spawn_blocking(caffeinate::list_processes)
+                .await
+                .map_err(|_| "caffeinateProcessListFailed")??,
+        ),
+        Request::SetActivityRun { run } => {
+            run.validate(&RunMode::ALL)?;
+            update(app, controller, |p| p.activity_run = run)
+        }
+        Request::SetActivityAwake { awake } => update(app, controller, |p| p.activity_awake = awake),
+        Request::SetSchedule { schedule } => update(app, controller, |p| p.schedule = schedule),
+        Request::SetQuickStart { tool, include } => update(app, controller, |p| match tool {
+            ToolId::Activity => p.quick_start.activity = include,
+            ToolId::Caffeinate => p.quick_start.caffeinate = include,
+            ToolId::Proxy => p.quick_start.proxy = include,
+            ToolId::Meetings => p.quick_start.meetings = include,
+        }),
+        Request::SetStartToolsOnLaunch { enabled } => {
+            update(app, controller, |p| p.start_tools_on_launch = enabled)
+        }
+        Request::SetHideWhileSharing { enabled } => {
+            update(app, controller, |p| p.hide_while_sharing = enabled)
+        }
+        Request::SetPinnedTools { tools } => {
+            // Known tools only (the type), each once, and no more than there are tools.
+            if tools.len() > 4 || tools.iter().enumerate().any(|(at, tool)| tools[..at].contains(tool)) {
+                return Err("saveFailed");
+            }
+            let names = tools
+                .iter()
+                .map(|tool| match tool {
+                    ToolId::Activity => "activity",
+                    ToolId::Caffeinate => "caffeinate",
+                    ToolId::Proxy => "proxy",
+                    ToolId::Meetings => "meetings",
+                })
+                .map(String::from)
+                .collect();
+            update(app, controller, |p| p.pinned = names)
+        }
+        Request::SaveCaffeinateSettings { settings } => {
+            json(locked("saveFailed")?.save_caffeinate_settings(settings)?)
+        }
+        Request::SetToolActive { tool, active } => {
+            let mut tools = locked("workerUnavailable")?;
+            tools.set_active(tool, active);
+            let statuses = tools.statuses();
+            drop(tools);
+            // A device that turns the Pass-through of this Mac on or off leaves a security event.
+            #[cfg(unix)]
+            if let (ToolId::Proxy, Some(peer)) = (tool, origin.peer()) {
+                let outcome = if active { statuses.proxy.error.unwrap_or("ok") } else { "ok" };
+                let event = if active { "passThroughOn" } else { "passThroughOff" };
+                app.state::<crate::remote::service::Service>().record(crate::remote::log::Entry::new(Some(peer), None, event, outcome));
+            }
+            json(statuses)
+        }
+        Request::SetLidMode { mode } => set_lid_mode(origin, controller, mode).await,
+        Request::RequestActivityAccessibility => json(
+            tauri::async_runtime::spawn_blocking(activity::request_accessibility)
+                .await
+                .map_err(|_| "accessibilityRequestFailed")??,
+        ),
+        _ => Err("badRequest"),
+    }
+}
+
+/// Saves the closed-lid choice. A choice that changes the system asks for the one-time permission first.
+async fn set_lid_mode(
+    origin: Origin,
+    controller: &Controller,
+    mode: LidMode,
+) -> Result<Value, &'static str> {
+    // A choice of Sleep still changes the system when the switch is on, by the user or by this app.
+    let changes_system = {
+        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        mode != LidMode::Sleep || tools.lid.status().external || tools.lid.managed()
+    };
+    if origin.lid_prompt(changes_system, lid::Lid::is_authorized())? {
+        // The administrator prompt can stay open for a long time, so it runs without the lock.
+        tauri::async_runtime::spawn_blocking(lid::Lid::authorize)
+            .await
+            .map_err(|_| "lidAuthorizationFailed")??;
+    }
+    let mut tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let mut preferences = tools.activity.preferences();
+    preferences.lid_awake = mode;
+    tools.activity.save_preferences(preferences)?;
+    tools.lid.adopt();
+    if !tools.reconcile_lid() {
+        return Err("lidChangeFailed");
+    }
+    json(tools.lid.status())
+}
