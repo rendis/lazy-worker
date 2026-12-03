@@ -1223,6 +1223,8 @@ label.settings-title { cursor: pointer; }
   transition: color var(--theme-ink-motion, 0s);
 }
 .notice-description:empty { display: none; }
+.notice-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.notice-actions > * { flex: 1 1 auto; justify-content: center; }
 .notice-dismiss {
   display: grid;
   place-items: center;
@@ -2087,11 +2089,22 @@ label.settings-title { cursor: pointer; }
 }
 .home-quick-hint { display: grid; min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.4; }
 /* The two lines and the actions keep their places and fade, so a mark of the bolt never moves the foot. */
-.home-quick-hint > span { grid-area: 1 / 1; align-self: center; transition: opacity var(--motion-fade-in) ease, visibility 0s; }
+.home-quick-hint > span { grid-area: 1 / 1; align-self: center; transition: opacity var(--motion-move) ease, visibility 0s; }
 .home-quick:not([data-empty]) .home-quick-none,
-.home-quick[data-empty] .home-quick-marked { opacity: 0; visibility: hidden; transition: opacity var(--motion-fade-out) ease, visibility 0s var(--motion-fade-out); }
-.home-quick .quick-start-actions { transition: width var(--action-morph), opacity var(--motion-fade-in) ease, visibility 0s; }
-.home-quick[data-empty] .quick-start-actions { opacity: 0; visibility: hidden; transition: width var(--action-morph), opacity var(--motion-fade-out) ease, visibility 0s var(--motion-fade-out); }
+.home-quick[data-empty] .home-quick-marked { opacity: 0; visibility: hidden; transition: opacity var(--motion-move) ease, visibility 0s var(--motion-move); }
+/* The button leaves and comes with its words: one fade and a small settle, the length of a move, so it never blinks. */
+.home-quick .quick-start-actions {
+  transition: width var(--action-morph), opacity var(--motion-move) ease, scale var(--motion-move) var(--selection-easing), visibility 0s;
+}
+.home-quick[data-empty] .quick-start-actions {
+  opacity: 0;
+  scale: .96;
+  visibility: hidden;
+  transition: width var(--action-morph), opacity var(--motion-move) ease, scale var(--motion-move) ease, visibility 0s var(--motion-move);
+}
+/* While it goes, it keeps the look it had: the dim of a disabled button would flash before the fade. */
+.home-quick[data-empty] .selected-action:disabled:not([aria-hidden="true"]) ~ .selected-action-surface { opacity: 1; }
+.home-quick[data-empty] .selected-action:disabled > * { opacity: 1; }
 .home-tools { margin-bottom: 12px; }
 
 /* The one primary action of Inicio, on the title line. */

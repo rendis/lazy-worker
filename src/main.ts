@@ -44,7 +44,7 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 
 /** Builds every piece the page leaves as a slot, before anything looks for an id. */
 mountUi();
-element("window-titlebar").hidden = !desktop.showWindowTitlebar;
+setHidden(element("window-titlebar"), !desktop.showWindowTitlebar);
 
 /** The device that this window controls, or `null` in the panel. Rust decides it by the window label, and this only shapes the interface. */
 const remote = desktop.remote;
@@ -52,7 +52,7 @@ let remoteName = "";
 let session: Session | undefined;
 if (remote) {
   document.querySelector<HTMLElement>(".workspace")!.dataset.remote = "";
-  for (const node of document.querySelectorAll<HTMLElement>("[data-local-only]")) node.hidden = true;
+  for (const node of document.querySelectorAll<HTMLElement>("[data-local-only]")) setHidden(node, true);
 }
 document.documentElement.style.setProperty("--session-width", `${SESSION_WIDTH}ch`);
 document.documentElement.style.setProperty("--bell-age-width", `${BELL_AGE_WIDTH}ch`);
@@ -189,8 +189,8 @@ const hideWhileSharing = element<HTMLInputElement>("hide-while-sharing");
 const permissionWarnings = document.querySelectorAll<HTMLButtonElement>("[data-permission-warning]");
 const activityWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="activity"]')!;
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
-element("settings-presentation").hidden = !desktop.showPresentationPrivacy;
-element("login-launch-setting").hidden = !desktop.macApp;
+setHidden(element("settings-presentation"), !desktop.showPresentationPrivacy);
+setHidden(element("login-launch-setting"), !desktop.macApp);
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
 type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
@@ -491,10 +491,10 @@ function renderFeedback(): void {
   const permissionPending = desktop.macApp && accessibility === "required";
   settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
   settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
-  settingsPermissionDot.hidden = !permissionPending;
+  setHidden(settingsPermissionDot, !permissionPending);
   sectionPending("privacy", permissionPending ? translate("accessibilityPending") : "");
-  settingsPermissionState.hidden = !permissionPending;
-  permissionFeatures.hidden = !permissionPending;
+  setHidden(settingsPermissionState, !permissionPending);
+  setHidden(permissionFeatures, !permissionPending);
   if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
   else settingsButton.removeAttribute("aria-describedby");
   hideWhileSharing.checked = preferences.hideWhileSharing && (!desktop.macApp || accessibility === "granted");
@@ -533,7 +533,7 @@ function renderFeedback(): void {
       message === "permissionRequired" || message === "accessibilityRequestFailed");
     const informational = lines.every(({ message }) => calmMessages.has(message));
     if (!canOpenAccessibility && document.activeElement === noticeAccessibility) view.querySelector("h1")?.focus();
-    noticeAccessibility.toggleAttribute("hidden", !canOpenAccessibility);
+    setHidden(noticeAccessibility, !canOpenAccessibility);
     setAttribute(noticeRegion, "data-tone", informational ? "info" : "error");
     setText(noticeTitle, titleText);
     setText(noticeDescription, description);
@@ -598,7 +598,7 @@ function renderPermissionNotice(view = activeView()): void {
   setNoticeOpen(permissionRegion, Boolean(trigger));
   setAttribute(permissionAccessibility, "aria-disabled", String(accessibilityOpening));
   for (const button of permissionWarnings) {
-    button.hidden = !missingPermission;
+    setHidden(button, !missingPermission);
     setAttribute(button, "aria-expanded", String(trigger === button));
   }
   positionPermissionNotice();
@@ -1513,7 +1513,7 @@ async function readRemote(): Promise<void> {
   banner.setSession(next);
   savedPreferences = { ...device, language: viewer.language, theme: viewer.theme };
   setText(element("app-version"), next.version);
-  element("settings-version").hidden = false;
+  setHidden(element("settings-version"), false);
   if (document.title !== `${remoteName} — Lazy Worker`) document.title = `${remoteName} — Lazy Worker`;
 }
 
@@ -1584,7 +1584,7 @@ async function initialize(): Promise<void> {
   if (!remote) {
     void desktop.getVersion().then(version => {
       setText(element("app-version"), version);
-      element("settings-version").hidden = false;
+      setHidden(element("settings-version"), false);
     }).catch(() => {});
   }
   try {

@@ -5,6 +5,7 @@ import { age, formatCountdown, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
 import { fill, h } from "./dom";
 import { actionButton, confirmInline, iconButton, textLink, tip } from "./ui";
+import { only, setHidden, swap } from "./motion";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -150,11 +151,11 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   function showError(code: unknown): void {
     const key = typeof code === "string" && isMessage(code) ? code : "remoteChangeFailed";
     error.textContent = translate(key);
-    error.hidden = false;
+    setHidden(error, false);
   }
 
   function run(work: Promise<void>): void {
-    error.hidden = true;
+    setHidden(error, true);
     work.then(() => refresh()).catch(code => showError(code));
   }
 
@@ -241,8 +242,8 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     row.root.toggleAttribute("data-mine", item.mine);
     row.root.toggleAttribute("data-ghost", item.status === "arriving");
     row.root.toggleAttribute("data-failed", item.status === "failed");
-    row.text.hidden = !isText;
-    row.file.hidden = isText;
+    setHidden(row.text, !isText);
+    setHidden(row.file, isText);
     if (isText && row.text.textContent !== item.text) row.text.textContent = item.text;
     let iconChanged: string | undefined;
     row.root.toggleAttribute("data-secret", item.secret);
@@ -264,7 +265,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       }
     }
     const showBar = !isText && ["sending", "arriving", "pickingUp"].includes(item.status) && item.size > 0;
-    row.bar.hidden = !showBar;
+    setHidden(row.bar, !showBar);
     if (showBar) row.fill.style.transform = `scaleX(${Math.min(1, item.done / item.size)})`;
     const status = statusText(item);
     if (row.status.textContent !== status) row.status.textContent = status;
@@ -279,7 +280,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       cancel: !ended || (item.mine && item.status === "waiting"),
       remove: ended,
     };
-    for (const [key, entry] of Object.entries(row.actions) as [keyof Row["actions"], Action][]) entry.root.hidden = !show[key];
+    for (const [key, entry] of Object.entries(row.actions) as [keyof Row["actions"], Action][]) setHidden(entry.root, !show[key]);
     const copyLabel: Message = item.secret ? "mailboxCopySecret" : "mailboxCopy";
     if (row.actions.copy.root.dataset.tipLabel !== copyLabel) {
       row.actions.copy.root.dataset.tipLabel = copyLabel;
@@ -322,11 +323,11 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       }
     }
     if (shown.length !== list.children.length || shown.some((node, index) => list.children[index] !== node)) list.replaceChildren(...shown);
-    empty.hidden = conversation.items.length > 0;
+    setHidden(empty, conversation.items.length > 0);
     clear.disabled = conversation.items.length === 0;
     // One explanation, from the last check: the mailbox is off there, the device was not reached, or it has not answered yet.
     const blocked = "device" in party ? mailboxBlocked(conversation.granted, conversation.check, name, translate, language()) : undefined;
-    note.hidden = !blocked;
+    setHidden(note, !blocked);
     if (blocked) {
       if (noteText.textContent !== blocked.text) noteText.textContent = blocked.text;
       if (noteChecked.textContent !== blocked.checked) noteChecked.textContent = blocked.checked;
@@ -366,8 +367,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   }
 
   function showConfirm(open: boolean): void {
-    idle.hidden = open;
-    confirm.hidden = !open;
+    only([idle, confirm], open ? [confirm] : [idle]);
     (open ? ask.no : clear).focus();
   }
 
@@ -389,9 +389,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
       return;
     }
     if (dialog.isOpen()) return;
-    idle.hidden = false;
-    confirm.hidden = true;
-    error.hidden = true;
+    swap([idle], [confirm, error]);
     dialog.open(trigger, input);
   }
 
@@ -404,7 +402,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   /** The header says whether the device answers and whether its mailbox is on, from what this device saw last. */
   function showState(): void {
     if (!party || !("device" in party)) {
-      state.hidden = true;
+      setHidden(state, true);
       return;
     }
     const check = conversation?.check ?? null;
@@ -412,7 +410,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     const granted = conversation?.granted ?? null;
     const key: Message = !reachable ? "mailboxStateUnreachable"
       : granted === true ? "mailboxStateOn" : granted === false ? "mailboxStateOff" : "mailboxStateChecking";
-    state.hidden = false;
+    setHidden(state, false);
     state.toggleAttribute("data-on", reachable && granted === true);
     const text = translate(key);
     if (state.textContent !== text) state.textContent = text;

@@ -17,7 +17,7 @@ import { messages, type Language, type Message } from "./messages";
 import { tools } from "./modules";
 import { anyIcon } from "./cards";
 import { collapse, disclosure, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
-import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
+import { enterNode, fadeText, hideNow, only, reducedMotion, setHidden } from "./motion";
 import { tabset, type TabSpec } from "./tabs";
 import { actionButton, confirmInline, copyButton, iconButton as iconButtonOf, infoTip, notice, powerButton, settingRow as settingRowOf, statusLabel, switchControl, textField, tip, withReason } from "./ui";
 import { mountWindow } from "./windows";
@@ -521,10 +521,10 @@ export function mountDevices(host: Host) {
   function searchField(label: Message, onChange: () => void) {
     const input = textField({}) as HTMLInputElement;
     const clear = iconButton(t("clearSearch"), "x");
-    clear.root.hidden = true;
+    setHidden(clear.root, true);
     const root = h("div", { class: "tab-search" }, icon("search"), input, clear.root);
     const change = (): void => {
-      clear.root.hidden = input.value === "";
+      setHidden(clear.root, input.value === "");
       onChange();
     };
     input.addEventListener("input", change);
@@ -549,7 +549,7 @@ export function mountDevices(host: Host) {
     searches.add(() => {
       if (input.value === "") return false;
       input.value = "";
-      clear.root.hidden = true;
+      setHidden(clear.root, true);
       return true;
     });
     return { root, query: (): string => input.value.trim().toLocaleLowerCase() };
@@ -1847,9 +1847,8 @@ export function mountDevices(host: Host) {
       setText(accountFixedName, fixed);
       setAttribute(accountFixed, "aria-label", `${t("addAccount")}: ${fixed}. ${t("addAccountShown")}`);
     }
-    accountField.hidden = fixed !== undefined;
-    accountFixed.hidden = fixed === undefined;
-    accountInfo.hidden = fixed !== undefined;
+    only([accountField, accountFixed], fixed !== undefined ? [accountFixed] : [accountField]);
+    setHidden(accountInfo, fixed !== undefined);
     setText(summaryName, selected?.name ?? "");
     setText(summaryWhere, selected ? (selected.port === 22 ? selected.host : `${selected.host}:${selected.port}`) : "");
   }
@@ -2121,8 +2120,8 @@ export function mountDevices(host: Host) {
 
   /** Shows the stage at once, before the window opens, so it never fades from the stage it closed on. */
   function placeStage(): void {
-    for (const node of [setupStage, openStage, doneStage]) node.hidden = node !== stageNode();
-    closePairingButton.hidden = stage !== "open";
+    for (const node of [setupStage, openStage, doneStage]) hideNow(node, node !== stageNode());
+    hideNow(closePairingButton, stage !== "open");
   }
 
   function renderPairWindow(): void {
@@ -2863,7 +2862,7 @@ export function mountDevices(host: Host) {
     let shown = 0;
     for (const row of appsRows.values()) {
       const match = query === "" || row.search.includes(query);
-      if (row.root.hidden === match) row.root.hidden = !match;
+      setHidden(row.root, !match);
       if (match) shown++;
     }
     setText(appsCount, fill(t("appsCount"), { count: shown }));
@@ -3086,7 +3085,7 @@ export function mountDevices(host: Host) {
         passInput.checked = !current.share.noPassThrough;
         serverList.sync(providerServers);
         bridgedList.sync((current.shareBridged ?? []).map(choice => ({ ...choice, id: choice.name })));
-        noServers.hidden = providerServers.length > 0 || (current.shareBridged?.length ?? 0) > 0;
+        setHidden(noServers, providerServers.length > 0 || (current.shareBridged?.length ?? 0) > 0);
         const shared = current.shareServices > 0;
         const ready = shared && current.online === true && current.shareChannels > 0;
         fadeText(status, current.online === false ? t("routeNotAvailable") : !shared ? t("hubShareNothingOn") : ready ? t("hubShareReady") : t("hubShareConnecting"));

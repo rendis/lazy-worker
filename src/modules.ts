@@ -11,7 +11,7 @@ import { powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLa
 import { messages, type Message } from "./messages";
 import { closeWindows } from "./windows";
 import { sessionTimer } from "./session-timer";
-import { durations, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
+import { durations, hideNow, inTiming, moveTiming, outTiming, reducedMotion } from "./motion";
 
 export type ToolId = "activity" | "caffeinate" | "proxy" | "meetings";
 
@@ -490,7 +490,8 @@ export function mountTools(): void {
       requestAnimationFrame(wait);
     }
     for (const section of views) {
-      section.toggleAttribute("hidden", section.dataset.moduleView !== view);
+      // The old view already faded out above and the new one comes in with `data-entering`, so this applies at once.
+      hideNow(section, section.dataset.moduleView !== view);
       // Between tabs of one section only the content fades. The tab bar stays where it is.
       section.toggleAttribute("data-tab-switch", tabSwitch && section.dataset.moduleView === view);
       if (focus && !section.hidden) section.querySelector("h1")?.focus({ preventScroll: true });

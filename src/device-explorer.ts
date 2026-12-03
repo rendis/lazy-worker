@@ -248,9 +248,8 @@ export function mountFilesExplorer(host: Host) {
       }
       row.entry = entry;
       const editing = renaming === entry.name;
-      if (row.nameInput.hidden === editing) {
-        row.nameInput.hidden = !editing;
-        row.label.hidden = editing;
+      if (row.root.hasAttribute("data-renaming") !== editing) {
+        only([row.nameInput, row.label], editing ? [row.nameInput] : [row.label]);
         row.root.toggleAttribute("data-renaming", editing);
         if (editing) {
           row.nameInput.value = entry.name;
@@ -375,8 +374,7 @@ export function mountFilesExplorer(host: Host) {
     if (!device) return;
     setText(title, fill(t("filesTitle"), { name: device.name }));
     const off = share !== undefined && !share.on;
-    body.hidden = off;
-    notShared.hidden = !off;
+    only([body, notShared], off ? [notShared] : [body]);
     if (off) setText(notShared, fill(t("filesNotShared"), { name: device.name }));
     renderRoots();
     renderCrumbs();

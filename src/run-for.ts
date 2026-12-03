@@ -7,6 +7,7 @@ import { desktop, type RunFor, type RunMode, type RunningProcess } from "./deskt
 import { h, icon } from "./dom";
 import { segments, settingRow, textField } from "./ui";
 import type { Message } from "./messages";
+import { setHidden } from "./motion";
 
 const options: Record<RunMode, { icon: string; text: Message }> = {
   untilStopped: { icon: "infinity", text: "untilStopped" },
@@ -163,7 +164,7 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     list.replaceChildren(...entries);
     highlightProcess(entries.find(option => option.dataset.pid === highlightedPid) ?? null);
     const status = loading ? "loading" : localOnly ? "local" : loadFailed ? "error" : matches.length === 0 ? "empty" : "";
-    for (const message of processFeedback) message.hidden = message.dataset.processStatus !== status;
+    for (const message of processFeedback) setHidden(message, message.dataset.processStatus !== status);
   }
 
   async function loadProcesses(): Promise<void> {

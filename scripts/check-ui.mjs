@@ -65,6 +65,9 @@ const RETIRED = [
 ];
 const retired = new RegExp(String.raw`(?<![\w-])(${RETIRED.join("|")})(?![\w-])`);
 
+/** A direct write of `hidden`: an assignment, or an attribute call that sets or removes it. */
+const HIDDEN_WRITE = /\.hidden\s*=(?!=)|\b(?:toggleAttribute|setAttribute|removeAttribute)\(\s*["']hidden["']/g;
+
 const problems = [];
 const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 
@@ -77,6 +80,12 @@ for (const name of readdirSync(src).sort()) {
     for (const [pattern, builder] of PIECES) {
       const found = new RegExp(pattern.source, pattern.flags.replace("g", "") + "g");
       for (const match of text.matchAll(found)) problems.push(`src/${name}:${lineOf(text, match.index)}: build it with ${builder} (src/ui.ts)`);
+    }
+  }
+  // Nothing appears or goes at once: only src/motion.ts writes `hidden`, through setHidden, swap, only, or hideNow.
+  if (isTs && name !== "motion.ts") {
+    for (const match of text.matchAll(HIDDEN_WRITE)) {
+      problems.push(`src/${name}:${lineOf(text, match.index)}: a direct hidden toggle. Fade it with setHidden, swap or only (src/motion.ts); hideNow only where the content already faded`);
     }
   }
   for (const match of text.matchAll(new RegExp(retired.source, "g"))) {

@@ -2,7 +2,7 @@ import "./tabs.css";
 import { h, setAttribute } from "./dom";
 import { segmentIndicator, segmentsGroup } from "./ui";
 import type { Message } from "./messages";
-import { durations, fadeText, inTiming, outTiming, reducedMotion, swap as fadeSwap } from "./motion";
+import { durations, fadeText, inTiming, outTiming, reducedMotion, hideNow, swap as fadeSwap } from "./motion";
 
 export type Tabs = {
   selected(): string;
@@ -117,20 +117,20 @@ function mountTabs(
     for (const { panel } of entries) {
       for (const animation of panel.getAnimations()) animation.cancel();
       panel.classList.remove("tab-leaving");
-      if (panel !== from && panel !== to) panel.hidden = true;
+      if (panel !== from && panel !== to) hideNow(panel, true);
     }
     if (!animate) {
-      from.hidden = true;
-      to.hidden = false;
+      hideNow(from, true);
+      hideNow(to, false);
       return;
     }
     from.classList.add("tab-leaving");
-    to.hidden = false;
+    hideNow(to, false);
     const out = from.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
     to.animate([{ opacity: 0 }, { opacity: 1 }], { ...inTiming, delay: durations.fadeOut / 2, fill: "backwards" });
     const end = (): void => {
       if (mine !== token) return;
-      from.hidden = true;
+      hideNow(from, true);
       from.classList.remove("tab-leaving");
       out.cancel();
     };
@@ -153,7 +153,7 @@ function mountTabs(
   };
 
   paint(current);
-  for (const { id, panel } of entries) panel.hidden = id !== current;
+  for (const { id, panel } of entries) hideNow(panel, id !== current);
   for (const { id, button } of entries) button.addEventListener("click", () => select(id));
   bar.addEventListener("keydown", event => {
     if (entries.some(({ button }) => button.disabled)) return;

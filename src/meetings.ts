@@ -12,7 +12,7 @@ import { mountModels, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, inTiming, outTiming, reducedMotion, setHidden, still } from "./motion";
+import { durations, enterNode, inTiming, only, outTiming, reducedMotion, setHidden, still } from "./motion";
 import { tabset } from "./tabs";
 import { actionButton, iconButton, infoTip, notice, segments, settingRow, switchControl, textField, tip } from "./ui";
 import { mountInstructions } from "./meeting-instructions";
@@ -950,7 +950,7 @@ export function mountMeetings(host: Host) {
   settingsTabs.bar.toggleAttribute("data-fit", true);
   const settingsPanel = h("div", { class: "meetings-settings" }, settingsTabs.bar, settingsTabs.panels);
   // The settings belong to the person at this device, so a window that controls another one has no tab for them.
-  settingsPanel.hidden = host.remote;
+  setHidden(settingsPanel, host.remote);
   const tabs = tabset({
     id: "meetings", label: t("meetings"), labelKey: "meetings", translate: t, natural: true,
     tabs: [
@@ -979,7 +979,7 @@ export function mountMeetings(host: Host) {
   const { button: backButton, root: back } = backIcon;
   back.classList.add("view-back");
   const crumb = h("span", { class: "view-crumb", "aria-hidden": "true" }, h("span", { class: "view-crumb-mark" }, "›"), bind(h("span"), "meetingsTabSettings"));
-  for (const node of [gearTip, divider, back, crumb]) node.hidden = host.remote;
+  for (const node of [gearTip, divider, back, crumb]) setHidden(node, host.remote);
   actions.querySelector(".module-status")!.before(gearTip, divider);
   title.before(back);
   title.after(crumb);
@@ -1107,8 +1107,7 @@ export function mountMeetings(host: Host) {
 
   function showSupport(): void {
     const unsupported = supported === false;
-    setHidden(shown, unsupported);
-    setHidden(unsupportedBox, !unsupported);
+    only([shown, unsupportedBox], unsupported ? [unsupportedBox] : [shown]);
     const reason = state?.reason ?? "system";
     setText(unsupportedReason, t(reason === "processor" ? "meetingsReasonProcessor" : reason === "systemVersion" ? "meetingsReasonSystemVersion" : "meetingsReasonSystem"));
   }

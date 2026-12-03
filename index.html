@@ -783,8 +783,11 @@
           <div>
             <p class="notice-title" data-text="updates">Updates</p>
             <p id="update-description" class="notice-description"></p>
-            <span data-ui="actionButton" id="update-restart" data-ui-words="restartToUpdate" aria-describedby="update-description"></span>
-            <span data-ui="actionButton" data-ui-tone="secondary" id="update-later" data-ui-words="updateLater"></span>
+            <!-- One row, the primary action last; without room each takes the full width, so both keep one size. -->
+            <div class="notice-actions">
+              <span data-ui="actionButton" data-ui-tone="secondary" id="update-later" data-ui-words="updateLater"></span>
+              <span data-ui="actionButton" id="update-restart" data-ui-words="restartToUpdate" aria-describedby="update-description"></span>
+            </div>
           </div>
         </div>
         <div id="operation-progress" class="operation-progress" role="status" aria-atomic="true">

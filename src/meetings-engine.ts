@@ -10,6 +10,7 @@ import { errorKey, ModelPicker, recommendedModels } from "./providers";
 import { percent } from "./meetings-models";
 import { actionButton, chip as chipOf, copyButton, iconButton, settingRow, textField, tip } from "./ui";
 import { mountWindow } from "./windows";
+import { setHidden } from "./motion";
 
 /**
  * The window that adds an AI engine (mockups 13 to 15): the catalog of Proxy with the plans that sign in inside the app,
@@ -114,7 +115,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
 
   function heading(text: string): void {
     setText(title, text);
-    back.hidden = view === "add";
+    setHidden(back, view === "add");
     back.setAttribute("aria-label", t("meetingsEngineBack"));
   }
 
@@ -394,7 +395,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
         setText(modelNote, open ? t("meetingsFormModelRead") : t("meetingsFormModelAfterKey"));
         const message = current.error ? t(current.error) : "";
         setText(status, message);
-        status.hidden = !message;
+        setHidden(status, !message);
         saveButton.disabled = !open || !current.model || current.busy;
       },
     };

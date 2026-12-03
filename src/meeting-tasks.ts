@@ -2,6 +2,7 @@ import { h, icon, setAttribute, tipped } from "./dom";
 import { iconButton } from "./ui";
 import type { MeetingTask } from "./desktop";
 import type { Message } from "./messages";
+import { setHidden } from "./motion";
 
 /**
  * The pending items of a meeting (storytelling section 7): a task list with an owner and a date, as structured data and not
@@ -88,7 +89,7 @@ export function mountTasks(host: Host) {
   function draw(focus = -1): void {
     list.replaceChildren(...tasks.map(row));
     list.parentElement?.toggleAttribute("data-empty", tasks.length === 0);
-    add.hidden = !host.editable;
+    setHidden(add, !host.editable);
     host.refreshIcons();
     if (focus >= 0) list.querySelectorAll<HTMLInputElement>(".doc-task-text")[focus]?.focus();
   }

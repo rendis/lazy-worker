@@ -1,6 +1,6 @@
 /** The pieces that cards share: the card itself, brand marks, and the motion of a card grid. */
 import { h, icon, type Child } from "./dom";
-import { moveTiming, reducedMotion } from "./motion";
+import { moveTiming, reducedMotion, setHidden } from "./motion";
 import { quickStartSwitch } from "./ui";
 
 // Brand marks from Simple Icons 16.38.1 (CC0). The marks belong to their owners.
@@ -135,7 +135,7 @@ export function leaveInPlace(node: HTMLElement, from: DOMRect, container: HTMLEl
   const origin = container.getBoundingClientRect();
   const ghost = node.cloneNode(true) as HTMLElement;
   for (const named of [ghost, ...ghost.querySelectorAll<HTMLElement>("[id]")]) named.removeAttribute("id");
-  ghost.removeAttribute("hidden");
+  setHidden(ghost, false);
   ghost.setAttribute("aria-hidden", "true");
   ghost.inert = true;
   ghost.classList.add("card-ghost");

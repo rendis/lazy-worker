@@ -1,5 +1,5 @@
 import type { Message } from "./messages";
-import { reducedMotion } from "./motion";
+import { reducedMotion, setHidden } from "./motion";
 
 /** The sidebar width a person can choose by dragging its edge, in pixels. */
 const MIN_WIDTH = 180;
@@ -77,7 +77,7 @@ export function mountSidebar(): (translate: (message: Message) => string) => voi
     const origin = workspace.getBoundingClientRect();
     tip.style.top = `${box.top - origin.top + box.height / 2}px`;
     tip.style.left = `${box.right - origin.left + 16}px`;
-    tip.hidden = false;
+    setHidden(tip, false);
     tip.toggleAttribute("data-visible", true);
   }
 

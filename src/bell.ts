@@ -4,6 +4,7 @@ import { age, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
 import { fill, h } from "./dom";
 import { actionButton, confirmInline } from "./ui";
+import { only, setHidden, swap } from "./motion";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -58,7 +59,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   let renderedLanguage: Language | undefined;
   let revision = 0;
 
-  tip.hidden = false;
+  setHidden(tip, false);
 
   function title(entry: AppNotification): string {
     return isMessage(entry.key) ? fill(translate(entry.key), entry.params) : entry.key;
@@ -112,7 +113,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
     row.entry = entry;
     row.title.textContent = title(entry);
     row.detail.textContent = detail(entry);
-    row.detail.hidden = row.detail.textContent === "";
+    setHidden(row.detail, row.detail.textContent === "");
     row.time.textContent = elapsed(entry.at);
     row.go.toggleAttribute("data-none", !entry.route || entry.route === "bell");
   }
@@ -120,7 +121,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   function renderCount(): void {
     // Every entry is still new, so the count is the list.
     const shown = entries.length;
-    count.hidden = shown === 0;
+    setHidden(count, shown === 0);
     count.textContent = shown > 99 ? "99+" : String(shown);
     button.setAttribute("aria-label", shown ? fill(translate("notificationsUnread"), { n: shown }) : translate("notifications"));
     clear.disabled = entries.length === 0;
@@ -147,7 +148,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
       }
     }
     list.replaceChildren(...shown);
-    empty.hidden = entries.length > 0;
+    setHidden(empty, entries.length > 0);
     renderCount();
     if (added || languageChanged) refreshIcons();
   }
@@ -166,8 +167,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   }
 
   function showConfirm(open: boolean): void {
-    idle.hidden = open;
-    confirm.hidden = !open;
+    only([idle, confirm], open ? [confirm] : [idle]);
     (open ? ask.no : clear).focus();
   }
 
@@ -187,8 +187,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   function setOpen(): void {
     if (dialog.isOpen()) return;
     button.setAttribute("aria-expanded", "true");
-    idle.hidden = false;
-    confirm.hidden = true;
+    swap([idle], [confirm]);
     // The ages move on while the window is closed.
     for (const row of rows.values()) row.time.textContent = elapsed(row.entry.at);
     list.scrollTop = 0;

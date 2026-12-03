@@ -1,6 +1,7 @@
 import { desktop, type UpdateStatus } from "./desktop";
 import type { Message } from "./messages";
 import { age, type AgeUnit } from "./time";
+import { setHidden } from "./motion";
 
 // A panel that gets focus checks again when the last answer is older than this.
 const STALE_SECONDS = 15 * 60;
@@ -28,7 +29,7 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   const later = document.querySelector<HTMLButtonElement>("#update-later")!;
   const checkButton = document.querySelector<HTMLButtonElement>("#update-check")!;
   const checkStatus = document.getElementById("update-check-status")!;
-  checkButton.hidden = !desktop.showUpdateCheck;
+  setHidden(checkButton, !desktop.showUpdateCheck);
 
   let version: string | null = null;
   let deferred: string | null = null;

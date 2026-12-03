@@ -3,7 +3,7 @@ import type { Message } from "./messages";
 import { h, setCollapse } from "./dom";
 import { messages } from "./messages";
 import { textLink } from "./ui";
-import { fadeText, inTiming, outTiming, still, swap } from "./motion";
+import { fadeText, inTiming, outTiming, setHidden, still, swap } from "./motion";
 import { tools } from "./modules";
 
 // The first-run setup. Each control drives the control of the same setting in Settings,
@@ -136,7 +136,7 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
   }
 
   function closed(): void {
-    root.hidden = true;
+    setHidden(root, true);
     delete workspace.dataset.onboarding;
     delete document.documentElement.dataset.onboarding;
     covered().forEach(element => { (element as HTMLElement).inert = false; });
@@ -180,7 +180,7 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
       // The title bar sits outside the workspace. Its bell waits until the setup is done.
       document.documentElement.dataset.onboarding = "";
       covered().forEach(element => { (element as HTMLElement).inert = true; });
-      root.hidden = false;
+      setHidden(root, false);
       show(0);
     },
   };

@@ -357,7 +357,7 @@ export function mountPrimer(host: PrimerHost) {
     open(from: HTMLElement, fromStart = false): void {
       choice = savedChoice();
       step = fromStart ? 0 : firstOpen();
-      for (const [at, { root }] of pages.entries()) root.hidden = at !== step;
+      only(pages.map(({ root }) => root), [pages[step].root]);
       render();
       dialog.open(from, pages[step].heading);
       void host.refresh();

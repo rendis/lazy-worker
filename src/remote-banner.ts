@@ -36,7 +36,7 @@ export function mountRemoteBanner(host: { translate(key: Message): string; langu
 
   function render(): void {
     const t = host.translate;
-    banner.hidden = false;
+    setHidden(banner, false);
     banner.dataset.state = lost === undefined ? "connected" : "lost";
     swap([...kinds].filter(icon => icon.dataset.kind === kind), [...kinds].filter(icon => icon.dataset.kind !== kind));
     set(text, t("remoteControlling"));
