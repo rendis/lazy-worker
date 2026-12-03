@@ -21,6 +21,7 @@ import {
 import { messages, type Language, type Message } from "./messages";
 import { setAttribute, setCollapse, setText } from "./dom";
 import { mountSegments } from "./segments";
+import { copyButton, mountInfoTips } from "./ui";
 import { tabset } from "./tabs";
 import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
@@ -58,6 +59,7 @@ const windowButtons = desktop.onWindowButtons(({ center, end }) => {
   document.documentElement.style.setProperty("--window-buttons-center", `${center}px`);
   document.documentElement.style.setProperty("--window-buttons-end", `${end}px`);
 }).catch(() => {});
+mountInfoTips();
 const translateSidebar = mountSidebar();
 mountSegments();
 mountTools();
@@ -157,11 +159,10 @@ function sectionPending(id: "privacy" | "about", text: string): void {
   settingsTabs.summary(id, text, text ? "pending" : false);
 }
 
-const translated = document.querySelectorAll<HTMLElement>("[data-text]");
-const accessibleLabels = document.querySelectorAll<HTMLElement>("[data-label]");
-const translatedTips = document.querySelectorAll<HTMLElement>("[data-tip-text]");
+// The words are looked up at each change of language, so a piece that a module builds later (a builder of `src/ui.ts`) follows it too.
+const translatedTips = () => document.querySelectorAll<HTMLElement>("[data-tip-text]");
 // A tip inside a label must not switch the option of that label.
-translatedTips.forEach(node => {
+translatedTips().forEach(node => {
   if (node.classList.contains("option-info")) node.addEventListener("click", event => event.preventDefault());
 });
 const main = document.querySelector("main")!;
@@ -314,16 +315,12 @@ const onboarding = mountOnboarding({
     updates.render();
   },
 });
-const caffeinateCopy = element<HTMLButtonElement>("caffeinate-copy");
-let caffeinateCopied: number | undefined;
-caffeinateCopy.addEventListener("click", () => {
-  void desktop.copyText(element("caffeinate-preview").textContent ?? "").then(() => {
-    // The check mark confirms the copy for a moment.
-    caffeinateCopy.setAttribute("data-copied", "");
-    window.clearTimeout(caffeinateCopied);
-    caffeinateCopied = window.setTimeout(() => caffeinateCopy.removeAttribute("data-copied"), 1400);
-  }).catch(() => {});
+const caffeinateCopy = copyButton({
+  label: messages.en.copyCommand, attributes: { "data-label": "copyCommand", id: "caffeinate-copy" },
+  copy: () => desktop.copyText(element("caffeinate-preview").textContent ?? ""),
 });
+caffeinateCopy.root.dataset.tipText = "copyCommand";
+element("caffeinate-copy").replaceWith(caffeinateCopy.root);
 const lidModes = element("caffeinate-lid");
 const lidChoices = [...lidModes.querySelectorAll<HTMLInputElement>("input")];
 const lidCollapse = element("caffeinate-lid-collapse");
@@ -847,11 +844,11 @@ function applyLanguage(language: Language): void {
   {
     document.documentElement.lang = language;
     // A module may take over a node's words after this list was read (Apps de IA sets its description per tab).
-    translated.forEach(node => { if (node.dataset.text) setText(node, translate(node.dataset.text as Message)); });
+    document.querySelectorAll<HTMLElement>("[data-text]").forEach(node => { if (node.dataset.text) setText(node, translate(node.dataset.text as Message)); });
     settingsTabs.retranslate();
     setAttribute(settingsTabs.bar, "aria-label", translate("settings"));
-    accessibleLabels.forEach(node => setAttribute(node, "aria-label", translate(node.dataset.label as Message)));
-    translatedTips.forEach(node => {
+    document.querySelectorAll<HTMLElement>("[data-label]").forEach(node => setAttribute(node, "aria-label", translate(node.dataset.label as Message)));
+    translatedTips().forEach(node => {
       const tip = translate(node.dataset.tipText as Message);
       setAttribute(node, "data-tip", tip);
       // An info icon has no text of its own. A tile keeps its name and gets the tip as its description.

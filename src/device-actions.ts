@@ -1,6 +1,7 @@
 import { desktop, type ActionRun, type ActionSchedule, type SavedAction } from "./desktop";
 import type { Language, Message } from "./messages";
 import { fill, h, icon, labels, note, setText } from "./dom";
+import { actionButton, confirmInline, copyButton, iconButton, segments, selectField, settingRow, switchControl, textField } from "./ui";
 import { fadeText, only, setHidden } from "./motion";
 import { isLinkError } from "./remote";
 import { mountWindow } from "./windows";
@@ -27,7 +28,6 @@ const limits = [30, 60, 300, 900, 1800, 3600];
 const defaultLimit = 300;
 const maxCommandBytes = 4096;
 const runPoll = 1000;
-const copiedFor = 1400;
 const defaultTime = "02:00";
 const stateMessages: Record<ActionRun["state"], Message> = {
   running: "runRunning", finished: "runFinished", stopped: "runStopped", timedOut: "runTimedOut", failed: "runNotStarted",
@@ -48,8 +48,7 @@ export function mountActionWindows(host: Host) {
   const { bind, track, retranslate } = labels(t);
 
   function row(name: string, label: Message, ...end: (HTMLElement | undefined)[]) {
-    return h("div", { class: "setting-row" }, icon(name), bind(h("span", { class: "setting-label" }), label),
-      h("div", { class: "device-end" }, ...end));
+    return settingRow({ icon: name, label: bind(h("span"), label), control: h("div", { class: "device-end" }, ...end) });
   }
 
   // ---- The form: the name, the command, and the time limit of an action of this device ----
@@ -60,45 +59,41 @@ export function mountActionWindows(host: Host) {
   let editing: SavedAction | undefined;
   let saving = false;
 
-  const nameField = h("input", {
-    class: "field action-name", type: "text", maxlength: "60", autocomplete: "off", spellcheck: "false", required: true,
-  });
+  const nameField = textField({ class: "action-name", attributes: { maxlength: "60", required: true } }) as HTMLInputElement;
   bind(nameField, "actionName", "aria-label");
-  const descriptionField = h("input", {
-    class: "field action-name", type: "text", maxlength: "200", autocomplete: "off", spellcheck: "false",
-  });
+  const descriptionField = textField({ class: "action-name", attributes: { maxlength: "200" } }) as HTMLInputElement;
   bind(descriptionField, "actionDescription", "aria-label");
   bind(descriptionField, "actionDescriptionPlaceholder", "placeholder");
-  const commandField = h("textarea", {
-    class: "field action-command", rows: "5", autocomplete: "off", autocapitalize: "off", spellcheck: "false", required: true,
-  });
+  const commandField = textField({
+    class: "action-command", rows: 5, attributes: { autocapitalize: "off", required: true },
+  }) as HTMLTextAreaElement;
   bind(commandField, "actionCommand", "aria-label");
-  const limitField = h("select", { class: "field action-limit" });
+  const limitField = selectField({ class: "action-limit" });
   bind(limitField, "actionTimeLimit", "aria-label");
   const warning = h("p", { class: "setting-note action-warning", "data-warning": true },
     icon("triangle-alert"), bind(h("span"), "actionWarning"));
   const formError = note(true);
-  const formCancel = h("button", { type: "button", class: "text-button" });
-  bind(formCancel, "cancel");
-  const formSave = h("button", { type: "submit", class: "access-action" }, icon("check"), bind(h("span"), "save"));
+  const formCancel = actionButton({ label: bind(h("span"), "cancel") });
+  const formSave = actionButton({ type: "submit", tone: "primary", icon: "check", label: bind(h("span"), "save") });
   // Only the person at this device tries a command, and only on this device: another device's window never shows these.
   function tipButton(name: string, key: Message) {
-    const button = h("button", { type: "button", class: "icon-button outlined" }, icon(name));
-    const root = h("span", { class: "tip", "data-tip": t(key) }, button);
-    const apply = (): void => {
-      root.setAttribute("data-tip", t(key));
-      button.setAttribute("aria-label", t(key));
-    };
-    track(apply);
-    return { root, button };
+    const control = iconButton({ icon: name, label: t(key), class: "outlined" });
+    track(() => control.setLabel(t(key)));
+    return { root: control.root, button: control.button };
   }
   const testButton = tipButton("terminal", "actionTestInTerminal");
-  const copyCommandButton = tipButton("copy", "actionCopyCommand");
-  const commandCopied = h("span", { class: "copy-confirm", role: "status" });
-  let commandCopiedTimer: number | undefined;
+  const copyCommandButton = copyButton({
+    label: t("actionCopyCommand"), class: "outlined", copied: t("actionCommandCopied"),
+    copy: () => {
+      const command = commandToTry();
+      return command === undefined ? Promise.reject(undefined) : desktop.copyActionCommandLine(command);
+    },
+    onError: error => { if (error !== undefined) host.fail(error); },
+  });
+  track(() => copyCommandButton.setLabel(t("actionCopyCommand")));
   commandField.id = "action-command-field";
   const commandTools = desktop.remote === null
-    ? h("div", { class: "device-end shell-buttons" }, commandCopied, testButton.root, copyCommandButton.root)
+    ? h("div", { class: "device-end" }, testButton.root, copyCommandButton.root)
     : undefined;
   const commandLabel = h("div", { class: "action-field" },
     h("div", { class: "action-field-head" },
@@ -187,16 +182,6 @@ export function mountActionWindows(host: Host) {
     const command = commandToTry();
     if (command !== undefined) void desktop.testActionCommand(command).catch((error: unknown) => host.fail(error));
   });
-  copyCommandButton.button.addEventListener("click", () => {
-    const command = commandToTry();
-    if (command === undefined) return;
-    void desktop.copyActionCommandLine(command).then(() => {
-      setText(commandCopied, t("actionCommandCopied"));
-      commandCopied.setAttribute("data-show", "");
-      window.clearTimeout(commandCopiedTimer);
-      commandCopiedTimer = window.setTimeout(() => commandCopied.removeAttribute("data-show"), copiedFor);
-    }).catch((error: unknown) => host.fail(error));
-  });
 
   // ---- The schedule of an action, on this device or on another one ----
   const scheduleWindow = document.getElementById("action-schedule-window")!;
@@ -213,9 +198,11 @@ export function mountActionWindows(host: Host) {
   let removing = false;
   let scheduleSaving = false;
 
-  const repeatButtons = repeats.map(({ id, label }) => {
-    const button = h("button", { type: "button", "aria-pressed": "false" });
-    bind(button, label);
+  const repeatGroup = segments({
+    name: "repeat", class: "action-repeat", choices: repeats.map(({ id, label }) => ({ value: id, label: bind(h("span"), label) })),
+  });
+  const repeatButtons = repeats.map(({ id }, index) => {
+    const button = repeatGroup.querySelectorAll<HTMLButtonElement>("button[data-repeat]")[index];
     button.addEventListener("click", () => {
       repeat = id;
       scheduleError.set("");
@@ -223,39 +210,37 @@ export function mountActionWindows(host: Host) {
     });
     return { id, button };
   });
-  const repeatGroup = h("div", { class: "segments action-repeat", role: "group" },
-    ...repeatButtons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-  const repeatRow = h("div", { class: "setting-row action-repeat-row" },
-    icon("repeat"), bind(h("span", { class: "setting-label" }), "scheduleRepeat"), h("div", { class: "device-end" }, repeatGroup));
+  const repeatRow = settingRow({
+    icon: "repeat", label: bind(h("span"), "scheduleRepeat"), class: "action-repeat-row", control: h("div", { class: "device-end" }, repeatGroup),
+  });
   bind(repeatGroup, "scheduleRepeat", "aria-label");
 
-  const dateField = h("input", { class: "field", type: "date", required: true });
+  const dateField = textField({ attributes: { type: "date", required: true } }) as HTMLInputElement;
   bind(dateField, "scheduleDate", "aria-label");
-  const dayField = h("select", { class: "field" });
+  const dayField = selectField({});
   bind(dayField, "scheduleDay", "aria-label");
-  const timeField = h("input", { class: "field", type: "time", required: true, step: "60" });
+  const timeField = textField({ attributes: { type: "time", required: true, step: "60" } }) as HTMLInputElement;
   bind(timeField, "scheduleTime", "aria-label");
   const dateRow = row("calendar", "scheduleDate", dateField);
   const dayRow = row("calendar-days", "scheduleDay", dayField);
   const timeRow = row("clock", "scheduleTime", timeField);
   const clockNote = h("p", { class: "setting-note action-clock-note" });
-  const flagInput = h("input", { type: "checkbox", role: "switch" });
-  flagInput.setAttribute("switch", "");
-  const flagText = h("span", { class: "action-flag-text" },
-    bind(h("span", { class: "setting-label" }), "scheduleFlag"), bind(h("span", { class: "setting-note" }), "scheduleFlagHint"));
-  const flagRow = h("label", { class: "setting-row action-flag" }, icon("bell"), flagText,
-    h("div", { class: "device-end" }, h("span", { class: "switch" }, flagInput, h("span", { "aria-hidden": "true" }))));
+  const flagSwitch = switchControl();
+  const flagInput = flagSwitch.input;
+  const flagRow = settingRow({
+    icon: "bell", label: bind(h("span"), "scheduleFlag"), note: bind(h("span", { class: "setting-note" }), "scheduleFlagHint"),
+    as: "label", class: "action-flag", control: h("div", { class: "device-end" }, flagSwitch.root),
+  });
   const logNote = bind(h("p", { class: "setting-note action-log-note" }), "scheduleLogNote");
   const scheduleError = note(true);
 
-  const removeButton = h("button", { type: "button", class: "text-button danger" });
-  bind(removeButton, "scheduleRemove");
-  const removeAsk = h("span", { class: "action-remove-ask", hidden: true },
-    bind(h("span", { class: "setting-note" }), "scheduleRemoveConfirm"),
-    bind(h("button", { type: "button", class: "text-button danger", "data-remove": "yes" }), "scheduleRemoveAccept"),
-    bind(h("button", { type: "button", class: "text-button", "data-remove": "no" }), "cancel"));
-  const scheduleCancel = bind(h("button", { type: "button", class: "text-button" }), "cancel");
-  const scheduleSave = h("button", { type: "submit", class: "access-action" }, icon("check"), bind(h("span"), "save"));
+  const removeButton = actionButton({ label: bind(h("span"), "scheduleRemove") });
+  const removeConfirm = confirmInline({
+    question: bind(h("span"), "scheduleRemoveConfirm"), yes: bind(h("span"), "scheduleRemoveAccept"), class: "action-remove-ask", hidden: true,
+  });
+  const removeAsk = removeConfirm.root;
+  const scheduleCancel = actionButton({ label: bind(h("span"), "cancel") });
+  const scheduleSave = actionButton({ type: "submit", tone: "primary", icon: "check", label: bind(h("span"), "save") });
   scheduleBody.append(
     repeatRow, dateRow, dayRow, timeRow, clockNote, flagRow, logNote, scheduleError.root,
     h("div", { class: "action-footer" }, removeButton, removeAsk, h("span", { class: "action-spacer" }), scheduleCancel, scheduleSave));
@@ -370,19 +355,17 @@ export function mountActionWindows(host: Host) {
   removeButton.addEventListener("click", () => {
     removing = true;
     renderSchedule();
-    removeAsk.querySelector<HTMLButtonElement>("[data-remove=no]")!.focus();
+    removeConfirm.no.focus();
   });
-  removeAsk.addEventListener("click", event => {
-    const choice = (event.target as Element).closest<HTMLElement>("[data-remove]")?.dataset.remove;
-    if (!choice || !scheduling) return;
-    if (choice === "no") {
-      removing = false;
-      renderSchedule();
-      removeButton.focus();
-    } else {
-      removing = false;
-      finishSchedule(desktop.clearSchedule(scheduling.target.id, scheduling.action.id));
-    }
+  removeConfirm.no.addEventListener("click", () => {
+    removing = false;
+    renderSchedule();
+    removeButton.focus();
+  });
+  removeConfirm.yes.addEventListener("click", () => {
+    if (!scheduling) return;
+    removing = false;
+    finishSchedule(desktop.clearSchedule(scheduling.target.id, scheduling.action.id));
   });
   scheduleCancel.addEventListener("click", () => scheduleOverlay.close());
 
@@ -409,13 +392,15 @@ export function mountActionWindows(host: Host) {
   const outputEmpty = h("p", { class: "setting-note run-empty" });
   const outputBox = h("div", { class: "run-output-box" }, output, outputEmpty);
   const runNote = note(false);
-  const stopButton = h("button", { type: "button", class: "text-button" }, icon("square"), bind(h("span"), "runStop"));
-  const copyLabel = bind(h("span"), "runCopyOutput");
-  const copyButton = h("button", { type: "button", class: "text-button" }, icon("copy"), copyLabel);
-  const closeButton = bind(h("button", { type: "button", class: "text-button" }), "close");
+  const stopButton = actionButton({ icon: "square", label: bind(h("span"), "runStop") });
+  const copyOutput = copyButton({
+    label: t("runCopyOutput"), class: "outlined", copied: t("runCopied"),
+    copy: () => desktop.copyText(run?.last?.output ?? ""),
+  });
+  track(() => copyOutput.setLabel(t("runCopyOutput")));
+  const closeButton = actionButton({ label: bind(h("span"), "close") });
   runBody.append(statusLine, outputBox, runNote.root,
-    h("div", { class: "action-footer" }, stopButton, h("span", { class: "action-spacer" }), copyButton, closeButton));
-  let copiedTimer: number | undefined;
+    h("div", { class: "action-footer" }, stopButton, h("span", { class: "action-spacer" }), copyOutput.root, closeButton));
 
   function stopPolling(): void {
     if (run?.timer !== undefined) window.clearInterval(run.timer);
@@ -425,7 +410,6 @@ export function mountActionWindows(host: Host) {
   const runOverlay = mountWindow(runWindow, runClose, { onClose: () => {
     stopPolling();
     run = undefined;
-    window.clearTimeout(copiedTimer);
     output.textContent = "";
   } });
 
@@ -457,7 +441,7 @@ export function mountActionWindows(host: Host) {
     runNote.set(message);
     setHidden(stopButton, state !== "running");
     stopButton.disabled = run.stopping || run.busy;
-    copyButton.disabled = text === "";
+    copyOutput.button.disabled = text === "";
   }
 
   async function readRun(current: Run): Promise<void> {
@@ -507,15 +491,6 @@ export function mountActionWindows(host: Host) {
       host.fail(error);
       renderRun();
     });
-  });
-  copyButton.addEventListener("click", () => {
-    const text = run?.last?.output ?? "";
-    if (text === "") return;
-    void desktop.copyText(text).then(() => {
-      fadeText(copyLabel, t("runCopied"));
-      window.clearTimeout(copiedTimer);
-      copiedTimer = window.setTimeout(() => fadeText(copyLabel, t("runCopyOutput")), copiedFor);
-    }).catch(() => {});
   });
   closeButton.addEventListener("click", () => runOverlay.close());
 

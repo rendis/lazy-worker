@@ -8,6 +8,7 @@ import { mountMeetingDocument } from "./meeting-document";
 import { messages, type Language, type Message } from "./messages";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "./time";
 import { meetingTitle } from "./meeting-live";
+import { actionButton, confirmInline, countBadge, emptyState as emptyStateView, iconButton, textField } from "./ui";
 
 /**
  * The library of the Meetings section (storytelling section 4, mockup 05), like the explorer of Obsidian: a column with the
@@ -124,14 +125,14 @@ export function mountLibrary(host: Host) {
   const lockBody = h("p", { class: "setting-note" });
   // The button says Touch ID only where the system offers it; otherwise it asks for the account password and says "Abrir".
   const unlockWord = h("span");
-  const unlock = h("button", { type: "button", class: "access-action lib-unlock" }, icon("fingerprint"), unlockWord);
+  const unlock = actionButton({ icon: "fingerprint", label: unlockWord, tone: "primary", class: "lib-unlock" });
   const lockEncrypted = bind(h("p", { class: "setting-note lib-lock-encrypted" }), "libLockedEncrypted");
-  const phrase = h("textarea", { class: "field lib-phrase", rows: "3", autocomplete: "off", spellcheck: "false", "aria-label": t("libRecoverPlaceholder") });
+  const phrase = textField({ rows: 3, class: "lib-phrase", attributes: { "aria-label": t("libRecoverPlaceholder") } });
   track(() => {
     phrase.placeholder = t("libRecoverPlaceholder");
     phrase.setAttribute("aria-label", t("libRecoverPlaceholder"));
   });
-  const recover = h("button", { type: "button", class: "access-action outline lib-unlock" }, icon("key-round"), bind(h("span"), "libRecover"));
+  const recover = actionButton({ icon: "key-round", label: bind(h("span"), "libRecover"), class: "lib-unlock" });
   const lockError = h("p", { class: "setting-note lib-lock-error", role: "alert", hidden: true });
   const lockScreen = h("div", { class: "meetings-state lib-lock", hidden: true }, icon("lock"), lockTitle, lockBody, unlock, phrase, recover, lockError, lockEncrypted);
   unlock.addEventListener("click", () => {
@@ -161,22 +162,21 @@ export function mountLibrary(host: Host) {
 
   // --- The column ------------------------------------------------------------------------------------------------------
 
-  const newFolder = h("button", { type: "button", class: "icon-button", "aria-label": t("libNewFolder") }, icon("folder-plus"));
-  const sortButton = h("button", { type: "button", class: "icon-button", "aria-pressed": "false" }, icon("arrow-up-down"));
-  const lockNow = h("button", { type: "button", class: "icon-button", "aria-label": t("libLockNow") }, icon("lock"));
-  const tip = (button: HTMLElement, key: Message) => {
-    const wrapper = tipped(button, t(key));
-    track(() => {
-      wrapper.dataset.tip = t(key);
-      button.setAttribute("aria-label", t(key));
-    });
-    return wrapper;
+  const newFolderControl = iconButton({ icon: "folder-plus", label: t("libNewFolder") });
+  const sortControl = iconButton({ icon: "arrow-up-down", label: t("libSortDate"), attributes: { "aria-pressed": "false" } });
+  const lockControl = iconButton({ icon: "lock", label: t("libLockNow") });
+  const newFolder = newFolderControl.button;
+  const sortButton = sortControl.button;
+  const lockNow = lockControl.button;
+  const tip = (control: { root: HTMLElement; setLabel(text: string): void }, key: Message) => {
+    track(() => control.setLabel(t(key)));
+    return control.root;
   };
-  const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolder, "libNewFolder") : false, tip(sortButton, "libSortDate"), editable ? tip(lockNow, "libLockNow") : false);
+  const tools = h("div", { class: "lib-tools" }, editable ? tip(newFolderControl, "libNewFolder") : false, tip(sortControl, "libSortDate"), editable ? tip(lockControl, "libLockNow") : false);
   const liveItem = h("button", { type: "button", class: "lib-item lib-live", hidden: true }, h("span", { class: "live-dot", "aria-hidden": "true" }), bind(h("span"), "libInProgress"));
-  const recentItem = h("button", { type: "button", class: "lib-item", "data-drop": "unfiled" }, icon("clock"), bind(h("span"), "libRecent"), h("span", { class: "lib-count" }));
+  const recentItem = h("button", { type: "button", class: "lib-item", "data-drop": "unfiled" }, icon("clock"), bind(h("span"), "libRecent"), countBadge());
   // The pending items of every meeting have a place of their own, apart from the lists of meetings. Inicio leads here.
-  const tasksItem = h("button", { type: "button", class: "lib-item", "data-lib-tasks": "" }, icon("list-checks"), bind(h("span"), "libTasks"), h("span", { class: "lib-count" }));
+  const tasksItem = h("button", { type: "button", class: "lib-item", "data-lib-tasks": "" }, icon("list-checks"), bind(h("span"), "libTasks"), countBadge());
   const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
   const foldersBox = h("div", { class: "lib-tree", role: "tree" });
   const tagsBox = h("div", { class: "lib-tags" });
@@ -256,12 +256,12 @@ export function mountLibrary(host: Host) {
     });
     const actions = h("span", { class: "lib-actions" });
     const action = (glyph: string, key: Message, run: () => void) => {
-      const button = h("button", { type: "button", class: "icon-button" }, icon(glyph));
-      button.addEventListener("click", event => {
+      const control = iconButton({ icon: glyph, label: t(key) });
+      control.button.addEventListener("click", event => {
         event.stopPropagation();
         run();
       });
-      actions.append(tipped(button, t(key)));
+      actions.append(control.root);
     };
     if (editable) {
       action("folder-plus", "libAddSubfolder", () => {
@@ -281,7 +281,7 @@ export function mountLibrary(host: Host) {
       });
     }
     const head = asking === folder.id
-      ? h("div", { class: "lib-row-tree lib-asking", role: "alert" }, h("span", { class: "lib-ask-text" }, t("libDeleteFolderAsk")), askButtons(() => removeFolder(folder.id)))
+      ? askFolder(folder.id)
       : editing?.kind === "rename" && editing.id === folder.id
         ? nameInput(folder.name, name => renameFolder(folder.id, name))
         : h("div", { class: "lib-row-tree", "data-drop": "folder", "data-folder-id": folder.id }, toggle, actions);
@@ -296,18 +296,19 @@ export function mountLibrary(host: Host) {
     return h("div", { class: "lib-node", style: `--depth: ${depth}`, role: "group" }, head, box.root);
   }
 
-  function askButtons(yes: () => void): HTMLElement {
-    const ok = h("button", { type: "button", class: "icon-button menu-yes", "aria-label": t("docYes") }, icon("check"));
-    const no = h("button", { type: "button", class: "icon-button menu-no", "aria-label": t("docNo") }, icon("x"));
-    ok.addEventListener("click", () => {
-      asking = undefined;
-      yes();
-    });
-    no.addEventListener("click", () => {
-      asking = undefined;
-      drawColumn();
-    });
-    return h("span", { class: "menu-ask-buttons" }, tipped(ok, t("docYes")), tipped(no, t("docNo")));
+  /** The question of a folder that is about to go, in the place of its row. */
+  function askFolder(id: string): HTMLElement {
+    return confirmInline({
+      question: t("libDeleteFolderAsk"), yes: t("docDelete"), class: "lib-row-tree lib-asking",
+      onYes: () => {
+        asking = undefined;
+        removeFolder(id);
+      },
+      onNo: () => {
+        asking = undefined;
+        drawColumn();
+      },
+    }).root;
   }
 
   function dateGroups(items: MeetingItem[]): { title: string; items: MeetingItem[] }[] {
@@ -326,13 +327,12 @@ export function mountLibrary(host: Host) {
   }
 
   function drawColumn(): void {
-    setText(recentItem.querySelector<HTMLElement>(".lib-count")!, String(data.meetings.filter(item => item.folder === null).length || ""));
-    setText(tasksItem.querySelector<HTMLElement>(".lib-count")!, String(openTasks().length || ""));
+    setText(recentItem.querySelector<HTMLElement>(".count-badge")!, String(data.meetings.filter(item => item.folder === null).length || ""));
+    setText(tasksItem.querySelector<HTMLElement>(".count-badge")!, String(openTasks().length || ""));
     liveItem.hidden = !recording;
     foldersHead.hidden = sort === "date";
     setAttribute(sortButton, "aria-pressed", String(sort === "date"));
-    sortButton.parentElement!.dataset.tip = t(sort === "date" ? "libSortFolders" : "libSortDate");
-    sortButton.setAttribute("aria-label", t(sort === "date" ? "libSortFolders" : "libSortDate"));
+    sortControl.setLabel(t(sort === "date" ? "libSortFolders" : "libSortDate"));
     lockNow.hidden = !host.settings().requireTouchId;
     const head = foldersHead.querySelector<HTMLElement>("span")!;
     setText(head, t(sort === "date" ? "libByDate" : "libFolders"));
@@ -350,7 +350,7 @@ export function mountLibrary(host: Host) {
     const counts = new Map<string, number>();
     for (const item of data.meetings) for (const tag of item.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     tagsBox.replaceChildren(...(data.tags.length === 0 ? [h("p", { class: "lib-hint" }, t("libNoTags"))] : data.tags.map(tag => {
-      const button = h("button", { type: "button", class: "lib-item lib-tag", style: `--tag-color: ${tagColor(tag)}` }, h("span", { class: "lib-tag-dot", "aria-hidden": "true" }), h("span", { class: "lib-name" }, `#${tag}`), h("span", { class: "lib-count" }, String(counts.get(tag) ?? 0)));
+      const button = h("button", { type: "button", class: "lib-item lib-tag", style: `--tag-color: ${tagColor(tag)}` }, h("span", { class: "lib-tag-dot", "aria-hidden": "true" }), h("span", { class: "lib-name" }, `#${tag}`), countBadge(String(counts.get(tag) ?? 0)));
       button.dataset.tag = tag;
       button.addEventListener("click", () => go({ kind: "tag", tag }));
       return button;
@@ -509,32 +509,37 @@ export function mountLibrary(host: Host) {
   // --- Search and filters ----------------------------------------------------------------------------------------------
 
   const input = h("input", { class: "lib-search-input", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "200", "aria-label": t("libSearchPlaceholder") });
-  const clear = h("button", { type: "button", class: "icon-button lib-search-clear", "aria-label": t("close"), hidden: true }, icon("x"));
+  const clearControl = iconButton({ icon: "x", label: t("close"), class: "lib-search-clear" });
+  // The tip wrapper is what hides and shows, so a hidden button leaves no empty box in the search line.
+  const clear = clearControl.root;
+  clear.hidden = true;
   const searchBox = h("label", { class: "lib-search" }, icon("search"), input, clear);
   track(() => {
     input.placeholder = t("libSearchPlaceholder");
     input.setAttribute("aria-label", t("libSearchPlaceholder"));
-    clear.setAttribute("aria-label", t("close"));
+    clearControl.setLabel(t("close"));
   });
-  const funnel = h("button", { type: "button", class: "icon-button lib-funnel", "aria-label": t("libFilters") }, icon("funnel"));
+  const funnelControl = iconButton({ icon: "funnel", label: t("libFilters"), class: "lib-funnel" });
+  const funnel = funnelControl.button;
   // The filters unfold under the search box and push the list down; they fold back on the same button.
   const filterPanel = h("div", { class: "lib-filters", role: "group", "aria-label": t("libFilters") });
-  const funnelTip = tipped(funnel, t("libFilters"));
+  const funnelTip = funnelControl.root;
   const filterBox = collapse(filterPanel);
   track(() => {
-    funnelTip.dataset.tip = t("libFilters");
-    funnel.setAttribute("aria-label", t("libFilters"));
+    funnelControl.setLabel(t("libFilters"));
     filterPanel.setAttribute("aria-label", t("libFilters"));
   });
   mountDisclosure(funnel, filterBox.root);
   // The toggle of the left column sits in the main area, so it stays where the person left it when the column is closed.
   // Closing the column is a button at the end of its tools. Open again, it is one row at the top of the main area, so it stays where the person left it.
-  const columnToggle = h("button", { type: "button", class: "icon-button lib-column-toggle", "aria-controls": "lib-column" }, icon("panel-left-close"));
-  const columnTip = tipped(columnToggle, t("libColumnClose"));
+  const columnControl = iconButton({ icon: "panel-left-close", label: t("libColumnClose"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
+  const columnToggle = columnControl.button;
+  const columnTip = columnControl.root;
   columnTip.classList.add("lib-column-close");
   tools.append(columnTip);
-  const columnReopen = h("button", { type: "button", class: "icon-button lib-column-toggle", "aria-controls": "lib-column" }, icon("panel-left-open"));
-  const reopenTip = tipped(columnReopen, t("libColumnOpen"));
+  const reopenControl = iconButton({ icon: "panel-left-open", label: t("libColumnOpen"), class: "lib-column-toggle", attributes: { "aria-controls": "lib-column" } });
+  const columnReopen = reopenControl.button;
+  const reopenTip = reopenControl.root;
   const reopenBox = collapse(h("div", { class: "lib-reopen" }, reopenTip));
   const searchRow = h("div", { class: "lib-search-row" }, searchBox, funnelTip);
   const find = h("div", { class: "lib-find" }, searchRow, filterBox.root);
@@ -568,7 +573,7 @@ export function mountLibrary(host: Host) {
       });
       return h("label", { class: "lib-filter" }, h("span", {}, t(key)), control);
     };
-    const reset = h("button", { type: "button", class: "access-action outline lib-filter-clear" }, icon("x"), h("span", {}, t("libFilterClear")));
+    const reset = actionButton({ icon: "x", label: t("libFilterClear"), class: "lib-filter-clear" });
     reset.disabled = !filtering();
     reset.addEventListener("click", () => {
       filter = {};
@@ -728,10 +733,9 @@ export function mountLibrary(host: Host) {
     column.inert = !columnOpen || view.kind === "live";
     // The way back to the list shows only while the column is closed and no recording takes the whole width.
     reopenBox.set(!columnOpen && view.kind !== "live" && lock === null);
-    for (const [button, wrapper, key] of [[columnToggle, columnTip, "libColumnClose"], [columnReopen, reopenTip, "libColumnOpen"]] as const) {
-      button.setAttribute("aria-expanded", String(columnOpen));
-      button.setAttribute("aria-label", t(key));
-      wrapper.dataset.tip = t(key);
+    for (const [control, key] of [[columnControl, "libColumnClose"], [reopenControl, "libColumnOpen"]] as const) {
+      control.button.setAttribute("aria-expanded", String(columnOpen));
+      control.setLabel(t(key));
     }
   }
   for (const button of [columnToggle, columnReopen]) {
@@ -743,10 +747,10 @@ export function mountLibrary(host: Host) {
   }
   track(drawColumnState);
 
-  // The first thing a person sees with no meeting: what happens, and the one action that starts it.
-  const emptyRecord = h("button", { type: "button", class: "access-action outline record-button meetings-empty-action" }, h("span", { class: "record-dot", "aria-hidden": "true" }), bind(h("span"), "meetingsEmptyAction"));
-  emptyRecord.addEventListener("click", () => host.record());
-  const emptyState = h("div", { class: "meetings-empty" }, icon("mic"), bind(h("h2"), "meetingsEmptyTitle"), bind(h("p", { class: "setting-note" }), "meetingsEmptyBody"), host.remote ? false : emptyRecord);
+  // The first thing a person sees with no meeting: what happens. Record is in the header of the view, and the body names it.
+  const emptyState = emptyStateView({
+    icon: "mic", title: bind(h("h2"), "meetingsEmptyTitle"), text: bind(h("p", { class: "setting-note" }), "meetingsEmptyBody")
+  });
 
   function go(next: View): void {
     if (view.kind === "meeting") void closeDocument();
@@ -814,7 +818,7 @@ export function mountLibrary(host: Host) {
 
   function section(id: string, titleText: string, count: number, rows: HTMLElement[], fallback: string, openDefault = OPEN_BY_DEFAULT.has(id)): HTMLElement {
     const d = disclosure({
-      label: [h("span", { class: "lib-section-title" }, titleText), h("span", { class: "lib-count" }, String(count))],
+      label: [h("span", { class: "lib-section-title" }, titleText), countBadge(String(count))],
       class: "lib-section-head",
       onChange: isOpen => {
         folded.set(id, !isOpen);
@@ -876,7 +880,7 @@ export function mountLibrary(host: Host) {
       return row;
     });
     return [
-      h("div", { class: "lib-list-head" }, icon("list-checks"), h("h2", {}, t("libPending")), h("span", { class: "lib-count" }, String(open.length))),
+      h("div", { class: "lib-list-head" }, icon("list-checks"), h("h2", {}, t("libPending")), countBadge(String(open.length))),
       rows.length > 0 ? h("div", { class: "lib-rows" }, ...rows) : h("p", { class: "lib-hint" }, t("libNoPending")),
     ];
   }
@@ -884,7 +888,7 @@ export function mountLibrary(host: Host) {
   /** A list of meetings under a title with its icon: a folder, the unfiled ones, or a tag. */
   function listing(glyph: string, titleText: string, items: MeetingItem[], color?: string): HTMLElement[] {
     return [
-      h("div", { class: "lib-list-head", style: color ? `--tag-color: ${color}` : undefined }, icon(glyph), h("h2", {}, titleText), h("span", { class: "lib-count" }, String(items.length))),
+      h("div", { class: "lib-list-head", style: color ? `--tag-color: ${color}` : undefined }, icon(glyph), h("h2", {}, titleText), countBadge(String(items.length))),
       items.length > 0 ? h("div", { class: "lib-rows" }, ...items.map(item => meetingRow(item, { day: true }))) : h("p", { class: "lib-hint" }, t("libNone")),
     ];
   }
@@ -897,8 +901,9 @@ export function mountLibrary(host: Host) {
       const words = downloading
         ? fill(t("meetingsModelProgress"), { percent: Math.floor(100 * embedding.done / Math.max(1, embedding.bytes)) })
         : fill(t("libWordsOnly"), { size: formatBytes(embedding.bytes, host.language()) });
-      const get = h("button", { type: "button", class: "icon-button" }, icon("download"));
-      const getTip = tipped(get, t("meetingsDownload"));
+      const getControl = iconButton({ icon: "download", label: t("meetingsDownload") });
+      const get = getControl.button;
+      const getTip = getControl.root;
       getTip.hidden = downloading;
       get.disabled = !editable;
       get.addEventListener("click", () => {

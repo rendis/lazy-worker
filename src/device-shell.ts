@@ -3,6 +3,7 @@ import type { Language, Message } from "./messages";
 import { fill, h, icon, labels, setText } from "./dom";
 import { formatClock, isToday } from "./time";
 import { mountWindow } from "./windows";
+import { actionButton, segments, settingRow, textField } from "./ui";
 
 // The window that asks before this device lets another one run any command on it.
 // Only the person at this device sees it. The name comes from the other device, so it is only ever set as text.
@@ -50,9 +51,11 @@ export function mountShellWindow(host: Host) {
   const disk = h("p", { class: "shell-warning" });
   const own = bind(h("p", { class: "shell-warning" }), "shellGrantChoice");
 
-  const buttons = choices.map(({ id, label }) => {
-    const button = h("button", { type: "button", "aria-pressed": "false" });
-    bind(button, label);
+  const group = segments({
+    name: "shell", class: "shell-duration", choices: choices.map(({ id, label }) => ({ value: id, label: bind(h("span"), label) })),
+  });
+  const buttons = choices.map(({ id }, index) => {
+    const button = group.querySelectorAll<HTMLButtonElement>("button[data-shell]")[index];
     button.addEventListener("click", () => {
       choice = id;
       if (id !== "custom") fields(id === "off" ? undefined : presets[id]);
@@ -61,31 +64,25 @@ export function mountShellWindow(host: Host) {
     });
     return { id, button };
   });
-  const group = h("div", { class: "segments shell-duration", role: "group" },
-    ...buttons.map(({ button }) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
   bind(group, "shellDuration", "aria-label");
   const durationRow = h("div", { class: "shell-duration-row" },
     h("span", { class: "setting-label" }, icon("timer"), bind(h("span"), "shellDuration")), group);
 
   const digits = (text: string, length: number): string => text.replace(/\D/g, "").slice(0, length);
-  const hoursField = h("input", {
-    class: "field shell-field", type: "text", inputmode: "numeric", maxlength: "2", autocomplete: "off", spellcheck: "false",
-  });
-  const minutesField = h("input", {
-    class: "field shell-field", type: "text", inputmode: "numeric", maxlength: "2", autocomplete: "off", spellcheck: "false",
-  });
+  const hoursField = textField({ class: "shell-field", attributes: { inputmode: "numeric", maxlength: "2" } }) as HTMLInputElement;
+  const minutesField = textField({ class: "shell-field", attributes: { inputmode: "numeric", maxlength: "2" } }) as HTMLInputElement;
   bind(hoursField, "shellHoursLabel", "aria-label");
   bind(minutesField, "shellMinutesLabel", "aria-label");
   const endNote = h("span", { class: "setting-note shell-end" });
-  const timeRow = h("div", { class: "setting-row shell-time-row" },
-    icon("clock"),
-    h("div", { class: "shell-time-text" }, bind(h("span", { class: "setting-label" }), "shellTime"), endNote),
-    h("div", { class: "device-end shell-time-fields" },
+  const timeRow = settingRow({
+    icon: "clock", class: "shell-time-row", label: bind(h("span"), "shellTime"), note: endNote,
+    control: h("div", { class: "device-end shell-time-fields" },
       hoursField, bind(h("span", { class: "shell-unit" }), "shellHoursUnit"),
-      minutesField, bind(h("span", { class: "shell-unit" }), "shellMinutesUnit")));
+      minutesField, bind(h("span", { class: "shell-unit" }), "shellMinutesUnit")),
+  });
   const logNote = bind(h("p", { class: "setting-note shell-log-note" }), "shellLogNote");
-  const cancel = bind(h("button", { type: "button", class: "text-button" }), "cancel");
-  const allow = h("button", { type: "submit", class: "access-action" }, icon("terminal"), bind(h("span"), "shellAllow"));
+  const cancel = actionButton({ label: bind(h("span"), "cancel") });
+  const allow = actionButton({ type: "submit", tone: "primary", icon: "terminal", label: bind(h("span"), "shellAllow") });
   body.append(warning, disk, own, durationRow, timeRow, logNote,
     h("div", { class: "action-footer" }, h("span", { class: "action-spacer" }), cancel, allow));
 

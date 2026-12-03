@@ -8,6 +8,7 @@ import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { isLinkError } from "./remote";
 import { formatModified } from "./time";
 import { mountWindow } from "./windows";
+import { confirmInline, iconButton as iconButtonOf, textField } from "./ui";
 
 // The window that opens the files that a device shares with this one: its folders, a list, and the transfers.
 // Every name here comes from another device, so it is only ever set as text. The file data never reaches this window:
@@ -58,28 +59,11 @@ export function mountFilesExplorer(host: Host) {
   const t = host.translate;
   const { bind, track, retranslate } = labels(t);
 
-  /** An icon-only button with its name as a tip. The wrapper carries the tip, so a disabled button can still give a reason. */
+  /** An icon button of the library whose name follows the language; `disable` shows the reason it is off. */
   function iconButton(key: Message, name: string, extra = "", tipKey: Message = key) {
-    const button = h("button", { type: "button", class: `icon-button ${extra}`.trim() }, icon(name));
-    const root = h("span", { class: "tip" }, button);
-    let reason: string | undefined;
-    const apply = (): void => {
-      const label = t(key);
-      root.setAttribute("data-tip", reason ?? t(tipKey));
-      button.setAttribute("aria-label", label);
-    };
-    track(apply);
-    return {
-      root,
-      button,
-      /** Turns the button off with the reason as its tip, or back on with its name. */
-      disable(why: string | undefined): void {
-        reason = why;
-        const off = why !== undefined;
-        if (button.disabled !== off) button.disabled = off;
-        apply();
-      },
-    };
+    const control = iconButtonOf({ icon: name, label: t(tipKey), class: extra });
+    track(() => { control.setLabel(t(tipKey)); control.button.setAttribute("aria-label", t(key)); });
+    return control;
   }
 
   const overlay = document.getElementById("files-explorer-window")!;
@@ -122,9 +106,8 @@ export function mountFilesExplorer(host: Host) {
   const toolbar = h("div", { class: "device-end files-tools" }, upload.root, makeFolder.root, refresh.root);
   // A file of the same name is there already: the question is asked where the files were sent from.
   const replaceText = h("span", { class: "setting-note files-confirm-text" });
-  const replaceAccept = iconButton("filesReplaceAccept", "check", "danger");
-  const replaceCancel = iconButton("cancel", "x");
-  const replaceConfirm = h("div", { class: "device-confirm files-confirm", hidden: true }, replaceText, replaceAccept.root, replaceCancel.root);
+  const replaceAsk = confirmInline({ question: replaceText, yes: bind(h("span"), "filesReplaceAccept"), class: "files-confirm", hidden: true });
+  const replaceConfirm = replaceAsk.root;
   const head = h("div", { class: "files-head" }, crumbs, toolbar, replaceConfirm);
 
   // What can be done with the selection: the bar says what is selected, and each button says why it is off.
@@ -135,9 +118,8 @@ export function mountFilesExplorer(host: Host) {
   const selectionText = h("span", { class: "files-selection-text" });
   const selectionActions = h("div", { class: "device-end files-selection-actions" }, download.root, openFile.root, rename.root, remove.root);
   const deleteText = h("span", { class: "setting-note files-confirm-text" });
-  const deleteAccept = iconButton("filesDeleteAccept", "check", "danger");
-  const deleteCancel = iconButton("cancel", "x");
-  const confirm = h("div", { class: "device-confirm files-confirm", hidden: true }, deleteText, deleteAccept.root, deleteCancel.root);
+  const deleteAsk = confirmInline({ question: deleteText, yes: bind(h("span"), "filesDeleteAccept"), class: "files-confirm", hidden: true });
+  const confirm = deleteAsk.root;
   const selectionBar = h("div", { class: "files-selection", role: "toolbar" }, selectionText, selectionActions, confirm);
   bind(selectionBar, "filesSelection", "aria-label");
 
@@ -148,7 +130,7 @@ export function mountFilesExplorer(host: Host) {
   const nameSort = h("button", { type: "button", class: "files-sort" }, bind(h("span"), "filesColName"), icon("chevron-down"));
   const columns = h("div", { class: "files-columns" }, nameSort,
     bind(h("span", { class: "files-col-size" }), "filesColSize"), bind(h("span", { class: "files-col-modified" }), "filesColModified"));
-  const newName = h("input", { class: "field files-new-name", type: "text", maxlength: "255", autocomplete: "off", spellcheck: "false" });
+  const newName = textField({ class: "files-new-name", attributes: { maxlength: "255" } }) as HTMLInputElement;
   bind(newName, "filesNewFolderName", "aria-label");
   bind(newName, "filesNewFolderName", "placeholder");
   const newCreate = iconButton("filesNewFolderCreate", "check", "outlined");
@@ -209,9 +191,7 @@ export function mountFilesExplorer(host: Host) {
     const modified = h("span", { class: "files-modified" });
     const label = h("span", { class: "files-name-text" }, visibleName(entry.name));
     // The field of a rename takes the place of the name, in the row.
-    const nameInput = h("input", {
-      class: "field files-rename-field", type: "text", maxlength: "255", autocomplete: "off", spellcheck: "false", hidden: true,
-    });
+    const nameInput = (textField({ class: "files-rename-field", attributes: { type: "text", maxlength: "255", autocomplete: "off", spellcheck: "false", hidden: true } }) as HTMLInputElement);
     bind(nameInput, "filesRenameName", "aria-label");
     const root = h("li", { class: "files-row", role: "option", "aria-selected": "false", "data-kind": entry.kind },
       h("span", { class: "files-name" }, icon(entryIcon(entry)), label, nameInput),
@@ -609,18 +589,18 @@ export function mountFilesExplorer(host: Host) {
       replacing = files;
       confirmingDelete = false;
       render();
-      replaceCancel.button.focus();
+      replaceAsk.no.focus();
       return;
     }
     void desktop.queueUpload(device.id, root.id, path, files).then(() => readTransfers(), (error: unknown) => host.fail(error));
   }
 
-  replaceCancel.button.addEventListener("click", () => {
+  replaceAsk.no.addEventListener("click", () => {
     replacing = undefined;
     render();
     upload.button.focus();
   });
-  replaceAccept.button.addEventListener("click", () => {
+  replaceAsk.yes.addEventListener("click", () => {
     const files = replacing;
     replacing = undefined;
     render();
@@ -661,14 +641,14 @@ export function mountFilesExplorer(host: Host) {
     confirmingDelete = true;
     renaming = undefined;
     render();
-    deleteCancel.button.focus();
+    deleteAsk.no.focus();
   });
-  deleteCancel.button.addEventListener("click", () => {
+  deleteAsk.no.addEventListener("click", () => {
     confirmingDelete = false;
     render();
     remove.button.focus();
   });
-  deleteAccept.button.addEventListener("click", () => {
+  deleteAsk.yes.addEventListener("click", () => {
     const root = current();
     const doomed = selectedEntries();
     if (!device || !root) return;

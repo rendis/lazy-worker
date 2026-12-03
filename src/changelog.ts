@@ -1,6 +1,7 @@
 import type { Language, Message } from "./messages";
 import type { ToolId } from "./modules";
 import { formatDay } from "./time";
+import { textLink } from "./ui";
 import { mountWindow } from "./windows";
 
 // The changes of each release, newest first. A release adds its entry here.
@@ -21,6 +22,8 @@ export const releases: readonly Release[] = [
         es: "Elige el motor de IA de Reuniones: tu plan de ChatGPT o Copilot, un proveedor con tu propia clave, o un modelo en este dispositivo. La lista de proveedores es la misma que en Apps de IA, que ahora también ofrece Gemini, Anthropic y OpenAI." },
       { en: "Meetings opens with Touch ID, locks with the screen, keeps transcripts for as long as you choose, and covers itself when another app records the screen.",
         es: "Reuniones se abre con Touch ID, se bloquea con la pantalla, guarda las transcripciones el tiempo que elijas y se tapa cuando otra app graba la pantalla." },
+      { en: "The same word now means the same thing everywhere: Record, Delete, Remove, Clear, On and Off, and device.",
+        es: "Ahora cada palabra significa lo mismo en toda la app: Grabar, Eliminar, Quitar, Vaciar, Encendido y Apagado, y dispositivo." },
     ],
   },
   {
@@ -317,12 +320,7 @@ export function mountChangelog({ translate, language, onClose }: {
         const item = document.createElement("li");
         item.append(change[locale]);
         if (change.tool) {
-          const open = document.createElement("button");
-          open.type = "button";
-          open.className = "text-link";
-          open.dataset.openTool = change.tool;
-          open.textContent = translate("changelogOpenTool");
-          item.append(" ", open);
+          item.append(" ", textLink({ label: translate("changelogOpenTool"), attributes: { "data-open-tool": change.tool } }));
         }
         changes.append(item);
       }

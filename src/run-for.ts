@@ -5,6 +5,7 @@
  */
 import { desktop, type RunFor, type RunMode, type RunningProcess } from "./desktop";
 import { h, icon } from "./dom";
+import { segments, settingRow, textField } from "./ui";
 import type { Message } from "./messages";
 
 const options: Record<RunMode, { icon: string; text: Message }> = {
@@ -31,16 +32,16 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
   onChange: () => void;
 }) {
   const label = h("span", { class: "setting-label", id: `${id}-run-label`, "data-text": text });
-  const inputs = offers.map(mode => h("input", { type: "radio", name: `${id}-run`, value: mode, id: `${id}-run-mode-${mode}` }));
-  const modes = h("div", {
-    class: "segments run-for-modes segment-icons", role: "radiogroup", "aria-labelledby": label.id, "data-selection": offers[0],
-  }, ...offers.map((mode, at) => h("label", {}, inputs[at],
-    h("span", {}, icon(options[mode].icon), h("span", { "data-text": options[mode].text })))),
-  h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-
-  const duration = h("input", {
-    class: "field run-for-duration", id: `${id}-run-duration`, type: "number", min: "1", step: "1", inputmode: "numeric", disabled: true,
+  const modes = segments({
+    name: "run", radio: `${id}-run`, icons: true, class: "run-for-modes", labelledBy: label.id,
+    choices: offers.map(mode => ({
+      value: mode, icon: options[mode].icon, label: h("span", { "data-text": options[mode].text }), input: { id: `${id}-run-mode-${mode}` },
+    })),
   });
+  modes.dataset.selection = offers[0];
+  const inputs = [...modes.querySelectorAll("input")];
+
+  const duration = (textField({ class: "run-for-duration", attributes: { id: `${id}-run-duration`, type: "number", min: "1", step: "1", inputmode: "numeric", disabled: true } }) as HTMLInputElement);
   const unit = h("select", { id: `${id}-run-unit`, "data-label": "runForUnit", "aria-label": "Unit", disabled: true },
     h("option", { value: "minutes", "data-text": "runForMinutes" }), h("option", { value: "seconds", "data-text": "runForSeconds" }));
   const timerField = h("div", { class: "run-for-field setting-row", "data-run-field": "timer", "aria-hidden": "true" },
@@ -48,10 +49,7 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     h("label", { class: "setting-label", for: duration.id, "data-text": "runForDuration" }),
     h("div", { class: "run-for-timer" }, duration, h("div", { class: "run-for-unit" }, unit, icon("chevron-right"))));
 
-  const search = h("input", {
-    class: "field", id: `${id}-run-process`, type: "text", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false",
-    "aria-controls": `${id}-run-processes`, autocomplete: "off", spellcheck: "false", placeholder: " ", disabled: true,
-  });
+  const search = (textField({ attributes: { id: `${id}-run-process`, type: "text", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${id}-run-processes`, autocomplete: "off", spellcheck: "false", placeholder: " ", disabled: true } }) as HTMLInputElement);
   const feedback = (status: string, text: Message) => h("span", { "data-process-status": status, "data-text": text, hidden: true });
   const processFeedback = [
     feedback("loading", "runForLoadingProcesses"), feedback("error", "runForListProcessesFailed"),
@@ -67,10 +65,7 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     h("div", { class: "run-for-process-control" }, search,
       h("span", { class: "run-for-process-placeholder", "aria-hidden": "true", "data-text": "runForChooseProcess" }), icon("chevron-right")),
     popup);
-  const pid = h("input", {
-    class: "field run-for-pid", id: `${id}-run-pid`, type: "number", min: "1", max: "2147483647", step: "1", inputmode: "numeric",
-    placeholder: "PID", "data-label": "runForPid", "aria-label": "Manual PID", disabled: true,
-  });
+  const pid = (textField({ class: "run-for-pid", attributes: { id: `${id}-run-pid`, type: "number", min: "1", max: "2147483647", step: "1", inputmode: "numeric", placeholder: "PID", "data-label": "runForPid", "aria-label": "Manual PID", disabled: true } }) as HTMLInputElement);
   const processField = h("div", { class: "run-for-field setting-row", "data-run-field": "process", "aria-hidden": "true" },
     icon("search"), processLabel, h("div", { class: "run-for-process-entry" }, picker, pid));
 
@@ -79,7 +74,7 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     offers.includes("timer") && timerField, offers.includes("process") && processField, offers.includes("schedule") && scheduleField,
   ].filter((group): group is HTMLDivElement => Boolean(group));
   const fields = h("div", { class: "run-for-fields" }, ...groups);
-  const root = h("div", { class: "run-for" }, h("div", { class: "setting-row" }, icon("clock"), label, modes), fields);
+  const root = h("div", { class: "run-for" }, settingRow({ icon: "clock", label, control: modes }), fields);
   host.append(root);
 
   const main = host.closest("main") ?? document.documentElement;

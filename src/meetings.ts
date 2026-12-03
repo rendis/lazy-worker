@@ -8,12 +8,13 @@ import { messages, type Language, type Message } from "./messages";
 /** The languages that may be paired for a meeting (Whisper codes), as `PAIRABLE` in `meetings/settings.rs`. */
 const spokenPairable = ["es", "en", "pt", "fr", "de", "it", "ca", "nl", "pl", "ja"] as const;
 import { mountEnginePicker, planGlyph, remember, rememberedModels } from "./meetings-engine";
-import { iconAction, mountModels, setSlot } from "./meetings-models";
+import { mountModels, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { durations, enterNode, inTiming, outTiming, reducedMotion, setHidden, still } from "./motion";
 import { tabset } from "./tabs";
+import { actionButton, iconButton, infoTip, notice, segments, settingRow, switchControl, textField } from "./ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -76,7 +77,7 @@ export function mountMeetings(host: Host) {
   function row(glyph: string, title: Message, noteKey: Message | undefined, control?: HTMLElement | false, tag: "div" | "label" = "div") {
     const label = bind(h("span", { class: "setting-label", id: uid() }), title);
     const note = noteKey ? bind(h("span", { class: "setting-note" }), noteKey) : undefined;
-    const root = h(tag, { class: "setting-row meetings-row" }, icon(glyph), h("span", { class: "option-text" }, label, note), control || undefined);
+    const root = settingRow({ icon: glyph, label, note, class: "meetings-row", as: tag, control: control || undefined });
     return { root, label, note };
   }
 
@@ -84,13 +85,15 @@ export function mountMeetings(host: Host) {
   function choice<T extends string>(
     label: HTMLElement, options: readonly (readonly [T, Message, string])[], read: () => T, write: (value: T) => void,
   ) {
-    const buttons = options.map(([value, key, glyph]) => {
-      const button = h("button", { type: "button", "aria-pressed": "false" }, icon(glyph), bind(h("span"), key));
+    const root = segments({
+      name: "choice", icons: true, fit: true, class: "meetings-choice", labelledBy: label.id,
+      choices: options.map(([value, key, glyph]) => ({ value, icon: glyph, label: bind(h("span"), key) })),
+    });
+    const buttons = options.map(([value], at) => {
+      const button = root.querySelectorAll("button")[at] as HTMLButtonElement;
       button.addEventListener("click", () => write(value));
       return [value, button] as const;
     });
-    const root = h("div", { class: "segments segment-icons meetings-choice", role: "group", "aria-labelledby": label.id, "data-fit": true },
-      ...buttons.map(([, button]) => button), h("span", { class: "segment-indicator", "aria-hidden": "true" }));
     renders.push(() => {
       for (const [value, button] of buttons) {
         setAttribute(button, "aria-pressed", String(read() === value));
@@ -102,13 +105,13 @@ export function mountMeetings(host: Host) {
 
   /** An on/off option, as `.switch` draws it. */
   function toggle(label: HTMLElement, read: () => boolean, write: (value: boolean) => void, unavailable: () => boolean = () => false) {
-    const input = h("input", { type: "checkbox", role: "switch", "aria-labelledby": label.id });
+    const { input, root } = switchControl({ attributes: { "aria-labelledby": label.id } });
     input.addEventListener("change", () => write(input.checked));
     renders.push(() => {
       if (input.checked !== read()) input.checked = read();
       input.disabled = !enabled || unavailable();
     });
-    return h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" }));
+    return root;
   }
 
   /** A choice from a list, as the Group by select of Tools draws it. */
@@ -125,11 +128,10 @@ export function mountMeetings(host: Host) {
 
   /** A button with an icon and a word, as the outlined actions of Devices draw it. */
   function action(glyph: string, key: Message, run: () => void | Promise<void>) {
-    const button = h("button", { type: "button", class: "access-action outline" }, icon(glyph), bind(h("span"), key));
-    button.addEventListener("click", () => {
-      Promise.resolve(run()).catch((error: unknown) => host.fail(error));
+    return actionButton({
+      icon: glyph, label: bind(h("span"), key),
+      onClick: () => void Promise.resolve(run()).catch((error: unknown) => host.fail(error)),
     });
-    return button;
   }
 
   /** A note that sets its text from a value and keeps its place while it has none. */
@@ -145,7 +147,7 @@ export function mountMeetings(host: Host) {
   const general = h("div", { class: "meetings-panel" });
   // The first-use steps open again from here, at their start.
   const firstStepsRow = row("list-checks", "meetingsFirstSteps", "meetingsFirstStepsNote");
-  const firstSteps = h("button", { type: "button", class: "access-action outline" }, icon("arrow-right"), bind(h("span"), "meetingsFirstStepsOpen"));
+  const firstSteps = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsFirstStepsOpen") });
   firstStepsRow.root.append(firstSteps);
   // The highest-value row for a new person is teal until the first use is done, outlined after.
   renders.push(() => {
@@ -265,7 +267,7 @@ export function mountMeetings(host: Host) {
     if (titleKey) bind(label, titleKey);
     const note = noteKey ? bind(h("span", { class: "setting-note" }), noteKey) : h("span", { class: "setting-note" });
     const end = h("span", { class: "meetings-end" });
-    const root = h("div", { class: "setting-row meetings-row" }, glyph, h("span", { class: "option-text" }, label, note), end);
+    const root = settingRow({ icon: glyph, label, note, class: "meetings-row", control: end });
     return { root, label, note, end };
   }
 
@@ -279,11 +281,12 @@ export function mountMeetings(host: Host) {
     const row = engineRow(anyIcon(planGlyph[plan]), plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot", "meetingsEnginesPlanNote");
     const connected = stateMark(true, "meetingsPlanConnected");
     const disconnected = stateMark(false, "meetingsPlanNotConnected");
-    const signOut = h("button", { type: "button", class: "access-action outline" }, icon("log-out"), bind(h("span"), "meetingsPlanSignOut"));
+    const signOut = actionButton({
+      icon: "log-out", label: bind(h("span"), "meetingsPlanSignOut"),
+      onClick: () => void desktop.signOutMeetingPlan(plan).then(() => api.refresh()).catch((error: unknown) => host.fail(error)),
+    });
     const signOutTip = h("span", { class: "tip meetings-slot" }, signOut);
-    signOut.addEventListener("click", () => void desktop.signOutMeetingPlan(plan).then(() => api.refresh()).catch((error: unknown) => host.fail(error)));
-    const signIn = h("button", { type: "button", class: "access-action outline" }, icon("log-in"), bind(h("span"), "meetingsPlanSignIn"));
-    signIn.addEventListener("click", () => picker.openSignIn(signIn, plan));
+    const signIn = actionButton({ icon: "log-in", label: bind(h("span"), "meetingsPlanSignIn"), onClick: () => picker.openSignIn(signIn, plan) });
     const signInSlot = h("span", { class: "meetings-slot" }, signIn);
     const unavailable = h("span", { class: "tip meetings-slot meetings-item-end", tabindex: "0" }, icon("info"), bind(h("span"), "meetingsPlanNeedsSetup"));
     track(() => unavailable.setAttribute("data-tip", t("meetingsPlanNeedsSetupTip")));
@@ -316,8 +319,10 @@ export function mountMeetings(host: Host) {
 
   const engines = h("div", { class: "meetings-rows" });
   const serverRows = new Map<string, { root: HTMLElement; icon: string; render: () => void }>();
-  const addEngine = h("button", { type: "button", class: "setting-row meetings-row meetings-add-row", "aria-haspopup": "dialog" },
-    icon("plus"), h("span", { class: "option-text" }, bind(h("span", { class: "setting-label" }), "meetingsEngineAdd"), bind(h("span", { class: "setting-note" }), "meetingsEngineAddRowNote")));
+  const addEngine = settingRow({
+    as: "button", icon: "plus", class: "meetings-row meetings-add-row", attributes: { "aria-haspopup": "dialog" },
+    label: bind(h("span"), "meetingsEngineAdd"), note: bind(h("span", { class: "setting-note" }), "meetingsEngineAddRowNote"),
+  }) as HTMLButtonElement;
   addEngine.addEventListener("click", () => picker.openAdd(addEngine));
   engines.append(planRow("chatgpt"), planRow("copilot"), addEngine);
   renders.push(() => {
@@ -414,14 +419,17 @@ export function mountMeetings(host: Host) {
       });
     });
     const effortMenu = menu("meetingsEffort", value => set(current => ({ ...current, effort: value as MeetingEffort })));
-    const reset = iconAction("rotate-ccw", t("meetingsResetSuggested"), () => {
-      const suggested = suggestion();
-      if (suggested) set(() => suggested.target);
+    const resetIcon = iconButton({
+      icon: "rotate-ccw", label: t("meetingsResetSuggested"),
+      onClick: () => {
+        const suggested = suggestion();
+        if (suggested) set(() => suggested.target);
+      },
     });
-    const resetTip = reset.closest<HTMLElement>(".tip")!;
+    const { button: reset, root: resetTip } = resetIcon;
     track(() => reset.setAttribute("aria-label", t("meetingsResetSuggested")));
     const controls = h("span", { class: "meetings-end meetings-task-controls" }, engineMenu.slot, modelMenu.slot, effortMenu.slot, resetTip);
-    const root = h("div", { class: "setting-row meetings-row meetings-task-row" }, icon(glyph), h("span", { class: "option-text" }, label, note), controls);
+    const root = settingRow({ icon: glyph, label, note, class: "meetings-row meetings-task-row", control: controls });
 
     // The list of the engine in use, read from its service once for each engine.
     let listed: MeetingModel[] = [];
@@ -530,7 +538,7 @@ export function mountMeetings(host: Host) {
   function subRow(titleKey: Message, noteKey?: Message) {
     const label = bind(h("span", { class: "setting-label", id: uid() }), titleKey);
     const note = noteKey ? bind(h("span", { class: "setting-note" }), noteKey) : undefined;
-    const root = h("div", { class: "setting-row meetings-row meetings-sub-row" }, h("span", { "aria-hidden": "true" }), h("span", { class: "option-text" }, label, note));
+    const root = settingRow({ label, note, class: "meetings-row meetings-sub-row" });
     return { root, label, note };
   }
 
@@ -539,15 +547,23 @@ export function mountMeetings(host: Host) {
   const cadence = subRow("meetingsLiveSummary");
   const presets = [30, 60, 120, 300, 600] as const;
   const every = (seconds: number) => (seconds < 60 ? `${seconds} s` : `${seconds / 60} min`);
-  const presetButtons = presets.map(seconds => [seconds, h("button", { type: "button", "aria-pressed": "false" }, every(seconds))] as const);
-  const customButton = h("button", { type: "button", "aria-pressed": "false" }, bind(h("span"), "meetingsLiveCustom"));
-  const offButton = h("button", { type: "button", class: "reason", "aria-pressed": "false" }, bind(h("span"), "meetingsLiveOff"));
+  const group = segments({
+    name: "every", fit: true, class: "meetings-choice meetings-cadence", labelledBy: cadence.label.id,
+    choices: [
+      ...presets.map(seconds => ({ value: String(seconds), label: every(seconds) })),
+      { value: "custom", label: bind(h("span"), "meetingsLiveCustom") },
+      { value: "off", label: bind(h("span"), "meetingsLiveOff") },
+    ],
+  });
+  const cadenceButtons = [...group.querySelectorAll("button")];
+  const presetButtons = presets.map((seconds, at) => [seconds, cadenceButtons[at]] as const);
+  const customButton = cadenceButtons[presets.length];
+  const offButton = cadenceButtons[presets.length + 1];
+  offButton.classList.add("reason");
   track(() => offButton.setAttribute("data-tip", t("meetingsLiveOffTip")));
-  const group = h("div", { class: "segments meetings-choice meetings-cadence", role: "group", "aria-labelledby": cadence.label.id, "data-fit": true },
-    ...presetButtons.map(([, button]) => button), customButton, offButton, h("span", { class: "segment-indicator", "aria-hidden": "true" }));
   cadence.root.append(group);
   // The custom field: a number and its unit, as the timer of Run for.
-  const amount = h("input", { class: "field run-for-duration", type: "number", min: "1", step: "1", inputmode: "numeric" });
+  const amount = textField({ class: "run-for-duration", attributes: { type: "number", min: "1", step: "1", inputmode: "numeric" } }) as HTMLInputElement;
   bind(amount, "meetingsLiveCustomLabel", "aria-label");
   const unit = h("select", {}, h("option", { value: "minutes" }), h("option", { value: "seconds" }));
   bind(unit, "meetingsLiveCustomLabel", "aria-label");
@@ -647,7 +663,7 @@ export function mountMeetings(host: Host) {
 
   /** Leads to the models of this device: the Intelligence tab with its last section open and in view. */
   function goModels(): HTMLButtonElement {
-    const button = h("button", { type: "button", class: "access-action outline" }, icon("arrow-right"), bind(h("span"), "meetingsGoModels"));
+    const button = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsGoModels") });
     button.addEventListener("click", () => {
       settingsTabs.select("intelligence");
       modelsSection.fold.set(true);
@@ -671,7 +687,7 @@ export function mountMeetings(host: Host) {
 
   /** One plain line, with one button that leads to what is missing. It is there only while something is missing. */
   function readiness(): HTMLElement {
-    const fix = h("button", { type: "button", class: "access-action outline" }, icon("arrow-right"), bind(h("span"), "meetingsEngineFix"));
+    const fix = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsEngineFix") });
     fix.addEventListener("click", () => {
       tabs.select("settings");
       settingsTabs.select("intelligence");
@@ -679,7 +695,7 @@ export function mountMeetings(host: Host) {
       target.fold.set(true);
       window.setTimeout(() => target.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
     });
-    const line = h("div", { class: "meetings-readiness notice-wash", role: "status" }, icon("triangle-alert"), bind(h("span"), "meetingsEngineMissing"), fix);
+    const line = notice({ class: "meetings-readiness", text: bind(h("span"), "meetingsEngineMissing"), action: fix });
     const box = collapse(line);
     renders.push(() => {
       const missing = engineGap() !== null;
@@ -785,7 +801,7 @@ export function mountMeetings(host: Host) {
     const hide = row("eye-off", "meetingsHideOnCapture", "meetingsHideOnCaptureNote", undefined, "label");
     const hideHead = h("span", { class: "meetings-label-line" });
     hide.label.replaceWith(hideHead);
-    hideHead.append(hide.label, h("span", { class: "tip option-info", tabindex: "0", role: "img", "data-tip-text": "meetingsHideOnCaptureTip" }, icon("info")));
+    hideHead.append(hide.label, infoTip({ textKey: "meetingsHideOnCaptureTip" }));
     hide.root.append(toggle(hide.label, () => settings.hideOnCapture, hideOnCapture => change(current => ({ ...current, hideOnCapture }))));
 
     const touch = row("fingerprint", "meetingsTouchId", "meetingsTouchIdNote", undefined, "label");
@@ -951,14 +967,17 @@ export function mountMeetings(host: Host) {
   const heading = actions.parentElement!.querySelector<HTMLElement>(".module-heading")!;
   const title = heading.querySelector("h1")!;
   const description = actions.parentElement!.querySelector<HTMLElement>(".module-description")!;
-  const gear = h("button", {
-    type: "button", class: "icon-button meetings-gear", "aria-pressed": "false", "aria-controls": settingsPanel.id,
-  }, icon("sliders-horizontal"));
-  const gearTip = h("span", { class: "tip meetings-gear-tip" }, gear);
+  const gearIcon = iconButton({
+    icon: "sliders-horizontal", label: t("meetingsSettingsOpen"), class: "meetings-gear",
+    attributes: { "aria-pressed": "false", "aria-controls": settingsPanel.id },
+  });
+  const { button: gear, root: gearTip } = gearIcon;
+  gearTip.classList.add("meetings-gear-tip");
   const divider = h("span", { class: "header-divider", "aria-hidden": "true" });
-  const backButton = h("button", { type: "button", class: "icon-button", tabindex: "-1" }, icon("chevron-left"));
   // The way back has its tip; the wrapper takes the fade of the title, and never clips its tip.
-  const back = h("span", { class: "tip view-back" }, backButton);
+  const backIcon = iconButton({ icon: "chevron-left", label: t("meetingsSettingsBack"), attributes: { tabindex: "-1" } });
+  const { button: backButton, root: back } = backIcon;
+  back.classList.add("view-back");
   const crumb = h("span", { class: "view-crumb", "aria-hidden": "true" }, h("span", { class: "view-crumb-mark" }, "›"), bind(h("span"), "meetingsTabSettings"));
   for (const node of [gearTip, divider, back, crumb]) node.hidden = host.remote;
   actions.querySelector(".module-status")!.before(gearTip, divider);
@@ -1036,7 +1055,7 @@ export function mountMeetings(host: Host) {
   const unsupportedBox = h("div", { class: "meetings-state", hidden: true }, icon("triangle-alert"),
     bind(h("h2"), "meetingsNotSupported"), unsupportedReason);
   // A vault that opened read-only after damage says so, and that nothing was deleted.
-  const damagedNote = h("p", { class: "notice-wash", role: "status" }, icon("triangle-alert"), bind(h("span"), "vaultReadOnly"));
+  const damagedNote = notice({ text: bind(h("span"), "vaultReadOnly") });
   const damagedBox = h("div", { class: "collapse", inert: true }, h("div", {}, damagedNote));
   renders.push(() => {
     const open = state?.vault.damaged === true;

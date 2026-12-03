@@ -12,6 +12,7 @@ import type { Message } from "./messages";
 import { collapse, fill, h, icon, setText } from "./dom";
 import { durations, inTiming, outTiming, still } from "./motion";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
+import { actionButton } from "./ui";
 
 /**
  * The layers of a line of the transcript: `partial` is what the model reads while the phrase is still being said
@@ -667,7 +668,7 @@ export function progressDrawer(translate: (key: Message) => string, retry: () =>
   const words = h("span", { class: "live-progress-words", role: "status" });
   const fillBar = h("span", { class: "live-progress-fill" });
   const bar = h("span", { class: "live-progress-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, fillBar);
-  const again = h("button", { type: "button", class: "access-action outline live-progress-retry" }, icon("rotate-ccw"), h("span", {}, translate("liveRetry")));
+  const again = actionButton({ icon: "rotate-ccw", label: translate("liveRetry"), class: "live-progress-retry" });
   again.addEventListener("click", retry);
   const box = collapse(h("div", { class: "live-progress" }, words, bar, again));
   let last = "";

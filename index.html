@@ -39,7 +39,7 @@
         <div class="collapse" id="remote-banner-update" inert>
           <div class="remote-banner-update">
             <span id="remote-banner-update-text"></span>
-            <button class="accessibility-button" id="remote-update" type="button"></button>
+            <button class="access-action outline" id="remote-update" type="button"></button>
           </div>
         </div>
       </div>
@@ -143,7 +143,7 @@
           <section class="module-body awake" aria-labelledby="activity-heading">
             <section class="awake-card" data-tool-card="caffeinate" aria-labelledby="caffeinate-card-title">
               <div class="awake-card-head">
-                <span class="home-badge" data-tone="caffeinate"><i data-lucide="sun"></i></span>
+                <span class="home-badge" data-tone="caffeinate"><i data-lucide="coffee"></i></span>
                 <div class="awake-card-name">
                   <h2 id="caffeinate-card-title" data-text="caffeinate">Keep awake</h2>
                   <p data-text="awakeCaffeinateNote">The device does not go to sleep, also with the screen or the lid as you choose.</p>
@@ -165,7 +165,7 @@
                   <i data-lucide="plug-zap"></i>
                   <span class="option-name">
                     <span class="setting-label" id="caffeinate-power-label" data-text="caffeinatePower">Keep the device awake</span>
-                    <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinatePowerHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                    <span data-info-tip="caffeinatePowerHelp"></span>
                   </span>
                   <div class="segments radio-segments segment-icons caffeinate-power-modes" role="radiogroup" aria-labelledby="caffeinate-power-label" data-selection="charger">
                     <label>
@@ -186,7 +186,7 @@
                   <i data-lucide="monitor"></i>
                   <span class="option-name">
                     <span class="setting-label" data-text="caffeinateDisplay">Keep the screen on</span>
-                    <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDisplayHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                    <span data-info-tip="caffeinateDisplayHelp"></span>
                   </span>
                   <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="d" /><span aria-hidden="true"></span></span>
                 </label>
@@ -196,7 +196,7 @@
                     <i data-lucide="laptop-minimal"></i>
                     <span class="option-name">
                       <span class="setting-label" id="caffeinate-lid-label" data-text="caffeinateLid">With the lid closed</span>
-                      <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateLidHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                      <span data-info-tip="caffeinateLidHelp"></span>
                     </span>
                     <div class="segments radio-segments segment-icons caffeinate-lid-modes" id="caffeinate-lid" role="radiogroup" aria-labelledby="caffeinate-lid-label" data-selection="sleep">
                       <label>
@@ -232,7 +232,7 @@
                       <i data-lucide="database"></i>
                       <span class="option-name">
                         <span class="setting-label" data-text="caffeinateDisk">Keep the disk awake</span>
-                        <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateDiskHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                        <span data-info-tip="caffeinateDiskHelp"></span>
                       </span>
                       <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="m" /><span aria-hidden="true"></span></span>
                     </label>
@@ -240,7 +240,7 @@
                       <i data-lucide="sun"></i>
                       <span class="option-name">
                         <span class="setting-label" data-text="caffeinateUser">Turn the screen on at start</span>
-                        <span class="tip option-info" tabindex="0" role="img" data-tip-text="caffeinateUserHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                        <span data-info-tip="caffeinateUserHelp"></span>
                       </span>
                       <span class="switch"><input type="checkbox" role="switch" data-caffeinate-option="u" /><span aria-hidden="true"></span></span>
                     </label>
@@ -249,11 +249,7 @@
                       <span class="setting-label" data-text="caffeinatePreview">Command preview</span>
                       <span class="command-copy">
                         <code id="caffeinate-preview">/usr/bin/caffeinate -s</code>
-                        <span class="tip" data-tip-text="copyCommand">
-                          <button class="icon-button" id="caffeinate-copy" type="button" data-label="copyCommand" aria-label="Copy the command">
-                            <i data-lucide="copy"></i><i data-lucide="check"></i>
-                          </button>
-                        </span>
+                        <span id="caffeinate-copy"></span>
                       </span>
                     </div>
                   </div>
@@ -289,7 +285,7 @@
                 <i data-lucide="plug-zap"></i>
                 <span class="option-name">
                   <span class="setting-label" id="activity-awake-label" data-text="activityAwakeLabel">Also keep the device awake</span>
-                  <span class="tip option-info" tabindex="0" role="img" data-tip-text="activityAwakeHelp"><i data-lucide="info" aria-hidden="true"></i></span>
+                  <span data-info-tip="activityAwakeHelp"></span>
                 </span>
                 <div class="segments radio-segments segment-icons activity-awake-modes" id="activity-awake" role="radiogroup" aria-labelledby="activity-awake-label" data-selection="charger">
                   <label>
@@ -338,7 +334,7 @@
               <div class="tool-catalog proxy-cards proxy-apps" id="proxy-apps">
                 <!-- One card for each app, built by `clientRow` in src/proxy.ts. -->
               </div>
-              <button type="button" class="text-link proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
+              <button type="button" class="access-action outline proxy-add-card" id="proxy-add-button" aria-haspopup="dialog" aria-expanded="false"
                 aria-controls="proxy-modal" disabled>
                 <i data-lucide="plus"></i><span data-text="proxyAddCommand">Add another app</span>
               </button>
@@ -367,12 +363,12 @@
         <div data-module-view="devices" data-view-wide hidden>
           <span class="devices-actions" id="devices-actions">
             <span class="tip" id="allow-control-tip">
-              <button class="add-device-button" id="allow-control" type="button">
+              <button class="access-action outline" id="allow-control" type="button">
                 <i data-lucide="lock-keyhole-open"></i><span id="allow-control-label">Allow control</span>
               </button>
             </span>
             <span class="tip" id="add-device-tip">
-              <button class="add-device-button access-action" id="add-device" type="button">
+              <button class="access-action" id="add-device" type="button">
                 <i data-lucide="link"></i><span data-text="addDevice">Add device</span>
               </button>
             </span>
@@ -637,7 +633,7 @@
                   <span class="setting-label" data-text="accessibility">Accessibility</span>
                   <span class="setting-note" id="onboarding-permission-state" role="status"></span>
                 </span>
-                <button class="onboarding-button" id="onboarding-permission" type="button">
+                <button class="access-action outline" id="onboarding-permission" type="button">
                   <i data-lucide="external-link" aria-hidden="true"></i><span data-text="openAccessibility">Open Accessibility</span>
                 </button>
               </div>
@@ -707,9 +703,9 @@
           </div>
           <footer class="onboarding-footer">
             <div class="onboarding-progress" id="onboarding-progress" role="img"></div>
-            <button class="text-link" id="onboarding-skip" type="button" data-text="onboardingSkip">Skip setup</button>
-            <button class="onboarding-button" id="onboarding-back" type="button" data-text="back">Back</button>
-            <button class="onboarding-button primary" id="onboarding-next" type="button"><span>Continue</span><i data-lucide="arrow-right" aria-hidden="true"></i></button>
+            <span id="onboarding-skip"></span>
+            <button class="access-action outline" id="onboarding-back" type="button" data-text="back">Back</button>
+            <button class="access-action" id="onboarding-next" type="button"><span>Continue</span><i data-lucide="arrow-right" aria-hidden="true"></i></button>
           </footer>
         </div>
       </section>
@@ -741,8 +737,8 @@
                 <div class="setting-row">
                   <i data-lucide="activity"></i>
                   <div>
-                    <span class="route-head-title"><span class="setting-label" data-text="linkStreams">Connections in use</span><span class="tip option-info" tabindex="0" role="img" id="proxy-streams-info"><i data-lucide="info" aria-hidden="true"></i></span></span>
-                    <p class="setting-note"><span class="proxy-streams-note" id="proxy-streams-note"></span> <button type="button" class="text-link proxy-streams-more" id="proxy-streams-more" aria-haspopup="dialog" hidden></button></p>
+                    <span class="route-head-title"><span class="setting-label" data-text="linkStreams">Connections in use</span><span data-info-tip="" id="proxy-streams-info"></span></span>
+                    <p class="setting-note"><span class="proxy-streams-note" id="proxy-streams-note"></span> <span id="proxy-streams-more"></span></p>
                   </div>
                   <span class="proxy-streams-value" id="proxy-streams-total"></span>
                 </div>
@@ -750,7 +746,7 @@
               <div class="setting-row">
                 <i data-lucide="power"></i>
                 <div>
-                  <span class="route-head-title"><span class="setting-label" id="proxy-remote-power-label" data-text="remotePower">Remote on and off</span><span class="tip option-info" tabindex="0" role="img" data-tip-text="remotePowerTip"><i data-lucide="info" aria-hidden="true"></i></span></span>
+                  <span class="route-head-title"><span class="setting-label" id="proxy-remote-power-label" data-text="remotePower">Remote on and off</span><span data-info-tip="remotePowerTip"></span></span>
                   <p class="setting-note" id="proxy-remote-power-note"></p>
                 </div>
                 <span class="tip" id="proxy-remote-power-tip">
@@ -799,8 +795,8 @@
               </div>
               <p class="setting-note proxy-add-hint" data-text="proxyCustomHint">The proxy is added to the command.</p>
               <footer class="proxy-modal-footer">
-                <button type="reset" class="text-link" data-text="cancel">Cancel</button>
-                <button type="submit" class="open-button"><i data-lucide="check"></i><span data-text="save">Save</span></button>
+                <button type="reset" class="access-action outline" data-text="cancel">Cancel</button>
+                <button type="submit" class="access-action"><i data-lucide="check"></i><span data-text="save">Save</span></button>
               </footer>
             </form>
           </div>
@@ -812,9 +808,7 @@
             <i data-lucide="scroll-text"></i>
             <h2 id="proxy-log-title">Requests</h2>
             <span class="setting-note" id="proxy-log-window-count"></span>
-            <span class="tip log-copy-tip" id="proxy-log-copy-tip">
-              <button type="button" class="icon-button" id="proxy-log-copy"><i data-lucide="copy"></i></button>
-            </span>
+            <span id="proxy-log-copy-tip"></span>
             <span class="header-divider" aria-hidden="true"></span>
             <button type="button" class="icon-button" id="proxy-log-close" data-label="close" aria-label="Close"><i data-lucide="x"></i></button>
           </header>
@@ -1097,15 +1091,9 @@
           </div>
           <footer class="bell-footer">
             <div class="bell-footer-line bell-footer-idle" id="bell-footer-idle">
-              <button type="button" class="text-link" id="bell-clear" data-text="notificationsClear">Clear all</button>
+              <span id="bell-clear"></span>
             </div>
-            <div class="bell-footer-line" id="bell-footer-confirm" role="alert" hidden>
-              <span data-text="notificationsClearConfirm">Clear all notifications? This cannot be undone.</span>
-              <span class="bell-confirm-actions">
-                <button type="button" class="text-link" id="bell-clear-cancel" data-text="cancel">Cancel</button>
-                <button type="button" class="access-action" id="bell-clear-yes" data-text="notificationsClearYes">Clear</button>
-              </span>
-            </div>
+            <div class="bell-footer-line" id="bell-footer-confirm" hidden></div>
           </footer>
         </section>
       </div>
@@ -1122,7 +1110,7 @@
             <div class="setting-note mailbox-note" id="mailbox-note" role="status" hidden>
               <span id="mailbox-note-text"></span>
               <span class="mailbox-checked" id="mailbox-checked"></span>
-              <button type="button" class="text-link" id="mailbox-check-now" data-text="mailboxCheckNow">Check now</button>
+              <span id="mailbox-check-now"></span>
             </div>
             <ol class="mailbox-list" id="mailbox-list" aria-labelledby="mailbox-title"></ol>
             <p class="mailbox-empty" id="mailbox-empty" data-text="mailboxEmpty" hidden>Nothing here yet. Write a message or drop files to send them.</p>
@@ -1140,17 +1128,11 @@
             <div class="mailbox-footer-line" id="mailbox-footer-idle">
               <span class="mailbox-folder-text" id="mailbox-folder-text"></span>
               <span class="mailbox-footer-actions">
-                <button type="button" class="text-link" id="mailbox-change-folder" data-text="mailboxChangeFolder">Change…</button>
-                <button type="button" class="text-link" id="mailbox-clear" data-text="mailboxClear">Clear conversation</button>
+                <span id="mailbox-change-folder"></span>
+                <span id="mailbox-clear"></span>
               </span>
             </div>
-            <div class="mailbox-footer-line" id="mailbox-footer-confirm" role="alert" hidden>
-              <span data-text="mailboxClearConfirm">Clear this conversation? Files already saved stay where they are. This cannot be undone.</span>
-              <span class="mailbox-footer-actions">
-                <button type="button" class="text-link" id="mailbox-clear-cancel" data-text="cancel">Cancel</button>
-                <button type="button" class="accessibility-button" id="mailbox-clear-yes" data-text="mailboxClearYes">Clear</button>
-              </span>
-            </div>
+            <div class="mailbox-footer-line" id="mailbox-footer-confirm" hidden></div>
           </footer>
         </section>
       </div>
@@ -1160,8 +1142,8 @@
           <div>
             <p class="notice-title" data-text="updates">Updates</p>
             <p id="update-description" class="notice-description"></p>
-            <button class="accessibility-button" id="update-restart" type="button" data-text="restartToUpdate" aria-describedby="update-description">Restart to update</button>
-            <button class="accessibility-button" id="update-later" type="button" data-text="updateLater">Later</button>
+            <button class="access-action" id="update-restart" type="button" data-text="restartToUpdate" aria-describedby="update-description">Restart to update</button>
+            <button class="access-action outline" id="update-later" type="button" data-text="updateLater">Later</button>
           </div>
         </div>
         <div id="operation-progress" class="operation-progress" role="status" aria-atomic="true">
@@ -1176,7 +1158,7 @@
           <div>
             <p id="notice-title" class="notice-title"></p>
             <p id="notice-description" class="notice-description"></p>
-            <button class="accessibility-button" id="notice-accessibility" type="button" hidden>
+            <button class="access-action outline" id="notice-accessibility" type="button" hidden>
               <i data-lucide="lock-keyhole" aria-hidden="true"></i><span data-text="openAccessibility">Open Accessibility settings</span>
             </button>
           </div>
@@ -1189,7 +1171,7 @@
         <div>
           <p id="permission-notice-title" class="notice-title"></p>
           <p class="notice-description" data-text="permissionWarning">Allow Lazy Worker in Accessibility to use this feature.</p>
-          <button class="accessibility-button" id="permission-notice-accessibility" type="button">
+          <button class="access-action outline" id="permission-notice-accessibility" type="button">
             <i data-lucide="lock-keyhole" aria-hidden="true"></i><span data-text="openAccessibility">Open Accessibility settings</span>
           </button>
         </div>

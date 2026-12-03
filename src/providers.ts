@@ -7,6 +7,7 @@ import { anyIcon, card, enter, glide, leave, places } from "./cards";
 import { disclosure, h, icon, setCollapse } from "./dom";
 import { flowText, inTiming, reducedMotion } from "./motion";
 import { sessionTimer, setSessionTimer } from "./session-timer";
+import { actionButton, confirmInline, textLink, powerButton, statusLabel, fillSegments, iconButton, infoTip, segments, segmentsGroup, settingRow, switchControl, textField } from "./ui";
 import { mountWindow } from "./windows";
 
 /** Provider servers on this Mac: their cards, the chips that add one, and the form in the shared modal. */
@@ -35,10 +36,6 @@ export function errorKey(error: unknown, fallback: Message): Message {
 /** Model ids use letters, digits, and a few signs, as `check_model` in `src-tauri/src/providers/settings.rs` accepts. */
 const modelSigns = /[^A-Za-z0-9._\-:/@[\]~+]/g;
 const typeOwnValue = "\u0000type";
-
-export function infoTip(text: string): HTMLElement {
-  return h("span", { class: "tip option-info", tabindex: "0", role: "img", "data-tip": text, "aria-label": text }, icon("info"));
-}
 
 /** What a `ModelPicker` offers. */
 export type ModelChoices = {
@@ -128,11 +125,11 @@ export class ModelPicker {
     this.count = h("p", { class: "model-count", role: "status", id: `${this.id}-count` });
     this.list = h("div", { class: "model-list", role: "listbox", id: `${this.id}-list`, "aria-describedby": `${this.id}-count` });
     this.popup = h("div", { class: "popover model-popup", "aria-hidden": "true" }, this.count, this.list);
-    this.field = h("input", {
-      class: "field model-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "128", hidden: true,
-    });
-    this.back = h("button", { type: "button", class: "icon-button" }, icon("list"));
-    this.backTip = h("span", { class: "tip", hidden: true }, this.back);
+    this.field = (textField({ class: "model-field", attributes: { type: "text", autocomplete: "off", spellcheck: "false", maxlength: "128", hidden: true } }) as HTMLInputElement);
+    const back = iconButton({ icon: "list", label: "" });
+    this.back = back.button;
+    this.backTip = back.root;
+    this.backTip.hidden = true;
     this.root = h("span", { class: "model-picker" }, h("span", { class: "model-combo" }, this.control, this.popup),
       this.field, this.backTip);
 
@@ -458,7 +455,7 @@ export function mountProviders(host: ProvidersHost) {
     return node;
   }
   function tipWord(key: Message): HTMLElement {
-    const node = infoTip(t(key));
+    const node = infoTip({ text: t(key) });
     words.push([node, key, "tip"]);
     return node;
   }
@@ -475,33 +472,28 @@ export function mountProviders(host: ProvidersHost) {
   // ---- The form --------------------------------------------------------------------------------
 
   const iconChoices = h("div", { class: "provider-icons", role: "group" }, ...otherIcons.map(name =>
-    h("button", { type: "button", class: "icon-button", "data-icon": name, "aria-pressed": "false" }, anyIcon(name))));
-  const iconRow = h("div", { class: "setting-row" }, icon("image"), word("span", "proxyIcon", { class: "setting-label" }), iconChoices);
-  const name = h("input", { class: "field provider-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "60", id: "provider-name" });
-  const planInputs = h("div", { class: "segments radio-segments segment-icons provider-plans", role: "radiogroup", "aria-labelledby": "provider-plan-label" });
+    iconButton({ icon: anyIcon(name), label: name, attributes: { "data-icon": name, "aria-pressed": "false" } }).root));
+  const iconRow = settingRow({ icon: "image", label: word("span", "proxyIcon", { class: "setting-label" }), control: iconChoices });
+  const name = textField({ class: "provider-field", attributes: { maxlength: "60", id: "provider-name" } });
+  const planInputs = segmentsGroup({ name: "plan", radio: "provider-plan", icons: true, class: "provider-plans", labelledBy: "provider-plan-label" });
   const planTip = h("span", { class: "provider-plans-wrap" }, planInputs);
   const planNote = h("span", { class: "setting-note", id: "provider-plan-note" });
   planInputs.setAttribute("aria-describedby", "provider-plan-note");
-  const planRow = h("div", { class: "setting-row provider-plan-row" }, icon("layers"),
-    word("span", "providerPlan", { class: "setting-label", id: "provider-plan-label" }), planTip, planNote);
-  const nameRow = h("div", { class: "setting-row" }, icon("tag"),
-    word("label", "proxyName", { class: "setting-label", for: "provider-name" }), name);
-  const workspace = h("input", {
-    class: "field provider-field", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "63", id: "provider-workspace",
+  const planRow = settingRow({
+    icon: "layers", class: "provider-plan-row", label: word("span", "providerPlan", { class: "setting-label", id: "provider-plan-label" }),
+    control: [planTip, planNote],
   });
-  const workspaceRow = h("div", { class: "setting-row" }, icon("building-2"),
-    h("span", { class: "provider-label" }, word("label", "providerWorkspace", { class: "setting-label", for: "provider-workspace" }),
+  const nameRow = settingRow({ icon: "tag", label: word("label", "proxyName", { class: "setting-label", for: "provider-name" }), control: name });
+  const workspace = (textField({ class: "provider-field", attributes: { type: "text", autocomplete: "off", spellcheck: "false", maxlength: "63", id: "provider-workspace" } }) as HTMLInputElement);
+  const workspaceRow = settingRow({
+    icon: "building-2",
+    label: h("span", { class: "provider-label" }, word("label", "providerWorkspace", { class: "setting-label", for: "provider-workspace" }),
       tipWord("providerWorkspaceTip")),
-    workspace);
+    control: workspace,
+  });
 
-  const anthropicUrl = h("input", {
-    class: "field provider-field provider-url", type: "url", autocomplete: "off", spellcheck: "false", maxlength: "512",
-    id: "provider-anthropic-url", placeholder: "https://…/anthropic",
-  });
-  const responsesUrl = h("input", {
-    class: "field provider-field provider-url", type: "url", autocomplete: "off", spellcheck: "false", maxlength: "512",
-    id: "provider-responses-url", placeholder: "https://…/v1",
-  });
+  const anthropicUrl = (textField({ class: "provider-field provider-url", attributes: { type: "url", autocomplete: "off", spellcheck: "false", maxlength: "512", id: "provider-anthropic-url", placeholder: "https://…/anthropic" } }) as HTMLInputElement);
+  const responsesUrl = (textField({ class: "provider-field provider-url", attributes: { type: "url", autocomplete: "off", spellcheck: "false", maxlength: "512", id: "provider-responses-url", placeholder: "https://…/v1" } }) as HTMLInputElement);
   const addresses = h("div", { class: "provider-block" },
     h("div", { class: "provider-block-head" }, word("h3", "providerAddresses"), word("span", "providerAddressesNote", { class: "setting-note" })),
     h("div", { class: "provider-line" },
@@ -517,26 +509,29 @@ export function mountProviders(host: ProvidersHost) {
         tipWord("providerResponsesTip")),
       responsesUrl));
 
-  const key = h("input", {
-    class: "field provider-field", type: "password", autocomplete: "off", spellcheck: "false", id: "provider-key",
-  });
+  const key = (textField({ class: "provider-field", attributes: { type: "password", autocomplete: "off", spellcheck: "false", id: "provider-key" } }) as HTMLInputElement);
   const keyNote = h("span", { class: "setting-note" });
   const savedKey = h("span", { class: "provider-key-saved" }, icon("check"), word("span", "providerKeySaved"));
-  const replace = word("button", "providerKeyReplace", { type: "button", class: "text-link" });
-  const removeKey = word("button", "providerKeyRemove", { type: "button", class: "text-link danger-link" });
-  const keepKey = word("button", "cancel", { type: "button", class: "text-link" });
+  const replace = actionButton({ label: word("span", "providerKeyReplace") });
+  const removeKey = actionButton({ label: word("span", "providerKeyRemove") });
+  const keepKey = actionButton({ label: word("span", "cancel") });
   const savedLinks = h("span", { class: "provider-key-links" }, savedKey, replace, removeKey);
-  const confirmKey = h("span", { class: "provider-key-links" },
-    word("span", "providerKeyRemoveConfirm", { class: "setting-note provider-warning" }),
-    word("button", "providerKeyRemove", { type: "button", class: "text-link danger-link", "data-confirm-key": "" }),
-    word("button", "cancel", { type: "button", class: "text-link", "data-keep-key": "" }));
+  const keyAsk = confirmInline({
+    question: word("span", "providerKeyRemoveConfirm", { class: "provider-warning" }), yes: word("span", "providerKeyRemove"),
+    no: word("span", "cancel"), class: "provider-key-links",
+    onYes: () => void forgetKey(),
+    onNo: () => { if (draft) { draft.keyMode = "saved"; render(); } },
+  });
+  const confirmKey = keyAsk.root;
   const test = h("button", { type: "button", class: "provider-test" }, icon("plug-zap"), word("span", "providerTest"));
   const testState = h("p", { class: "setting-note provider-test-state", role: "status" });
-  const keyRow = h("div", { class: "setting-row provider-key-row" }, icon("key-round"),
-    h("div", {}, word("label", "providerKey", { class: "setting-label", for: "provider-key" }), keyNote),
-    h("div", { class: "provider-key-entry" },
+  const keyRow = settingRow({
+    icon: "key-round", class: "provider-key-row", plain: true,
+    label: h("div", {}, word("label", "providerKey", { class: "setting-label", for: "provider-key" }), keyNote),
+    control: h("div", { class: "provider-key-entry" },
       h("div", { class: "provider-key-control" }, key, keepKey, savedLinks, confirmKey, test),
-      testState));
+      testState),
+  });
 
   const pickers = {
     opus: new ModelPicker(t, value => setModel("opus", value)),
@@ -561,45 +556,54 @@ export function mountProviders(host: ProvidersHost) {
   const claudeWrap = h("div", { class: "collapse" }, h("div", {}, claudeBlock));
   const codexWrap = h("div", { class: "collapse" }, h("div", {}, codexBlock));
 
-  const port = h("input", { class: "field provider-port", type: "number", min: "1024", max: "65535", step: "1", inputmode: "numeric", id: "provider-port" });
+  const port = textField({
+    class: "provider-port", attributes: { type: "number", min: "1024", max: "65535", step: "1", inputmode: "numeric", id: "provider-port" },
+  }) as HTMLInputElement;
   const portNote = h("span", { class: "setting-note provider-port-note", role: "status" });
   const usePort = h("button", { type: "button", class: "provider-use-port" });
-  const portRow = h("div", { class: "setting-row" }, icon("hash"),
-    word("label", "proxyPort", { class: "setting-label", for: "provider-port" }),
-    h("div", { class: "provider-port-entry" }, portNote, usePort, port));
+  const portRow = settingRow({
+    icon: "hash", label: word("label", "proxyPort", { class: "setting-label", for: "provider-port" }),
+    control: h("div", { class: "provider-port-entry" }, portNote, usePort, port),
+  });
   // Who can use it: this Mac, and the devices that the person here shared it with in Devices.
   const whoMark = h("span", { class: "provider-who-mark" });
   const whoText = h("span");
-  const whoLink = h("button", { type: "button", class: "text-link provider-who-link" });
+  const whoLink = textLink({ label: [], class: "provider-who-link" });
   const whoLinkTip = h("span", { class: "tip" }, whoLink);
-  const whoRow = h("div", { class: "setting-row" }, icon("shield"),
-    h("span", { class: "provider-label" }, word("span", "providerWho", { class: "setting-label" }), tipWord("providerWhoTip")),
-    h("span", { class: "provider-who" }, whoMark, whoText, whoLinkTip));
+  const whoRow = settingRow({
+    icon: "shield",
+    label: h("span", { class: "provider-label" }, word("span", "providerWho", { class: "setting-label" }), tipWord("providerWhoTip")),
+    control: h("span", { class: "provider-who" }, whoMark, whoText, whoLinkTip),
+  });
   whoLink.addEventListener("click", () => {
     host.closeModal();
     document.querySelector<HTMLButtonElement>('[data-view="devices"]')?.click();
   });
-  const quick = h("input", { type: "checkbox", role: "switch", "data-quick-start": true, "aria-labelledby": "provider-quick-label" });
-  const quickSwitch = h("label", { class: "switch", "data-quick-start-hint": "" }, quick, h("span", { "aria-hidden": "true" }));
-  const quickRow = h("div", { class: "setting-row" }, icon("zap"),
-    word("span", "quickStart", { class: "setting-label", id: "provider-quick-label" }), quickSwitch);
+  const quickControl = switchControl({ attributes: { "data-quick-start": true, "aria-labelledby": "provider-quick-label" } });
+  const quick = quickControl.input;
+  const quickSwitch = quickControl.root;
+  quickSwitch.setAttribute("data-quick-start-hint", "");
+  const quickRow = settingRow({ icon: "zap", label: word("span", "quickStart", { class: "setting-label", id: "provider-quick-label" }), control: quickSwitch });
 
-  const headerInputs = h("div", { class: "segments radio-segments mini-segments provider-key-header", role: "radiogroup" },
-    ...(["bearer", "xApiKey"] as const).map(value => h("label", {},
-      h("input", { type: "radio", name: "provider-key-header", value }),
-      h("span", {}, value === "bearer" ? "Bearer" : "x-api-key"))),
-    h("span", { class: "segment-indicator", "aria-hidden": "true" }));
-  const headerRow = h("div", { class: "setting-row" }, icon("key-square"),
-    h("span", { class: "provider-label" }, word("span", "providerKeyHeader", { class: "setting-label" }), tipWord("providerKeyHeaderTip")),
-    headerInputs);
+  const headerInputs = segments({
+    name: "header", radio: "provider-key-header", class: "mini-segments provider-key-header",
+    choices: [{ value: "bearer", label: "Bearer" }, { value: "xApiKey", label: "x-api-key" }],
+  });
+  const headerRow = settingRow({
+    icon: "key-square",
+    label: h("span", { class: "provider-label" }, word("span", "providerKeyHeader", { class: "setting-label" }), tipWord("providerKeyHeaderTip")),
+    control: headerInputs,
+  });
   const headerList = h("div", { class: "provider-pairs" });
   const envList = h("div", { class: "provider-pairs" });
-  const addHeader = h("button", { type: "button", class: "text-link", "data-add": "extraHeaders" }, word("span", "providerAdd"));
-  const addEnv = h("button", { type: "button", class: "text-link", "data-add": "extraEnv" }, word("span", "providerAdd"));
+  const addHeader = actionButton({ label: word("span", "providerAdd"), attributes: { "data-add": "extraHeaders" } });
+  const addEnv = actionButton({ label: word("span", "providerAdd"), attributes: { "data-add": "extraEnv" } });
   const pairsRow = (iconName: string, label: Message, tip: Message, list: HTMLElement, add: HTMLElement) =>
-    h("div", { class: "setting-row provider-pairs-row" }, icon(iconName),
-      h("span", { class: "provider-label" }, word("span", label, { class: "setting-label" }), tipWord(tip)),
-      h("div", { class: "provider-pairs-entry" }, list, add));
+    settingRow({
+      icon: iconName, class: "provider-pairs-row",
+      label: h("span", { class: "provider-label" }, word("span", label, { class: "setting-label" }), tipWord(tip)),
+      control: h("div", { class: "provider-pairs-entry" }, list, add),
+    });
   const advanced = disclosure({
     label: [word("span", "providerAdvanced", { class: "setting-label" }), word("span", "providerAdvancedNote", { class: "setting-note" })],
     onChange: open => { if (draft) draft.advanced = open; },
@@ -613,16 +617,20 @@ export function mountProviders(host: ProvidersHost) {
   const gatedWrap = h("div", { class: "collapse provider-gated-wrap", inert: true }, h("div", {}, gated));
   const saveError = h("p", { class: "setting-note provider-save-error", role: "alert" });
   // Delete is an icon with a tip. It still asks in place before it deletes.
-  const deleteButton = h("button", { type: "button", class: "icon-button danger provider-delete" }, icon("trash-2"));
-  const deleteTip = h("span", { class: "tip" }, deleteButton);
-  const deleteConfirm = h("span", { class: "provider-key-links" },
-    word("span", "providerDeleteConfirm", { class: "setting-note provider-warning" }),
-    word("button", "remove", { type: "button", class: "text-link danger-link", "data-confirm-delete": "" }),
-    word("button", "cancel", { type: "button", class: "text-link", "data-keep-server": "" }));
+  const deleteControl = iconButton({ icon: "trash-2", label: t("providerDelete"), class: "danger provider-delete" });
+  const deleteButton = deleteControl.button;
+  const deleteTip = deleteControl.root;
+  const deleteAsk = confirmInline({
+    question: word("span", "providerDeleteConfirm", { class: "provider-warning" }), yes: word("span", "providerDelete"),
+    no: word("span", "cancel"), class: "provider-key-links",
+    onYes: () => void removeServer(),
+    onNo: () => { if (draft) { draft.deleting = false; render(); } },
+  });
+  const deleteConfirm = deleteAsk.root;
   // A new server saves and starts in one step. A saved one keeps its state, because the person may have it off on purpose.
   const saveWord = word("span", "save");
   const startWord = word("span", "providerSaveAndStart");
-  const save = h("button", { type: "button", class: "open-button" }, icon("check"), saveWord, startWord);
+  const save = actionButton({ tone: "primary", icon: "check", class: "provider-save", label: [saveWord, startWord] });
   const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteTip, deleteConfirm, saveError, save);
   panel.append(iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gatedWrap, footer);
 
@@ -720,18 +728,21 @@ export function mountProviders(host: ProvidersHost) {
     const placeholder = field === "extraHeaders" ? ["X-Workspace", "value"] : ["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "32000"];
     if (list.children.length !== pairs.length) {
       list.replaceChildren(...pairs.map((_, index) => h("div", { class: "provider-pair" },
-        h("input", { class: "field", type: "text", autocomplete: "off", spellcheck: "false", "data-pair": field, "data-index": String(index), "data-part": "name", placeholder: placeholder[0] }),
-        h("input", { class: "field", type: "text", autocomplete: "off", spellcheck: "false", "data-pair": field, "data-index": String(index), "data-part": "value", placeholder: placeholder[1] }),
-        h("button", { type: "button", class: "icon-button", "data-pair-remove": field, "data-index": String(index) }, icon("x")))));
+        textField({ attributes: { "data-pair": field, "data-index": String(index), "data-part": "name", placeholder: placeholder[0] } }),
+        textField({ attributes: { "data-pair": field, "data-index": String(index), "data-part": "value", placeholder: placeholder[1] } }),
+        iconButton({
+          icon: "x", label: t("remove"), attributes: { "data-pair-remove": field, "data-index": String(index) },
+        }).root)));
       host.refreshIcons();
     }
     pairs.forEach((pair, index) => {
-      const [nameField, valueField, remove] = list.children[index].children as unknown as [HTMLInputElement, HTMLInputElement, HTMLButtonElement];
+      const [nameField, valueField, removeTip] = list.children[index].children as unknown as [HTMLInputElement, HTMLInputElement, HTMLElement];
       if (document.activeElement !== nameField) nameField.value = pair.name;
       if (document.activeElement !== valueField) valueField.value = pair.value;
       nameField.setAttribute("aria-label", t("providerPairName"));
       valueField.setAttribute("aria-label", t("providerPairValue"));
-      remove.setAttribute("aria-label", t("remove"));
+      removeTip.dataset.tip = t("remove");
+      removeTip.querySelector("button")!.setAttribute("aria-label", t("remove"));
     });
   }
 
@@ -847,10 +858,9 @@ export function mountProviders(host: ProvidersHost) {
     const signature = JSON.stringify(options.map(entry => [entry.id, entry.plan]));
     if (planInputs.dataset.signature !== signature) {
       planInputs.dataset.signature = signature;
-      planInputs.replaceChildren(...options.map(entry => h("label", {},
-        h("input", { type: "radio", name: "provider-plan", value: entry.id }),
-        h("span", {}, icon(planAbout[entry.id]?.icon ?? "layers"), h("span", {}, entry.plan ?? entry.name)))),
-      h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+      fillSegments(planInputs, { name: "plan", radio: "provider-plan" }, options.map(entry => ({
+        value: entry.id, icon: planAbout[entry.id]?.icon ?? "layers", label: entry.plan ?? entry.name,
+      })));
       host.refreshIcons();
     }
     planInputs.dataset.selection = current.id;
@@ -886,16 +896,13 @@ export function mountProviders(host: ProvidersHost) {
     // The plan shows beside the name only when it says more than the name. One line, with the full name in a tip.
     const tag = tagName !== server.name
       ? h("span", { class: "tip provider-tag-wrap", "data-tip": tagName }, h("span", { class: "provider-tag" }, tagName)) : undefined;
-    const status = h("span", { class: "status", role: "status" });
+    const status = statusLabel();
     const timer = sessionTimer();
     const note = h("span", { class: "provider-card-note" });
     const quickInput = h("input", {
       type: "checkbox", role: "switch", "data-quick-start": true, "data-provider-quick": server.id,
     });
-    const power = h("button", {
-      type: "button", class: "power catalog-power", role: "switch", "aria-checked": "false", "aria-labelledby": `provider-${server.id}-name`,
-      "data-provider-power": server.id,
-    }, icon("power"));
+    const power = powerButton({ labelledBy: `provider-${server.id}-name`, attributes: { "data-provider-power": server.id } });
     const powerTip = h("span", { class: "tip provider-power" }, power);
     const { root, link, quick: quickLabel } = card({
       id: `provider-${server.id}`,
@@ -1413,14 +1420,6 @@ export function mountProviders(host: ProvidersHost) {
     draft.keyMode = "confirm";
     render();
   });
-  confirmKey.addEventListener("click", event => {
-    const target = event.target as Element;
-    if (target.closest("[data-confirm-key]")) void forgetKey();
-    if (target.closest("[data-keep-key]") && draft) {
-      draft.keyMode = "saved";
-      render();
-    }
-  });
   port.addEventListener("input", () => {
     if (!draft) return;
     draft.server.port = port.valueAsNumber;
@@ -1489,14 +1488,6 @@ export function mountProviders(host: ProvidersHost) {
     if (!draft) return;
     draft.deleting = true;
     render();
-  });
-  deleteConfirm.addEventListener("click", event => {
-    const target = event.target as Element;
-    if (target.closest("[data-confirm-delete]")) void removeServer();
-    if (target.closest("[data-keep-server]") && draft) {
-      draft.deleting = false;
-      render();
-    }
   });
   save.addEventListener("click", () => void saveDraft());
 

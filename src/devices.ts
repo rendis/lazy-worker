@@ -19,6 +19,7 @@ import { anyIcon } from "./cards";
 import { collapse, disclosure, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
 import { enterNode, fadeText, only, reducedMotion, setHidden } from "./motion";
 import { tabset, type TabSpec } from "./tabs";
+import { actionButton, confirmInline, copyButton, infoTip, powerButton, statusLabel, iconButton as iconButtonOf, notice, settingRow as settingRowOf, switchControl, textField, withReason } from "./ui";
 import { mountWindow } from "./windows";
 import { connectVisual, resultPanel } from "./success";
 import { isLinkError, isRefusal, refusal, type Session } from "./remote";
@@ -59,7 +60,6 @@ const toolPoll = 2000;
 /** How often the session of an open device is read again, in milliseconds. It tells what the device allows and whether its shell is on. */
 const sessionPoll = 5000;
 /** How long the confirmation of a copied command shows, in milliseconds. */
-const copiedFor = 1400;
 /** How often the actions of an open device are read, in milliseconds. */
 const actionPoll = 5000;
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
@@ -427,42 +427,20 @@ export function mountDevices(host: Host) {
     fail: error => host.fail(error),
   });
 
-  /** An icon-only button with its name as a tip. The wrapper carries the tip, so a disabled button can still give a reason. */
+  /** An icon-only button of the library, by its name, its icon and the classes of its place. */
   function iconButton(label: string, name: string, extra = "") {
-    const button = h("button", { type: "button", class: `icon-button ${extra}`.trim(), "aria-label": label }, icon(name));
-    const root = h("span", { class: "tip", "data-tip": label }, button);
-    return {
-      root,
-      button,
-      /** Turns the button off with the reason as its tip, or back on with its name. */
-      disable(reason: string | undefined, name = label): void {
-        const off = reason !== undefined;
-        if (button.disabled !== off) button.disabled = off;
-        setTip(root, reason ?? name);
-      },
-    };
+    return iconButtonOf({ icon: name, label, class: extra || undefined });
   }
 
-  /** A button with an icon and a word, with the API of `iconButton`: its wrapper carries the reason when it is off. */
+  /** An action button with an icon and a word, in a tip that says why while it is off (`withReason`). */
   function labelButton(label: string, name: string, extra = "") {
     const word = h("span", {}, label);
-    const button = h("button", { type: "button", class: `add-device-button ${extra}`.trim() }, icon(name), word);
-    const root = h("span", { class: "tip", "data-tip": label }, button);
-    return {
-      root,
-      button,
-      word,
-      disable(reason: string | undefined, name = label): void {
-        const off = reason !== undefined;
-        if (button.disabled !== off) button.disabled = off;
-        setTip(root, reason ?? name);
-      },
-    };
+    return { ...withReason(actionButton({ icon: name, label: word, class: extra || undefined }), label), word };
   }
 
-  /** The mailbox button of a row, with the count of what is new. With `word`, it is a pill with that word and no count of its own. */
-  function mailboxButton(word?: string) {
-    const base = word ? labelButton(word, "mail", "device-pill mailbox-button") : iconButton(t("mailbox"), "mail", "outlined mailbox-button");
+  /** The mailbox button of a row, with the count of what is new. */
+  function mailboxButton() {
+    const base = iconButton(t("mailbox"), "mail", "outlined mailbox-button");
     const count = h("span", { class: "mailbox-count", "aria-hidden": "true", hidden: true });
     base.button.append(count);
     base.button.setAttribute("aria-haspopup", "dialog");
@@ -541,7 +519,7 @@ export function mountDevices(host: Host) {
 
   /** A search field for the header line of a tab. `onChange` runs as the user types and when the field is cleared. */
   function searchField(label: Message, onChange: () => void) {
-    const input = h("input", { class: "field", type: "text", autocomplete: "off", spellcheck: "false" });
+    const input = textField({}) as HTMLInputElement;
     const clear = iconButton(t("clearSearch"), "x");
     clear.root.hidden = true;
     const root = h("div", { class: "tab-search" }, icon("search"), input, clear.root);
@@ -746,13 +724,12 @@ export function mountDevices(host: Host) {
       schedule.button.setAttribute("aria-haspopup", "dialog");
       const remove = !device && iconButton(fill(t("deleteAction"), { action: action.name }), "trash-2");
       const run = appOpenButton();
-      const confirm = remove && h("div", { class: "device-confirm", hidden: true });
-      const buttons = remove && confirmButtons(t("deleteActionAccept"), () => { void deleteAction(latest); }, () => {
+      const buttons = remove && confirmAsk(t("deleteActionConfirm"), t("deleteActionAccept"), () => { void deleteAction(latest); }, () => {
         confirming = undefined;
         render();
         remove.button.focus();
       });
-      if (confirm && buttons) confirm.append(h("span", { class: "setting-note" }, t("deleteActionConfirm")), buttons.accept.root, buttons.cancel.root);
+      const confirm = buttons && buttons.root;
       const controls = h("div", { class: "device-end" },
         edit && edit.root, schedule.root, remove && remove.root, confirm, run.root);
       const root = h("div", { class: "device-row" },
@@ -765,7 +742,7 @@ export function mountDevices(host: Host) {
         remove.button.addEventListener("click", () => {
           confirming = `action:${latest.id}`;
           render();
-          buttons.cancel.button.focus();
+          buttons.no.focus();
         });
       }
       return {
@@ -836,12 +813,9 @@ export function mountDevices(host: Host) {
     await refresh();
   }
 
-  function confirmButtons(yesLabel: string, yes: () => void, no: () => void) {
-    const accept = iconButton(yesLabel, "check", "danger");
-    const cancel = iconButton(t("cancel"), "x");
-    accept.button.addEventListener("click", yes);
-    cancel.button.addEventListener("click", no);
-    return { accept, cancel };
+  /** The one question of a row that asks before it acts, hidden until the row shows it (`confirmInline`). */
+  function confirmAsk(question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, noLabel?: string) {
+    return confirmInline({ question, yes: yesLabel, no: noLabel, onYes: yes, onNo: no, hidden: true });
   }
 
   /** Ends the shell of a device now. */
@@ -881,13 +855,13 @@ export function mountDevices(host: Host) {
   function controllerRow(controller: Controller): Row<Controller> {
     let current = controller;
     const detail = h("span", { class: "setting-note" });
-    const shellConfirm = confirmButtons(t("shellTurnOff"), () => { void revokeShell(current); }, () => {
+    const shellConfirm = confirmAsk(t("shellOffConfirm"), t("shellTurnOff"), () => { void revokeShell(current); }, () => {
       confirming = undefined;
       render();
       shellChip?.focus();
     });
     let shellChip: HTMLButtonElement | undefined;
-    const filesConfirm = confirmButtons(t("filesTurnOff"), () => { void revokeFiles(current); }, () => {
+    const filesConfirm = confirmAsk(t("filesOffConfirm"), t("filesTurnOff"), () => { void revokeFiles(current); }, () => {
       confirming = undefined;
       render();
       filesChip?.focus();
@@ -895,7 +869,8 @@ export function mountDevices(host: Host) {
     let filesChip: HTMLButtonElement | undefined;
     // A level without the mailbox deletes what waits for that device, so the row asks first when something does.
     let waiting: AccessLevel | undefined;
-    const mailboxConfirm = confirmButtons(t("mailboxTurnOff"), () => {
+    const mailboxOffText = h("span");
+    const mailboxConfirm = confirmAsk(mailboxOffText, t("mailboxTurnOff"), () => {
       confirming = undefined;
       const level = waiting;
       waiting = undefined;
@@ -905,16 +880,14 @@ export function mountDevices(host: Host) {
       waiting = undefined;
       render();
       level.group.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
-    });
-    mailboxConfirm.cancel.root.dataset.tip = t("mailboxKeep");
-    mailboxConfirm.cancel.button.setAttribute("aria-label", t("mailboxKeep"));
+    }, t("mailboxKeep"));
     /** Applies a level, or asks first when it ends a mailbox that holds something. */
     const apply = (next: AccessLevel): Promise<void> => {
       if (current.permissions.mailbox && !levelAllows(next, "mailbox") && (mailboxOf({ peer: current.id })?.pending ?? 0) > 0) {
         waiting = next;
         confirming = `mailbox:${current.id}`;
         render();
-        mailboxConfirm.cancel.button.focus();
+        mailboxConfirm.no.focus();
         return Promise.resolve();
       }
       return setPermissions(current, next, current.permissions.screen);
@@ -947,7 +920,7 @@ export function mountDevices(host: Host) {
           // Turning the shell or the files off asks first, in the row.
           confirming = `${permission.id}:${current.id}`;
           render();
-          (permission.id === "shell" ? shellConfirm : filesConfirm).cancel.button.focus();
+          (permission.id === "shell" ? shellConfirm : filesConfirm).no.focus();
         } else if (permission.id === "shell") {
           shells.open({ id: current.id, name: current.name }, chip);
         } else {
@@ -961,24 +934,19 @@ export function mountDevices(host: Host) {
     const mailbox = mailboxButton();
     mailbox.button.addEventListener("click", () => host.openMailbox({ peer: current.id }, current.name, null, mailbox.button));
     const remove = iconButton(fill(t("removeController"), { device: controller.name }), "user-minus");
-    const { accept, cancel } = confirmButtons(t("removeAccess"), () => { void removeController(current); }, () => {
+    const removeAsk = confirmAsk(t("removeConfirm"), t("removeAccess"), () => { void removeController(current); }, () => {
       confirming = undefined;
       render();
       remove.button.focus();
     });
-    const confirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("removeConfirm")), accept.root, cancel.root);
-    const offConfirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("shellOffConfirm")), shellConfirm.accept.root, shellConfirm.cancel.root);
-    const filesOffConfirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("filesOffConfirm")), filesConfirm.accept.root, filesConfirm.cancel.root);
-    const mailboxOffText = h("span", { class: "setting-note" });
-    const mailboxOffConfirm = h("div", { class: "device-confirm", hidden: true },
-      mailboxOffText, mailboxConfirm.accept.root, mailboxConfirm.cancel.root);
+    const confirm = removeAsk.root;
+    const offConfirm = shellConfirm.root;
+    const filesOffConfirm = filesConfirm.root;
+    const mailboxOffConfirm = mailboxConfirm.root;
     remove.button.addEventListener("click", () => {
       confirming = current.id;
       render();
-      cancel.button.focus();
+      removeAsk.no.focus();
     });
     const text = h("div", { class: "device-row-text" }, oneLine(h("strong", {}, controller.name)), detail);
     const root = h("div", { class: "device-row controller-row" },
@@ -1082,11 +1050,11 @@ export function mountDevices(host: Host) {
 
   function settingRow(name: string, label: Message, ...end: Child[]) {
     const text = h("span", { class: "setting-label" }, t(label));
-    return { text, root: h("div", { class: "setting-row" }, icon(name), text, h("div", { class: "device-end" }, ...end)) };
+    return { text, root: settingRowOf({ icon: name, label: text, control: h("div", { class: "device-end" }, ...end) }) };
   }
 
   function thisDeviceBody() {
-    const accessInfo = h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info"));
+    const accessInfo = infoTip();
     const accessLabel = h("span", { class: "setting-label" }, t("remoteAccess"), " ", accessInfo);
     const warnIcon = h("span", { class: "access-icon", "data-kind": "warn" }, icon("triangle-alert"));
     const okIcon = h("span", { class: "access-icon", "data-kind": "ok" }, icon("check"));
@@ -1095,53 +1063,54 @@ export function mountDevices(host: Host) {
     // After Cut all access, Remote Login may stay on. The note says so, and the button opens Sharing settings.
     const cutNote = h("p", { class: "setting-note access-note", role: "status", hidden: true }, bind(h("span"), "cutAllRemoteLoginOn"));
     const enableLabel = h("span", {}, t("remoteAccessEnable"));
-    const enable = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("power"), enableLabel);
+    const enable = actionButton({ tone: "primary", attributes: { "data-attention": "" }, icon: "power", label: enableLabel });
     // Each way to change remote access says in its tip what it does.
     const enableTip = h("span", { class: "tip" }, enable);
     const sharing = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
     // Remote access turns off with one clear button, which asks first in the row.
     const disableLabel = bind(h("span"), "remoteAccessDisable");
-    const disable = h("button", { type: "button", class: "access-action outline" }, icon("power"), disableLabel);
+    const disable = actionButton({ icon: "power", label: disableLabel });
     const passwords = { root: h("span", { class: "tip" }, disable), button: disable };
-    const passwordButtons = confirmButtons(t("remoteAccessDisableAccept"), () => { void disableAccess(); }, () => {
+    const passwordAsk = confirmAsk(bind(h("span"), "remoteAccessDisableConfirm"), t("remoteAccessDisableAccept"), () => { void disableAccess(); }, () => {
       confirming = undefined;
       render();
       passwords.button.focus();
     });
-    const passwordConfirm = h("div", { class: "device-confirm", hidden: true },
-      bind(h("span", { class: "setting-note" }), "remoteAccessDisableConfirm"), passwordButtons.accept.root, passwordButtons.cancel.root);
+    const passwordConfirm = passwordAsk.root;
+    const accessText = h("div", { class: "access-text" }, accessLabel, accessNote, cutNote);
     const access = {
-      root: h("div", { class: "setting-row device-access" },
-        icon("shield-check"),
-        h("div", { class: "access-text" }, accessLabel, accessNote, cutNote),
-        h("div", { class: "device-end" }, enableTip, sharing.root, passwords.root, passwordConfirm)),
+      root: settingRowOf({
+        icon: "shield-check", label: accessText, plain: true, class: "device-access",
+        control: h("div", { class: "device-end" }, enableTip, sharing.root, passwords.root, passwordConfirm),
+      }),
     };
     enable.addEventListener("click", () => { void enableAccess(enable); });
     sharing.button.addEventListener("click", () => { void openSharing(); });
     passwords.button.addEventListener("click", () => {
       confirming = "passwords";
       render();
-      passwordButtons.cancel.button.focus();
+      passwordAsk.no.focus();
     });
-    const screenInfo = h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info"));
+    const screenInfo = infoTip();
     const screenLabel = h("span", { class: "setting-label" }, t("screenSharing"), " ", screenInfo);
     const screenWarn = h("span", { class: "access-icon", "data-kind": "warn" }, icon("triangle-alert"));
     const screenOk = h("span", { class: "access-icon", "data-kind": "ok" }, icon("check"));
     const screenMessage = h("span", {});
     const screenNote = h("p", { class: "setting-note access-note" }, screenWarn, screenOk, screenMessage);
     const screenEnableLabel = h("span", {}, t("screenSharingEnable"));
-    const screenEnable = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("power"), screenEnableLabel);
+    const screenEnable = actionButton({ tone: "primary", attributes: { "data-attention": "" }, icon: "power", label: screenEnableLabel });
     const screenSettings = iconButton(t("openSharingSettings"), "square-arrow-out-up-right", "outlined");
     // Right after Screen Sharing turns on, one button lets the device that controls this one open it.
     // With more than one such device, it leads to their list, where the person picks.
     const screenAllowLabel = h("span", { class: "screen-allow-label" });
-    const screenAllow = h("button", { type: "button", class: "access-action screen-allow", "data-attention": "" }, icon("monitor"), screenAllowLabel);
+    const screenAllow = actionButton({ tone: "primary", class: "screen-allow", attributes: { "data-attention": "" }, icon: "monitor", label: screenAllowLabel });
     const screenAllowTip = h("span", { class: "tip screen-allow-tip", hidden: true }, screenAllow);
     let screenFor: Controller | undefined;
-    const screenRow = h("div", { class: "setting-row device-access" },
-      icon("monitor"),
-      h("div", { class: "access-text" }, screenLabel, screenNote),
-      h("div", { class: "device-end" }, screenEnable, screenAllowTip, screenSettings.root));
+    const screenText = h("div", { class: "access-text" }, screenLabel, screenNote);
+    const screenRow = settingRowOf({
+      icon: "monitor", label: screenText, plain: true, class: "device-access",
+      control: h("div", { class: "device-end" }, screenEnable, screenAllowTip, screenSettings.root),
+    });
     screenEnable.addEventListener("click", () => { void enableScreen(screenEnable); });
     screenAllow.addEventListener("click", () => {
       offerScreen = false;
@@ -1159,9 +1128,8 @@ export function mountDevices(host: Host) {
     const pairingState = h("p", { class: "setting-note pairing-state" }, pairingLink);
     pairingLink.addEventListener("click", () => tabs.select("who", true));
     // Allow control, at the top of the view, opens the window. This row says how many devices are paired.
-    const pairingRow = h("div", { class: "setting-row device-access" },
-      icon("lock-keyhole"),
-      h("div", { class: "access-text" }, pairingLabel, pairingState));
+    const pairingText = h("div", { class: "access-text" }, pairingLabel, pairingState);
+    const pairingRow = settingRowOf({ icon: "lock-keyhole", label: pairingText, plain: true, class: "device-access" });
 
     const socketNote = note();
     const controllerRows = h("div", { class: "device-rows" });
@@ -1186,29 +1154,33 @@ export function mountDevices(host: Host) {
     // place that turns it on, and their rows dim and take no input, so nothing reads as active.
     const pausedText = bind(h("span", {}), "controllersPaused");
     const pausedLabel = bind(h("span", {}), "controllersPausedGo");
-    const pausedGo = h("button", { type: "button", class: "access-action" }, icon("power"), pausedLabel);
+    const pausedGo = actionButton({ tone: "primary", icon: "power", label: pausedLabel });
     pausedGo.addEventListener("click", () => revealAccess?.());
-    const pausedBox = collapse(h("div", { class: "controllers-paused notice-wash", "data-tone": "warning" }, icon("lock-keyhole"), pausedText, pausedGo));
+    const pausedBox = collapse(notice({ icon: "lock-keyhole", text: pausedText, tone: "warning", class: "controllers-paused", action: pausedGo }));
     const controllersBody = tabBody(pausedBox.root, controllerRows);
     let logDrawn = -1;
 
     const cutLabel = h("span", { class: "setting-label" }, t("cutAll"));
-    const cutButton = h("button", { type: "button", class: "setting-row device-cut" }, icon("hand"), cutLabel);
+    const cutButton = settingRowOf({ icon: "hand", label: cutLabel, as: "button", class: "device-cut" }) as HTMLButtonElement;
     const cutTip = h("span", { class: "tip device-cut-tip" }, cutButton);
     const cutCancelAction = () => {
       confirming = undefined;
       render();
       cutButton.focus();
     };
-    const cutButtons = confirmButtons(t("cutAll"), () => { void cutAll(); }, cutCancelAction);
-    const cutAsk = settingRow("hand", "cutConfirm", cutButtons.accept.root, cutButtons.cancel.root);
-    cutAsk.root.classList.add("device-cut-confirm");
-    cutAsk.root.hidden = true;
+    const cutButtons = confirmAsk(t("cutConfirm"), t("cutAll"), () => { void cutAll(); }, cutCancelAction);
+    cutButtons.question.classList.add("setting-label");
+    const cutAsk = {
+      root: settingRowOf({
+        icon: "hand", label: cutButtons.question, plain: true, class: "device-cut-confirm", attributes: { hidden: true },
+        control: h("div", { class: "device-end" }, cutButtons.yes, cutButtons.no),
+      }),
+    };
     const cut = h("div", { class: "device-cut-box" }, cutTip, cutAsk.root);
     cutButton.addEventListener("click", () => {
       confirming = "cut";
       render();
-      cutButtons.cancel.button.focus();
+      cutButtons.no.focus();
     });
 
     // The warnings and the note of the socket are alerts, so they stay above the tabs whichever tab shows.
@@ -1614,7 +1586,7 @@ export function mountDevices(host: Host) {
   /** A line of a window: an icon, a label that follows the language, and the control at the end. */
   function overlayRow(name: string, label: Message, tag: "div" | "label" = "div", ...end: Child[]) {
     const text = h("span", { class: "setting-label" }, bind(h("span"), label));
-    return { text, root: h(tag, { class: "setting-row" }, icon(name), text, h("div", { class: "device-end" }, ...end)) };
+    return { text, root: settingRowOf({ icon: name, label: text, as: tag, control: h("div", { class: "device-end" }, ...end) }) };
   }
 
   /** A text field that keeps only what its alphabet allows as the user types, and the caret where it was. */
@@ -1674,9 +1646,7 @@ export function mountDevices(host: Host) {
     },
   }, otherRows);
   const othersToggleRow = collapse(others.trigger).root;
-  const addressField = h("input", {
-    class: "field", type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", inputmode: "url",
-  });
+  const addressField = (textField({ attributes: { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", inputmode: "url" } }) as HTMLInputElement);
   bind(addressField, "addAddressPlaceholder", "placeholder");
   bind(addressField, "addAddressLabel", "aria-label");
   const addressNext = iconButton(t("continue"), "arrow-right", "confirm");
@@ -1684,7 +1654,7 @@ export function mountDevices(host: Host) {
   addressNext.button.type = "submit";
   const addressError = note(true);
   const addressForm = h("form", { class: "pair-form", novalidate: true },
-    h("div", { class: "setting-row" }, icon("network"), addressField, h("div", { class: "device-end" }, addressNext.root)),
+    settingRowOf({ icon: "network", label: addressField, plain: true, control: h("div", { class: "device-end" }, addressNext.root) }),
     addressError.root,
     bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
   const chooseStep = h("div", { class: "pair-step" },
@@ -1694,10 +1664,8 @@ export function mountDevices(host: Host) {
 
   const summaryName = h("strong");
   const summaryWhere = h("span", { class: "setting-note" });
-  const accountField = h("input", {
-    class: "field pair-field", type: "text", autocomplete: "username", autocapitalize: "off", spellcheck: "false", maxlength: "32",
-  });
-  const accountInfo = h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info"));
+  const accountField = (textField({ class: "pair-field", attributes: { type: "text", autocomplete: "username", autocapitalize: "off", spellcheck: "false", maxlength: "32" } }) as HTMLInputElement);
+  const accountInfo = infoTip();
   // The account that an open pairing window announced is shown as text, with a lock, and cannot be changed.
   const accountFixedName = h("span", { class: "pair-account-name" });
   const accountFixed = h("span", { class: "tip pair-account-fixed", tabindex: "0", hidden: true },
@@ -1710,13 +1678,10 @@ export function mountDevices(host: Host) {
   const account = overlayRow("user-round", "addAccount", "label", accountField, accountFixed);
   account.text.append(" ", accountInfo);
   const accountError = note(true);
-  const codeField = h("input", {
-    class: "field pair-code-field", type: "text", inputmode: "numeric", autocomplete: "one-time-code", spellcheck: "false",
-    placeholder: "000 000", "aria-describedby": "pair-code-hint",
-  });
+  const codeField = (textField({ class: "pair-code-field", attributes: { type: "text", inputmode: "numeric", autocomplete: "one-time-code", spellcheck: "false", placeholder: "000 000", "aria-describedby": "pair-code-hint" } }) as HTMLInputElement);
   const code = overlayRow("key-round", "addCode", "label", codeField);
   const pairLabel = h("span");
-  const pairButton = h("button", { type: "submit", class: "access-action" }, icon("link"), pairLabel);
+  const pairButton = actionButton({ type: "submit", tone: "primary", icon: "link", label: pairLabel });
   const pairError = note(true);
   pairError.root.setAttribute("aria-live", "polite");
   const pairStep = h("form", { class: "pair-step pair-form", novalidate: true },
@@ -1726,7 +1691,7 @@ export function mountDevices(host: Host) {
     pairError.root,
     h("div", { class: "guide-actions" }, pairButton));
   // The end of a pairing that worked: the two devices connect, and the window closes by itself after a moment.
-  const addDone = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
+  const addDone = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "pairDone") });
   const addResult = resultPanel({ visual: connectVisual(), actions: [addDone], closeAfter: RESULT_CLOSE, close: () => addOverlay.close() });
   const doneStep = h("div", { class: "pair-step pair-result" }, addResult.root);
   addBody.append(chooseStep, pairStep, doneStep);
@@ -2061,7 +2026,7 @@ export function mountDevices(host: Host) {
   pairLevel.group.setAttribute("aria-describedby", levelHint.id);
   const levelRow = h("div", { class: "pair-permission pair-level" },
     // The choice takes its own line under its label, so its three words keep their room in the narrow window.
-    h("div", { class: "setting-row" }, icon("shield"), bind(h("span", { class: "setting-label" }), "levelLabel")),
+    settingRowOf({ icon: "shield", label: bind(h("span"), "levelLabel") }),
     pairLevel.group, levelHint);
   function renderPairLevel(): void {
     const level = pairingLevel();
@@ -2070,13 +2035,14 @@ export function mountDevices(host: Host) {
   }
 
   function permissionSwitch(iconName: string, label: Message, hint: Message) {
-    const input = h("input", { type: "checkbox", switch: true, role: "switch" });
+    const toggle = switchControl();
+    const input = toggle.input;
     input.checked = grant.screen;
     input.addEventListener("change", () => {
       grant.screen = input.checked;
       applyGrant();
     });
-    const row = overlayRow(iconName, label, "label", h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" })));
+    const row = overlayRow(iconName, label, "label", toggle.root);
     // The sentence sits under the switch, so the choice is made with it in view.
     const sentence = bind(h("p", { class: "setting-note pair-permission-hint" }), hint);
     input.setAttribute("aria-describedby", "pair-permission-screen");
@@ -2085,7 +2051,7 @@ export function mountDevices(host: Host) {
   }
   const screenSwitch = permissionSwitch("monitor", "permScreen", "permScreenHint");
   const openLabel = h("span");
-  const openButton = h("button", { type: "button", class: "access-action" }, icon("lock-keyhole-open"), openLabel);
+  const openButton = actionButton({ tone: "primary", icon: "lock-keyhole-open", label: openLabel });
   const openError = note(true);
   // Allow control opens the window at once. While it opens, this step is a loader in the middle of the window; when
   // it could not open, it says so with a way to try again.
@@ -2107,7 +2073,7 @@ export function mountDevices(host: Host) {
   const timeText = h("span", { class: "pair-time" });
   const attemptsText = h("dd");
   const closeLabel = h("span");
-  const closePairingButton = h("button", { type: "button", class: "access-action" }, icon("hand"), closeLabel);
+  const closePairingButton = actionButton({ tone: "primary", icon: "hand", label: closeLabel });
   const fact = (label: Message, ...value: Child[]) => [bind(h("dt"), label), ...value];
   const openStage = h("div", { class: "pair-step" },
     h("div", { class: "pair-code-box" },
@@ -2121,7 +2087,7 @@ export function mountDevices(host: Host) {
   closePairingButton.classList.add("header-action");
   pairClose.before(closePairingButton);
 
-  const doneButton = h("button", { type: "button", class: "access-action" }, icon("check"), bind(h("span"), "pairDone"));
+  const doneButton = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "pairDone") });
   // A pairing that worked shows the two devices connect and closes by itself. One that ended without a device stays.
   const pairResult = resultPanel({ visual: connectVisual(), actions: [doneButton], closeAfter: RESULT_CLOSE, close: () => pairOverlay.close() });
   /** The outcome the result shows now, so a new render does not play it again. */
@@ -2453,10 +2419,8 @@ export function mountDevices(host: Host) {
   function toolRow(device: { id: string; name: string }, tool: RemoteTool): Row<RemoteTool> {
     const definition = tools.find(({ id }) => id === tool.id)!;
     const name = t(definition.title);
-    const status = h("span", { class: "status" });
-    const power = h("button", {
-      type: "button", class: "power catalog-power", role: "switch", "aria-label": name, "aria-checked": "false",
-    }, icon("power"));
+    const status = statusLabel();
+    const power = powerButton({ label: name });
     const tip = h("span", { class: "tip" }, power);
     const root = h("div", { class: "device-row" },
       h("span", { class: "tool-name" }, icon(definition.icon), h("strong", {}, name)), status, tip);
@@ -2752,9 +2716,7 @@ export function mountDevices(host: Host) {
 
   /** The round button that opens an application. It turns into a spinner while the device opens it. */
   function appOpenButton() {
-    const button = h("button", { type: "button", class: "round-button" },
-      h("span", { class: "play-idle" }, icon("play")), h("span", { class: "play-busy" }, icon("refresh-cw")));
-    const root = h("span", { class: "tip" }, button);
+    const { button, root } = iconButtonOf({ icon: h("span", { class: "play-icons" }, icon("play"), icon("refresh-cw")), label: t("open"), class: "outlined play-button" });
     return {
       root,
       button,
@@ -2871,8 +2833,9 @@ export function mountDevices(host: Host) {
   function windowRow(device: { id: string }, app: RemoteApp): WindowRow {
     const state = h("span", { class: "device-state" });
     const open = appOpenButton();
-    const pin = h("button", { type: "button", class: "icon-button outlined pin-button" }, icon("pin"));
-    const pinTip = h("span", { class: "tip" }, pin);
+    const pinControl = iconButtonOf({ icon: "pin", label: "", class: "outlined pin-button" });
+    const pin = pinControl.button;
+    const pinTip = pinControl.root;
     const root = h("li", { class: "apps-row" },
       appIcon(device.id, app), h("div", { class: "device-row-text" }, oneLine(h("strong", {}, app.name))), state, pinTip, open.root);
     let latest = app;
@@ -3047,7 +3010,6 @@ export function mountDevices(host: Host) {
    */
   function shareTab(device: RemoteDevice) {
     let latest = device;
-    const ownSwitch = (input: HTMLInputElement) => h("span", { class: "switch" }, input, h("span", { "aria-hidden": "true" }));
 
     const summary = h("strong");
     const summaryRow = h("div", { class: "device-row" },
@@ -3055,18 +3017,20 @@ export function mountDevices(host: Host) {
       h("div", { class: "device-row-text" }, summary, bind(h("span", { class: "setting-note" }), "hubShareEverythingNote")));
 
 
-    const passInput = h("input", { type: "checkbox", switch: true, role: "switch" });
+    const passSwitch = switchControl();
+    const passInput = passSwitch.input;
     bind(passInput, "hubSharePassThrough", "aria-label");
     passInput.addEventListener("change", () => void saveShare(latest.id, { ...latest.share, noPassThrough: !passInput.checked }));
     const passRow = h("label", { class: "device-row" },
       h("span", { class: "action-icon" }, icon("server")),
       h("div", { class: "device-row-text" }, bind(h("strong"), "hubSharePassThrough"), bind(h("span", { class: "setting-note" }), "hubSharePassThroughNote")),
-      h("div", { class: "device-end" }, ownSwitch(passInput)));
+      h("div", { class: "device-end" }, passSwitch.root));
 
     type ServerItem = { id: string; name: string; icon: string };
     const serverHost = h("div", {});
     const serverList = list<ServerItem>(serverHost, server => JSON.stringify([server.name, server.icon]), server => {
-      const input = h("input", { type: "checkbox", switch: true, role: "switch", "aria-label": server.name });
+      const toggle = switchControl({ attributes: { "aria-label": server.name } });
+      const input = toggle.input;
       input.addEventListener("change", () => {
         const kept = (latest.share.noProviders ?? []).filter(id => id !== server.id);
         if (!input.checked) kept.push(server.id);
@@ -3076,7 +3040,7 @@ export function mountDevices(host: Host) {
         root: h("label", { class: "device-row share-server-row" },
           h("span", { class: "action-icon" }, anyIcon(server.icon)),
           h("div", { class: "device-row-text" }, h("strong", {}, server.name)),
-          h("div", { class: "device-end" }, ownSwitch(input))),
+          h("div", { class: "device-end" }, toggle.root)),
         update(): void {
           input.checked = !latest.share.noProviders?.includes(server.id);
         },
@@ -3087,7 +3051,8 @@ export function mountDevices(host: Host) {
     const bridgedHost = h("div", {});
     const bridgedList = list<BridgeChoice & { id: string }>(bridgedHost, choice => JSON.stringify([host.language(), choice.name, choice.device, choice.title, choice.icon]), choice => {
       const title = choice.title ?? t("hubSharePassThrough");
-      const input = h("input", { type: "checkbox", switch: true, role: "switch", "aria-label": title });
+      const toggle = switchControl({ attributes: { "aria-label": title } });
+      const input = toggle.input;
       input.addEventListener("change", () => {
         const kept = (latest.share.noBridged ?? []).filter(name => name !== choice.name);
         if (!input.checked) kept.push(choice.name);
@@ -3097,7 +3062,7 @@ export function mountDevices(host: Host) {
         root: h("label", { class: "device-row share-server-row" },
           h("span", { class: "action-icon" }, anyIcon(choice.icon)),
           h("div", { class: "device-row-text" }, h("strong", {}, title), h("span", { class: "setting-note" }, fill(t("hubShareFromDevice"), { device: choice.device }))),
-          h("div", { class: "device-end" }, ownSwitch(input))),
+          h("div", { class: "device-end" }, toggle.root)),
         update(): void {
           input.checked = !latest.share.noBridged?.includes(choice.name);
         },
@@ -3109,7 +3074,7 @@ export function mountDevices(host: Host) {
     }, passRow, serverHost, noServers, bridgedHost);
 
     const status = h("span", { class: "section-summary share-status", role: "status" });
-    const tip = bind(bind(h("span", { class: "tip option-info", tabindex: "0", role: "img" }, icon("info")), "hubShareTip", "data-tip"), "hubShareTip", "aria-label");
+    const tip = bind(bind(infoTip(), "hubShareTip", "data-tip"), "hubShareTip", "aria-label");
     const head = h("div", { class: "tab-head" }, h("span", { class: "share-title" }, bind(h("span", { class: "setting-label" }), "hubShareTitle"), tip), status);
     const body = tabBody(h("div", { class: "device-rows" }, summaryRow, customize.trigger, customize.root));
 
@@ -3149,26 +3114,20 @@ export function mountDevices(host: Host) {
 
     const shellNote = h("span", { class: "setting-note" });
     const terminal = iconButton(t("openTerminalDefault"), "terminal", "outlined");
-    const copy = iconButton(t("copyShellCommand"), "copy", "outlined");
-    const copied = h("span", { class: "copy-confirm", role: "status" });
-    let copiedTimer: number | undefined;
+    const copyMade = copyButton({
+      label: t("copyShellCommand"), class: "outlined", copied: t("shellCommandCopied"),
+      // The app writes the pasteboard. The webview loses the click after an awaited call, so it could not.
+      copy: () => desktop.copyShellCommand(latest.id), onError: error => host.fail(error),
+    });
+    const copy = copyMade;
     terminal.button.addEventListener("click", () => {
       void desktop.openShell(latest.id).catch(error => host.fail(error));
-    });
-    copy.button.addEventListener("click", () => {
-      // The app writes the pasteboard. The webview loses the click after an awaited call, so it could not.
-      void desktop.copyShellCommand(latest.id).then(() => {
-        setText(copied, t("shellCommandCopied"));
-        copied.setAttribute("data-show", "");
-        window.clearTimeout(copiedTimer);
-        copiedTimer = window.setTimeout(() => copied.removeAttribute("data-show"), copiedFor);
-      }).catch(error => host.fail(error));
     });
     // Each way into the other device is one row. A new way is another row in this list.
     const terminalRow = h("div", { class: "device-row" },
       h("span", { class: "action-icon" }, icon("square-terminal")),
       h("div", { class: "device-row-text" }, h("strong", {}, t("connectTerminal")), shellNote),
-      h("div", { class: "device-end shell-buttons" }, copied, terminal.root, copy.root));
+      h("div", { class: "device-end" }, terminal.root, copy.root));
     const screenState = h("span", { class: "setting-note" });
     const screen = iconButton(t("openScreenTip"), "monitor-up", "outlined");
     screen.button.addEventListener("click", () => {
@@ -3310,21 +3269,20 @@ export function mountDevices(host: Host) {
     const entry = item.data as DevicesOverview["leaving"][number];
     const state = h("span", { class: "device-state device-pending" }, t("leavingState"));
     // When the access goes on both, and what to do to stop waiting.
-    const info = h("span", { class: "tip option-info", tabindex: "0", role: "img", "aria-label": t("leavingTip"), "data-tip": t("leavingTip") }, icon("info"));
+    const info = infoTip({ text: t("leavingTip") });
     const undo = iconButton(t("leavingUndo"), "rotate-ccw", "outlined");
     const drop = iconButton(t("leavingDrop"), "user-minus");
-    const { accept, cancel } = confirmButtons(t("leavingDrop"), () => void dropLeaving(entry), () => {
+    const dropAsk = confirmAsk(t("leavingDropConfirm"), t("leavingDrop"), () => void dropLeaving(entry), () => {
       confirming = undefined;
       render();
       drop.button.focus();
     });
-    const confirm = h("div", { class: "device-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("leavingDropConfirm")), accept.root, cancel.root);
+    const confirm = dropAsk.root;
     undo.button.addEventListener("click", () => void undoLeaving(entry));
     drop.button.addEventListener("click", () => {
       confirming = `drop:${entry.id}`;
       render();
-      cancel.button.focus();
+      dropAsk.no.focus();
     });
     const head = h("div", { class: "device-head" },
       kindTile(item.kind),
@@ -3378,12 +3336,8 @@ export function mountDevices(host: Host) {
     const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     const forget = iconButton(t("forgetDevice"), "user-minus");
-    // The three ways into a device sit on its card as pills: Screen and Files do what their rows in Connect do, and
-    // Message opens the mailbox. They read `connectState`, so a row and its pill always say the same.
-    const mailbox = mailboxButton(t("pillMessage"));
-    const pillScreen = labelButton(t("connectScreen"), "monitor", "device-pill");
-    const pillFiles = labelButton(t("connectFiles"), "folder", "device-pill");
-    const pills = h("div", { class: "device-pills" }, pillScreen.root, pillFiles.root, mailbox.root);
+    // Screen and Files are rows of the Connect tab, and the mailbox is in the actions bar of the open device.
+    const mailbox = mailboxButton();
     // What is new in the mailbox shows on the card as a count on the tile.
     const unread = h("span", { class: "device-unread tip", hidden: true });
     const remote = item.self ? undefined : item.data as RemoteDevice;
@@ -3391,22 +3345,16 @@ export function mountDevices(host: Host) {
     mailbox.button.addEventListener("click", () => {
       if (latestRemote) host.openMailbox({ device: latestRemote.id }, latestRemote.name, latestRemote.online === true, mailbox.button);
     });
-    const { accept, cancel } = confirmButtons(t("forgetAccept"), () => { if (remote) void forgetRemote(remote); }, () => {
+    // It says what happens on the other device: its access goes now, or when it is back online.
+    const forgetAsk = confirmAsk(t("forgetConfirm"), t("forgetAccept"), () => { if (remote) void forgetRemote(remote); }, () => {
       confirming = undefined;
       render();
       forget.button.focus();
     });
-    // It says what happens on the other device: its access goes now, or when it is back online.
-    const confirmText = h("span", { class: "setting-note" }, t("forgetConfirm"));
-    const confirm = h("div", { class: "device-confirm", hidden: true }, confirmText, accept.root, cancel.root);
+    const confirmText = forgetAsk.question;
+    const confirm = forgetAsk.root;
     open.button.addEventListener("click", () => {
       if (remote) void desktop.openRemoteWindow(remote.id).catch(error => host.fail(error));
-    });
-    pillScreen.button.addEventListener("click", () => {
-      if (latestRemote) void desktop.openScreen(latestRemote.id).catch(error => host.fail(error));
-    });
-    pillFiles.button.addEventListener("click", () => {
-      if (latestRemote) explorer.open({ id: latestRemote.id, name: latestRemote.name }, pillFiles.button);
     });
     refreshButton.button.addEventListener("click", () => {
       if (remote) void refreshDevice(remote);
@@ -3415,7 +3363,7 @@ export function mountDevices(host: Host) {
       if (!remote) return;
       confirming = `forget:${remote.id}`;
       render();
-      cancel.button.focus();
+      forgetAsk.no.focus();
     });
     const nameTip = oneLine(name);
     // The tip lies above the card's toggle, so a click on the name goes on to it.
@@ -3433,10 +3381,10 @@ export function mountDevices(host: Host) {
       h("span", { class: "device-name" },
         item.self ? h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))) : nameTip,
         sub, !item.self && why),
-      cardEnd, !item.self && pills);
+      cardEnd);
     // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
     // select, so they move to its card.
-    const bar = h("div", { class: "device-actions" }, refreshButton.root, forget.root);
+    const bar = h("div", { class: "device-actions" }, refreshButton.root, mailbox.root, forget.root);
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
     const paneHead = h("div", { class: "pane-head" },
       h("div", { class: "pane-title" },
@@ -3524,11 +3472,7 @@ export function mountDevices(host: Host) {
         setAttribute(refreshButton.button, "aria-busy", String(checking));
         const offline = usable ? undefined : reason ?? t("deviceOfflineTip");
         open.disable(offline, t("openDeviceTip"));
-        // A pill that is off says why in its tip: the device is not reachable, or the way in is off there.
-        const way = connectState(device);
-        pillScreen.disable(offline ?? (way.screenReady ? undefined : way.screenText), t("openScreenTip"));
-        pillFiles.disable(offline ?? (way.filesReady ? undefined : way.filesText), t("openFilesTip"));
-        setHidden(pills, locked);
+        setHidden(mailbox.root, locked);
         setText(open.word, t("openInterface"));
         (content as ReturnType<typeof remoteBody>).update(device);
       },

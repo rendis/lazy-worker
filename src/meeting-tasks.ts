@@ -1,4 +1,5 @@
 import { h, icon, setAttribute, tipped } from "./dom";
+import { iconButton } from "./ui";
 import type { MeetingTask } from "./desktop";
 import type { Message } from "./messages";
 
@@ -38,11 +39,12 @@ export function mountTasks(host: Host) {
     const text = h("input", { class: "doc-task-text", type: "text", maxlength: "600", value: task.text, placeholder: t("docTaskPlaceholder"), "aria-label": t("docTaskText") });
     const owner = h("input", { class: "doc-task-by", type: "text", maxlength: "100", value: task.owner ?? "", placeholder: t("docTaskOwner"), "aria-label": t("docTaskOwner") });
     const due = h("input", { class: "doc-task-by doc-task-due", type: "text", maxlength: "100", value: task.due ?? "", placeholder: t("docTaskDue"), "aria-label": t("docTaskDue") });
-    const remove = h("button", { type: "button", class: "icon-button doc-task-remove", "aria-label": t("docTaskRemove") }, icon("x"));
+    const removeControl = iconButton({ icon: "x", label: t("docTaskRemove"), class: "doc-task-remove" });
+    const remove = removeControl.button;
     const marker = task.sources.length > 0 || task.unsourced
       ? h("sup", { class: "source-marker", "data-sources": task.sources.join(","), ...(task.sources.length === 0 ? { "data-unsourced": "" } : {}) }, task.sources.length > 0 ? String(task.sources.length) : "?")
       : false;
-    const item = h("li", { class: "doc-task", "data-done": String(task.done) }, tipped(check, t("docTaskDone")), text, owner, due, marker || undefined, tipped(remove, t("docTaskRemove")), (task.sources.length > 0 ? host.strip?.(task.sources) : undefined) ?? undefined);
+    const item = h("li", { class: "doc-task", "data-done": String(task.done) }, tipped(check, t("docTaskDone")), text, owner, due, marker || undefined, removeControl.root, (task.sources.length > 0 ? host.strip?.(task.sources) : undefined) ?? undefined);
 
     check.addEventListener("click", () => {
       task.done = !task.done;

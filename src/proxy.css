@@ -67,8 +67,6 @@
 .proxy-card-actions .icon-button { width: 32px; height: 30px; border: 0; }
 .proxy-card-actions .proxy-card-open { grid-area: auto; }
 /* Reopen quits an app: it is outlined, and Open stays the one filled action. */
-.open-button[data-action="reopen"] { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
-.open-button[data-action="reopen"]:hover:enabled { background: var(--track); }
 
 /* Another app: a line of text after the cards, not a card of its own. */
 .proxy-add-card {
@@ -208,9 +206,6 @@
 /* An app that is not installed: an outlined "How to install" in place of a disabled Open. */
 .proxy-install-tip { display: inline-flex; }
 .proxy-install-tip[hidden], .proxy-card-actions > [hidden] { display: none; }
-.install-button { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
-.install-button:hover:enabled { background: var(--track); }
-.install-button:disabled { background: transparent; }
 /* In the requests window, a thin divider parts the tools from the close button. */
 .proxy-log-window header .header-divider { margin-inline: 2px; }
 .proxy-log-window header .header-divider + .icon-button { margin-inline-start: 0; }

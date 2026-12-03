@@ -1,9 +1,10 @@
 import "./meeting-voices.css";
 import { desktop, type MeetingVoices } from "./desktop";
-import { collapse, fill, h, icon, setText, tipped } from "./dom";
+import { collapse, fill, h, icon, setText } from "./dom";
 import type { LivePicture, LiveProposal, Turn } from "./meeting-live";
 import { clock } from "./meeting-live";
 import type { Message } from "./messages";
+import { actionButton, iconButton } from "./ui";
 import { mountWindow } from "./windows";
 
 /**
@@ -91,7 +92,7 @@ export function mountVoicePopover(host: Host, frame: HTMLElement) {
       : false;
 
     const input = h("input", { class: "voice-input", type: "text", maxlength: "60", autocomplete: "off", spellcheck: "false", placeholder: t("voiceNamePlaceholder"), "aria-label": t("voiceNamePlaceholder"), value: voice.name ?? "" });
-    const save = h("button", { type: "button", class: "access-action voice-save" }, icon("check"), h("span", {}, t("voiceSave")));
+    const save = actionButton({ icon: "check", label: t("voiceSave"), tone: "primary", class: "voice-save" });
     const typed = collapse(h("div", { class: "voice-typed" }, input, save, h("p", { class: "voice-hint setting-note" }, t("voiceMerge"))));
     typed.set(typing);
 
@@ -101,8 +102,8 @@ export function mountVoicePopover(host: Host, frame: HTMLElement) {
         close();
       }).catch(error => host.fail(error));
     };
-    const yes = h("button", { type: "button", class: "access-action voice-yes" }, icon("check"), h("span", {}, proposal ? fill(t("voiceYes"), { name: proposal.name.split(" ")[0] }) : ""));
-    const no = h("button", { type: "button", class: "access-action outline voice-no" }, icon("x"), h("span", {}, t("voiceNo")));
+    const yes = actionButton({ icon: "check", label: proposal ? fill(t("voiceYes"), { name: proposal.name.split(" ")[0] }) : "", tone: "primary", class: "voice-yes" });
+    const no = actionButton({ icon: "x", label: t("voiceNo"), class: "voice-no" });
     const other = h("button", { type: "button", class: "voice-other" }, icon("pencil"), h("span", {}, t("voiceOther")));
     yes.addEventListener("click", () => proposal && run(desktop.nameMeetingSpeaker(voice.meeting, voice.voice, proposal.name)));
     no.addEventListener("click", () => run(desktop.rejectMeetingName(voice.meeting, voice.voice)));
@@ -161,10 +162,12 @@ function makePictureViewer(host: Pick<Host, "translate">) {
   let at = 0;
 
   // Previous and next sit in the header beside the count, so the picture keeps its room. They stop at the ends.
-  const previous = h("button", { type: "button", class: "icon-button" }, icon("chevron-left"));
-  const next = h("button", { type: "button", class: "icon-button" }, icon("chevron-right"));
-  const previousTip = tipped(previous, t("picturePrevious"));
-  const nextTip = tipped(next, t("pictureNext"));
+  const previousControl = iconButton({ icon: "chevron-left", label: t("picturePrevious") });
+  const nextControl = iconButton({ icon: "chevron-right", label: t("pictureNext") });
+  const previous = previousControl.button;
+  const next = nextControl.button;
+  const previousTip = previousControl.root;
+  const nextTip = nextControl.root;
   const count = h("span", { class: "picture-count", "aria-live": "polite" });
   closeButton?.before(previousTip, count, nextTip);
 
@@ -177,10 +180,8 @@ function makePictureViewer(host: Pick<Host, "translate">) {
     next.disabled = at === pictures.length - 1;
     count.hidden = previousTip.hidden = nextTip.hidden = pictures.length < 2;
     setText(count, `${at + 1} / ${pictures.length}`);
-    previous.setAttribute("aria-label", t("picturePrevious"));
-    next.setAttribute("aria-label", t("pictureNext"));
-    previousTip.dataset.tip = t("picturePrevious");
-    nextTip.dataset.tip = t("pictureNext");
+    previousControl.setLabel(t("picturePrevious"));
+    nextControl.setLabel(t("pictureNext"));
   }
   function step(by: number): void {
     const to = at + by;

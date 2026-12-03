@@ -5,6 +5,7 @@ import type { EnginePicker } from "./meetings-engine";
 import { mountModels } from "./meetings-models";
 import { messages, type Language, type Message } from "./messages";
 import { only } from "./motion";
+import { actionButton, iconButton, recordButton, settingRow, textBlock } from "./ui";
 import { mountWindow } from "./windows";
 
 /**
@@ -57,14 +58,15 @@ export function mountPrimer(host: PrimerHost) {
     return h("li", { class: "primer-step" }, number, bind(h("span", { class: "primer-word" }), key));
   });
   const stepper = bind(h("ol", { class: "primer-steps" }, ...marks), "primerStepsLabel", "aria-label");
-  const close = h("button", { type: "button", class: "icon-button primer-close" }, icon("x"));
+  // No tip: the close button sits in the corner of the window, where a tip would shift it.
+  const close = iconButton({ icon: "x", label: t("close"), class: "primer-close", tip: false }).button;
   bind(close, "close", "aria-label");
   const pagesHost = h("div", { class: "primer-pages" });
-  const back = h("button", { type: "button", class: "access-action outline" }, h("span"));
-  const next = h("button", { type: "button", class: "access-action" }, h("span"));
+  const back = actionButton({ label: "" });
+  const next = actionButton({ tone: "primary", label: "" });
   const nextTip = h("span", { class: "tip primer-next-tip" }, next);
-  const done = h("button", { type: "button", class: "access-action outline" }, bind(h("span"), "primerDone"));
-  const record = h("button", { type: "button", class: "access-action outline record-button primer-record" }, h("span", { class: "record-dot", "aria-hidden": "true" }), bind(h("span"), "primerRecord"));
+  const done = actionButton({ label: bind(h("span"), "primerDone") });
+  const record = recordButton({ label: bind(h("span"), "primerRecord"), class: "primer-record" });
   const recordTip = h("span", { class: "tip primer-next-tip" }, record);
   // Why Continuar waits, in the foot where it can be read: a disabled button never explains itself.
   const reason = h("span", { class: "setting-note primer-reason", role: "status" });
@@ -82,16 +84,15 @@ export function mountPrimer(host: PrimerHost) {
   /** A line of a page, as the settings draw one: an icon, a name with its note, and the control at the end. */
   function row(glyph: string, title: Message, ...end: HTMLElement[]) {
     const note = h("span", { class: "setting-note" });
-    const root = h("div", { class: "setting-row primer-row" }, icon(glyph), h("span", { class: "option-text" }, bind(h("span", { class: "setting-label" }), title), note),
-      h("span", { class: "meetings-end" }, ...end));
+    const root = settingRow({ icon: glyph, label: bind(h("span"), title), note, class: "primer-row", control: h("span", { class: "meetings-end" }, ...end) });
     return { root, note };
   }
 
   // --- 1. Permisos ---------------------------------------------------------------------------------------------------
 
   const microphoneState = h("span", { class: "meetings-model-status", "data-status": "ready" }, icon("circle-check"), bind(h("span"), "primerAllowed"));
-  const allow = h("button", { type: "button", class: "access-action", "data-attention": "" }, icon("mic"), bind(h("span"), "primerAllow"));
-  const openSettings = h("button", { type: "button", class: "access-action outline" }, icon("external-link"), bind(h("span"), "primerOpenSettings"));
+  const allow = actionButton({ tone: "primary", icon: "mic", label: bind(h("span"), "primerAllow"), attributes: { "data-attention": "" } });
+  const openSettings = actionButton({ icon: "external-link", label: bind(h("span"), "primerOpenSettings") });
   const microphone = row("mic", "primerMicrophone", microphoneState, allow, openSettings);
   const callAudio = row("volume-2", "primerCallAudio");
   bind(callAudio.note, "primerCallAudioNote");
@@ -120,7 +121,7 @@ export function mountPrimer(host: PrimerHost) {
     const note = h("span", { class: "setting-note" });
     const card = h("button", { type: "button", role: "radio", class: "primer-card", "aria-checked": "false" },
       h("span", { class: "primer-card-icon" }, icon(option.glyph)),
-      h("span", { class: "option-text" }, bind(h("span", { class: "setting-label" }), option.title), note),
+      textBlock(bind(h("span"), option.title), note),
       h("span", { class: "primer-radio", "aria-hidden": "true" }));
     card.addEventListener("click", () => {
       choice = option.id;
@@ -141,7 +142,7 @@ export function mountPrimer(host: PrimerHost) {
   });
   // What the chosen card still needs, with the one action that gives it.
   const needText = h("span", { class: "setting-note primer-need-text" });
-  const needAction = h("button", { type: "button", class: "access-action outline" }, h("span"));
+  const needAction = actionButton({ label: "" });
   const need = h("div", { class: "primer-need", role: "status" }, h("span", { class: "primer-need-icon" }), needText, needAction);
   needAction.addEventListener("click", () => {
     if (choice === "chatgpt") host.picker.openSignIn(needAction, "chatgpt");
@@ -167,11 +168,11 @@ export function mountPrimer(host: PrimerHost) {
 
   // --- 4. Prueba -----------------------------------------------------------------------------------------------------
 
-  const tryVoice = h("button", { type: "button", class: "access-action outline" }, icon("mic"), bind(h("span"), "primerTry"));
+  const tryVoice = actionButton({ icon: "mic", label: bind(h("span"), "primerTry") });
   tryVoice.addEventListener("click", () => host.voice.open(tryVoice));
   const voice = row("user-round", "primerVoiceRow", tryVoice);
   const result = h("span", { class: "meetings-model-status", role: "status", "aria-live": "polite" });
-  const trySummary = h("button", { type: "button", class: "access-action outline" }, icon("zap"), bind(h("span"), "primerTry"));
+  const trySummary = actionButton({ icon: "zap", label: bind(h("span"), "primerTry") });
   trySummary.addEventListener("click", () => {
     result.dataset.status = "downloading";
     result.replaceChildren(icon("loader-circle"), h("span", {}, t("meetingsFormChecking")));

@@ -1,6 +1,7 @@
 import "./meeting-voices.css";
 import { desktop, type MeetingVoice } from "./desktop";
-import { h, icon, setText, tipped } from "./dom";
+import { collapse, h, icon, setText } from "./dom";
+import { confirmInline, iconButton } from "./ui";
 import type { Message } from "./messages";
 import { mountWindow } from "./windows";
 
@@ -29,31 +30,24 @@ export function mountKnownVoices(host: Host) {
 
   function row(voice: MeetingVoice): HTMLElement {
     const name = h("span", { class: "known-voice-name", title: voice.name }, voice.name);
-    const rename = h("button", { type: "button", class: "icon-button", "aria-label": t("knownRename") }, icon("pencil"));
-    const remove = h("button", { type: "button", class: "icon-button", "aria-label": t("knownDelete") }, icon("trash-2"));
-    const actions = h("span", { class: "known-voice-actions" }, tipped(rename, t("knownRename")), tipped(remove, t("knownDelete")));
-    const question = h("span", { class: "known-voice-question", role: "alert" }, t("knownDeleteAsk"));
-    const yes = h("button", { type: "button", class: "icon-button" }, icon("check"));
-    const no = h("button", { type: "button", class: "icon-button" }, icon("x"));
-    const ask = h("span", { class: "known-voice-ask", inert: true }, question, h("span", { class: "menu-ask-buttons" }, tipped(yes, t("docYes")), tipped(no, t("docNo"))));
-    const line = h("div", { class: "known-voice" }, icon("user-round"), name, h("span", { class: "known-voice-stack" }, actions, ask));
+    const renameControl = iconButton({ icon: "pencil", label: t("knownRename") });
+    const removeControl = iconButton({ icon: "trash-2", label: t("knownDelete") });
+    const rename = renameControl.button;
+    const remove = removeControl.button;
+    const actions = h("span", { class: "known-voice-actions" }, renameControl.root, removeControl.root);
+    // The question sits under the line, so the line keeps its place and its words.
+    const confirm = collapse(confirmInline({
+      question: t("knownDeleteAsk"), yes: t("knownDelete"), class: "known-voice-confirm",
+      onYes: () => { desktop.deleteMeetingVoice(voice.id).then(() => load()).then(() => host.changed()).catch(failed); },
+      onNo: () => asking(false),
+    }).root);
+    const line = h("div", { class: "known-voice" }, icon("user-round"), name, actions);
     const asking = (on: boolean) => {
-      line.toggleAttribute("data-asking", on);
-      ask.inert = !on;
+      confirm.set(on);
       actions.inert = on;
-      (on ? yes : remove).focus({ preventScroll: true });
+      (on ? confirm.root.querySelector<HTMLElement>(".access-action:not(.danger)")! : remove).focus({ preventScroll: true });
     };
     remove.addEventListener("click", () => asking(true));
-    no.addEventListener("click", () => asking(false));
-    ask.addEventListener("keydown", event => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        asking(false);
-      }
-    });
-    yes.addEventListener("click", () => {
-      desktop.deleteMeetingVoice(voice.id).then(() => load()).then(() => host.changed()).catch(failed);
-    });
     rename.addEventListener("click", () => {
       const input = h("input", { class: "known-voice-input", type: "text", maxlength: "60", value: voice.name, "aria-label": t("knownRename"), spellcheck: "false" });
       const save = () => {
@@ -79,7 +73,7 @@ export function mountKnownVoices(host: Host) {
       input.focus();
       input.select();
     });
-    return line;
+    return h("div", { class: "known-voice-item" }, line, confirm.root);
   }
 
   function draw(): void {

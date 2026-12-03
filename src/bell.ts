@@ -2,7 +2,8 @@ import { desktop, type AppNotification } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
 import { age, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
-import { fill } from "./dom";
+import { fill, h } from "./dom";
+import { actionButton, confirmInline } from "./ui";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -40,9 +41,18 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   const close = document.getElementById("bell-close") as HTMLButtonElement;
   const idle = document.getElementById("bell-footer-idle")!;
   const confirm = document.getElementById("bell-footer-confirm")!;
-  const clear = document.getElementById("bell-clear") as HTMLButtonElement;
-  const clearCancel = document.getElementById("bell-clear-cancel") as HTMLButtonElement;
-  const clearYes = document.getElementById("bell-clear-yes") as HTMLButtonElement;
+  const clear = actionButton({ label: h("span", { "data-text": "notificationsClear" }, messages.en.notificationsClear), onClick: () => showConfirm(true) });
+  document.getElementById("bell-clear")!.replaceWith(clear);
+  const ask = confirmInline({
+    question: h("span", { "data-text": "notificationsClearConfirm" }, messages.en.notificationsClearConfirm),
+    yes: h("span", { "data-text": "notificationsClearYes" }, messages.en.notificationsClearYes),
+    onNo: () => showConfirm(false),
+    onYes: () => {
+      showConfirm(false);
+      void desktop.clearNotifications().catch(() => {});
+    },
+  });
+  confirm.append(ask.root);
   const rows = new Map<string, Row>();
   let entries: AppNotification[] = [];
   let renderedLanguage: Language | undefined;
@@ -158,7 +168,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   function showConfirm(open: boolean): void {
     idle.hidden = open;
     confirm.hidden = !open;
-    (open ? clearCancel : clear).focus();
+    (open ? ask.no : clear).focus();
   }
 
   /** The news that the open window showed. It goes when the window closes. */
@@ -189,12 +199,6 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   button.addEventListener("click", () => {
     setOpen();
     void refresh();
-  });
-  clear.addEventListener("click", () => showConfirm(true));
-  clearCancel.addEventListener("click", () => showConfirm(false));
-  clearYes.addEventListener("click", () => {
-    showConfirm(false);
-    void desktop.clearNotifications().catch(() => {});
   });
   void desktop.onNotificationsChanged(() => void refresh());
   void refresh();

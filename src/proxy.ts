@@ -6,12 +6,13 @@ import {
 import { formatBytes } from "./files";
 import { messages, type Message } from "./messages";
 import { mountStatus } from "./modules";
-import { errorKey, infoTip, ModelPicker, mountProviders } from "./providers";
+import { errorKey, ModelPicker, mountProviders } from "./providers";
 import { flowText } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
 import { sessionTimer } from "./session-timer";
 import { tabset } from "./tabs";
+import { actionButton, confirmInline, textField, copyButton, iconButton, infoTip, powerButton, quickStartSwitch, settingRow, statusLabel, textLink } from "./ui";
 import { mountWindow } from "./windows";
 import { anyIcon, brandMarks, card, enter, glide, leave, places } from "./cards";
 import { collapse, disclosure, h, icon, mountDisclosure, setCollapse } from "./dom";
@@ -149,12 +150,11 @@ export function mountPassThroughCard(): void {
     link: { id: "proxy-passthrough-open", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
     icon: icon("server"),
     name: messages.en.proxyPassThrough,
-    afterName: h("span", { class: "tip option-info proxy-built-in", tabindex: "0", role: "img", "data-tip-text": "proxyPassThroughBuiltIn" },
-      h("i", { "data-lucide": "lock-keyhole", "aria-hidden": "true" })),
+    afterName: infoTip({ textKey: "proxyPassThroughBuiltIn", glyph: "lock-keyhole", class: "proxy-built-in" }),
     middle: [
       h("span", { class: "proxy-card-line" },
         h("span", { class: "proxy-card-port", id: "proxy-passthrough-use" }),
-        h("span", { class: "status", "data-tool-status": "proxy", "data-mode": "off", role: "status" }, "Off"),
+        statusLabel({ attributes: { "data-tool-status": "proxy" } }),
         // What Shared internet does, in one line, because its name alone cannot say it.
         h("span", { class: "provider-card-note proxy-card-about", "data-text": "sharedInternetAbout" }, messages.en.sharedInternetAbout),
         h("span", { class: "provider-card-note", id: "proxy-passthrough-shared" })),
@@ -165,10 +165,7 @@ export function mountPassThroughCard(): void {
       label: messages.en.quickStart,
     },
     timer,
-    end: [h("button", {
-      class: "power catalog-power", type: "button", role: "switch", "aria-checked": "false", "data-tool-power": "proxy",
-      "aria-labelledby": "proxy-passthrough-name", disabled: true,
-    }, icon("power"))],
+    end: [powerButton({ labelledBy: "proxy-passthrough-name", attributes: { "data-tool-power": "proxy", disabled: true } })],
   });
   passThrough.root.id = "proxy-passthrough-card";
   passThrough.name.dataset.text = "proxyPassThrough";
@@ -202,8 +199,10 @@ export function mountProxy(host: Host) {
   // The header of Share holds its primary action, Add a provider, and the requests, a technical log, behind an icon. The
   // status, Quick start, and power of the tool are those of the Shared internet card, named once above the cards, so the
   // header does not repeat them. Both buttons belong to Share and fade out while Open my apps shows.
-  const providerAdd = h("button", { type: "button", class: "access-action provider-add", id: "provider-add", "aria-haspopup": "dialog", "aria-controls": "provider-add-window" },
-    icon("plus"), h("span", {}, messages.en.providerAddButton));
+  const providerAdd = actionButton({
+    tone: "primary", icon: "plus", label: messages.en.providerAddButton, class: "provider-add",
+    attributes: { id: "provider-add", "aria-haspopup": "dialog", "aria-controls": "provider-add-window" },
+  });
   const providerAddTip = h("span", { class: "tip proxy-header-share" }, providerAdd);
   {
     const actions = view.querySelector<HTMLElement>(".module-actions")!;
@@ -219,9 +218,16 @@ export function mountProxy(host: Host) {
   const logTip = element("proxy-log-tip");
   const logWindowCount = element("proxy-log-window-count");
   const logClose = element<HTMLButtonElement>("proxy-log-close");
-  const logCopy = element<HTMLButtonElement>("proxy-log-copy");
-  const logCopyTip = element("proxy-log-copy-tip");
-  let logCopied = 0;
+  // The app writes it to the pasteboard itself: the web clipboard drops a click that waited.
+  const logCopyMade = copyButton({
+    label: messages.en.proxyLogCopy, class: "", attributes: { id: "proxy-log-copy" }, copied: messages.en.proxyLogCopied,
+    copy: () => desktop.copyText(logText()),
+  });
+  const logCopy = logCopyMade.button;
+  const logCopyTip = logCopyMade.root;
+  logCopyTip.classList.add("log-copy-tip");
+  logCopyTip.id = "proxy-log-copy-tip";
+  element("proxy-log-copy-tip").replaceWith(logCopyTip);
   // One window shows the route list of the card that opened it. Each card keeps its list and moves it in.
   const routePanel = element("proxy-route-window");
   const routeTitle = element("proxy-route-title");
@@ -256,7 +262,8 @@ export function mountProxy(host: Host) {
   const streamsWrap = element("proxy-streams");
   const streamsInfo = element("proxy-streams-info");
   const streamsNote = element("proxy-streams-note");
-  const streamsMore = element<HTMLButtonElement>("proxy-streams-more");
+  const streamsMore = textLink({ label: h("span"), class: "proxy-streams-more", attributes: { id: "proxy-streams-more", "aria-haspopup": "dialog", hidden: true } });
+  element("proxy-streams-more").replaceWith(streamsMore);
   const linksList = element("proxy-links");
   const linksNote = element("proxy-links-note");
   const streamsTotal = element("proxy-streams-total");
@@ -339,7 +346,6 @@ export function mountProxy(host: Host) {
   let modalTrigger: HTMLElement | undefined;
   let editingApp: string | undefined;
   let launchedApp: string | undefined;
-  let copiedApp: string | undefined;
   /** The client whose route list shows under its chip. One at a time. */
   let pickerApp: string | undefined;
   /** The line each client's route runs, as the app built it, for the route it was asked for. */
@@ -863,23 +869,26 @@ export function mountProxy(host: Host) {
 
   function quickSwitch(app: ProxyApp): { root: HTMLElement; input: HTMLInputElement } {
     const input = quickInput(app);
-    return { input, root: h("label", { class: "switch", "data-quick-start-hint": host.quickStartHint() }, input, h("span", { "aria-hidden": "true" })) };
+    return quickStartSwitch({ input, hint: host.quickStartHint() });
   }
 
   /**
    * The wrapper carries the tooltip, because a disabled button receives no pointer events. A desktop app whose port was
    * taken after a restart gets Reopen, which asks first in the same place: `question` puts the question beside it.
    */
-  function openButton(app: ProxyApp, compact: boolean, question = false) {
-    const button = h("button", {
-      type: "button", class: compact ? "round-action" : "open-button", "data-action": "open", "data-app": app.id,
-    }, icon("play"), !compact && h("span", {}, host.translate("open")));
+  function openButton(app: ProxyApp, question = false) {
+    const button = actionButton({
+      icon: "play", label: h("span", {}, host.translate("open")), attributes: { "data-action": "open", "data-app": app.id },
+    });
     const label = button.querySelector("span");
     const tip = h("span", { class: "tip" }, button);
-    const asking = h("span", { class: "setting-note" });
-    const confirm = h("span", { class: "proxy-app-links proxy-delete-confirm proxy-reopen-confirm", hidden: true },
-      question && asking,
-      tipButton("confirm-reopen", app, "rotate-ccw", "reopenConfirm", "danger"), tipButton("cancel-reopen", app, "x", "cancel"));
+    const asking = h("span");
+    const ask = confirmInline({
+      question: asking, yes: host.translate("reopenConfirm"), no: host.translate("cancel"), class: "proxy-reopen-confirm", hidden: true,
+      yesAttributes: { "data-action": "confirm-reopen", "data-app": app.id }, noAttributes: { "data-action": "cancel-reopen", "data-app": app.id },
+    });
+    if (!question) asking.remove();
+    const confirm = ask.root;
     const root = h("span", { class: "proxy-open-slot" }, tip, confirm);
     return {
       root,
@@ -948,11 +957,10 @@ export function mountProxy(host: Host) {
     return true;
   }
 
-  function tipButton(action: string, app: ProxyApp, name: string, label: Message, variant = ""): HTMLButtonElement {
-    return h("button", {
-      type: "button", class: `icon-button tip ${variant}`.trim(), "data-action": action, "data-app": app.id,
-      "data-tip": host.translate(label), "aria-label": host.translate(label),
-    }, icon(name));
+  function tipButton(action: string, app: ProxyApp, name: string, label: Message, variant = ""): HTMLElement {
+    return iconButton({
+      icon: name, label: host.translate(label), class: variant || undefined, attributes: { "data-action": action, "data-app": app.id },
+    }).root;
   }
 
   /** The name of a device whose link this Mac holds, as the paired list or the Pass-through knows it. */
@@ -1122,9 +1130,7 @@ export function mountProxy(host: Host) {
     if (!logOpen) return;
     windowTitle.textContent = host.translate("proxyLog");
     logWindowCount.textContent = count;
-    const copyWord = host.translate(performance.now() - logCopied < 1800 ? "proxyLogCopied" : "proxyLogCopy");
-    logCopyTip.dataset.tip = copyWord;
-    logCopy.setAttribute("aria-label", copyWord);
+    logCopyMade.setLabel(host.translate("proxyLogCopy"));
     logCopy.disabled = rows.length === 0;
     windowNote.textContent = host.translate("proxyLogNote");
     windowNote.hidden = false;
@@ -1230,8 +1236,7 @@ export function mountProxy(host: Host) {
   /** The power button of a provider server in the route list. The wrapper holds its tip, which says why it is off. */
   function routePower() {
     // While a change runs, a spinner takes the place of the power mark.
-    const button = h("button", { type: "button", class: "power route-power", role: "switch", "aria-checked": "false" },
-      icon("power"), icon("loader-circle"));
+    const button = powerButton({ size: "route", busy: true });
     const root = h("span", { class: "tip route-power-tip" }, button);
     return {
       root,
@@ -1252,28 +1257,27 @@ export function mountProxy(host: Host) {
     const toolKind = kind(app);
     const cardQuick = { input: quickInput(app) };
     const quick = quickSwitch(app);
-    const cardOpen = openButton(app, false);
-    const open = openButton(app, false, true);
+    const cardOpen = openButton(app);
+    const open = openButton(app, true);
     // On a hub route, how many connections its link carries now, of how many it can.
     const streamsValue = h("span", { class: "proxy-streams-value" });
     const streamsRow = h("div", { class: "collapse", inert: true }, h("div", {},
-      h("div", { class: "setting-row" }, icon("activity"),
-        h("span", { class: "route-head-title" }, h("span", { class: "setting-label" }, t("linkStreams")), infoTip("")),
-        streamsValue)));
+      settingRow({
+        icon: "activity",
+        label: h("span", { class: "route-head-title" }, h("span", { class: "setting-label" }, t("linkStreams")), infoTip({ text: "" })),
+        control: streamsValue,
+      })));
     // The card and the modal each copy the line the route runs. The wrapper holds the tip of a disabled button.
-    const copyButton = () => {
-      const button = h("button", {
-        type: "button", class: "icon-button", "data-action": "copy", "data-app": app.id, "aria-label": t("copyCommand"),
-      }, icon("copy"));
-      return { button, root: h("span", { class: "tip" }, button) };
-    };
-    const copy = copyButton();
-    const cardCopy = copyButton();
-    const code = h("code");
-    const field = h("input", {
-      class: "field proxy-command-field", type: "text", "data-command": app.id, hidden: true,
-      "aria-label": t("proxyCommand"), autocomplete: "off", spellcheck: "false",
+    // The app copies the line itself: a key goes to the pasteboard only, marked concealed, and never to this page.
+    const lineCopy = () => copyButton({
+      label: t("copyCommand"),
+      copy: () => host.saved().then(() => desktop.copyProxyCommand(app.id)).then(copied => { if (copied.session) void readCopies(); }),
+      onError: error => host.fail(errorKey(error, "copyFailed")),
     });
+    const copy = lineCopy();
+    const cardCopy = lineCopy();
+    const code = h("code");
+    const field = (textField({ class: "proxy-command-field", attributes: { type: "text", "data-command": app.id, hidden: true, "aria-label": t("proxyCommand"), autocomplete: "off", spellcheck: "false" } }) as HTMLInputElement);
     // A built-in tool is copy only: its line is the one its route runs.
     const edit = custom && tipButton("edit", app, "pencil", "edit");
     const remove = custom && tipButton("delete", app, "trash-2", "remove", "danger");
@@ -1285,9 +1289,10 @@ export function mountProxy(host: Host) {
     const editLinks = h("span", { class: "proxy-app-links", hidden: true },
       tipButton("save", app, "check", "save", "confirm"), tipButton("cancel", app, "x", "cancel"));
     // Deleting asks first, in the same place, because it cannot be undone.
-    const confirmLinks = h("span", { class: "proxy-app-links proxy-delete-confirm", hidden: true },
-      h("span", { class: "setting-note" }, t("proxyDeleteConfirm")),
-      tipButton("confirm-delete", app, "trash-2", "remove", "danger"), tipButton("cancel", app, "x", "cancel"));
+    const confirmLinks = confirmInline({
+      question: t("proxyDeleteConfirm"), yes: t("remove"), no: t("cancel"), hidden: true,
+      yesAttributes: { "data-action": "confirm-delete", "data-app": app.id }, noAttributes: { "data-action": "cancel", "data-app": app.id },
+    }).root;
     const hint = h("p", { class: "setting-note proxy-command-hint", hidden: true }, t("proxyCommandHint"));
 
     // Where it goes: a chip on the card opens the list of every server, grouped by the computer it leaves from.
@@ -1330,12 +1335,14 @@ export function mountProxy(host: Host) {
       h("ul", {}, ...commandVariables.map(name => h("li", {}, h("code", {}, name)))),
       h("p", { class: "setting-note" }, t("variablesNote")));
     const modelsWrap = h("div", { class: "collapse", inert: true }, h("div", {},
-      h("div", { class: "setting-row route-models-row" }, icon("layers"),
-        h("div", { class: "route-models" },
+      settingRow({
+        icon: "layers", class: "route-models-row", plain: true,
+        label: h("div", { class: "route-models" },
           h("span", { class: "setting-label route-models-title" }, t("routeModels")),
           h("div", { class: "route-models-lines" }, ...pickers.map(({ label, picker }) => h("div", { class: "client-line" },
             h("span", { class: "provider-model-label" }, t(label)), picker.root))),
-          variables))));
+          variables),
+      })));
 
     /** The models of the server a route names, its template, and the lists it answered, while it is on. */
     function modelSource(route: ClientRoute): {
@@ -1424,10 +1431,11 @@ export function mountProxy(host: Host) {
       // Whether the network there inspects encrypted traffic: a quiet mark, and Test again when it does or is unknown.
       const tls = h("span", { class: "route-tls tip", role: "img", "data-state": "none" },
         icon("loader-circle"), icon("shield-check"), icon("triangle-alert"), icon("circle-help"));
-      const again = h("button", { type: "button", class: "icon-button route-tls-again", "aria-label": t("tlsTestAgain") }, icon("rotate-ccw"));
-      again.addEventListener("click", () => void checkTls(checkKey, true));
+      const againControl = iconButton({ icon: "rotate-ccw", label: t("tlsTestAgain"), class: "route-tls-again" });
+      againControl.root.classList.add("route-tls-again-tip");
+      againControl.button.addEventListener("click", () => void checkTls(checkKey, true));
       // Only the hub turns what it shares on or off, so its option has no power button.
-      const end = h("span", { class: "route-end" }, tls, h("span", { class: "tip route-tls-again-tip", "data-tip": t("tlsTestAgain") }, again), ...hub ? [] : [power.root]);
+      const end = h("span", { class: "route-end" }, tls, againControl.root, ...hub ? [] : [power.root]);
       // The mark of the Pass-through server, as its card shows it, not the mark of the tool.
       const row = routeOption(app, routeKey(hub ? { kind: "hubPassThrough", hub: device } : { kind: "devicePlan", device }), icon("server"), end);
       return {
@@ -1446,8 +1454,8 @@ export function mountProxy(host: Host) {
           }
           tls.setAttribute("aria-hidden", String(!text));
           const offered = state === "inspected" || state === "unchecked";
-          again.disabled = !offered;
-          again.tabIndex = offered ? 0 : -1;
+          againControl.button.disabled = !offered;
+          againControl.button.tabIndex = offered ? 0 : -1;
         },
       };
     }
@@ -1829,8 +1837,9 @@ export function mountProxy(host: Host) {
     // A small bolt at the end of that line says the app is marked for Quick start.
     const quickMark = h("span", { class: "tip proxy-card-quick", role: "img", "data-tip": t("quickLegend"), "aria-label": t("quickLegend") }, icon("zap"));
     // An app that is not installed offers its official install page in place of a disabled Open.
-    const install = h("button", { type: "button", class: "open-button install-button", "data-action": "install", "data-app": app.id },
-      icon("book-open"), h("span", {}, t("installHow")));
+    const install = actionButton({
+      icon: "book-open", label: h("span", {}, t("installHow")), class: "install-button", attributes: { "data-action": "install", "data-app": app.id },
+    });
     const installTip = h("span", { class: "tip proxy-install-tip", "data-tip": t("installHowTip"), hidden: true }, install);
     cardOpen.root.classList.add("proxy-card-open");
     const { root, link, quick: cardQuickLabel } = card({
@@ -1849,24 +1858,26 @@ export function mountProxy(host: Host) {
     root.querySelector(".visually-hidden")?.remove();
     // The route also changes from inside the window, first among its rows.
     const routeValue = h("span", { class: "route-link-text" });
-    const routeLink = h("button", { type: "button", class: "text-link route-link", "data-action": "pick", "data-app": app.id, "aria-haspopup": "dialog", "aria-controls": "proxy-route-window" },
-      routeValue, icon("chevron-right"));
-    const routeRow = h("div", { class: "setting-row" }, icon("route"), h("span", { class: "setting-label" }, t("routeRow")), routeLink);
+    const routeLink = textLink({
+      label: [routeValue, icon("chevron-right")], class: "route-link",
+      attributes: { "data-action": "pick", "data-app": app.id, "aria-haspopup": "dialog", "aria-controls": "proxy-route-window" },
+    });
+    const routeRow = settingRow({ icon: "route", label: h("span", { class: "setting-label" }, t("routeRow")), control: routeLink });
     // The line the route runs, to copy for any terminal. Its copies with a key list under it while they live.
-    const commandRow = h("div", { class: "setting-row proxy-command-row" },
-      icon("terminal"),
-      h("div", { class: "proxy-command-main" },
-        h("span", { class: "proxy-command-title" }, h("span", { class: "setting-label" }, t("proxyCommand")), infoTip(t("clientCommandTip"))),
+    const commandRow = settingRow({
+      icon: "terminal", class: "proxy-command-row", plain: true,
+      label: h("div", { class: "proxy-command-main" },
+        h("span", { class: "proxy-command-title" }, h("span", { class: "setting-label" }, t("proxyCommand")), infoTip({ text: t("clientCommandTip") })),
         code, field, hint, copyBlock),
-      h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks));
+      control: h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks),
+    });
     // The line for a terminal is for one who wants it, so it waits in a disclosure.
     const terminal = disclosure({ label: [h("span", { class: "setting-label" }, t("terminalUse"))] }, commandRow);
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
       routeRow,
       modelsWrap,
       streamsRow,
-      h("div", { class: "setting-row" },
-        icon("zap"), h("span", { class: "setting-label" }, t("quickStart")), quick.root),
+      settingRow({ icon: "zap", label: h("span", { class: "setting-label" }, t("quickStart")), control: quick.root }),
       terminal.trigger, terminal.root,
       h("footer", { class: "proxy-modal-footer" }, open.root));
 
@@ -1960,7 +1971,7 @@ export function mountProxy(host: Host) {
         }
         for (const [button, name] of [[edit, "edit"], [remove, "remove"]] as const) {
           if (!button) continue;
-          button.disabled = locked !== undefined;
+          button.querySelector("button")!.disabled = locked !== undefined;
           lock(button, t(name));
         }
         open.update(current);
@@ -2003,7 +2014,6 @@ export function mountProxy(host: Host) {
           button.disabled = locked !== undefined || copyOff !== undefined;
           tip.dataset.tip = locked ?? (copyOff ? reasonText(current, copyOff) : t(keyed ? "copyKeyedLine" : "copyLine"));
           button.setAttribute("aria-label", t(keyed ? "copyKeyedLine" : "copyLine"));
-          if (setIcon(button, copiedApp === current.id ? "check" : "copy")) host.refreshIcons();
         }
         viewLinks.hidden = editing || deleting;
         // The copied lines of this tool, newest first. Each one ends with Revoke, its idle time, or its route.
@@ -2012,10 +2022,10 @@ export function mountProxy(host: Host) {
         if (copyList.dataset.copies !== copiesKey) {
           copyList.dataset.copies = copiesKey;
           copyList.replaceChildren(...own.map(entry => {
-            const revoke = h("button", {
-              type: "button", class: "icon-button tip danger", "data-action": "revoke-copy", "data-app": current.id, "data-copy": entry.id,
-              "data-tip": t("copyRevokeOne"), "aria-label": t("copyRevokeOne"),
-            }, icon("shield-off"));
+            const revoke = iconButton({
+              icon: "shield-off", label: t("copyRevokeOne"), class: "danger",
+              attributes: { "data-action": "revoke-copy", "data-app": current.id, "data-copy": entry.id },
+            }).root;
             // The line came from the app with its key masked. It is set as text.
             return h("li", {},
               h("time", { class: "setting-note" }, formatMoment(entry.at, document.documentElement.lang)),
@@ -2257,7 +2267,7 @@ export function mountProxy(host: Host) {
     // A switch or radio reports its new value in `change`. Rendering on its click would undo it first.
     if (event.type === "click" && ["quick", "route"].includes(action)) return;
     // Every one of these saves the list of clients, which only the person at that device may change.
-    const saving = ["quick", "route", "edit", "delete", "confirm-delete", "save", "copy", "revoke-copy", "reopen", "confirm-reopen"];
+    const saving = ["quick", "route", "edit", "delete", "confirm-delete", "save", "revoke-copy", "reopen", "confirm-reopen"];
     if (locked && saving.includes(action)) return;
     if (event.type === "change") {
       if (action === "quick") updateApp(app.id, current => ({ ...current, quickStart: control.checked }));
@@ -2296,18 +2306,6 @@ export function mountProxy(host: Host) {
           refreshInstalls();
           renderLists();
         });
-    }
-    if (action === "copy") {
-      // The app copies the line itself: a key goes to the pasteboard only, marked concealed, and never to this page.
-      void host.saved().then(() => desktop.copyProxyCommand(app.id)).then(copied => {
-        copiedApp = app.id;
-        if (copied.session) void readCopies();
-        renderLists();
-        window.setTimeout(() => {
-          if (copiedApp === app.id) copiedApp = undefined;
-          renderLists();
-        }, 1400);
-      }).catch(error => host.fail(errorKey(error, "copyFailed")));
     }
     if (action === "revoke-copy") {
       const id = (event.target as Element).closest<HTMLElement>("[data-copy]")?.dataset.copy;
@@ -2484,14 +2482,6 @@ export function mountProxy(host: Host) {
   }
   logToggle.addEventListener("click", () => setLogOpen(true));
   streamsMore.addEventListener("click", () => linksDialog.open(streamsMore, element("proxy-links-close")));
-  logCopy.addEventListener("click", () => {
-    // The app writes it to the pasteboard itself: the web clipboard drops a click that waited.
-    void desktop.copyText(logText()).then(() => {
-      logCopied = performance.now();
-      renderWindow();
-      window.setTimeout(renderWindow, 1900);
-    }, () => undefined);
-  });
   // The server's row in Inicio leads to the server, whatever role was showing last.
   serverCard.addEventListener("click", event => {
     if (!(event.target as Element).closest(".home-tool-link") || settings?.role === "server" || locked) return;
