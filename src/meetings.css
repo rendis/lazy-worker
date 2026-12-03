@@ -4,21 +4,20 @@
 /* The Record button of the header. At rest nothing records, and it says so: an outlined button with an empty, dotted
    red ring. A hover or a press starts to fill the ring. When the recording starts, the ring fills, the button fills with
    red from its start to its end, and the square of Stop comes in: the one Stop of the view (the live view has none). */
-.access-action.record-button {
-  border: 1px solid var(--line);
+/* At rest it is an outlined action button like any other (`.access-action.outline`): the same border and ink. */
+.access-action.outline.record-button {
   background: linear-gradient(#e5484d, #e5484d) no-repeat left center / 0% 100%, transparent;
-  color: var(--text);
   transition: background-size .55s var(--selection-easing), border-color .3s ease, color .3s ease .15s, scale var(--motion-fast) var(--selection-easing);
 }
 /* The shared hover sets the whole background, so this one keeps the red fill and only tints the rest. */
-.access-action.record-button:hover:enabled { background: linear-gradient(#e5484d, #e5484d) no-repeat left center / 0% 100%, var(--glass); }
-.access-action.record-button:hover:enabled .record-dot::before { transform: scale(.45); }
-.access-action.record-button:active:enabled .record-dot::before { transform: scale(.8); }
-.access-action.record-button:disabled .record-dot { border-color: currentColor; }
-.access-action.record-button .lucide { display: none; }
-.access-action.record-button[aria-pressed="true"], .access-action.record-button[aria-pressed="true"]:hover:enabled { border-color: transparent; background-size: 100% 100%; color: #fff; }
-.access-action.record-button[aria-pressed="true"] .record-dot { display: none; }
-.access-action.record-button[aria-pressed="true"] .lucide { display: inline-block; width: 12px; height: 12px; fill: currentColor; color: inherit; animation: view-in .3s var(--selection-easing) .2s both; }
+.access-action.outline.record-button:hover:enabled { background: linear-gradient(#e5484d, #e5484d) no-repeat left center / 0% 100%, var(--glass); }
+.access-action.outline.record-button:hover:enabled .record-dot::before { transform: scale(.45); }
+.access-action.outline.record-button:active:enabled .record-dot::before { transform: scale(.8); }
+.access-action.outline.record-button:disabled .record-dot { border-color: currentColor; }
+.access-action.outline.record-button .lucide { display: none; }
+.access-action.outline.record-button[aria-pressed="true"], .access-action.outline.record-button[aria-pressed="true"]:hover:enabled { border-color: transparent; background-size: 100% 100%; color: #fff; }
+.access-action.outline.record-button[aria-pressed="true"] .record-dot { display: none; }
+.access-action.outline.record-button[aria-pressed="true"] .lucide { display: inline-block; width: 12px; height: 12px; fill: currentColor; color: inherit; animation: view-in .3s var(--selection-easing) .2s both; }
 
 /* The view is as tall as the window. Each area scrolls inside itself when its content needs it, and ends in a short fade
    over a little room, so the last line stops cleanly and never at the edge. */
@@ -424,5 +423,3 @@
 .primer-reason { flex: 1; min-width: 0; text-align: end; transition: opacity var(--motion-fade-in) ease; }
 .primer-reason[data-empty] { opacity: 0; }
 .primer-foot-end { display: inline-flex; align-items: center; gap: 8px; }
-.primer-record .lucide { fill: #ff5a5f; color: #ff5a5f; }
-.primer-record:disabled .lucide { fill: currentColor; color: inherit; }
