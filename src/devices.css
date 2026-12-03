@@ -260,12 +260,7 @@
    input (`inert`), so no control reads as active. */
 .controller-row { transition: opacity var(--motion-fast) ease; }
 .device-rows[data-paused] .controller-row { opacity: .4; }
-.controllers-paused {
-  display: flex; align-items: center; gap: 12px; margin-block: 8px 6px; padding: 10px 12px 10px 14px;
-  border: 1px solid var(--warning-border); border-radius: 10px; background: var(--warning-panel);
-  color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.4;
-}
-.controllers-paused > .lucide { flex: none; width: 20px; height: 20px; color: var(--warning); }
+.controllers-paused { margin-block: 8px 6px; }
 .controllers-paused > span { flex: 1; min-width: 0; }
 .controllers-paused > .access-action { flex: none; }
 .controller-row[data-compact="all"] .chip-label, .permission-chip[data-long] .chip-label,
@@ -730,12 +725,9 @@ select.field { padding-inline: 4px 2px; }
 .files-add:focus-visible { --focus-offset: -2px; }
 .files-note { margin: 0; padding: 8px 2px; }
 /* A warning that reaches the whole home folder or disk is stronger than a note: a danger tint, a border, an alert icon and a bold first sentence. */
-.files-disk-warning {
-  display: flex; align-items: flex-start; gap: 12px; margin-block: 6px 2px; padding: 12px 14px;
-  border: 1px solid var(--warning-border); border-radius: 10px; background: var(--warning-panel); color: var(--text);
-}
-.files-disk-warning .lucide { flex: none; width: 22px; height: 22px; margin-block-start: 1px; color: var(--warning); }
-.files-disk-warning strong { color: var(--warning); font-weight: 760; }
+.files-disk-warning { align-items: flex-start; margin-block: 6px 2px; font-weight: 500; }
+.files-disk-warning > .lucide:first-child { margin-block-start: 2px; }
+.files-disk-warning strong { color: var(--warning); font-weight: 700; }
 .files-home-path { display: flex; align-items: center; gap: 8px; padding-block: 4px 2px; }
 .files-home-path .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 .files-home-path-text { min-width: 0; overflow: hidden; color: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }

@@ -84,18 +84,8 @@
 .proxy-add-card:disabled { opacity: .6; }
 
 /* With no service anywhere, a thin amber notice under the apps says how to get one. */
-.proxy-empty-banner {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: var(--space-l);
-  padding: 7px 8px 7px 14px;
-  border: 1px solid var(--pending-border);
-  border-radius: var(--radius-l);
-  background: var(--pending-wash);
-}
-.proxy-empty-banner > .lucide { flex: none; width: 16px; height: 16px; color: var(--pending-color); }
-.proxy-empty-text { flex: 1; min-width: 0; margin: 0; font-size: var(--text-s); line-height: 1.35; }
+.proxy-empty-banner { margin-top: var(--space-l); }
+.proxy-empty-text { font-weight: 500; }
 .proxy-empty-text span { color: var(--secondary); }
 .proxy-empty-actions { display: flex; flex: none; gap: var(--space-s); }
 @media (max-width: 900px) { .proxy-empty-banner { flex-wrap: wrap; } }

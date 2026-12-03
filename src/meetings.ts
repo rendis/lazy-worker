@@ -679,7 +679,7 @@ export function mountMeetings(host: Host) {
       target.fold.set(true);
       window.setTimeout(() => target.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
     });
-    const line = h("div", { class: "meetings-readiness", role: "status" }, icon("triangle-alert"), bind(h("span"), "meetingsEngineMissing"), fix);
+    const line = h("div", { class: "meetings-readiness notice-wash", role: "status" }, icon("triangle-alert"), bind(h("span"), "meetingsEngineMissing"), fix);
     const box = collapse(line);
     renders.push(() => {
       const missing = engineGap() !== null;
@@ -1036,7 +1036,7 @@ export function mountMeetings(host: Host) {
   const unsupportedBox = h("div", { class: "meetings-state", hidden: true }, icon("triangle-alert"),
     bind(h("h2"), "meetingsNotSupported"), unsupportedReason);
   // A vault that opened read-only after damage says so, and that nothing was deleted.
-  const damagedNote = h("p", { class: "setting-note meetings-cloud-note", role: "status" }, icon("triangle-alert"), bind(h("span"), "vaultReadOnly"));
+  const damagedNote = h("p", { class: "notice-wash", role: "status" }, icon("triangle-alert"), bind(h("span"), "vaultReadOnly"));
   const damagedBox = h("div", { class: "collapse", inert: true }, h("div", {}, damagedNote));
   renders.push(() => {
     const open = state?.vault.damaged === true;

@@ -120,6 +120,20 @@ const includeSwitches = document.querySelectorAll<HTMLInputElement>("[data-tool-
 const quickStartHints = document.querySelectorAll<HTMLElement>("[data-quick-start-hint]");
 const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
 const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
+/** How much of the desktop shows through the glass: a choice of this viewer, kept where public/boot.js reads it before the first paint. */
+const glassButtons = document.querySelectorAll<HTMLButtonElement>("button[data-glass-level]");
+function renderGlassLevel(): void {
+  const level = document.documentElement.dataset.glassLevel ?? "balanced";
+  for (const button of glassButtons) setAttribute(button, "aria-pressed", String(button.dataset.glassLevel === level));
+}
+glassButtons.forEach(button => button.addEventListener("click", () => {
+  const level = button.dataset.glassLevel!;
+  if (level === "balanced") delete document.documentElement.dataset.glassLevel;
+  else document.documentElement.dataset.glassLevel = level;
+  try { localStorage.setItem("lazy-worker-glass", level); } catch { /* The choice lasts until the window closes. */ }
+  renderGlassLevel();
+}));
+renderGlassLevel();
 const notificationModeButtons = document.querySelectorAll<HTMLButtonElement>("[data-notification-mode]");
 const soundNameButtons = document.querySelectorAll<HTMLButtonElement>("[data-sound-name]");
 const notificationSound = element<HTMLInputElement>("notification-sound");

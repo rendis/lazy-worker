@@ -72,9 +72,9 @@
 /* The notice of the vault or the summaries: one thin amber block at the top of the column, with its way forward under it. */
 .lib-notices { display: grid; gap: var(--space-s); }
 .lib-notices:not(:has(.collapse[data-open])) { display: none; }
-.lib-notices .meetings-readiness { flex-wrap: wrap; align-items: flex-start; padding: 8px 10px; }
-.lib-notices .meetings-readiness > span { flex-basis: calc(100% - 32px); font-size: var(--text-s); }
-.lib-notices .meetings-readiness .access-action { margin-inline-start: 24px; }
+.lib-notices .notice-wash { flex-wrap: wrap; align-items: flex-start; }
+.lib-notices .notice-wash > span { flex-basis: calc(100% - 32px); font-size: var(--text-s); }
+.lib-notices .notice-wash .access-action { margin-inline-start: 24px; }
 .lib-tools .tip[data-tip]::after { right: auto; left: 0; }
 .lib-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .lib-head {

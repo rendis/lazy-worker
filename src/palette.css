@@ -10,8 +10,9 @@
   --canvas-dark: radial-gradient(ellipse at 50% 0%, rgba(58, 82, 128, .7), transparent 62%),
     radial-gradient(ellipse at 50% 100%, rgba(150, 105, 90, .18), transparent 55%),
     linear-gradient(170deg, #17223c, #0b1222);
-  /* The tint over the system glass, so text keeps its contrast on any desktop (`data-glass`, set by public/boot.js). */
-  --glass-tint: rgba(252, 249, 244, .34);
+  /* The tint over the system glass, so text keeps its contrast on any desktop (`data-glass`, set by public/boot.js).
+     Its strength is the person's choice of transparency (`--glass-alpha`, `data-glass-level`); balanced by default. */
+  --glass-tint: rgba(252, 249, 244, var(--glass-alpha, .64));
   --titlebar: transparent;
   --text: #1b1a19;
   --secondary: #625d57;
@@ -70,7 +71,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --glass-tint: rgba(10, 14, 28, .34);
+  --glass-tint: rgba(10, 14, 28, var(--glass-alpha, .68));
   --titlebar: transparent;
   --text: #f2f4f9;
   --secondary: #b6bccb;

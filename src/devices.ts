@@ -1188,7 +1188,7 @@ export function mountDevices(host: Host) {
     const pausedLabel = bind(h("span", {}), "controllersPausedGo");
     const pausedGo = h("button", { type: "button", class: "access-action" }, icon("power"), pausedLabel);
     pausedGo.addEventListener("click", () => revealAccess?.());
-    const pausedBox = collapse(h("div", { class: "controllers-paused" }, icon("lock-keyhole"), pausedText, pausedGo));
+    const pausedBox = collapse(h("div", { class: "controllers-paused notice-wash", "data-tone": "warning" }, icon("lock-keyhole"), pausedText, pausedGo));
     const controllersBody = tabBody(pausedBox.root, controllerRows);
     let logDrawn = -1;
 
