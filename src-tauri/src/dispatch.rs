@@ -493,6 +493,8 @@ pub enum Request {
     OpenMeetingInApp { id: String },
     /// Opens the page where the person types the code of a plan's sign-in, in the default browser. Only the fixed addresses of the engine code open, never one from the request.
     OpenMeetingPlanPage { plan: meetings::settings::Plan },
+    /// Opens the official install page of a built-in client in the default browser. The request names the client; the address is fixed in the app.
+    OpenProxyInstallPage { client: String },
     /// Puts text that the person selected in a meeting view on the pasteboard, concealed so clipboard managers keep it out of their history. The webview sends it from its `copy` event, which would otherwise write rich text to the general pasteboard.
     CopyMeetingText { text: String },
     /// Opens System Settings where the person allows Lazy Worker to record system audio. It changes nothing.
@@ -821,6 +823,7 @@ impl Request {
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
+            | Self::OpenProxyInstallPage { .. }
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1058,6 +1061,7 @@ impl Request {
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
+            | Self::OpenProxyInstallPage { .. }
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1305,6 +1309,7 @@ impl Request {
             | Self::HideMeetingWindow
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
+            | Self::OpenProxyInstallPage { .. }
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1528,6 +1533,13 @@ fn plan(route: &Route, request: &Request) -> Plan {
         Route::Device(_) if request.runs_on_viewer() => Plan::Here,
         Route::Device(id) => Plan::Forward(id.clone()),
     }
+}
+
+/// Opens the install page of a built-in client, or refuses a name that is not one.
+fn open_install_page(page: &dyn crate::platform::WebPage, client: &str) -> Result<Value, &'static str> {
+    let built_in = proxy::BuiltIn::of(client).ok_or("badRequest")?;
+    page.open(built_in.install_page())?;
+    Ok(Value::Null)
 }
 
 #[tauri::command]
@@ -2777,6 +2789,7 @@ async fn run(
             meetings::floating::hide(app);
             Ok(Value::Null)
         }
+        Request::OpenProxyInstallPage { client } => open_install_page(app.state::<crate::platform::System>().web_page.as_ref(), &client),
         Request::OpenMeetingPlanPage { plan } => {
             app.state::<crate::platform::System>().web_page.open(&meetings::engine::plans::sign_in_page(plan))?;
             Ok(Value::Null)
@@ -3668,6 +3681,20 @@ async fn set_lid_mode(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_install_page_opens_only_for_a_built_in_client() {
+        let page = crate::platform::fake::WebPage::default();
+        assert!(open_install_page(&page, "claude-app").is_ok());
+        assert_eq!(page.opened.all(), vec!["https://claude.ai/download".to_owned()]);
+        for unknown in ["", "custom-1", "https://example.com", "claude-app ", "CLAUDE-APP"] {
+            assert_eq!(open_install_page(&page, unknown), Err("badRequest"));
+        }
+        assert_eq!(page.opened.all().len(), 1);
+        for built_in in proxy::BuiltIn::ALL {
+            assert!(crate::platform::web_page::openable(built_in.install_page()));
+        }
+    }
 
     #[cfg(unix)]
     #[test]

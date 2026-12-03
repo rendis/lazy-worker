@@ -62,6 +62,27 @@ let pickers = 0;
 const shownMatches = 300;
 const unique = (list: string[]) => [...new Set(list.filter(Boolean))];
 
+/**
+ * A model id in words a person reads: "~anthropic/claude-opus-4-1[1m]" is "Claude Opus 4.1 · 1M". It only reshapes the id
+ * (no vendor, dashes to spaces, version digits joined, capitals), so it never needs a list of models. The id stays in the
+ * tip of the field and in each option, and the free field of "Type a model name…" shows it as it is.
+ */
+export function modelName(id: string): string {
+  let rest = id.replace(/^~/, "");
+  rest = rest.slice(rest.lastIndexOf("/") + 1);
+  const context = /\[(\d+)([km])\]$/i.exec(rest);
+  rest = rest.replace(/\[[^\]]*\]$/, "");
+  const words: string[] = [];
+  for (const part of rest.split(/[-_:\s]+/).filter(Boolean)) {
+    const last = words[words.length - 1];
+    if (/^\d{1,2}$/.test(part) && last && /^\d{1,2}(\.\d+)*$/.test(last)) words[words.length - 1] = `${last}.${part}`;
+    else words.push(part);
+  }
+  if (!words.length) return id;
+  const named = words.map((word, index) => index === 0 && /^[a-z]{1,3}$/.test(word) ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1));
+  return named.join(" ") + (context ? ` · ${context[1]}${context[2].toUpperCase()}` : "");
+}
+
 /** The models a template's guide names, for each side. */
 export function recommendedModels(template: ProviderTemplate | undefined): { anthropic: string[]; responses: string[] } {
   if (!template) return { anthropic: [], responses: [] };
@@ -180,7 +201,7 @@ export class ModelPicker {
     if (!this.open) this.combo.value = this.shown();
     else if (this.signature() !== this.listed) this.renderList(false);
     if (!this.typing) this.field.value = choices.value;
-    this.combo.title = this.shown();
+    this.combo.title = this.choices.value || this.shown();
     this.combo.setAttribute("aria-label", choices.label);
     this.list.setAttribute("aria-label", choices.label);
     this.field.setAttribute("aria-label", choices.label);
@@ -208,7 +229,7 @@ export class ModelPicker {
 
   /** The text of the closed field: the model, or the name of the choice that keeps none. */
   private shown(): string {
-    return this.choices.value || this.choices.empty || "";
+    return this.choices.value ? modelName(this.choices.value) : this.choices.empty || "";
   }
 
   private show(): void {
@@ -242,7 +263,7 @@ export class ModelPicker {
     this.combo.setAttribute("aria-expanded", "false");
     this.highlight(null, false);
     this.combo.value = this.shown();
-    this.combo.title = this.combo.value;
+    this.combo.title = this.choices.value || this.combo.value;
   }
 
   /** Opens below the field, or above it when the scroll area has more room there. */
@@ -258,10 +279,12 @@ export class ModelPicker {
   }
 
   private option(value: string, text: string, current: boolean): HTMLElement {
+    // A model shows by its name, and its id is the tip.
+    const named = value && value === text ? modelName(value) : text;
     const node = h("div", {
       class: "model-option", role: "option", id: `${this.id}-option-${++this.options}`,
-      "aria-selected": "false", "data-value": value, title: text,
-    }, text);
+      "aria-selected": "false", "data-value": value, title: value && value !== typeOwnValue ? value : text,
+    }, named);
     if (current) node.setAttribute("data-current", "");
     return node;
   }
@@ -279,7 +302,7 @@ export class ModelPicker {
     // Each word the user types must appear in the id, in any order: "qwen coder" finds "qwen/qwen-3-coder".
     const filter = this.query.trim().toLowerCase();
     const words = filter.split(/\s+/).filter(Boolean);
-    const matches = (id: string) => words.every(word => id.toLowerCase().includes(word));
+    const matches = (id: string) => words.every(word => id.toLowerCase().includes(word) || modelName(id).toLowerCase().includes(word));
     const rest = unique(options).filter(id => id !== value && !recommended.includes(id));
     const total = unique([value, ...recommended, ...rest]).length;
     const top: HTMLElement[] = [];
@@ -349,6 +372,7 @@ export class ModelPicker {
     if (value !== this.choices.value) {
       this.choices.value = value;
       this.combo.value = this.shown();
+      this.combo.title = value || this.combo.value;
       this.onChange(value);
     }
   }
@@ -588,7 +612,9 @@ export function mountProviders(host: ProvidersHost) {
   // Everything under the key stays folded away until a Test passes, so the form starts as a name, a key, and one line.
   const gatedWrap = h("div", { class: "collapse provider-gated-wrap", inert: true }, h("div", {}, gated));
   const saveError = h("p", { class: "setting-note provider-save-error", role: "alert" });
-  const deleteButton = h("button", { type: "button", class: "text-link danger-link provider-delete" }, word("span", "providerDelete"));
+  // Delete is an icon with a tip. It still asks in place before it deletes.
+  const deleteButton = h("button", { type: "button", class: "icon-button danger provider-delete" }, icon("trash-2"));
+  const deleteTip = h("span", { class: "tip" }, deleteButton);
   const deleteConfirm = h("span", { class: "provider-key-links" },
     word("span", "providerDeleteConfirm", { class: "setting-note provider-warning" }),
     word("button", "remove", { type: "button", class: "text-link danger-link", "data-confirm-delete": "" }),
@@ -597,7 +623,7 @@ export function mountProviders(host: ProvidersHost) {
   const saveWord = word("span", "save");
   const startWord = word("span", "providerSaveAndStart");
   const save = h("button", { type: "button", class: "open-button" }, icon("check"), saveWord, startWord);
-  const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteButton, deleteConfirm, saveError, save);
+  const footer = h("footer", { class: "proxy-modal-footer provider-footer" }, deleteTip, deleteConfirm, saveError, save);
   panel.append(iconRow, planRow, nameRow, workspaceRow, addresses, keyRow, gatedWrap, footer);
 
   function setModel(field: keyof ProviderServer["models"], value: string): void {
@@ -801,7 +827,9 @@ export function mountProviders(host: ProvidersHost) {
     renderPairs(envList, "extraEnv");
     advanced.set(draft.advanced);
 
-    deleteButton.hidden = !draft.saved || draft.deleting;
+    deleteTip.hidden = !draft.saved || draft.deleting;
+    deleteTip.dataset.tip = t("providerDelete");
+    deleteButton.setAttribute("aria-label", t("providerDelete"));
     deleteButton.disabled = Boolean(locked) || draft.busy;
     deleteConfirm.hidden = !draft.saved || !draft.deleting;
     saveError.textContent = draft.error && !portProblem() ? t(draft.error) : "";

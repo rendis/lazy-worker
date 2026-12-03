@@ -10,7 +10,7 @@
  */
 import type { Message } from "./messages";
 import { collapse, fill, h, icon, setText } from "./dom";
-import { inTiming, still } from "./motion";
+import { durations, inTiming, outTiming, still } from "./motion";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 
 /**
@@ -50,6 +50,8 @@ export type LiveRecording = {
   id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean; input?: string | null;
   /** A title that the summary proposed. It waits for the person's yes while the title is the automatic one. */
   suggestedTitle?: string | null;
+  /** The title the person accepted or typed, read from the vault: it survives a reload of the view. `null` while the title is the recorder's own. */
+  title?: string | null;
 };
 /** What the watcher of the meeting window does (`meetings::screens::Status`): names of programs only, never content. */
 export type LiveScreen =
@@ -457,13 +459,37 @@ function swapLine(line: HTMLElement, text: string, layer: Layer): void {
   const first = line.dataset.layer === undefined;
   const from = line.dataset.layer;
   line.dataset.layer = layer;
+  // A crossfade is on its way: it writes the newest text when the old one is gone.
+  const waiting = crossfades.get(line);
+  if (waiting) {
+    waiting.text = text;
+    return;
+  }
   if (line.textContent === text) return;
-  line.textContent = text;
-  if (first || still(line)) return;
   const base = layer === "partial" ? PARTIAL_OPACITY : 1;
-  const dip = from === layer ? 0.75 : 0.35;
-  line.animate([{ opacity: base * dip }, { opacity: base }], inTiming);
+  if (first || still(line)) {
+    line.textContent = text;
+    return;
+  }
+  if (from !== layer) {
+    // The provisional text gives way to the written one, and that one to the formatted one: the old words fade out and the
+    // new ones fade in, in place, so the paragraph keeps its place. Reduced motion writes the text at once (above).
+    const out = line.animate([{ opacity: from === "partial" ? PARTIAL_OPACITY : 1 }, { opacity: 0.1 }], { ...outTiming, fill: "forwards" });
+    const entry = { text, timer: 0 };
+    crossfades.set(line, entry);
+    entry.timer = window.setTimeout(() => {
+      crossfades.delete(line);
+      line.textContent = entry.text;
+      out.cancel();
+      line.animate([{ opacity: 0.1 }, { opacity: line.dataset.layer === "partial" ? PARTIAL_OPACITY : 1 }], inTiming);
+    }, durations.fadeOut);
+    return;
+  }
+  line.textContent = text;
+  line.animate([{ opacity: base * 0.75 }, { opacity: base }], inTiming);
 }
+/** The lines that fade between two layers now, with the text that they will show when the old one is gone. */
+const crossfades = new WeakMap<HTMLElement, { text: string; timer: number }>();
 
 /** The transcript as turns: the speaker on its own line, a colored dot and the name, the words below. */
 export function transcriptDrawer(container: HTMLElement) {

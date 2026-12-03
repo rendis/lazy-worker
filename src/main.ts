@@ -820,7 +820,8 @@ function renderPreferences(previous?: Preferences): void {
   if (renderedLanguage !== language) {
     renderedLanguage = language;
     document.documentElement.lang = language;
-    translated.forEach(node => setText(node, translate(node.dataset.text as Message)));
+    // A module may take over a node's words after this list was read (Apps de IA sets its description per tab).
+    translated.forEach(node => { if (node.dataset.text) setText(node, translate(node.dataset.text as Message)); });
     settingsTabs.retranslate();
     setAttribute(settingsTabs.bar, "aria-label", translate("settings"));
     accessibleLabels.forEach(node => setAttribute(node, "aria-label", translate(node.dataset.label as Message)));

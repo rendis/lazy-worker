@@ -85,9 +85,21 @@
 .doc-title:focus-visible { outline: none; }
 .doc-title::placeholder { color: var(--secondary); }
 
-/* The four properties in two columns: half the height, and the summary comes into view. */
-.doc-props { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; margin: 10px auto 4px; padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
-.doc-prop { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; min-height: 32px; font-size: var(--text-m); }
+/* The properties are one line under the title (`.doc-meta-line`); its popover holds the four rows that edit them. */
+.doc-meta { position: relative; margin: 6px auto 0; }
+.doc-meta-tip { display: block; }
+.doc-meta-line { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px 6px 0; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: var(--text-m); text-align: start; }
+.doc-meta-line:hover { color: var(--text); }
+.doc-meta-line .lucide { flex: none; width: 15px; height: 15px; }
+.doc-meta-line .lucide:last-child { margin-inline-start: auto; opacity: 0; transition: opacity var(--motion-fast) ease; }
+.doc-meta-line:is(:hover, :focus-visible, [aria-expanded="true"]) .lucide:last-child { opacity: 1; }
+.doc-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-meta-pop { top: calc(100% + 2px); left: 0; z-index: 4; width: min(460px, 100%); padding: 6px 14px; }
+/* The folder list opens over the popover, so the popover does not clip it. */
+.doc-meta-pop[data-open] { overflow: visible; }
+.doc-props { display: grid; gap: 0; }
+.doc-prop { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; min-height: 36px; font-size: var(--text-m); }
+.doc-prop + .doc-prop { border-top: 1px solid var(--hairline); }
 .doc-prop-label { display: flex; align-items: center; gap: 10px; color: var(--secondary); }
 .doc-prop-label .lucide { width: 16px; height: 16px; }
 .doc-prop-value { min-width: 0; }
@@ -97,11 +109,14 @@
 .doc-token:not(:last-child)::after { content: ","; color: var(--secondary); }
 .doc-token-add { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
 /* The x of a word floats over its corner, so it never moves the words around it. */
+/* The x of a word has a tip, so its wrapper floats over the corner and the button sits in it. */
+.doc-token > .tip { position: absolute; top: -7px; right: -5px; z-index: 1; }
 .doc-token-x {
-  position: absolute; top: -7px; right: -5px; display: grid; place-items: center; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%;
+  position: static; display: grid; place-items: center; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%;
   background: var(--panel); box-shadow: 0 0 0 1px var(--line); color: var(--secondary); opacity: 0; transition: opacity var(--motion-fast) ease;
 }
 .doc-token:is(:hover, :focus-within) .doc-token-x { opacity: 1; }
+.doc-token-x:hover, .doc-token-x:focus-visible { opacity: 1; }
 .doc-token-x:hover, .doc-token-add:hover { color: var(--text); }
 .doc-token-add:hover { background: var(--glass); }
 .doc-token-x .lucide { width: 10px; height: 10px; }
@@ -166,7 +181,7 @@
 .doc-check { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--secondary); }
 .doc-check:enabled:hover { color: var(--text); }
 .doc-check .lucide { width: 20px; height: 20px; }
-[data-done="true"] > .doc-check, .doc-check[aria-checked="true"] { color: var(--online); }
+[data-done="true"] .doc-check, .doc-check[aria-checked="true"] { color: var(--online); }
 .doc-add-task { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 4px; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--secondary); font-size: var(--text-m); }
 .doc-add-task:hover { color: var(--text); background: var(--glass); }
 .doc-add-task .lucide { width: 16px; height: 16px; }

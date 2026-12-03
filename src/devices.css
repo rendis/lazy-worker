@@ -117,8 +117,20 @@
 .device-head .device-unread { position: absolute; top: 7px; left: 41px; z-index: 2; box-shadow: 0 0 0 2px var(--panel); }
 .device-open { padding: 5px 12px; font-size: 13px; }
 .device-open .lucide { width: 14px; height: 14px; }
+/* The ways into a device are pills under its name. Each is a shortcut to the same action as its row in Connect (the
+   mailbox for Message); an off one says why in its tip, which opens upward so the card's edge does not cut it. */
+.device-pills { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.device-pill { gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; }
+.device-pill .lucide { width: 14px; height: 14px; }
+.device-pill .mailbox-count { display: none; }
+.device-pills .tip { position: relative; }
+.device-pills .tip[data-tip]::after { top: auto; bottom: calc(100% + 8px); right: auto; left: 0; max-width: 220px; }
+.device-pills .tip:last-child[data-tip]::after { left: auto; right: 0; }
+.device-pills .tip > button:disabled { opacity: .5; cursor: default; }
 /* In a narrow column, Open keeps its icon and its tip, so the name has room. */
 @container device-master (max-width: 330px) {
+  .device-pill .lucide { display: none; }
+  .device-pill { padding-inline: 10px; }
   .device-open > span { display: none; }
   .device-open { padding: 6px 8px; }
 }
@@ -256,13 +268,13 @@
 .controllers-paused > .lucide { flex: none; width: 20px; height: 20px; color: var(--warning); }
 .controllers-paused > span { flex: 1; min-width: 0; }
 .controllers-paused > .access-action { flex: none; }
-.controller-row:is([data-compact="chips"], [data-compact="all"]) .chip-label, .permission-chip[data-long] .chip-label,
-.controller-row[data-compact="all"] .level-word { display: none; }
-.controller-row:is([data-compact="chips"], [data-compact="all"]) .permission-chip { padding-inline: 8px; }
+.controller-row[data-compact="all"] .chip-label, .permission-chip[data-long] .chip-label,
+.controller-row:is([data-compact="level"], [data-compact="all"]) .level-word { display: none; }
+.controller-row[data-compact="all"] .permission-chip { padding-inline: 8px; }
 .level-short { display: none; font-variant-numeric: tabular-nums; }
 .level-short > * { grid-area: 1 / 1; }
-.controller-row[data-compact="all"] .level-short { display: grid; }
-.controller-row[data-compact="all"] .level-choice button { padding-inline: 9px; }
+.controller-row:is([data-compact="level"], [data-compact="all"]) .level-short { display: grid; }
+.controller-row:is([data-compact="level"], [data-compact="all"]) .level-choice button { padding-inline: 9px; }
 .row-probe { position: absolute; top: 0; left: 0; width: max-content; visibility: hidden; pointer-events: none; }
 /* The last buttons of the row open their tips inward, so the scroll area does not cut them. */
 .controller-row > .tip[data-tip]::after { right: 0; }

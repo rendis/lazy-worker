@@ -336,7 +336,7 @@ export type MeetingsState = {
   models: { transcription: MeetingsModelState; voices: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState; screens: MeetingsModelState };
   plans: MeetingsPlans;
   /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
-  vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean };
+  vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean; /** The system offers Touch ID now. */ biometrics: boolean };
   /** The original text of the summary instructions. */
   summaryInstructions: string;
   /** The model that each plan suggests for each job. */
@@ -2027,7 +2027,7 @@ export const desktop = {
     return {
       supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
       recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
-      vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false },
+      vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false, biometrics: true },
       summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- decisions: what the people agreed or settled.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them.\n- questions: what stayed open.\n- keyPoints: the facts and arguments that matter.",
       // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
       models: {
@@ -2121,6 +2121,11 @@ export const desktop = {
   async openMeetingPlanPage(plan: MeetingPlan): Promise<void> {
     if (native) return call("openMeetingPlanPage", { plan });
     previewGate("openMeetingPlanPage");
+  },
+  /** Opens the official install page of a built-in client in the default browser. The address is fixed in the app. */
+  async openProxyInstallPage(client: string): Promise<void> {
+    if (native) return call("openProxyInstallPage", { client });
+    previewGate("openProxyInstallPage");
   },
   /** Copies text that was selected in a meeting view, concealed from clipboard managers. */
   async copyMeetingText(text: string): Promise<void> {

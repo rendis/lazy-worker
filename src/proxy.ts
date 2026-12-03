@@ -14,7 +14,7 @@ import { sessionTimer } from "./session-timer";
 import { tabset } from "./tabs";
 import { mountWindow } from "./windows";
 import { anyIcon, brandMarks, card, enter, glide, leave, places } from "./cards";
-import { collapse, h, icon, mountDisclosure, setCollapse } from "./dom";
+import { collapse, disclosure, h, icon, mountDisclosure, setCollapse } from "./dom";
 import "./proxy.css";
 
 
@@ -1826,6 +1826,12 @@ export function mountProxy(host: Host) {
     const statusTip = h("span", { class: "tip proxy-card-status-tip" }, icon("triangle-alert"), status);
     // What kind of app it is, under its name: a command for the terminal, or an app of the desktop.
     const sub = h("span", { class: "proxy-card-sub" });
+    // A small bolt at the end of that line says the app is marked for Quick start.
+    const quickMark = h("span", { class: "tip proxy-card-quick", role: "img", "data-tip": t("quickLegend"), "aria-label": t("quickLegend") }, icon("zap"));
+    // An app that is not installed offers its official install page in place of a disabled Open.
+    const install = h("button", { type: "button", class: "open-button install-button", "data-action": "install", "data-app": app.id },
+      icon("book-open"), h("span", {}, t("installHow")));
+    const installTip = h("span", { class: "tip proxy-install-tip", "data-tip": t("installHowTip"), hidden: true }, install);
     cardOpen.root.classList.add("proxy-card-open");
     const { root, link, quick: cardQuickLabel } = card({
       id: `proxy-app-${app.id}`,
@@ -1833,9 +1839,10 @@ export function mountProxy(host: Host) {
       link: { "data-action": "toggle", "data-app": app.id, "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "proxy-modal" },
       icon: appIcon(app),
       name: app.name,
+      afterName: quickMark,
       middle: [sub, chipWrap, statusTip],
       quick: { input: cardQuick.input, hint: host.quickStartHint(), label: t("quickStart") },
-      end: [h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, cardOpen.root)],
+      end: [h("span", { class: "proxy-card-actions" }, !isApp(app) && cardCopy.root, installTip, cardOpen.root)],
     });
     // Quick start lives in the app's window, so a card holds only what it is, where it goes, and its action.
     cardQuickLabel.remove();
@@ -1852,13 +1859,15 @@ export function mountProxy(host: Host) {
         h("span", { class: "proxy-command-title" }, h("span", { class: "setting-label" }, t("proxyCommand")), infoTip(t("clientCommandTip"))),
         code, field, hint, copyBlock),
       h("span", { class: "proxy-command-actions" }, viewLinks, editLinks, confirmLinks));
+    // The line for a terminal is for one who wants it, so it waits in a disclosure.
+    const terminal = disclosure({ label: [h("span", { class: "setting-label" }, t("terminalUse"))] }, commandRow);
     const panel = h("div", { class: "proxy-modal-panel", "data-app": app.id, hidden: true },
       routeRow,
       modelsWrap,
       streamsRow,
       h("div", { class: "setting-row" },
         icon("zap"), h("span", { class: "setting-label" }, t("quickStart")), quick.root),
-      commandRow,
+      terminal.trigger, terminal.root,
       h("footer", { class: "proxy-modal-footer" }, open.root));
 
     return {
@@ -1885,6 +1894,14 @@ export function mountProxy(host: Host) {
         chip.disabled = off;
         routeLink.disabled = off;
         if (routeValue.textContent !== label) routeValue.textContent = label;
+        const missing = installs !== undefined && !present && builtInClient(current.id) !== undefined;
+        installTip.hidden = !missing;
+        cardOpen.root.hidden = missing;
+        cardCopy.root.hidden = missing;
+        install.disabled = locked !== undefined;
+        quickMark.toggleAttribute("data-on", current.quickStart);
+        quickMark.tabIndex = current.quickStart ? 0 : -1;
+        quickMark.setAttribute("aria-hidden", String(!current.quickStart));
         const kindWord = t(isApp(current) ? "clientKindApp" : "clientKindTerminal");
         if (sub.textContent !== kindWord) sub.textContent = kindWord;
         if (off) chipTip.dataset.tip = locked!;
@@ -1976,6 +1993,8 @@ export function mountProxy(host: Host) {
         if (!editing) field.value = command(current);
         field.hidden = !editing;
         const deleting = isOpen && deletingApp === current.id;
+        // A command that is being edited stays in view.
+        if (editing) terminal.set(true);
         // A route with a key copies a line with a key of its own. A desktop app through a device cannot use one.
         const keyed = route.kind !== "plan";
         const copyOff: Message | undefined = locked !== undefined ? undefined : throughDevice && isApp(current) ? "copyNeedsCode"
@@ -2256,6 +2275,7 @@ export function mountProxy(host: Host) {
       return;
     }
     if (action === "open") void launch(app);
+    if (action === "install") void desktop.openProxyInstallPage(app.id).catch(error => host.fail(errorKey(error, "proxyLaunchFailed")));
     // Reopen quits an app, which cannot be undone, so it asks first in the same place.
     if (action === "reopen") reopening = app.id;
     if (action === "cancel-reopen") reopening = undefined;

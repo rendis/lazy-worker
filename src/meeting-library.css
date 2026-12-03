@@ -97,6 +97,8 @@
 
 /* The tree: a folder opens over a short time, and what it holds is indented from its own edge. */
 .lib-tree { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.lib-tree[hidden], .lib-tags[hidden], .lib-head[hidden] { display: none; }
+.lib-lock-encrypted { margin-top: var(--space-s); }
 .lib-node > .collapse > div { padding-inline-start: 14px; }
 .lib-folder > .lucide:first-child { transition: transform var(--selection-duration) var(--selection-easing); width: 14px; height: 14px; }
 .lib-folder[aria-expanded="true"] > .lucide:first-child { transform: rotate(90deg); }

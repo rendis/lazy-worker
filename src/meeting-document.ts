@@ -250,7 +250,7 @@ export function mountMeetingDocument(host: Host) {
           changed(items);
         });
         remove.hidden = !editable;
-        return h("span", { class: "doc-token" }, h("span", { class: "doc-token-text" }, `${prefix}${word}`), remove);
+        return h("span", { class: "doc-token" }, h("span", { class: "doc-token-text" }, `${prefix}${word}`), tipped(remove, `${t("docRemoveToken")}: ${word}`));
       }));
       host.refreshIcons();
     }
@@ -261,10 +261,12 @@ export function mountMeetingDocument(host: Host) {
 
   const people = tokens("", "docAddPerson", items => {
     if (meeting) meeting.people = items;
+    drawMeta();
     queue({ people: items });
   });
   const tags = tokens("#", "docAddTag", items => {
     if (meeting) meeting.tags = items;
+    drawMeta();
     queue({ tags: items });
   });
   const folderButton = h("button", { type: "button", class: "doc-folder-button" }, h("span", { class: "doc-folder-name" }), icon("chevron-down"));
@@ -302,6 +304,14 @@ export function mountMeetingDocument(host: Host) {
     void flush();
   }
 
+  /** The properties on one line under the title: when, who, where, and the tags. The words are text, whoever wrote them. */
+  function drawMeta(): void {
+    if (!meeting) return;
+    const folder = meeting.folder ? host.folders().find(known => known.id === meeting!.folder)?.name : undefined;
+    const parts = [dateValue.textContent ?? "", meeting.people.join(", "), folder ?? "", meeting.tags.map(tag => `#${tag}`).join(" ")].filter(Boolean);
+    setText(metaText, parts.join(" · "));
+  }
+
   function showFolder(): void {
     const name = meeting?.folder ? host.folders().find(folder => folder.id === meeting!.folder)?.name : undefined;
     setText(folderButton.querySelector<HTMLElement>(".doc-folder-name")!, name ?? t("docNoFolder"));
@@ -309,6 +319,7 @@ export function mountMeetingDocument(host: Host) {
       folderPopover.close();
       moveTo(folder);
     }));
+    drawMeta();
     host.refreshIcons();
   }
 
@@ -317,6 +328,19 @@ export function mountMeetingDocument(host: Host) {
   const properties = h("div", { class: "doc-props" },
     property("calendar", "docDate", dateValue), property("users", "docPeople", people.root),
     property("folder", "docFolder", folderBox), property("tag", "docTags", tags.root));
+  // One inline line under the title says it all; pressing it opens the shared popover with the four rows to edit.
+  const metaText = h("span", { class: "doc-meta-text" });
+  const metaButton = h("button", { type: "button", class: "doc-meta-line" }, icon("calendar"), metaText, icon("pencil"));
+  const metaPanel = h("div", { class: "doc-meta-pop", role: "group", "aria-label": t("docProperties") }, properties);
+  const metaTip = tipped(metaButton, t("docProperties"));
+  metaTip.classList.add("doc-meta-tip");
+  track(() => {
+    metaButton.setAttribute("aria-label", t("docProperties"));
+    metaPanel.setAttribute("aria-label", t("docProperties"));
+    metaTip.dataset.tip = t("docProperties");
+  });
+  const metaBox = h("div", { class: "doc-meta" }, metaTip, metaPanel);
+  mountPopover(metaButton, metaPanel);
 
   // --- The summary -------------------------------------------------------------------------------------------------
 
@@ -402,7 +426,7 @@ export function mountMeetingDocument(host: Host) {
   const notesSection = h("section", { class: "doc-section doc-section-notes" }, bind(h("h2", { id: "doc-notes-title" }), "docNotes"), notes);
 
   // The top line (the way back, the transcript, the menu) is the first line of the document's own pane.
-  const article = h("article", { class: "doc" }, top, title, suggestBox.root, properties, ...ordered, notesSection);
+  const article = h("article", { class: "doc" }, top, title, suggestBox.root, metaBox, ...ordered, notesSection);
   // The title and the notes grow with their text, and again when the width of the document changes (the transcript opens beside it).
   // It grows on the next frame: a change of height inside the callback would loop the observer.
   new ResizeObserver(() => requestAnimationFrame(() => {

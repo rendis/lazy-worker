@@ -337,6 +337,8 @@ h1:focus { outline: none; }
   gap: 10px;
 }
 .module-heading { min-width: 0; }
+/* The title line has one height in every view, whatever its actions, so the title never moves between views. */
+.module-header > .module-heading, .module-header > .module-actions { min-height: 44px; }
 /* A thin line between a tool's settings and its status, Quick start and power. */
 .header-divider { flex: none; width: 1px; height: 16px; background: var(--line); }
 /* A place inside a view, such as its settings: the title reads "View › Place", the view's name dims and leads back,
@@ -953,6 +955,10 @@ label.settings-title { cursor: pointer; }
 /* The words under a title start where its text starts, after the icon. */
 .settings-text > :not(.settings-title) { margin-inline-start: 24px; }
 .settings-row > .select-control { flex: 0 1 300px; font-weight: 500; }
+/* A menu in a row of Settings is a pill, as in System Settings. */
+.settings-row .select-control select { height: 32px; padding: 0 30px 0 12px; border: 1px solid var(--glass-edge); border-radius: var(--radius-m); background: var(--glass); transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease; }
+.settings-row .select-control select:hover:enabled { border-color: var(--secondary); }
+.settings-row .select-control > .lucide { right: 11px; }
 .settings-preferences .segments, .settings-permissions, .permission-symbol, .notice-symbol {
   transition: background-color var(--theme-motion, 0s), border-color var(--theme-motion, 0s),
     box-shadow var(--theme-motion, 0s), color var(--theme-ink-motion, 0s);
@@ -1428,17 +1434,18 @@ label.settings-title { cursor: pointer; }
 .log-overlay {
   position: absolute;
   z-index: 4;
-  inset: 0 0 0 var(--sidebar-width);
+  /* The dim covers the whole window, the sidebar too, and the window stays centered over the content. */
+  inset: 0;
   display: grid;
   /* One row of the overlay's own height. A row sized by its content would grow past the panel with a long list. */
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
   overflow: hidden;
-  padding: 22px var(--content-inset);
+  padding: 22px var(--content-inset) 22px calc(var(--sidebar-width) + var(--content-inset));
   background: rgba(10, 18, 26, .32);
   opacity: 0;
   visibility: hidden;
-  transition: opacity var(--motion-fade-in) ease, visibility 0s linear var(--motion-fade-in), left var(--sidebar-motion);
+  transition: opacity var(--motion-fade-in) ease, visibility 0s linear var(--motion-fade-in), padding-left var(--sidebar-motion);
 }
 .log-overlay[data-open] { opacity: 1; visibility: visible; transition-delay: 0s; }
 .log-window {
@@ -1581,7 +1588,7 @@ label.settings-title { cursor: pointer; }
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .sidebar-toggle, .sidebar-resizer { display: none; }
   .sidebar-footer { display: contents; }
-  .log-overlay { inset: 0; }
+  .log-overlay { padding-left: var(--content-inset); }
   .sidebar { flex-direction: row; align-items: center; gap: 5px; padding: 6px; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--line); }
   /* Keep the row breaks stable across languages. */
   .sidebar nav { display: flex; flex: 0 0 min(100%, 19rem); gap: 2px; }
@@ -1704,16 +1711,18 @@ label.settings-title { cursor: pointer; }
   gap: 7px;
   height: 36px;
   padding: 0 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--choice);
   border-radius: 10px;
-  background: var(--glass);
+  background: transparent;
+  color: var(--choice);
   font-size: 14px;
   font-weight: 700;
   transition: background-color .16s ease, border-color .16s ease;
 }
-.onboarding-button:hover { background: var(--selected); }
-.onboarding-button.primary { border-color: transparent; background: var(--choice); color: var(--choice-ink); }
-.onboarding-button.primary:hover { background: var(--choice-hover); }
+/* As everywhere: the secondary action is outlined, the one to press next is teal. */
+.onboarding-button:hover:enabled { background: var(--glass); }
+.onboarding-button.primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
+.onboarding-button.primary:hover:enabled { background: var(--accent-hover); }
 .onboarding-button .lucide { width: 16px; height: 16px; }
 
 .onboarding .setting-row > .onboarding-button { height: 32px; padding: 0 12px; font-size: 13px; }
@@ -2581,7 +2590,7 @@ label.settings-title { cursor: pointer; }
 .window-titlebar > .bell-tip { position: absolute; top: var(--window-buttons-center, 50%); right: 12px; transform: translateY(-50%); pointer-events: auto; }
 .window-titlebar > .bell-tip[hidden] { display: none; }
 /* The setup guide covers the app, so the bell shows only after it. */
-:root[data-onboarding] .window-titlebar > .bell-tip { display: none; }
+:root[data-onboarding] .window-titlebar > :is(.bell-tip, .sidebar-toggle-tip, .sidebar-toggle) { display: none; }
 .bell-button { position: relative; width: 28px; height: 28px; }
 .bell-button[aria-expanded="true"] { background: var(--glass); color: var(--text); }
 .bell-count {
@@ -2609,9 +2618,11 @@ label.settings-title { cursor: pointer; }
 .bell-body { min-height: 0; overflow: hidden auto; border-top: 1px solid var(--hairline); }
 .bell-list { margin: 0; padding: 0; list-style: none; }
 .bell-list li { border-bottom: 1px solid var(--hairline); }
+/* The footer line closes the list, so its last row draws none. */
+.bell-list li:last-child { border-bottom: 0; }
 .bell-row {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) var(--bell-age-width, 11ch);
+  grid-template-columns: 30px minmax(0, 1fr) var(--bell-age-width, 11ch) 16px;
   align-items: center;
   gap: 11px;
   width: 100%;
@@ -2838,9 +2849,13 @@ label.settings-title { cursor: pointer; }
 .awake-ring { position: relative; display: grid; place-items: center; width: 104px; height: 104px; pointer-events: none; }
 .awake-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .awake-ring circle { fill: none; stroke-width: 7; stroke-linecap: round; }
-.awake-ring-track { stroke: var(--track); }
+.awake-ring-track { stroke: var(--line); }
 .awake-ring-arc { stroke: var(--accent-hover); stroke-dasharray: 0 100; transition: stroke-dasharray 1s var(--selection-easing); }
 .awake-ring-time { margin-top: 4px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .awake-ring-word { margin-top: -26px; color: var(--secondary); font-size: var(--text-xs); }
 .awake-ring[data-mode="off"] .awake-ring-time { color: var(--secondary); }
 .awake-ring[data-mode="off"] .awake-ring-arc { opacity: 0; }
+/* The edge of a card ends its last row: no hairline under it. Closed, Advanced is the last row; open, its last row is. */
+.awake-card > .setting-row:last-child, #caffeinate-advanced > div > :last-child { border-bottom-color: transparent; }
+#caffeinate-advanced-toggle { transition: border-color var(--motion-fast) ease; }
+#caffeinate-advanced-toggle[aria-expanded="false"] { border-bottom-color: transparent; }

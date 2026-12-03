@@ -45,7 +45,9 @@ async function playwright() {
 /** Web storage in the sources of the meeting views: file, number of calls, and what they keep (never meeting content). */
 const STORAGE_USES = {
   "meeting-library.ts": 2, // folder ids, fold state, sort key, side column open
-  "meeting-view.ts": 2, // the split between the columns, a number
+  "meeting-document.ts": 2, // the width of the transcript panel, a number (read and write)
+  "meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
+  "meeting-view.ts": 4, // the split between the columns (a number) and whether the name hint was seen ("1")
   "meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
   "meetings.ts": 2, // which Intelligence sections are folded (section ids and flags)
 };
@@ -123,7 +125,7 @@ async function drive(browserType, base, profile, marker, { control }) {
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: join(shots, "webkit-compact.png") });
   }
-  await page.locator('.float-actions [data-tip-key="liveStop"]').first().click();
+  await page.locator('.float-actions .float-stop').first().click();
   await page.waitForTimeout(2600);
   const visible = await page.evaluate(m => document.body.textContent.includes(m), marker);
   const storage = await page.evaluate(async () => ({

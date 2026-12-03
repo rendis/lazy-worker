@@ -956,7 +956,9 @@ export function mountMeetings(host: Host) {
   }, icon("sliders-horizontal"));
   const gearTip = h("span", { class: "tip meetings-gear-tip" }, gear);
   const divider = h("span", { class: "header-divider", "aria-hidden": "true" });
-  const back = h("button", { type: "button", class: "icon-button view-back", tabindex: "-1" }, icon("chevron-left"));
+  const backButton = h("button", { type: "button", class: "icon-button", tabindex: "-1" }, icon("chevron-left"));
+  // The way back has its tip; the wrapper takes the fade of the title, and never clips its tip.
+  const back = h("span", { class: "tip view-back" }, backButton);
   const crumb = h("span", { class: "view-crumb", "aria-hidden": "true" }, h("span", { class: "view-crumb-mark" }, "›"), bind(h("span"), "meetingsTabSettings"));
   for (const node of [gearTip, divider, back, crumb]) node.hidden = host.remote;
   actions.querySelector(".module-status")!.before(gearTip, divider);
@@ -969,8 +971,9 @@ export function mountMeetings(host: Host) {
     setAttribute(gear, "aria-pressed", String(open));
     setAttribute(gear, "aria-label", words);
     gearTip.dataset.tip = words;
-    setAttribute(back, "aria-label", t("meetingsSettingsBack"));
-    back.tabIndex = open ? 0 : -1;
+    setAttribute(backButton, "aria-label", t("meetingsSettingsBack"));
+    back.dataset.tip = t("meetingsSettingsBack");
+    backButton.tabIndex = open ? 0 : -1;
     heading.toggleAttribute("data-subview", open);
     drawHeader();
   }
@@ -1015,7 +1018,7 @@ export function mountMeetings(host: Host) {
     else gear.focus({ preventScroll: true });
   }
   gear.addEventListener("click", () => openSettings(!settingsOpen));
-  back.addEventListener("click", () => openSettings(false));
+  backButton.addEventListener("click", () => openSettings(false));
   title.addEventListener("click", () => { if (settingsOpen) openSettings(false); });
   // Escape leads back, unless a window, a list, or a field uses it first (they stop it or hold the focus).
   document.addEventListener("keydown", event => {
