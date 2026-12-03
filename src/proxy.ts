@@ -7,7 +7,7 @@ import { formatBytes } from "./files";
 import { messages, type Message } from "./messages";
 import { mountStatus } from "./modules";
 import { errorKey, ModelPicker, mountProviders } from "./providers";
-import { flowText } from "./motion";
+import { flowText, only, setHidden } from "./motion";
 import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
 import { sessionTimer } from "./session-timer";
@@ -283,7 +283,7 @@ export function mountProxy(host: Host) {
     // The icon picker inside the modal closes first.
     escape: () => {
       if (addIcons.hidden) return false;
-      addIcons.hidden = true;
+      setHidden(addIcons, true);
       addIconButton.setAttribute("aria-expanded", "false");
       addIconButton.focus();
       return true;
@@ -898,8 +898,7 @@ export function mountProxy(host: Host) {
         // A desktop app that kept running through a restart but lost its port moves only by Reopen.
         const reopen = lostOf(current)?.reopen === true;
         const confirming = reopen && reopening === current.id;
-        openTip.hidden = confirming;
-        confirm.hidden = !confirming;
+        only([openTip, confirm], confirming ? [confirm] : [openTip]);
         if (confirming) {
           const text = host.translate("reopenQuestion").replace("{tool}", () => title(current));
           if (asking.textContent !== text) asking.textContent = text;
@@ -1002,7 +1001,7 @@ export function mountProxy(host: Host) {
     const note = links.length === 0 ? host.translate("linkStreamsNone") : shown.join(" · ");
     if (streamsNote.textContent !== note) streamsNote.textContent = note;
     streamsNote.toggleAttribute("data-warning", near);
-    streamsMore.hidden = rest <= 0;
+    setHidden(streamsMore, rest <= 0);
     if (rest > 0) streamsMore.textContent = countText("linkStreamsMore", rest);
     const everyLink = links.map(([id, streams]) => [linkName(id), streams] as const);
     const key = JSON.stringify(everyLink);
@@ -1132,8 +1131,8 @@ export function mountProxy(host: Host) {
     logCopyMade.setLabel(host.translate("proxyLogCopy"));
     logCopy.disabled = rows.length === 0;
     windowNote.textContent = host.translate("proxyLogNote");
-    windowNote.hidden = false;
-    logHead.hidden = rows.length === 0;
+    setHidden(windowNote, false);
+    setHidden(logHead, rows.length === 0);
     sync("window", [serving(), rows, host.translate("logOk")], () => {
       logList.dataset.mode = "log";
       if (rows.length === 0) {
@@ -1543,7 +1542,7 @@ export function mountProxy(host: Host) {
           });
           const busy = remotePending.has(pending);
           // A power button shows beside a Pass-through that is off, where the person there allows it.
-          entry.plan.power.root.hidden = !busy && (on || !usable || !remotePower);
+          setHidden(entry.plan.power.root, !busy && (on || !usable || !remotePower));
           entry.plan.power.set({
             on, busy,
             disabled: off || busy,
@@ -1571,7 +1570,7 @@ export function mountProxy(host: Host) {
             note: remoteNotes.get(pending),
           });
           const busy = remotePending.has(pending);
-          row.power.root.hidden = !busy && (powered || online === false || !control || !remotePower);
+          setHidden(row.power.root, !busy && (powered || online === false || !control || !remotePower));
           row.power.set({
             on: server.on, busy,
             disabled: off || busy,
@@ -1904,9 +1903,7 @@ export function mountProxy(host: Host) {
         routeLink.disabled = off;
         if (routeValue.textContent !== label) routeValue.textContent = label;
         const missing = installs !== undefined && !present && builtInClient(current.id) !== undefined;
-        installTip.hidden = !missing;
-        cardOpen.root.hidden = missing;
-        cardCopy.root.hidden = missing;
+        only([installTip, cardOpen.root, cardCopy.root], missing ? [installTip] : [cardOpen.root, cardCopy.root]);
         install.disabled = locked !== undefined;
         quickMark.toggleAttribute("data-on", current.quickStart);
         quickMark.tabIndex = current.quickStart ? 0 : -1;
@@ -1944,7 +1941,7 @@ export function mountProxy(host: Host) {
             // The gateway of this Mac: a server that needs a key it does not have cannot start.
             const busy = providers.busy(entry.id);
             const powerOff = entry.on ? undefined : providers.powerBlocked(entry);
-            row.power.root.hidden = entry.on && !busy;
+            setHidden(row.power.root, entry.on && !busy);
             row.power.set({
               on: entry.on, busy,
               disabled: off || busy || powerOff !== undefined,
@@ -1987,7 +1984,7 @@ export function mountProxy(host: Host) {
           }
         }
         // The modal keeps the panel it shows while it closes.
-        panel.hidden = subject?.kind !== "app" || subject.id !== current.id;
+        setHidden(panel, subject?.kind !== "app" || subject.id !== current.id);
         renderModels(current, isOpen);
         // Through the Pass-through of a device, a desktop app gets a proxy that lives only while it runs, so no line holds it.
         const throughDevice = route.kind === "devicePlan" || route.kind === "hubPassThrough";
@@ -1998,9 +1995,8 @@ export function mountProxy(host: Host) {
         const lineText = fresh?.line?.line ?? (fresh?.error ? reasonText(current, fresh.error) : command(current));
         if (code.textContent !== lineText) code.textContent = lineText;
         code.toggleAttribute("data-muted", fresh?.line === undefined);
-        code.hidden = editing;
         if (!editing) field.value = command(current);
-        field.hidden = !editing;
+        only([code, field], editing ? [field] : [code]);
         const deleting = isOpen && deletingApp === current.id;
         // A command that is being edited stays in view.
         if (editing) terminal.set(true);
@@ -2013,7 +2009,6 @@ export function mountProxy(host: Host) {
           tip.dataset.tip = locked ?? (copyOff ? reasonText(current, copyOff) : t(keyed ? "copyKeyedLine" : "copyLine"));
           button.setAttribute("aria-label", t(keyed ? "copyKeyedLine" : "copyLine"));
         }
-        viewLinks.hidden = editing || deleting;
         // The copied lines of this tool, newest first. Each one ends with Revoke, its idle time, or its route.
         const own = copies.filter(entry => entry.app === current.id).sort((a, b) => b.at - a.at);
         const copiesKey = JSON.stringify([own, document.documentElement.lang]);
@@ -2033,9 +2028,8 @@ export function mountProxy(host: Host) {
           host.refreshIcons();
         }
         setCollapse(copyBlock, own.length > 0);
-        editLinks.hidden = !editing;
-        confirmLinks.hidden = !deleting;
-        hint.hidden = !editing;
+        only([viewLinks, editLinks, confirmLinks], [...(editing || deleting ? [] : [viewLinks]), ...(editing ? [editLinks] : []), ...(deleting ? [confirmLinks] : [])]);
+        setHidden(hint, !editing);
       },
     };
   }
@@ -2102,17 +2096,18 @@ export function mountProxy(host: Host) {
       return;
     }
     passthroughOpen.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "server"));
-    providers.panel.hidden = subject?.kind !== "provider";
+    if (!subject) setHidden(providers.panel, true);
     addButton.setAttribute("aria-expanded", String(modalOpen && subject?.kind === "add"));
     if (!subject) return;
+    // One body at a time: the old one fades out before the new one comes in.
+    only([providers.panel, serverSettings, addForm],
+      subject.kind === "provider" ? [providers.panel] : subject.kind === "server" ? [serverSettings] : subject.kind === "add" ? [addForm] : []);
     if (subject.kind === "provider") {
       const heading = providers.heading();
       modalTitle.textContent = heading?.title ?? "";
       modalNote.textContent = heading?.note ?? "";
-      modalNote.hidden = !heading?.note;
-      modalLock.hidden = true;
-      serverSettings.hidden = true;
-      addForm.hidden = true;
+      setHidden(modalNote, !heading?.note);
+      setHidden(modalLock, true);
       sync("modal", [subject, heading?.icon], () => modalIcon.replaceChildren(anyIcon(heading?.icon ?? "server")));
       return;
     }
@@ -2121,10 +2116,8 @@ export function mountProxy(host: Host) {
     const server = subject.kind === "server";
     modalTitle.textContent = app?.name ?? host.translate(server ? "proxyPassThrough" : "proxyAddCommand");
     modalNote.textContent = server ? host.translate("passThroughModalNote") : "";
-    modalNote.hidden = !server;
-    modalLock.hidden = !server;
-    serverSettings.hidden = subject.kind !== "server";
-    addForm.hidden = subject.kind !== "add";
+    setHidden(modalNote, !server);
+    setHidden(modalLock, !server);
     sync("modal", [subject, app?.icon], () => {
       modalIcon.replaceChildren(app ? appIcon(app) : icon(subject!.kind === "server" ? "server" : "plus"));
     });
@@ -2144,7 +2137,7 @@ export function mountProxy(host: Host) {
     editingApp = undefined;
     deletingApp = undefined;
     reopening = undefined;
-    addIcons.hidden = true;
+    setHidden(addIcons, true);
     addIconButton.setAttribute("aria-expanded", "false");
     if (modalOpen) modalDialog.open();
     else modalDialog.close(false);
@@ -2411,7 +2404,7 @@ export function mountProxy(host: Host) {
   }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("pointerdown", event => {
     if (addIcons.hidden || (event.target instanceof Node && addIconButton.parentElement!.contains(event.target))) return;
-    addIcons.hidden = true;
+    setHidden(addIcons, true);
     addIconButton.setAttribute("aria-expanded", "false");
   });
   addButton.addEventListener("click", () => setModal({ kind: "add" }, addButton));
@@ -2438,14 +2431,16 @@ export function mountProxy(host: Host) {
   });
   passthroughOpen.addEventListener("click", () => setModal({ kind: "server" }, passthroughOpen));
   addIconButton.addEventListener("click", () => {
-    addIcons.hidden = !addIcons.hidden;
-    addIconButton.setAttribute("aria-expanded", String(!addIcons.hidden));
+    // aria-expanded holds the target; `hidden` still reads the old state while a fade runs.
+    const open = addIconButton.getAttribute("aria-expanded") !== "true";
+    setHidden(addIcons, !open);
+    addIconButton.setAttribute("aria-expanded", String(open));
   });
   addIcons.addEventListener("click", event => {
     const name = (event.target as Element).closest<HTMLElement>("[data-icon]")?.dataset.icon;
     if (!name) return;
     chooseIcon(name);
-    addIcons.hidden = true;
+    setHidden(addIcons, true);
     addIconButton.setAttribute("aria-expanded", "false");
   });
   addForm.addEventListener("reset", event => {

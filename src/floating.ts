@@ -10,6 +10,7 @@ import {
   ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState,
 } from "./meeting-live";
 import { messages, type Language, type Message } from "./messages";
+import { setHidden } from "./motion";
 
 /**
  * The floating window of a recording (`meetings::floating`): the live transcript, the running summary, or both, in
@@ -207,7 +208,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     frame.dataset.paused = String(paused);
     frame.dataset.ended = String(ended);
     setText(timer, clock(seconds()));
-    pausedBadge.hidden = !paused || ended;
+    setHidden(pausedBadge, !paused || ended);
     // The marked lines get their bar.
     const marked = markedIds(model.segments.values(), model.marks);
     drawTranscript(model.turns, { translate: t, names: model.names, marked });
@@ -215,9 +216,9 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     if (following) toBottom();
     const note = warning();
     setText(status, note);
-    status.hidden = note === "";
+    setHidden(status, note === "");
     audioPane = recording?.warning === "meetingsMicrophoneDenied" ? "microphone" : "audio";
-    audioSettings.hidden = (recording?.warning !== "meetingsAudioSilent" && recording?.warning !== "meetingsMicrophoneDenied") || paused;
+    setHidden(audioSettings, (recording?.warning !== "meetingsAudioSilent" && recording?.warning !== "meetingsMicrophoneDenied") || paused);
     if (drawSummary(model.summary, t, t("liveEmptySummary"))) createIcons({ icons: ICONS, attrs: ICON_ATTRS });
     // The refresh button and the age of the summary.
     const working = model.working.running || model.working.final;
@@ -244,7 +245,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     markButton.dataset.done = String(Date.now() < markedUntil);
     markButton.dataset.tipKey = Date.now() < markedUntil ? "liveMarked" : "liveMark";
     setText(markWord, t(Date.now() < markedUntil ? "liveMarked" : "liveMarkWord"));
-    saved.hidden = !ended;
+    setHidden(saved, !ended);
     // The window closes a few seconds after the end: it fades during the last of them (`float-leave`).
     if (ended && frame.dataset.leaving === undefined) frame.dataset.leaving = "";
     else if (!ended) delete frame.dataset.leaving;

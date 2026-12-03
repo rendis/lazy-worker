@@ -4,6 +4,7 @@ import { collapse, fill, h, icon, setText } from "./dom";
 import type { LivePicture, LiveProposal, Turn } from "./meeting-live";
 import { clock } from "./meeting-live";
 import type { Message } from "./messages";
+import { setHidden } from "./motion";
 import { actionButton, iconButton } from "./ui";
 import { mountWindow } from "./windows";
 
@@ -178,7 +179,7 @@ function makePictureViewer(host: Pick<Host, "translate">) {
     setText(caption, picture.words);
     previous.disabled = at === 0;
     next.disabled = at === pictures.length - 1;
-    count.hidden = previousTip.hidden = nextTip.hidden = pictures.length < 2;
+    for (const node of [count, previousTip, nextTip]) setHidden(node, pictures.length < 2);
     setText(count, `${at + 1} / ${pictures.length}`);
     previousControl.setLabel(t("picturePrevious"));
     nextControl.setLabel(t("pictureNext"));

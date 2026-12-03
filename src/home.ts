@@ -4,6 +4,7 @@ import { actionButton, recordButton, tip } from "./ui";
 import type { Message } from "./messages";
 import { formatMeetingLength, formatRecent, isToday } from "./time";
 import { meetingTitle } from "./meeting-live";
+import { setHidden } from "./motion";
 
 /** How often Inicio reads the meetings and the devices while it shows. Tool statuses come from main every second. */
 const MEETINGS_EVERY = 3000;
@@ -38,7 +39,7 @@ export function mountHome(refreshIcons: () => void): { render: (translate: Trans
       state = await desktop.getMeetingsState();
       // The entry of a recording shows only while one runs.
       const recording = state.recording !== null;
-      if (live.hidden === recording) live.hidden = !recording;
+      setHidden(live, !recording);
       if (!state.supported) { meetingsGap = "unsupported"; meetings = undefined; }
       // Reading an empty vault would make it; the library makes it with the first meeting.
       else if (!state.vault.exists) { meetingsGap = "none"; meetings = []; }

@@ -14,6 +14,7 @@ import { mountTasks } from "./meeting-tasks";
 import { askRow, mountPopover } from "./menus";
 import type { Language, Message } from "./messages";
 import { formatMeetingDate, formatMeetingLength } from "./time";
+import { setHidden, swap } from "./motion";
 
 /**
  * A past meeting as a document (storytelling section 7, mockup 02): an editable title and properties, the summary as rich
@@ -178,7 +179,7 @@ export function mountMeetingDocument(host: Host) {
   const suggestAccept = actionButton({ icon: "check", label: bind(h("span"), "liveTitleAccept"), tone: "primary", class: "doc-suggest-button" });
   const suggestEdit = actionButton({ icon: "pencil", label: bind(h("span"), "liveTitleEdit"), class: "doc-suggest-button" });
   const suggestBox = collapse(h("div", { class: "doc-suggest", role: "status" }, icon("sparkles"), suggestText, suggestAccept, suggestEdit));
-  suggestBox.root.hidden = !editable;
+  setHidden(suggestBox.root, !editable);
   suggestAccept.addEventListener("click", () => {
     const suggestion = meeting?.suggestedTitle;
     if (!suggestion) return;
@@ -216,8 +217,7 @@ export function mountMeetingDocument(host: Host) {
     const commit = () => {
       const word = clean(input.value);
       input.value = "";
-      input.hidden = true;
-      add.hidden = addTip.hidden = !editable;
+      swap(editable ? [add, addTip] : [], editable ? [input] : [input, add, addTip]);
       if (word && !items.includes(word)) {
         items = [...items, word];
         draw();
@@ -225,8 +225,7 @@ export function mountMeetingDocument(host: Host) {
       }
     };
     add.addEventListener("click", () => {
-      addTip.hidden = true;
-      input.hidden = false;
+      swap([input], [addTip]);
       input.focus();
     });
     input.addEventListener("keydown", event => {
@@ -248,13 +247,13 @@ export function mountMeetingDocument(host: Host) {
           draw();
           changed(items);
         });
-        remove.hidden = !editable;
+        setHidden(remove, !editable);
         return h("span", { class: "doc-token" }, h("span", { class: "doc-token-text" }, `${prefix}${word}`), tipped(remove, `${t("docRemoveToken")}: ${word}`));
       }));
       host.refreshIcons();
     }
     const root = h("span", { class: "doc-tokens-box" }, list, addTip, input);
-    add.hidden = addTip.hidden = !editable;
+    for (const node of [add, addTip]) setHidden(node, !editable);
     return { root, set(next: string[]) { items = [...next]; draw(); }, retranslate() { add.setAttribute("aria-label", t(addKey)); addTip.dataset.tip = t(addKey); input.setAttribute("aria-label", t(addKey)); } };
   }
 
@@ -539,7 +538,7 @@ export function mountMeetingDocument(host: Host) {
     const now = live?.model;
     const lines = now?.segments ?? segments;
     const empty = lines.size === 0;
-    transcriptEmpty.hidden = !empty;
+    setHidden(transcriptEmpty, !empty);
     setText(transcriptEmpty, t(meeting.summaryOnly ? "docSourceGone" : "docTranscriptEmpty"));
     live?.original.draw();
     const names = now ? now.names : new Map(Object.entries(meeting.voices.names));
@@ -837,13 +836,14 @@ export function mountMeetingDocument(host: Host) {
     const none = !meeting.summary && !meeting.summaryDoc && !meeting.summaryOnly;
     // While a pass works the bar says where it is. Without a summary, or after a pass that failed, the line says so.
     const line = failedPass && !writing ? "liveSummaryFailed" : none && !writing ? "docNoSummary" : undefined;
-    status.hidden = line === undefined;
+    setHidden(status, line === undefined);
     if (line) setText(statusText, t(line));
     progress.set(writing);
-    makeSummary.hidden = writing || !editable || meeting.segments.length === 0 || line === undefined;
-    regenButton.hidden = !editable || meeting.summaryOnly || meeting.segments.length === 0;
+    setHidden(makeSummary, writing || !editable || meeting.segments.length === 0 || line === undefined);
+    const noRegen = !editable || meeting.summaryOnly || meeting.segments.length === 0;
+    setHidden(regenButton, noRegen);
     regenButton.disabled = writing;
-    if (writing || regenButton.hidden) regenDisclosure.set(false);
+    if (writing || noRegen) regenDisclosure.set(false);
   }
 
   /** The engines to choose from: this device, the plans that are signed in, and the provider servers. */
@@ -867,7 +867,7 @@ export function mountMeetingDocument(host: Host) {
   }
   function drawEngine(): void {
     const local = engineSelect.value === "local";
-    modelField.hidden = local;
+    setHidden(modelField, local);
     modelInput.placeholder = t("docRegenModelAuto");
   }
   function drawEffort(): void {
@@ -950,7 +950,7 @@ export function mountMeetingDocument(host: Host) {
     drawSegments();
     showStatus();
     showMenu();
-    transcriptToggle.hidden = false;
+    setHidden(transcriptToggle, false);
     host.refreshIcons();
   }
 
@@ -1010,7 +1010,7 @@ export function mountMeetingDocument(host: Host) {
       failedPass = false;
       regenDisclosure.set(false);
       const next = await desktop.getMeeting(id);
-      root.hidden = false;
+      setHidden(root, false);
       pending = {};
       docDirty = false;
       show(next);
@@ -1031,7 +1031,7 @@ export function mountMeetingDocument(host: Host) {
       transcriptList.replaceChildren();
       segments = new Map();
       meeting = null;
-      root.hidden = true;
+      setHidden(root, true);
     },
     /** The id of the meeting that is open. */
     id: () => meeting?.id ?? null,

@@ -3,6 +3,7 @@ import { collapse, fill, h, icon, note, setText } from "./dom";
 import { actionButton, confirmInline, iconButton, settingRow, tip } from "./ui";
 import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
+import { setHidden } from "./motion";
 
 /**
  * The "Modelos en este dispositivo" section of the Meetings settings: every model that Meetings downloads, with what it is
@@ -178,7 +179,7 @@ export function mountModels(host: ModelsHost) {
       setText(name, t(job));
       setText(tech, model.name);
       nameTip.setAttribute("data-tip", model.name);
-      item.hidden = !shown(kind);
+      setHidden(item, !shown(kind));
       setText(about, `${t(isNeeded(kind, needed) ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
       failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";

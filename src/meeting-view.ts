@@ -9,6 +9,7 @@ import { actionButton, iconButton, tip } from "./ui";
 import { messages, type Language, type Message } from "./messages";
 import { desktop } from "./desktop";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
+import { only, setHidden } from "./motion";
 
 /**
  * The live view of the panel (storytelling section 6): the transcript on the left, the running summary on the right
@@ -240,8 +241,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       { id: "notes", title: "liveTabNotes", panel: notesPanel, icon: "notebook-pen" },
     ],
     onSelect: id => {
-      refreshTip.hidden = id !== "summary";
-      age.hidden = id !== "summary";
+      setHidden(refreshTip, id !== "summary");
+      setHidden(age, id !== "summary");
       if (id === "notes") window.setTimeout(() => notes.focus({ preventScroll: true }), 320);
     },
   });
@@ -358,21 +359,19 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       : t("liveListening");
     setText(listening.lastElementChild as HTMLElement, note);
     audioPane = code === "meetingsMicrophoneDenied" ? "microphone" : "audio";
-    audioSettings.hidden = (code !== "meetingsAudioSilent" && code !== "meetingsMicrophoneDenied") || paused;
+    setHidden(audioSettings, (code !== "meetingsAudioSilent" && code !== "meetingsMicrophoneDenied") || paused);
     // The screen watcher: why shared screens and names are read, or not. Nothing but the state and a program's name.
     const screen = screenWords(model.screen, t);
     if (screen !== "") setText(screenText, screen);
     screenBox.set(screen !== "");
     screenLine.dataset.state = model.screen.state;
-    screenSettings.hidden = model.screen.state !== "denied";
+    setHidden(screenSettings, model.screen.state !== "denied");
     // The title that the summary proposed.
     const suggestion = recording?.suggestedTitle && recording.suggestedTitle !== settledTitle ? recording.suggestedTitle : null;
     if (suggestion) setText(suggestText, fill(t("liveTitleSuggested"), { title: suggestion }));
     suggestBox.set(suggestion !== null);
-    suggestText.hidden = editingTitle;
-    suggestInput.hidden = !editingTitle;
-    suggestAccept.hidden = suggestEdit.hidden = editingTitle;
-    suggestSave.hidden = !editingTitle;
+    only([suggestText, suggestAccept, suggestEdit, suggestInput, suggestSave],
+      editingTitle ? [suggestInput, suggestSave] : [suggestText, suggestAccept, suggestEdit]);
     listening.dataset.paused = String(paused || model.transcription === "unavailable");
     const working = model.working.running || model.working.final;
     refresh.disabled = working || !model.meeting;
@@ -455,8 +454,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     async show(on: boolean): Promise<void> {
       if (on === shown) return;
       shown = on;
-      root.hidden = !on;
-      capsule.hidden = !on;
+      setHidden(root, !on);
+      setHidden(capsule, !on);
       if (on) {
         await begin();
         host.refreshIcons();

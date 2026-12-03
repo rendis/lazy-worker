@@ -179,3 +179,12 @@ export function enterNode(node: HTMLElement): void {
   if (still(node)) return;
   node.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], inTiming);
 }
+
+/**
+ * The one way to show or hide a node at once, for a place that has already faded the content itself (a view change
+ * fades the old view out and runs the entrance of the new one) or that reads the state of the layout right after.
+ * Anything the person can see appear or go uses `setHidden`, `swap` or `only` instead.
+ */
+export function hideNow(node: HTMLElement, hide: boolean): void {
+  node.hidden = hide;
+}

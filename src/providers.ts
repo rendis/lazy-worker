@@ -5,7 +5,7 @@ import {
 import { messages, type Message } from "./messages";
 import { anyIcon, card, enter, glide, leave, places } from "./cards";
 import { disclosure, h, icon, setCollapse } from "./dom";
-import { flowText, inTiming, reducedMotion } from "./motion";
+import { flowText, inTiming, only, reducedMotion, setHidden } from "./motion";
 import { sessionTimer, setSessionTimer } from "./session-timer";
 import { actionButton, confirmInline, fillSegments, iconButton, infoTip, powerButton, segments, segmentsGroup, settingRow, setTip, statusLabel, switchControl, textField, textLink, tip } from "./ui";
 import { mountWindow } from "./windows";
@@ -129,7 +129,7 @@ export class ModelPicker {
     const back = iconButton({ icon: "list", label: "" });
     this.back = back.button;
     this.backTip = back.root;
-    this.backTip.hidden = true;
+    setHidden(this.backTip, true);
     this.root = h("span", { class: "model-picker" }, h("span", { class: "model-combo" }, this.control, this.popup),
       this.field, this.backTip);
 
@@ -230,9 +230,8 @@ export class ModelPicker {
   }
 
   private show(): void {
-    this.control.parentElement!.hidden = this.typing;
-    this.field.hidden = !this.typing;
-    this.backTip.hidden = !this.typing;
+    const choice = this.control.parentElement!;
+    only([choice, this.field, this.backTip], this.typing ? [this.field, this.backTip] : [choice]);
   }
 
   private openList(query: string): void {
@@ -324,7 +323,7 @@ export class ModelPicker {
     if (found.length > shownMatches) text += ` · ${this.translate("modelNarrow")}`;
     text = [loading, note, text].filter(Boolean).join(" · ");
     this.count.textContent = text;
-    this.count.hidden = !text;
+    setHidden(this.count, !text);
     this.list.scrollTop = 0;
     const candidates = [...this.list.querySelectorAll<HTMLElement>("[role=option]")];
     this.highlight(first ? candidates[0] ?? null : candidates.find(node => node.hasAttribute("data-current")) ?? null, true);
@@ -757,7 +756,7 @@ export function mountProviders(host: ProvidersHost) {
     }
     const other = draft.template.id === "other";
     const server = draft.server;
-    iconRow.hidden = !other;
+    setHidden(iconRow, !other);
     for (const button of iconChoices.querySelectorAll<HTMLButtonElement>("button")) {
       button.setAttribute("aria-pressed", String(button.dataset.icon === server.icon));
       button.setAttribute("aria-label", button.dataset.icon!);
@@ -765,7 +764,7 @@ export function mountProviders(host: ProvidersHost) {
     iconChoices.setAttribute("aria-label", t("proxyIcon"));
     renderPlans();
     if (document.activeElement !== name) name.value = server.name;
-    workspaceRow.hidden = !draft.template.workspace || draft.saved !== undefined;
+    setHidden(workspaceRow, !draft.template.workspace || draft.saved !== undefined);
     if (document.activeElement !== workspace) workspace.value = draft.workspace;
     // The addresses lead the form of a provider of the user's own. A template keeps them under Advanced.
     const addressParent = other ? panel : advancedBody;
@@ -778,10 +777,8 @@ export function mountProviders(host: ProvidersHost) {
 
     keyNote.textContent = t(draft.template.needsKey ? "providerKeyNote" : "providerKeyOptional");
     const mode = draft.saved?.hasKey ? draft.keyMode : "enter";
-    key.hidden = mode !== "enter";
-    keepKey.hidden = !(mode === "enter" && draft.saved?.hasKey);
-    savedLinks.hidden = mode !== "saved";
-    confirmKey.hidden = mode !== "confirm";
+    const keyParts = mode === "enter" ? (draft.saved?.hasKey ? [key, keepKey] : [key]) : mode === "saved" ? [savedLinks] : [confirmKey];
+    only([key, keepKey, savedLinks, confirmKey], keyParts);
     key.placeholder = draft.template.needsKey ? t("providerKeyPlaceholder") : t("providerKeyOptionalPlaceholder");
     test.disabled = !canTest();
     test.dataset.state = draft.test === "testing" ? "testing" : "";
@@ -826,7 +823,7 @@ export function mountProviders(host: ProvidersHost) {
     portNote.textContent = problem ? t(problem).replace("{port}", String(problem === "providerPortPassThrough" ? host.proxyPort() : server.port)) : "";
     portNote.dataset.tone = problem ? "error" : "idle";
     port.toggleAttribute("aria-invalid", Boolean(problem));
-    usePort.hidden = !problem || replacement === undefined;
+    setHidden(usePort, !problem || replacement === undefined);
     usePort.textContent = t("providerUsePort").replace("{port}", String(replacement ?? ""));
     usePort.dataset.port = String(replacement ?? "");
     quick.checked = server.quickStart;
@@ -838,14 +835,13 @@ export function mountProviders(host: ProvidersHost) {
     renderPairs(envList, "extraEnv");
     advanced.set(draft.advanced);
 
-    deleteTip.hidden = !draft.saved || draft.deleting;
+    setHidden(deleteTip, !draft.saved || draft.deleting);
     deleteTip.dataset.tip = t("providerDelete");
     deleteButton.setAttribute("aria-label", t("providerDelete"));
     deleteButton.disabled = Boolean(locked) || draft.busy;
-    deleteConfirm.hidden = !draft.saved || !draft.deleting;
+    setHidden(deleteConfirm, !draft.saved || !draft.deleting);
     saveError.textContent = draft.error && !portProblem() ? t(draft.error) : "";
-    saveWord.hidden = !draft.saved;
-    startWord.hidden = Boolean(draft.saved);
+    only([saveWord, startWord], draft.saved ? [saveWord] : [startWord]);
     save.disabled = !open || draft.busy || Boolean(locked) || Boolean(problem) || !current.name;
   }
 
@@ -853,7 +849,7 @@ export function mountProviders(host: ProvidersHost) {
   function renderPlans(): void {
     const current = draft!.template;
     const options = plans(current);
-    planRow.hidden = options.length < 2;
+    setHidden(planRow, options.length < 2);
     if (planRow.hidden) return;
     const signature = JSON.stringify(options.map(entry => [entry.id, entry.plan]));
     if (planInputs.dataset.signature !== signature) {
@@ -1054,14 +1050,15 @@ export function mountProviders(host: ProvidersHost) {
     for (const group of chips.querySelectorAll<HTMLElement>(".provider-group:not(.provider-group-other)")) {
       let kept = 0;
       for (const row of group.querySelectorAll<HTMLElement>(".provider-row")) {
-        row.hidden = !words.every(word => row.dataset.search!.includes(word));
-        if (!row.hidden) kept++;
+        const match = words.every(word => row.dataset.search!.includes(word));
+        setHidden(row, !match);
+        if (match) kept++;
       }
-      group.hidden = kept === 0;
+      setHidden(group, kept === 0);
       shown += kept;
     }
     const none = chips.querySelector<HTMLElement>(".provider-no-match");
-    if (none) none.hidden = shown > 0;
+    if (none) setHidden(none, shown > 0);
   }
 
   function render(): void {

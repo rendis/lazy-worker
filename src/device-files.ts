@@ -2,7 +2,7 @@ import { desktop } from "./desktop";
 import type { FilesMode, FilesScope, PrivacyCheck, PrivacyTouch } from "./files";
 import type { Language, Message } from "./messages";
 import { collapse, fill, h, icon, labels, setText } from "./dom";
-import { fadeText } from "./motion";
+import { fadeText, only } from "./motion";
 import { formatClock, isToday } from "./time";
 import { mountWindow } from "./windows";
 import { actionButton, iconButton, infoTip, notice, segments, settingRow, textField } from "./ui";
@@ -286,8 +286,7 @@ export function mountFilesGrantWindow(host: Host) {
 
   /** The step after saving: the questions of macOS while they are asked, then what each place answered. */
   function renderPrivacy(): void {
-    formStep.hidden = step !== "form";
-    privacyStep.hidden = step === "form";
+    only([formStep, privacyStep], step === "form" ? [formStep] : [privacyStep]);
     progressBox.set(step === "wait");
     const wide = saved !== "folders";
     fdaBox.set(wide && step !== "form");

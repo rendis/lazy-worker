@@ -10,7 +10,7 @@
  */
 import type { Message } from "./messages";
 import { collapse, fill, h, icon, setText } from "./dom";
-import { durations, inTiming, outTiming, still } from "./motion";
+import { durations, inTiming, only, outTiming, still } from "./motion";
 import { paragraphsOf, type Paragraph } from "./transcript-paragraphs";
 import { actionButton } from "./ui";
 
@@ -680,8 +680,7 @@ export function progressDrawer(translate: (key: Message) => string, retry: () =>
       const stage = active ? model.stage : null;
       box.set(active || failed);
       box.root.dataset.failed = String(failed);
-      again.hidden = !failed;
-      bar.hidden = failed;
+      only([again, bar], failed ? [again] : [bar]);
       // The words stay while the box closes, so it does not empty before it is gone.
       if (failed) last = translate("liveSummaryFailed");
       else if (stage) last = stageWords(stage, translate);

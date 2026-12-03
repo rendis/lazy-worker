@@ -9,6 +9,7 @@ import { messages, type Language, type Message } from "./messages";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "./time";
 import { meetingTitle } from "./meeting-live";
 import { actionButton, confirmInline, countBadge, emptyState as emptyStateView, iconButton, textField } from "./ui";
+import { only, setHidden } from "./motion";
 
 /**
  * The library of the Meetings section (storytelling section 4, mockup 05), like the explorer of Obsidian: a column with the
@@ -145,7 +146,7 @@ export function mountLibrary(host: Host) {
 
   /** Unlocks (or recovers) and reads the library. A failure says why on the screen, never in a notice that shows meeting content. */
   async function attempt(run: () => Promise<void>): Promise<void> {
-    lockError.hidden = true;
+    setHidden(lockError, true);
     try {
       await run();
       lock = null;
@@ -154,7 +155,7 @@ export function mountLibrary(host: Host) {
       if (error === "vaultKeyMissing") lock = "recover";
       else if (typeof error === "string" && error in messages.en) {
         lockError.textContent = t(error as Message);
-        lockError.hidden = false;
+        setHidden(lockError, false);
       } else host.fail(error);
       render();
     }
@@ -329,14 +330,14 @@ export function mountLibrary(host: Host) {
   function drawColumn(): void {
     setText(recentItem.querySelector<HTMLElement>(".count-badge")!, String(data.meetings.filter(item => item.folder === null).length || ""));
     setText(tasksItem.querySelector<HTMLElement>(".count-badge")!, String(openTasks().length || ""));
-    liveItem.hidden = !recording;
-    foldersHead.hidden = sort === "date";
+    setHidden(liveItem, !recording);
+    setHidden(foldersHead, sort === "date");
     setAttribute(sortButton, "aria-pressed", String(sort === "date"));
     sortControl.setLabel(t(sort === "date" ? "libSortFolders" : "libSortDate"));
-    lockNow.hidden = !host.settings().requireTouchId;
+    setHidden(lockNow, !host.settings().requireTouchId);
     const head = foldersHead.querySelector<HTMLElement>("span")!;
     setText(head, t(sort === "date" ? "libByDate" : "libFolders"));
-    foldersHead.hidden = false;
+    setHidden(foldersHead, false);
     if (sort === "date") {
       foldersBox.replaceChildren(...dateGroups(data.meetings).flatMap(group => [h("h4", { class: "lib-subhead" }, group.title), ...group.items.map(leaf)]));
     } else {
@@ -359,8 +360,8 @@ export function mountLibrary(host: Host) {
     // or the person makes one) leave the column, and the new-folder button in its tools is the way to the first folder.
     const bare = data.meetings.length === 0;
     const noFolders = bare && data.folders.length === 0 && !editing;
-    tagsHead.hidden = tagsBox.hidden = bare;
-    foldersHead.hidden = foldersBox.hidden = noFolders;
+    for (const node of [tagsHead, tagsBox]) setHidden(node, bare);
+    for (const node of [foldersHead, foldersBox]) setHidden(node, noFolders);
     markCurrent();
     host.refreshIcons();
   }
@@ -512,7 +513,7 @@ export function mountLibrary(host: Host) {
   const clearControl = iconButton({ icon: "x", label: t("close"), class: "lib-search-clear" });
   // The tip wrapper is what hides and shows, so a hidden button leaves no empty box in the search line.
   const clear = clearControl.root;
-  clear.hidden = true;
+  setHidden(clear, true);
   const searchBox = h("label", { class: "lib-search" }, icon("search"), input, clear);
   track(() => {
     input.placeholder = t("libSearchPlaceholder");
@@ -601,7 +602,7 @@ export function mountLibrary(host: Host) {
 
   input.addEventListener("input", () => {
     query = input.value;
-    clear.hidden = query === "";
+    setHidden(clear, query === "");
     changedSearch(false);
   });
   input.addEventListener("keydown", event => {
@@ -609,14 +610,14 @@ export function mountLibrary(host: Host) {
       event.stopPropagation();
       input.value = "";
       query = "";
-      clear.hidden = true;
+      setHidden(clear, true);
       changedSearch(true);
     }
   });
   clear.addEventListener("click", () => {
     input.value = "";
     query = "";
-    clear.hidden = true;
+    setHidden(clear, true);
     changedSearch(true);
     input.focus();
   });
@@ -761,7 +762,7 @@ export function mountLibrary(host: Host) {
         query = "";
         filter = {};
         input.value = "";
-        clear.hidden = true;
+        setHidden(clear, true);
         searchSeq += 1;
         answer = undefined;
         drawFilters();
@@ -904,7 +905,7 @@ export function mountLibrary(host: Host) {
       const getControl = iconButton({ icon: "download", label: t("meetingsDownload") });
       const get = getControl.button;
       const getTip = getControl.root;
-      getTip.hidden = downloading;
+      setHidden(getTip, downloading);
       get.disabled = !editable;
       get.addEventListener("click", () => {
         desktop.downloadMeetingModel("embedding").then(() => poll()).catch(host.fail);
@@ -938,24 +939,20 @@ export function mountLibrary(host: Host) {
   /** Draws the main area for the view and the state of the vault. */
   function render(): void {
     const shown = lock !== null;
-    lockScreen.hidden = !shown;
     root.toggleAttribute("data-locked", shown);
     // The live view brings its own panes of glass, so the main area drops its own while it shows.
     root.toggleAttribute("data-live", !shown && view.kind === "live");
     root.toggleAttribute("data-doc", !shown && view.kind === "meeting");
     drawColumnState();
-    column.hidden = shown;
-    main.hidden = shown;
-    content.hidden = shown || view.kind === "meeting" || view.kind === "live";
-    host.live.root.hidden = shown || view.kind !== "live";
-    doc.root.hidden = shown || view.kind !== "meeting";
+    // The lock screen and the library never take room together: the one that goes fades out before the other comes in.
+    only([lockScreen, column, main], shown ? [lockScreen] : [column, main]);
+    only([content, host.live.root, doc.root], shown ? [] : view.kind === "live" ? [host.live.root] : view.kind === "meeting" ? [doc.root] : [content]);
     if (shown) {
       const touch = state?.vault.biometrics === true;
       setText(lockBody as HTMLElement, t(host.remote ? "libLockedRemote" : lock === "recover" ? "libRecoverBody" : touch ? "libLockedBody" : "libLockedBodyPassword"));
       setText(unlockWord, t(touch ? "libUnlockTouchId" : "libUnlock"));
       setText(lockTitle, t(lock === "recover" ? "libRecoverTitle" : "libLockedTitle"));
-      unlock.hidden = lock === "recover" || host.remote;
-      phrase.hidden = recover.hidden = lock !== "recover" || host.remote;
+      only([unlock, phrase, recover], host.remote ? [] : lock === "recover" ? [phrase, recover] : [unlock]);
       return;
     }
     if (view.kind !== "meeting" && view.kind !== "live") {
@@ -1086,7 +1083,7 @@ export function mountLibrary(host: Host) {
       const was = recording;
       state = next;
       recording = !!next.recording && !host.remote;
-      liveItem.hidden = !recording;
+      setHidden(liveItem, !recording);
       if (recording && !was) go({ kind: "live" });
       if (!recording && was) {
         if (view.kind === "live") go({ kind: "dashboard" });
