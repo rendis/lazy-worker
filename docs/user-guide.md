@@ -168,10 +168,14 @@ It needs a Mac with an Apple silicon chip and macOS 14.2 or later. On any other 
 
 ### Set it up
 
-1. Open **Meetings**, then the gear beside **Record** for its settings. In **Intelligence**, press **Download** next to **Transcription**. It is about 1.7 GB, downloaded once, and every download is checked against a fixed checksum.
-2. Choose the **AI engine** on the same tab. It puts the text in order and writes the summary. See [Choose the AI engine](#choose-the-ai-engine).
-3. Record once. macOS asks for the microphone, and for the audio of the meeting app. Allow both. Without them there is nothing to transcribe.
-4. Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
+The first time you press **Record**, four short steps open before anything records. Each step saves its choice at once, so you can close the window and come back: the next **Record** opens at the first step that still waits. To see them again, open the settings of Meetings and select **Open** next to **First steps**.
+
+1. **Permissions.** Select **Allow** and answer the question of your device for the microphone. The sound of the call is asked the first time you record; if no sound arrives, Meetings tells you during the recording.
+2. **Summaries.** Choose who writes your summaries: your ChatGPT account (sign in once), another service with your own key, or only this device (no internet, a larger download). Your voice is always transcribed on this device. See [Choose the AI engine](#choose-the-ai-engine).
+3. **Downloads.** Start the downloads that your choice needs. The transcription is about 1.7 GB, downloaded once, and every download is checked against a fixed checksum. You can go on while they run.
+4. **Test.** Optional: read a short text to try your microphone and keep your voice as "You", and ask the summary service for a short answer. Then select **Start recording**, or **Done** to record later.
+
+Optional: allow **Screen Recording** to keep shared screens and to read speaker names, and **Accessibility** to hide Meetings while another app records the screen.
 
 ### Record a meeting
 

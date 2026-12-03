@@ -251,6 +251,8 @@ pub struct Settings {
     pub require_touch_id: bool,
     pub relock: Relock,
     pub keep_transcripts: Retention,
+    /// The first-use steps (permissions, summaries, downloads, test) are done or were set aside with Listo.
+    pub first_use_done: bool,
 }
 
 impl Default for Settings {
@@ -274,6 +276,7 @@ impl Default for Settings {
             require_touch_id: true,
             relock: Relock::default(),
             keep_transcripts: Retention::default(),
+            first_use_done: false,
         }
     }
 }

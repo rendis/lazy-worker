@@ -1108,3 +1108,7 @@ Open: a recording started while the window holds the microphone opens a second c
 
 quick wins 1-8 done; see commits
 
+### First use (redesign block 6)
+
+- `meetings::State.microphone` (`allowed`, `notAsked`, `denied`) from `MeetingAudio::microphone_access`. Dispatch: `AskMeetingMicrophone` (Local-only, not a read, runs on the device of the window), which asks with no lock held and answers the new state.
+- `Settings::first_use_done`; set at launch when the vault file exists. The webview: `src/meetings-primer.ts`.

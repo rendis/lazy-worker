@@ -283,14 +283,17 @@ export function mountMyVoice(host: Host) {
     });
   });
 
-  record.addEventListener("click", () => {
+  record.addEventListener("click", () => openWindow(record));
+
+  /** Opens the window, the microphone closed until an input is chosen. Focus goes back to `from` when it closes. */
+  function openWindow(from: HTMLElement): void {
     reading = undefined;
     goneName = "";
     goneStated = false;
     known = [];
     input.value = "";
     show();
-    dialog.open(record, input);
+    dialog.open(from, input);
     // The inputs are listed without opening one. Only the input the person chose before, if it is still there, opens.
     desktop.listMyMeetingVoiceInputs().then(list => {
       if (!dialog.isOpen()) return;
@@ -310,7 +313,7 @@ export function mountMyVoice(host: Host) {
       reading = { ...emptyReading, state: "failed", error: typeof error === "string" ? error : null };
       show();
     });
-  });
+  }
 
   // --- The state -----------------------------------------------------------------------------------------------------
 
@@ -335,6 +338,8 @@ export function mountMyVoice(host: Host) {
     root,
     render,
     load,
+    open: openWindow,
+    enrolled: () => enrolled,
     retranslate(): void {
       retranslate();
       words();
