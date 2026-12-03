@@ -19,6 +19,7 @@ import { anyIcon } from "./cards";
 import { collapse, disclosure, fill, h, icon, labels, note, setAttribute, setCollapse, setText, type Child } from "./dom";
 import { enterNode, fadeText, hideNow, only, reducedMotion, setHidden } from "./motion";
 import { tabset, type TabSpec } from "./tabs";
+import { moreMenu } from "./menus";
 import { actionButton, confirmInline, copyButton, iconButton as iconButtonOf, infoTip, notice, powerButton, settingRow as settingRowOf, statusLabel, switchControl, textField, tip, withReason } from "./ui";
 import { mountWindow } from "./windows";
 import { connectVisual, resultPanel } from "./success";
@@ -719,32 +720,25 @@ export function mountDevices(host: Host) {
       const name = h("strong", {}, action.name);
       const description = h("span", { class: "setting-note action-description" });
       const summary = h("span", { class: "setting-note" });
-      const edit = !device && iconButton(fill(t("editAction"), { action: action.name }), "pencil", "outlined");
       const schedule = iconButton(fill(t("scheduleAction"), { action: action.name }), "calendar-clock", "outlined");
       schedule.button.setAttribute("aria-haspopup", "dialog");
-      const remove = !device && iconButton(fill(t("deleteAction"), { action: action.name }), "trash-2");
       const run = appOpenButton();
-      const buttons = remove && confirmAsk(t("deleteActionConfirm"), t("deleteActionAccept"), () => { void deleteAction(latest); }, () => {
-        confirming = undefined;
-        render();
-        remove.button.focus();
+      // Its own device also edits and deletes it, from the one More menu of the row, so the row shows two actions and More.
+      const more: ReturnType<typeof moreMenu> | false = !device && moreMenu({
+        label: fill(t("actionMore"), { action: action.name }),
+        class: "outlined",
+        fail: error => host.fail(error),
+        choices: () => [
+          { glyph: "pencil", label: t("edit"), run: (): void => windows.openForm(latest, more ? more.button : run.button) },
+          { glyph: "trash-2", label: t("deleteActionAccept"), question: t("deleteActionConfirm"), danger: true, run: () => deleteAction(latest) },
+        ],
       });
-      const confirm = buttons && buttons.root;
-      const controls = h("div", { class: "device-end" },
-        edit && edit.root, schedule.root, remove && remove.root, confirm, run.root);
+      const controls = h("div", { class: "device-end" }, schedule.root, run.root, more && more.root);
       const root = h("div", { class: "device-row" },
         h("span", { class: "action-icon" }, icon("square-terminal")),
         h("div", { class: "device-row-text" }, oneLine(name), description, summary), controls);
-      edit && edit.button.addEventListener("click", () => windows.openForm(latest, edit.button));
       schedule.button.addEventListener("click", () => windows.openSchedule(target(), latest, schedule.button));
       run.button.addEventListener("click", () => void startRun(target(), latest, run.button));
-      if (remove && buttons) {
-        remove.button.addEventListener("click", () => {
-          confirming = `action:${latest.id}`;
-          render();
-          buttons.no.focus();
-        });
-      }
       return {
         root,
         update(current) {
@@ -757,11 +751,6 @@ export function mountDevices(host: Host) {
           const label = fill(t("runAction"), { action: current.name });
           run.set(label, current.busy ? t("runRunning") : t("runNow"), current.busy);
           if (run.button.disabled !== current.busy) run.button.disabled = current.busy;
-          if (confirm && edit && remove) {
-            const controls = [edit.root, schedule.root, remove.root, run.root];
-            if (confirming === `action:${current.id}`) only([confirm, ...controls], [confirm]);
-            else only([confirm, ...controls], controls);
-          }
         },
       };
     };
@@ -2070,8 +2059,6 @@ export function mountDevices(host: Host) {
   const reachText = h("dd", { class: "pair-reach" });
   const timeText = h("span", { class: "pair-time" });
   const attemptsText = h("dd");
-  const closeLabel = h("span");
-  const closePairingButton = actionButton({ tone: "primary", icon: "hand", label: closeLabel });
   const fact = (label: Message, ...value: Child[]) => [bind(h("dt"), label), ...value];
   const openStage = h("div", { class: "pair-step" },
     h("div", { class: "pair-code-box" },
@@ -2081,9 +2068,7 @@ export function mountDevices(host: Host) {
       ...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText),
       ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText)),
     choices);
-  // Close pairing sits in the title bar of the window, so it never needs a scroll.
-  closePairingButton.classList.add("header-action");
-  pairClose.before(closePairingButton);
+  // The window has one way out: its close button, which also ends a pairing that waits, so no code waits unseen.
 
   const doneButton = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "pairDone") });
   // A pairing that worked shows the two devices connect and closes by itself. One that ended without a device stays.
@@ -2100,6 +2085,9 @@ export function mountDevices(host: Host) {
   }
 
   const pairOverlay = mountWindow(pairWindow, pairClose, { onClose: () => {
+    if (overview?.thisDevice.pairing.open) {
+      void desktop.closePairing().then(refresh, error => host.fail(error));
+    }
     pairResult.stop();
     resultShown = undefined;
     stage = "setup";
@@ -2121,7 +2109,6 @@ export function mountDevices(host: Host) {
   /** Shows the stage at once, before the window opens, so it never fades from the stage it closed on. */
   function placeStage(): void {
     for (const node of [setupStage, openStage, doneStage]) hideNow(node, node !== stageNode());
-    hideNow(closePairingButton, stage !== "open");
   }
 
   function renderPairWindow(): void {
@@ -2141,8 +2128,10 @@ export function mountDevices(host: Host) {
     setText(openLabel, t("pairTryAgain"));
     only([loader, retry], [openFailed && !opening ? retry : loader]);
     openError.set(openFailed ? t("pairOpenFailed") : "");
-    setHidden(closePairingButton, stage !== "open");
-    setText(closeLabel, t("pairClosePairing"));
+    // While a code waits, the close button says that it also ends the pairing.
+    const closeKey = stage === "open" ? "pairClosePairing" : "close";
+    if (pairClose.dataset.label !== closeKey) pairClose.dataset.label = closeKey;
+    setAttribute(pairClose, "aria-label", t(closeKey));
     if (state && stage === "open") {
       const current = shown && shown.expires === state.expires ? shown : undefined;
       setText(codeText, current ? codeFilter(current.code) : "");
@@ -2174,7 +2163,7 @@ export function mountDevices(host: Host) {
     }, () => undefined);
     placeStage();
     renderPairWindow();
-    pairOverlay.open(trigger, stage === "open" ? closePairingButton : pairClose);
+    pairOverlay.open(trigger, pairClose);
     syncTicker();
     if (!already) void startPairing();
   }
@@ -2200,24 +2189,9 @@ export function mountDevices(host: Host) {
     await refresh();
     opening = false;
     renderPairWindow();
-    if (stage === "open") closePairingButton.focus();
-  }
-
-  async function stopPairing(): Promise<void> {
-    try {
-      await desktop.closePairing();
-    } catch (error) {
-      host.fail(error);
-    }
-    outcomeName = undefined;
-    stage = "done";
-    await refresh();
-    renderPairWindow();
-    doneButton.focus();
   }
 
   openButton.addEventListener("click", () => { void startPairing(); });
-  closePairingButton.addEventListener("click", () => { void stopPairing(); });
   doneButton.addEventListener("click", () => pairOverlay.close());
 
   /** While a pairing window is open, the view asks the app once a second, so the countdown and the outcome stay true. */

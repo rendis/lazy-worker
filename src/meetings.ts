@@ -986,7 +986,8 @@ export function mountMeetings(host: Host) {
   let settingsOpen = false;
   function showGear(open: boolean): void {
     settingsOpen = open;
-    const words = t(open ? "meetingsSettingsBack" : "meetingsSettingsOpen");
+    // The way back is the crumb; the button keeps its name, and its pressed state says that the settings show.
+    const words = t("meetingsSettingsOpen");
     setAttribute(gear, "aria-pressed", String(open));
     setAttribute(gear, "aria-label", words);
     gearTip.dataset.tip = words;

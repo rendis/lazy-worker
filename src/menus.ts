@@ -1,5 +1,5 @@
 import { h, icon, setAttribute } from "./dom";
-import { confirmInline } from "./ui";
+import { confirmInline, iconButton } from "./ui";
 
 /**
  * A popover that opens under its trigger (the `.popover` of the app) and closes on a press outside, on Escape, and on
@@ -94,4 +94,81 @@ export function askRow(options: {
     }
   });
   return { root, face, reset: () => set(false, false), text: { label: face.querySelector("span")!, question } };
+}
+
+/** One choice of a `moreMenu`: its icon and verb, and the question it asks first when it cannot be undone. */
+export type MenuChoice = {
+  glyph: string;
+  label: string;
+  run: () => void | Promise<void>;
+  /** Asks this in the row before it runs, with `label` as the yes. */
+  question?: string;
+  danger?: boolean;
+};
+
+/**
+ * The one "More" button of a row (`ellipsis`, its name as a tip) and its menu: the secondary actions of the row, so a row
+ * shows its main action and this button, never a line of icons. The menu is built from `choices` each time it opens, sits
+ * over everything (`position: fixed`, below the button or above it when there is no room) so no scroll area cuts it, and
+ * closes on a choice, a press outside, Escape, and a scroll.
+ */
+export function moreMenu(options: {
+  label: string;
+  choices: () => MenuChoice[];
+  fail: (error: unknown) => void;
+  class?: string;
+}): { root: HTMLElement; button: HTMLButtonElement; close(): void; setLabel(text: string): void } {
+  const trigger = iconButton({ icon: "ellipsis", label: options.label, class: options.class });
+  const panel = h("div", { class: "menu more-menu-panel" });
+  const root = h("span", { class: "more-menu" }, trigger.root, panel);
+  let rows: { reset(): void }[] = [];
+  const popover = mountPopover(trigger.button, panel, {
+    onOpen: build,
+    onClose: () => {
+      rows.forEach(row => row.reset());
+      window.removeEventListener("scroll", onScroll, true);
+    },
+  });
+  function onScroll(event: Event): void {
+    if (!panel.contains(event.target as Node)) popover.close();
+  }
+  function build(): void {
+    rows = [];
+    panel.replaceChildren(...options.choices().map(choice => {
+      if (choice.question) {
+        const row = askRow({
+          glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, fail: options.fail,
+          run: async () => {
+            popover.close();
+            await choice.run();
+          },
+        });
+        rows.push(row);
+        return row.root;
+      }
+      const item = h("button", { type: "button", class: "menu-item" }, icon(choice.glyph), h("span", {}, choice.label));
+      item.addEventListener("click", () => {
+        popover.close();
+        Promise.resolve(choice.run()).catch(options.fail);
+      });
+      return item;
+    }));
+  }
+  /** Below the button, its end on the button's end (it grows to the start), above it when the window has no room under it. */
+  function place(): void {
+    const at = trigger.button.getBoundingClientRect();
+    const height = panel.offsetHeight;
+    const above = at.bottom + 6 + height > window.innerHeight - 8 && at.top - 6 - height > 8;
+    panel.toggleAttribute("data-above", above);
+    panel.style.setProperty("top", `${above ? at.top - 6 - height : at.bottom + 6}px`);
+    panel.style.setProperty("right", `${Math.max(8, window.innerWidth - at.right)}px`);
+  }
+  // `mountPopover` toggles on the same click first, so the panel already has its size here.
+  trigger.button.addEventListener("click", () => {
+    if (!popover.isOpen()) return;
+    place();
+    window.addEventListener("scroll", onScroll, true);
+    panel.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+  });
+  return { root, button: trigger.button, close: popover.close, setLabel: trigger.setLabel };
 }
