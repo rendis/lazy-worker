@@ -439,18 +439,17 @@
               <div class="settings-row">
                 <div class="settings-text">
                   <p class="settings-title"><i data-lucide="refresh-cw"></i><span data-text="updates">Updates</span></p>
-                  <p class="settings-switch-description"><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></p>
-                  <div class="collapse" id="settings-update" inert>
-                    <div>
-                      <section class="settings-update" aria-labelledby="settings-update-title">
-                        <h2 id="settings-update-title" data-text="updateReady">Update ready</h2>
-                        <p id="settings-update-description" class="notice-description"></p>
-                        <span data-ui="actionButton" id="settings-update-restart" data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
-                      </section>
-                    </div>
-                  </div>
+                  <!-- One line: when it last looked, or the update that waits. The two share one place and crossfade. -->
+                  <p class="settings-switch-description settings-update-line">
+                    <span id="update-check-line"><span id="update-check-status" role="status"></span><span class="update-automatic" data-text="updatesAutomatic">Lazy Worker looks for updates on its own.</span></span>
+                    <span id="settings-update-description" hidden></span>
+                  </p>
                 </div>
-                <span data-local-only><span data-ui="actionButton" data-ui-tone="secondary" id="update-check" hidden data-ui-words="checkForUpdates"></span></span>
+                <!-- One action at the end: Check for updates, or Restart to update while one waits. -->
+                <span class="settings-update-action">
+                  <span data-local-only><span data-ui="actionButton" data-ui-tone="secondary" id="update-check" hidden data-ui-words="checkForUpdates"></span></span>
+                  <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
+                </span>
               </div>
               <div class="settings-row" data-local-only>
                 <div class="settings-text">

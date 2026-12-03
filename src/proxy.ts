@@ -282,7 +282,7 @@ export function mountProxy(host: Host) {
     dismiss: () => setModal(undefined),
     // The icon picker inside the modal closes first.
     escape: () => {
-      if (addIcons.hidden) return false;
+      if (addIconButton.getAttribute("aria-expanded") !== "true") return false;
       setHidden(addIcons, true);
       addIconButton.setAttribute("aria-expanded", "false");
       addIconButton.focus();
@@ -2403,7 +2403,7 @@ export function mountProxy(host: Host) {
     setModal(undefined);
   }).observe(view, { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("pointerdown", event => {
-    if (addIcons.hidden || (event.target instanceof Node && addIconButton.parentElement!.contains(event.target))) return;
+    if (addIconButton.getAttribute("aria-expanded") !== "true" || (event.target instanceof Node && addIconButton.parentElement!.contains(event.target))) return;
     setHidden(addIcons, true);
     addIconButton.setAttribute("aria-expanded", "false");
   });

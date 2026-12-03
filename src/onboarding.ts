@@ -3,7 +3,7 @@ import type { Message } from "./messages";
 import { h, setCollapse } from "./dom";
 import { messages } from "./messages";
 import { textLink } from "./ui";
-import { fadeText, inTiming, outTiming, setHidden, still, swap } from "./motion";
+import { fadeText, hideNow, inTiming, outTiming, setHidden, still, swap } from "./motion";
 import { tools } from "./modules";
 
 // The first-run setup. Each control drives the control of the same setting in Settings,
@@ -136,7 +136,8 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
   }
 
   function closed(): void {
-    setHidden(root, true);
+    // The guide already faded out in `close`; a second fade would show it again for a moment.
+    hideNow(root, true);
     delete workspace.dataset.onboarding;
     delete document.documentElement.dataset.onboarding;
     covered().forEach(element => { (element as HTMLElement).inert = false; });

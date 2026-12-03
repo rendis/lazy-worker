@@ -850,7 +850,7 @@ export function mountProviders(host: ProvidersHost) {
     const current = draft!.template;
     const options = plans(current);
     setHidden(planRow, options.length < 2);
-    if (planRow.hidden) return;
+    if (options.length < 2) return;
     const signature = JSON.stringify(options.map(entry => [entry.id, entry.plan]));
     if (planInputs.dataset.signature !== signature) {
       planInputs.dataset.signature = signature;
