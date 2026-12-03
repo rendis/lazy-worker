@@ -186,5 +186,7 @@ export function enterNode(node: HTMLElement): void {
  * Anything the person can see appear or go uses `setHidden`, `swap` or `only` instead.
  */
 export function hideNow(node: HTMLElement, hide: boolean): void {
+  // The target of `swap` follows, so a later `setHidden` compares with the real state.
+  hiddenTarget.set(node, hide);
   node.hidden = hide;
 }

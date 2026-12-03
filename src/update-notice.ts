@@ -1,7 +1,7 @@
 import { desktop, type UpdateStatus } from "./desktop";
 import type { Message } from "./messages";
 import { age, type AgeUnit } from "./time";
-import { setHidden } from "./motion";
+import { setHidden, swap } from "./motion";
 
 // A panel that gets focus checks again when the last answer is older than this.
 const STALE_SECONDS = 15 * 60;
@@ -20,7 +20,7 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   showWaiting: (waiting: boolean) => void;
 }) {
   const notice = document.getElementById("update-notice")!;
-  const settings = document.getElementById("settings-update")!;
+  const checkLine = document.getElementById("update-check-line")!;
   const description = document.getElementById("update-description")!;
   const settingsDescription = document.getElementById("settings-update-description")!;
   const announcement = document.getElementById("update-announcement")!;
@@ -29,7 +29,6 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   const later = document.querySelector<HTMLButtonElement>("#update-later")!;
   const checkButton = document.querySelector<HTMLButtonElement>("#update-check")!;
   const checkStatus = document.getElementById("update-check-status")!;
-  setHidden(checkButton, !desktop.showUpdateCheck);
 
   let version: string | null = null;
   let deferred: string | null = null;
@@ -62,13 +61,17 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     const open = version !== null && version !== deferred && !held();
     const status = installing ? translate("updateInstalling") : failed ? translate("updateFailed")
       : version ? translate("updateAvailable").replace("{version}", version) : "";
-    if ((!open && notice.contains(document.activeElement)) || (!version && settings.contains(document.activeElement))) {
+    if ((!open && notice.contains(document.activeElement)) || (!version && document.activeElement === settingsRestart)) {
       moveFocus();
     }
     setNoticeOpen(notice, open);
     // The section opens and closes over a short time, like every other part of the panel.
-    settings.toggleAttribute("data-open", version !== null);
-    settings.inert = version === null;
+    // The Updates row offers one action: Restart to update while a version waits, else Check for updates.
+    const waiting = version !== null;
+    const check = desktop.showUpdateCheck && !waiting ? [checkButton] : [];
+    swap(waiting ? [settingsRestart, settingsDescription] : [...check, checkLine],
+      waiting ? [checkButton, checkLine] : [settingsRestart, settingsDescription]);
+    if (!desktop.showUpdateCheck) setHidden(checkButton, true);
     showWaiting(version !== null);
     for (const node of [description, settingsDescription]) node.textContent = status;
     for (const button of [restart, settingsRestart, later]) {
