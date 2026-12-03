@@ -193,9 +193,11 @@ p, h1, h2 { margin: 0; }
   border: 1px solid transparent;
   border-radius: 12px;
   background: transparent;
-  transition: background-color .16s ease, border-color .16s ease, color .16s ease;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, padding var(--sidebar-motion);
 }
 .nav-button:hover { background: var(--track); }
+/* In the rail the icon sits in the middle of its entry, and so in the middle of the pill. */
+.workspace[data-sidebar="collapsed"] .nav-button { padding-inline: calc((100% - 21px) / 2); /* its border and the 19 px icon */ }
 .nav-button { position: relative; }
 .nav-button > span:not([class]), .nav-button > [data-text] {
   min-width: 0;
@@ -225,7 +227,7 @@ p, h1, h2 { margin: 0; }
 .workspace[data-sidebar="collapsed"] .settings-permission-dot {
   position: absolute;
   top: 7px;
-  left: 30px;
+  left: calc(50% + 5px);
   margin: 0;
 }
 .sidebar-resizer {
@@ -322,6 +324,9 @@ main > [data-module-view][data-view-wide] > .module-body { flex: 1; min-height: 
 /* A change of the whole page, such as its language (`swapPage` in src/motion.ts), dissolves the old page into the new. */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .46s; animation-timing-function: var(--selection-easing); }
 [data-module-view]:not([hidden]) { animation: view-in var(--motion-fade-in) var(--selection-easing); }
+/* A view that builds a lot when it shows (Meetings) waits invisible until its first frame is drawn, so its fade is
+   seen whole instead of running while the page is busy (`show` in src/modules.ts). */
+[data-module-view][data-entering]:not([hidden]) { opacity: 0; animation: none; }
 /* A change between tabs of one section keeps the tab bar still and fades only what is under it. */
 [data-module-view][data-tab-switch]:not([hidden]) { animation: none; }
 [data-module-view][data-tab-switch]:not([hidden]) > :not(.section-tabs) { animation: view-in var(--motion-fade-in) var(--selection-easing) both; }
@@ -961,11 +966,7 @@ label.settings-title { cursor: pointer; }
 .settings-title .lucide { width: 16px; height: 16px; flex: none; color: var(--secondary); }
 /* The words under a title start where its text starts, after the icon. */
 .settings-text > :not(.settings-title) { margin-inline-start: 24px; }
-.settings-row > .select-control { flex: 0 1 300px; font-weight: 500; }
-/* A menu in a row of Settings is a pill, as in System Settings. */
-.settings-row .select-control select { height: 32px; padding: 0 30px 0 12px; border: 1px solid var(--glass-edge); border-radius: var(--radius-m); background: var(--glass); transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease; }
-.settings-row .select-control select:hover:enabled { border-color: var(--secondary); }
-.settings-row .select-control > .lucide { right: 11px; }
+.settings-row > .segments { width: 330px; max-width: 52%; }
 .settings-preferences .segments, .settings-permissions, .permission-symbol, .notice-symbol {
   transition: background-color var(--theme-motion, 0s), border-color var(--theme-motion, 0s),
     box-shadow var(--theme-motion, 0s), color var(--theme-ink-motion, 0s);
@@ -2168,7 +2169,7 @@ label.settings-title { cursor: pointer; }
 
 /* The entry of a recording, under Meetings, with its red dot. */
 .live-nav-dot { flex: none; width: 7px; height: 7px; margin-inline: auto 2px; border-radius: 50%; background: var(--launch); box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); }
-.workspace[data-sidebar="collapsed"] .live-nav-dot { position: absolute; top: 7px; left: 30px; margin: 0; }
+.workspace[data-sidebar="collapsed"] .live-nav-dot { position: absolute; top: 7px; left: calc(50% + 5px); margin: 0; }
 .tool-catalog > .tool-row .tool-name { grid-area: name; font-size: var(--text-l); }
 .tool-catalog > .tool-row .status { grid-area: status; justify-self: start; }
 .tool-catalog > .tool-row .catalog-switch { grid-area: include; justify-self: start; }

@@ -282,7 +282,7 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
 /** The Record button of the Meetings header. `mountMeetings` gives it its action. */
 function recordButton(): HTMLElement {
   const button = h("button", { class: "access-action record-button", type: "button", "data-meetings-record": "" },
-    icon("circle"), icon("square"), h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord));
+    h("span", { class: "record-dot", "aria-hidden": "true" }), icon("square"), h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord));
   return h("span", { class: "tip", "data-tip-text": "meetingsRecordTip" }, button);
 }
 
@@ -474,6 +474,23 @@ export function mountTools(): void {
       ? document.querySelector(`[data-module-view="${shown}"] .section-tab[aria-current="true"]`)?.getBoundingClientRect()
       : undefined;
     shown = view;
+    const entering = !tabSwitch && !reducedMotion.matches
+      ? document.querySelector<HTMLElement>(`[data-module-view="${view}"]`) : null;
+    entering?.toggleAttribute("data-entering", true);
+    // The fade starts once the page draws two frames in a row without a long pause: what the view builds as it shows
+    // (Meetings reads its library) is done by then. Half a second ends the wait in any case.
+    if (entering) {
+      const start = performance.now();
+      let last = start;
+      let calm = 0;
+      const wait = (now: number): void => {
+        calm = now - last < 34 ? calm + 1 : 0;
+        last = now;
+        if (calm >= 2 || now - start > 500) entering.removeAttribute("data-entering");
+        else requestAnimationFrame(wait);
+      };
+      requestAnimationFrame(wait);
+    }
     for (const section of views) {
       section.toggleAttribute("hidden", section.dataset.moduleView !== view);
       // Between tabs of one section only the content fades. The tab bar stays where it is.

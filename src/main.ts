@@ -131,9 +131,6 @@ const notificationPermissionAction = element<HTMLButtonElement>("notification-pe
 /** Whether macOS lets the app show banners, as last read. */
 let notificationPermissionState: NotificationPermission = "unknown";
 const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-play");
-/** Language and Appearance in Settings are menus. The setup guide keeps its own choices (`[data-language]`, `[data-theme-choice]`). */
-const languageSelect = element<HTMLSelectElement>("language-select");
-const themeSelect = element<HTMLSelectElement>("theme-select");
 /** A section of Settings whose content waits for the person carries the pending dot on its tab, with its word for assistive technology. */
 function sectionPending(id: "privacy" | "about", text: string): void {
   settingsTabs.summary(id, text, text ? "pending" : false);
@@ -749,8 +746,6 @@ function renderControls(): void {
   startToolsOnLaunch.checked = preferences.startToolsOnLaunch;
   setDisabled(startToolsOnLaunch, !loaded);
   for (const button of [...languageButtons, ...themeButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
-  setDisabled(languageSelect, !loaded);
-  setDisabled(themeSelect, !loaded);
   // With the sound off, its choices keep their place and turn off.
   const soundOff = !loaded || !preferences.notifications.sound;
   for (const button of soundNameButtons) setDisabled(button, soundOff);
@@ -783,7 +778,6 @@ function renderPreferences(previous?: Preferences): void {
     for (const button of themeButtons) {
       setAttribute(button, "aria-pressed", String(button.dataset.themeChoice === preferences.theme));
     }
-    themeSelect.value = preferences.theme;
   }
   renderTheme(previous !== undefined);
   if (previous?.activityAwake !== preferences.activityAwake) {
@@ -814,7 +808,6 @@ function renderPreferences(previous?: Preferences): void {
     for (const button of languageButtons) {
       setAttribute(button, "aria-pressed", String(button.dataset.language === preferences.language));
     }
-    languageSelect.value = preferences.language;
   }
   const language = preferredLanguage();
   if (renderedLanguage !== language) {
@@ -1313,8 +1306,6 @@ languageButtons.forEach(button => button.addEventListener("click", () => {
 themeButtons.forEach(button => button.addEventListener("click", () => {
   updateChoice("settings", "theme", button.dataset.themeChoice as Theme);
 }));
-languageSelect.addEventListener("change", () => updateChoice("settings", "language", languageSelect.value as Preferences["language"]));
-themeSelect.addEventListener("change", () => updateChoice("settings", "theme", themeSelect.value as Theme));
 function renderNotificationPermission(): void {
   const state = notificationPermissionState;
   const shown = !remote && preferences.notifications.mode === "system" && (state === "notDetermined" || state === "denied");

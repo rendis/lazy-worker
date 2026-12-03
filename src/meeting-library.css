@@ -2,9 +2,10 @@
    It draws with the tokens, rows and popovers of the app; only what they do not have is here. */
 
 .lib {
+  position: relative;
   display: grid;
-  /* The column grows a little with the window, never below what its words need. */
-  grid-template-columns: clamp(236px, 20vw, 280px) minmax(0, 1fr);
+  /* The column has the width the person gave it (`--lib-column-width`, set by meeting-library.ts within its limits). */
+  grid-template-columns: var(--lib-column-width, 260px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0 var(--space-m);
   height: 100%;
@@ -14,11 +15,32 @@
 .lib-main[hidden] { display: none; }
 
 /* The left column opens and closes: the grid column and its gap shrink together, and a closed column fades and takes no focus. */
-.lib { transition: grid-template-columns var(--motion-move) ease, column-gap var(--motion-move) ease; }
+.lib { transition: grid-template-columns var(--motion-move) var(--selection-easing), column-gap var(--motion-move) var(--selection-easing); }
+.lib[data-resizing] { transition: none; cursor: col-resize; -webkit-user-select: none; user-select: none; }
 /* A recording takes the whole width: the column folds away the same way and comes back with the library. */
 .lib:is([data-collapsed], [data-live]) { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
-.lib-column { transition: opacity var(--motion-fast) ease; }
-.lib:is([data-collapsed], [data-live]) .lib-column { opacity: 0; padding-inline: 0; border-color: transparent; overflow: hidden; pointer-events: none; }
+/* The content of the column keeps its open width while the pane folds, so its lines never reflow: the pane only clips
+   it. Closing, the content fades out first and the pane follows; opening, the pane opens first and the content fades in
+   once it has its room. */
+.lib-column > * { min-width: calc(var(--lib-column-width, 260px) - 22px); }
+.lib-column { transition: opacity var(--motion-fade-in) var(--selection-easing) var(--motion-move); }
+.lib:is([data-collapsed], [data-live]) .lib-column { opacity: 0; border-color: transparent; overflow: hidden; pointer-events: none; transition: opacity var(--motion-fade-out) ease-in; }
+/* The edge between the two panes: a thin line shows where to drag, on hover, on focus and while dragging. */
+.lib-resizer {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  bottom: 12px;
+  left: calc(var(--lib-column-width, 260px) + var(--space-m) / 2 - 5px);
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: 5px;
+  transition: opacity var(--motion-fast) ease;
+}
+.lib-resizer::before { content: ""; position: absolute; inset: 0 4px; border-radius: 1px; background: var(--accent); opacity: 0; transition: opacity var(--motion-fast) ease; }
+.lib-resizer:is(:hover, :focus-visible)::before, .lib[data-resizing] .lib-resizer::before { opacity: .55; }
+.lib:is([data-collapsed], [data-live], [data-locked]) .lib-resizer { opacity: 0; pointer-events: none; visibility: hidden; }
 .lib-column-toggle .lucide { width: 18px; height: 18px; }
 .lib-column-close { margin-inline-start: auto; }
 .lib-reopen { display: flex; padding-bottom: var(--space-s); }
@@ -270,6 +292,8 @@
 @media (max-width: 860px) {
   .lib { grid-template-columns: minmax(0, 1fr); }
   .lib-column { position: static; max-height: none; border-inline-end: 0; padding-inline-end: 0; }
+  .lib-resizer { display: none; }
+  .lib-column > * { min-width: 0; }
 }
 
 /* In the wide Meetings view (`data-view-wide`, style.css) the library takes the height of the view (`.lib` is 100%), so the

@@ -1,13 +1,26 @@
 /* The Meetings view, built by `mountMeetings` in src/meetings.ts. It uses the app's tab bar, card, rows, choices and
    windows; only what they do not have is here. */
 
-/* The Record button of the header: the red dot is the only color, as on the recording indicator. */
-.record-button .lucide { fill: #ff5a5f; color: #ff5a5f; }
-.record-button:disabled .lucide { fill: currentColor; color: inherit; }
-/* While a recording runs, the one Stop of the view: red, with a square. The live view has no Stop of its own. */
-.record-button .lucide:nth-of-type(2), .record-button[aria-pressed="true"] .lucide:nth-of-type(1) { display: none; }
-.record-button[aria-pressed="true"] .lucide:nth-of-type(2) { display: inline-block; width: 12px; height: 12px; fill: currentColor; color: inherit; }
-.record-button[aria-pressed="true"], .record-button[aria-pressed="true"]:hover:enabled { background: #e5484d; color: #fff; }
+/* The Record button of the header. At rest nothing records, and it says so: an outlined button with an empty, dotted
+   red ring. A hover or a press starts to fill the ring. When the recording starts, the ring fills, the button fills with
+   red from its start to its end, and the square of Stop comes in: the one Stop of the view (the live view has none). */
+.access-action.record-button {
+  border: 1px solid var(--line);
+  background: linear-gradient(#e5484d, #e5484d) no-repeat left center / 0% 100%, transparent;
+  color: var(--text);
+  transition: background-size .55s var(--selection-easing), border-color .3s ease, color .3s ease .15s, scale var(--motion-fast) var(--selection-easing);
+}
+/* The shared hover sets the whole background, so this one keeps the red fill and only tints the rest. */
+.access-action.record-button:hover:enabled { background: linear-gradient(#e5484d, #e5484d) no-repeat left center / 0% 100%, var(--glass); }
+.record-dot { position: relative; flex: none; width: 13px; height: 13px; border: 1.5px dotted #ff5a5f; border-radius: 50%; transition: border-color .3s ease, opacity .2s ease; }
+.record-dot::before { content: ""; position: absolute; inset: 1.5px; border-radius: 50%; background: #ff5a5f; transform: scale(0); transition: transform .35s var(--selection-easing); }
+.access-action.record-button:hover:enabled .record-dot::before { transform: scale(.45); }
+.access-action.record-button:active:enabled .record-dot::before { transform: scale(.8); }
+.access-action.record-button:disabled .record-dot { border-color: currentColor; }
+.access-action.record-button .lucide { display: none; }
+.access-action.record-button[aria-pressed="true"], .access-action.record-button[aria-pressed="true"]:hover:enabled { border-color: transparent; background-size: 100% 100%; color: #fff; }
+.access-action.record-button[aria-pressed="true"] .record-dot { display: none; }
+.access-action.record-button[aria-pressed="true"] .lucide { display: inline-block; width: 12px; height: 12px; fill: currentColor; color: inherit; animation: view-in .3s var(--selection-easing) .2s both; }
 
 /* The view is as tall as the window. Each area scrolls inside itself when its content needs it, and ends in a short fade
    over a little room, so the last line stops cleanly and never at the edge. */
