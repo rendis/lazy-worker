@@ -1,0 +1,437 @@
+//! Opening, copying and previewing the client of a route: the plan, a provider server, or the Pass-through of a device.
+
+use super::*;
+
+/// What a route's line is for: opening the client in Terminal, copying it for any terminal, or showing it.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Open,
+    Copy,
+    Preview,
+}
+
+#[cfg(unix)]
+impl Mode {
+    /// The delivery of a launch. A copy holds a token of its own, for `app`, while `scope` lasts. An
+    /// opened one is written down with the saved `route` of `app`, so a restart can say it lost its way out.
+    fn delivery(self, app: &str, scope: crate::providers::Scope, route: &proxy::Route) -> crate::providers::Delivery<'static> {
+        use crate::providers::{Copied, Delivery, Owner};
+        match self {
+            Self::Open => Delivery::Open(&proxy::open_in_terminal, Some(Owner { client: app.to_owned(), route: route.clone() })),
+            Self::Copy => Delivery::Copy(Copied::new(app, scope)),
+            Self::Preview => Delivery::Preview,
+        }
+    }
+}
+
+/// The line of a client's route. `keyed` says that it holds a key of its own when copied.
+#[cfg(unix)]
+pub(super) struct RouteLine {
+    pub(super) shown: String,
+    pub(super) secret: Option<crate::providers::Secret>,
+    pub(super) session: Option<String>,
+    pub(super) keyed: bool,
+}
+
+#[cfg(unix)]
+impl From<crate::providers::Line> for RouteLine {
+    fn from(line: crate::providers::Line) -> Self {
+        Self { shown: line.shown, secret: line.secret, session: line.session, keyed: true }
+    }
+}
+
+/// The line that the saved route of the client `id` runs, to show or to copy. The plan from this Mac
+/// is the command itself. Every other route needs a listener of its own and a key, which a copy gets.
+#[cfg(unix)]
+pub(super) async fn route_line(
+    app: &AppHandle,
+    controller: &Controller,
+    preferences: &Preferences,
+    providers: crate::providers::Providers,
+    id: &str,
+    mode: Mode,
+) -> Result<RouteLine, &'static str> {
+    let settings = &preferences.proxy;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let line = match client_app.route.clone() {
+        proxy::Route::Plan => {
+            let command = proxy::plan_command(settings, id)?;
+            RouteLine { shown: command, secret: None, session: None, keyed: false }
+        }
+        proxy::Route::DevicePlan { device } => pass_through_route(app, controller, settings, id, Through::Device(device), mode).await?.ok_or("proxyLaunchFailed")?,
+        proxy::Route::HubPassThrough { hub, via } => pass_through_route(app, controller, settings, id, Through::Hub(hub, via), mode).await?.ok_or("proxyLaunchFailed")?,
+        proxy::Route::Provider { .. } | proxy::Route::DeviceProvider { .. } | proxy::Route::HubProvider { .. } => {
+            provider_route(app, preferences, providers, id, None, mode).await?.ok_or("proxyLaunchFailed")?.into()
+        }
+    };
+    Ok(line)
+}
+
+/// Opens, copies, or shows the client `id` with the provider server of its saved route, through a gateway and a token of its own.
+#[cfg(unix)]
+pub(super) async fn provider_route(
+    app: &AppHandle,
+    preferences: &Preferences,
+    providers: crate::providers::Providers,
+    id: &str,
+    model: Option<String>,
+    mode: Mode,
+) -> Result<Option<crate::providers::Line>, &'static str> {
+    use crate::providers::{launch::Client, Scope};
+    use crate::remote::service::Service;
+    let blocking = |work: Box<dyn FnOnce() -> Result<Option<crate::providers::Line>, &'static str> + Send>| async move {
+        tauri::async_runtime::spawn_blocking(work).await.map_err(|_| "workerUnavailable")?
+    };
+    let client_app = preferences.proxy.apps.iter().find(|app| app.id == id).ok_or("proxyLaunchFailed")?;
+    let id = id.to_owned();
+    let client = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
+        // The desktop apps may not read a per-process environment, so a provider needs a command-line tool.
+        (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => return Err("providerNeedsCode"),
+        (Some(proxy::BuiltIn::ClaudeCode), _) => Client::ClaudeCode,
+        (Some(proxy::BuiltIn::CodexCode), _) => Client::Codex,
+        // A provider leaves from this Mac, so nothing fills in a Pass-through address.
+        (None, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (None, Some(command)) => Client::Other(command.clone()),
+        (None, None) => return Err("proxyLaunchFailed"),
+    };
+    let chosen = client_app.models.clone();
+    let saved_route = client_app.route.clone();
+    let find = |server: &str| preferences.providers.iter().find(|saved| saved.id == server).cloned().ok_or("providerInvalid");
+    match client_app.route.clone() {
+        proxy::Route::Provider { server } => {
+            let mut server = find(&server)?;
+            let model = with_client_models(&mut server, &chosen, &client, model)?;
+            blocking(Box::new(move || {
+                let shell = crate::actions::login_shell();
+                providers.launch(&server, &client, model.as_deref(), None, &shell.to_string_lossy(), mode.delivery(&id, Scope::Here, &saved_route))
+            }))
+            .await
+        }
+        // The device says whether this Mac has Control there now, which lets it use its servers. Its key stays there.
+        proxy::Route::DeviceProvider { device, server } => {
+            let app = app.clone();
+            blocking(Box::new(move || {
+                let service = app.state::<Service>();
+                let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
+                let shared: super::providers::SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+                if !shared.control {
+                    return Err("providerNotShared");
+                }
+                let mut stand_in = shared
+                    .servers
+                    .iter()
+                    .find(|shared| shared.id == server)
+                    .ok_or("providerNotShared")?
+                    .stand_in()?;
+                let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
+                let streams = service.device_streams()?;
+                let shell = crate::actions::login_shell();
+                let delivery = mode.delivery(&id, Scope::Device(device.clone()), &saved_route);
+                providers.launch_device(&device, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, streams)
+            }))
+            .await
+        }
+        // The hub said what it shares, with the model names. Its key stays there, or at the device `via`
+        // that serves it, which the hub bridges.
+        proxy::Route::HubProvider { hub, server, via } => {
+            let app = app.clone();
+            blocking(Box::new(move || {
+                use crate::remote::stream::Service as Shared;
+                let service = app.state::<Service>();
+                let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
+                let servers = match &via {
+                    None => &shared.providers,
+                    Some(via) => &shared.bridged_from(via).ok_or("hubNotShared")?.providers,
+                };
+                let mut stand_in = servers.iter().find(|shared| shared.id == server).ok_or("hubNotShared")?.stand_in()?;
+                let model = with_client_models(&mut stand_in, &chosen, &client, model)?;
+                let shell = crate::actions::login_shell();
+                let shared_service = match &via {
+                    None => Shared::Provider(server.clone()),
+                    Some(via) => Shared::bridged(via, Shared::Provider(server.clone())),
+                };
+                let scope = Scope::Hub { hub: hub.clone(), service: shared_service.argument() };
+                let delivery = mode.delivery(&id, scope, &saved_route);
+                providers.launch_device(&hub, &stand_in, &client, model.as_deref(), &shell.to_string_lossy(), delivery, service.hub_streams_via(via)?)
+            }))
+            .await
+        }
+        proxy::Route::Plan | proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. } => {
+            Err("providerInvalid")
+        }
+    }
+}
+
+/// How a client leaves through a Pass-through over SSH: the Code form or a command of the user's own
+/// takes the proxy key of its launch. A desktop app cannot.
+#[cfg(unix)]
+enum PassThroughForm {
+    Keyed(crate::providers::launch::Client),
+    Desktop,
+}
+
+/// The form and the name of the client `id` for a launch through a Pass-through over SSH.
+#[cfg(unix)]
+fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassThroughForm, String), &'static str> {
+    use crate::providers::launch::Client;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let form = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
+        // `open` gives the proxy to the app itself.
+        (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => PassThroughForm::Desktop,
+        (Some(proxy::BuiltIn::ClaudeCode), _) => PassThroughForm::Keyed(Client::ClaudeCode),
+        (Some(proxy::BuiltIn::CodexCode), _) => PassThroughForm::Keyed(Client::Codex),
+        (None, Some(command)) if command.contains("{server}") => return Err("proxyNamesServer"),
+        (None, Some(command)) => PassThroughForm::Keyed(Client::Other(command.clone())),
+        (None, None) => return Err("proxyLaunchFailed"),
+    };
+    Ok((form, client_app.name.clone()))
+}
+
+/// Where a client's own plan leaves through a Pass-through over SSH.
+#[cfg(unix)]
+pub(super) enum Through {
+    /// A paired device that this Mac controls.
+    Device(String),
+    /// The hub that controls this device, over the links it opened here: this device never
+    /// connects to the hub. With a second id, the Pass-through of that other device, which the hub
+    /// bridges.
+    Hub(String, Option<String>),
+}
+
+/// Opens, copies, or shows a client whose plan leaves through the Pass-through of a device or of the
+/// hub. A device says whether this Mac has Control there and whether its Pass-through is on, and a
+/// hub said what it shares. A desktop app cannot pass the proxy key of a launch, so it gets the
+/// keyless listener, which only opening gives. A preview asks nobody.
+#[cfg(unix)]
+pub(super) async fn pass_through_route(
+    app: &AppHandle,
+    controller: &Controller,
+    settings: &proxy::ProxySettings,
+    id: &str,
+    through: Through,
+    mode: Mode,
+) -> Result<Option<RouteLine>, &'static str> {
+    use crate::providers::Scope;
+    use crate::remote::service::Service;
+    let (form, name) = pass_through_form(settings, id)?;
+    let saved_route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()).ok_or("proxyLaunchFailed")?;
+    let id = id.to_owned();
+    let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<Service>();
+        let (place, streams, scope) = match through {
+            Through::Hub(hub, via) => {
+                use crate::remote::stream::Service as Shared;
+                if mode != Mode::Preview {
+                    let shared = service.hub_share(&hub).ok_or("hubNotShared")?;
+                    match &via {
+                        // The hub bridges only a Pass-through that is on there.
+                        Some(via) => {
+                            if !shared.bridged_from(via).is_some_and(|bridged| bridged.pass_through) {
+                                return Err("hubNotShared");
+                            }
+                        }
+                        None if !shared.pass_through => return Err("hubNotShared"),
+                        None if !shared.pass_through_on => return Err("passThroughOffOn"),
+                        None => {}
+                    }
+                }
+                let shared_service = via.as_deref().map_or(Shared::PassThrough, |via| Shared::bridged(via, Shared::PassThrough));
+                let scope = Scope::Hub { hub: hub.clone(), service: shared_service.argument() };
+                (hub, service.hub_streams_via(via)?, scope)
+            }
+            Through::Device(device) => {
+                if mode != Mode::Preview {
+                    let answer = service.forward(&device, &serde_json::json!({ "command": "getSharedProviders" }))?;
+                    let shared: super::providers::SharedProviders = serde_json::from_value(answer).map_err(|_| "remoteFailed")?;
+                    if !shared.use_pass_through.unwrap_or(shared.control) {
+                        return Err("passThroughNeedsControl");
+                    }
+                    if !shared.pass_through {
+                        return Err("passThroughOffOn");
+                    }
+                }
+                let scope = Scope::Device(device.clone());
+                (device, service.device_streams()?, scope)
+            }
+        };
+        match (form, mode) {
+            (PassThroughForm::Keyed(client), _) => {
+                let shell = crate::actions::login_shell();
+                let line = providers.launch_pass_through(&place, &client, &shell.to_string_lossy(), mode.delivery(&id, scope, &saved_route), streams)?;
+                Ok(line.map(RouteLine::from))
+            }
+            (PassThroughForm::Desktop, Mode::Open) => providers
+                .launch_pass_through_app(
+                    &place,
+                    crate::providers::Owner { client: id.clone(), route: saved_route },
+                    &name,
+                    std::sync::Arc::new(proxy::SystemDesktop),
+                    streams,
+                )
+                .map(|()| None),
+            (PassThroughForm::Desktop, Mode::Preview) => {
+                let shown = proxy::desktop_line(&id).ok_or("proxyLaunchFailed")?;
+                Ok(Some(RouteLine { shown, secret: None, session: None, keyed: false }))
+            }
+            // The keyless listener of a desktop app lives with that app's process, so a line cannot hold it.
+            (PassThroughForm::Desktop, Mode::Copy) => Err("copyNeedsCode"),
+        }
+    })
+    .await
+    .map_err(|_| "proxyLaunchFailed")?
+}
+
+/// Where a launch from before a restart leaves through, as a new launch reaches it: a device that
+/// this Mac still controls, or a hub that still has Control here. The device or the hub checks
+/// Control and its share again on each connection.
+#[cfg(unix)]
+pub(crate) fn restore_place(
+    service: &crate::remote::service::Service,
+    route: &proxy::Route,
+) -> Result<(String, std::sync::Arc<dyn crate::providers::DeviceStreams>), &'static str> {
+    match route {
+        proxy::Route::DevicePlan { device } => {
+            service.device(device).ok_or("restartRouteGone")?;
+            Ok((device.clone(), service.device_streams()?))
+        }
+        proxy::Route::HubPassThrough { hub, via } => {
+            if !service.hub_controls(hub) {
+                return Err("restartRouteGone");
+            }
+            Ok((hub.clone(), service.hub_streams_via(via.clone())?))
+        }
+        _ => Err("restartRouteChanged"),
+    }
+}
+
+/// How long startup Quick start waits for the hub to say what it shares.
+#[cfg(unix)]
+const HUB_SHARE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Waits without holding a thread of the runtime.
+#[cfg(unix)]
+async fn tokio_sleep(duration: std::time::Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
+}
+
+/// Startup Quick start for the clients that leave through the Pass-through of a paired device. It
+/// opens each as Start selected does, and puts a failure, such as a device that is offline, in the bell.
+#[cfg(unix)]
+pub(crate) async fn quick_start_through_devices(app: AppHandle, clients: Vec<(String, String)>) {
+    use crate::remote::service::Service;
+    let controller = app.state::<Controller>().inner().clone();
+    for (id, device) in clients {
+        let Ok(settings) = controller.lock().map(|tools| tools.activity.preferences().proxy) else {
+            return;
+        };
+        let through_hub = settings.apps.iter().find(|entry| entry.id == id).and_then(|entry| match &entry.route {
+            proxy::Route::HubPassThrough { via, .. } => Some(via.clone()),
+            _ => None,
+        });
+        let outcome = if let Some(via) = through_hub {
+            // The hub tells this device what it shares once it reaches it, a moment after launch.
+            let deadline = std::time::Instant::now() + HUB_SHARE_WAIT;
+            while app.state::<Service>().hub_share(&device).is_none() && std::time::Instant::now() < deadline {
+                tokio_sleep(std::time::Duration::from_millis(500)).await;
+            }
+            pass_through_route(&app, &controller, &settings, &id, Through::Hub(device.clone(), via), Mode::Open).await
+        } else {
+            pass_through_route(&app, &controller, &settings, &id, Through::Device(device.clone()), Mode::Open).await
+        };
+        let Err(code) = outcome else {
+            continue;
+        };
+        let name = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()).unwrap_or(id);
+        let device_name = app
+            .state::<Service>()
+            .device(&device)
+            .map(|found| found.name)
+            .or_else(|| app.state::<Service>().peer_name(&device))
+            .unwrap_or(device);
+        inbox::record(&app, startup_failure(&name, &device_name, code), inbox::Alert::No, inbox::Repeat::Allow);
+    }
+}
+
+/// The bell entry of a client that startup Quick start could not open: its name, and why as the detail.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn startup_failure(name: &str, device: &str, code: &str) -> inbox::NewEntry {
+    inbox::NewEntry {
+        kind: inbox::Kind::Error,
+        key: "proxyStartupFailed".into(),
+        params: [("name".to_owned(), name.to_owned()), ("device".to_owned(), device.to_owned()), ("detail".to_owned(), code.to_owned())].into(),
+        route: Some("proxy".into()),
+        live: false,
+    }
+}
+
+/// Puts the models a client chose over the ones its provider server sets. An empty name keeps the
+/// server's. Answers the model of a command of the user's own: the one the request names, else the saved one.
+#[cfg(unix)]
+pub(super) fn with_client_models(
+    server: &mut ProviderServer,
+    chosen: &proxy::ClientModels,
+    client: &crate::providers::launch::Client,
+    model: Option<String>,
+) -> Result<Option<String>, &'static str> {
+    use crate::providers::launch::Client;
+    let pairs: Vec<(&mut String, &String)> = match client {
+        Client::ClaudeCode => vec![
+            (&mut server.models.opus, &chosen.opus),
+            (&mut server.models.sonnet, &chosen.sonnet),
+            (&mut server.models.haiku, &chosen.haiku),
+        ],
+        Client::Codex => vec![(&mut server.models.codex, &chosen.model)],
+        Client::Other(_) => Vec::new(),
+    };
+    for (model, chosen) in pairs {
+        if !chosen.is_empty() {
+            crate::providers::check_model(chosen)?;
+            model.clone_from(chosen);
+        }
+    }
+    let model = model.filter(|model| !model.is_empty()).or_else(|| Some(chosen.model.clone()).filter(|model| !model.is_empty()));
+    Ok(if matches!(client, Client::Other(_)) { model } else { None })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_client_choice_of_models_goes_over_the_servers_own() {
+        use crate::providers::launch::Client;
+        let mut server: ProviderServer = serde_json::from_value(json!({
+            "id": "p-0a1b2c3d4e5f", "template": "kimi", "name": "Kimi", "icon": "kimi", "port": 8900,
+            "anthropicUrl": "https://api.moonshot.ai/anthropic", "responsesUrl": "https://api.moonshot.ai/v1",
+            "models": {"opus": "kimi-k3", "sonnet": "kimi-k3", "haiku": "kimi-k3", "codex": "kimi-k3"}
+        }))
+        .unwrap();
+        let chosen = proxy::ClientModels { opus: "kimi-k3.1-pro".into(), sonnet: String::new(), haiku: String::new(), model: "kimi-mini".into() };
+        let mut claude = server.clone();
+        assert_eq!(with_client_models(&mut claude, &chosen, &Client::ClaudeCode, None), Ok(None));
+        assert_eq!((claude.models.opus.as_str(), claude.models.sonnet.as_str()), ("kimi-k3.1-pro", "kimi-k3"));
+        let mut codex = server.clone();
+        assert_eq!(with_client_models(&mut codex, &chosen, &Client::Codex, None), Ok(None));
+        assert_eq!(codex.models.codex, "kimi-mini");
+        // A command of the user's own takes the model of the request, else the saved one.
+        let other = Client::Other("aider".into());
+        assert_eq!(with_client_models(&mut server, &chosen, &other, Some("typed".into())), Ok(Some("typed".into())));
+        assert_eq!(with_client_models(&mut server, &chosen, &other, None), Ok(Some("kimi-mini".into())));
+        let bad = proxy::ClientModels { opus: "bad model".into(), ..chosen };
+        assert_eq!(with_client_models(&mut server, &bad, &Client::ClaudeCode, None), Err("providerModelInvalid"));
+    }
+
+    #[test]
+    fn a_client_that_startup_quick_start_could_not_open_through_a_device_goes_to_the_bell() {
+        let entry = startup_failure("Claude", "Studio", "passThroughOffOn");
+        assert_eq!((entry.kind, entry.key.as_str(), entry.route.as_deref()), (inbox::Kind::Error, "proxyStartupFailed", Some("proxy")));
+        assert_eq!(entry.params.get("name").map(String::as_str), Some("Claude"));
+        assert_eq!(entry.params.get("device").map(String::as_str), Some("Studio"));
+        assert_eq!(entry.params.get("detail").map(String::as_str), Some("passThroughOffOn"));
+    }
+}

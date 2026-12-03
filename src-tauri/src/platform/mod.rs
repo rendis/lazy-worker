@@ -121,7 +121,7 @@ pub use channel_secure::{disable_core_dumps, lock_memory, open_private, read_at,
 use serde::Serialize;
 use std::sync::Arc;
 
-/// A message key of the webview (`src/messages.ts`). Adapters map system errors to these codes and
+/// A message key of the webview (`src/i18n/messages.ts`). Adapters map system errors to these codes and
 /// never pass on an errno or the text a program printed.
 pub type Code = &'static str;
 

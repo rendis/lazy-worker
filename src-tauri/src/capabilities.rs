@@ -5,7 +5,7 @@
 //! link to a service here (`remote::server`). A level grants them: Full control grants every
 //! capability, also one that a later version adds; Custom grants the ones it lists and never a new
 //! one by itself; Paired only grants the mailbox. The words for each capability live in
-//! `src/messages.ts` (`cap*` keys), and the webview reads the registry from the devices overview.
+//! `src/i18n/messages.ts` (`cap*` keys), and the webview reads the registry from the devices overview.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

@@ -665,7 +665,7 @@ mod tests {
         );
         assert!(OPTIONS.title.chars().all(|c| c.is_ascii_alphabetic() || c == ' '));
         // The page of the window never writes to web storage: the state lives in memory and the vault.
-        for source in [include_str!("../../../src/floating.ts"), include_str!("../../../src/meeting-live.ts")] {
+        for source in [include_str!("../../../src/meetings/floating.ts"), include_str!("../../../src/meetings/meeting-live.ts")] {
             for api in ["localStorage", "sessionStorage", "indexedDB", "caches.", "document.cookie", "history.pushState", "history.replaceState"] {
                 assert!(!source.contains(api), "the meeting page uses {api}");
             }
