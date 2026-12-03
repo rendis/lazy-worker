@@ -145,12 +145,11 @@ pub struct Profile {
 impl Profile {
     /// The documented pick for a job when the person chooses an engine: the fast model for formatting, the main one for
     /// the summary, both at low effort (`engine::effort`).
+    #[cfg(test)]
     pub fn suggested(engine: Engine, role: Role) -> Self {
         Self { engine: super::engine::effort::with_suggested_model(engine, role), effort: Some(Effort::Low) }
     }
-}
 
-impl Profile {
     /// This profile with what "Regenerar resumen" chose: another engine, another model of it, another effort.
     pub fn chosen(mut self, engine: Option<Engine>, model: Option<String>, effort: Option<Effort>) -> Self {
         if let Some(engine) = engine {

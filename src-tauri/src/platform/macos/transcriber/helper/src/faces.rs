@@ -9,6 +9,7 @@
 //!   enforces and OpenCV's own runtime does not, so each part is fitted into that square);
 //! - the outputs `cls_8`, `cls_16`, `cls_32` and `obj_8`, `obj_16`, `obj_32` hold one value for each cell of the grid of
 //!   that stride, and the score of a candidate is `sqrt(clamp(cls, 0, 1) * clamp(obj, 0, 1))`.
+//!
 //! The gate needs the scores only, never where a face is, so the boxes and the landmarks are not read and no
 //! non-maximum suppression runs: duplicate candidates of one face only repeat its score.
 //!

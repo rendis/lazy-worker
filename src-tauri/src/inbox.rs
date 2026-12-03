@@ -539,7 +539,7 @@ mod tests {
         let inbox = Inbox::open(path.clone());
         let first = inbox.add(entry("first"), Repeat::Allow).unwrap().unwrap();
         inbox.add(entry("second"), Repeat::Allow).unwrap();
-        inbox.dismiss(&[first.id.clone()]).unwrap();
+        inbox.dismiss(std::slice::from_ref(&first.id)).unwrap();
         let again = Inbox::open(path.clone());
         assert_eq!(again.list(), inbox.list());
         assert_eq!(again.count(), 1);

@@ -138,6 +138,8 @@ pub struct Meetings {
 
 impl Meetings {
     /// `models` is the folder of the downloaded models.
+    // One handle for each system service, passed once at launch; a struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         support: Arc<dyn platform::MeetingSupport>,
         vault: Arc<Vault>,

@@ -201,10 +201,10 @@ impl Transcription {
             }
         };
         events(Event::State { meeting: meeting.to_owned(), state: "ready" });
-        let mut ledger = Ledger::default();
         // The voice of the person and the words of their meetings, read once from the vault. None of them is a reason to
         // stop: a meeting with no print labels the microphone "you", and with no words gives the model no prompt.
-        ledger.enrolled = self.vault.owner_voice().ok().flatten().map(|embedding| voices::Enrolled { id: YOU.to_owned(), embedding }).into_iter().collect();
+        let enrolled = self.vault.owner_voice().ok().flatten().map(|embedding| voices::Enrolled { id: YOU.to_owned(), embedding }).into_iter().collect();
+        let mut ledger = Ledger { enrolled, ..Ledger::default() };
         let prompt = glossary::prompt(&self.vault.glossary().unwrap_or_default());
         let mut failures = 0;
         // What each channel shows as provisional text now, so a repeat is not sent twice.

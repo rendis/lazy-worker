@@ -78,7 +78,7 @@ pub fn core_dump_limit() -> (u64, u64) {
     let mut limit = libc::rlimit { rlim_cur: u64::MAX, rlim_max: u64::MAX };
     // SAFETY: `limit` is a valid out pointer.
     unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) };
-    (limit.rlim_cur as u64, limit.rlim_max as u64)
+    (limit.rlim_cur, limit.rlim_max)
 }
 
 #[cfg(test)]

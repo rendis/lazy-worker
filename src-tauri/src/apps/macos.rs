@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(parse_info(&both, "File").unwrap().1, "Display");
         let bundle = info(&[id.clone(), ("CFBundleName", string("Name"))]);
         assert_eq!(parse_info(&bundle, "File").unwrap().1, "Name");
-        assert_eq!(parse_info(&info(&[id.clone()]), "File").unwrap().1, "File");
+        assert_eq!(parse_info(&info(std::slice::from_ref(&id)), "File").unwrap().1, "File");
         // A name that is empty after cleaning falls through to the next one.
         let blank = info(&[id, ("CFBundleDisplayName", string(" \u{200B}\u{202E} "))]);
         assert_eq!(parse_info(&blank, "File").unwrap().1, "File");

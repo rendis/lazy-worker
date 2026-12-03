@@ -632,7 +632,7 @@ impl Files {
         // that appeared after the check above (RENAME_EXCL), so it never replaces a file.
         let same_entry = fs::symlink_metadata(&to).is_ok();
         rename_exclusive(&from, &to, same_entry).map_err(|error| io_code(&error))?;
-        let size = meta.is_file().then(|| meta.len());
+        let size = meta.is_file().then_some(meta.len());
         let shown = format!("{path} -> {name}");
         self.record("fileRename", "ok", &root, &shown, size);
         Ok(Value::Null)
@@ -647,7 +647,7 @@ impl Files {
             return Err("filesProtected");
         }
         let meta = fs::symlink_metadata(&target).map_err(|error| io_code(&error))?;
-        let size = meta.is_file().then(|| meta.len());
+        let size = meta.is_file().then_some(meta.len());
         if meta.is_dir() {
             if recursive {
                 if self.holds_protected(&target) {
@@ -1243,7 +1243,7 @@ mod tests {
         // A program outside a bundle protects itself alone.
         let loose = base.join("lazy-worker");
         fs::write(&loose, b"app").unwrap();
-        assert_eq!(protected_paths(None, None, Some(&loose)), [loose.clone()]);
+        assert_eq!(protected_paths(None, None, Some(&loose)), std::slice::from_ref(&loose));
         let files = files(grant(&[&base], FilesMode::ReadWrite), protected);
         let root = roots(&files.grant)[0].id.clone();
         let call = |value: Value| files.run(serde_json::from_value(value).unwrap());

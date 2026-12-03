@@ -11,7 +11,9 @@
 //! A model that is not here gets no effort, and the control is hidden for it.
 
 use super::chat::{CHATGPT_FAST_MODEL, CHATGPT_MODEL, COPILOT_MODEL};
-use crate::meetings::settings::{Effort, Engine, Plan, Role};
+use crate::meetings::settings::{Effort, Plan, Role};
+#[cfg(test)]
+use crate::meetings::settings::Engine;
 use serde::Serialize;
 
 /// A model of a service. `efforts` is empty for a model that does not reason.
@@ -77,6 +79,7 @@ pub fn suggested() -> Suggested {
 }
 
 /// A plan that names no model gets the suggested one of the job. Other engines name their model already.
+#[cfg(test)]
 pub fn with_suggested_model(engine: Engine, role: Role) -> Engine {
     match engine {
         Engine::Plan { plan, model: None } => Engine::Plan { plan, model: Some(suggested_model(plan, role).to_owned()) },

@@ -112,8 +112,8 @@ fn the_filter_narrows_the_answer_and_a_folder_includes_the_folders_below_it() {
     f.vault.update(&a, &crate::meetings::model::Change { folder: Some("sub".into()), ..Default::default() }).unwrap();
     let ids = |filter: Filter| f.search.search("reunion", &filter).unwrap().hits.into_iter().map(|hit| hit.item.id).collect::<Vec<_>>();
     assert_eq!(ids(Filter::default()).len(), 2);
-    assert_eq!(ids(Filter { tag: Some("equipo".into()), ..Default::default() }), [b.clone()]);
-    assert_eq!(ids(Filter { folder: Some("top".into()), ..Default::default() }), [a.clone()], "a folder includes its sub folders");
+    assert_eq!(ids(Filter { tag: Some("equipo".into()), ..Default::default() }), std::slice::from_ref(&b));
+    assert_eq!(ids(Filter { folder: Some("top".into()), ..Default::default() }), std::slice::from_ref(&a), "a folder includes its sub folders");
     assert_eq!(ids(Filter { folder: Some("sub".into()), ..Default::default() }), [a]);
     assert!(ids(Filter { from: Some(2_000), ..Default::default() }).is_empty());
     assert_eq!(ids(Filter { to: Some(1_000), ..Default::default() }).len(), 2);

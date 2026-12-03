@@ -56,7 +56,7 @@ pub fn check_key(kind: &str, body: &str) -> Result<(), &'static str> {
 /// Strict standard base64 with padding. None for anything else.
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
-    if bytes.is_empty() || bytes.len() % 4 != 0 || bytes.len() > 2048 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) || bytes.len() > 2048 {
         return None;
     }
     let padding = bytes.iter().rev().take_while(|&&byte| byte == b'=').count();

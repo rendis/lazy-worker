@@ -35,7 +35,7 @@ export function mountTasks(host: Host) {
 
   const publish = () => host.changed(tasks.filter(task => task.text.trim() !== "").map(task => ({ ...task, text: task.text.trim() })));
 
-  function row(task: MeetingTask, at: number): HTMLElement {
+  function row(task: MeetingTask): HTMLElement {
     const check = h("button", { type: "button", class: "doc-check", role: "checkbox", "aria-checked": String(task.done), "aria-label": t("docTaskDone") }, icon(task.done ? "circle-check" : "circle"));
     const text = h("input", { class: "doc-task-text", type: "text", maxlength: "600", value: task.text, placeholder: t("docTaskPlaceholder"), "aria-label": t("docTaskText") });
     const owner = h("input", { class: "doc-task-by", type: "text", maxlength: "100", value: task.owner ?? "", placeholder: t("docTaskOwner"), "aria-label": t("docTaskOwner") });

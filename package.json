@@ -8,6 +8,7 @@
     "check": "tsc --noEmit && node scripts/check-ui.mjs",
     "test:web": "node --test src/transcript-paragraphs.test.ts src/voice-input.test.ts src/messages.test.ts",
     "check:platform": "sh scripts/check-platform-leaks.sh",
+    "check:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "test:capture": "sh scripts/test-capture.sh",
     "check:leak": "node scripts/check-meeting-leak.mjs",
     "build": "npm run check && vite build",

@@ -527,7 +527,7 @@ fn main() {
                 // The vault locks when the screen locks, or after the idle time that the person chose.
                 vault.tick(settings.require_touch_id, settings.relock);
                 // "Guardar transcripciones": once a minute, an open vault drops the transcript of one meeting that is past its time.
-                if seconds % 60 == 0 {
+                if seconds.is_multiple_of(60) {
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
                     // On a thread of its own: a rewrite copies the whole file and must not stall the tray.
                     let vault = vault.clone();

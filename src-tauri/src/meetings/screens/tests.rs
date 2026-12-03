@@ -114,8 +114,8 @@ fn thumb(frame: u64, seed: u32) -> Thumb {
     let mut rgba = Vec::new();
     for y in 0..height {
         for x in 0..width {
-            let on = (y >= 8 && x >= 4 && x < 60) && (((x / 7) * (seed + 3) + (y / 5) * (seed * 5 + 1)) % 3 == 0);
-            let value = if y >= 8 && x >= 4 && x < 60 { if on { 30 } else { 240 } } else { 40 };
+            let on = (y >= 8 && (4..60).contains(&x)) && ((x / 7) * (seed + 3) + (y / 5) * (seed * 5 + 1)).is_multiple_of(3);
+            let value = if y >= 8 && (4..60).contains(&x) { if on { 30 } else { 240 } } else { 40 };
             rgba.extend([value, value, value, 255]);
         }
     }

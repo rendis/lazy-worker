@@ -1136,7 +1136,7 @@ mod tests {
         assert_eq!(fs::read_dir(layout.hosts_dir()).unwrap().count(), 5);
         sweep_hosts(&layout, &[peer()]);
         let left: Vec<_> = fs::read_dir(layout.hosts_dir()).unwrap().map(|entry| entry.unwrap().path()).collect();
-        assert_eq!(left, [kept.path.clone()]);
+        assert_eq!(left, std::slice::from_ref(&kept.path));
         assert_eq!(fs::read(&kept.path).unwrap(), saved);
         // No devices: nothing stays. No folder: nothing to do.
         sweep_hosts(&layout, &[]);
@@ -1680,15 +1680,15 @@ mod tests {
         let destination = Destination::new(&user, "127.0.0.1", Some(server.port)).unwrap();
         known_hosts::pin(layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &host).unwrap()).unwrap();
         let started = Instant::now();
-        assert_eq!(try_address(&layout, &destination, &peer()), Ok(()));
+        assert_eq!(try_address(layout, &destination, &peer()), Ok(()));
         eprintln!("right host: {:?}", started.elapsed());
         let accepted = |log: &str| log.matches("Accepted publickey").count();
         let after_right = fs::read_to_string(&server.log).unwrap();
         assert_eq!(accepted(&after_right), 1, "{after_right}");
         // The same address now stands for another device: its pinned key is a different one.
-        known_hosts::pin(&layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &other).unwrap()).unwrap();
+        known_hosts::pin(layout, &peer(), &known_hosts::HostKey::new("ssh-ed25519", &other).unwrap()).unwrap();
         let started = Instant::now();
-        assert_eq!(try_address(&layout, &destination, &peer()), Err("sshHostKeyChanged"));
+        assert_eq!(try_address(layout, &destination, &peer()), Err("sshHostKeyChanged"));
         eprintln!("wrong host: {:?}", started.elapsed());
         thread::sleep(Duration::from_millis(200));
         let after_wrong = fs::read_to_string(&server.log).unwrap();
@@ -2342,7 +2342,7 @@ mod tests {
         assert_eq!(sessions.load(Ordering::SeqCst), 2, "one SSH session for each service");
         let log = fs::read_to_string(&sshd.log).unwrap();
         assert!(!log.contains("no more sessions") && !log.contains("Maxstartups"), "{log}");
-        assert!(mux::MAX_STREAMS > 30);
+        const _: () = assert!(mux::MAX_STREAMS > 30);
 
         // What crossed holds the request and the answer, never the key or the token.
         let crossed = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
@@ -2518,7 +2518,7 @@ mod tests {
         let destination = Destination::new(&user, "127.0.0.1", Some(sshd.port)).unwrap();
 
         // The controller: what the target shares, and a launch of Claude Code with it.
-        let shared = target.shared(&[server.clone()], true);
+        let shared = target.shared(std::slice::from_ref(&server), true);
         assert!(serde_json::to_string(&shared).unwrap().find(&base).is_none(), "no address crosses");
         let stand_in = shared[0].stand_in().unwrap();
         let controller = test_providers(Box::new(MemoryKeys::default()), &rig.base.join("ctl"));

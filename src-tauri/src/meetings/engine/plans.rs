@@ -496,7 +496,7 @@ impl Plans {
         let user_code = text(&body, "user_code").ok_or(SIGN_IN_FAILED)?;
         let url = text(&body, "verification_uri").ok_or(SIGN_IN_FAILED)?;
         // The page is on GitHub, whatever the answer says: the person types a code into it.
-        if !(url == format!("{}/login/device", self.endpoints.github)) {
+        if url != format!("{}/login/device", self.endpoints.github) {
             return Err(SIGN_IN_FAILED);
         }
         let interval = body.get("interval").and_then(Value::as_u64).unwrap_or(POLL_DEFAULT);

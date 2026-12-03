@@ -386,9 +386,11 @@ fn clean(text: &str) -> Option<String> {
 }
 
 /// The checks of this session, by device. One check of a device runs at a time.
+type Cached = Arc<Mutex<Option<(Instant, PassThroughCheck)>>>;
+
 #[derive(Default)]
 pub struct Checks {
-    devices: Mutex<HashMap<String, Arc<Mutex<Option<(Instant, PassThroughCheck)>>>>>,
+    devices: Mutex<HashMap<String, Cached>>,
 }
 
 impl Checks {
@@ -570,7 +572,10 @@ mod tests {
         }
     }
 
-    fn device(upstream: Upstream) -> (Arc<Device>, Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<u8>>>) {
+    type Heads = Arc<Mutex<Vec<String>>>;
+    type Plain = Arc<Mutex<Vec<u8>>>;
+
+    fn device(upstream: Upstream) -> (Arc<Device>, Heads, Plain) {
         let (heads, plain) = (Arc::default(), Arc::default());
         (Arc::new(Device { upstream, heads: Arc::clone(&heads), plain: Arc::clone(&plain) }), heads, plain)
     }

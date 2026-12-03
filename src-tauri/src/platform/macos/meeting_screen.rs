@@ -374,7 +374,7 @@ fn reading(payload: &[u8]) -> Option<Look> {
 /// A small frame: the same shape as a picture, at most 512 pixels wide so that the app can hash it cheaply.
 fn thumb(payload: &[u8]) -> Option<Thumb> {
     let picture = picture(payload)?;
-    (picture.width <= 512 && picture.height <= 512).then(|| Thumb { frame: picture.frame, width: picture.width, height: picture.height, rgba: picture.rgba })
+    (picture.width <= 512 && picture.height <= 512).then_some(Thumb { frame: picture.frame, width: picture.width, height: picture.height, rgba: picture.rgba })
 }
 
 fn picture(payload: &[u8]) -> Option<Picture> {

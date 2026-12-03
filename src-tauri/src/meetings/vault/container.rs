@@ -131,8 +131,14 @@ pub fn exists(dir: &Path) -> bool {
     std::fs::metadata(dir.join(FILE_NAME)).map(|meta| meta.len() > 0).unwrap_or(false)
 }
 
+/// One record read back: sub kind, sequence, data.
+pub type Record = (u8, u64, Zeroizing<Vec<u8>>);
+
+/// The salt and the wrapped vault key of a recovery phrase.
+pub type RecoveryWrap = ([u8; SALT_LEN], Vec<u8>);
+
 /// The salt and the wrapped vault key of the recovery phrase, when the vault has one. No key is needed to read them.
-pub fn recovery_wrap(dir: &Path) -> Result<Option<([u8; SALT_LEN], Vec<u8>)>, Code> {
+pub fn recovery_wrap(dir: &Path) -> Result<Option<RecoveryWrap>, Code> {
     let file = io_failed(File::open(dir.join(FILE_NAME)))?;
     let mut header = [0u8; HEADER_LEN as usize];
     io_failed(platform::read_at(&file, &mut header, 0))?;
@@ -355,7 +361,7 @@ impl Container {
     /// Whether a writer could have made a record of this stored size: a whole number of blocks, no larger than one
     /// record can be. A length that a flipped bit made fails this most of the time.
     fn plausible_total(total: u64) -> bool {
-        total % crypto::PAD_TO as u64 == 0 && total >= RECORD_EXTRA as u64 && total <= (MAX_RECORD + RECORD_EXTRA + crypto::PAD_TO) as u64
+        total.is_multiple_of(crypto::PAD_TO as u64) && total >= RECORD_EXTRA as u64 && total <= (MAX_RECORD + RECORD_EXTRA + crypto::PAD_TO) as u64
     }
 
     fn read_body(&self, entry: &Entry) -> Result<Vec<u8>, Code> {
@@ -449,7 +455,7 @@ impl Container {
     }
 
     /// The records of a meeting of the given sub kinds, in the order they were written: sub kind, sequence, data.
-    pub fn read(&self, meeting: u64, subs: &[u8]) -> Result<Vec<(u8, u64, Zeroizing<Vec<u8>>)>, Code> {
+    pub fn read(&self, meeting: u64, subs: &[u8]) -> Result<Vec<Record>, Code> {
         let key = self.keys.get(&meeting).ok_or(NO_MEETING)?;
         let mut out = Vec::new();
         for entry in self.entries.iter().filter(|entry| entry.kind == T_DATA && entry.meeting == meeting && subs.contains(&entry.sub)) {
