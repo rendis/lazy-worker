@@ -1,6 +1,6 @@
 import "./tabs.css";
 import { h, setAttribute } from "./dom";
-import { segmentsGroup } from "./ui";
+import { segmentIndicator, segmentsGroup } from "./ui";
 import type { Message } from "./messages";
 import { durations, fadeText, inTiming, outTiming, reducedMotion, swap as fadeSwap } from "./motion";
 
@@ -31,6 +31,8 @@ export type TabSpec = { id: string; title: Message; panel: HTMLElement; icon?: s
 export function tabset(options: {
   id: string;
   label: string;
+  /** The message of `label`, when the name of the bar follows the language: `retranslate` sets it again. */
+  labelKey?: Message;
   translate: (key: Message) => string;
   tabs: readonly TabSpec[];
   /** Whether the tabs show their summary badge. */
@@ -62,7 +64,7 @@ export function tabset(options: {
     h("span", { class: "tab-summary" })));
     titles.push([bar.lastElementChild!.querySelector<HTMLElement>(".tab-title")!, spec.title]);
   }
-  bar.append(h("span", { class: "segment-indicator", "aria-hidden": "true" }));
+  bar.append(segmentIndicator());
   const tabs = mountTabs(bar, shown.map(spec => spec.panel), options);
   return {
     ...tabs,
@@ -70,6 +72,7 @@ export function tabset(options: {
     panels,
     retranslate(): void {
       for (const [node, title] of titles) if (node.textContent !== translate(title)) node.textContent = translate(title);
+      if (options.labelKey) setAttribute(bar, "aria-label", translate(options.labelKey));
     },
   };
 }

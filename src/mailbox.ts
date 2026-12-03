@@ -4,7 +4,7 @@ import { messages, type Language, type Message } from "./messages";
 import { age, formatCountdown, type AgeUnit } from "./time";
 import { mountWindow } from "./windows";
 import { fill, h } from "./dom";
-import { actionButton, confirmInline, textLink } from "./ui";
+import { actionButton, confirmInline, iconButton, textLink, tip } from "./ui";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -141,19 +141,8 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
   }
 
   function action(label: Message, iconName: string, run: (row: Row) => void, row: () => Row): Action {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "icon-button mailbox-action";
-    button.setAttribute("aria-label", translate(label));
-    button.dataset.label = label;
-    const glyph = document.createElement("i");
-    glyph.dataset.lucide = iconName;
-    button.append(glyph);
-    const root = document.createElement("span");
-    root.className = "tip";
-    root.dataset.tip = translate(label);
-    root.dataset.tipLabel = label;
-    root.append(button);
+    const { button } = iconButton({ icon: iconName, label: translate(label), class: "mailbox-action", tip: false, attributes: { "data-label": label } });
+    const root = tip({ text: translate(label), attributes: { "data-tip-label": label } }, button);
     button.addEventListener("click", () => run(row()));
     return { root, button };
   }

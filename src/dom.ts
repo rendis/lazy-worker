@@ -131,11 +131,23 @@ export function disclosureChevron(): HTMLElement {
  * `chevron: "end"` puts the chevron last, for a list row that leads with its own icon.
  */
 export function disclosure(
-  options: { label: Child[]; class?: string; chevron?: "start" | "end"; onChange?: (open: boolean) => void },
+  options: { label: Child[]; look?: "row" | "link"; class?: string; chevron?: "start" | "end"; onChange?: (open: boolean) => void },
   ...children: Child[]
 ): Disclosure {
+  return mountDisclosure(disclosureTrigger(options.label, options), collapse(...children).root, options.onChange);
+}
+
+/**
+ * The trigger of a disclosure, the only place that writes `.disclosure-row` and `.disclosure-link`. `look` is `row` (a
+ * setting line, the default) or `link` (a link inside a heading); a `class` of its own takes the place of `row`'s look
+ * and is added to `link`'s. `attributes` are the ones a page gives it (`aria-expanded`, `aria-controls`).
+ */
+export function disclosureTrigger(
+  label: Child[],
+  options: { look?: "row" | "link"; class?: string; chevron?: "start" | "end"; attributes?: Record<string, string | boolean | undefined> } = {},
+): HTMLButtonElement {
   const chevron = disclosureChevron();
-  const trigger = h("button", { type: "button", class: options.class ?? "disclosure-row" },
-    ...(options.chevron === "end" ? [...options.label, chevron] : [chevron, ...options.label]));
-  return mountDisclosure(trigger, collapse(...children).root, options.onChange);
+  const look = options.look === "link" ? "text-link disclosure-link" : options.class ? undefined : "disclosure-row";
+  return h("button", { type: "button", class: [look, options.class].filter(Boolean).join(" "), ...options.attributes },
+    ...(options.chevron === "end" ? [...label, chevron] : [chevron, ...label]));
 }

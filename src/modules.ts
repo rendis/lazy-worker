@@ -7,7 +7,7 @@ import proxyClip from "./assets/clips/proxy-loop.mp4";
 import proxyPoster from "./assets/clips/proxy-poster.jpg";
 import type { Status } from "./desktop";
 import { h, icon } from "./dom";
-import { powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel } from "./ui";
+import { powerButton, quickStartSwitch, recordButton as recordButtonOf, statusLabel, tip } from "./ui";
 import { messages, type Message } from "./messages";
 import { closeWindows } from "./windows";
 import { sessionTimer } from "./session-timer";
@@ -281,7 +281,7 @@ function recordButton(): HTMLElement {
   const button = recordButtonOf({
     label: h("span", { "data-text": "meetingsRecord" }, messages.en.meetingsRecord), attributes: { "data-meetings-record": "" },
   });
-  return h("span", { class: "tip", "data-tip-text": "meetingsRecordTip" }, button);
+  return tip({ textKey: "meetingsRecordTip" }, button);
 }
 
 type ViewHeader = {

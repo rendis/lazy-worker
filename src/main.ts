@@ -21,7 +21,7 @@ import {
 import { messages, type Language, type Message } from "./messages";
 import { setAttribute, setCollapse, setText } from "./dom";
 import { mountSegments } from "./segments";
-import { copyButton, mountInfoTips } from "./ui";
+import { copyButton, mountUi } from "./ui";
 import { tabset } from "./tabs";
 import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
@@ -42,6 +42,8 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
+/** Builds every piece the page leaves as a slot, before anything looks for an id. */
+mountUi();
 element("window-titlebar").hidden = !desktop.showWindowTitlebar;
 
 /** The device that this window controls, or `null` in the panel. Rust decides it by the window label, and this only shapes the interface. */
@@ -59,7 +61,6 @@ const windowButtons = desktop.onWindowButtons(({ center, end }) => {
   document.documentElement.style.setProperty("--window-buttons-center", `${center}px`);
   document.documentElement.style.setProperty("--window-buttons-end", `${end}px`);
 }).catch(() => {});
-mountInfoTips();
 const translateSidebar = mountSidebar();
 mountSegments();
 mountTools();
@@ -260,7 +261,7 @@ function translate(key: Message): string {
 
 /** Settings is a tab bar over one pane of rows per section. A local-only section, hidden in a window that controls another device, gets no tab. */
 const settingsTabs = tabset({
-  id: "settings", label: translate("settings"), translate, natural: true, summaries: true, className: "settings-tabs",
+  id: "settings", label: translate("settings"), labelKey: "settings", translate, natural: true, summaries: true, className: "settings-tabs",
   tabs: [
     { id: "general", title: "settingsGeneral", panel: element("settings-panel-general") },
     { id: "notifications", title: "notifications", panel: element("settings-panel-notifications") },
@@ -871,6 +872,25 @@ function applyLanguage(language: Language): void {
     renderStatus();
   }
 }
+
+/**
+ * A piece built after the page was translated (a row of a list, a window's body, a confirm that opens in place) names its
+ * words by key (`data-text`, `data-label`, `data-tip-text`, which every builder of src/ui.ts does) and takes them here, in
+ * the language that shows now, so a piece never waits for the next change of language.
+ */
+function translateAdded(root: HTMLElement): void {
+  const within = (selector: string): HTMLElement[] => [...(root.matches(selector) ? [root] : []), ...root.querySelectorAll<HTMLElement>(selector)];
+  for (const node of within("[data-text]")) if (node.dataset.text) setText(node, translate(node.dataset.text as Message));
+  for (const node of within("[data-label]")) if (node.dataset.label) setAttribute(node, "aria-label", translate(node.dataset.label as Message));
+  for (const node of within("[data-tip-text]")) {
+    const tip = translate(node.dataset.tipText as Message);
+    setAttribute(node, "data-tip", tip);
+    if (node.classList.contains("option-info")) setAttribute(node, "aria-label", tip);
+  }
+}
+new MutationObserver(records => {
+  for (const record of records) for (const node of record.addedNodes) if (node instanceof HTMLElement) translateAdded(node);
+}).observe(document.body, { childList: true, subtree: true });
 
 function renderPendingPreferences(): void {
   const previous = preferences;

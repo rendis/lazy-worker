@@ -8,7 +8,7 @@ import { collapse, fill, h, icon, labels, setText } from "./dom";
 import { isLinkError } from "./remote";
 import { formatModified } from "./time";
 import { mountWindow } from "./windows";
-import { confirmInline, iconButton as iconButtonOf, textField } from "./ui";
+import { confirmInline, iconButton as iconButtonOf, textField, tip } from "./ui";
 
 // The window that opens the files that a device shares with this one: its folders, a list, and the transfers.
 // Every name here comes from another device, so it is only ever set as text. The file data never reaches this window:
@@ -322,7 +322,7 @@ export function mountFilesExplorer(host: Host) {
         if (root.id === rootId) go("");
         else void choose(root.id);
       });
-      return h("span", { class: "tip files-root-tip", "data-tip": root.display }, button);
+      return tip({ class: "files-root-tip", text: root.display }, button);
     }));
     host.refreshIcons();
   }

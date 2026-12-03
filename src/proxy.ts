@@ -12,7 +12,7 @@ import { isLinkError } from "./remote";
 import { formatMoment } from "./time";
 import { sessionTimer } from "./session-timer";
 import { tabset } from "./tabs";
-import { actionButton, confirmInline, textField, copyButton, iconButton, infoTip, powerButton, quickStartSwitch, settingRow, statusLabel, textLink } from "./ui";
+import { actionButton, confirmInline, copyButton, iconButton, infoTip, powerButton, quickStartSwitch, settingRow, setTip, statusLabel, textField, textLink, tip } from "./ui";
 import { mountWindow } from "./windows";
 import { anyIcon, brandMarks, card, enter, glide, leave, places } from "./cards";
 import { collapse, disclosure, h, icon, mountDisclosure, setCollapse } from "./dom";
@@ -184,7 +184,7 @@ export function mountProxy(host: Host) {
   const clientPanel = element("proxy-client");
   // The role is a saved setting: a tab asks for it, and `render` shows the panel of the saved one.
   const roles = tabset({
-    id: "proxy-role", label: host.translate("proxyRole"), translate: host.translate, natural: true, className: "icon-segments",
+    id: "proxy-role", label: host.translate("proxyRole"), labelKey: "proxyRole", translate: host.translate, natural: true, className: "icon-segments",
     tabs: [
       // By intent: opening one's apps comes first, sharing with the other devices second.
       { id: "client", title: "roleClient", icon: "play", panel: clientPanel },
@@ -203,7 +203,7 @@ export function mountProxy(host: Host) {
     tone: "primary", icon: "plus", label: messages.en.providerAddButton, class: "provider-add",
     attributes: { id: "provider-add", "aria-haspopup": "dialog", "aria-controls": "provider-add-window" },
   });
-  const providerAddTip = h("span", { class: "tip proxy-header-share" }, providerAdd);
+  const providerAddTip = tip({ class: "proxy-header-share" }, providerAdd);
   {
     const actions = view.querySelector<HTMLElement>(".module-actions")!;
     const logTipNode = element("proxy-log-tip");
@@ -881,7 +881,7 @@ export function mountProxy(host: Host) {
       icon: "play", label: h("span", {}, host.translate("open")), attributes: { "data-action": "open", "data-app": app.id },
     });
     const label = button.querySelector("span");
-    const tip = h("span", { class: "tip" }, button);
+    const openTip = tip({}, button);
     const asking = h("span");
     const ask = confirmInline({
       question: asking, yes: host.translate("reopenConfirm"), no: host.translate("cancel"), class: "proxy-reopen-confirm", hidden: true,
@@ -889,7 +889,7 @@ export function mountProxy(host: Host) {
     });
     if (!question) asking.remove();
     const confirm = ask.root;
-    const root = h("span", { class: "proxy-open-slot" }, tip, confirm);
+    const root = h("span", { class: "proxy-open-slot" }, openTip, confirm);
     return {
       root,
       button,
@@ -898,7 +898,7 @@ export function mountProxy(host: Host) {
         // A desktop app that kept running through a restart but lost its port moves only by Reopen.
         const reopen = lostOf(current)?.reopen === true;
         const confirming = reopen && reopening === current.id;
-        tip.hidden = confirming;
+        openTip.hidden = confirming;
         confirm.hidden = !confirming;
         if (confirming) {
           const text = host.translate("reopenQuestion").replace("{tool}", () => title(current));
@@ -987,7 +987,7 @@ export function mountProxy(host: Host) {
     passthroughUse.toggleAttribute("data-warning", near);
     const tip = [[connected, inUse].filter(Boolean).join(" · "), near ? countText(busiest[1] >= linkStreams.limit ? "proxyFullTip" : "proxyInUseTip", busiest[1], linkName(busiest[0])) : ""]
       .filter(Boolean).join(". ");
-    passthroughUse.classList.toggle("tip", tip !== "");
+    setTip(passthroughUse, tip !== "");
     if (tip) {
       passthroughUse.dataset.tip = tip;
       passthroughUse.tabIndex = 0;
@@ -1041,8 +1041,7 @@ export function mountProxy(host: Host) {
       h("span", {}, entry.peer),
       h("span", { class: "proxy-log-target" }, entry.target || "—"),
       why
-        ? h("span", { class: "proxy-log-outcome tip", tabindex: "0", "data-tip": why, "aria-label": `${host.translate(logOutcomes[entry.outcome])}. ${why}` },
-          host.translate(logOutcomes[entry.outcome]))
+        ? tip({ class: "proxy-log-outcome", text: why, attributes: { tabindex: "0", "aria-label": `${host.translate(logOutcomes[entry.outcome])}. ${why}` } }, host.translate(logOutcomes[entry.outcome]))
         : h("span", { class: "proxy-log-outcome" }, host.translate(logOutcomes[entry.outcome])));
   }
 
@@ -1158,7 +1157,7 @@ export function mountProxy(host: Host) {
     const name = h("span", { class: "route-name", id: `proxy-route-group-${place}-${++routeGroups}` });
     const dot = h("span", { class: "route-dot", "aria-hidden": "true" });
     const options = h("div", { class: "route-options" });
-    const heading = h("div", { class: "route-heading tip" }, icon(iconName), dot, name);
+    const heading = tip({ as: "div", class: "route-heading" }, icon(iconName), dot, name);
     // A long device name ends in an ellipsis, and the tip then shows the whole heading.
     heading.addEventListener("pointerenter", () => {
       if (name.scrollWidth > name.clientWidth) heading.dataset.tip = name.textContent ?? "";
@@ -1237,7 +1236,7 @@ export function mountProxy(host: Host) {
   function routePower() {
     // While a change runs, a spinner takes the place of the power mark.
     const button = powerButton({ size: "route", busy: true });
-    const root = h("span", { class: "tip route-power-tip" }, button);
+    const root = tip({ class: "route-power-tip" }, button);
     return {
       root,
       button,
@@ -1302,7 +1301,7 @@ export function mountProxy(host: Host) {
       type: "button", class: "route-chip", "data-action": "pick", "data-app": app.id, "aria-haspopup": "dialog",
       "aria-expanded": "false", "aria-controls": "proxy-route-window",
     }, chipDot, chipText, icon("chevron-down"));
-    const chipTip = h("span", { class: "tip route-chip-tip" }, chip);
+    const chipTip = tip({ class: "route-chip-tip" }, chip);
     const planRow = routeOption(app, "plan", appIcon(app));
     const here = routeGroup("laptop", "here");
     const hereWrap = collapse(here.root).root;
@@ -1429,8 +1428,7 @@ export function mountProxy(host: Host) {
       // The check of a hub's Pass-through is kept under `hub:<id>`.
       const checkKey = hub ? `hub:${device}` : device;
       // Whether the network there inspects encrypted traffic: a quiet mark, and Test again when it does or is unknown.
-      const tls = h("span", { class: "route-tls tip", role: "img", "data-state": "none" },
-        icon("loader-circle"), icon("shield-check"), icon("triangle-alert"), icon("circle-help"));
+      const tls = tip({ class: "route-tls", attributes: { role: "img", "data-state": "none" } }, icon("loader-circle"), icon("shield-check"), icon("triangle-alert"), icon("circle-help"));
       const againControl = iconButton({ icon: "rotate-ccw", label: t("tlsTestAgain"), class: "route-tls-again" });
       againControl.root.classList.add("route-tls-again-tip");
       againControl.button.addEventListener("click", () => void checkTls(checkKey, true));
@@ -1831,16 +1829,16 @@ export function mountProxy(host: Host) {
 
     // One line, always there, so a card keeps its height whatever it says. A long one ends with an ellipsis and its tip.
     const status = h("span", { class: "proxy-card-status" });
-    const statusTip = h("span", { class: "tip proxy-card-status-tip" }, icon("triangle-alert"), status);
+    const statusTip = tip({ class: "proxy-card-status-tip" }, icon("triangle-alert"), status);
     // What kind of app it is, under its name: a command for the terminal, or an app of the desktop.
     const sub = h("span", { class: "proxy-card-sub" });
     // A small bolt at the end of that line says the app is marked for Quick start.
-    const quickMark = h("span", { class: "tip proxy-card-quick", role: "img", "data-tip": t("quickLegend"), "aria-label": t("quickLegend") }, icon("zap"));
+    const quickMark = tip({ class: "proxy-card-quick", text: t("quickLegend"), attributes: { role: "img", "aria-label": t("quickLegend") } }, icon("zap"));
     // An app that is not installed offers its official install page in place of a disabled Open.
     const install = actionButton({
       icon: "book-open", label: h("span", {}, t("installHow")), class: "install-button", attributes: { "data-action": "install", "data-app": app.id },
     });
-    const installTip = h("span", { class: "tip proxy-install-tip", "data-tip": t("installHowTip"), hidden: true }, install);
+    const installTip = tip({ class: "proxy-install-tip", text: t("installHowTip"), attributes: { hidden: true } }, install);
     cardOpen.root.classList.add("proxy-card-open");
     const { root, link, quick: cardQuickLabel } = card({
       id: `proxy-app-${app.id}`,
@@ -2378,10 +2376,13 @@ export function mountProxy(host: Host) {
   }
 
   addIcons.replaceChildren(...[...customIcons, ...Object.keys(brandNames).filter(name => name in brandMarks)].map(name =>
-    h("button", {
-      type: "button", class: brandNames[name] ? "tip" : undefined, "data-icon": name, "data-tip": brandNames[name],
-      "aria-label": brandNames[name] ?? name, "aria-pressed": "false",
-    }, anyIcon(name))));
+    {
+      const button = h("button", {
+        type: "button", "data-icon": name, "data-tip": brandNames[name], "aria-label": brandNames[name] ?? name, "aria-pressed": "false",
+      }, anyIcon(name));
+      setTip(button, Boolean(brandNames[name]));
+      return button;
+    }));
   port.addEventListener("change", () => {
     const value = port.valueAsNumber;
     if (Number.isInteger(value) && value >= 1024 && value <= 65535) host.update(current => ({ ...current, port: value }));

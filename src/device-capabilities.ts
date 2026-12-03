@@ -69,7 +69,7 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
   const group = segments({
     name: "level", class: "level-choice", icons: true,
     choices: parts.map(item => ({
-      value: item.kind, icon: item.icon, class: "tip",
+      value: item.kind, icon: item.icon, tip: true,
       label: [
         h("span", { class: "level-word" }, item.word, item.room),
         ...(item.kind === "custom" ? [h("span", { class: "level-short" }, item.short, item.shortRoom)] : []),

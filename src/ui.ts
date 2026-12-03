@@ -6,9 +6,15 @@
  * `tabset` (tabs.ts), `card` (cards.ts), `mountWindow` (windows.ts), `collapse`, `note` and `disclosure` (dom.ts).
  *
  * Words: a `label` is a string, or a node from `bind` when the words follow the language.
+ *
+ * Pages: index.html writes none of these pieces. It leaves a slot, `<tag data-ui="builder" data-ui-...>`, or for a window
+ * `<template data-ui="window" id="...-window">`, and `mountUi` (the first call of main.ts) replaces each slot with what its
+ * builder makes. A slot keeps its `id`, its `class` and every other attribute (`data-label`, `aria-*`, `hidden`, `disabled`),
+ * which go to the piece it becomes; `data-ui-*` attributes are the options of the builder, and words are `data-ui-words`
+ * (a key of `messages`, which main.ts keeps in the language), or the text of the slot where no key exists.
  */
-import { h, icon, type Child } from "./dom";
-import { messages } from "./messages";
+import { disclosureTrigger, h, icon, type Child } from "./dom";
+import { messages, type Message } from "./messages";
 
 export type Label = string | HTMLElement;
 type Attributes = Record<string, string | boolean | undefined>;
@@ -32,6 +38,8 @@ function classes(...names: (string | false | undefined)[]): string {
 export function actionButton(options: {
   label?: Label | Child[];
   icon?: string;
+  /** An icon after the words, such as an arrow that leads on. */
+  trailing?: string;
   tone?: "primary" | "secondary" | "danger";
   type?: "button" | "submit";
   class?: string;
@@ -42,7 +50,8 @@ export function actionButton(options: {
     type: options.type ?? "button",
     class: classes("access-action", options.tone !== "primary" && "outline", options.tone === "danger" && "danger", options.class),
     ...options.attributes,
-  }, options.icon ? icon(options.icon) : undefined, ...(Array.isArray(options.label) ? options.label : [words(options.label)]));
+  }, options.icon ? icon(options.icon) : undefined, ...(Array.isArray(options.label) ? options.label : [words(options.label)]),
+  options.trailing ? icon(options.trailing) : undefined);
   if (options.onClick) button.addEventListener("click", options.onClick);
   return button;
 }
@@ -53,6 +62,24 @@ export function textLink(options: { label: Label | Child[]; tone?: "danger"; cla
     ...(Array.isArray(options.label) ? options.label : [words(options.label)]));
   if (options.onClick) link.addEventListener("click", options.onClick);
   return link;
+}
+
+/**
+ * A tip around its content (`.tip`): `text` shows on hover and keyboard focus, or `textKey` (a message key that main.ts
+ * translates and keeps in the language). Put any element in it; a disabled button needs it to say why it is off.
+ */
+export function tip(options: { as?: "span" | "div"; text?: string; textKey?: Message; class?: string; attributes?: Attributes }, ...children: Child[]): HTMLElement {
+  return h(options.as ?? "span", { class: classes("tip", options.class), "data-tip": options.text, "data-tip-text": options.textKey, ...options.attributes }, ...children);
+}
+
+/** The sliding pill of a `segments` group or of a tab bar (`.segment-indicator`), which segments.ts places. */
+export function segmentIndicator(): HTMLElement {
+  return h("span", { class: "segment-indicator", "aria-hidden": "true" });
+}
+
+/** Gives an element that exists already its tip, or takes it away: its `data-tip` is set where its words change. */
+export function setTip(node: HTMLElement, on: boolean): void {
+  node.classList.toggle("tip", on);
 }
 
 /**
@@ -104,11 +131,11 @@ export function statusDot(options: { attributes?: Attributes } = {}): HTMLElemen
 
 /**
  * The power button of a tool, a card or a server (`.power`): a switch that stays recessed in teal while on. `busy` adds
- * the spinner that takes the place of the power mark while a change runs. `route` is the small size of a route list.
+ * the spinner that takes the place of the power mark while a change runs. `route` is the small size of a route list, and `header` the size of a view header.
  */
-export function powerButton(options: { label?: string; labelledBy?: string; size?: "route"; busy?: boolean; attributes?: Attributes; onClick?: (event: MouseEvent) => void } = {}): HTMLButtonElement {
+export function powerButton(options: { label?: string; labelledBy?: string; size?: "route" | "header"; busy?: boolean; attributes?: Attributes; onClick?: (event: MouseEvent) => void } = {}): HTMLButtonElement {
   const button = h("button", {
-    type: "button", class: options.size === "route" ? "power route-power" : "power catalog-power", role: "switch", "aria-checked": "false",
+    type: "button", class: options.size === "route" ? "power route-power" : options.size === "header" ? "power" : "power catalog-power", role: "switch", "aria-checked": "false",
     "aria-label": options.label, "aria-labelledby": options.labelledBy, ...options.attributes,
   }, icon("power"), options.busy && icon("loader-circle"));
   if (options.onClick) button.addEventListener("click", options.onClick);
@@ -153,17 +180,6 @@ export function copyButton(options: {
     }).catch(error => options.onError?.(error));
   });
   return { ...made, setLabel(text: string): void { label = text; made.setLabel(text); } };
-}
-
-/**
- * Puts an `infoTip` in the place of each `<span data-info-tip="messageKey">` that index.html holds (its id, if any, stays).
- * Run once at start, before anything looks for those places.
- */
-export function mountInfoTips(root: ParentNode = document): void {
-  for (const slot of root.querySelectorAll<HTMLElement>("[data-info-tip]")) {
-    const tip = infoTip({ textKey: slot.dataset.infoTip || undefined, attributes: slot.id ? { id: slot.id } : undefined });
-    slot.replaceWith(tip);
-  }
 }
 
 /** A small option you press (`.chip`): an icon, words, and an icon at the end when given. */
@@ -233,7 +249,7 @@ export type Explained = {
  * button shows none. Use it for any button that can be off for a reason the person should read.
  */
 export function withReason(button: HTMLButtonElement, label: string): Explained & { rename(text: string): void } {
-  const root = h("span", { class: "tip", "data-tip": label }, button);
+  const root = tip({ text: label }, button);
   let name = label;
   let reason: string | undefined;
   const draw = (): void => { if (root.dataset.tip !== (reason ?? name)) root.dataset.tip = reason ?? name; };
@@ -260,10 +276,10 @@ export function withReason(button: HTMLButtonElement, label: string): Explained 
  * The notice of a place (`.notice-wash`, style.css): a thin wash inside the pane it concerns, its icon at the start, one
  * line of words, and its way forward at the end. `warning` is for what can do harm.
  */
-export function notice(options: { text: Label; icon?: string; action?: HTMLElement; tone?: "pending" | "warning"; class?: string; role?: "status" | "alert" }): HTMLElement {
+export function notice(options: { text: Label; icon?: string; action?: HTMLElement; tone?: "pending" | "warning"; class?: string; role?: "status" | "alert"; attributes?: Attributes }): HTMLElement {
   return h("div", {
     class: classes("notice-wash", options.class), role: options.role ?? "status",
-    "data-tone": options.tone === "warning" ? "warning" : undefined,
+    "data-tone": options.tone === "warning" ? "warning" : undefined, ...options.attributes,
   }, icon(options.icon ?? "triangle-alert"), words(options.text), options.action);
 }
 
@@ -296,21 +312,21 @@ export function selectField(options: { class?: string; attributes?: Attributes; 
 }
 
 /** An on/off switch (`.switch`): `input` is the checkbox, `root` what goes in the page. */
-export function switchControl(options: { attributes?: Attributes; class?: string } = {}): { root: HTMLElement; input: HTMLInputElement } {
+export function switchControl(options: { attributes?: Attributes; class?: string; /** Attributes of `root`, such as the Quick start hint. */ root?: Attributes } = {}): { root: HTMLElement; input: HTMLInputElement } {
   const input = h("input", { type: "checkbox", switch: true, role: "switch", ...options.attributes });
-  return { input, root: h("span", { class: classes("switch", options.class) }, input, h("span", { "aria-hidden": "true" })) };
+  return { input, root: h("span", { class: classes("switch", options.class), ...options.root }, input, h("span", { "aria-hidden": "true" })) };
 }
 
 /** One option of `segments`: its value, its words (a label, or several nodes), an icon, and a class or attributes of its own, such as a tip. */
-export type SegmentChoice = { value: string; label: Label | Child[]; icon?: string; class?: string; attributes?: Attributes; /** Attributes of the radio input of a `radio` group. */ input?: Attributes };
+export type SegmentChoice = { value: string; /** Shows a tip, whose words the caller sets in `data-tip`. */ tip?: boolean; label: Label | Child[]; icon?: string; class?: string; attributes?: Attributes; /** Attributes of the radio input of a `radio` group. */ input?: Attributes };
 
 function segmentOption(options: { name: string; radio?: string }, choice: SegmentChoice): HTMLElement {
   const content = [choice.icon ? icon(choice.icon) : undefined, ...(Array.isArray(choice.label) ? choice.label : [words(choice.label)])];
   if (options.radio) {
-    return h("label", { class: choice.class, ...choice.attributes },
+    return h("label", { class: classes(choice.tip && "tip", choice.class) || undefined, ...choice.attributes },
       h("input", { type: "radio", name: options.radio, value: choice.value, ...choice.input }), h("span", {}, ...content));
   }
-  return h("button", { type: "button", class: choice.class, [`data-${options.name}`]: choice.value, "aria-pressed": "false", ...choice.attributes }, ...content);
+  return h("button", { type: "button", class: classes(choice.tip && "tip", choice.class) || undefined, [`data-${options.name}`]: choice.value, "aria-pressed": "false", ...choice.attributes }, ...content);
 }
 
 /**
@@ -332,6 +348,8 @@ type SegmentsOptions = {
   icons?: boolean;
   fit?: boolean;
   class?: string;
+  /** Any other attribute of the group, such as `data-selection` or `aria-describedby`. */
+  attributes?: Attributes;
 };
 
 /** An empty `segments` group, for a list of options that comes with the data. Fill it with `fillSegments`. */
@@ -339,6 +357,7 @@ export function segmentsGroup(options: SegmentsOptions): HTMLElement {
   return h("div", {
     class: classes("segments", options.icons && "segment-icons", options.radio && "radio-segments", options.class),
     role: options.radio ? "radiogroup" : "group", "aria-label": options.label, "aria-labelledby": options.labelledBy, "data-fit": options.fit,
+    ...options.attributes,
   });
 }
 
@@ -385,4 +404,258 @@ export function settingRow(options: {
   const tag = options.as ?? "div";
   const attributes = { class: classes("setting-row", options.class), ...(tag === "button" ? { type: "button" } : {}), ...options.attributes };
   return h(tag, attributes, lead, text, ...controls);
+}
+
+// --- Help, warnings, disclosure triggers and bulk actions ---------------------------------------------------------------
+
+/**
+ * A help button with its popover (`.help-button`, `.help-panel`): `root` holds both. The popover shows the `content` you
+ * give, or, with `clip`, a paragraph and the clip of the tool (`.help-clip`, a video that modules.ts plays while it
+ * shows). `mountTools` (modules.ts) wires every `[data-help-button]`, so a button built here needs nothing more.
+ */
+export function helpPopover(options: {
+  labelKey: Message; glyph?: string; class?: string; buttonClass?: string; panelClass?: string; panelId?: string; content?: Node[]; clip?: boolean;
+  attributes?: Attributes;
+}): { root: HTMLElement; button: HTMLButtonElement; panel: HTMLElement } {
+  const button = h("button", {
+    type: "button", class: classes("help-button", options.buttonClass), "data-help-button": true, "data-label": options.labelKey,
+    "aria-label": english(options.labelKey), "aria-expanded": "false", "aria-controls": options.panelId,
+  }, icon(options.glyph ?? "circle-help"));
+  const clip = options.clip ? [
+    h("p"),
+    h("button", { type: "button", class: "help-clip", "data-label": "enlargeClip", "aria-label": messages.en.enlargeClip, "aria-pressed": "false" },
+      h("video", { muted: true, loop: true, playsinline: true, preload: "none", tabindex: "-1" }), icon("maximize-2")),
+  ] : [];
+  const panel = h("div", { class: classes("popover help-panel", options.panelClass), id: options.panelId, "aria-hidden": "true", inert: true }, ...clip, ...(options.content ?? []));
+  return { root: h("div", { class: options.class, ...options.attributes }, button, panel), button, panel };
+}
+
+/**
+ * The warning that a feature waits for the Accessibility permission (`.permission-warning`): it opens the permission
+ * notice, and main.ts shows it (`hidden` is lifted) only while the permission is missing.
+ */
+export function permissionWarning(options: { feature: string; attributes?: Attributes }): HTMLButtonElement {
+  return h("button", {
+    type: "button", class: "permission-warning", "data-permission-warning": options.feature, "data-label": "showPermissionWarning",
+    "aria-label": messages.en.showPermissionWarning, "aria-controls": "permission-notice", "aria-expanded": "false", hidden: true, ...options.attributes,
+  }, icon("triangle-alert"));
+}
+
+/**
+ * The Quick start bulk actions (`.selected-action`): Start selected and Stop selected on one surface that crossfades
+ * between them (`updateQuickStartMode` in modules.ts sets `data-mode`). The one place that writes them.
+ */
+export function bulkActions(options: { class?: string; attributes?: Attributes } = {}): HTMLElement {
+  const action = (id: string, glyph: string, key: Message, hidden: boolean): HTMLButtonElement => h("button", {
+    id, class: "selected-action", type: "button", disabled: true, "aria-hidden": hidden ? "true" : undefined, tabindex: hidden ? "-1" : undefined,
+  }, icon(glyph), h("span", { "data-text": key }, english(key)));
+  return h("div", { class: options.class, "data-mode": "start", ...options.attributes },
+    action("start-selected", "power", "startSelected", false), action("stop-selected", "square", "stopSelected", true),
+    h("span", { class: "selected-action-surface", "aria-hidden": "true" }));
+}
+
+// --- Windows ---------------------------------------------------------------------------------------------------------
+
+/**
+ * A window over the view (`.log-overlay` with its `.log-window`), the only place that writes their markup. `id` is the
+ * overlay's, and the ids of the rest follow it (`<base>-title`, `<base>-close`, `<base>-back`, with `base` the id without
+ * "-window"). The header holds a `back` button when given, the icon, the title, `headerActions`, a divider when asked, and
+ * the close button; `body` follows, then `footer`. Open it with `mountWindow` (windows.ts), which takes `root` and `close`.
+ */
+export function windowShell(options: {
+  id: string;
+  /** Classes of the window itself, after `log-window`. */
+  class?: string;
+  /** Attributes of the window itself, such as `aria-describedby`. `role` and `aria-labelledby` are set here. */
+  attributes?: Attributes;
+  /** A Lucide name, or a node of its own that keeps its place for the page to fill. */
+  icon?: string | HTMLElement;
+  title?: string;
+  /** `data-text` of the title, so main.ts keeps it in the language. */
+  titleKey?: Message;
+  /** A line under the title (the heading then groups the two, in `headingClass`). */
+  subtitle?: HTMLElement;
+  headingClass?: string;
+  /** Wraps the title and `titleActions` in a row of this class. */
+  titleClass?: string;
+  titleActions?: Node[];
+  headerActions?: Node[];
+  divider?: boolean;
+  back?: { label: string; key?: Message };
+  /** No header at all: the window labels itself through its attributes. */
+  headerless?: boolean;
+  body?: Node[];
+  footer?: HTMLElement;
+}): { root: HTMLElement; section: HTMLElement } {
+  const base = options.id.replace(/-window$/, "");
+  const section = h("section", {
+    class: classes("log-window", options.class), role: "dialog", "aria-labelledby": options.headerless ? undefined : `${base}-title`, ...options.attributes,
+  });
+  if (!options.headerless) {
+    const title = h("h2", { id: `${base}-title`, "data-text": options.titleKey }, options.title ?? (options.titleKey ? english(options.titleKey) : undefined));
+    const heading = options.titleClass ? h("div", { class: options.titleClass }, title, ...(options.titleActions ?? [])) : title;
+    const lead = options.icon === undefined ? undefined : typeof options.icon === "string" ? icon(options.icon) : options.icon;
+    const back = options.back && iconButton({
+      icon: "arrow-left", label: options.back.label, tip: false, attributes: { id: `${base}-back`, "data-label": options.back.key, hidden: true },
+    }).button;
+    const close = iconButton({ icon: "x", label: messages.en.close, tip: false, attributes: { id: `${base}-close`, "data-label": "close" } }).button;
+    const grouped = options.subtitle ? h("div", { class: options.headingClass }, heading, options.subtitle) : heading;
+    section.append(h("header", {}, back, lead, grouped, ...(options.headerActions ?? []),
+      options.divider ? h("span", { class: "header-divider", "aria-hidden": "true" }) : undefined, close));
+  }
+  section.append(...(options.body ?? []), ...(options.footer ? [options.footer] : []));
+  return { root: h("div", { class: "log-overlay", id: options.id, inert: true }, section), section };
+}
+
+// --- Slots -----------------------------------------------------------------------------------------------------------
+
+const english = (key: string): string => (messages.en as Record<string, string>)[key] ?? "";
+const option = (node: Element, name: string): string | undefined => node.getAttribute(`data-ui-${name}`) ?? undefined;
+const flag = (node: Element, name: string): boolean => node.hasAttribute(`data-ui-${name}`);
+
+/** The attributes a slot keeps for the piece it becomes: all but its options, its class, and the names in `skip`. */
+function carried(slot: Element, ...skip: string[]): Attributes {
+  const kept: Attributes = {};
+  for (const { name, value } of slot.attributes) {
+    if (name === "data-ui" || name.startsWith("data-ui-") || name === "class" || skip.includes(name)) continue;
+    kept[name] = value;
+  }
+  return kept;
+}
+
+/** The words of a slot: a `data-text` span for its key, or the plain text it holds. */
+function wordsOf(slot: Element): Label | undefined {
+  const key = option(slot, "words");
+  const id = option(slot, "label-id");
+  if (key) return h("span", { id, "data-text": key }, english(key));
+  const text = slot.textContent?.trim();
+  return text ? (id ? h("span", { id }, text) : text) : undefined;
+}
+
+/** Elements only: a slot's content without the white space between its tags. */
+const elementsOf = (slot: Element): HTMLElement[] => [...slot.children].filter((child): child is HTMLElement => child instanceof HTMLElement);
+
+/** The label of a row: the words of its key, with its info tip when it has one. */
+function labelOf(slot: Element): HTMLElement | undefined {
+  const key = option(slot, "words");
+  if (!key) return undefined;
+  const target = option(slot, "for");
+  const label = h(target ? "label" : "span", { class: "setting-label", id: option(slot, "label-id"), for: target, "data-text": key }, english(key));
+  if (!slot.hasAttribute("data-ui-info")) return label;
+  const infoId = option(slot, "info-id");
+  return h("span", { class: "option-name" }, label, infoTip({ textKey: option(slot, "info") || undefined, attributes: infoId ? { id: infoId } : undefined }));
+}
+
+const SLOTS: Record<string, (slot: HTMLElement) => Node> = {
+  tip: slot => tip({ text: option(slot, "text"), textKey: option(slot, "text-key") as Message | undefined, class: slot.className || undefined, attributes: carried(slot) },
+    ...[...slot.childNodes].filter(node => node.nodeType !== Node.TEXT_NODE || node.textContent?.trim())),
+  help: slot => helpPopover({
+    labelKey: (slot.getAttribute("data-label") ?? "howItWorks") as Message, glyph: option(slot, "icon"), class: slot.className || undefined,
+    buttonClass: option(slot, "button-class"), panelClass: option(slot, "panel-class"), panelId: option(slot, "panel-id"), clip: flag(slot, "clip"),
+    content: elementsOf(slot), attributes: carried(slot, "data-label"),
+  }).root,
+  permissionWarning: slot => permissionWarning({ feature: option(slot, "feature") ?? "", attributes: carried(slot) }),
+  bulkActions: slot => bulkActions({ class: slot.className || undefined, attributes: carried(slot) }),
+  disclosureRow: slot => disclosureTrigger([
+    h("span", { class: "setting-label", "data-text": option(slot, "words") }, english(option(slot, "words") ?? "")),
+    h("span", { class: "setting-note", "data-text": option(slot, "note") }, english(option(slot, "note") ?? "")),
+  ], { attributes: carried(slot) }),
+  actionButton: slot => actionButton({
+    label: wordsOf(slot), icon: option(slot, "icon"), trailing: option(slot, "icon-end"), tone: (option(slot, "tone") ?? "primary") as "primary" | "secondary" | "danger",
+    class: slot.className || undefined, attributes: carried(slot),
+  }),
+  recordButton: slot => recordButton({ label: wordsOf(slot) ?? "", class: slot.className || undefined, attributes: carried(slot) }),
+  iconButton: slot => {
+    const glyphs = [...(option(slot, "icon")?.split(" ") ?? []).map(icon), ...elementsOf(slot)];
+    const key = slot.getAttribute("data-label");
+    const label = slot.getAttribute("aria-label") ?? (key ? english(key) : "");
+    const made = iconButton({ icon: glyphs[0] as HTMLElement, label, tip: flag(slot, "tip"), class: slot.className || undefined, attributes: carried(slot, "aria-label") });
+    if (!label) made.button.removeAttribute("aria-label");
+    made.button.append(...glyphs.slice(1));
+    return made.root;
+  },
+  infoTip: slot => infoTip({ textKey: option(slot, "text"), class: slot.className || undefined, attributes: carried(slot) }),
+  field: slot => textField({ class: slot.className || undefined, attributes: carried(slot) }),
+  statusDot: slot => statusDot({ attributes: carried(slot) }),
+  powerButton: slot => powerButton({ size: "header", attributes: carried(slot) }),
+  switch: slot => {
+    const hint = slot.getAttribute("data-quick-start-hint");
+    return switchControl({
+      class: slot.className || undefined, attributes: carried(slot, "data-quick-start-hint"), root: hint === null ? undefined : { "data-quick-start-hint": hint },
+    }).root;
+  },
+  segments: slot => segments({
+    name: option(slot, "name") ?? "", radio: option(slot, "radio"), icons: flag(slot, "icons"), fit: flag(slot, "fit"),
+    class: slot.className || undefined, attributes: carried(slot),
+    choices: elementsOf(slot).filter(choice => choice.hasAttribute("data-ui-choice")).map(choice => ({
+      value: option(choice, "value") ?? "", label: wordsOf(choice) ?? "", icon: option(choice, "icon"), class: choice.className || undefined,
+      attributes: carried(choice, "checked"), input: choice.hasAttribute("checked") ? { checked: true } : undefined,
+    })),
+  }),
+  settingRow: slot => {
+    const kids = elementsOf(slot);
+    const partOf = (name: string): HTMLElement | undefined => kids.find(kid => kid.getAttribute("data-ui-part") === name);
+    const [lead, own, aside] = [partOf("lead"), partOf("label"), partOf("note")];
+    const noteKey = option(slot, "note");
+    aside?.classList.add("setting-note");
+    for (const kid of [lead, own, aside]) kid?.removeAttribute("data-ui-part");
+    return settingRow({
+      icon: lead ?? option(slot, "icon"), label: own ?? labelOf(slot) ?? "",
+      note: noteKey ? h("span", { class: "setting-note", id: option(slot, "note-id"), "data-text": noteKey }, english(noteKey)) : aside,
+      as: option(slot, "as") as "label" | undefined, plain: flag(slot, "plain") || slot.hasAttribute("data-ui-info") || own !== undefined,
+      class: slot.className || undefined, attributes: carried(slot), control: kids.filter(kid => kid !== lead && kid !== own && kid !== aside),
+    });
+  },
+  notice: slot => {
+    const [text, action] = elementsOf(slot);
+    return notice({
+      text: text ?? "", icon: option(slot, "icon"), action, tone: option(slot, "tone") as "warning" | undefined,
+      class: slot.className || undefined, role: slot.getAttribute("role") === "alert" ? "alert" : undefined, attributes: carried(slot, "role"),
+    });
+  },
+};
+
+/** What a `<template data-ui="window">` becomes: its attributes and its marked children shape the shell, the rest is the body. */
+function windowOf(template: HTMLTemplateElement): HTMLElement {
+  const content = [...template.content.cloneNode(true).childNodes];
+  const take = (name: string): HTMLElement[] => {
+    const found = content.filter((node): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute(`data-ui-${name}`));
+    for (const node of found) {
+      node.removeAttribute(`data-ui-${name}`);
+      content.splice(content.indexOf(node), 1);
+    }
+    return found;
+  };
+  const headerActions = take("header");
+  const titleActions = take("title-extra");
+  const [subtitle] = take("subtitle");
+  const [footer] = take("footer");
+  const iconId = option(template, "icon-id");
+  return windowShell({
+    id: template.id, class: template.className || undefined, attributes: carried(template, "id"),
+    icon: iconId ? h("span", { class: option(template, "icon-class"), id: iconId }) : option(template, "icon"),
+    titleKey: option(template, "title") as Message | undefined, title: option(template, "title-text"),
+    subtitle, headingClass: option(template, "heading-class"), titleClass: option(template, "title-class"), titleActions, headerActions,
+    divider: flag(template, "divider"), headerless: flag(template, "headerless"), back: flag(template, "back") ? { label: english("back"), key: "back" } : undefined,
+    body: content.filter(node => node.nodeType !== Node.TEXT_NODE || node.textContent?.trim()), footer,
+  }).root;
+}
+
+/** Replaces each slot below `root` with its builder's piece, the innermost first, so a slot that holds others reads them built. */
+function mountSlots(root: ParentNode): void {
+  for (const slot of [...root.querySelectorAll<HTMLElement>("[data-ui]")].reverse()) {
+    const builder = SLOTS[slot.dataset.ui ?? ""];
+    if (!builder) throw new Error(`No builder for the slot "${slot.dataset.ui}"`);
+    slot.replaceWith(builder(slot));
+  }
+}
+
+/**
+ * Builds every piece that a page leaves as a slot. Run it first, before anything looks for an id: windows first (their
+ * bodies hold slots too), then the slots of the page and of its templates.
+ */
+export function mountUi(root: Document = document): void {
+  for (const template of root.querySelectorAll<HTMLTemplateElement>('template[data-ui="window"]')) template.replaceWith(windowOf(template));
+  for (const template of root.querySelectorAll<HTMLTemplateElement>("template:not([data-ui])")) mountSlots(template.content);
+  mountSlots(root);
 }

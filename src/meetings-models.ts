@@ -1,6 +1,6 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "./desktop";
 import { collapse, fill, h, icon, note, setText } from "./dom";
-import { actionButton, confirmInline, iconButton, settingRow } from "./ui";
+import { actionButton, confirmInline, iconButton, settingRow, tip } from "./ui";
 import { formatBytes } from "./files";
 import type { Language, Message } from "./messages";
 
@@ -96,7 +96,7 @@ export function mountModels(host: ModelsHost) {
     // A row is named for the job it does; the model's own name is small and grey after it, and the tip of the row.
     const name = h("span", { class: "meetings-job" });
     const tech = h("span", { class: "meetings-model-tech" });
-    const nameTip = h("span", { class: "tip meetings-name-tip" }, h("span", { class: "setting-label meetings-item-name" }, name, tech));
+    const nameTip = tip({ class: "meetings-name-tip" }, h("span", { class: "setting-label meetings-item-name" }, name, tech));
     const about = h("span", { class: "setting-note" });
     // Why a download failed, until the next one starts.
     const failure = note(true);

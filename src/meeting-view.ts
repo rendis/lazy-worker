@@ -5,7 +5,7 @@ import {
   ago, appName, clock, LiveModel, markedIds, meetingTitle, originalToggle, progressDrawer, screenWords, speakerName, summaryDrawer, transcriptDrawer, type LiveRecording,
 } from "./meeting-live";
 import { tabset } from "./tabs";
-import { actionButton, iconButton } from "./ui";
+import { actionButton, iconButton, tip } from "./ui";
 import { messages, type Language, type Message } from "./messages";
 import { desktop } from "./desktop";
 import { mountVoicePopover, pictureCaption, pictureViewer, quotesOf } from "./meeting-voices";
@@ -89,7 +89,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   }
 
   /** The words of a button that says more in its tip: a hover or the keyboard focus opens it. */
-  const withTip = (button: HTMLElement, key: Message) => h("span", { class: "tip", "data-tip-text": key }, button);
+  const withTip = (button: HTMLElement, key: Message) => tip({ textKey: key }, button);
 
   // The words of Mark are its tip and its label: in the capsule it is an icon, as pause and the window are.
   const mark = action("bookmark", "liveMarkWord", async () => {
@@ -234,7 +234,7 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const summaryPanel = h("div", { class: "live-tab live-tab-summary" }, progress.root, h("div", { class: "live-scroll live-summary-scroll" }, summaryBody));
   const notesPanel = h("div", { class: "live-tab live-tab-notes" }, notes, notesState);
   const rightTabs = tabset({
-    id: "live", label: t("liveSummaryLive"), translate: t, natural: false, className: "live-tabs", initial: "summary",
+    id: "live", label: t("liveSummaryLive"), labelKey: "liveSummaryLive", translate: t, natural: false, className: "live-tabs", initial: "summary",
     tabs: [
       { id: "summary", title: "liveTabSummary", panel: summaryPanel, icon: "list-checks" },
       { id: "notes", title: "liveTabNotes", panel: notesPanel, icon: "notebook-pen" },

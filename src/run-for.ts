@@ -44,10 +44,11 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
   const duration = (textField({ class: "run-for-duration", attributes: { id: `${id}-run-duration`, type: "number", min: "1", step: "1", inputmode: "numeric", disabled: true } }) as HTMLInputElement);
   const unit = h("select", { id: `${id}-run-unit`, "data-label": "runForUnit", "aria-label": "Unit", disabled: true },
     h("option", { value: "minutes", "data-text": "runForMinutes" }), h("option", { value: "seconds", "data-text": "runForSeconds" }));
-  const timerField = h("div", { class: "run-for-field setting-row", "data-run-field": "timer", "aria-hidden": "true" },
-    icon("hourglass"),
-    h("label", { class: "setting-label", for: duration.id, "data-text": "runForDuration" }),
-    h("div", { class: "run-for-timer" }, duration, h("div", { class: "run-for-unit" }, unit, icon("chevron-right"))));
+  const timerField = settingRow({
+    icon: "hourglass", label: h("label", { for: duration.id, "data-text": "runForDuration" }), class: "run-for-field",
+    attributes: { "data-run-field": "timer", "aria-hidden": "true" },
+    control: h("div", { class: "run-for-timer" }, duration, h("div", { class: "run-for-unit" }, unit, icon("chevron-right"))),
+  });
 
   const search = (textField({ attributes: { id: `${id}-run-process`, type: "text", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${id}-run-processes`, autocomplete: "off", spellcheck: "false", placeholder: " ", disabled: true } }) as HTMLInputElement);
   const feedback = (status: string, text: Message) => h("span", { "data-process-status": status, "data-text": text, hidden: true });
@@ -56,7 +57,7 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
     feedback("local", "runForProcessesLocalOnly"), feedback("empty", "runForNoProcesses"),
   ];
   const refresh = h("button", { type: "button", "data-text": "runForRefreshProcesses", disabled: true });
-  const processLabel = h("label", { class: "setting-label", id: `${id}-run-process-label`, for: search.id, "data-text": "runForRunningProcess" });
+  const processLabel = h("label", { id: `${id}-run-process-label`, for: search.id, "data-text": "runForRunningProcess" });
   const list = h("ul", { class: "run-for-process-list", id: `${id}-run-processes`, role: "listbox", "aria-labelledby": processLabel.id });
   const popup = h("div", { class: "popover run-for-process-popup", "aria-hidden": "true" },
     h("div", { class: "run-for-process-toolbar" }, h("p", { role: "status", class: "run-for-process-feedback" }, ...processFeedback), refresh),
@@ -66,8 +67,10 @@ export function mountRunFor({ host, id, offers, schedule, label: text = "runFor"
       h("span", { class: "run-for-process-placeholder", "aria-hidden": "true", "data-text": "runForChooseProcess" }), icon("chevron-right")),
     popup);
   const pid = (textField({ class: "run-for-pid", attributes: { id: `${id}-run-pid`, type: "number", min: "1", max: "2147483647", step: "1", inputmode: "numeric", placeholder: "PID", "data-label": "runForPid", "aria-label": "Manual PID", disabled: true } }) as HTMLInputElement);
-  const processField = h("div", { class: "run-for-field setting-row", "data-run-field": "process", "aria-hidden": "true" },
-    icon("search"), processLabel, h("div", { class: "run-for-process-entry" }, picker, pid));
+  const processField = settingRow({
+    icon: "search", label: processLabel, class: "run-for-field", attributes: { "data-run-field": "process", "aria-hidden": "true" },
+    control: h("div", { class: "run-for-process-entry" }, picker, pid),
+  });
 
   const scheduleField = schedule && h("div", { class: "run-for-field", "data-run-field": "schedule", "aria-hidden": "true" }, schedule);
   const groups = [

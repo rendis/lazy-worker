@@ -27,13 +27,66 @@ type Entry = { shell: HTMLElement; escape?: () => boolean; dismiss: () => void }
 /** The open windows, the last one on top. */
 const stack: Entry[] = [];
 
+/** The attributes that name an element and stay while it renders again: its data keys, what it controls, its name. */
+function namingAttributes(node: Element): Attr[] {
+  return [...node.attributes].filter(attribute => (attribute.name.startsWith("data-") && attribute.name !== "data-tip")
+    || attribute.name === "aria-controls" || attribute.name === "aria-label");
+}
+
+/** Its id; else its tag with all its naming attributes, then with each one alone, from the most to the least exact. */
+function selectors(node: Element): string[] {
+  if (node.id) return [`#${CSS.escape(node.id)}`];
+  const tag = node.tagName.toLowerCase();
+  const parts = namingAttributes(node).map(attribute => `[${attribute.name}="${CSS.escape(attribute.value)}"]`);
+  return parts.length === 0 ? [] : [`${tag}${parts.join("")}`, ...parts.map(part => `${tag}${part}`)];
+}
+
+/**
+ * How to find the element that opened a window again when a render has replaced it, or changed its words while the
+ * window was open: itself, else the same kind of control in its nearest ancestor that can be found again.
+ */
+function locator(node: HTMLElement): () => HTMLElement | null {
+  const own = selectors(node);
+  const kind = [...node.classList].map(name => `.${CSS.escape(name)}`).join("") || node.tagName.toLowerCase();
+  let scope: string[] = [];
+  for (let parent = node.parentElement; parent && scope.length === 0; parent = parent.parentElement) scope = selectors(parent);
+  const first = (list: string[], within: ParentNode = document): HTMLElement | null => {
+    for (const selector of list) {
+      // Only a shown one: a measuring copy of a row (`.row-probe`) carries the same attributes but is never on screen.
+      const found = [...within.querySelectorAll<HTMLElement>(selector)].find(element => !element.closest("[inert]") && element.getClientRects().length > 0);
+      if (found) return found;
+    }
+    return null;
+  };
+  return () => first(own) ?? (() => { const box = first(scope); return box ? first([kind], box) : null; })();
+}
+
+const FOCUSABLE = "button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex=\"-1\"])";
+
+/**
+ * The element itself when it can take the focus; else, when it is off (a running action disables its own button), the
+ * nearest control around it that can, looking a few levels up, so the focus stays in its row.
+ */
+function nearestFocusable(node: HTMLElement | null): HTMLElement | null {
+  if (!node) return null;
+  if (node.matches(FOCUSABLE) && !node.closest("[inert]")) return node;
+  let around = node.parentElement;
+  for (let level = 0; around && level < 4; level++, around = around.parentElement) {
+    const found = [...around.querySelectorAll<HTMLElement>(FOCUSABLE)].find(element => !element.closest("[inert]"));
+    if (found) return found;
+  }
+  return null;
+}
+
 export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undefined, options: Options = {}): AppWindow {
   let trigger: HTMLElement | undefined;
+  let findTrigger: (() => HTMLElement | null) | undefined;
   const entry: Entry = { shell, escape: options.escape, dismiss: () => (options.dismiss ?? (() => api.close()))() };
   const api: AppWindow = {
     isOpen: () => shell.hasAttribute("data-open"),
     open(from?: HTMLElement, focus?: HTMLElement): void {
       trigger = from;
+      findTrigger = from ? locator(from) : undefined;
       shell.setAttribute("data-open", "");
       shell.inert = false;
       const at = stack.indexOf(entry);
@@ -48,7 +101,12 @@ export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undef
       const at = stack.indexOf(entry);
       if (at >= 0) stack.splice(at, 1);
       options.onClose?.();
-      if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
+      if (!restoreFocus) return;
+      // A render may have replaced the element that opened the window: its new copy takes the focus.
+      // The element that opened it, while it is still shown; else its copy from the render that replaced it.
+      const shown = (node: HTMLElement | undefined): boolean => Boolean(node?.isConnected && node.getClientRects().length > 0);
+      const back = shown(trigger) ? trigger! : findTrigger?.() ?? null;
+      nearestFocusable(back)?.focus({ preventScroll: true });
     },
   };
   closeButton?.addEventListener("click", () => entry.dismiss());
