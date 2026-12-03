@@ -12,11 +12,11 @@
   // A window of the app on a Mac is transparent over the system glass (`panel::adopt`), so the page draws a tint, not a
   // canvas. The browser preview has no glass behind it and keeps its canvas.
   if (window.__TAURI_INTERNALS__ && /Macintosh/.test(navigator.userAgent)) document.documentElement.dataset.glass = "";
-  // How much of the desktop shows through: "clear", "solid", or balanced when nothing is saved.
+  // How much of the desktop shows through: the opacity of the tint in percent, 15 to 98, chosen in Settings.
   try {
-    var level = localStorage.getItem("lazy-worker-glass");
-    if (level === "clear" || level === "solid") document.documentElement.dataset.glassLevel = level;
+    var level = Number(localStorage.getItem("lazy-worker-glass"));
+    if (level >= 15 && level <= 98) document.documentElement.style.setProperty("--glass-alpha", String(level / 100));
   } catch (error) {
-    // Balanced, then.
+    // The default tint, then.
   }
 })();

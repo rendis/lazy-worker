@@ -408,12 +408,11 @@
                   <p class="settings-title" id="glass-level-label"><i data-lucide="layers"></i><span data-text="glassLevel">Transparency</span></p>
                   <p class="settings-switch-description" id="glass-level-description" data-text="glassLevelDescription">How much of what is behind the window shows through.</p>
                 </div>
-                <div class="segments" role="group" aria-labelledby="glass-level-label" aria-describedby="glass-level-description">
-                  <button type="button" data-glass-level="clear" aria-pressed="false" data-text="glassClear">Clear</button>
-                  <button type="button" data-glass-level="balanced" aria-pressed="true" data-text="glassBalanced">Balanced</button>
-                  <button type="button" data-glass-level="solid" aria-pressed="false" data-text="glassSolid">Solid</button>
-                  <span class="segment-indicator" aria-hidden="true"></span>
-                </div>
+                <label class="settings-slider">
+                  <span data-text="glassClear" aria-hidden="true">Clear</span>
+                  <input type="range" id="glass-level" min="15" max="98" step="1" value="66" aria-labelledby="glass-level-label" aria-describedby="glass-level-description" />
+                  <span data-text="glassSolid" aria-hidden="true">Solid</span>
+                </label>
               </div>
               <div class="settings-row" id="login-launch-setting" hidden>
                 <div class="settings-text">
