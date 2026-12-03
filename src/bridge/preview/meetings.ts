@@ -1,0 +1,373 @@
+// The sample device of Meetings: models, plans, the vault, the library, and the voice of the person.
+import {
+  type MeetingChange, type MeetingDocument, type MeetingFilter, type MeetingFolder, type MeetingLibrary, type MeetingModel,
+  type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingVoice, type MeetingVoices, type MeetingsModelState,
+  type MeetingsPlans, type MeetingsSettings, type MeetingsState, type SearchAnswer, type VoiceInput, type VoiceReading,
+} from "../desktop-types";
+import { PreviewLibrary, sampleKnownVoices } from "../meeting-library-sample";
+import { previewMeetingReason, previewStatus } from "./awake";
+import { previewQuery } from "./base";
+import { previewGate } from "./gate";
+import { savePreview } from "./preferences";
+
+/** The sample device has not been asked for the microphone with `?first-use`. */
+let previewMicrophone: MeetingsState["microphone"] = previewQuery.has("first-use") ? "notAsked" : "allowed";
+/** Whether the preview made a recovery phrase. It lasts until the page reloads. */
+let previewRecovery = false;
+/** When the preview started a recording, if one runs. It lasts until the page reloads. */
+let previewRecording: number | undefined;
+/** The plans of a sample device: ChatGPT signs in four seconds after the code shows, and Copilot needs the app that is not registered. */
+const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: false };
+let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
+/** The sample models: `?meetings=models-ready` has them all. A download of the sample takes 2 s (3 s for Gemma) and can be paused, cancelled and deleted. */
+type PreviewModel = { name: string; bytes: number; seconds: number; ready: boolean; moved: number; running: number | undefined };
+const previewModelsReady = previewQuery.get("meetings") === "models-ready";
+const previewModels: Record<MeetingModelKind, PreviewModel> = {
+  transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: 3, ready: true, moved: 0, running: undefined },
+  voices: { name: "pyannote 3.0 · WeSpeaker ResNet34 · Silero VAD", bytes: 34_132_848, seconds: 1, ready: true, moved: 0, running: undefined },
+  local: { name: "Gemma 4 E4B", bytes: 8_031_237_344, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
+  embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: 2, ready: previewModelsReady, moved: 0, running: undefined },
+  screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
+};
+function previewModel(kind: MeetingModelKind): MeetingsModelState {
+  const model = previewModels[kind];
+  const { name, bytes } = model;
+  if (model.running !== undefined) {
+    const moved = Math.min(bytes, model.moved + Math.floor(bytes * (Date.now() - model.running) / (model.seconds * 1000)));
+    if (moved >= bytes) { model.ready = true; model.moved = 0; model.running = undefined; }
+    else return { name, status: "downloading", bytes, done: moved, disk: moved, error: null };
+  }
+  if (model.ready) return { name, status: "ready", bytes, done: bytes, disk: bytes, error: null };
+  return { name, status: model.moved > 0 ? "paused" : "missing", bytes, done: model.moved, disk: model.moved, error: null };
+}
+function previewModelStop(kind: MeetingModelKind, keep: boolean): void {
+  const model = previewModels[kind];
+  const now = previewModel(kind);
+  model.running = undefined;
+  model.moved = keep && now.status !== "ready" ? now.done : 0;
+}
+/** The sample library of the preview, made on first use. `?meetings=locked` starts with the vault locked, `?meetings=empty` with no meeting. */
+let previewMeetings: PreviewLibrary | undefined;
+/** The voices that the sample device knows from earlier meetings. */
+const previewKnownVoices = sampleKnownVoices.map(voice => ({ ...voice }));
+/** The sample device's own voice and glossary, and when the sample reading began (it takes six seconds, not thirty). */
+/** The sample reading takes this long (a real one takes 30 s). */
+const PREVIEW_READING = 6;
+const previewVoiceInputs: VoiceInput[] = [{ id: "built-in", name: "MacBook Pro Microphone" }, { id: "usb", name: "USB headset" }, { id: "desk", name: "Desk speakerphone" }];
+const previewMyVoice: { enrolled: boolean; open: boolean; device: string | null; started: number | undefined; recording: number | undefined; error: string | null; gone: boolean } = {
+  enrolled: false, open: false, device: null, started: undefined, recording: undefined, error: null, gone: false,
+};
+let previewGlossary: string[] = ["Kubernetes", "Laura Pérez"];
+let previewKeyMissing = previewQuery.get("meetings") === "key-missing";
+let previewLocked = previewQuery.get("meetings") === "locked" || previewKeyMissing;
+const previewLibrary = (): PreviewLibrary => {
+  if (!previewMeetings) {
+    previewMeetings = new PreviewLibrary();
+    if (previewQuery.get("meetings") === "empty") previewMeetings.meetings = [];
+  }
+  return previewMeetings;
+};
+const previewLibraryOpen = (): PreviewLibrary => {
+  if (previewLocked) throw "meetingsLocked";
+  return previewLibrary();
+};
+function previewPlanState(): MeetingsPlans {
+  if (previewFlow && Date.now() - previewFlow.startedAt >= 4000) {
+    previewPlans[previewFlow.plan] = true;
+    previewFlow = undefined;
+  }
+  const flow: MeetingPlanFlow | null = previewFlow
+    ? { plan: previewFlow.plan, userCode: previewFlow.plan === "chatgpt" ? "ABCD-1234" : "WXYZ-5678", url: previewFlow.plan === "chatgpt" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device", failed: null, secondsLeft: 900 }
+    : null;
+  return { chatgpt: { signedIn: previewPlans.chatgpt, needsSetup: false }, copilot: { signedIn: false, needsSetup: true }, flow };
+}
+
+export async function saveMeetingsSettings(settings: MeetingsSettings): Promise<void> {
+  previewGate("saveMeetingsSettings");
+  savePreview(current => ({ ...current, meetings: settings }));
+}
+
+export async function getMeetingsState(): Promise<MeetingsState> {
+  const reason = previewMeetingReason();
+  return {
+    supported: reason === null, reason, detecting: previewStatus("meetings").mode !== "off",
+    recording: previewRecording === undefined ? null : { id: "0000000000000001", seconds: Math.floor((Date.now() - previewRecording) / 1000), paused: false, warning: null },
+    vault: { exists: true, locked: previewLocked, recovery: previewRecovery, damaged: false, biometrics: true },
+    summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- decisions: what the people agreed or settled.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them.\n- questions: what stayed open.\n- keyPoints: the facts and arguments that matter.",
+    // The sample device has the transcription model, and the local one only with `?meetings=models-ready`.
+    models: {
+      transcription: previewModel("transcription"),
+      voices: previewModel("voices"),
+      local: previewModel("local"),
+      embedding: previewModel("embedding"),
+      screens: previewModel("screens"),
+    },
+    suggested: { format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" } },
+    plans: previewPlanState(),
+    microphone: previewMicrophone,
+  };
+}
+
+export async function askMeetingMicrophone(): Promise<MeetingsState["microphone"]> {
+  await new Promise(resolve => setTimeout(resolve, 400));
+  previewMicrophone = "allowed";
+  return previewMicrophone;
+}
+
+export async function startMeetingRecording(): Promise<void> {
+  previewGate("startMeetingRecording");
+  previewRecording = Date.now();
+}
+
+export async function stopMeetingRecording(): Promise<void> {
+  previewGate("stopMeetingRecording");
+  previewRecording = undefined;
+}
+
+export async function downloadMeetingModel(model: MeetingModelKind): Promise<void> {
+  previewGate("downloadMeetingModel");
+  previewModels[model].running = Date.now();
+}
+
+export async function pauseMeetingModel(model: MeetingModelKind): Promise<void> {
+  previewGate("pauseMeetingModel");
+  previewModelStop(model, true);
+}
+
+export async function cancelMeetingModel(model: MeetingModelKind): Promise<void> {
+  previewGate("cancelMeetingModel");
+  previewModelStop(model, false);
+}
+
+export async function deleteMeetingModel(model: MeetingModelKind): Promise<void> {
+  previewGate("deleteMeetingModel");
+  previewModelStop(model, false);
+  previewModels[model].ready = false;
+}
+
+export async function testMeetingEngine(): Promise<{ millis: number }> {
+  previewGate("testMeetingEngine");
+  await new Promise(resolve => setTimeout(resolve, 600));
+  return { millis: 640 };
+}
+
+export async function listMeetingModels(): Promise<MeetingModel[]> {
+  previewGate("listMeetingModels");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  return [
+    { id: "fast-model", name: "Fast model", efforts: [] },
+    { id: "main-model", name: "Main model", efforts: ["low", "medium", "high"] },
+    { id: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["low", "medium", "high"] },
+    { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high"] },
+  ];
+}
+
+export async function startMeetingPlanSignIn(plan: MeetingPlan): Promise<MeetingPlanFlow> {
+  previewGate("startMeetingPlanSignIn");
+  if (plan === "copilot") throw "meetingsPlanNeedsSetup";
+  previewFlow = { plan, startedAt: Date.now() };
+  return previewPlanState().flow!;
+}
+
+export async function openMeetingPlanPage(): Promise<void> {
+  previewGate("openMeetingPlanPage");
+}
+
+export async function cancelMeetingPlanSignIn(): Promise<void> {
+  previewFlow = undefined;
+}
+
+export async function signOutMeetingPlan(plan: MeetingPlan): Promise<void> {
+  previewPlans[plan] = false;
+}
+
+export async function updateMeetingSummary(): Promise<void> {
+  previewGate("updateMeetingSummary");
+}
+
+export async function regenerateMeetingSummary(id: string): Promise<void> {
+  previewGate("regenerateMeetingSummary");
+  previewLibraryOpen().regenerate(id);
+}
+
+export async function createMeetingRecoveryPhrase(): Promise<string> {
+  previewGate("createMeetingRecoveryPhrase");
+  previewRecovery = true;
+  return "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual";
+}
+
+export async function unlockMeetings(): Promise<void> {
+  // `?meetings=key-missing` is a vault whose key is gone from the Keychain: only the recovery phrase opens it.
+  if (previewKeyMissing) throw "vaultKeyMissing";
+  previewLocked = false;
+}
+
+export async function lockMeetings(): Promise<void> {
+  previewLocked = true;
+}
+
+export async function recoverMeetings(): Promise<void> {
+  previewGate("recoverMeetings");
+  previewKeyMissing = false;
+  previewLocked = false;
+}
+
+export async function listMeetings(filter: MeetingFilter = {}): Promise<MeetingLibrary> {
+  previewGate("listMeetings");
+  return previewLibraryOpen().list(filter);
+}
+
+export async function getMeeting(id: string): Promise<MeetingDocument> {
+  previewGate("getMeeting");
+  return previewLibraryOpen().get(id);
+}
+
+export async function searchMeetings(query: string, filter: MeetingFilter = {}): Promise<SearchAnswer> {
+  previewGate("searchMeetings");
+  if (query.trim() === "") return { hits: [], meaning: false, pending: 0 };
+  return previewLibraryOpen().search(query, filter, previewModel("embedding").status === "ready");
+}
+
+export async function updateMeeting(id: string, change: MeetingChange): Promise<void> {
+  previewGate("updateMeeting");
+  previewLibraryOpen().update(id, change);
+}
+
+export async function deleteMeeting(id: string): Promise<void> {
+  previewGate("deleteMeeting");
+  previewLibraryOpen().delete(id);
+}
+
+export async function keepOnlyMeetingSummary(id: string): Promise<void> {
+  previewGate("keepOnlyMeetingSummary");
+  previewLibraryOpen().keepOnlySummary(id);
+}
+
+export async function saveMeetingFolders(folders: MeetingFolder[]): Promise<void> {
+  previewGate("saveMeetingFolders");
+  previewLibraryOpen().saveFolders(folders);
+}
+
+export async function copyMeeting(): Promise<void> {
+  previewGate("copyMeeting");
+}
+
+export async function exportMeeting(): Promise<boolean> {
+  previewGate("exportMeeting");
+  return true;
+}
+
+export async function listMeetingVoices(): Promise<MeetingVoice[]> {
+  return previewKnownVoices.map(voice => ({ ...voice }));
+}
+
+export async function renameMeetingVoice(id: string, name: string): Promise<void> {
+  const voice = previewKnownVoices.find(known => known.id === id);
+  if (!voice) throw "meetingNotFound";
+  voice.name = name;
+}
+
+export async function deleteMeetingVoice(id: string): Promise<void> {
+  const at = previewKnownVoices.findIndex(known => known.id === id);
+  if (at < 0) throw "meetingNotFound";
+  previewKnownVoices.splice(at, 1);
+}
+
+export async function getMyMeetingVoice(): Promise<boolean> {
+  return previewMyVoice.enrolled;
+}
+
+export async function listMyMeetingVoiceInputs(): Promise<VoiceInput[]> {
+  return previewVoiceInputs;
+}
+
+export async function openMyMeetingVoice(device: string): Promise<void> {
+  if (!previewMyVoice.open) {
+    previewMyVoice.started = Date.now();
+    previewMyVoice.gone = false;
+    previewMyVoice.error = null;
+  }
+  previewMyVoice.open = true;
+  // Choosing an input again ends the "gone" note, as the app does.
+  if (device !== previewMyVoice.device) previewMyVoice.gone = false;
+  previewMyVoice.device = device;
+  previewMyVoice.recording = undefined;
+}
+
+export async function startMyMeetingVoice(): Promise<void> {
+  previewMyVoice.recording = Date.now();
+  previewMyVoice.error = null;
+}
+
+export async function finishMyMeetingVoice(): Promise<void> {
+  if (previewMyVoice.recording !== undefined) previewMyVoice.recording = Date.now() - PREVIEW_READING * 1000;
+}
+
+export async function closeMyMeetingVoice(): Promise<void> {
+  previewMyVoice.open = false;
+  previewMyVoice.recording = undefined;
+}
+
+export async function watchMyMeetingVoice(): Promise<VoiceReading> {
+  // The sample window: three inputs. "USB headset" lets a reading end with too little speech, "Desk speakerphone"
+  // cannot be opened, and a remembered input that is not in the list is gone.
+  const total = 30;
+  const base = { total, enough: 10, inputs: previewVoiceInputs, device: previewMyVoice.device, gone: false, speech: 0, seconds: 0, level: 0, error: null };
+  if (!previewMyVoice.open) return { ...base, state: "idle" };
+  if (previewMyVoice.device !== null && !previewVoiceInputs.some(input => input.id === previewMyVoice.device)) {
+    previewMyVoice.device = null;
+    previewMyVoice.gone = true;
+  }
+  const since = (Date.now() - (previewMyVoice.started ?? Date.now())) / 1000;
+  const shared = { ...base, device: previewMyVoice.device, gone: previewMyVoice.gone };
+  if (since < 1) return { ...shared, state: "asking" };
+  if (previewMyVoice.device === null) return { ...shared, state: "ready" };
+  if (previewMyVoice.device === "desk") return { ...shared, state: "failed", error: "meetingsMicrophoneUnavailable" };
+  const wave = 0.3 + 0.3 * Math.abs(Math.sin(since * 3));
+  if (previewMyVoice.recording === undefined) return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
+  const elapsed = (Date.now() - previewMyVoice.recording) / 1000;
+  if (elapsed < PREVIEW_READING) {
+    const seconds = (elapsed / PREVIEW_READING) * total;
+    return { ...shared, state: "recording", level: wave, seconds, speech: seconds * 0.9 };
+  }
+  if (elapsed < PREVIEW_READING + 1) return { ...shared, state: "working", seconds: total, speech: total * 0.9 };
+  previewMyVoice.recording = undefined;
+  if (previewMyVoice.device === "usb") {
+    previewMyVoice.error = "meetingVoiceTooShort";
+    return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
+  }
+  previewMyVoice.enrolled = true;
+  previewMyVoice.open = false;
+  return { ...shared, state: "done" };
+}
+
+export async function cancelMyMeetingVoice(): Promise<void> {
+  previewMyVoice.recording = undefined;
+}
+
+export async function deleteMyMeetingVoice(): Promise<void> {
+  previewMyVoice.enrolled = false;
+}
+
+export async function getMeetingGlossary(): Promise<string[]> {
+  return [...previewGlossary];
+}
+
+export async function saveMeetingGlossary(words: string[]): Promise<string[]> {
+  const kept: string[] = [];
+  for (const word of words.map(word => word.split(/\s+/).filter(Boolean).join(" "))) {
+    if (word && !kept.some(known => known.toLowerCase() === word.toLowerCase())) kept.push(word);
+  }
+  previewGlossary = kept;
+  return [...kept];
+}
+
+export async function nameMeetingSpeaker(meeting: string, voice: string, name: string): Promise<MeetingVoices> {
+  previewGate("nameMeetingSpeaker");
+  return previewLibraryOpen().name(meeting, voice, name);
+}
+
+export async function rejectMeetingName(meeting: string, voice: string): Promise<MeetingVoices> {
+  previewGate("rejectMeetingName");
+  return previewLibraryOpen().reject(meeting, voice);
+}

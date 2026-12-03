@@ -1,0 +1,674 @@
+// The types and defaults of `desktop`, for the native app and for a browser preview alike.
+import { type Language } from "../i18n/messages";
+import { type FilesGrant } from "./files";
+import { type LiveItem, type LiveSegment, type LiveSummary } from "./meeting-types";
+import { type ToolId } from "./tools";
+
+export type Theme = "system" | "light" | "dark";
+/** How long a tool runs (`RunFor` in `src-tauri/src/run_for.rs`). `seconds` and `pid` stay while another mode is chosen. */
+export type RunMode = "untilStopped" | "timer" | "process" | "schedule";
+export type RunFor = { mode: RunMode; seconds: number; pid: number | null };
+export type CaffeinateFlag = "i" | "d" | "m" | "s" | "u";
+export type CaffeinateSettings = RunFor & {
+  mode: Exclude<RunMode, "schedule">;
+  flags: Record<CaffeinateFlag, boolean>;
+};
+export type ProxyApp = {
+  id: string;
+  name: string;
+  icon: string;
+  /** `null` keeps the built-in command. A Pass-through reaches it through `HTTPS_PROXY`. */
+  command: string | null;
+  /** True when the app has its own command. A remote device gets `command: null` and only this flag. */
+  custom?: boolean;
+  quickStart: boolean;
+  /** Who answers and where the requests leave from. Only the person at this device changes it. */
+  route: ClientRoute;
+  /** The models the tool asks the provider for. An empty name keeps the one the server sets. */
+  models: ClientModels;
+};
+/**
+ * Where a client's requests go, as `Route` in `src-tauri/src/proxy.rs` keeps it. `devicePlan` leaves through the
+ * Pass-through of a paired device, over SSH. `hubPassThrough` and `hubProvider` leave through what a hub shares with this
+ * Mac: the hub controls this Mac, and its connections wait here. With `via`, the hub bridges that service from another
+ * device it controls.
+ */
+export type ClientRoute =
+  | { kind: "plan" }
+  | { kind: "provider"; server: string }
+  | { kind: "devicePlan"; device: string }
+  | { kind: "deviceProvider"; device: string; server: string }
+  | { kind: "hubPassThrough"; hub: string; via?: string }
+  | { kind: "hubProvider"; hub: string; server: string; via?: string };
+/** The line of a client's route. `keyed` says that a copy of it holds a key of its own. */
+export type CommandLine = { line: string; keyed: boolean };
+/** A line copied with a key of its own: the line with its key masked, and the session that Revoke ends. */
+export type CopiedLine = { line: string; session: string | null };
+/** A copied line whose key lives now, with its key masked. `at` is in seconds since the Unix epoch. */
+export type ProxyCopy = { id: string; app: string; at: number; line: string };
+/** A client whose launch from before a restart of the app lost its way out. `reopen` marks a desktop app that Reopen moves to a new port. */
+export type LostLaunch = { client: string; reason: string; reopen: boolean };
+/** The connections that the Pass-through links carry now, by device id: on a hub for each device, on a device for each hub. */
+export type LinkStreams = { limit: number; devices: Record<string, number>; hubs: Record<string, number> };
+export type ClientModels = { opus: string; sonnet: string; haiku: string; model: string };
+export const noClientModels: ClientModels = { opus: "", sonnet: "", haiku: "", model: "" };
+/**
+ * The built-in tools, in the order the Client view shows them. Each form is a client of its own. Keep the ids, names,
+ * and commands equal to `BuiltIn` in `src-tauri/src/proxy/apps.rs`.
+ */
+export const builtInClients = [
+  { id: "claude-app", name: "Claude App", icon: "sparkles", tool: "claude", app: true, command: "open -a Claude" },
+  { id: "claude-code", name: "Claude Code", icon: "sparkles", tool: "claude", app: false, command: "claude" },
+  { id: "codex-app", name: "Codex App", icon: "terminal", tool: "codex", app: true, command: "open -b com.openai.codex" },
+  { id: "codex-code", name: "Codex Code", icon: "terminal", tool: "codex", app: false, command: "codex" },
+] as const;
+export type BuiltInClient = (typeof builtInClients)[number];
+export function builtInClient(id: string): BuiltInClient | undefined {
+  return builtInClients.find(client => client.id === id);
+}
+export type ProxySettings = {
+  role: "server" | "client";
+  /** The loopback port of this Mac's Pass-through. */
+  port: number;
+  apps: ProxyApp[];
+  /** Whether a device with Control over this Mac may turn its Pass-through and provider servers on or off. */
+  remotePower: boolean;
+};
+export type ProxyNetwork = { hostname: string | null; addresses: string[] };
+/** A computer that used the Pass-through: a paired device by its id and name, or this Mac as `127.0.0.1`. */
+export type ProxyPeer = { address: string; name: string | null; device: boolean; connections: number; idleSeconds: number };
+export type ProxyLogEntry = {
+  id: number;
+  /** Seconds since the Unix epoch. */
+  time: number;
+  peer: string;
+  target: string;
+  outcome: "ok" | "blocked" | "unreachable" | "invalid";
+  /** Why this Mac could not open the way to another device's Pass-through, as a code. */
+  reason?: string;
+};
+export type LidMode = "sleep" | "charger" | "always";
+export type ActivityAwake = "charger" | "always";
+/** `external` means the Mac already stays awake with its lid closed, and the app did not set that. */
+export type LidStatus = { supported: boolean; external: boolean };
+/** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
+export type UpdateStatus = { version: string | null; checked: number | null };
+/** Which built-in tools are on this Mac, and which desktop apps run now. */
+export type ProxyInstalls = {
+  claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;
+  claudeAppRunning: boolean; codexAppRunning: boolean;
+};
+/** How the gateway hands the key to the Anthropic side of a provider. The Responses side always uses Bearer. */
+export type ProviderKeyHeader = "bearer" | "xApiKey";
+export type ProviderModels = {
+  opus: string;
+  sonnet: string;
+  haiku: string;
+  codex: string;
+  /** `null` uses the Codex model. */
+  codexReview: string | null;
+  codexSubagent: string | null;
+};
+/** A provider server as the preferences keep it. It never holds a key: the key is in the Keychain. */
+export type ProviderServer = {
+  /** Empty in a new server. The app gives it an id when it saves it. */
+  id: string;
+  template: string;
+  name: string;
+  icon: string;
+  anthropicUrl: string | null;
+  responsesUrl: string | null;
+  models: ProviderModels;
+  port: number;
+  quickStart: boolean;
+  keyHeader: ProviderKeyHeader;
+  extraHeaders: { name: string; value: string }[];
+  extraEnv: { name: string; value: string }[];
+};
+/** A provider server and its state. A remote device gets only `PublicProviderServer`. */
+/** `elapsedSeconds` is how long its gateway has been on, while it is on. */
+export type ProviderServerState = ProviderServer & { on: boolean; hasKey: boolean; sessions: number; error: string | null; elapsedSeconds: number | null };
+export type PublicProviderServer = Pick<ProviderServer, "id" | "name" | "template" | "icon" | "port"> & { on: boolean; hasKey: boolean };
+/** A provider the app knows. `{workspace}` in an address stands for the workspace id the user types. */
+export type ProviderTemplate = {
+  id: string;
+  name: string;
+  icon: string;
+  anthropicUrl: string | null;
+  responsesUrl: string | null;
+  models: { opus: string; sonnet: string; haiku: string; codex: string };
+  modelList: string[];
+  needsKey: boolean;
+  workspace: boolean;
+  keyHeader: ProviderKeyHeader;
+  extraEnv: [string, string][];
+  /** The chip that groups this template with others of the same provider, such as "Qwen", or nothing. */
+  family: string | null;
+  /** The name of this template within its family, such as "Coding Plan". */
+  plan: string | null;
+};
+export type ProviderStatus = { id: string; on: boolean; port: number | null; sessions: number; error: string | null; elapsedSeconds: number | null };
+/**
+ * What a Test found, with one list per side: Claude Code takes the Anthropic ids, Codex the Responses ids.
+ * A side without an address has an empty list. A side that gave no list, or a failed Test, has the template's list.
+ */
+export type ProviderTest = {
+  ok: boolean;
+  anthropicModels: string[];
+  responsesModels: string[];
+  error: "providerKeyRejected" | "providerUnreachable" | "providerTimeout" | "providerNoList" | null;
+};
+/** One request through a gateway. It never holds a header or a body. */
+export type ProviderLogEntry = {
+  id: number;
+  /** Seconds since the Unix epoch. */
+  time: number;
+  server: string;
+  launch: string | null;
+  /** The paired device whose stream sent it, or the device a launch here relayed it to. */
+  device?: string;
+  method: string;
+  path: string;
+  status: number;
+  bytesIn: number;
+  bytesOut: number;
+};
+/**
+ * A provider server of a paired device. `anthropic` serves Claude Code and `responses` serves Codex. `models` is `null`
+ * unless this Mac has Control there, which lets it use the server. It never holds an address, a header, a variable, or a key.
+ */
+export type SharedProviderServer = {
+  id: string;
+  name: string;
+  template: string;
+  icon: string;
+  on: boolean;
+  hasKey: boolean;
+  anthropic: boolean;
+  responses: boolean;
+  models: ProviderModels | null;
+};
+/**
+ * Every provider server of a paired device, whether its Pass-through runs, and whether this Mac has Control there,
+ * which lets it use those servers and turn them on or off.
+ */
+export type SharedProviders = {
+  servers: SharedProviderServer[]; passThrough: boolean; control: boolean;
+  /** Whether the person there lets a device with Control turn its servers on or off. Missing from an older device: allowed. */
+  remotePower?: boolean;
+};
+/** Who signed the certificate that a host presented. Both come from the network of another device, so they are text only. */
+export type TlsIssuer = { commonName: string | null; organization: string | null };
+/** What one host answered to a TLS handshake through the Pass-through of a device, as the trust store of this Mac sees it. */
+export type TlsHostCheck = { host: string } & (
+  | { state: "verified"; issuer: TlsIssuer }
+  | { state: "untrustedIssuer"; issuer: TlsIssuer }
+  | { state: "unreachable"; code: string });
+export type PassThroughCheck = { hosts: TlsHostCheck[]; checkedAt: number };
+/** What a hub shares with this Mac. The names come from another device, so they are only ever set as text. */
+export type HubShareList = {
+  hub: string;
+  name: string;
+  shares: { passThrough: boolean; passThroughOn: boolean; providers: SharedProviderServer[]; bridged?: BridgedShare[] };
+  /** Keys `passthrough`, `provider:<id>`, and `via:<device>:` before either: whether a standby connection waits now. */
+  ready: Record<string, boolean>;
+};
+/** What a hub bridges from another device it controls: only what is on there. The name comes from that device, so it is text only. */
+export type BridgedShare = { device: string; name: string; passThrough: boolean; providers: SharedProviderServer[] };
+/** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
+export type ProviderModelList = { anthropic: string[]; responses: string[] };
+export type NotificationMode = "off" | "app" | "system";
+export type SoundName = "tink" | "pop" | "glass";
+export type NotificationSettings = { mode: NotificationMode; sound: boolean; soundName: SoundName };
+/** Whether macOS lets the app show banners. `unknown` when macOS does not answer. */
+export type NotificationPermission = "notDetermined" | "denied" | "authorized" | "unknown";
+/** One notification of the bell: something still new. `key` and `params.detail` are message keys. Other params fill them and are text only. */
+export type AppNotification = {
+  id: string;
+  /** Seconds since the Unix epoch. */
+  at: number;
+  kind: "message" | "error" | "update" | "info";
+  key: string;
+  params: Record<string, string>;
+  route: string | null;
+  /** True while it states something still true, such as an update that waits. It goes when that ends, not when seen. */
+  live?: boolean;
+};
+export type Preferences = {
+  language: Language | "system";
+  theme: Theme;
+  /** How long Activity runs. In Schedule mode `schedule.enabled` is on. */
+  activityRun: RunFor;
+  schedule: { enabled: boolean; start: string; end: string };
+  quickStart: Record<ToolId, boolean>;
+  startToolsOnLaunch: boolean;
+  caffeinate: CaffeinateSettings;
+  hideWhileSharing: boolean;
+  proxy: ProxySettings;
+  meetings: MeetingsSettings;
+  /** What the Mac does with its lid closed while Caffeinate is on. */
+  lidAwake: LidMode;
+  /** When Activity also keeps the Mac awake while it runs. */
+  activityAwake: ActivityAwake;
+  /** The tools pinned to the front of Tools, in the order they were pinned. */
+  pinned: ToolId[];
+  /** When each tool was last turned on, in milliseconds since the Unix epoch. The app records it when a tool starts. */
+  lastUsed: Record<ToolId, number | null>;
+  /** The version whose changes the user has seen. `null` until the setup or What’s new closes. */
+  seenVersion: string | null;
+  /** The provider servers of this Mac. A remote device gets only their id, name, template, icon, and port. */
+  providers: ProviderServer[];
+  /** Where the app tells the person about something new. */
+  notifications: NotificationSettings;
+};
+export type Status = {
+  mode: "off" | "manual" | "scheduled";
+  supported: boolean;
+  secondsLeft: number | null;
+  elapsedSeconds: number | null;
+  error: string | null;
+};
+export type Statuses = Record<ToolId, Status>;
+
+/** The settings of Meetings, as `meetings::Settings` keeps them in the preferences. Only the person at the device changes them. */
+export type MeetingPlan = "chatgpt" | "copilot";
+/** `model` of a plan is left out for the suggested one of the job. */
+export type MeetingEngine = { kind: "local" } | { kind: "plan"; plan: MeetingPlan; model?: string } | { kind: "provider"; server: string; model: string };
+export type MeetingEffort = "low" | "medium" | "high";
+/** An engine and how much it thinks (`null`: the model's own). The two jobs each have one: `format` (live formatting) and `summary`. */
+export type MeetingProfile = { engine: MeetingEngine; effort: MeetingEffort | null };
+export type MeetingRole = "format" | "summary";
+/** A model that a plan or a server lists. `efforts` is empty for a model that does not reason, and the effort control hides. */
+export type MeetingModel = { id: string; name: string; efforts: MeetingEffort[] };
+export type MeetingsSettings = {
+  onStart: "ask" | "record";
+  floatingMode: "text" | "summary" | "both";
+  /** Seconds between the updates of the running summary, from 30; 0 is off. */
+  liveSummarySeconds: number;
+  sharedScreens: boolean;
+  proposeNames: boolean;
+  summaryLanguage: "asSpoken" | "es" | "en";
+  /** The person's own instructions for the summary; `null` is the original text (`MeetingsState.summaryInstructions`). */
+  summaryInstructions: string | null;
+  /** What people speak in the meetings: the transcription writes only in these languages. `auto` is Spanish and English. */
+  spokenLanguage: "auto" | "es" | "en" | "pair";
+  /** The two languages of `pair` (Whisper codes). */
+  spokenPair: [string, string];
+  /** Live formatting of the transcript. */
+  format: MeetingProfile;
+  /** The running summary, the final summary and the title. An older file called it `engine`. */
+  summary: MeetingProfile;
+  fallbackLocal: boolean;
+  output: { kind: "direct" } | { kind: "device"; device: string };
+  hideOnCapture: boolean;
+  requireTouchId: boolean;
+  relock: "screenLock" | "idle10";
+  keepTranscripts: "always" | "days30" | "days7";
+  /** The first-use steps are done, or were set aside with Listo. Until then Grabar opens them. */
+  firstUseDone: boolean;
+};
+/** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
+export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
+export type MeetingModelKind = "transcription" | "voices" | "local" | "embedding" | "screens";
+/** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
+export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
+/** The plans that sign in inside the app. `needsSetup` is true until the owner registers the GitHub app of Lazy Worker. No token reaches the view. */
+export type MeetingsPlans = { chatgpt: { signedIn: boolean; needsSetup: boolean }; copilot: { signedIn: boolean; needsSetup: boolean }; flow: MeetingPlanFlow | null };
+/** What the Meetings view reads about this device (`meetings::State`). `reason` says why a device cannot follow meetings. */
+export type MeetingsState = {
+  supported: boolean;
+  reason: "processor" | "systemVersion" | "system" | null;
+  detecting: boolean;
+  recording: { id: string; seconds: number; paused: boolean; warning: string | null; app?: string | null; browser?: boolean } | null;
+  models: { transcription: MeetingsModelState; voices: MeetingsModelState; local: MeetingsModelState; embedding: MeetingsModelState; screens: MeetingsModelState };
+  plans: MeetingsPlans;
+  /** The vault: `exists` once the first meeting is made, `locked` until the person proves themselves, `recovery` once a phrase exists, `damaged` when the file is damaged in the middle and opens read-only. */
+  vault: { exists: boolean; locked: boolean; recovery: boolean; damaged: boolean; /** The system offers Touch ID now. */ biometrics: boolean };
+  /** The original text of the summary instructions. */
+  summaryInstructions: string;
+  /** The model that each plan suggests for each job. */
+  suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string> };
+  /** Whether the system lets Lazy Worker use the microphone. */
+  microphone: "allowed" | "notAsked" | "denied";
+};
+/** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
+export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };
+/** A meeting as a line of the library (`meetings::model::Item`). Its text came from a meeting, so the view shows it as text only. */
+export type MeetingItem = {
+  id: string; title: string; startedAt: number; seconds: number; app: string | null; folder: string | null; tags: string[]; people: string[];
+  /** Something waits for the person, such as voices without a name. */
+  waiting: boolean;
+  /** How many voices with something to say have no name yet. */
+  unnamed: number;
+  tasks: MeetingTask[];
+  /** A title that the summary made from the content. It waits for a yes while the title is the automatic one. */
+  suggestedTitle?: string | null;
+  /** The title is still the recorder's (program and time): a view names it with `meetingTitle` instead. */
+  titleAuto?: boolean;
+};
+export type MeetingFolder = { id: string; name: string; parent: string | null };
+export type MeetingLibrary = { meetings: MeetingItem[]; folders: MeetingFolder[]; tags: string[] };
+/** The filters behind the funnel icon. Times are seconds since the Unix epoch. */
+export type MeetingFilter = { folder?: string; tag?: string; person?: string; from?: number; to?: number };
+/** A change to a meeting. A field that is left out stays. An empty `folder` takes the meeting out of its folder. */
+export type MeetingChange = {
+  title?: string; folder?: string; tags?: string[]; people?: string[]; notes?: string;
+  /** The summary as the person edited it (Tiptap JSON). Empty goes back to the summary of the model. */
+  summaryDoc?: string; tasks?: MeetingTask[];
+  /** The edits go, and the items come from the summary of the model again. */
+  resetSummary?: boolean;
+};
+/** A picture of shared content: when it was shown (milliseconds on the meeting clock) and its size. The page loads it with `meetingPictureUrl`. */
+export type MeetingPicture = { id: number; atMs: number; mime: string; width: number; height: number };
+/** The names of the voices of a meeting (`meetings::vault::VoicesView`). A name came from the person, or from a known voice (`known`). */
+export type MeetingVoices = { names: Record<string, string>; known: string[]; proposals: Record<string, { name: string; votes: number; of: number; program: string }> };
+/** A meeting with everything the document shows (`meetings::vault::Meeting`). */
+export type MeetingDocument = MeetingItem & {
+  /** Only the summary is kept: the transcript and the pictures are gone. */
+  summaryOnly: boolean;
+  segments: LiveSegment[];
+  summary: LiveSummary | null;
+  summaryDoc: string | null;
+  /** The person edited the summary or its items. */
+  edited: boolean;
+  notes: string;
+  pictures: MeetingPicture[];
+  marks: number[];
+  voices: MeetingVoices;
+};
+export type SearchHit = { item: MeetingItem; kind: "title" | "properties" | "summary" | "notes" | "transcript"; snippet: string; segment: number | null; meaning: boolean };
+/** `meaning` says the query was also read by meaning, and `pending` how many meetings wait for the index. */
+export type SearchAnswer = { hits: SearchHit[]; meaning: boolean; pending: number };
+export type { LiveItem, LiveSegment, LiveSummary };
+/** A voice that this device knows. Its name came from the person or from a meeting, so it is shown as text only. */
+export type MeetingVoice = { id: string; name: string };
+/** The reading of the person's own voice ("Tu voz"): where it is, how loud they are, and why it failed (a message key). */
+/** The input that can record: a stable id (what the person's choice is kept by) and its name. */
+export type VoiceInput = { id: string; name: string };
+/**
+ * How the window of "Tu voz" stands. `ready`: the input is open and its level shows, nothing is kept. A reading that ends
+ * without a voiceprint goes back to `ready` with its `error`. `failed`: the microphone cannot be used.
+ */
+export type VoiceReading = {
+  state: "idle" | "asking" | "ready" | "recording" | "working" | "done" | "failed";
+  level: number;
+  /** Seconds recorded, and how many hold speech. */
+  seconds: number;
+  speech: number;
+  total: number;
+  /** The seconds of speech that a reading needs. */
+  enough: number;
+  error: string | null;
+  inputs: VoiceInput[];
+  /** The input in use (`null`: none chosen, nothing open). */
+  device: string | null;
+  /** The input that the person chose is gone, so nothing is open until they choose another. */
+  gone: boolean;
+};
+export type ActivityAccessibility = "granted" | "required" | "unsupported" | "unavailable";
+
+export type DeviceKind = "laptop" | "desktop";
+/** The other side of a mailbox conversation: a device that this one controls, or one that controls this one. */
+export type MailboxParty = { device: string } | { peer: string };
+export type MailboxStatus = "compressing" | "queued" | "sending" | "delivered" | "waiting" | "pickingUp" | "arriving"
+  | "saved" | "received" | "expired" | "failed" | "stopped";
+/** One message. Its text and name came from a device and are shown as text only. */
+export type MailboxItem = {
+  id: string;
+  at: number;
+  mine: boolean;
+  text: string | null;
+  name: string | null;
+  size: number;
+  folder: boolean;
+  status: MailboxStatus;
+  error: string | null;
+  read: boolean;
+  done: number;
+  missing: boolean;
+  place: string | null;
+  /** A secret, such as a key. Its text never reaches the webview: `text` is `null`, and Copy puts it on the pasteboard natively. */
+  secret: boolean;
+  /** When a secret that is still here expires, in seconds since the Unix epoch. */
+  expiresAt: number | null;
+};
+/** The last mailbox check of a device that this one controls: when, and what came back. */
+export type MailboxCheck = { at: number; outcome: "allowed" | "off" | "unreachable"; reason: string | null };
+export type MailboxConversation = { items: MailboxItem[]; folder: string; granted: boolean | null; check: MailboxCheck | null };
+export type MailboxSummary = { party: MailboxParty; unread: number; pending: number; granted: boolean | null; check: MailboxCheck | null };
+
+/** What a module lets another device do here. Keep it equal to `Capability` in `capabilities.rs`. */
+export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox" | "meetings";
+/** The module that declares a capability, under which the capability window lists it. */
+export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox" | "meetings";
+export type DeclaredCapability = { id: CapabilityId; module: CapabilityModule };
+/**
+ * What a device that controls this one may do here. Full control grants everything, also what a later version adds. Custom
+ * grants its list only. Paired only grants the mailbox.
+ */
+export type AccessLevel = { kind: "full" } | { kind: "custom"; capabilities: CapabilityId[] } | { kind: "paired" };
+/** Whether a level grants a capability, as `Level::allows` decides it. */
+export function levelAllows(level: AccessLevel, capability: CapabilityId): boolean {
+  return level.kind === "full" || (level.kind === "paired" ? capability === "mailbox" : level.capabilities.includes(capability));
+}
+/** What the person here allows apart from the level, and whether the level grants the mailbox. */
+export type ControllerPermission = "screen" | "mailbox" | "shell" | "files";
+/** When a full shell ends: seconds since the Unix epoch, or `"untilOff"` while it lasts until the person turns it off. */
+export type ShellUntil = number | "untilOff";
+/** A full shell that a device granted, or `null` while it is off. */
+export type ShellState = { until: ShellUntil } | null;
+/** A device that may control this one. `lastAccess` is in seconds since the Unix epoch. */
+export type Controller = {
+  id: string;
+  name: string;
+  kind: DeviceKind;
+  lastAccess: number | null;
+  /** True while the device has an open connection. */
+  connected: boolean;
+  /** `custom` is the list that choosing Custom brings back: the last one, or the one a pairing offers. */
+  permissions: Record<ControllerPermission, boolean> & { level: AccessLevel; custom: CapabilityId[] };
+  /** The shell that this device granted it. Only the person at this device turns it on. */
+  shell: ShellState;
+  /** The files that this device shared with it, or `null` while they are off. Only the person at this device turns them on. */
+  files: FilesGrant | null;
+};
+/** `~/.ssh/authorized_keys` changed while a device had a shell on this one. It stays until dismissed. */
+export type KeysWarning = { id: number; peer: string; name: string; time: number };
+/** One request or event in the log of remote access. `request` is a command name, never its arguments. */
+export type RemoteLogEntry = {
+  time: number;
+  peer: string | null;
+  name: string | null;
+  request: string;
+  /** `ok` or an error code. */
+  outcome: string;
+  /** How many times the same request was refused in the minute that began at `time`. Missing for one. */
+  count?: number;
+  /** For a file event: the path inside the shared folder, never the contents. */
+  detail?: string;
+  /** For a file event: the size in bytes. */
+  size?: number;
+};
+/** `day` counts from 0 on Sunday. `time` is a time of day as `HH:MM` on the clock of the device that runs the action. `at` is in seconds since the Unix epoch. */
+export type ActionSchedule =
+  | { kind: "once"; at: number }
+  | { kind: "daily"; time: string }
+  | { kind: "weekly"; day: number; time: string };
+/** A command saved on a device. Times are in seconds since the Unix epoch. */
+export type SavedAction = {
+  id: string;
+  name: string;
+  /** A line for people under the name. A remote device reads it too, because it is not the command. */
+  description?: string | null;
+  /** Only the device that holds the action gets its command. */
+  command?: string;
+  timeoutSeconds: number;
+  schedule: ActionSchedule | null;
+  notifyOnFailure: boolean;
+  /** On the device itself: `local` or the id of a device that set the schedule. On another device: `local`, `you` or `other`. */
+  scheduledBy: string | null;
+  /** The name of the device that set the schedule, known on the device itself. */
+  scheduledByName: string | null;
+  lastRun: { start: number; end: number; exitCode: number | null; timedOut: boolean; ok: boolean } | null;
+  nextRun: number | null;
+  /** True while a run of this action is going. */
+  busy: boolean;
+};
+export type ActionRunState = "running" | "finished" | "stopped" | "timedOut" | "failed";
+export type ActionRun = { state: ActionRunState; exitCode: number | null; seconds: number; output: string; truncated: boolean };
+export type ActionDraft = { name: string; description: string; command: string; timeoutSeconds: number };
+export type RemoteTool = { id: ToolId; running: boolean };
+/** An application of another device. `bundleId` names it, and `version` is part of the name of its cached icon. */
+export type RemoteApp = { bundleId: string; name: string; version: string; open: boolean };
+export type RemoteDevice = {
+  id: string;
+  name: string;
+  kind: DeviceKind;
+  /** The address that pairing found. The account is the one the other device named. */
+  user: string;
+  host: string;
+  port: number;
+  /** Unix seconds when the pairing ended. */
+  added: number;
+  /** `null` until the first reachability check ends. */
+  online: boolean | null;
+  /** Why a device that is there does not let this Mac in: it removed this Mac, or its remote access is off. */
+  refusal?: "denied" | "remoteOff" | null;
+  tools: RemoteTool[];
+  /** The bundle identifiers of the apps the user chose to see first. The view reads the list itself. */
+  apps: { pinned: string[] };
+  /** What this Mac keeps back from the device as its hub. It shares the rest of what is on. */
+  share: HubShare;
+  /** Idle standby connections that wait on the device now. More than zero means the device can use what is shared. */
+  shareChannels: number;
+  /** The services shared with the device now: what is on here, less what is kept back. Zero when nothing is on. */
+  shareServices: number;
+  /** What this Mac can bridge to the device from the other devices it controls, kept back or not. */
+  shareBridged?: BridgeChoice[];
+};
+/**
+ * A service that this Mac, as the hub, can bridge from another device it controls: its name (`via:<device>:<service>`),
+ * that device's name, and the server's name, or none for its Pass-through. Names come from that device, so they are text.
+ */
+export type BridgeChoice = { name: string; device: string; title: string | null; icon: string };
+/**
+ * What the hub keeps back from a controlled device. Everything that is on at the hub goes to every device it controls,
+ * except these. An empty object keeps nothing back. A provider server added later is shared. `noBridged` holds the names
+ * of services it bridges from other devices it controls.
+ */
+export type HubShare = { noPassThrough?: boolean; noProviders?: string[]; noBridged?: string[] };
+/** How this device lets others in over SSH. `macosMajor` is the major version of macOS. */
+export type RemoteAccess = {
+  remoteLogin: "off" | "on";
+  passwordLogin: "blocked" | "allowed" | "unknown";
+  /** `null` when the system gave no answer. */
+  userAllowed: boolean | null;
+  managedFile: boolean;
+  /** True while that file holds the text of this version. An older text is updated with the same prompt. */
+  managedCurrent: boolean;
+  /** True when every check passed: passwords off, our file current and valid, and the pinned algorithms available. */
+  sshProtected: boolean;
+  macosMajor: number | null;
+};
+/** The state of Screen Sharing on a device. `userAllowed` is `null` when the system gave no answer. */
+export type ScreenSharing = { on: boolean; userAllowed: boolean | null };
+/** Whether this device lets another one pair with it. `expires` is Unix seconds. */
+export type PairingState = { open: boolean; expires: number | null; attemptsLeft: number };
+/** What this device shows while it waits for another one to pair. `account` is the name the other device types. */
+export type OpenedPairing = { code: string; account: string; expires: number };
+/** A device that announced an SSH server on this network. */
+export type DiscoveredDevice = {
+  name: string; host: string; port: number;
+  /** What its open pairing window announced on this network. It is a hint: the code is still needed to pair. */
+  pairing: { account: string; id: string } | null;
+};
+export type PairingPermissions = { level: AccessLevel; screen: boolean };
+export type ShareCounts = { passThrough: number; providers: Record<string, number> };
+export type DevicesOverview = {
+  thisDevice: {
+    /** Empty when the system gives no name. */
+    name: string;
+    kind: DeviceKind;
+    remoteAccess: RemoteAccess;
+    pairing: PairingState;
+    /** The user name on this device, as a first guess for the account on another one. */
+    account: string | null;
+    /** The home folder of this user, shown where the person shares it. */
+    home: string | null;
+    controllers: Controller[];
+    /** What a level can grant, in the order and the modules of the capability window. */
+    capabilities: DeclaredCapability[];
+    /** The level a pairing window offers first. */
+    pairingLevel: AccessLevel;
+    /** Whether this device can receive requests, and an error code when it cannot. */
+    socket: { listening: boolean; error: string | null };
+    warnings: KeysWarning[];
+  };
+  devices: RemoteDevice[];
+  /** The devices forgotten while out of reach, which this Mac still asks to take its key out. */
+  leaving: { id: string; name: string; kind: DeviceKind }[];
+  /** How many of `devices` get each service of this Mac while it is on: those that do not keep it back. */
+  shared: ShareCounts;
+};
+
+export const defaults: Preferences = {
+  language: "system",
+  theme: "system",
+  activityRun: { mode: "timer", seconds: 900, pid: null },
+  schedule: { enabled: false, start: "09:00", end: "17:00" },
+  quickStart: { activity: false, caffeinate: false, proxy: false, meetings: false },
+  startToolsOnLaunch: false,
+  hideWhileSharing: true,
+  lidAwake: "sleep",
+  activityAwake: "charger",
+  pinned: [],
+  lastUsed: { activity: null, caffeinate: null, proxy: null, meetings: null },
+  seenVersion: null,
+  providers: [],
+  notifications: { mode: "system", sound: true, soundName: "pop" },
+  caffeinate: {
+    mode: "untilStopped",
+    flags: { i: false, d: false, m: false, s: true, u: false },
+    seconds: 1800,
+    pid: null,
+  },
+  meetings: {
+    onStart: "ask",
+    floatingMode: "both",
+    liveSummarySeconds: 600,
+    sharedScreens: true,
+    proposeNames: true,
+    summaryLanguage: "asSpoken",
+    summaryInstructions: null,
+    spokenLanguage: "auto",
+    spokenPair: ["es", "en"],
+    format: { engine: { kind: "local" }, effort: null },
+    summary: { engine: { kind: "local" }, effort: null },
+    fallbackLocal: false,
+    output: { kind: "direct" },
+    hideOnCapture: true,
+    requireTouchId: true,
+    relock: "idle10",
+    keepTranscripts: "always",
+    // The browser preview records at once; `?first-use` shows the first-use steps.
+    firstUseDone: !new URLSearchParams(location.search).has("first-use"),
+  },
+  proxy: {
+    role: "client",
+    port: 8899,
+    remotePower: true,
+    apps: builtInClients.map(({ id, name, icon }) => ({
+      id, name, icon, command: null, quickStart: false, route: { kind: "plan" }, models: noClientModels,
+    })),
+  },
+};
+
+export const offStatus: Status = {
+  mode: "off",
+  supported: false,
+  secondsLeft: null,
+  elapsedSeconds: null,
+  error: null,
+};
+
+export type RunningProcess = { pid: number; name: string };

@@ -6,7 +6,7 @@ This guide covers running, building, and releasing Lazy Worker. To propose a cha
 
 | Path | Holds |
 | --- | --- |
-| `src/` | The panel: TypeScript and CSS, no framework. One folder per feature (`home`, `meetings`, `devices`, `ai`, `awake`), the component library in `ui`, the bridge to the native app (`desktop.ts`) in `bridge`, the English and Spanish strings (`messages.ts`) in `i18n`, and the frame in `app` (`modules.ts` registers each tool). A feature imports only `ui`, `bridge`, `i18n` and its own folder, and `npm run check:layers` enforces it. |
+| `src/` | The panel: TypeScript and CSS, no framework. One folder per feature (`home`, `meetings`, `devices`, `ai`, `awake`, `settings`), the component library in `ui`, the bridge to the native app (`desktop.ts`, with the browser-preview samples in `bridge/preview`) in `bridge`, the English and Spanish strings (`messages.ts`) in `i18n`, and the frame in `app` (`modules.ts` registers each tool). A feature imports only `ui`, `bridge`, `i18n` and its own folder, and `npm run check:layers` enforces it. |
 | `src-tauri/src/` | The native app in Rust: the menu bar, the panel window, preferences, updates, and one module per tool. |
 | `src-tauri/src/platform/` | Every system concern: one trait per intent, the macOS adapters, the unsupported adapter for other systems, and the test fakes. |
 | `src-tauri/native/` | The Swift helper. It posts Activity's pointer events and detects screen sharing. |
@@ -104,7 +104,7 @@ Devices lets one device control another over the system SSH server. [Devices](us
 | `src-tauri/src/remote/shell.rs`, `log.rs`, `icons.rs`, `window.rs`, `discovery.rs`, `identity.rs` | The full shell, the log, the application icons, the remote window, Bonjour discovery, and the device identity. |
 | `src-tauri/src/remote/attach.rs`, `terminal.rs` | The full shell through the app: the program that Terminal runs, the app's own ssh of the shell, and the frames and keystroke tick that both legs share. |
 | `src-tauri/src/actions.rs`, `actions/`, `apps.rs`, `apps/` | Saved actions with their schedules, and the application list of a device. |
-| `src/devices/devices.ts`, `device-actions.ts`, `remote.ts`, `remote-banner.ts` | The Devices view, the action forms, the rules that say why a control is off, and the banner of a remote window. |
+| `src/devices/devices.ts` and its `device-*.ts` parts, `device-actions.ts`, `remote.ts`, `remote-banner.ts` | The Devices view, the action forms, the rules that say why a control is off, and the banner of a remote window. |
 
 ### How a remote request flows
 

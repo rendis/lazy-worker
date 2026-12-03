@@ -1,0 +1,326 @@
+import {
+  desktop, type ActivityAccessibility, type NotificationMode, type NotificationPermission, type Preferences, type SoundName, type Theme,
+} from "../bridge/desktop";
+import type { Message } from "../i18n/messages";
+import { setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
+import { setHidden } from "../ui/motion";
+import { tabset } from "../ui/tabs";
+
+/** The settings of the page that this view saves. */
+type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications";
+type SettingsSection = "notifications" | "privacy" | "about";
+
+/** What the frame gives Settings: the words, the settings, the permission, and the notice of the view. */
+export type SettingsHost = {
+  translate(key: Message): string;
+  /** True in a window that controls another device, where Settings keeps only what the viewer decides. */
+  remote: boolean;
+  /** The settings as shown, with the changes that wait to be saved. */
+  preferences(): Preferences;
+  loaded(): boolean;
+  accessibility(): ActivityAccessibility | undefined;
+  accessibilityOpening(): boolean;
+  /** Saves a setting through the frame, as a change of the Settings view. */
+  change(key: SettingsKey, apply: (current: Preferences) => Preferences): void;
+  errorMessage(error: unknown, fallback: Message): Message;
+  /** Shows a failure in the notice of Settings. */
+  fail(message: Message): void;
+  clearFeedback(): void;
+  renderFeedback(): void;
+  /** Shows the notice of the missing permission under the hide while sharing switch. */
+  showSharingNotice(): void;
+  /** Asks the system for Accessibility. */
+  openAccessibility(): void;
+};
+
+const accessibilityLabels: Record<ActivityAccessibility, Message> = {
+  granted: "accessibilityGranted",
+  required: "accessibilityRequired",
+  unsupported: "accessibilityUnsupported",
+  unavailable: "accessibilityUnavailable",
+};
+
+function element<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+/**
+ * Settings: a tab bar over one pane of rows per section (General, Notifications, Privacy, About), and the choices of the
+ * viewer (language, appearance, transparency, notifications). The frame owns the settings and their saves.
+ */
+export function mountSettings(host: SettingsHost) {
+  const { remote } = host;
+  const settingsPreferences = element("settings-preferences");
+  const settingsButton = element<HTMLButtonElement>("settings-button");
+  const settingsPermissionDot = element("settings-permission-dot");
+  const settingsPermissionState = element("settings-permission-state");
+  const permissionFeatures = element("permission-features");
+  const accessibilityStatus = element("accessibility-status");
+  const settingsAccessibility = element<HTMLButtonElement>("settings-accessibility");
+  const loginLaunch = element<HTMLInputElement>("login-launch");
+  const startToolsOnLaunch = element<HTMLInputElement>("start-tools-on-launch");
+  const hideWhileSharing = element<HTMLInputElement>("hide-while-sharing");
+  const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
+  const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
+  const notificationModeButtons = document.querySelectorAll<HTMLButtonElement>("[data-notification-mode]");
+  const soundNameButtons = document.querySelectorAll<HTMLButtonElement>("[data-sound-name]");
+  const notificationSound = element<HTMLInputElement>("notification-sound");
+  const notificationSoundSection = element("notification-sound-section");
+  const notificationPermission = element("notification-permission");
+  const notificationPermissionBox = element("notification-permission-box");
+  const notificationPermissionText = element("notification-permission-text");
+  const notificationPermissionAction = element<HTMLButtonElement>("notification-permission-action");
+  const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-play");
+  const systemAppearance = window.matchMedia("(prefers-color-scheme: dark)");
+  /** Whether macOS lets the app show banners, as last read. */
+  let notificationPermissionState: NotificationPermission = "unknown";
+  let loginLaunchPending = false;
+
+  setHidden(element("settings-presentation"), !desktop.showPresentationPrivacy);
+  setHidden(element("login-launch-setting"), !desktop.macApp);
+
+  /** Settings is a tab bar over one pane of rows per section. A local-only section, hidden in a window that controls another device, gets no tab. */
+  const tabs = tabset({
+    id: "settings", label: host.translate("settings"), labelKey: "settings", translate: host.translate, natural: true, summaries: true, className: "settings-tabs",
+    tabs: [
+      { id: "general", title: "settingsGeneral", panel: element("settings-panel-general") },
+      { id: "notifications", title: "notifications", panel: element("settings-panel-notifications") },
+      { id: "privacy", title: "settingsPrivacy", panel: element("settings-panel-privacy") },
+      { id: "about", title: "settingsAbout", panel: element("settings-panel-about") },
+    ],
+  });
+  // Each tab is as wide as its words, and the pill follows the chosen one.
+  tabs.bar.toggleAttribute("data-fit", true);
+  settingsPreferences.prepend(tabs.bar, tabs.panels);
+
+  /** A section of Settings whose content waits for the person carries the pending dot on its tab, with its word for assistive technology. */
+  function pending(id: SettingsSection, text: string): void {
+    tabs.summary(id, text, text ? "pending" : false);
+  }
+
+  /** How much of the desktop shows through the glass, in percent of tint: a choice of this viewer, kept where
+      public/boot.js reads it before the first paint. The glass follows the slider as it moves. */
+  // The setup guide has the same slider, and the two move together.
+  const glassLevels = document.querySelectorAll<HTMLInputElement>("input.glass-level");
+  {
+    const current = parseFloat(document.documentElement.style.getPropertyValue("--glass-alpha"));
+    const draw = (value: number): void => {
+      document.documentElement.style.setProperty("--glass-alpha", String(value / 100));
+      for (const slider of glassLevels) {
+        if (slider.value !== String(value)) slider.value = String(value);
+        slider.style.setProperty("--fill", `${((value - Number(slider.min)) / (Number(slider.max) - Number(slider.min))) * 100}%`);
+      }
+    };
+    for (const slider of glassLevels) {
+      slider.addEventListener("input", () => draw(Number(slider.value)));
+      slider.addEventListener("change", () => {
+        try { localStorage.setItem("lazy-worker-glass", slider.value); } catch { /* The choice lasts until the window closes. */ }
+      });
+    }
+    draw(Number.isFinite(current) ? Math.round(current * 100) : Number(glassLevels[0]?.value ?? 76));
+  }
+
+  function choose<Key extends SettingsKey>(key: Key, value: Preferences[Key]): void {
+    if (host.preferences()[key] !== value) host.change(key, current => ({ ...current, [key]: value }));
+  }
+
+  function updateNotifications(change: Partial<Preferences["notifications"]>): void {
+    host.change("notifications", current => ({ ...current, notifications: { ...current.notifications, ...change } }));
+  }
+
+  function renderNotificationPermission(): void {
+    const state = notificationPermissionState;
+    const shown = !remote && host.preferences().notifications.mode === "system" && (state === "notDetermined" || state === "denied");
+    // The note keeps its last text while it closes.
+    if (shown) {
+      notificationPermissionBox.dataset.state = state;
+      setText(notificationPermissionText, host.translate(state === "denied" ? "notificationsBlocked" : "notificationsAsk"));
+      setText(notificationPermissionAction, host.translate(state === "denied" ? "notificationsOpenSettings" : "notificationsAllow"));
+    }
+    notificationPermissionAction.toggleAttribute("data-attention", shown && state === "denied");
+    setCollapse(notificationPermission, shown);
+    pending("notifications", shown ? host.translate(state === "denied" ? "notificationsBlocked" : "notificationsAsk") : "");
+  }
+
+  async function refreshNotificationPermission(): Promise<void> {
+    if (remote) return;
+    notificationPermissionState = await desktop.getNotificationPermission().catch(() => "unknown" as const);
+    renderNotificationPermission();
+  }
+
+  async function updateLoginLaunch(enabled?: boolean): Promise<void> {
+    if (!desktop.macApp || loginLaunchPending) return;
+    loginLaunchPending = true;
+    const previous = enabled === undefined ? loginLaunch.checked : !enabled;
+    const wasDisabled = loginLaunch.disabled;
+    loginLaunch.disabled = true;
+    try {
+      if (enabled === undefined) loginLaunch.checked = await desktop.getLoginLaunch();
+      else await desktop.setLoginLaunch(enabled);
+      loginLaunch.disabled = false;
+    } catch (error) {
+      loginLaunch.checked = previous;
+      loginLaunch.disabled = wasDisabled;
+      host.fail(host.errorMessage(error, enabled === undefined ? "loginLaunchCheckFailed" : "loginLaunchSaveFailed"));
+    } finally {
+      loginLaunchPending = false;
+    }
+  }
+
+  function renderTheme(animate: boolean): void {
+    const preferences = host.preferences();
+    const theme = preferences.theme === "system"
+      ? (systemAppearance.matches ? "dark" : "light")
+      : preferences.theme;
+    // The boot script reads this before the first paint of the next launch.
+    if (host.loaded()) {
+      try {
+        localStorage.setItem("lazy-worker-theme", preferences.theme);
+      } catch {
+        // Without storage, the next launch starts with the system theme.
+      }
+    }
+    if (document.documentElement.dataset.theme === theme) return;
+    if (animate) document.documentElement.setAttribute("data-theme-transition", "");
+    document.documentElement.dataset.theme = theme;
+  }
+
+  systemAppearance.addEventListener("change", () => renderTheme(true));
+  languageButtons.forEach(button => button.addEventListener("click", () => {
+    choose("language", button.dataset.language as Preferences["language"]);
+  }));
+  themeButtons.forEach(button => button.addEventListener("click", () => {
+    choose("theme", button.dataset.themeChoice as Theme);
+  }));
+  notificationPermissionAction.addEventListener("click", () => {
+    const blocked = notificationPermissionState === "denied";
+    const action = blocked ? desktop.openNotificationSettings() : desktop.requestNotificationPermission();
+    void action.then(() => refreshNotificationPermission()).catch(error => {
+      host.fail(host.errorMessage(error, "notificationSettingsFailed"));
+    });
+  });
+  if (!remote) {
+    void desktop.onNotificationPermission(() => void refreshNotificationPermission());
+    void refreshNotificationPermission();
+  }
+  notificationModeButtons.forEach(button => button.addEventListener("click", () => {
+    const mode = button.dataset.notificationMode as NotificationMode;
+    if (host.preferences().notifications.mode !== mode) updateNotifications({ mode });
+  }));
+  soundNameButtons.forEach(button => button.addEventListener("click", () => {
+    const soundName = button.dataset.soundName as SoundName;
+    void desktop.playNotificationSound(soundName).catch(() => {});
+    if (host.preferences().notifications.soundName !== soundName) updateNotifications({ soundName });
+  }));
+  notificationSound.addEventListener("change", () => updateNotifications({ sound: notificationSound.checked }));
+  notificationSoundPlay.addEventListener("click", () => {
+    void desktop.playNotificationSound(host.preferences().notifications.soundName).catch(() => {});
+  });
+  loginLaunch.addEventListener("change", () => {
+    host.clearFeedback();
+    host.renderFeedback();
+    void updateLoginLaunch(loginLaunch.checked);
+  });
+  startToolsOnLaunch.addEventListener("change", () => {
+    choose("startToolsOnLaunch", startToolsOnLaunch.checked);
+  });
+  hideWhileSharing.addEventListener("change", () => {
+    if (hideWhileSharing.checked && desktop.macApp && host.accessibility() !== "granted") {
+      hideWhileSharing.checked = false;
+      host.showSharingNotice();
+      return;
+    }
+    choose("hideWhileSharing", hideWhileSharing.checked);
+  });
+  settingsAccessibility.addEventListener("click", () => host.openAccessibility());
+
+  return {
+    /** Opens a section by its id. */
+    select: (id: "general" | SettingsSection) => tabs.select(id),
+    pending,
+    /** The version that the About section shows. */
+    setVersion(version: string): void {
+      setText(element("app-version"), version);
+      setHidden(element("settings-version"), false);
+    },
+    /** Reads what only the system knows, when the view opens or the window comes back. */
+    refresh(): void {
+      void updateLoginLaunch();
+      void refreshNotificationPermission();
+    },
+    renderTheme,
+    /** Shows the shown settings in the choices of the view. `previous` is what was shown before. */
+    renderPreferences(previous?: Preferences): void {
+      const preferences = host.preferences();
+      if (previous?.theme !== preferences.theme) {
+        desktop.setTheme(preferences.theme);
+        for (const button of themeButtons) {
+          setAttribute(button, "aria-pressed", String(button.dataset.themeChoice === preferences.theme));
+        }
+      }
+      renderTheme(previous !== undefined);
+      if (JSON.stringify(previous?.notifications) !== JSON.stringify(preferences.notifications)) {
+        const { mode, sound, soundName } = preferences.notifications;
+        for (const button of notificationModeButtons) {
+          setAttribute(button, "aria-pressed", String(button.dataset.notificationMode === mode));
+        }
+        for (const button of soundNameButtons) {
+          setAttribute(button, "aria-pressed", String(button.dataset.soundName === soundName));
+        }
+        notificationSound.checked = sound;
+        setCollapse(notificationSoundSection, mode !== "off");
+        renderNotificationPermission();
+      }
+      if (previous?.language !== preferences.language) {
+        for (const button of languageButtons) {
+          setAttribute(button, "aria-pressed", String(button.dataset.language === preferences.language));
+        }
+      }
+    },
+    /** Turns the choices on or off with the state of the page. */
+    renderControls(): void {
+      const preferences = host.preferences();
+      const loaded = host.loaded();
+      startToolsOnLaunch.checked = preferences.startToolsOnLaunch;
+      setDisabled(startToolsOnLaunch, !loaded);
+      for (const button of [...languageButtons, ...themeButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
+      // With the sound off, its choices keep their place and turn off.
+      const soundOff = !loaded || !preferences.notifications.sound;
+      for (const button of soundNameButtons) setDisabled(button, soundOff);
+      setDisabled(notificationSoundPlay, soundOff);
+      setDisabled(notificationSound, !loaded);
+    },
+    /** Shows the state of the Accessibility permission in the Privacy section and the title bar. */
+    renderPermission(): void {
+      const accessibility = host.accessibility();
+      const unsupported = accessibility === "unsupported";
+      const permissionPending = desktop.showsAccessibility && accessibility === "required";
+      settingsPreferences.toggleAttribute("data-permission-pending", permissionPending);
+      settingsPreferences.toggleAttribute("data-permission-granted", accessibility === "granted");
+      setHidden(settingsPermissionDot, !permissionPending);
+      pending("privacy", permissionPending ? host.translate("accessibilityPending") : "");
+      setHidden(settingsPermissionState, !permissionPending);
+      setHidden(permissionFeatures, !permissionPending);
+      if (permissionPending) setAttribute(settingsButton, "aria-describedby", settingsPermissionState.id);
+      else settingsButton.removeAttribute("aria-describedby");
+      hideWhileSharing.checked = host.preferences().hideWhileSharing && (!desktop.macApp || accessibility === "granted");
+      setDisabled(hideWhileSharing, !host.loaded() || (desktop.macApp &&
+        (accessibility === undefined || unsupported || host.accessibilityOpening())));
+      setText(accessibilityStatus, host.translate(accessibility ? accessibilityLabels[accessibility] : "accessibilityChecking"));
+      setDisabled(settingsAccessibility, accessibility === undefined || unsupported);
+      // Teal while the permission waits, the action to take; outlined once it is granted.
+      settingsAccessibility.classList.toggle("outline", accessibility === "granted");
+      setAttribute(settingsAccessibility, "aria-disabled", String(host.accessibilityOpening() || settingsAccessibility.disabled));
+    },
+    /** The button that asks for Accessibility in Settings, for the controls that block it in a window of a device. */
+    accessibilityButton: settingsAccessibility,
+    /** Sets the words that the view keeps outside the page's `data-text` keys. */
+    retranslate(): void {
+      tabs.retranslate();
+      setAttribute(tabs.bar, "aria-label", host.translate("settings"));
+      renderNotificationPermission();
+    },
+  };
+}
+
+export type Settings = ReturnType<typeof mountSettings>;
