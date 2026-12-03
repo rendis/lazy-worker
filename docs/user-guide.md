@@ -5,7 +5,7 @@
 - [Quick start](#quick-start)
 - [Appear active](#appear-active)
 - [Keep awake](#keep-awake)
-- [AI](#ai): [Proxy](#proxy)
+- [AI apps](#ai-apps)
 - [Meetings](#meetings)
 - [Devices](#devices)
 - [Security](#security)
@@ -32,7 +32,7 @@ Use the wind-up key in the menu bar to open the panel, start the selected tools,
 
 **Home** shows what happens on this device today: the meetings of today and what they recorded, the tasks left to do, and how many of your devices are online. Select a number to open its place. A part that needs Touch ID says so and offers **Unlock**; Home never asks by itself. **Record a meeting** sits beside the title. **Your tools** lists each tool with what it does, or its state while it runs, its timer, its **Quick start** switch, and its power button; select a tool to open it. **Start selected** and **Stop selected** sit at the foot of that list; while no tool is marked, it says how to mark one. Below are your devices and the recent meetings. While a meeting records, **Live** shows under **Meetings** in the sidebar.
 
-Enable **Quick start** from a module header or its row in Home. Both share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI Proxy Server row opens the server. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
+Enable **Quick start** from a module header or its row in Home. Both share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI apps row opens the server. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
 
 
 **Settings** is one column of sections: **General** (language, appearance, and what happens at login), **Notifications**, **Privacy**, and **About**. A section that waits for you, such as a missing permission or an update, shows a dot beside its name. Language and appearance are menus; **Automatic** follows this device.
@@ -78,13 +78,11 @@ The choice applies only while Keep awake is on. When Keep awake stops or Lazy Wo
 
 If your Mac already stays awake with the lid closed, because of a setting you made before, the row shows **Always** and Lazy Worker leaves that setting alone. Choose **Never** or **On charger** to put Lazy Worker in charge of it.
 
-## AI
+## AI apps
 
-### Proxy
+<img src="images/proxy.gif" width="560" alt="Without AI apps, the Inspector blocks every request this device sends to its AI services. With AI apps, Miga throws a network cable to the other device, the requests reach the AI services through it, and the answers come back.">
 
-<img src="images/proxy.gif" width="560" alt="Without Proxy, the Inspector blocks every request this device sends to its AI services. With Proxy, Miga throws a network cable to the other device, the requests reach the AI services through it, and the answers come back.">
-
-Use Proxy when one computer cannot reach an AI service and another computer of yours can. The second computer shares its connection through **Shared internet**, and the AI tool on the first one sends its traffic through it, over SSH.
+Use AI apps when one computer cannot reach an AI service and another computer of yours can. The second computer shares its connection through **Shared internet**, and the AI tool on the first one sends its traffic through it, over SSH.
 
 Use Shared internet only where you are allowed to. You are responsible for following the rules of any network, device or organization you use it with.
 
@@ -123,7 +121,7 @@ On the computer that uses the connection:
 - The Quick start switch works on the server and on each client. **Start selected** starts a marked server and opens each marked client. A desktop app that is open already stays as it is. **Stop selected** stops the server and leaves the clients open.
 - Before this version, a client could reach another computer by a typed proxy address. That address is gone. Such a client now leaves from this device, and the bell says so once.
 
-#### Share with the computers you control
+### Share with the computers you control
 
 The computer that controls others is the hub. What you turn on at the hub, its Shared internet and each provider server, goes to every computer it controls. There is nothing else to turn on. The other computer never connects back to the hub, and the hub needs no Remote Login for this. The hub opens the connections itself, over SSH, and keeps a few ready.
 
@@ -146,7 +144,7 @@ To keep something from one computer, open **Devices** on the hub, open the compu
 
 - Each use shows in the security log of the hub. The other computer logs a connection that it could not hand over.
 
-#### Use a server of another computer through the hub
+### Use a server of another computer through the hub
 
 The hub also passes on what the other computers it controls have on. For example, a laptop and an iMac are both controlled by a Mac Studio. A provider server that is on at the iMac shows on the laptop too, in the hub's group, as **iMac via Mac Studio**. Pick it and select **Open** as you do for the hub's own servers.
 
@@ -209,7 +207,7 @@ A voice with no name shows as **Person 1** with a dashed outline. When Meetings 
 Transcription always runs on this device. The engine only gets the text of the meeting, never the audio and never a picture.
 
 - **With your plan:** ChatGPT, or Copilot. You sign in inside Lazy Worker. The session is kept in the Keychain and renewed by itself. A plan is not an official API, and the provider can change or block it.
-- **Your providers:** the same list as [Proxy](#proxy), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
+- **Your providers:** the same list as [AI apps](#ai-apps), and a custom service that speaks the OpenAI API. The key stays in the Keychain. The model list loads from the service after the key is checked.
 - **On this device:** Gemma 4 E4B, about 8 GB, downloaded once. Nothing leaves the device. Turn on **If the engine does not answer, use this device** so a meeting is never left without a summary.
 
 With a cloud engine, the text of the meeting goes to that provider. Under **Connection**, **Output** chooses whether that connection leaves directly or through another of your devices. Use that only where you are allowed to.
@@ -450,7 +448,7 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 
 ### What is up to you
 
-- Commands you save as actions, and commands you write for Proxy tools, run as your user. Save only what you trust.
+- Commands you save as actions, and commands you write for AI apps, run as your user. Save only what you trust.
 - Allowing a **Shell** gives the other device the same power as you. Allow it only for a time you choose, and only to a device you trust.
 - **Files** with **Read and write** lets the other device change and delete files in the shared folders. **Whole disk** shares everything this account can open. macOS still decides what Lazy Worker may read, so some folders, such as Mail, can ask for permission or stay closed. Lazy Worker asks macOS for Desktop, Documents, Downloads, iCloud Drive, and the drives when you share, while you are at the device.
 - Using your AI servers (in **Full control**, or **Custom** with it on) spends your provider account.

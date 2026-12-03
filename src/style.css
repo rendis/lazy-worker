@@ -1011,8 +1011,8 @@ h1:focus { outline: none; }
 .settings-about-text strong { font-size: 14px; font-weight: 700; }
 .settings-about-text > p { margin-top: 2px; color: var(--secondary); font-size: 13px; line-height: 1.4; }
 #update-check-status:not(:empty) + .update-automatic { display: none; }
-.settings-about-row .accessibility-button { flex: none; margin-top: 0; }
-.settings-about-row .accessibility-button[aria-disabled="true"] { opacity: .5; cursor: default; }
+.settings-about-row .access-action { flex: none; }
+.settings-about-row .access-action[aria-disabled="true"] { opacity: .5; cursor: default; }
 .settings-update {
   margin-top: 10px;
   padding: 11px 12px;
@@ -1021,7 +1021,7 @@ h1:focus { outline: none; }
   background: var(--glass);
 }
 .settings-update h2 { font-size: 13px; font-weight: 700; }
-.settings-update .accessibility-button { margin-top: 6px; }
+.settings-update .access-action { margin-top: 8px; }
 /* The icon lines up with the title and the first line of the status. */
 .permissions-heading { display: flex; align-items: flex-start; gap: 10px; }
 .permissions-heading h2 { font-size: 14px; font-weight: 700; }

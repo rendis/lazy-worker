@@ -54,10 +54,10 @@ Each tool does one job. Select a tool to watch Miga, the wind-up helper, show th
       <p><a href="docs/user-guide.md#keep-awake">Watch it in the user guide →</a></p>
     </td>
     <td width="33%" valign="top">
-      <a href="docs/user-guide.md#proxy"><img src="src/assets/clips/proxy-poster.jpg" width="100%" alt="AI Proxy: a scene from its clip"></a>
-      <h3>AI Proxy</h3>
+      <a href="docs/user-guide.md#ai-apps"><img src="src/assets/clips/proxy-poster.jpg" width="100%" alt="AI apps: a scene from its clip"></a>
+      <h3>AI apps</h3>
       <p>Sends your AI tools' traffic through another computer on your network, when this one can't reach the service.</p>
-      <p><a href="docs/user-guide.md#proxy">Watch it in the user guide →</a></p>
+      <p><a href="docs/user-guide.md#ai-apps">Watch it in the user guide →</a></p>
     </td>
   </tr>
   <tr>
@@ -98,7 +98,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Runs until you stop it, for a set duration, or while a process you choose stays open. Choose the process from a list or enter its PID.
 - Saves each change automatically and applies it to a running session.
 
-**AI Proxy**
+**AI apps**
 
 - Works by intent. **Open my apps** opens AI tools through the connection you choose. **Share with my devices** shares this device’s connection and AI servers.
 - Share: runs Shared internet, an HTTP and HTTPS forward proxy inside the app. It needs no other software and listens on this device only.
@@ -127,7 +127,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 - Transcribes Spanish, English and mixed speech with a model that runs on this device, in a program with no network access. Voices stay apart: you are "You", and the others are named from the meeting window or by you.
 - Keeps the shared screens, cut to their area and only when they change. It never keeps people, and never sends pictures to the AI engine.
 - Writes a running summary and a final summary whose items link to the lines they come from. Choose how often it updates, and its language.
-- Uses the AI engine you choose: your ChatGPT or Copilot plan, a provider with your own key (the same list as AI Proxy, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
+- Uses the AI engine you choose: your ChatGPT or Copilot plan, a provider with your own key (the same list as AI apps, and a custom service that speaks the OpenAI API), or a model on this device. Only the text goes to a cloud engine, directly or through another of your devices.
 - Opens each meeting as a document you can edit, with your own notes. Put meetings in folders and tags, search them by meaning or by words, and see the pending items of all of them.
 - Copies a summary or exports a meeting as Markdown. Delete a meeting, or keep only its summary.
 - Keeps every meeting in one encrypted store on this device, with its key in the Keychain. Touch ID opens it, it locks with the screen or after 10 minutes idle, and a 24-word recovery phrase restores it.
@@ -256,7 +256,7 @@ Lazy Worker runs on macOS 12 or later. Meetings needs an Apple silicon chip and 
 - **No account.** Your settings stay on your Mac.
 - **No keystrokes.** Appear active reads how long your Mac has been idle. It records nothing you type.
 - **Your meetings stay on this device.** Meetings keeps no audio, encrypts everything it keeps, and sends only text to the AI engine you choose. It downloads its models only when you ask.
-- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Proxy carries traffic only while you run it, and only for the paired computers whose access level allows it, over SSH.
+- **Your traffic, your network.** Lazy Worker contacts GitHub Releases to check for updates. Shared internet carries traffic only while you run it, and only for the paired computers whose access level allows it, over SSH.
 
 <br>
 
