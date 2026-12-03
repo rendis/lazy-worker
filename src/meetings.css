@@ -346,6 +346,9 @@
 /* The settings button of Meetings opens the group of the tool, apart from Record. Pressed, it takes a light ink tint:
    solid ink means the selection and the primary action, never a toggle. */
 .meetings-gear-tip { margin-inline-start: 14px; }
+/* The back arrow of the settings sits in its tip: it clips nothing, and takes no pointer while it is folded away. */
+.module-heading .view-back.tip { overflow: visible; pointer-events: none; }
+.module-heading[data-subview] .view-back.tip { pointer-events: auto; }
 .meetings-gear { width: 32px; height: 32px; }
 .meetings-gear[aria-pressed="true"], .meetings-gear[aria-pressed="true"]:hover:enabled { background: var(--track); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 

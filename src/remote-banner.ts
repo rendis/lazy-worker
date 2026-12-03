@@ -1,3 +1,4 @@
+import "./remote-banner.css";
 import { desktop, type DeviceKind } from "./desktop";
 import type { Message } from "./messages";
 import { setCollapse } from "./dom";

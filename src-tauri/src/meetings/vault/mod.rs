@@ -86,6 +86,8 @@ pub struct VaultState {
     /// The file is damaged in the middle: the meetings before the damage open and read, nothing is written, and
     /// nothing is deleted. Known only while the vault is open.
     pub damaged: bool,
+    /// The system offers Touch ID now, so the unlock button can say so; otherwise it asks for the account password.
+    pub biometrics: bool,
 }
 
 struct Unlocked {
@@ -182,7 +184,7 @@ impl Vault {
             Err(std::sync::TryLockError::WouldBlock) => (false, false),
             Err(_) => (true, false),
         };
-        VaultState { exists, locked, recovery: exists && matches!(container::recovery_wrap(&self.dir), Ok(Some(_))), damaged }
+        VaultState { exists, locked, recovery: exists && matches!(container::recovery_wrap(&self.dir), Ok(Some(_))), damaged, biometrics: self.verification.biometrics() }
     }
 
     // ---- the lock ----
@@ -573,6 +575,15 @@ impl Vault {
         let inner = self.inner.try_lock().ok()?;
         let meta = inner.as_ref()?.index.get(&meeting)?;
         meta.suggested_title.clone().filter(|_| meta.title_auto)
+    }
+
+    /// The title that the person chose or accepted, once the title is no longer the recorder's own. Like `suggested_title`,
+    /// it never waits for the vault: a busy or locked vault answers none.
+    pub fn own_title(&self, id: &str) -> Option<String> {
+        let meeting = meeting_of(id).ok()?;
+        let inner = self.inner.try_lock().ok()?;
+        let meta = inner.as_ref()?.index.get(&meeting)?;
+        Some(meta.title.clone()).filter(|_| !meta.title_auto)
     }
 
     /// Changes the properties of a meeting with a function, as one record.

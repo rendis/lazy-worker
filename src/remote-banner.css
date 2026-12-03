@@ -1,0 +1,17 @@
+/* A window that controls another device looks like the panel. Its banner is a slim wash inside the glass, as the notices of
+   the redesign: no border, inset like the sidebar (10px), and the sidebar and the view keep their own insets under it. What
+   a local-only part hides leaves the rest the whole width, so Inicio has no empty column there. */
+.workspace[data-remote] .remote-banner {
+  margin: 0 10px 10px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--radius-l);
+  background: rgba(23, 89, 79, .1);
+}
+:root[data-theme="dark"] .workspace[data-remote] .remote-banner { background: rgba(143, 211, 193, .12); }
+.workspace[data-remote] .remote-banner[data-state="lost"] { background: var(--pending-panel); }
+.workspace[data-remote] .remote-banner-line { min-height: 24px; }
+.workspace[data-remote] .remote-banner-line strong { font-size: 13px; }
+/* Inicio: the stat cards and the tools card share the width that the hidden devices parts leave. */
+.workspace[data-remote] .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.workspace[data-remote] .home-grid { grid-template-columns: minmax(0, 1fr); }

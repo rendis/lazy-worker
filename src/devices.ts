@@ -460,9 +460,9 @@ export function mountDevices(host: Host) {
     };
   }
 
-  /** The mailbox button of a row, with the count of what is new. */
-  function mailboxButton() {
-    const base = iconButton(t("mailbox"), "mail", "outlined mailbox-button");
+  /** The mailbox button of a row, with the count of what is new. With `word`, it is a pill with that word and no count of its own. */
+  function mailboxButton(word?: string) {
+    const base = word ? labelButton(word, "mail", "device-pill mailbox-button") : iconButton(t("mailbox"), "mail", "outlined mailbox-button");
     const count = h("span", { class: "mailbox-count", "aria-hidden": "true", hidden: true });
     base.button.append(count);
     base.button.setAttribute("aria-haspopup", "dialog");
@@ -987,11 +987,11 @@ export function mountDevices(host: Host) {
       level.group, chipBox, mailbox.root, remove.root, confirm, offConfirm, filesOffConfirm, mailboxOffConfirm);
     /**
      * The row is one line, and it shows whole words or icons, never cut words. `need` holds the width that the row
-     * without its name takes at each stage: all words, the chips as icons, then the level as icons too (Custom keeps its
-     * count). A copy of the row measures it outside the layout, so the stage follows only the width of the row, and a
+     * without its name takes at each stage: all words, the level as icons (Custom keeps its
+     * count), then the chips as icons too. A copy of the row measures it outside the layout, so the stage follows only the width of the row, and a
      * hover or a stage change can never measure again and flicker.
      */
-    const stages = ["", "chips", "all"] as const;
+    const stages = ["", "level", "all"] as const;
     let need: number[] = [];
     const measure = (): void => {
       if (!root.isConnected || !root.parentElement) return;
@@ -3378,8 +3378,13 @@ export function mountDevices(host: Host) {
     const open = labelButton(t("openInterface"), "square-arrow-out-up-right", "device-open");
     const refreshButton = iconButton(t("refreshDevice"), "refresh-cw", "outlined");
     const forget = iconButton(t("forgetDevice"), "user-minus");
-    const mailbox = mailboxButton();
-    // What is new in the mailbox shows on the card as a count; the mailbox itself opens from the pane.
+    // The three ways into a device sit on its card as pills: Screen and Files do what their rows in Connect do, and
+    // Message opens the mailbox. They read `connectState`, so a row and its pill always say the same.
+    const mailbox = mailboxButton(t("pillMessage"));
+    const pillScreen = labelButton(t("connectScreen"), "monitor", "device-pill");
+    const pillFiles = labelButton(t("connectFiles"), "folder", "device-pill");
+    const pills = h("div", { class: "device-pills" }, pillScreen.root, pillFiles.root, mailbox.root);
+    // What is new in the mailbox shows on the card as a count on the tile.
     const unread = h("span", { class: "device-unread tip", hidden: true });
     const remote = item.self ? undefined : item.data as RemoteDevice;
     let latestRemote = remote;
@@ -3396,6 +3401,12 @@ export function mountDevices(host: Host) {
     const confirm = h("div", { class: "device-confirm", hidden: true }, confirmText, accept.root, cancel.root);
     open.button.addEventListener("click", () => {
       if (remote) void desktop.openRemoteWindow(remote.id).catch(error => host.fail(error));
+    });
+    pillScreen.button.addEventListener("click", () => {
+      if (latestRemote) void desktop.openScreen(latestRemote.id).catch(error => host.fail(error));
+    });
+    pillFiles.button.addEventListener("click", () => {
+      if (latestRemote) explorer.open({ id: latestRemote.id, name: latestRemote.name }, pillFiles.button);
     });
     refreshButton.button.addEventListener("click", () => {
       if (remote) void refreshDevice(remote);
@@ -3422,10 +3433,10 @@ export function mountDevices(host: Host) {
       h("span", { class: "device-name" },
         item.self ? h("span", { class: "device-line" }, nameTip, h("span", { class: "device-badge" }, t("thisDevice"))) : nameTip,
         sub, !item.self && why),
-      cardEnd);
+      cardEnd, !item.self && pills);
     // The actions of the selected device sit in the header of its pane. A device that refuses this Mac has no pane to
     // select, so they move to its card.
-    const bar = h("div", { class: "device-actions" }, refreshButton.root, mailbox.root, forget.root);
+    const bar = h("div", { class: "device-actions" }, refreshButton.root, forget.root);
     const content = item.self ? thisDeviceBody() : remoteBody(item.data as RemoteDevice);
     const paneHead = h("div", { class: "pane-head" },
       h("div", { class: "pane-title" },
@@ -3443,7 +3454,7 @@ export function mountDevices(host: Host) {
         cardEnd.append(refreshButton.root, forget.root);
         head.append(confirm);
       } else {
-        bar.append(refreshButton.root, mailbox.root, forget.root);
+        bar.append(refreshButton.root, forget.root);
         paneHead.append(confirm);
       }
     };
@@ -3478,8 +3489,8 @@ export function mountDevices(host: Host) {
         const box = mailboxOf({ device: device.id });
         const why0 = device.refusal === "denied" || device.refusal === "remoteOff";
         place(why0);
-        const normal = why0 ? [state, refreshButton.root, forget.root] : [state, open.root, refreshButton.root, mailbox.root, forget.root];
-        only([state, open.root, refreshButton.root, mailbox.root, forget.root, confirm],
+        const normal = why0 ? [state, refreshButton.root, forget.root] : [state, open.root, refreshButton.root, forget.root];
+        only([state, open.root, refreshButton.root, forget.root, confirm],
           asking ? (why0 ? [confirm] : [state, open.root, confirm]) : normal);
         // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
@@ -3513,6 +3524,11 @@ export function mountDevices(host: Host) {
         setAttribute(refreshButton.button, "aria-busy", String(checking));
         const offline = usable ? undefined : reason ?? t("deviceOfflineTip");
         open.disable(offline, t("openDeviceTip"));
+        // A pill that is off says why in its tip: the device is not reachable, or the way in is off there.
+        const way = connectState(device);
+        pillScreen.disable(offline ?? (way.screenReady ? undefined : way.screenText), t("openScreenTip"));
+        pillFiles.disable(offline ?? (way.filesReady ? undefined : way.filesText), t("openFilesTip"));
+        setHidden(pills, locked);
         setText(open.word, t("openInterface"));
         (content as ReturnType<typeof remoteBody>).update(device);
       },

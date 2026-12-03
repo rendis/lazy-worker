@@ -20,12 +20,24 @@ extern "C" {}
 
 /// `LAPolicyDeviceOwnerAuthentication`: biometrics or the account password.
 const DEVICE_OWNER_AUTHENTICATION: isize = 2;
+/// `LAPolicyDeviceOwnerAuthenticationWithBiometrics`: Touch ID only.
+const BIOMETRICS: isize = 1;
 /// `LAErrorPasscodeNotSet`.
 const PASSCODE_NOT_SET: isize = -5;
 
 struct Macos;
 
 impl UserVerification for Macos {
+    fn biometrics(&self) -> bool {
+        let Some(class) = AnyClass::get(c"LAContext") else { return false };
+        // SAFETY: `LAContext` answers `new`; `canEvaluatePolicy:error:` takes a policy and an optional error out-parameter.
+        unsafe {
+            let context: Retained<AnyObject> = msg_send![class, new];
+            let can: Bool = msg_send![&*context, canEvaluatePolicy: BIOMETRICS, error: std::ptr::null_mut::<*mut NSError>()];
+            can.as_bool()
+        }
+    }
+
     fn verify(&self, reason: &str) -> Result<(), Code> {
         let class = AnyClass::get(c"LAContext").ok_or(VERIFY_UNAVAILABLE)?;
         // SAFETY: `LAContext` answers `new`; the returned object is owned by `context`.

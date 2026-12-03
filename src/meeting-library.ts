@@ -119,7 +119,10 @@ export function mountLibrary(host: Host) {
 
   const lockTitle = bind(h("h2"), "libLockedTitle");
   const lockBody = h("p", { class: "setting-note" });
-  const unlock = h("button", { type: "button", class: "access-action lib-unlock" }, icon("fingerprint"), bind(h("span"), "libUnlock"));
+  // The button says Touch ID only where the system offers it; otherwise it asks for the account password and says "Abrir".
+  const unlockWord = h("span");
+  const unlock = h("button", { type: "button", class: "access-action lib-unlock" }, icon("fingerprint"), unlockWord);
+  const lockEncrypted = bind(h("p", { class: "setting-note lib-lock-encrypted" }), "libLockedEncrypted");
   const phrase = h("textarea", { class: "field lib-phrase", rows: "3", autocomplete: "off", spellcheck: "false", "aria-label": t("libRecoverPlaceholder") });
   track(() => {
     phrase.placeholder = t("libRecoverPlaceholder");
@@ -127,7 +130,7 @@ export function mountLibrary(host: Host) {
   });
   const recover = h("button", { type: "button", class: "access-action outline lib-unlock" }, icon("key-round"), bind(h("span"), "libRecover"));
   const lockError = h("p", { class: "setting-note lib-lock-error", role: "alert", hidden: true });
-  const lockScreen = h("div", { class: "meetings-state lib-lock", hidden: true }, icon("lock"), lockTitle, lockBody, unlock, phrase, recover, lockError);
+  const lockScreen = h("div", { class: "meetings-state lib-lock", hidden: true }, icon("lock"), lockTitle, lockBody, unlock, phrase, recover, lockError, lockEncrypted);
   unlock.addEventListener("click", () => {
     attempt(() => desktop.unlockMeetings());
   });
@@ -174,10 +177,11 @@ export function mountLibrary(host: Host) {
   const foldersHead = h("h3", { class: "lib-head", "data-drop": "root" }, bind(h("span"), "libFolders"));
   const foldersBox = h("div", { class: "lib-tree", role: "tree" });
   const tagsBox = h("div", { class: "lib-tags" });
+  const tagsHead = bind(h("h3", { class: "lib-head" }), "libTags");
   // What the column is told about the vault or the summaries: `meetings.ts` puts its notices here, in the pane they concern.
   const notices = h("div", { class: "lib-notices" });
   const column = h("aside", { class: "lib-column", id: "lib-column" }, tools, notices,
-    h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, recentItem, tasksItem, foldersHead, foldersBox, bind(h("h3", { class: "lib-head" }), "libTags"), tagsBox));
+    h("nav", { class: "lib-nav", "aria-label": t("meetings") }, liveItem, recentItem, tasksItem, foldersHead, foldersBox, tagsHead, tagsBox));
   track(() => column.querySelector("nav")!.setAttribute("aria-label", t("meetings")));
 
   liveItem.addEventListener("click", () => go({ kind: "live" }));
@@ -348,6 +352,12 @@ export function mountLibrary(host: Host) {
       button.addEventListener("click", () => go({ kind: "tag", tag }));
       return button;
     })));
+    // With no meeting yet, the empty lists say nothing: the tags (which come from meetings) and the folders (until there is one,
+    // or the person makes one) leave the column, and the new-folder button in its tools is the way to the first folder.
+    const bare = data.meetings.length === 0;
+    const noFolders = bare && data.folders.length === 0 && !editing;
+    tagsHead.hidden = tagsBox.hidden = bare;
+    foldersHead.hidden = foldersBox.hidden = noFolders;
     markCurrent();
     host.refreshIcons();
   }
@@ -804,7 +814,7 @@ export function mountLibrary(host: Host) {
     const rows = open.map(({ item, task, index }) => {
       const check = h("button", { type: "button", class: "doc-check", role: "checkbox", "aria-checked": "false", "aria-label": t("docTaskDone") }, icon("circle"));
       const by = [task.owner, task.due, meetingTitle(item, t)].filter(Boolean).join(" · ");
-      const row = h("div", { class: "lib-task" }, check, h("span", { class: "lib-task-text" }, h("strong", {}, task.text), h("span", { class: "lib-task-by" }, by)));
+      const row = h("div", { class: "lib-task" }, tipped(check, t("docTaskDone")), h("span", { class: "lib-task-text" }, h("strong", {}, task.text), h("span", { class: "lib-task-by" }, by)));
       check.disabled = !editable;
       check.addEventListener("click", () => void toggleTask(item, index, row));
       row.querySelector(".lib-task-text")!.addEventListener("click", () => void openMeeting(item.id));
@@ -880,7 +890,9 @@ export function mountLibrary(host: Host) {
     host.live.root.hidden = shown || view.kind !== "live";
     doc.root.hidden = shown || view.kind !== "meeting";
     if (shown) {
-      setText(lockBody as HTMLElement, t(host.remote ? "libLockedRemote" : lock === "recover" ? "libRecoverBody" : "libLockedBody"));
+      const touch = state?.vault.biometrics === true;
+      setText(lockBody as HTMLElement, t(host.remote ? "libLockedRemote" : lock === "recover" ? "libRecoverBody" : touch ? "libLockedBody" : "libLockedBodyPassword"));
+      setText(unlockWord, t(touch ? "libUnlockTouchId" : "libUnlock"));
       setText(lockTitle, t(lock === "recover" ? "libRecoverTitle" : "libLockedTitle"));
       unlock.hidden = lock === "recover" || host.remote;
       phrase.hidden = recover.hidden = lock !== "recover" || host.remote;

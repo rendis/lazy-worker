@@ -82,6 +82,9 @@ pub struct Recording {
     pub browser: bool,
     /// A title that the summary proposed for the meeting, which waits for the person's yes.
     pub suggested_title: Option<String>,
+    /// The title that the person accepted or typed while the recording runs, read from the vault, so a view that
+    /// loads again still names the meeting by it. `None` while the title is the recorder's own.
+    pub title: Option<String>,
 }
 
 /// What the Meetings view reads about this device: whether it supports meetings and why not, whether detection is
@@ -242,7 +245,7 @@ impl Meetings {
 
     /// The recording that runs, with the title that its summary proposed.
     pub fn recording(&self) -> Option<Recording> {
-        self.recorder.recording().map(|recording| Recording { suggested_title: self.vault.suggested_title(&recording.id), ..recording })
+        self.recorder.recording().map(|recording| Recording { suggested_title: self.vault.suggested_title(&recording.id), title: self.vault.own_title(&recording.id), ..recording })
     }
 
     pub fn state(&self) -> State {

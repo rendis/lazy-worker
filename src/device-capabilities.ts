@@ -60,7 +60,7 @@ export function levelChoice(t: (key: Message) => string, pick: (kind: LevelKind,
     // The room of the longest word this option can show, so the width stays when its count changes.
     const room = h("span", { class: "level-room", "aria-hidden": "true" });
     // The button is the option of the group and carries its own tip, which says what the level allows.
-    // Custom also has a short word, its count alone, for a row without room for the words (`data-compact="all"`).
+    // Custom also has a short word, its count alone, for a row without room for the words (`data-compact="level"` and `"all"`).
     const short = h("span");
     const shortRoom = h("span", { class: "level-room", "aria-hidden": "true" });
     const button = h("button", { type: "button", class: "tip", "aria-pressed": "false" }, icon(item.icon),

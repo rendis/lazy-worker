@@ -114,8 +114,6 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const windowTip = h("span", { class: "tip", "data-tip-text": "liveShowWindow" }, windowButton);
   mark.root.classList.add("live-mark");
   const capsule = h("div", { class: "live-capsule", hidden: true }, title, h("span", { class: "live-actions" }, pauseTip, withTip(mark.root, "liveMark"), windowTip));
-  /** The title that the person accepted or typed while the recording runs: the vault has it, the recording does not carry it. */
-  let liveTitle: string | null = null;
 
   // The title that the summary proposes: the person accepts it or edits it. It never changes the title by itself.
   const suggestText = h("span", { class: "live-suggest-text" });
@@ -131,7 +129,6 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const settle = (value: string) => {
     if (!model.meeting) return;
     settledTitle = model.recording?.suggestedTitle ?? null;
-    liveTitle = value;
     editingTitle = false;
     bridge.setTitle(model.meeting, value).then(() => poll()).catch((error: unknown) => host.fail(error));
     render();
@@ -313,7 +310,8 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
     setText(timer, clock(seconds()));
     // The header says which meeting this is and what it listens to; the capsule says it runs.
     host.headline?.({
-      title: meetingTitle({ title: liveTitle ?? "", titleAuto: liveTitle === null, app: recording?.app ?? null }, t),
+      // The title is the vault's: one the person accepted or typed, else the recorder's "program and time".
+      title: meetingTitle({ title: recording?.title ?? "", titleAuto: !recording?.title, app: recording?.app ?? null }, t),
       source: [appName(recording?.app) ?? t("liveFollowingAll"), recording?.input ? fill(t("liveMicrophone"), { name: recording.input }) : ""].filter(Boolean).join(" · "),
     });
     root.dataset.paused = String(!!recording?.paused);
@@ -450,7 +448,6 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
       root.hidden = !on;
       capsule.hidden = !on;
       if (on) {
-        liveTitle = null;
         await begin();
         host.refreshIcons();
       } else {

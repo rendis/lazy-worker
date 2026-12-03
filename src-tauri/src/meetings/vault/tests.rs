@@ -114,7 +114,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[test]
 fn a_locked_vault_answers_locked_and_opens_only_after_the_person_proves_themselves() {
     let f = Fixture::new("lock");
-    assert_eq!(f.vault.state(), VaultState { exists: false, locked: true, recovery: false, damaged: false });
+    assert_eq!(f.vault.state(), VaultState { exists: false, locked: true, recovery: false, damaged: false, biometrics: false });
     assert_eq!(f.vault.list(&Filter::default()).unwrap_err(), LOCKED);
 
     *f.verification.answer.lock().unwrap() = Err(VERIFY_DENIED);
@@ -124,7 +124,7 @@ fn a_locked_vault_answers_locked_and_opens_only_after_the_person_proves_themselv
     *f.verification.answer.lock().unwrap() = Ok(());
     f.vault.unlock(true).unwrap();
     assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
-    assert_eq!(f.vault.state(), VaultState { exists: true, locked: false, recovery: false, damaged: false });
+    assert_eq!(f.vault.state(), VaultState { exists: true, locked: false, recovery: false, damaged: false, biometrics: false });
     // An open vault does not ask again.
     f.vault.unlock(true).unwrap();
     assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
@@ -998,4 +998,14 @@ fn a_lost_recovery_item_stops_a_new_file_instead_of_dropping_the_phrase() {
     f.vault.delete(&other).unwrap();
     assert!(f.vault.state().recovery);
     assert_eq!(f.vault.read(&kept).unwrap().item.title, "kept");
+}
+
+#[test]
+fn the_title_a_person_accepts_is_read_back_while_the_recording_runs() {
+    let f = Fixture::new("own-title");
+    f.vault.unlock(false).unwrap();
+    let id = f.vault.create_meeting(Meta { title: "Zoom 10:00".into(), title_auto: true, suggested_title: Some("Launch plan".into()), started_at: 100, ..Meta::default() }).unwrap();
+    assert_eq!((f.vault.own_title(&id), f.vault.suggested_title(&id)), (None, Some("Launch plan".to_string())));
+    f.vault.update(&id, &Change { title: Some("Launch plan".into()), ..Change::default() }).unwrap();
+    assert_eq!((f.vault.own_title(&id), f.vault.suggested_title(&id)), (Some("Launch plan".to_string()), None));
 }

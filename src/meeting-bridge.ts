@@ -109,9 +109,9 @@ function previewBridge(options: PreviewOptions): Bridge {
     if (options.recording) {
       const outside = await options.recording();
       if (!outside) return null;
-      return { ...outside, id: meeting, paused: paused !== null, suggestedTitle, warning: outside.warning ?? query.get("warning") };
+      return { ...outside, id: meeting, paused: paused !== null, suggestedTitle, title: ownTitle, warning: outside.warning ?? query.get("warning") };
     }
-    return ended ? null : { id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle };
+    return ended ? null : { id: meeting, seconds: Math.floor(seconds()), paused: paused !== null, warning: query.get("warning"), suggestedTitle, title: ownTitle };
   };
   const sent = new Set<number>();
   const sentFormatted = new Set<number>();
@@ -121,6 +121,8 @@ function previewBridge(options: PreviewOptions): Bridge {
   const screenState = query.get("screen");
   const screen: LiveScreen = screenState === "denied" || screenState === "searching" || screenState === "off" ? { state: screenState } : { state: "following", app: "teams" };
   let titleSettled = false;
+  /** The title that was accepted: the app reads it from the vault, so it outlives a reload of the view. */
+  let ownTitle: string | null = null;
   /** Someone shares a slide at 12 s of the sample. */
   const slide = { id: 1, atMs: 12_000, mime: "image/webp", width: 640, height: 360 };
   let slideSent = false;
@@ -205,8 +207,9 @@ function previewBridge(options: PreviewOptions): Bridge {
     async show() {},
     async openAudioSettings() {},
     async openPrivacy() {},
-    async setTitle() {
+    async setTitle(_meeting, title) {
       titleSettled = true;
+      ownTitle = title;
     },
     async setWindow(change) {
       frame = { ...frame, ...change };

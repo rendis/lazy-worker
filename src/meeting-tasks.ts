@@ -42,7 +42,7 @@ export function mountTasks(host: Host) {
     const marker = task.sources.length > 0 || task.unsourced
       ? h("sup", { class: "source-marker", "data-sources": task.sources.join(","), ...(task.sources.length === 0 ? { "data-unsourced": "" } : {}) }, task.sources.length > 0 ? String(task.sources.length) : "?")
       : false;
-    const item = h("li", { class: "doc-task", "data-done": String(task.done) }, check, text, owner, due, marker || undefined, tipped(remove, t("docTaskRemove")), (task.sources.length > 0 ? host.strip?.(task.sources) : undefined) ?? undefined);
+    const item = h("li", { class: "doc-task", "data-done": String(task.done) }, tipped(check, t("docTaskDone")), text, owner, due, marker || undefined, tipped(remove, t("docTaskRemove")), (task.sources.length > 0 ? host.strip?.(task.sources) : undefined) ?? undefined);
 
     check.addEventListener("click", () => {
       task.done = !task.done;

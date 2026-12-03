@@ -45,6 +45,16 @@ impl BuiltIn {
         }
     }
 
+    /// The official page that says how to install it. Fixed here: a request names the client, never an address.
+    pub fn install_page(self) -> &'static str {
+        match self {
+            Self::ClaudeApp => "https://claude.ai/download",
+            Self::ClaudeCode => "https://claude.com/product/claude-code",
+            Self::CodexApp => "https://openai.com/codex",
+            Self::CodexCode => "https://developers.openai.com/codex/cli",
+        }
+    }
+
     /// The command it runs. Keep it equal to `src/proxy.ts`.
     pub fn command(self) -> &'static str {
         match self {
