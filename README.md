@@ -141,7 +141,7 @@ This is the full list for each tool. The [user guide](docs/user-guide.md) shows 
 See the [user guide](docs/user-guide.md#devices) for the steps.
 
 - Turns on remote access with one button. It lets only keys log in over SSH, and nothing is reachable before that. Turning it off keeps the paired devices, which cannot connect until it is on again.
-- Pairs two devices with a 6-digit code that works once. The code is never sent over the network. Allow control lets another device control this one, and Connect a device controls another one.
+- Pairs two devices with a 6-digit code that works once. The code is never sent over the network. “Let another device control this one” lets another device control this one, and Connect a device controls another one.
 - Gives each device one access level: Full control, Custom (a list you choose, by part of the app), or Paired only. Screen, Files, and Shell stay apart, turned on only at the device.
 - Opens a window for another device. Every request runs there, and that device checks it.
 - Shows whether each device is online, checks again every few seconds, and has a button to check one now. It says when a device removed this one or turned its remote access off.

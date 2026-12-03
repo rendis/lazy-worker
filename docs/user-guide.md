@@ -35,7 +35,9 @@ Use the wind-up key in the menu bar to open the panel, start the selected tools,
 Enable **Quick start** from a module header or its row in Home. Both share the same saved selection. **Start selected** starts the selected tools that are off, and **Stop selected** stops the selected tools that are running. Home shows both actions when the selection has a mix of states. Use a row’s power button to start or stop that tool directly. The AI Proxy Server row opens the server. Running sessions keep their original start time. Each module shows a session timer in its header. Quick start selections persist when the app closes or the device restarts.
 
 
-In **Settings**, turn on **Open Lazy Worker at login** to open the installed app when you sign in to macOS, including after a restart. Turn on **Run Quick start when the app opens** to start the selected tools with their saved settings each time Lazy Worker starts. Both options default to off and can be used independently.
+**Settings** is one column of sections: **General** (language, appearance, and what happens at login), **Notifications**, **Privacy**, and **About**. A section that waits for you, such as a missing permission or an update, shows a dot beside its name. Language and appearance are menus; **Automatic** follows this device.
+
+In **Settings**, turn on **Open Lazy Worker at login** to open the installed app when you sign in to macOS, including after a restart. Turn on **When Lazy Worker opens, start my marked tools** to start the selected tools with their saved settings each time Lazy Worker starts. Both options default to off and can be used independently.
 
 ## Awake
 
@@ -224,9 +226,11 @@ With a cloud engine, the text of the meeting goes to that provider. Under **Conn
 
 Devices lets you control one device from another. It is not a tool, so it has no power button. Use it to start a tool, open an application, or run a saved action on a device that is not in front of you. Both devices need Lazy Worker. They talk over SSH, the secure connection that macOS already has. Every device decides what the other one may do.
 
-Open **Devices** in the sidebar. **This device** comes first. The devices you control from here follow it. One device is open at a time. Select a device to open it.
+Open **Devices** in the sidebar. **This device** is a card of its own at the top: its second line says whether remote access is on and how many devices can control it. The devices you control from here follow, under **Devices you control**. One device is open at a time. Select a device to open it.
 
-Each open device has tabs on one line. **This device** has **Access** (remote access, pairing, and **Cut all access**), **Permissions**, **Actions**, and **Log**. In **Permissions**, each device has one line: its access level (**Full control**, **Custom**, or **Paired only**), then **Screen**, **Files**, and **Shell**. See [What a device may do](#what-a-device-may-do). A provider server that is off is used by nobody, here or on another device, until someone turns it on. The tab holds five rows before it scrolls. Hover a level or a chip to read what it allows. A device that you control has **Tools**, **Applications**, **Actions**, **Connect**, and **Share**. In **Share**, you see that this device shares everything that is on with the device, and under **Customize** you can keep something from it, as described under [Proxy](#share-with-the-computers-you-control). A small badge after the name of a tab shows its state, for example **1/3** tools on, the number of applications that are open, the number of actions, or a green dot when a way into the device is on. Every tab of a device has the same height: the tabs of a device that you control hold four rows. A tab with more rows than fit scrolls inside. The title of the view, **Allow control**, and **Connect a device** stay at the top while the devices scroll. **Applications** lists your pinned applications first, then the ones you opened last from here, and a count that opens the rest. **Actions** has a search field. **Connect** lists the ways into the device: a terminal, the screen, and files. Use the arrow keys, **Home**, and **End** to move between tabs. Each device remembers its last tab.
+The row of a device you control shows whether it is online, a count of new mailbox items, and **Open**, which opens its window. **Open** is off while the device is offline, and its tip says why. An open device shows **Check this device now**, **Mailbox**, and **Forget this device** above its tabs. A device that refused this one cannot open, so these two show on its row: **Check this device now** and **Forget this device**.
+
+Each open device has tabs on one line. **This device** has **Access** (remote access, pairing, and **Cut all access**), **Permissions**, **Actions**, and **Log**. In **Permissions**, each device has one line: its access level (**Full control**, **Custom**, or **Paired only**), then **Screen**, **Files**, and **Shell**. See [What a device may do](#what-a-device-may-do). A provider server that is off is used by nobody, here or on another device, until someone turns it on. The tab holds five rows before it scrolls. Hover a level or a chip to read what it allows. A device that you control has **Tools**, **Applications**, **Actions**, **Connect**, and **Share**. In **Share**, you see that this device shares everything that is on with the device, and under **Customize** you can keep something from it, as described under [Proxy](#share-with-the-computers-you-control). A small badge after the name of a tab shows its state, for example **1/3** tools on, the number of applications that are open, the number of actions, or a green dot when a way into the device is on. Every tab of a device has the same height: the tabs of a device that you control hold four rows. A tab with more rows than fit scrolls inside. The title of the view, **Let another device control this one**, and **Connect a device** stay at the top while the devices scroll. **Applications** lists your pinned applications first, then the ones you opened last from here, and a count that opens the rest. **Actions** has a search field. **Connect** lists the ways into the device: a terminal, the screen, and files. Use the arrow keys, **Home**, and **End** to move between tabs. Each device remembers its last tab.
 
 Each device you control shows if it is online. Lazy Worker checks every few seconds while Devices is open, and when you come back to the window. Select **Check this device now** (the circular arrow) to check at once and read its state again.
 
@@ -243,13 +247,13 @@ If macOS does not let Lazy Worker turn it on, a guide opens. Follow its steps: s
 
 To turn it off, select **Turn off remote access** and confirm in the row. macOS asks for your administrator password again, because only an administrator can change the system's remote login, in either direction. The devices that control this one cannot connect until you turn it on again. Permissions says so, with a button to turn it on, and its rows stay locked until then. Lazy Worker keeps its key-only setting, so remote login is protected again whenever it is back on.
 
-If you select **Allow control** before remote access is on, Lazy Worker takes you to **Access** and puts the focus on **Turn on remote access**. Once it is on, the pairing window opens by itself.
+If you select **Let another device control this one** before remote access is on, Lazy Worker takes you to **Access** and puts the focus on **Turn on remote access**. Once it is on, the pairing window opens by itself.
 
 ### Pair a device
 
 Pairing links two devices with a code that works once. Start on the device you want to control.
 
-1. On that device, open **Devices** and select **Allow control** at the top. **Access** of this device shows how many devices are paired. The pairing window opens at once for 10 minutes. **Access** then says **Waiting for a device** with the time left, and **Allow control** becomes **Show code**. The device shows a 6-digit code, the user name to enter, and the address to reach it.
+1. On that device, open **Devices** and select **Let another device control this one** at the top. **Access** of this device shows how many devices are paired. The pairing window opens at once for 10 minutes. **Access** then says **Waiting for a device** with the time left, and **Let another device control this one** becomes **Show code**. The device shows a 6-digit code, the user name to enter, and the address to reach it.
 2. Under the code, you see what the new device may do: an access level, and **Screen**. The level starts at **Custom**, with what the tools need: see and set the tools, Awake, Shared internet, the AI servers, and the hub. **Screen** starts off. You can change both while the code waits. The device that pairs gets your last choice. Shell and files are never part of pairing. You turn them on later, at this device.
 3. On the other device, open **Devices** and select **Connect a device** at the top.
 4. Choose the device in the list. The list shows the devices with an open pairing window first. Other devices on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device the list does not show, for example `studio.local` or `192.168.1.30`. Add `:port` if the port is not 22.
@@ -286,7 +290,7 @@ Some settings stay with the person at the device, even with **Full control**. Ex
 
 ### Use the remote window
 
-Select **Open interface** next to a device. A window of Lazy Worker opens for that device. A banner at the top names it.
+Select **Open** on the row of a device. A window of Lazy Worker opens for that device. A banner at the top names it.
 
 - Every action in the window runs on that device, and that device checks it.
 - The banner turns amber when the link is down. The window connects again by itself.
@@ -369,7 +373,7 @@ To share a screen, do this on the device that is shared:
 
 The row then says **Open to your network, protected by this account's password**. It also offers the next step. With one device that controls this one, select **Allow <name> to open it** to turn on its **Screen** permission. With more, select **Choose who may open it** to see them in **Permissions**, and turn on **Screen** for each one you want. If macOS does not let Lazy Worker turn it on, a guide opens with the steps: select **Open Sharing settings**, turn on **Screen Sharing**, and make sure your user is allowed. macOS may ask for your password there. The guide has no picture yet.
 
-To open the screen of a device you control, once it allowed **Screen**, select the screen button on its row in **Devices**, or **Open screen** on the **Screen** row of its **Connect** tab. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own device (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
+To open the screen of a device you control, once it allowed **Screen**, open it in **Devices** and select **Open screen** on the **Screen** row of its **Connect** tab. The button works only while the row says that screen sharing is on. Screen Sharing opens, and macOS asks for the password of the account. The screen travels inside the encrypted SSH connection between the two devices, so Screen Sharing connects to an address on your own device (`127.0.0.1` and a port) and never straight to the other device. The other device checks **Control** and **Screen** on every connection. Lazy Worker closes the way in a short time after you close the screen, and at once when the device loses either permission.
 
 ### Mailbox
 
@@ -420,7 +424,7 @@ The log keeps security events apart from the rest: pairing, removing a device, s
 - **Cannot reach the device.** Check that the device is on and awake. Check that your firewall lets port 22 through. Lazy Worker accepts connections only from private networks and link-local addresses.
 - **A device says “Removed this device”.** Someone removed this device on that device. The device closes and cannot open. Forget it here, which is done at once, or pair again.
 - **A device says “Remote access off there”.** That device is on the network, but its remote access is off. The device closes until it is on again. Turn it on there.
-- **That device shows no code now.** On it, select **Allow control**, and try again within 10 minutes.
+- **That device shows no code now.** On it, select **Let another device control this one**, and try again within 10 minutes.
 
 ## Security
 

@@ -374,7 +374,7 @@ export function mountTools(): void {
   mountViewHeader("tools", { title: "home", description: "homeDescription", actions: document.getElementById("home-record")! });
   mountViewHeader("devices", { title: "devices", description: "devicesDescription", actions: document.getElementById("devices-actions")! })
     .classList.add("devices-header");
-  mountViewHeader("settings", { title: "settings" });
+  mountViewHeader("settings", { title: "settings", description: "settingsDescription" });
 
   const views = document.querySelectorAll<HTMLElement>("[data-module-view]");
   const links = document.querySelectorAll<HTMLButtonElement>(".sidebar [data-view]");
