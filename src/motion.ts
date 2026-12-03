@@ -7,10 +7,39 @@
 export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 export const easing = "cubic-bezier(.22, .7, .36, 1)";
 /** Milliseconds. `fadeOut` and `fadeIn` swap content, and `move` slides or opens it. */
-export const durations = { fadeOut: 110, fadeIn: 180, move: 240 } as const;
+export const durations = { fadeOut: 150, fadeIn: 260, move: 300 } as const;
 export const outTiming = { duration: durations.fadeOut, easing: "ease-in" };
 export const inTiming = { duration: durations.fadeIn, easing };
 export const moveTiming = { duration: durations.move, easing };
+
+/** Milliseconds of a change of the whole page, such as its language: slow enough to read as one calm dissolve. */
+export const swapDuration = 460;
+
+/**
+ * Applies a change that rewrites the whole page, such as a new language, as one crossfade: the old words dissolve
+ * into the new ones while the lines that wrap differently settle, so nothing jumps. WebKit with view transitions
+ * (macOS 15 and later) blends a snapshot of the page before with the page after. An older WebKit fades the page out
+ * and back in. Reduced motion applies it at once.
+ */
+export function swapPage(apply: () => void): void {
+  const doc = document as Document & { startViewTransition?: (update: () => void) => unknown };
+  if (reducedMotion.matches) { apply(); return; }
+  if (doc.startViewTransition) { doc.startViewTransition(apply); return; }
+  const page = document.body;
+  const half = { duration: swapDuration / 2, easing };
+  const out = page.animate([{ opacity: 1 }, { opacity: 0 }], { ...half, easing: "ease-in", fill: "forwards" });
+  let done = false;
+  const finish = (): void => {
+    if (done) return;
+    done = true;
+    apply();
+    page.animate([{ opacity: 0 }, { opacity: 1 }], half);
+    out.cancel();
+  };
+  void out.finished.then(finish, finish);
+  // A hidden window can pause animations; the change must still happen.
+  window.setTimeout(finish, swapDuration);
+}
 
 /** A node that is not shown cannot animate: it is out of the document, or inside something that is hidden. */
 export function still(node: HTMLElement): boolean {

@@ -1,6 +1,7 @@
 import type { ActivityAccessibility } from "./desktop";
 import type { Message } from "./messages";
 import { setCollapse } from "./dom";
+import { fadeText, inTiming, outTiming, still, swap } from "./motion";
 import { tools } from "./modules";
 
 // The first-run setup. Each control drives the control of the same setting in Settings,
@@ -86,9 +87,12 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
 
   function render(): void {
     const last = index === steps.length - 1;
-    nextLabel.textContent = translate(last ? "onboardingFinish" : "continue");
-    back.style.visibility = index === 0 ? "hidden" : "";
-    skip.style.visibility = last ? "hidden" : "";
+    fadeText(nextLabel, translate(last ? "onboardingFinish" : "continue"));
+    // Back and Skip keep their place and fade, so the footer never moves.
+    back.toggleAttribute("data-gone", index === 0);
+    skip.toggleAttribute("data-gone", last);
+    back.inert = index === 0;
+    skip.inert = last;
     progress.setAttribute("aria-label",
       translate("onboardingProgress").replace("{n}", String(index + 1)).replace("{total}", String(steps.length)));
     [...progress.children].forEach((dot, position) => dot.toggleAttribute("data-current", position === index));
@@ -103,7 +107,8 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     root.dataset.direction = position < index ? "back" : "forward";
     index = position;
     root.dataset.step = steps[index].dataset.step;
-    steps.forEach((step, at) => { step.hidden = at !== index; });
+    // The step that leaves fades out first, then the new one comes in.
+    swap([steps[index]], steps.filter((_, at) => at !== index));
     render();
     for (const clip of clips) {
       if (steps[index].contains(clip)) void clip.play().catch(() => {});
@@ -114,6 +119,20 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
 
   function close(): void {
     steps.forEach(leave);
+    // The guide fades out, then the panel fades in under it.
+    if (!still(root)) {
+      const out = root.animate([{ opacity: 1 }, { opacity: 0 }], { ...outTiming, fill: "forwards" });
+      const finish = (): void => { out.cancel(); closed(); workspace.animate([{ opacity: 0 }, { opacity: 1 }], inTiming); };
+      let done = false;
+      const once = (): void => { if (!done) { done = true; finish(); } };
+      void out.finished.then(once, once);
+      window.setTimeout(once, outTiming.duration + 60);
+      return;
+    }
+    closed();
+  }
+
+  function closed(): void {
     root.hidden = true;
     delete workspace.dataset.onboarding;
     delete document.documentElement.dataset.onboarding;
