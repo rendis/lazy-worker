@@ -2293,11 +2293,22 @@ fn a_shell_passes_through_the_app_and_the_program_exits_with_its_code() {
     // SAFETY: `getpid` takes no arguments.
     let app = unsafe { libc::getpid() };
     let processes = crate::platform::system().processes;
-    let ssh: Vec<i32> = children_of(app).into_iter().filter(|&pid| processes.program(crate::platform::ProcessId(pid as u32)).is_some_and(|path| path == Path::new(SSH))).collect();
-    assert!(!ssh.is_empty(), "the app runs the ssh of the shell");
-    for pid in ssh {
-        let args = processes.arguments(crate::platform::ProcessId(pid as u32)).unwrap();
+    // The tests share this process, so the ssh children of other tests show here too: keep the
+    // ones of this rig, which name their host file under its folder, and skip one that ended meanwhile.
+    let mut ssh = Vec::new();
+    for pid in children_of(app) {
+        let id = crate::platform::ProcessId(pid as u32);
+        if processes.program(id).is_none_or(|path| path != Path::new(SSH)) {
+            continue;
+        }
+        let Some(args) = processes.arguments(id) else { continue };
         let args: Vec<String> = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        if args.iter().any(|arg| Path::new(arg).starts_with(&rig.base)) {
+            ssh.push(args);
+        }
+    }
+    assert!(!ssh.is_empty(), "the app runs the ssh of the shell");
+    for args in ssh {
         assert_eq!(args.last().map(String::as_str), Some("lw"), "{args:?}");
         // The one path is the host file, under the app's folder, which may hold the account's name.
         let words = args.iter().filter(|arg| !arg.starts_with('/'));
