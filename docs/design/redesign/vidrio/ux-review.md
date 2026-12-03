@@ -44,8 +44,8 @@ A review by a UI/UX agent of the app after block 1 (glass base, sidebar, Inicio)
 
 ## Ajustes (block 5)
 
-- A maximum width of about 640 px, left-aligned, rows grouped as in System Settings, instead of a full-height card that is mostly empty.
-- With three rows in General, four large tabs are too much: stacked sections with headings, or a list at the left and the content at the right. Keep the pending dot if tabs stay.
+- As in the reference (`capturas/dark-ajustes-reu.png`): a tab bar as wide as its words over one full-width pane of rows parted by hairlines. No column cap, no heading over a card, no box inside the pane. A section that waits carries the pending dot on its tab.
+- Every view takes the full width of the window from one left edge; empty margins read as dead space.
 - Language and Appearance as menus. "Sistema" reads "Automático (según tu equipo)".
 - "Ejecutar Inicio rápido al abrir la app" reads "Al abrir Lazy Worker, iniciar mis herramientas marcadas".
 - A one-line description, as every view.

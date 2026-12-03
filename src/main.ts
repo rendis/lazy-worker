@@ -20,8 +20,8 @@ import {
 } from "./desktop";
 import { messages, type Language, type Message } from "./messages";
 import { setAttribute, setCollapse, setText } from "./dom";
-import { mountGlide } from "./glide";
 import { mountSegments } from "./segments";
+import { tabset } from "./tabs";
 import { mountSidebar } from "./sidebar";
 import { mountTools, tools, updateQuickStartMode, updateToolStatus, type ToolId } from "./modules";
 import { mountHome } from "./home";
@@ -59,7 +59,6 @@ const windowButtons = desktop.onWindowButtons(({ center, end }) => {
   document.documentElement.style.setProperty("--window-buttons-end", `${end}px`);
 }).catch(() => {});
 const translateSidebar = mountSidebar();
-mountGlide();
 mountSegments();
 mountTools();
 const home = mountHome(() => renderIcons());
@@ -135,14 +134,9 @@ const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-pla
 /** Language and Appearance in Settings are menus. The setup guide keeps its own choices (`[data-language]`, `[data-theme-choice]`). */
 const languageSelect = element<HTMLSelectElement>("language-select");
 const themeSelect = element<HTMLSelectElement>("theme-select");
-/**
- * Settings is one column of sections. A section whose content waits for the person carries a dot and a short word in
- * its heading, which fades in and out.
- */
+/** A section of Settings whose content waits for the person carries the pending dot on its tab, with its word for assistive technology. */
 function sectionPending(id: "privacy" | "about", text: string): void {
-  const badge = element(`settings-pending-${id}`);
-  if (text) setText(badge, text);
-  setHidden(badge, !text);
+  settingsTabs.summary(id, text, text ? "pending" : false);
 }
 
 const translated = document.querySelectorAll<HTMLElement>("[data-text]");
@@ -244,6 +238,20 @@ function translate(key: Message): string {
   // In a window that controls a device, `{name}` is that device. No other text has one there.
   return remote ? text.split("{name}").join(remoteName) : text;
 }
+
+/** Settings is a tab bar over one pane of rows per section. A local-only section, hidden in a window that controls another device, gets no tab. */
+const settingsTabs = tabset({
+  id: "settings", label: translate("settings"), translate, natural: true, summaries: true, className: "settings-tabs",
+  tabs: [
+    { id: "general", title: "settingsGeneral", panel: element("settings-panel-general") },
+    { id: "notifications", title: "notifications", panel: element("settings-panel-notifications") },
+    { id: "privacy", title: "settingsPrivacy", panel: element("settings-panel-privacy") },
+    { id: "about", title: "settingsAbout", panel: element("settings-panel-about") },
+  ],
+});
+// Each tab is as wide as its words, and the pill follows the chosen one.
+settingsTabs.bar.toggleAttribute("data-fit", true);
+settingsPreferences.prepend(settingsTabs.bar, settingsTabs.panels);
 
 function errorMessage(error: unknown, fallback: Message): Message {
   if (remote && isLinkError(error)) return "remoteLost";
@@ -366,7 +374,7 @@ function openRoute(route: string): void {
   }
   if (!/^[a-z]+$/.test(route)) return;
   // Only an update sends people to Settings, and its section is under About.
-  if (route === "settings") window.setTimeout(() => element("settings-heading-about").scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 400);
+  if (route === "settings") settingsTabs.select("about");
   document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
 }
 if (!remote) {
@@ -813,6 +821,8 @@ function renderPreferences(previous?: Preferences): void {
     renderedLanguage = language;
     document.documentElement.lang = language;
     translated.forEach(node => setText(node, translate(node.dataset.text as Message)));
+    settingsTabs.retranslate();
+    setAttribute(settingsTabs.bar, "aria-label", translate("settings"));
     accessibleLabels.forEach(node => setAttribute(node, "aria-label", translate(node.dataset.label as Message)));
     translatedTips.forEach(node => {
       const tip = translate(node.dataset.tipText as Message);
