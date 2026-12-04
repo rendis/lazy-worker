@@ -301,7 +301,7 @@
 /* A control that shares a line with others fades and gives up its room over a short time, so the others glide. A hidden one
    clips itself and takes no input. */
 .meetings-slot { max-width: 420px; opacity: 1; transition: max-width var(--selection-duration) var(--selection-easing), opacity var(--motion-fade-in) ease; }
-.meetings-slot[data-hidden] { max-width: 0; overflow: hidden; opacity: 0; pointer-events: none; margin-inline: -6px; transition-duration: var(--selection-duration), var(--motion-fade-out); }
+.meetings-slot[data-hidden] { max-width: 0; overflow: hidden; opacity: 0; pointer-events: none; margin-inline: -6px; padding-inline: 0; border-inline-width: 0; transition-duration: var(--selection-duration), var(--motion-fade-out); }
 
 /* An engine: a plan, a provider of Proxy, or the row that adds one. */
 .meetings-add-row { width: 100%; border-top: 0; border-inline: 0; border-radius: 0; background: transparent; color: inherit; text-align: start; }
@@ -381,9 +381,14 @@
 .primer-step[aria-current="step"] { color: var(--text); font-weight: 650; }
 .primer-step[aria-current="step"] .primer-number { border-color: var(--choice); background: var(--choice); color: var(--choice-ink); }
 .primer-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.primer-pages { display: grid; min-height: 0; overflow: hidden auto; transition: height var(--motion-move) var(--selection-easing); }
-.primer-page { grid-area: 1 / 1; align-self: start; display: flex; flex-direction: column; gap: 6px; min-width: 0; animation: onboarding-forward .26s var(--selection-easing); }
-.primer-window[data-direction="back"] .primer-page { animation-name: onboarding-back; }
+/* Every step stays in the one cell of the grid, a hidden one unseen, so the window keeps the height of the tallest step
+   and a step change only changes what shows. A step that shows slides in as it is shown. */
+.primer-pages { display: grid; min-height: 0; overflow: hidden auto; }
+.primer-page { grid-area: 1 / 1; align-self: start; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.primer-page[hidden] { display: flex !important; visibility: hidden; pointer-events: none; }
+.primer-page:not([hidden]) { animation: onboarding-forward .26s var(--selection-easing); }
+.primer-window[data-direction="back"] .primer-page:not([hidden]) { animation-name: onboarding-back; }
+.primer-rows .meetings-progress .progress-bar { width: 96px; }
 .primer-window .primer-title { margin: 4px 0 0; font-family: var(--font-serif); font-size: 24px; font-weight: 500; letter-spacing: -.01em; line-height: 1.2; }
 .primer-window .primer-title:focus { outline: none; }
 .primer-line { margin: 0 0 12px; color: var(--secondary); }
@@ -418,7 +423,7 @@
 .primer-need-text { flex: 1; margin: 0; }
 .primer-page .meetings-models { border: 1px solid var(--line); border-radius: var(--radius-l); padding-inline: 14px; }
 /* The first steps only show how far each download is, so the end of a row is narrower there. */
-.primer-page .meetings-model-row .meetings-end { width: 150px; }
+.primer-page .meetings-model-row .meetings-end { width: 232px; }
 .primer-page .meetings-model-row .meetings-progress .progress-bar { width: 96px; }
 .primer-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .primer-reason { flex: 1; min-width: 0; text-align: end; transition: opacity var(--motion-fade-in) ease; }

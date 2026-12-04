@@ -5,7 +5,7 @@ import type { EnginePicker } from "./meetings-engine";
 import { mountModels } from "./meetings-models";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { only } from "../ui/motion";
-import { actionButton, iconButton, recordButton, setTone, settingRow, textBlock, tip } from "../ui/ui";
+import { actionButton, iconButton, progressBar, recordButton, setTone, settingRow, textBlock, tip } from "../ui/ui";
 import { anyIcon } from "../ui/cards";
 import { mountWindow } from "../ui/windows";
 
@@ -190,7 +190,13 @@ export function mountPrimer(host: PrimerHost) {
     }).finally(() => host.refreshIcons());
   });
   const summary = row("sparkles", "primerSummaryRow", result, trySummary);
-  const test = page("primerTestTitle", "primerTestLine", h("div", { class: "primer-rows" }, voice.root, summary.root));
+  // How far the downloads are, as a row of the step: Record and the voice test wait for them, and this row says so.
+  const downloadsBar = progressBar();
+  const downloadsPercent = h("span", { class: "meetings-percent" });
+  const downloadsProgress = h("span", { class: "meetings-progress" }, downloadsBar.root, downloadsPercent);
+  const downloadsReady = h("span", { class: "meetings-model-status", "data-status": "ready" }, icon("circle-check"), bind(h("span"), "meetingsModelReady"));
+  const downloadsRow = row("download", "primerDownloadsRow", downloadsProgress, downloadsReady);
+  const test = page("primerTestTitle", "primerTestLine", h("div", { class: "primer-rows" }, downloadsRow.root, voice.root, summary.root));
 
   const pages = [permissions, summaries, downloads, test];
 
@@ -287,14 +293,8 @@ export function mountPrimer(host: PrimerHost) {
 
   const dialog = mountWindow(shell, close);
 
-  // The window is as tall as the step it shows: the page height is measured on the page itself, and a step change (or a row
-  // that opens inside a step) moves it over a short time instead of leaving blank room under the shortest step.
-  const fit = (): void => {
-    const shownPage = pages.find(({ root }) => !root.hidden)?.root;
-    if (shownPage && shownPage.offsetHeight > 0) pagesHost.style.height = `${shownPage.offsetHeight}px`;
-  };
-  const measure = new ResizeObserver(fit);
-  for (const { root } of pages) measure.observe(root);
+  // The window keeps one height through its steps, that of the tallest: every step stays in the one cell of the grid of
+  // `.primer-pages`, a hidden one unseen (meetings.css), so a step change only changes what shows.
 
   // --- The state -----------------------------------------------------------------------------------------------------
 
@@ -347,6 +347,12 @@ export function mountPrimer(host: PrimerHost) {
     trySummary.disabled = local && state?.models.local.status !== "ready";
     setText(summary.note, t(trySummary.disabled ? "primerSummaryLocalNote" : "primerSummaryNote"));
 
+    const share = transcriptionPercent();
+    downloadsBar.set(share / 100);
+    setText(downloadsPercent, `${share}%`);
+    only([downloadsProgress, downloadsReady], modelsReady ? [downloadsReady] : [downloadsProgress]);
+    setText(downloadsRow.note, t(modelsReady ? "primerDownloadsRowReady" : "primerDownloadsRowWait"));
+
     // The foot: Continuar until the last step, then Listo and Empezar a grabar.
     const blocked: Message | null = step === 0 && !microphoneAsked() ? "primerAskFirst"
       : step === 1 && !ready ? (choice === "chatgpt" ? "primerSignInNeed" : "primerAddServiceNeed")
@@ -356,9 +362,9 @@ export function mountPrimer(host: PrimerHost) {
     // One filled button in the window: the step's own action leads while Continuar waits, then Continuar leads.
     setTone(next, blocked === null ? "primary" : "secondary");
     // The summaries step already says it in the line above, with the action that fixes it: the foot does not repeat it.
-    // On the last step the foot says how far the downloads are while Record waits for them.
-    const waiting = step === 3 && !modelsReady ? fill(t("primerRecordWait"), { percent: `${transcriptionPercent()}%` }) : "";
-    const footText = blocked !== null && step !== 1 ? t(blocked) : waiting;
+    // The last step says how far the downloads are in its own row, so its foot holds only its buttons.
+    const waiting = !modelsReady ? fill(t("primerRecordWait"), { percent: `${share}%` }) : "";
+    const footText = blocked !== null && step !== 1 ? t(blocked) : "";
     setText(reason, footText);
     reason.toggleAttribute("data-empty", footText === "");
     setText(next.querySelector("span")!, t("primerContinue"));
@@ -367,6 +373,8 @@ export function mountPrimer(host: PrimerHost) {
     const last = step === 3;
     only([done, nextTip, recordTip], last ? [done, recordTip] : [nextTip]);
     record.disabled = !modelsReady;
+    // One filled button: Listo while Record waits, then Record leads and Listo steps back.
+    setTone(done, modelsReady ? "secondary" : "primary");
     if (record.disabled) recordTip.setAttribute("data-tip", waiting);
     else recordTip.removeAttribute("data-tip");
     host.refreshIcons();
