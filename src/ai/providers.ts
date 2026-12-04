@@ -602,7 +602,8 @@ export function mountProviders(host: ProvidersHost) {
     if (loaded) shown = true;
     const before = !first && servers.some(server => !rows.has(server.id)) ? places(cards) : undefined;
     const added: HTMLElement[] = [];
-    const labels = [t("quickStart"), t("off"), t("providerOn"), host.quickStartHint(), templates.length];
+    // The Quick start hint is not part of it: main.ts sets it on every switch, so the startup setting rebuilds no card.
+    const labels = [t("quickStart"), t("off"), t("providerOn"), templates.length];
     let built = false;
     for (const server of servers) {
       const signature = JSON.stringify([server.name, server.icon, server.template, labels]);

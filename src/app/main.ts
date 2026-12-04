@@ -104,7 +104,6 @@ const toolNavButtons = document.querySelectorAll<HTMLButtonElement>(".tool-nav-b
 const sectionTabs = document.querySelectorAll<HTMLElement>("[data-section-tab]");
 const powerButtons = document.querySelectorAll<HTMLButtonElement>("[data-tool-power]");
 const includeSwitches = document.querySelectorAll<HTMLInputElement>("[data-tool-include]");
-const quickStartHints = document.querySelectorAll<HTMLElement>("[data-quick-start-hint]");
 
 // The words are looked up at each change of language, so a piece that a module builds later (a builder of `src/ui.ts`) follows it too.
 const translatedTips = () => document.querySelectorAll<HTMLElement>("[data-tip-text]");
@@ -579,7 +578,10 @@ function renderControls(): void {
     setDisabled(toggle, unavailable || !statuses[tool].supported);
     if (toggle.checked !== preferences.quickStart[tool]) toggle.checked = preferences.quickStart[tool];
   }
-  for (const hint of quickStartHints) setAttribute(hint, "data-quick-start-hint", quickStartHint());
+  // Every Quick start switch, the cards built later included, takes its hint here, so a change of the startup setting
+  // only changes this attribute and never rebuilds a card.
+  const hint = quickStartHint();
+  for (const node of document.querySelectorAll<HTMLElement>("[data-quick-start-hint]")) setAttribute(node, "data-quick-start-hint", hint);
   proxy.render(preferences.proxy, statuses.proxy.mode !== "off", loaded);
   devices.render();
   meetings.render(preferences.meetings, !unavailable, statusesKnown ? statuses.meetings.supported : undefined);
