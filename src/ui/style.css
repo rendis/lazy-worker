@@ -2049,27 +2049,81 @@ label.settings-title { cursor: pointer; }
 .tool-catalog > .tool-row:nth-child(n + 7) { animation-delay: 270ms; }
 @keyframes card-in { from { opacity: 0; translate: 0 10px; } }
 
-/* Inicio (src/home.ts): three numbers of today, the tools with Quick start, the devices and the recent meetings. Every
-   card is glass with a hairline edge; the badges carry the only color. The rows of one grid row share their height. */
-.home { --catalog-power-size: 34px; display: grid; gap: var(--space-m); }
-.home-card {
+/* Inicio (src/home/home.ts): a thin strip of three numbers of today, then three panes that each scroll inside
+   themselves (tools, devices, meetings), so the view takes the height of the window and never becomes a long page. Two
+   columns in a usual window (tools beside devices over meetings), three in a wide one (`data-columns` from home.ts). */
+.home { --catalog-power-size: 34px; display: flex; flex-direction: column; gap: var(--space-m); min-height: 0; }
+.home-strip { display: grid; flex: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-m); }
+.home-stat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
-  padding: 16px 18px;
+  padding: 8px 12px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-l);
+  background: var(--paper), var(--glass);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background-color var(--motion-fast) ease;
+}
+.home-stat:hover { background: var(--paper), var(--glass-strong); }
+.home-stat .home-badge { width: 28px; height: 28px; }
+.home-stat .home-badge .lucide { width: 15px; height: 15px; }
+.home-stat-value { flex: none; font-size: 20px; font-weight: 600; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.home-stat-words { display: grid; min-width: 0; font-size: var(--text-xs); line-height: 1.3; }
+.home-stat-words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-stat-foot { color: var(--secondary); }
+.home-panes {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-m);
+}
+.home-tools-pane { grid-row: 1 / 3; }
+.home-panes[data-columns="3"] { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.home-panes[data-columns="3"] .home-tools-pane { grid-row: auto; }
+.home-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px 10px;
   border: 1px solid var(--glass-edge);
   border-radius: var(--radius-xl);
   background: var(--paper), var(--glass);
   box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
 }
-[data-module-view]:not([hidden]) .home-card { animation: card-in .52s var(--selection-easing) both; }
-.home-stats .home-card:nth-child(2) { animation-delay: 45ms; }
-.home-stats .home-card:nth-child(3) { animation-delay: 90ms; }
-.home-grid .home-card { animation-delay: 135ms; }
-.home > .home-card { animation-delay: 180ms; }
-.home-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-m); }
-.home-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: var(--space-m); align-items: stretch; }
-@media (max-width: 1100px) {
-  .home-grid { grid-template-columns: minmax(0, 1fr); }
-}
+[data-module-view]:not([hidden]) :is(.home-stat, .home-pane) { animation: card-in .52s var(--selection-easing) both; }
+.home-strip .home-stat:nth-child(2) { animation-delay: 30ms; }
+.home-strip .home-stat:nth-child(3) { animation-delay: 60ms; }
+.home-panes .home-pane:nth-child(1) { animation-delay: 90ms; }
+.home-panes .home-pane:nth-child(2) { animation-delay: 135ms; }
+.home-panes .home-pane:nth-child(3) { animation-delay: 180ms; }
+.home-pane-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding-inline: 8px; }
+.home-pane-title { margin: 0; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.home-pane-actions { display: inline-flex; align-items: center; gap: 4px; }
+.home-search { flex: 0 1 260px; }
+.home-search .search-field-input { height: 30px; font-size: var(--text-s); }
+/* The list of a pane scrolls inside it; its scroll bar keeps its room, so rows never shift when it comes. */
+.home-pane-list { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; align-content: start; padding-bottom: 6px; }
+/* The filter of the tools, and of the devices' direction, under the head. */
+.home-tools-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 4px; padding-inline: 8px calc(8px + var(--scrollbar)); }
+.home-filter { min-width: 0; }
+.home-filter .count-badge { margin-inline-start: 6px; font-variant-numeric: tabular-nums; }
+.home-devices-pane .home-tools-bar { padding-inline-end: 8px; }
+.home-devices-pane .home-filter { flex: 1; }
+/* A narrow pane keeps the icons and the counts of its choices; the words go to their tips. */
+.home-filter[data-compact] button > span:not(.count-badge) { display: none; }
+/* The label of a group inside a list: its name and its count. */
+.home-group-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 10px 8px 4px; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.home-group-count { font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.home-tools-empty { padding-block: var(--space-l); }
+.home-devices-empty { padding-block: var(--space-m); }
+.home-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* The badge of a kind of thing: a round tint with its line icon. Fixed fills, because color-mix() needs Safari 16.2. */
 .home-badge {
@@ -2092,46 +2146,21 @@ label.settings-title { cursor: pointer; }
 :root[data-theme="dark"] :is([data-tone="activity"], [data-tone="caffeinate"]) { --tone: #8fd3c1; --tone-wash: rgba(47, 163, 154, .24); }
 :root[data-theme="dark"] :is([data-tone="devices"], [data-tone="proxy"]) { --tone: #c3b5ff; --tone-wash: rgba(138, 116, 232, .24); }
 
-/* A number of today. The card leads to its place. */
-.home-stat {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "label badge" "value badge" "foot foot";
-  align-items: center;
-  gap: 2px 12px;
-  padding: 14px 16px;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  transition: background-color var(--motion-fast) ease;
-}
-.home-stat:hover { background: var(--paper), var(--glass-strong); }
-.home-stat-line { display: contents; }
-.home-stat-line > span:first-child { grid-area: label; color: var(--secondary); font-size: var(--text-s); }
-.home-stat-line > .home-badge { grid-area: badge; }
-.home-stat-value { grid-area: value; font-size: 24px; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.home-stat-foot { grid-area: foot; min-height: 1.4em; color: var(--secondary); font-size: var(--text-xs); }
-
-.home-card-title { margin: 0; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
-/* A card title starts where the text of its rows starts, the same in every card. */
-.home-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding-inline: 8px; }
 .home-more { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--secondary); font-size: var(--text-xs); }
 .home-more:hover { color: var(--text); }
 .home-more .lucide { width: 14px; height: 14px; }
 .home-link { flex: none; }
 
 /* The tools: badge, name with one line, timer, Quick start, power. "Quick start" names its column once, above it. */
-.home-tools-card { display: flex; flex-direction: column; }
-.home-tools-head, .home-tool {
+.home-tool {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) var(--session-width, 9ch) 44px var(--catalog-power-size);
   align-items: center;
   gap: 12px;
   padding-inline: 8px;
 }
-.home-tools-head { margin-bottom: 4px; }
-.home-tools-head .home-card-title { grid-column: 1 / 4; }
-.home-column-label { grid-column: 4; justify-self: center; color: var(--secondary); font-size: 11px; white-space: nowrap; }
+/* Over the column of the bolts: the power and its gap are to its right. */
+.home-column-label { flex: none; width: 44px; margin-inline-end: calc(var(--catalog-power-size) + 12px); color: var(--secondary); font-size: 11px; text-align: center; white-space: nowrap; }
 .home-tools { display: grid; }
 .home-tool { position: relative; padding-block: 9px; border-radius: 12px; transition: background-color var(--motion-fast) ease; }
 .home-tool + .home-tool { box-shadow: 0 -1px 0 var(--hairline); }
@@ -2139,6 +2168,9 @@ label.settings-title { cursor: pointer; }
 .home-tool:hover + .home-tool { box-shadow: none; }
 .home-tool-link { position: absolute; inset: 0; z-index: 0; border: 0; border-radius: inherit; background: transparent; }
 .home-tool > :not(.home-tool-link, .visually-hidden) { position: relative; z-index: 1; }
+/* The part of a row under the pointer or the focus rises over the rows below, so its tip (Quick start, power) is never
+   drawn under the next row. It comes after the rule above, which would win the tie of `.catalog-switch:hover`. */
+.home-tool > :not(.home-tool-link, .visually-hidden):is(:hover, :focus-within) { z-index: 2; }
 .home-tool > .home-badge, .home-tool-name { pointer-events: none; }
 .home-tool > .session-timer { justify-self: end; }
 .home-tool > .catalog-switch { justify-self: center; }
@@ -2154,8 +2186,8 @@ label.settings-title { cursor: pointer; }
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-top: auto;
-  padding: 12px 8px 0;
+  flex: none;
+  padding: 10px 8px 0;
   border-top: 1px solid var(--hairline);
 }
 .home-quick-hint { display: grid; min-width: 0; color: var(--secondary); font-size: var(--text-xs); line-height: 1.4; }
@@ -2176,7 +2208,6 @@ label.settings-title { cursor: pointer; }
 /* While it goes, it keeps the look it had: the dim of a disabled button would flash before the fade. */
 .home-quick[data-empty] .selected-action:disabled:not([aria-hidden="true"]) ~ .selected-action-surface { opacity: 1; }
 .home-quick[data-empty] .selected-action:disabled > * { opacity: 1; }
-.home-tools { margin-bottom: 12px; }
 
 /* The one primary action of Inicio, on the title line. */
 /* The mark of a recording that has not started: an empty, dotted red ring that fills under a hover and a press. Whole
@@ -2200,8 +2231,18 @@ label.settings-title { cursor: pointer; }
   text-align: left;
   transition: background-color var(--motion-fast) ease;
 }
-.home-meeting { grid-template-columns: minmax(0, 1fr) 10em 5.5em 7em 16px; }
-.home-device { grid-template-columns: auto minmax(0, 1fr) auto; }
+/* A meeting or a device: its words on two lines, then what it holds, then where it leads. */
+.home-meeting { grid-template-columns: minmax(0, 1fr) auto 16px; }
+.home-meeting-live { grid-template-columns: auto minmax(0, 1fr); }
+.home-device { grid-template-columns: auto minmax(0, 1fr) 16px; }
+.home-meeting-text { display: grid; gap: 2px; min-width: 0; }
+.home-more-row { grid-template-columns: minmax(0, 1fr) 16px; }
+.home-device .home-badge { position: relative; width: 30px; height: 30px; }
+.home-device .home-badge > .lucide { width: 15px; height: 15px; }
+/* The direction of a device, on the corner of its tile: this one controls it, or it controls this one. */
+.home-direction { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--panel); color: var(--secondary); box-shadow: 0 0 0 1px var(--line); }
+.home-direction .lucide { width: 10px; height: 10px; }
+.home-presence[data-state="refused"]::before { background: var(--dot-pending); }
 .home-row + .home-row { box-shadow: 0 -1px 0 var(--hairline); }
 .home-row:hover { background: var(--track); box-shadow: none; }
 .home-row:hover + .home-row { box-shadow: none; }
@@ -2215,7 +2256,8 @@ label.settings-title { cursor: pointer; }
 .home-presence::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
 .home-presence[data-state="online"]::before { background: var(--online); }
 .home-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 4px 8px 8px; color: var(--secondary); font-size: var(--text-s); }
-.home-privacy { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding-top: 12px; border-top: 1px solid var(--hairline); color: var(--secondary); font-size: var(--text-xs); }
+/* The lock of the meetings pane: what is recorded stays encrypted here, said in its tip. */
+.home-privacy { margin-inline-start: auto; color: var(--secondary); }
 .home-privacy .lucide { width: 14px; height: 14px; }
 
 /* The entry of a recording, under Meetings, with its red dot. */
@@ -2226,6 +2268,24 @@ label.settings-title { cursor: pointer; }
 .tool-catalog > .tool-row .catalog-switch { grid-area: include; justify-self: start; }
 .tool-catalog > .tool-row .catalog-power { grid-area: power; }
 .tool-catalog > .tool-row > .session-timer { grid-area: timer; }
+
+/* A search field (`searchField`): a lens, the text, and the clear button. Its border shows the focus. */
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 10px 0 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--glass);
+  transition: border-color var(--motion-fast) ease;
+}
+.search-field:focus-within { border-color: var(--choice); }
+.search-field > .lucide { flex: none; width: 17px; height: 17px; color: var(--secondary); }
+.search-field-input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; background: transparent; font-size: var(--text-m); }
+.search-field-input:focus-visible { outline: none; }
+.search-field-clear { width: 26px; height: 26px; }
 
 /* A select with a chevron, such as the filters of Meetings. */
 .group-by-control { position: relative; display: block; }

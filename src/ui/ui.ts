@@ -15,6 +15,7 @@
  */
 import { disclosureTrigger, h, icon, type Child } from "./dom";
 import { messages, type Message } from "../i18n/messages";
+import { setHidden } from "./motion";
 
 export type Label = string | HTMLElement;
 type Attributes = Record<string, string | boolean | undefined>;
@@ -122,6 +123,31 @@ export function confirmInline(options: {
     options.onNo();
   });
   return { root, question, yes, no };
+}
+
+/**
+ * A search field (`.search-field`): a lens, the text, and an icon button that clears it, hidden while the text is empty.
+ * The piece only; the place that uses it filters on `input` and clears on the button and on Escape.
+ */
+export function searchField(options: { placeholder: string; clearLabel: string; class?: string }): {
+  root: HTMLLabelElement; input: HTMLInputElement; clear: HTMLElement; clearButton: HTMLButtonElement; setWords(placeholder: string, clearLabel: string): void;
+} {
+  const input = h("input", {
+    class: "search-field-input", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "200",
+    placeholder: options.placeholder, "aria-label": options.placeholder,
+  });
+  const clearControl = iconButton({ icon: "x", label: options.clearLabel, class: "search-field-clear" });
+  // The tip wrapper is what hides and shows, so a hidden button leaves no empty box in the line.
+  setHidden(clearControl.root, true);
+  const root = h("label", { class: classes("search-field", options.class) }, icon("search"), input, clearControl.root);
+  return {
+    root, input, clear: clearControl.root, clearButton: clearControl.button,
+    setWords(placeholder, clearLabel) {
+      input.placeholder = placeholder;
+      input.setAttribute("aria-label", placeholder);
+      clearControl.setLabel(clearLabel);
+    },
+  };
 }
 
 /** A tool's status in words (`.status`, with its dot): `data-mode` says off, manual or another state, and the caller sets the words. */
@@ -623,7 +649,7 @@ const SLOTS: Record<string, (slot: HTMLElement) => Node> = {
     made.button.append(...glyphs.slice(1));
     return made.root;
   },
-  infoTip: slot => infoTip({ textKey: option(slot, "text"), class: slot.className || undefined, attributes: carried(slot) }),
+  infoTip: slot => infoTip({ textKey: option(slot, "text"), glyph: option(slot, "icon"), class: slot.className || undefined, attributes: carried(slot) }),
   field: slot => textField({ class: slot.className || undefined, attributes: carried(slot) }),
   statusDot: slot => statusDot({ attributes: carried(slot) }),
   powerButton: slot => powerButton({ size: "header", attributes: carried(slot) }),

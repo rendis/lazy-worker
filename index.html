@@ -71,36 +71,44 @@
       <main>
         <!-- Inicio: what happens on this device today (src/home/home.ts). Its view keeps the id "tools", which the tool
              controls and their feedback use. -->
-        <div data-module-view="tools">
+        <div data-module-view="tools" data-view-wide>
           <!-- The one primary action of Inicio goes to the actions of its header (`mountTools`). -->
           <span data-ui="recordButton" id="home-record" data-local-only data-ui-words="homeRecord"></span>
           <section class="module-body home" aria-labelledby="tools-heading">
-            <div class="home-stats">
-              <button class="home-card home-stat" type="button" data-view="meetings">
-                <span class="home-stat-line"><span data-text="homeMeetingsToday">Meetings today</span><span class="home-badge" data-tone="meetings"><i data-lucide="calendar-days"></i></span></span>
+            <!-- Three numbers of today, in one thin strip: each leads to its place. -->
+            <div class="home-strip">
+              <button class="home-stat" type="button" data-view="meetings">
+                <span class="home-badge" data-tone="meetings"><i data-lucide="calendar-days"></i></span>
                 <strong class="home-stat-value" id="home-meetings-value">—</strong>
-                <span class="home-stat-foot" id="home-meetings-foot"></span>
+                <span class="home-stat-words"><span data-text="homeMeetingsToday">Meetings today</span><span class="home-stat-foot" id="home-meetings-foot"></span></span>
               </button>
-              <button class="home-card home-stat" type="button" data-view="meetings" data-home-tasks>
-                <span class="home-stat-line"><span data-text="homeTasks">Tasks to do</span><span class="home-badge" data-tone="pending"><i data-lucide="list-checks"></i></span></span>
+              <button class="home-stat" type="button" data-view="meetings" data-home-tasks>
+                <span class="home-badge" data-tone="pending"><i data-lucide="list-checks"></i></span>
                 <strong class="home-stat-value" id="home-tasks-value">—</strong>
-                <span class="home-stat-foot" id="home-tasks-foot"></span>
+                <span class="home-stat-words"><span data-text="homeTasks">Tasks to do</span><span class="home-stat-foot" id="home-tasks-foot"></span></span>
               </button>
-              <button class="home-card home-stat" type="button" data-view="devices" data-local-only>
-                <span class="home-stat-line"><span data-text="homeDevicesTitle">Devices online</span><span class="home-badge" data-tone="devices"><i data-lucide="monitor-smartphone"></i></span></span>
+              <button class="home-stat" type="button" data-view="devices" data-local-only>
+                <span class="home-badge" data-tone="devices"><i data-lucide="monitor-smartphone"></i></span>
                 <strong class="home-stat-value" id="home-devices-value">—</strong>
-                <span class="home-stat-foot" id="home-devices-foot"></span>
+                <span class="home-stat-words"><span data-text="homeDevicesTitle">Devices online</span><span class="home-stat-foot" id="home-devices-foot"></span></span>
               </button>
             </div>
 
-            <div class="home-grid">
-              <section class="home-card home-tools-card" aria-labelledby="home-tools-title">
-                <div class="home-tools-head">
-                  <h2 class="home-card-title" id="home-tools-title" data-text="homeTools">Your tools</h2>
+            <!-- Three panes, each scrolling inside itself, so the view never becomes a long page. -->
+            <div class="home-panes">
+              <section class="home-pane home-tools-pane" aria-labelledby="home-tools-title">
+                <div class="home-pane-head">
+                  <h2 class="home-pane-title" id="home-tools-title" data-text="homeTools">Your tools</h2>
+                  <span id="home-tools-search"></span>
+                </div>
+                <div class="home-tools-bar">
+                  <span id="home-tools-filter"></span>
                   <span class="home-column-label" data-text="quickStart" aria-hidden="true">Quick start</span>
                 </div>
                 <!-- One row for each tool, with its note or status, its timer, Quick start and power (`mountTool` in src/app/modules.ts). -->
-                <div class="home-tools" id="home-tools"></div>
+                <div class="home-pane-list">
+                  <div class="home-tools" id="home-tools"></div>
+                </div>
                 <!-- Quick start: the bulk actions when a tool is marked, and how to mark one when none is. -->
                 <div class="home-quick" id="home-quick">
                   <!-- Both lines share one place and crossfade on `data-empty`, so the foot never jumps. -->
@@ -111,23 +119,24 @@
                   <div data-ui="bulkActions" id="quick-start-actions" class="quick-start-actions"></div>
                 </div>
               </section>
-              <section class="home-card" aria-labelledby="home-devices-title" data-local-only>
-                <div class="home-card-head">
-                  <h2 class="home-card-title" id="home-devices-title" data-text="homeYourDevices">Your devices</h2>
-                  <button class="home-more" type="button" data-view="devices"><span data-text="homeSeeAllDevices">See all</span><i data-lucide="chevron-right"></i></button>
+              <section class="home-pane home-devices-pane" aria-labelledby="home-devices-title" data-local-only>
+                <div class="home-pane-head">
+                  <h2 class="home-pane-title" id="home-devices-title" data-text="homeDevicesPane">Devices</h2>
+                  <span class="home-pane-actions" id="home-devices-actions"></span>
                 </div>
-                <div class="home-list" id="home-devices"></div>
+                <div class="home-tools-bar"><span id="home-devices-side"></span></div>
+                <div class="home-pane-list home-list" id="home-devices"></div>
+              </section>
+              <section class="home-pane home-meetings-pane" aria-labelledby="home-recent-title">
+                <div class="home-pane-head">
+                  <h2 class="home-pane-title" id="home-recent-title" data-text="homeRecent">Recent meetings</h2>
+                  <!-- That what is recorded stays encrypted here is a lock with its tip, so the list keeps the room. -->
+                  <span data-ui="infoTip" class="home-privacy" data-ui-icon="lock" data-ui-text="homePrivacy"></span>
+                  <button class="home-more" type="button" data-view="meetings"><span data-text="homeSeeAll">See all</span><i data-lucide="chevron-right"></i></button>
+                </div>
+                <div class="home-pane-list home-list" id="home-meetings"></div>
               </section>
             </div>
-
-            <section class="home-card" aria-labelledby="home-recent-title">
-              <div class="home-card-head">
-                <h2 class="home-card-title" id="home-recent-title" data-text="homeRecent">Recent meetings</h2>
-                <button class="home-more" type="button" data-view="meetings"><span data-text="homeSeeAll">See all</span><i data-lucide="chevron-right"></i></button>
-              </div>
-              <div class="home-list" id="home-meetings"></div>
-              <p class="home-privacy"><i data-lucide="lock"></i><span data-text="homePrivacy">Everything you record stays encrypted on this device.</span></p>
-            </section>
           </section>
         </div>
 
