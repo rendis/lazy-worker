@@ -23,3 +23,12 @@ export function isNews(version: string, seen: string | null, current: string): b
   const sameRelease = seen !== current && compareRelease(seen, current) === 0 && compareRelease(version, current) === 0;
   return compareRelease(version, seen) > 0 || sameRelease;
 }
+
+/**
+ * The number of the beta that runs when the entry `version` is the release it leads to (`1.0.0` while `1.0.0-beta.2`
+ * runs gives 2), and null otherwise. That entry is not released yet, so What's new names the beta and shows no date.
+ */
+export function runningBeta(version: string, current: string | undefined): number | null {
+  const beta = current?.match(/-beta\.(\d+)$/);
+  return beta && compareRelease(version, current!) === 0 ? Number(beta[1]) : null;
+}

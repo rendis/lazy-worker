@@ -1809,6 +1809,9 @@ label.settings-title { cursor: pointer; }
 .changelog section:last-child { border-bottom: 0; }
 .changelog h3 { display: flex; align-items: baseline; gap: 10px; font-size: 15px; font-weight: 720; }
 .changelog time { color: var(--secondary); font-size: 12px; font-weight: 600; }
+/* The release a running beta leads to: its beta, with the flask of the Beta channel, in place of a date. */
+.changelog-beta { display: inline-flex; align-items: center; gap: 4px; align-self: center; padding: 1px 8px 1px 6px; border: 1px solid var(--line); border-radius: var(--radius-l); color: var(--secondary); font-size: 12px; font-weight: 650; }
+.changelog-beta .lucide { width: 13px; height: 13px; }
 .changelog ul { margin: 6px 0 0; padding-inline-start: 18px; }
 .changelog li { margin-top: 4px; font-size: 13.5px; line-height: 1.45; }
 .changelog li::marker { color: var(--choice); }

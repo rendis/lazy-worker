@@ -4,7 +4,7 @@ import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { collapse, disclosureTrigger, h, icon, mountDisclosure } from "../ui/dom";
-import { isNews } from "./versions";
+import { isNews, runningBeta } from "./versions";
 
 // The changes of each release, newest first. A release adds its entry here.
 // Settings lists them, and the panel shows the new ones once after an update.
@@ -30,8 +30,8 @@ export const releases: readonly Release[] = [
         tool: "proxy" },
       { en: "Devices lets you control your other Macs over an encrypted connection: their tools, files, screen, actions, and a mailbox for messages and files.",
         es: "Dispositivos te deja controlar tus otros Mac por una conexión cifrada: sus herramientas, archivos, pantalla, acciones y un buzón para mensajes y archivos." },
-      { en: "Lazy Worker updates itself. In Settings › About, choose Beta to get new features first, and go back to the stable version at any time.",
-        es: "Lazy Worker se actualiza solo. En Ajustes › Acerca de, elige Beta para recibir las novedades primero, y vuelve a la versión estable cuando quieras." },
+      { en: "Lazy Worker updates itself. In Settings › About, choose Beta to get new features first, and Stable to go back at any time.",
+        es: "Lazy Worker se actualiza solo. En Ajustes › Acerca de, elige Beta para recibir las novedades primero, y Estable para volver cuando quieras." },
     ],
   },
 ];
@@ -42,9 +42,13 @@ export function releasesSince(seen: string | null, current: string): Release[] {
 }
 
 /** The sections of `shown`, newest first, with a link to the tool a change adds. */
-function sections(shown: readonly Release[], locale: Language, translate: (message: Message) => string): HTMLElement[] {
+function sections(shown: readonly Release[], locale: Language, translate: (message: Message) => string, current?: string): HTMLElement[] {
   return shown.map(release => {
-    const day = h("time", { dateTime: release.date }, formatDay(release.date, locale));
+    // While a beta of this release runs, the release is not out yet: the beta has its flask and no date.
+    const beta = runningBeta(release.version, current);
+    const day = beta === null
+      ? h("time", { dateTime: release.date }, formatDay(release.date, locale))
+      : h("span", { class: "changelog-beta" }, icon("flask-conical"), translate("changelogBeta").replace("{n}", String(beta)));
     const changes = h("ul", {}, ...release.changes.map(change => h("li", {}, change[locale],
       ...(change.tool ? [" ", textLink({ label: translate("changelogOpenTool"), attributes: { "data-open-tool": change.tool } })] : []))));
     return h("section", {}, h("h3", {}, release.version, day), changes);
@@ -55,7 +59,7 @@ function sections(shown: readonly Release[], locale: Language, translate: (messa
  * What's new in Settings > About: the row itself opens the changes of every version in place, with no button and no
  * window. The window of `mountChangelog` stays for the news that an update brings.
  */
-function mountInlineChangelog(slot: HTMLElement, translate: (message: Message) => string, language: () => Language) {
+function mountInlineChangelog(slot: HTMLElement, translate: (message: Message) => string, language: () => Language, version: () => string | undefined) {
   const list = h("div", { class: "changelog changelog-inline" });
   const trigger = disclosureTrigger([
     h("span", { class: "settings-text" },
@@ -68,15 +72,17 @@ function mountInlineChangelog(slot: HTMLElement, translate: (message: Message) =
   panel.classList.add("settings-fold");
   slot.replaceWith(trigger, panel);
   function render(): void {
-    list.replaceChildren(...sections(releases, language(), translate));
+    list.replaceChildren(...sections(releases, language(), translate, version()));
   }
   mountDisclosure(trigger, panel, open => { if (open) render(); });
   return { render, list };
 }
 
-export function mountChangelog({ translate, language, onClose }: {
+export function mountChangelog({ translate, language, version, onClose }: {
   translate: (message: Message) => string;
   language: () => Language;
+  /** The running version, so the entry of a beta's release names that beta. */
+  version: () => string | undefined;
   onClose: () => void;
 }) {
   const overlay = document.getElementById("changelog-window")!;
@@ -84,9 +90,9 @@ export function mountChangelog({ translate, language, onClose }: {
   const close = document.querySelector<HTMLButtonElement>("#changelog-close")!;
   let shown: readonly Release[] = releases;
 
-  const inline = mountInlineChangelog(document.getElementById("whats-new")!, translate, language);
+  const inline = mountInlineChangelog(document.getElementById("whats-new")!, translate, language, version);
   function render(): void {
-    list.replaceChildren(...sections(shown, language(), translate));
+    list.replaceChildren(...sections(shown, language(), translate, version()));
     inline.render();
   }
 
