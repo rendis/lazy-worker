@@ -246,7 +246,7 @@ const onboarding = mountOnboarding({
     updates.render();
   },
 });
-const changelog = mountChangelog({ translate, language: preferredLanguage, onClose: markVersionSeen });
+const changelog = mountChangelog({ translate, language: preferredLanguage, version: () => runningVersion, onClose: markVersionSeen });
 /** Opens a place of the panel that a notification names. Only the views of this panel are known. */
 function openRoute(route: string): void {
   // `mailbox:device:<id>` or `mailbox:peer:<id>` opens that conversation in Devices.
