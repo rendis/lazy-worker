@@ -209,6 +209,6 @@
 .proxy-app-card[data-running] .tool-name .brand-icon[data-brand="claude"] { color: var(--brand-claude); }
 .proxy-app-card[data-running] { border-color: color-mix(in srgb, var(--running-border) 55%, var(--glass-edge)); }
 .proxy-card-status-tip[data-running]::before {
-  content: ""; flex: none; width: 7px; height: 7px; margin-inline: 3px 1px; border-radius: 50%; background: var(--control-accent);
+  content: ""; flex: none; width: 7px; height: 7px; margin-inline: 3px 1px; border-radius: 50%; background: var(--dot-on);
 }
 .proxy-card-status-tip[data-running] .proxy-card-status { color: var(--text); }

@@ -43,6 +43,9 @@
   --choice-wash-drop: rgba(23, 89, 79, .2);
   --pending-wash: rgba(217, 154, 43, .1);
   --hairline: rgba(40, 30, 20, .08);
+  /* The two dots: on (a tool or a service runs) and pending (something waits for the person). */
+  --dot-on: var(--online);
+  --dot-pending: #d9894f;
   --online: #226b44;
   --online-border: rgba(47, 143, 91, .42);
   --online-panel: rgba(47, 143, 91, .12);
@@ -99,6 +102,8 @@
   --choice-wash-drop: rgba(143, 211, 193, .22);
   --pending-wash: rgba(233, 180, 90, .1);
   --hairline: rgba(255, 255, 255, .08);
+  --dot-on: var(--online);
+  --dot-pending: #edb78a;
   --online: #5fc48a;
   --online-border: rgba(95, 196, 138, .5);
   --online-panel: rgba(95, 196, 138, .14);

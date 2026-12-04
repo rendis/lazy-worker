@@ -99,6 +99,7 @@ export function mountProxy(host: Host) {
   // The role is a saved setting: a tab asks for it, and `render` shows the panel of the saved one.
   const roles = tabset({
     id: "proxy-role", label: ctx.host.translate("proxyRole"), labelKey: "proxyRole", translate: ctx.host.translate, natural: true, className: "icon-segments",
+    summaries: true,
     tabs: [
       // By intent: opening one's apps comes first, sharing with the other devices second.
       { id: "client", title: "roleClient", icon: "play", panel: clientPanel },
@@ -245,6 +246,9 @@ export function mountProxy(host: Host) {
 
   function renderLists(): void {
     if (!s.settings) return;
+    // The dot of Apps de IA in the sidebar leads here: Share carries it while something there is on.
+    const sharing = s.running || ctx.providers.anyOn();
+    roles.summary("server", sharing ? ctx.host.translate("somethingOn") : "", sharing);
     share.render();
     clients.render();
     renderModal();
