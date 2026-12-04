@@ -36,6 +36,16 @@ struct Updates {
     checked: Option<u64>,
 }
 
+/// How far an update is, sent to the panel as `update-progress` while it installs: the bytes so far and in all while it
+/// downloads (`total` is unknown when the server does not say), then `installing` once the package is here.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgress {
+    downloaded: u64,
+    total: Option<u64>,
+    installing: bool,
+}
+
 #[derive(Serialize)]
 pub struct UpdateStatus {
     version: Option<String>,
@@ -179,7 +189,22 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     };
 
     update.timeout = Some(Duration::from_secs(5 * 60));
-    if update.download_and_install(|_, _| {}, || {}).await.is_err() {
+    // The panel shows the download as it goes: one event for each whole percent, and one when it installs.
+    let (mut downloaded, mut shown) = (0u64, None);
+    let progress = app.clone();
+    let finished = app.clone();
+    let on_chunk = move |chunk: usize, total: Option<u64>| {
+        downloaded += chunk as u64;
+        let percent = total.map(|total| downloaded * 100 / total.max(1));
+        if shown != Some(percent) {
+            shown = Some(percent);
+            let _ = progress.emit_to("main", "update-progress", UpdateProgress { downloaded, total, installing: false });
+        }
+    };
+    let on_finish = move || {
+        let _ = finished.emit_to("main", "update-progress", UpdateProgress { downloaded: 0, total: None, installing: true });
+    };
+    if update.download_and_install(on_chunk, on_finish).await.is_err() {
         state.lock().map_err(|_| "updateFailed")?.installing = false;
         return Err("updateFailed");
     }

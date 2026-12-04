@@ -2875,6 +2875,17 @@ label.settings-title { cursor: pointer; }
 #caffeinate-advanced-toggle { transition: border-color var(--motion-fast) ease; }
 #caffeinate-advanced-toggle[aria-expanded="false"] { border-bottom-color: transparent; }
 
+/* How far a long job is (`progressBar` in src/ui/ui.ts): a thin track whose fill grows. A job that cannot say how far
+   it is moves a short fill across instead. */
+.progress-bar { position: relative; display: block; height: 5px; overflow: hidden; border-radius: 2px; background: var(--track); }
+.progress-bar > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--choice); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform .4s linear; }
+.progress-bar[data-paused] > span { opacity: .45; }
+.progress-bar[data-indeterminate] > span { width: 35%; transform: none; animation: progress-sweep 1.2s ease-in-out infinite; }
+@keyframes progress-sweep { from { translate: -100% 0; } to { translate: 290% 0; } }
+
+/* The bar of an update that installs, under the words of the notice and of Settings › About. */
+.update-progress { width: min(260px, 100%); margin-top: 8px; }
+
 /* Settings › About. Check for updates is an icon whose arrows turn while it looks. */
 .update-check[aria-busy] .lucide { animation: spin .9s linear infinite; }
 /* What's new: the whole row opens the changes in place, its chevron at the end. */

@@ -14,7 +14,7 @@ import {
   type ProviderServer, type ProviderServerState, type ProviderStatus, type ProviderTemplate, type ProviderTest, type ProxyApp,
   type ProxyCopy, type ProxyInstalls, type ProxyLogEntry, type ProxyNetwork, type ProxyPeer, type ProxySettings, type RemoteAccess,
   type RemoteApp, type RemoteDevice, type RemoteLogEntry, type RunFor, type RunningProcess, type SavedAction, type ScreenSharing,
-  type SearchAnswer, type SharedProviders, type ShellState, type SoundName, type Statuses, type Theme, type UpdateStatus, type VoiceInput,
+  type SearchAnswer, type SharedProviders, type ShellState, type SoundName, type Statuses, type Theme, type UpdateProgress, type UpdateStatus, type VoiceInput,
   type VoiceReading,
 } from "./desktop-types";
 import { type FileListing, type FileShare, type FilesGranted, type FilesMode, type FilesScope, type Transfer } from "./files";
@@ -46,6 +46,9 @@ function call<T>(command: string, args?: object): Promise<T> {
     },
   );
 }
+
+/** The listeners of the preview's update download. */
+const updateProgressListeners = new Set<(progress: UpdateProgress) => void>();
 
 export const desktop = {
   /** The device that this window controls, or `null` in the panel. */
@@ -1118,9 +1121,22 @@ export const desktop = {
   async onAvailableUpdate(refresh: () => void): Promise<void> {
     if (macApp) await listen("available-update-changed", refresh);
   },
-  /** Installs the latest release, which can be newer than the one the notice named, and restarts. */
+  /** Installs the latest release, which can be newer than the one the notice named, and restarts. A preview plays a
+   *  download that never ends in a restart, so the notice can be seen as it goes. */
   async restartToUpdate(): Promise<void> {
-    if (macApp) await call("restartToUpdate");
+    if (macApp) return call("restartToUpdate");
+    const total = 23_000_000;
+    for (let downloaded = 0; downloaded <= total; downloaded += total / 20) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      for (const listener of updateProgressListeners) listener({ downloaded, total, installing: false });
+    }
+    for (const listener of updateProgressListeners) listener({ downloaded: 0, total: null, installing: true });
+    await new Promise(() => {});
+  },
+  /** How far an update that installs is, as the app says it (`update-progress`). */
+  async onUpdateProgress(listener: (progress: UpdateProgress) => void): Promise<void> {
+    if (macApp) await listen<UpdateProgress>("update-progress", event => listener(event.payload));
+    else updateProgressListeners.add(listener);
   },
   onFocus(refresh: () => void): void {
     if (native) {

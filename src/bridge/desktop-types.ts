@@ -94,6 +94,8 @@ export type LidStatus = { supported: boolean; external: boolean };
 /** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
 /** `back`: the waiting version is the stable one, older than the running beta. */
 export type UpdateStatus = { version: string | null; back: boolean; checked: number | null };
+/** How far an update that installs is: bytes while it downloads (`total` null when unknown), then `installing`. */
+export type UpdateProgress = { downloaded: number; total: number | null; installing: boolean };
 /** Which built-in tools are on this Mac, and which desktop apps run now. */
 export type ProxyInstalls = {
   claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;

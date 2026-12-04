@@ -1,4 +1,5 @@
-import { desktop, type UpdateStatus } from "../bridge/desktop";
+import { desktop, type UpdateProgress, type UpdateStatus } from "../bridge/desktop";
+import { progressBar } from "../ui/ui";
 import type { Message } from "../i18n/messages";
 import { age, type AgeUnit } from "../ui/time";
 import { setHidden, swap } from "../ui/motion";
@@ -31,6 +32,17 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   const checkStatus = document.getElementById("update-check-status")!;
   /** The words of a restart button, which say "go back" while the waiting version is the older stable one. */
   const restartWords = [restart, settingsRestart].map(button => button.querySelector<HTMLElement>("[data-text]")!);
+
+  // While it installs, a bar under each description shows how far the download is, then moves on its own while the
+  // package installs. Every button of the update is off until the app restarts or the install fails.
+  const bars = [description, settingsDescription].map(node => {
+    const bar = progressBar({ label: translate("updateProgress"), class: "update-progress" });
+    // In Settings the words share one place with the time of the last check, so the bar goes under that line.
+    (node.closest(".settings-update-line") ?? node).after(bar.root);
+    setHidden(bar.root, true);
+    return bar;
+  });
+  let progress: UpdateProgress | null = null;
 
   let version: string | null = null;
   /** The waiting version is older than the running beta: Stable was chosen, and this is the way back. */
@@ -65,7 +77,12 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
 
   function render(): void {
     const open = version !== null && version !== deferred && !held();
-    const status = installing ? translate("updateInstalling") : failed ? translate("updateFailed")
+    // While it downloads, the words say how far it is; once the package is here, that it installs and restarts.
+    const downloading = installing && progress !== null && !progress.installing;
+    const percent = downloading && progress!.total ? `${Math.floor(100 * progress!.downloaded / progress!.total)}%` : "";
+    const phase = installing ? (downloading ? translate("updateDownloading").replace("{percent}", "").trim() : translate("updateInstalling")) : "";
+    const status = installing ? (downloading ? translate("updateDownloading").replace("{percent}", percent).trim() : translate("updateInstalling"))
+      : failed ? translate("updateFailed")
       : version ? translate(back ? "updateBack" : "updateAvailable").replace("{version}", version) : "";
     if ((!open && notice.contains(document.activeElement)) || (!version && document.activeElement === settingsRestart)) {
       moveFocus();
@@ -81,9 +98,14 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     showWaiting(version !== null);
     for (const node of [description, settingsDescription]) node.textContent = status;
     for (const button of [restart, settingsRestart, later]) {
-      button.setAttribute("aria-disabled", String(installing));
+      if (button.disabled !== installing) button.disabled = installing;
     }
-    const spoken = open || installing || failed ? status : "";
+    for (const bar of bars) {
+      setHidden(bar.root, !installing);
+      bar.set(downloading && progress!.total ? progress!.downloaded / progress!.total : null);
+    }
+    // The announcement says each phase once, not every percent.
+    const spoken = installing ? phase : open || failed ? status : "";
     if (announcement.textContent !== spoken) announcement.textContent = spoken;
     const restartKey: Message = back ? "restartToGoBack" : "restartToUpdate";
     for (const node of restartWords) {
@@ -133,12 +155,14 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     if (installing || version === null) return;
     installing = true;
     failed = false;
+    progress = null;
     render();
     try {
       await beforeRestart();
       await desktop.restartToUpdate();
     } catch (error) {
       installing = false;
+      progress = null;
       if (error === "updateChanged") await refresh();
       else failed = true;
       render();
@@ -163,6 +187,11 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     check,
     async start() {
       render();
+      await desktop.onUpdateProgress(next => {
+        if (!installing) return;
+        progress = next;
+        render();
+      }).catch(() => {});
       await desktop.onAvailableUpdate(() => { void refresh(); }).catch(() => {});
       await refresh();
     },
