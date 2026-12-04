@@ -3,11 +3,12 @@ import type { ToolId } from "./modules";
 import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
-import { collapse, disclosureTrigger, h, icon, mountDisclosure } from "../ui/dom";
+import { setHidden } from "../ui/motion";
+import { h, icon } from "../ui/dom";
 import { isNews, runningBeta } from "./versions";
 
 // The changes of each release, newest first. A release adds its entry here.
-// Settings lists them, and the panel shows the new ones once after an update.
+// Settings opens the one of the running version, with a link to all, and the panel shows the new ones once after an update.
 
 type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId };
 export type Release = { version: string; date: string; changes: readonly Change[] };
@@ -55,29 +56,6 @@ function sections(shown: readonly Release[], locale: Language, translate: (messa
   });
 }
 
-/**
- * What's new in Settings > About: the row itself opens the changes of every version in place, with no button and no
- * window. The window of `mountChangelog` stays for the news that an update brings.
- */
-function mountInlineChangelog(slot: HTMLElement, translate: (message: Message) => string, language: () => Language, version: () => string | undefined) {
-  const list = h("div", { class: "changelog changelog-inline" });
-  const trigger = disclosureTrigger([
-    h("span", { class: "settings-text" },
-      h("span", { class: "settings-title" }, icon("sparkles"), h("span", { "data-text": "whatsNew" }, translate("whatsNew"))),
-      h("span", { class: "settings-switch-description", "data-text": "whatsNewDescription" }, translate("whatsNewDescription"))),
-  ], { class: "settings-row whats-new-row", chevron: "end", attributes: { "data-local-only": "" } });
-  const panel = collapse(list).root;
-  panel.setAttribute("data-local-only", "");
-  // A fold of the pane: no padding or hairline of its own while closed.
-  panel.classList.add("settings-fold");
-  slot.replaceWith(trigger, panel);
-  function render(): void {
-    list.replaceChildren(...sections(releases, language(), translate, version()));
-  }
-  mountDisclosure(trigger, panel, open => { if (open) render(); });
-  return { render, list };
-}
-
 export function mountChangelog({ translate, language, version, onClose }: {
   translate: (message: Message) => string;
   language: () => Language;
@@ -90,30 +68,55 @@ export function mountChangelog({ translate, language, version, onClose }: {
   const close = document.querySelector<HTMLButtonElement>("#changelog-close")!;
   let shown: readonly Release[] = releases;
 
-  const inline = mountInlineChangelog(document.getElementById("whats-new")!, translate, language, version);
+  // Under the list, while it shows fewer than every version: the way to the whole history.
+  const more = textLink({ label: translate("changelogAll"), class: "changelog-more" });
+  more.dataset.text = "changelogAll";
+  list.after(more);
+  more.addEventListener("click", () => {
+    shown = releases;
+    render();
+    list.scrollTop = 0;
+    list.focus({ preventScroll: true });
+  });
   function render(): void {
     list.replaceChildren(...sections(shown, language(), translate, version()));
-    inline.render();
+    setHidden(more, shown.length >= releases.length);
   }
 
   const dialog = mountWindow(overlay, close, { onClose });
-  for (const place of [list, inline.list]) {
-    place.addEventListener("click", event => {
-      const tool = (event.target as Element).closest<HTMLElement>("[data-open-tool]")?.dataset.openTool;
-      if (!tool) return;
-      if (dialog.isOpen()) dialog.close(false);
-      document.querySelector<HTMLButtonElement>(`[data-view="${tool}"]`)?.click();
-    });
+  list.addEventListener("click", event => {
+    const tool = (event.target as Element).closest<HTMLElement>("[data-open-tool]")?.dataset.openTool;
+    if (!tool) return;
+    dialog.close(false);
+    document.querySelector<HTMLButtonElement>(`[data-view="${tool}"]`)?.click();
+  });
+
+  /** The entry of the running version, or the newest one before it. */
+  function current(): readonly Release[] {
+    const running = version();
+    const own = running ? releasesSince(null, running) : [];
+    return own.length ? own : releases.slice(0, 1);
+  }
+
+  // What's new in Settings > About: a plain row with a chevron that opens this window at the running version.
+  const row = h("button", { type: "button", class: "settings-row whats-new-row", "data-local-only": "", "aria-haspopup": "dialog" },
+    h("span", { class: "settings-text" },
+      h("span", { class: "settings-title" }, icon("sparkles"), h("span", { "data-text": "whatsNew" }, translate("whatsNew"))),
+      h("span", { class: "settings-switch-description", "data-text": "whatsNewDescription" }, translate("whatsNewDescription"))),
+    icon("chevron-right"));
+  document.getElementById("whats-new")!.replaceWith(row);
+  row.addEventListener("click", () => open(current(), row));
+
+  function open(only?: readonly Release[], from?: HTMLElement): void {
+    shown = only ?? releases;
+    render();
+    list.scrollTop = 0;
+    if (!dialog.isOpen()) dialog.open(from, close);
   }
 
   return {
     render,
     /** Shows the given releases, or every release when none is given. */
-    open(only?: readonly Release[], from?: HTMLElement): void {
-      shown = only ?? releases;
-      render();
-      list.scrollTop = 0;
-      if (!dialog.isOpen()) dialog.open(from, close);
-    },
+    open,
   };
 }

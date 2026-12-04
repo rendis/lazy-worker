@@ -85,7 +85,7 @@ button:enabled:not([aria-disabled="true"]):active,
 /* A press gives a little under the finger and springs back, on every button. `scale` leaves `transform` to the
    components that move their buttons. A segment, a tab and a row keep still: their pill or their list moves instead. */
 :where(button) { transition: scale var(--motion-fast) var(--selection-easing); }
-:where(button):enabled:not([aria-disabled="true"], [role="tab"], .segments button, .nav-button, .home-tool-link, .bell-row):active { scale: .97; }
+:where(button):enabled:not([aria-disabled="true"], [role="tab"], .segments button, .nav-button, .home-tool-link, .bell-row, .whats-new-row):active { scale: .97; }
 /* The one focus ring of every control and every focusable list or panel: thin and close to its edge. An element whose
    ring a scroll area would clip sets `--focus-offset` while focused, to draw it inside. A bordered field shows focus on its own border
    instead. A control that draws its look on another element puts `--focus-ring` there. */
@@ -2873,7 +2873,8 @@ label.settings-title { cursor: pointer; }
 /* Settings › About. Check for updates is an icon whose arrows turn while it looks. */
 .update-check[aria-busy] .lucide { animation: spin .9s linear infinite; }
 /* What's new: the whole row opens the changes in place, its chevron at the end. */
+/* What's new: a plain row that opens its window, with no press motion; only its chevron says it leads on. */
 .whats-new-row { width: 100%; padding-inline: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.whats-new-row > .disclosure-chevron { color: var(--secondary); }
-.changelog-inline { padding: 2px 2px 10px; overflow: visible; }
+.whats-new-row > .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
+.changelog-more { justify-self: start; margin: 10px 2px 2px; }
 
