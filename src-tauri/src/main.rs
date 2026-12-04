@@ -418,6 +418,28 @@ fn main() {
                     move |code| recorder.host().warn(code)
                 }));
                 summaries.set_warning(Arc::new(move |code| recorder.host().warn(code)));
+                // A download of Meetings that ends while the person is elsewhere reaches the bell: one entry when the last
+                // download ends well, and one for each that fails. Each is news, which goes when Meetings opens.
+                let bell = app.handle().clone();
+                tools.meetings.models().set_finished(Arc::new(move |_kind, ended, remaining| {
+                    let (kind, key, detail, alert) = match ended {
+                        Ok(()) if remaining == 0 => (inbox::Kind::Info, "meetingsDownloadsDone", "meetingsDownloadsDoneDetail", inbox::Alert::Yes),
+                        Ok(()) => return,
+                        Err(code) => (inbox::Kind::Error, "meetingsDownloadFailedNotice", code, inbox::Alert::No),
+                    };
+                    inbox::record(
+                        &bell,
+                        inbox::NewEntry {
+                            kind,
+                            key: key.into(),
+                            params: [("detail".to_owned(), detail.to_owned())].into(),
+                            route: Some("meetings".into()),
+                            live: false,
+                        },
+                        alert,
+                        inbox::Repeat::Allow,
+                    );
+                }));
             }
             app.manage(controller);
             // The panel is made hidden and shows once its page has painted.

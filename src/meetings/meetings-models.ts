@@ -1,6 +1,6 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "../bridge/desktop";
-import { collapse, fill, h, note, setText } from "../ui/dom";
-import { actionButton, confirmInline, iconButton, progressBar, settingRow, tip } from "../ui/ui";
+import { fill, h, note, setText } from "../ui/dom";
+import { actionButton, confirmInline, iconButton, infoTip, progressBar, settingRow } from "../ui/ui";
 import { formatBytes } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
 import { setHidden } from "../ui/motion";
@@ -30,13 +30,16 @@ export type ModelsHost = {
   only?: () => MeetingModelKind[];
 };
 
-/** The models in the order of the section, each with its icon and the one line that says what it is for. */
-const kinds: readonly { kind: MeetingModelKind; glyph: string; job: Message; purpose: Message; needed: boolean }[] = [
-  { kind: "transcription", glyph: "mic", job: "meetingsJobTranscription", purpose: "meetingsPurposeTranscription", needed: true },
-  { kind: "voices", glyph: "audio-lines", job: "meetingsJobVoices", purpose: "meetingsPurposeVoices", needed: true },
-  { kind: "screens", glyph: "monitor", job: "meetingsJobScreens", purpose: "meetingsPurposeScreens", needed: false },
-  { kind: "embedding", glyph: "search", job: "meetingsJobSearch", purpose: "meetingsPurposeSearch", needed: false },
-  { kind: "local", glyph: "cpu", job: "meetingsJobLocal", purpose: "meetingsPurposeLocal", needed: false },
+/**
+ * The models in the order of the section: each with its icon, a short line that says what it is for, and the detail (the
+ * model's own name and what it does) behind the info icon beside its name, so the row stays short.
+ */
+const kinds: readonly { kind: MeetingModelKind; glyph: string; job: Message; purpose: Message; detail: Message; needed: boolean }[] = [
+  { kind: "transcription", glyph: "mic", job: "meetingsJobTranscription", purpose: "meetingsPurposeTranscription", detail: "meetingsDetailTranscription", needed: true },
+  { kind: "voices", glyph: "audio-lines", job: "meetingsJobVoices", purpose: "meetingsPurposeVoices", detail: "meetingsDetailVoices", needed: true },
+  { kind: "screens", glyph: "monitor", job: "meetingsJobScreens", purpose: "meetingsPurposeScreens", detail: "meetingsDetailScreens", needed: false },
+  { kind: "embedding", glyph: "search", job: "meetingsJobSearch", purpose: "meetingsPurposeSearch", detail: "meetingsDetailSearch", needed: false },
+  { kind: "local", glyph: "cpu", job: "meetingsJobLocal", purpose: "meetingsPurposeLocal", detail: "meetingsDetailLocal", needed: false },
 ];
 
 /** Shows or hides a control that shares a line with others, over a short time and without moving what stays. */
@@ -93,11 +96,13 @@ export function mountModels(host: ModelsHost) {
   panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: downloadNeeded }));
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
-  const rows = kinds.map(({ kind, glyph, job, purpose, needed }) => {
-    // A row is named for the job it does; the model's own name is small and grey after it, and the tip of the row.
+  const rows = kinds.map(({ kind, glyph, job, purpose, detail, needed }) => {
+    // A row is named for the job it does. Its size stands apart from the words, and the model's own name and what it does
+    // sit behind the info icon.
     const name = h("span", { class: "meetings-job" });
-    const tech = h("span", { class: "meetings-model-tech" });
-    const nameTip = tip({ class: "meetings-name-tip" }, h("span", { class: "setting-label meetings-item-name" }, name, tech));
+    const info = infoTip();
+    const sizeText = h("span", { class: "meetings-model-size" });
+    const label = h("span", { class: "setting-label meetings-label-line meetings-item-name" }, name, info, sizeText);
     const about = h("span", { class: "setting-note" });
     // Why a download failed, until the next one starts.
     const failure = note(true);
@@ -115,13 +120,7 @@ export function mountModels(host: ModelsHost) {
     const [pause, resume, cancel, remove] = [pauseIcon, resumeIcon, cancelIcon, removeIcon].map(control => control.button);
     const [pauseTip, resumeTip, cancelTip, removeTip] = [pauseIcon, resumeIcon, cancelIcon, removeIcon].map(control => control.root);
 
-    const slots = [progress, ready, download, pauseTip, resumeTip, cancelTip, removeTip];
-    for (const slot of slots) slot.classList.add("meetings-slot");
-    const end = h("span", { class: "meetings-end" }, ...slots);
-    const row = settingRow({ icon: glyph, label: nameTip, plain: true, note: about, class: "meetings-row meetings-model-row", control: end });
-    row.querySelector(".option-text")!.append(failure.root);
-
-    // The question of Cancel and Delete sits under the row, so the row keeps its place and its words.
+    // The question of Cancel and Delete takes the place of the controls at the end of the row, so nothing opens under it.
     const question = h("span");
     const yesWord = h("span");
     const noWord = h("span");
@@ -129,21 +128,33 @@ export function mountModels(host: ModelsHost) {
       question, yes: yesWord, no: noWord, class: "meetings-confirm",
       onYes: () => {
         const what = asking;
-        asking = undefined;
-        confirm.set(false);
+        stopAsking();
         if (what === "delete") send(kind, () => desktop.deleteMeetingModel(kind));
         if (what === "cancel") send(kind, () => desktop.cancelMeetingModel(kind));
       },
       onNo: () => {
-        asking = undefined;
-        confirm.set(false);
+        stopAsking();
+        (asked ?? download).focus();
       },
     });
+    const askSlot = h("span", { class: "meetings-ask" }, ask_.root);
+    const slots = [progress, ready, download, pauseTip, resumeTip, cancelTip, removeTip, askSlot];
+    for (const slot of slots) slot.classList.add("meetings-slot");
+    const end = h("span", { class: "meetings-end" }, ...slots);
+    const row = settingRow({ icon: glyph, label, plain: true, note: about, class: "meetings-row meetings-model-row", control: end });
+    row.querySelector(".option-text")!.append(failure.root);
+
     const { no } = ask_;
-    const confirm = collapse(ask_.root);
     let asking: "cancel" | "delete" | undefined;
+    /** The button that asked, which takes the focus back on No. */
+    let asked: HTMLButtonElement | undefined;
+    function stopAsking(): void {
+      asking = undefined;
+      render();
+    }
     function ask(what: "cancel" | "delete"): void {
       asking = what;
+      asked = what === "cancel" ? cancel : remove;
       const model = host.models()?.[kind];
       if (!model) return;
       const uses = usedBy(kind, host.settings());
@@ -155,11 +166,11 @@ export function mountModels(host: ModelsHost) {
       }
       setText(noWord, t(what === "delete" ? "meetingsDeleteNo" : "meetingsCancelNo"));
       setText(yesWord, t(what === "delete" ? "meetingsDeleteYes" : "meetingsCancelYes"));
-      confirm.set(true);
+      render();
       no.focus();
     }
 
-    const item = h("div", { class: "meetings-model" }, row, confirm.root);
+    const item = h("div", { class: "meetings-model" }, row);
     panel.append(item);
 
     /** The words that do not depend on the state. */
@@ -177,28 +188,33 @@ export function mountModels(host: ModelsHost) {
       if (waiting.get(kind) !== undefined && waiting.get(kind) !== model.status) waiting.delete(kind);
       const busy = waiting.has(kind) || !host.enabled();
       setText(name, t(job));
-      setText(tech, model.name);
-      nameTip.setAttribute("data-tip", model.name);
+      const said = fill(t(detail), { model: model.name });
+      info.setAttribute("data-tip", said);
+      info.setAttribute("aria-label", said);
+      setText(sizeText, size(model.status === "ready" ? model.disk : model.bytes));
       setHidden(item, !shown(kind));
-      setText(about, `${t(isNeeded(kind, needed) ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
+      setText(about, `${t(isNeeded(kind, needed) ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)}`);
       failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";
       bar.set(model.done / Math.max(1, model.bytes));
       bar.paused(model.status === "paused");
-      setText(percentText, `${percent(model)}%`);
-      setSlot(progress, moving);
-      setSlot(ready, model.status === "ready");
-      setSlot(download, model.status === "missing");
-      setSlot(pauseTip, model.status === "downloading");
-      setSlot(resumeTip, model.status === "paused");
-      setSlot(cancelTip, moving);
-      setSlot(removeTip, model.status === "ready" && !host.only);
-      for (const button of [download, pause, resume, cancel, remove]) button.disabled = busy;
+      // In the first steps a model that waits shows its empty bar, so the row says it will download; the percent comes
+      // with the download.
+      setText(percentText, moving ? `${percent(model)}%` : "");
       // The question goes when the model it asks about has changed under it.
-      if (asking && ((asking === "cancel" && !moving) || (asking === "delete" && model.status !== "ready"))) {
-        asking = undefined;
-        confirm.set(false);
-      }
+      if (asking && ((asking === "cancel" && !moving) || (asking === "delete" && model.status !== "ready"))) asking = undefined;
+      // In the first steps one button downloads all that is needed, at once, and a row only shows how far it is: its
+      // pause, stop and delete live in the settings.
+      const controls = !host.only && asking === undefined;
+      setSlot(askSlot, asking !== undefined);
+      setSlot(progress, (moving || (host.only !== undefined && model.status === "missing")) && asking === undefined);
+      setSlot(ready, model.status === "ready" && asking === undefined);
+      setSlot(download, model.status === "missing" && controls);
+      setSlot(pauseTip, model.status === "downloading" && controls);
+      setSlot(resumeTip, model.status === "paused" && controls);
+      setSlot(cancelTip, moving && controls);
+      setSlot(removeTip, model.status === "ready" && controls);
+      for (const button of [download, pause, resume, cancel, remove]) button.disabled = busy;
     };
     return { render, words };
   });
@@ -210,7 +226,14 @@ export function mountModels(host: ModelsHost) {
       const sum = (only: boolean) => kinds.filter(({ kind, needed }) => shown(kind) && (!only || (isNeeded(kind, needed) && models[kind].status === "missing"))).reduce((total, { kind }) => total + models[kind].bytes, 0);
       // What is still to download of what Meetings needs: a model that is ready or on its way no longer counts.
       const need = sum(true);
-      setText(totalText, host.only ? fill(t("primerDownloadsTotal"), { total: size(sum(false)) })
+      // The first steps tell the whole download as one: what it weighs, then how far it is, then that it is done.
+      const mine = kinds.filter(({ kind }) => shown(kind)).map(({ kind }) => models[kind]);
+      const allReady = mine.every(model => model.status === "ready");
+      const moving = mine.some(model => model.status === "downloading" || model.status === "paused");
+      const moved = mine.reduce((total, model) => total + (model.status === "ready" ? model.bytes : model.done), 0);
+      const share = `${Math.floor(100 * moved / Math.max(1, sum(false)))}%`;
+      setText(totalText, host.only
+        ? fill(t(allReady ? "primerDownloadsReady" : moving ? "primerDownloadsRunning" : "primerDownloadsTotal"), { total: size(sum(false)), percent: share })
         : need > 0 ? fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(need) }) : fill(t("meetingsModelsTotalReady"), { total: size(sum(false)) }));
       setText(downloadNeeded.querySelector("span")!, fill(t("meetingsDownloadNeededSize"), { size: size(need) }));
       const missing = kinds.some(({ kind, needed }) => isNeeded(kind, needed) && models[kind].status === "missing");

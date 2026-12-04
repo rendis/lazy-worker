@@ -19,12 +19,17 @@ let previewRecording: number | undefined;
 /** The plans of a sample device: ChatGPT signs in four seconds after the code shows, and Copilot needs the app that is not registered. */
 const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: false };
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
-/** The sample models: `?meetings=models-ready` has them all. A download of the sample takes 2 s (3 s for Gemma) and can be paused, cancelled and deleted. */
+/**
+ * The sample models: `?meetings=models-ready` has them all, and `?meetings=models-missing` has none of the transcription,
+ * with slow downloads to watch the first steps follow them. A download of the sample takes a few seconds and can be paused,
+ * cancelled and deleted.
+ */
 type PreviewModel = { name: string; bytes: number; seconds: number; ready: boolean; moved: number; running: number | undefined };
 const previewModelsReady = previewQuery.get("meetings") === "models-ready";
+const previewModelsMissing = previewQuery.get("meetings") === "models-missing";
 const previewModels: Record<MeetingModelKind, PreviewModel> = {
-  transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: 3, ready: true, moved: 0, running: undefined },
-  voices: { name: "pyannote 3.0 · WeSpeaker ResNet34 · Silero VAD", bytes: 34_132_848, seconds: 1, ready: true, moved: 0, running: undefined },
+  transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: undefined },
+  voices: { name: "pyannote 3.0 · WeSpeaker ResNet34 · Silero VAD", bytes: 34_132_848, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: undefined },
   local: { name: "Gemma 4 E4B", bytes: 8_031_237_344, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
   embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: 2, ready: previewModelsReady, moved: 0, running: undefined },
   screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
