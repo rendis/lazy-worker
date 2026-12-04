@@ -21,6 +21,7 @@ import { mountMyVoice } from "./meeting-my-voice";
 import { mountPrimer } from "./meetings-primer";
 import { mountGlossary } from "./meeting-glossary";
 import { mountWindow } from "../ui/windows";
+import { askPermission } from "../ui/permission";
 
 /**
  * The Meetings view: the library tab (`meeting-library.ts`) and the settings card with its four tabs. Everything
@@ -1124,7 +1125,30 @@ export function mountMeetings(host: Host) {
     if (state) void library.state(state);
   }
 
-  function startRecording(): void {
+  /**
+   * Starts a recording. What the system will ask is explained first, in the window of permissions: opening the locked
+   * meetings (Touch ID or the password), and reading the screen while a setting keeps shared screens or reads names.
+   */
+  async function startRecording(): Promise<void> {
+    if (!state) return;
+    if (state.vault.exists && state.vault.locked && settings.requireTouchId) {
+      const go = await askPermission({
+        from: record, glyph: "fingerprint", title: t("permVaultTitle"), why: t("permVaultWhy"),
+        next: t(state.vault.biometrics ? "permVaultNextTouch" : "permVaultNextPassword"), action: t("permissionRequest"),
+      });
+      if (!go) return;
+      try {
+        await desktop.unlockMeetings();
+      } catch (error) {
+        return host.fail(error);
+      }
+    }
+    if ((settings.sharedScreens || settings.proposeNames) && !state.screenRecording) {
+      const go = await askPermission({
+        from: record, glyph: "monitor", title: t("permScreenTitle"), why: t("permScreenWhy"), next: t("permScreenNext"), action: t("permissionRequest"),
+      });
+      if (!go) return;
+    }
     desktop.startMeetingRecording().then(() => api.refresh()).catch((error: unknown) => host.fail(error));
   }
   record.addEventListener("click", () => {

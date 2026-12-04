@@ -7,6 +7,7 @@ import { messages, type Message } from "../i18n/messages";
 import { setAttribute, setDisabled, setText } from "../ui/dom";
 import { copyButton } from "../ui/ui";
 import type { ToolId } from "../bridge/tools";
+import { askPermission } from "../ui/permission";
 
 /** The places of a view that a notice can name, as far as Despierto uses them. */
 type AwakeTarget = "activity" | "caffeinate";
@@ -122,6 +123,17 @@ export function mountAwake(host: AwakeHost) {
   }
 
   async function chooseLid(mode: LidMode): Promise<void> {
+    // The first choice that changes the system asks an administrator once; what it asks is explained first.
+    if (lidStatus && !lidStatus.authorized && (mode !== "sleep" || lidStatus.external)) {
+      const go = await askPermission({
+        glyph: "laptop", title: host.translate("permLidTitle"), why: host.translate("permLidWhy"), next: host.translate("permAdminNext"),
+        action: host.translate("permissionRequest"),
+      });
+      if (!go) {
+        renderLid();
+        return;
+      }
+    }
     lidPending = mode;
     host.clearFeedback("caffeinate");
     renderLid();

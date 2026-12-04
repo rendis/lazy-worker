@@ -90,7 +90,8 @@ export type ProxyLogEntry = {
 export type LidMode = "sleep" | "charger" | "always";
 export type ActivityAwake = "charger" | "always";
 /** `external` means the Mac already stays awake with its lid closed, and the app did not set that. */
-export type LidStatus = { supported: boolean; external: boolean };
+/** `authorized`: the one-time administrator permission is in place, so a choice asks for no password. */
+export type LidStatus = { supported: boolean; external: boolean; authorized: boolean };
 /** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
 /** `back`: the waiting version is the stable one, older than the running beta. */
 export type UpdateStatus = { version: string | null; back: boolean; checked: number | null };
@@ -335,6 +336,8 @@ export type MeetingsState = {
   suggested: { format: Record<MeetingPlan, string>; summary: Record<MeetingPlan, string> };
   /** Whether the system lets Lazy Worker use the microphone. */
   microphone: "allowed" | "notAsked" | "denied";
+  /** Whether the system already lets the app read the screen. A recording that keeps shared screens explains it first. */
+  screenRecording: boolean;
 };
 /** A pending item of a meeting. `sources` are the ids of the lines of the transcript that it comes from. */
 export type MeetingTask = { text: string; owner: string | null; due: string | null; done: boolean; sources: number[]; unsourced: boolean };

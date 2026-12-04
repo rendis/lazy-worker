@@ -110,6 +110,8 @@ export async function getMeetingsState(): Promise<MeetingsState> {
     suggested: { format: { chatgpt: "gpt-6-luna", copilot: "claude-sonnet-5.5" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.5" } },
     plans: previewPlanState(),
     microphone: previewMicrophone,
+    // `?screen-off` shows a device that has not allowed the screen yet.
+    screenRecording: !previewQuery.has("screen-off"),
   };
 }
 

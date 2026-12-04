@@ -186,4 +186,10 @@ pub trait MeetingScreen: Send + Sync {
     /// Opens a session. Asking the system's permission to read windows happens at `Command::Watch`, never here. Without
     /// `models` the session answers every `Analyze` and `Screen` with no answer, so no picture is ever kept.
     fn open(&self, models: Option<ScreenModels>) -> Result<Box<dyn ScreenSession>, Code>;
+
+    /// Whether the system already lets this app read the screen, without asking. The app explains the permission before
+    /// a recording asks for it. A system that asks nothing answers yes.
+    fn screen_allowed(&self) -> bool {
+        true
+    }
 }
