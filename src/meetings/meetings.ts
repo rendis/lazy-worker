@@ -245,10 +245,15 @@ export function mountMeetings(host: Host) {
       return {};
     }
   }
-  /** A section: its name in capitals is the trigger of a disclosure. All are open until the person closes one. */
-  function section(id: string, title: Message, children: HTMLElement[], closedAtFirst = false) {
+  /**
+   * A section: a heading line across the pane (its icon, its name, one line of what it holds, and the chevron at the end)
+   * that folds what follows. It reads as a heading, never as one more option. All are open until the person closes one.
+   */
+  function section(id: string, glyph: string, title: Message, note: Message, children: HTMLElement[], closedAtFirst = false) {
     const fold = disclosure({
-      label: [bind(h("span"), title)], class: "meetings-section-trigger",
+      label: [h("span", { class: "meetings-section-icon" }, icon(glyph)),
+        h("span", { class: "meetings-section-words" }, bind(h("span", { class: "meetings-section-name" }), title), bind(h("span", { class: "setting-note" }), note))],
+      class: "meetings-section-trigger", chevron: "end",
       onChange: open => {
         try {
           localStorage.setItem(foldKey, JSON.stringify({ ...readFolds(), [id]: open }));
@@ -651,12 +656,12 @@ export function mountMeetings(host: Host) {
   renders.push(() => modelsPanel.render());
 
   const intelligence = h("div", { class: "meetings-panel meetings-intelligence" });
-  const enginesSection = section("engines", "meetingsSectionEngines", [engines]);
-  const tasksSection = section("tasks", "meetingsSectionTasks", [h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root)]);
-  const modelsSection = section("models", "meetingsSectionModels", [modelsPanel.root]);
+  const enginesSection = section("engines", "sparkles", "meetingsSectionEngines", "meetingsSectionEnginesNote", [engines]);
+  const tasksSection = section("tasks", "list-checks", "meetingsSectionTasks", "meetingsSectionTasksNote", [h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root)]);
+  const modelsSection = section("models", "hard-drive", "meetingsSectionModels", "meetingsSectionModelsNote", [modelsPanel.root]);
   // How the connection to an AI service leaves, and a test of the services, are rare: they sit last, closed at first.
   const connection = h("div", { class: "meetings-rows" });
-  const advancedSection = section("advanced", "meetingsSectionAdvanced", [connection], true);
+  const advancedSection = section("advanced", "sliders-horizontal", "meetingsSectionAdvanced", "meetingsSectionAdvancedNote", [connection], true);
   intelligence.append(enginesSection.root, tasksSection.root, modelsSection.root, advancedSection.root);
 
   /** Leads to the models of this device: the Intelligence tab with its last section open and in view. */
@@ -1060,6 +1065,8 @@ export function mountMeetings(host: Host) {
   // open. The arrow leads to the models, where each one pauses or stops.
   function downloading(): HTMLElement {
     const words = h("span", { class: "meetings-downloading-words" });
+    // The percent keeps its own width beside the words, so a new figure moves nothing.
+    const figure = h("span", { class: "meetings-downloading-percent" });
     const bar = progressBar();
     const open = iconButton({ icon: "arrow-right", label: t("meetingsDownloadsOpen"), onClick: () => {
       tabs.select("settings");
@@ -1067,7 +1074,7 @@ export function mountMeetings(host: Host) {
       modelsSection.fold.set(true);
       window.setTimeout(() => modelsSection.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
     } });
-    const line = notice({ class: "meetings-downloading", icon: "download", text: h("span", { class: "meetings-downloading-text" }, words, bar.root), action: open.root });
+    const line = notice({ class: "meetings-downloading", icon: "download", text: h("span", { class: "meetings-downloading-text" }, h("span", { class: "meetings-downloading-line" }, words, figure), bar.root), action: open.root });
     const box = collapse(line);
     renders.push(() => {
       const moving = state ? Object.values(state.models).filter(model => model.status === "downloading" || model.status === "paused") : [];
@@ -1078,7 +1085,8 @@ export function mountMeetings(host: Host) {
       const share = done / Math.max(1, bytes);
       bar.set(share);
       bar.paused(moving.every(model => model.status === "paused"));
-      setText(words, fill(t(moving.length === 1 ? "meetingsDownloadsOne" : "meetingsDownloadsMany"), { n: String(moving.length), percent: `${Math.floor(100 * share)}%` }));
+      setText(words, fill(t(moving.length === 1 ? "meetingsDownloadsOne" : "meetingsDownloadsMany"), { n: String(moving.length) }));
+      setText(figure, `${Math.floor(100 * share)}%`);
       open.button.setAttribute("aria-label", t("meetingsDownloadsOpen"));
       open.root.setAttribute("data-tip", t("meetingsDownloadsOpen"));
     });
@@ -1165,6 +1173,10 @@ export function mountMeetings(host: Host) {
       primer.retranslate();
       for (const apply of renders) apply();
       showSupport();
+    },
+    /** Leaves the settings for the library, where Grabar is: the place a notification of Meetings leads to. */
+    showLibrary(): void {
+      if (settingsOpen) openSettings(false);
     },
     /** Opens a meeting by its id, from the floating window's "Abrir" or "Ver reunión". */
     open(id: string): void {

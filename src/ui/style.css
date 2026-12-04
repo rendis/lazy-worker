@@ -10,6 +10,9 @@
   --scrollbar: 9px;
   /* The motion of the interface. src/motion.ts holds the same values for animations made in TypeScript. */
   --selection-easing: cubic-bezier(.22, .7, .36, 1);
+  /* What slides along a line, such as what follows a title that grows: it starts and ends softly, so its first frame
+     never covers half the way. */
+  --glide-easing: cubic-bezier(.4, 0, .2, 1);
   /* Calm, never abrupt: what leaves goes a little faster than what comes, and nothing snaps. */
   --motion-fade-out: .15s;
   --motion-fade-in: .26s;
@@ -83,9 +86,10 @@ button:enabled:not([aria-disabled="true"]):active,
   box-shadow: var(--pressed-shadow);
 }
 /* A press gives a little under the finger and springs back, on every button. `scale` leaves `transform` to the
-   components that move their buttons. A segment, a tab and a row keep still: their pill or their list moves instead. */
+   components that move their buttons. A segment, a tab and a row keep still: their pill or their list moves instead, and
+   the entries of the library column are a list, as in a file browser. */
 :where(button) { transition: scale var(--motion-fast) var(--selection-easing); }
-:where(button):enabled:not([aria-disabled="true"], [role="tab"], .segments button, .nav-button, .home-tool-link, .bell-row, .whats-new-row):active { scale: .97; }
+:where(button):enabled:not([aria-disabled="true"], [role="tab"], .segments button, .nav-button, .home-tool-link, .bell-row, .whats-new-row, .lib-item, .lib-folder, .lib-leaf):active { scale: .97; }
 /* The one focus ring of every control and every focusable list or panel: thin and close to its edge. An element whose
    ring a scroll area would clip sets `--focus-offset` while focused, to draw it inside. A bordered field shows focus on its own border
    instead. A control that draws its look on another element puts `--focus-ring` there. */
@@ -367,7 +371,7 @@ h1:focus { outline: none; }
   max-width: 0;
   overflow: hidden;
   opacity: 0;
-  transition: max-width var(--motion-move) var(--selection-easing), opacity var(--motion-fade-in) ease, margin var(--motion-move) var(--selection-easing);
+  transition: max-width var(--motion-glide) var(--glide-easing), opacity var(--motion-fade-in) ease, margin var(--motion-glide) var(--glide-easing);
 }
 .view-back { width: 28px; height: 28px; margin-inline-end: -10px; padding: 0; }
 .view-crumb { display: inline-flex; align-items: baseline; gap: 10px; font-family: var(--font-serif); font-size: var(--text-title); line-height: 1.1; white-space: nowrap; }

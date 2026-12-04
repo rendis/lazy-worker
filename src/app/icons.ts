@@ -1,6 +1,6 @@
 // The icons of the page, drawn from the names that the markup and the modules give (`data-lucide`).
 import {
-  Activity, AlignLeft, AppWindow, AudioLines, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp, CircleMinus,
+  Activity, AlignLeft, AppWindow, AudioLines, BookOpen, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp, CircleMinus,
   CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, FlaskConical, File as FileIcon, FileArchive, FileImage, FileText, Folder,
   FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image as ImageIcon, Inbox, Infinity as InfinityIcon, Info, KeyRound, KeySquare, Languages, Laptop, LaptopMinimal,
   Layers, LayoutGrid, Link, List, ListChecks, ListPlus, ListX, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon, MousePointer2, Network,
@@ -13,7 +13,7 @@ import {
 export function renderIcons(): void {
   createIcons({
     icons: {
-      Activity, AlignLeft, AppWindow, AudioLines, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp,
+      Activity, AlignLeft, AppWindow, AudioLines, BookOpen, ArrowLeft, ArrowRight, ArrowUpRight, ArrowUpDown, ChevronLeft, Ellipsis, FolderInput, Funnel, MessageSquareText, NotebookPen, Scissors, Type, Bell, BellOff, Bookmark, Bot, Box, Brain, Building2, Calendar, CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleHelp,
       CircleMinus, CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cloud, Code, Coffee, Columns2, Contrast, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, FlaskConical, File: FileIcon, FileArchive, FileImage, FileText,
       Folder, FolderKey, FolderOpen, FolderPlus, FolderUp, Globe, Hand, HardDrive, Hash, History, Hourglass, House, IdCard, Image: ImageIcon, Inbox, Infinity: InfinityIcon, Info, KeyRound, KeySquare, Languages, Laptop,
       LaptopMinimal, Layers, LayoutGrid, Link, List, ListChecks, ListPlus, ListX, LoaderCircle, Lock, LockKeyhole, LockKeyholeOpen, LogIn, LogOut, Mail, Maximize2, Megaphone, MessageSquare, Mic, Minimize2, Monitor, MonitorSmartphone, MonitorUp, Moon,
@@ -23,4 +23,14 @@ export function renderIcons(): void {
     },
     attrs: { "aria-hidden": "true", "stroke-width": 1.75 },
   });
+  settleIcons();
+}
+
+/**
+ * Lucide leaves `data-lucide` on the drawn SVG, so its next call would draw every icon of the page again: an icon that
+ * the pointer pressed would leave the page before the release, and the click would be lost. A drawn icon drops the mark,
+ * so only new marks are drawn; setting it again on a drawn icon asks for another glyph.
+ */
+export function settleIcons(root: ParentNode = document): void {
+  for (const drawn of root.querySelectorAll("svg[data-lucide]")) drawn.removeAttribute("data-lucide");
 }

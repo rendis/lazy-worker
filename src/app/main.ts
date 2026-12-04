@@ -272,6 +272,8 @@ function openRoute(route: string): void {
   if (!/^[a-z]+$/.test(route)) return;
   // Only an update sends people to Settings, and its section is under About.
   if (route === "settings") settings.select("about");
+  // A notification of Meetings leads to its library, where Grabar is, also from its settings.
+  if (route === "meetings") meetings.showLibrary();
   document.querySelector<HTMLButtonElement>(`.sidebar [data-view="${route}"]`)?.click();
 }
 if (!remote) {
