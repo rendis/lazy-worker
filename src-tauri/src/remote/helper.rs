@@ -457,13 +457,16 @@ fn open_terminal() -> Result<(OwnedFd, OwnedFd), &'static str> {
 }
 
 /// Puts `command` in the terminal `side`: its input, output, and error, and the controlling
-/// terminal of a new session that the shell leads, so its jobs get the signals of the keys.
+/// terminal of a new session that the shell leads, so its jobs get the signals of the keys. The
+/// session starts with the default of every signal, as a login does, whatever the helper inherited:
+/// a shell that starts with Ctrl-C ignored could never give it to its jobs.
 fn in_terminal(command: &mut Command, side: &OwnedFd) -> Result<(), &'static str> {
     let stdio = || side.try_clone().map(Stdio::from).map_err(|_| "shellUnavailable");
     command.stdin(stdio()?).stdout(stdio()?).stderr(stdio()?).env("TERM", TERM);
-    // SAFETY: the closure calls only `setsid` and `ioctl`, which are safe after fork.
+    // SAFETY: the closure calls only `signal`, `sigprocmask`, `setsid` and `ioctl`, which are safe after fork.
     unsafe {
         command.pre_exec(|| {
+            crate::platform::reset_signals();
             if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY.into(), 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
