@@ -493,7 +493,6 @@ export function mountClients(ctx: ProxyContext) {
     const added: HTMLElement[] = [];
     const labels = [
       ctx.host.translate("open"), ctx.host.translate("proxyMissing"), ctx.host.translate("clientCommandTip"), ctx.host.translate("routeNormal"),
-      ctx.host.quickStartHint(),
     ];
     let built = false;
     for (const app of s.settings!.apps) {
