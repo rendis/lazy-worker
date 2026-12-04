@@ -62,15 +62,22 @@ fn found_from(name: &str, host: &str, port: u16) -> Option<Found> {
     })
 }
 
-/// Puts each valid pairing announcement on the device of the same host. An announcement without a
-/// device of that host is dropped, and so is a second one for a host.
+/// Puts each valid pairing announcement on the device of the same host. An announcement of a host
+/// that announces no SSH server is a device of its own, at the host and port it resolved to: macOS
+/// does not always announce the SSH server of a Mac whose Remote Login is on, and the pairing
+/// window is what the person looks for. A second announcement for a host is dropped.
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn attach(mut found: Vec<Found>, adverts: Vec<Raw>) -> Vec<Found> {
     for raw in adverts {
-        let Some(host) = found_from(&raw.name, &raw.host, raw.port.max(1)).map(|item| item.host) else { continue };
+        let Some(own) = found_from(&raw.name, &raw.host, raw.port.max(1)) else { continue };
         let Some(Advert { account, id }) = decode_txt(&raw.txt) else { continue };
-        for item in found.iter_mut().filter(|item| item.host == host && item.pairing.is_none()) {
-            item.pairing = Some(Pairing { account: account.clone(), id: id.clone() });
+        let pairing = Pairing { account, id };
+        if found.iter().any(|item| item.host == own.host) {
+            for item in found.iter_mut().filter(|item| item.host == own.host && item.pairing.is_none()) {
+                item.pairing = Some(pairing.clone());
+            }
+        } else {
+            found.push(Found { pairing: Some(pairing), ..own });
         }
     }
     found
@@ -107,7 +114,8 @@ pub fn discover() -> Result<Vec<Found>, &'static str> {
         .filter_map(|raw| found_from(&raw.name, &raw.host, raw.port))
         .collect();
     let adverts = pairing.join().ok().and_then(Result::ok).unwrap_or_default();
-    Ok(attach(finish(servers, own.as_deref()), adverts))
+    // This device's own window is dropped with the rest of this device.
+    Ok(finish(attach(servers, adverts), own.as_deref()))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -410,7 +418,15 @@ mod tests {
         let out = attach(list, vec![raw("B.local.", txt("rey")), raw("c.local", txt("zed"))]);
         assert_eq!(out[0].pairing, None);
         assert_eq!(out[1].pairing, Some(Pairing { account: "rey".into(), id: ID.into() }));
-        assert_eq!(out.len(), 2);
+        // A pairing window of a Mac that announces no SSH server is found all the same, at its own host.
+        assert_eq!(out[2], Found { name: "Studio".into(), host: "c.local".into(), port: 22, pairing: Some(Pairing { account: "zed".into(), id: ID.into() }) });
+        assert_eq!(out.len(), 3);
+    }
+
+    #[test]
+    fn this_devices_own_window_is_not_found() {
+        let out = finish(attach(Vec::new(), vec![raw("me.local.", txt("rey"))]), Some("Me.local."));
+        assert!(out.is_empty());
     }
 
     #[test]
@@ -422,7 +438,9 @@ mod tests {
             raw("-oProxyCommand=x", txt("rey")),
             raw("", txt("rey")),
         ];
-        assert_eq!(attach(list.clone(), bad)[0].pairing, None);
+        let attached = attach(list.clone(), bad);
+        assert_eq!(attached[0].pairing, None);
+        assert_eq!(attached.len(), 1, "a bad record makes no device");
         let two = attach(list, vec![raw("a.local", txt("first")), raw("a.local", txt("second"))]);
         assert_eq!(two[0].pairing.as_ref().unwrap().account, "first");
     }
