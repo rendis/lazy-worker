@@ -658,7 +658,7 @@ mod tests {
     }
 
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lw-models-{name}-{}", std::process::id()));
+        let dir = crate::test_support::temp_root().join(format!("lw-models-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

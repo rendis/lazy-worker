@@ -522,6 +522,19 @@
               </div>
               <p class="setting-note onboarding-later" data-text="onboardingLater">You can skip this step and grant the permission later in Settings.</p>
             </div>
+            <!-- The Keychain: what Lazy Worker keeps there and why, before macOS asks. Nothing reads it until this step or the end of the guide. -->
+            <div class="onboarding-step" data-step="keychain" hidden>
+              <h1 tabindex="-1" data-text="onboardingKeychain">Your keychain</h1>
+              <p class="onboarding-lead" data-text="onboardingKeychainLead">Lazy Worker keeps a few keys of its own in your login keychain, where macOS keeps passwords safe. It reads only what it saved there, nothing else.</p>
+              <div data-ui="settingRow" data-ui-icon="monitor-smartphone" data-ui-words="onboardingKeychainDevice"></div>
+              <div data-ui="settingRow" data-ui-icon="sparkles" data-ui-words="onboardingKeychainProviders"></div>
+              <div data-ui="settingRow" data-ui-icon="calendar-days" data-ui-words="onboardingKeychainMeetings"></div>
+              <div data-ui="settingRow" data-ui-icon="key-round" data-ui-words="onboardingKeychainAsk">
+                <span data-ui-part="note" id="onboarding-keychain-state" role="status"></span>
+                <span data-ui="actionButton" id="onboarding-keychain" data-ui-icon="key-round" data-ui-words="onboardingKeychainAllow"></span>
+              </div>
+              <p class="setting-note onboarding-later" data-text="onboardingKeychainLater">macOS may ask for the password of this Mac. Choose Always Allow so it does not ask again.</p>
+            </div>
             <div class="onboarding-step" data-step="tools" hidden>
               <h1 tabindex="-1" data-text="onboardingTools">Pick your tools</h1>
               <p class="onboarding-lead" data-text="onboardingToolsLead">Mark the tools you use most. Quick start runs them together. AI Proxy waits under AI apps in the sidebar.</p>
@@ -551,7 +564,17 @@
                   <p class="setting-note" data-text="meetingsDescription">Follows your meetings.</p>
                 </article>
               </div>
+              <!-- How long each tool runs, with every choice of its view, saved through the same settings. -->
               <div id="onboarding-run-for"></div>
+              <form class="schedule-form" id="onboarding-schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
+                <div data-ui="settingRow" data-ui-icon="sunrise" data-ui-words="start" data-ui-for="onboarding-start">
+                  <input data-ui="field" type="time" id="onboarding-start" value="09:00" required />
+                </div>
+                <div data-ui="settingRow" data-ui-icon="sunset" data-ui-words="end" data-ui-for="onboarding-end">
+                  <input data-ui="field" type="time" id="onboarding-end" value="17:00" required />
+                </div>
+              </form>
+              <div id="onboarding-caffeinate-run-for"></div>
             </div>
             <div class="onboarding-step" data-step="ready" hidden>
               <h1 tabindex="-1" data-text="onboardingReady">You are set</h1>

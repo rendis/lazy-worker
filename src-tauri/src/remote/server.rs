@@ -656,7 +656,7 @@ fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service, hub:
         _ if hub => Capability::Hub,
         Service::PassThrough => Capability::PassThrough,
         Service::Provider(_) => Capability::Providers,
-        Service::Screen if peer.permissions.screen => return Ok(()),
+        Service::Screen if peer.permissions.allows(Capability::Screen) => return Ok(()),
         Service::Screen => return Err("screenNotAllowed"),
         // A bridged service reaches a device only on the link of its hub, which Hub covers above.
         Service::Bridged { .. } => return Err("notPermitted"),

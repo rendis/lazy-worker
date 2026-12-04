@@ -648,8 +648,16 @@ mod tests {
         serde_json::json!({"command": "getStatuses"})
     }
 
+    /// Limits that no test reaches, however slow the machine is: a test whose subject is not time never
+    /// depends on it. A test of the wait or the back-off sets its own (`waits`).
     fn quick(transport: impl Transport) -> Clients {
-        Clients::with_limits(transport, Duration::from_millis(300), Duration::from_millis(200))
+        Clients::with_limits(transport, Duration::from_secs(30), Duration::from_secs(600))
+    }
+
+    /// A short wait for a device that never answers, so the timeout is the only way the call ends, and a
+    /// back-off of `backoff`: long enough that it cannot pass inside a test, or zero so it has passed.
+    fn waits(transport: impl Transport, backoff: Duration) -> Clients {
+        Clients::with_limits(transport, Duration::from_millis(300), backoff)
     }
 
     #[test]
@@ -701,15 +709,17 @@ mod tests {
 
     #[test]
     fn a_request_that_may_wait_for_the_person_there_gets_a_longer_wait() {
-        let slow = || {
-            let (mut script, _) = Script::of(&[b"{\"ok\":\"on\"}"]);
-            script.delay = Duration::from_millis(600);
-            quick(script)
-        };
         let device = device(ID_A, "Studio");
         let request = serde_json::json!({"command": "setProviderActive", "args": {"id": "p-kimi", "active": true}});
-        assert_eq!(slow().call(&device, &request), Err("sshTimeout"));
-        assert_eq!(slow().call_within(&device, &request, Duration::from_secs(3)), Ok(serde_json::json!("on")));
+        // The normal wait ends a call that gets no answer.
+        let (mut silent, _) = Script::of(&[]);
+        silent.hold = true;
+        assert_eq!(waits(silent, Duration::from_secs(600)).call(&device, &request), Err("sshTimeout"));
+        // A longer wait outlasts an answer that comes after the normal one.
+        let (mut late, _) = Script::of(&[b"{\"ok\":\"on\"}"]);
+        late.delay = Duration::from_millis(600);
+        let clients = waits(late, Duration::from_secs(600));
+        assert_eq!(clients.call_within(&device, &request, Duration::from_secs(60)), Ok(serde_json::json!("on")));
         assert!(PROMPT_TIMEOUT > REQUEST_TIMEOUT);
     }
 
@@ -784,11 +794,12 @@ mod tests {
     fn a_device_that_does_not_answer_times_out_and_is_not_tried_again_at_once() {
         let (mut script, opened) = Script::of(&[]);
         script.hold = true;
-        let clients = quick(script);
+        let clients = waits(script, Duration::from_secs(600));
         let device = device(ID_A, "Studio");
         let start = Instant::now();
         assert_eq!(clients.call(&device, &status()), Err("sshTimeout"));
-        assert!(start.elapsed() < Duration::from_secs(2));
+        // It ends at its own wait of 300 ms, far under the normal one; the bound only says it did not wait that long.
+        assert!(start.elapsed() < REQUEST_TIMEOUT);
         // Inside the back-off the same error comes back without a new link.
         assert_eq!(clients.call(&device, &status()), Err("sshTimeout"));
         assert_eq!(opened.load(Ordering::SeqCst), 1);
@@ -891,13 +902,17 @@ mod tests {
                 Err("sshFailed")
             }
         }
-        let count = Arc::new(AtomicUsize::new(0));
-        let clients = quick(Refuses(count.clone()));
         let device = device(ID_A, "Studio");
+        // Inside the back-off the failure comes back without a new try.
+        let count = Arc::new(AtomicUsize::new(0));
+        let clients = waits(Refuses(count.clone()), Duration::from_secs(600));
         assert_eq!(clients.call(&device, &status()), Err("sshFailed"));
         assert_eq!(clients.call(&device, &status()), Err("sshFailed"));
         assert_eq!(count.load(Ordering::SeqCst), 1);
-        thread::sleep(Duration::from_millis(250));
+        // Once it passed, the next call tries again.
+        let count = Arc::new(AtomicUsize::new(0));
+        let clients = waits(Refuses(count.clone()), Duration::ZERO);
+        assert_eq!(clients.call(&device, &status()), Err("sshFailed"));
         assert_eq!(clients.call(&device, &status()), Err("sshFailed"));
         assert_eq!(count.load(Ordering::SeqCst), 2);
     }

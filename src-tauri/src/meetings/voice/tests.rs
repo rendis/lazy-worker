@@ -34,7 +34,7 @@ fn fixture(seconds: usize, speech_ms: u64, access: MicrophoneAccess) -> Fixture 
 
 fn fixture_with(seconds: usize, speech_ms: u64, access: MicrophoneAccess, first: Vec<Message>) -> Fixture {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(std::env::temp_dir().join(format!("lw-voice-{}-{nanos}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-voice-{}-{nanos}", std::process::id())));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();
@@ -65,7 +65,8 @@ impl Fixture {
 
     /// Waits for a state, asking as the window does (which is also its heartbeat).
     fn until(&self, wanted: &str) -> Progress {
-        for _ in 0..1000 {
+        let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+        while std::time::Instant::now() < bound {
             let progress = self.enrollment.progress();
             if progress.state == wanted {
                 return progress;
@@ -77,7 +78,8 @@ impl Fixture {
 
     /// Waits until `check` holds for the progress.
     fn wait(&self, check: impl Fn(&Progress) -> bool) -> Progress {
-        for _ in 0..1000 {
+        let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+        while std::time::Instant::now() < bound {
             let progress = self.enrollment.progress();
             if check(&progress) {
                 return progress;

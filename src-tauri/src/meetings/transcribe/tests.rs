@@ -112,7 +112,7 @@ struct Fixture {
 
 fn fixture(answer: impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'static, files: Files) -> Fixture {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(std::env::temp_dir().join(format!("lw-transcribe-{}-{nanos}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-transcribe-{}-{nanos}", std::process::id())));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();

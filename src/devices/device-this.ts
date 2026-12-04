@@ -1,3 +1,4 @@
+import { withScreen } from "./device-capabilities";
 import { type RemoteLogEntry, type Controller, type SavedAction, type DevicesOverview, desktop } from "../bridge/desktop";
 import { formatBytes } from "../bridge/files";
 import { type Message, messages } from "../i18n/messages";
@@ -93,7 +94,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
     screenEnable.addEventListener("click", () => { void ctx.enableScreen(screenEnable); });
     screenAllow.addEventListener("click", () => {
       ctx.offerScreen = false;
-      if (screenFor) void setPermissions(screenFor, screenFor.permissions.level, true).catch(() => undefined);
+      if (screenFor) void setPermissions(screenFor, withScreen(screenFor.permissions.level)).catch(() => undefined);
       else {
         ctx.render();
         tabs.select("who", true);

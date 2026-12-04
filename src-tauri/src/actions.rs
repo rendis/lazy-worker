@@ -715,7 +715,7 @@ mod tests {
     }
 
     fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
-        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let until = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
         while !ready() {
             assert!(std::time::Instant::now() < until, "{what}");
             thread::sleep(Duration::from_millis(10));
@@ -725,7 +725,7 @@ mod tests {
     /// Removes a test directory. A run that just ended can still be writing its last file, so a
     /// directory that is not empty yet is tried again for a few seconds. A failure after that is real.
     fn cleanup(dir: std::path::PathBuf) {
-        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let until = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
         loop {
             match fs::remove_dir_all(&dir) {
                 Ok(()) => return,

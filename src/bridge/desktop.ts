@@ -447,6 +447,10 @@ export const desktop = {
     return preview.meetings.openMeetingPlanPage();
   },
   /** Opens the official install page of a built-in client in the default browser. The address is fixed in the app. */
+  /** Lets the Keychain reads of a first launch go on, after the setup guide said why. macOS may ask then. */
+  async allowKeychain(): Promise<void> {
+    if (native) return call("allowKeychain");
+  },
   /** Opens the notes of every version on GitHub in the browser. */
   async openReleasesPage(): Promise<void> {
     if (native) return call("openReleasesPage");

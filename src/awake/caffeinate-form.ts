@@ -70,6 +70,12 @@ export function mountCaffeinateForm() {
   return {
     form,
     set,
+    /** Takes how long it runs from the setup guide, and saves it as an edit of the form does. */
+    setRun(run: Pick<CaffeinateSettings, "mode" | "seconds" | "pid">): void {
+      runFor.set({ ...read(), ...run });
+      render();
+      form.dispatchEvent(new Event("input"));
+    },
     settingsForSave,
     onChange(listener: () => void): void {
       form.addEventListener("input", listener);

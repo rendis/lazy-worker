@@ -69,6 +69,7 @@ const previewCapabilities: DeclaredCapability[] = [
   { id: "tools", module: "tools" }, { id: "awake", module: "awake" }, { id: "passThrough", module: "ai" },
   { id: "providers", module: "ai" }, { id: "hub", module: "ai" }, { id: "applications", module: "applications" },
   { id: "actions", module: "actions" }, { id: "mailbox", module: "mailbox" }, { id: "meetings", module: "meetings" },
+  { id: "screen", module: "screen" },
 ];
 /** What the old Control permission gave, which a pairing window offers first, as `Level::pairing_default`. */
 function previewPairingLevel(): AccessLevel {

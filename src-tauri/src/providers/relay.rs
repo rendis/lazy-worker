@@ -358,7 +358,7 @@ pub(crate) mod tests {
             assert!(!sent.to_ascii_lowercase().contains(kept_here), "{kept_here}: {sent}");
         }
         // The gateway writes its line when the connection ends, a moment after the client read the end.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while log.list().is_empty() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }

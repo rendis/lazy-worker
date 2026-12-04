@@ -564,7 +564,7 @@ mod tests {
     }
 
     fn until(what: &str, check: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while !check() {
             assert!(Instant::now() < deadline, "timed out: {what}");
             thread::sleep(Duration::from_millis(10));
@@ -594,7 +594,7 @@ mod tests {
         thread::sleep(Duration::from_millis(500));
         assert!(relay.is_up(), "a listener with connections is not idle");
         drop((client, second));
-        assert_eq!(reason.recv_timeout(Duration::from_secs(5)), Ok("idle"));
+        assert_eq!(reason.recv_timeout(crate::test_support::WAIT_BOUND), Ok("idle"));
         assert!(!relay.is_up());
         crate::providers::gateway::tests::assert_unserved(relay.port());
     }
@@ -606,7 +606,7 @@ mod tests {
         let (ended, reason) = mpsc::channel();
         let relay = Relay::start(opener.clone(), IDLE, Box::new(move |why| ended.send(why).unwrap())).unwrap();
         assert_eq!(relay.probe(), Err("screenNotAllowed"));
-        assert_eq!(reason.recv_timeout(Duration::from_secs(5)), Ok("screenNotAllowed"));
+        assert_eq!(reason.recv_timeout(crate::test_support::WAIT_BOUND), Ok("screenNotAllowed"));
         assert!(!relay.is_up());
 
         // Control that goes while a screen is open ends it at the next stream.
@@ -620,7 +620,7 @@ mod tests {
         *refusal.lock().unwrap() = Some("notPermitted");
         let refused = TcpStream::connect((Ipv4Addr::LOCALHOST, relay.port())).unwrap();
         drop(refused);
-        assert_eq!(reason.recv_timeout(Duration::from_secs(5)), Ok("notPermitted"));
+        assert_eq!(reason.recv_timeout(crate::test_support::WAIT_BOUND), Ok("notPermitted"));
         let mut rest = Vec::new();
         assert!(open.read_to_end(&mut rest).is_ok(), "the open connection ends");
         until("ended", || !relay.is_up());
@@ -637,7 +637,7 @@ mod tests {
         assert_eq!(relay.probe(), Err("screenOff"));
         assert!(relay.is_up());
         relay.stop();
-        assert_eq!(reason.recv_timeout(Duration::from_secs(5)), Ok("stopped"));
+        assert_eq!(reason.recv_timeout(crate::test_support::WAIT_BOUND), Ok("stopped"));
     }
 
     #[test]

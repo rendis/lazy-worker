@@ -31,6 +31,8 @@ pub enum Capability {
     Mailbox,
     /// Read the meetings saved on this device. Never a live transcript, and never a recording or a setting.
     Meetings,
+    /// See whether Screen Sharing is on and open this screen through Lazy Worker. macOS still asks for the password.
+    Screen,
 }
 
 /// The module that declares a capability. The window groups the capabilities under it.
@@ -44,11 +46,12 @@ pub enum Module {
     Actions,
     Mailbox,
     Meetings,
+    Screen,
 }
 
 impl Capability {
     /// Every capability, in the order of the window. A new one goes here and in `module`.
-    pub const ALL: [Capability; 9] = [
+    pub const ALL: [Capability; 10] = [
         Self::Tools,
         Self::Awake,
         Self::PassThrough,
@@ -58,6 +61,7 @@ impl Capability {
         Self::Actions,
         Self::Mailbox,
         Self::Meetings,
+        Self::Screen,
     ];
 
     /// The module that declares it. There is no default arm: a new capability must name its module.
@@ -70,6 +74,7 @@ impl Capability {
             Self::Actions => Module::Actions,
             Self::Mailbox => Module::Mailbox,
             Self::Meetings => Module::Meetings,
+            Self::Screen => Module::Screen,
         }
     }
 
@@ -184,6 +189,16 @@ impl Level {
                     .chain(actions.then_some(Capability::Actions))
                     .chain(mailbox.then_some(Capability::Mailbox)),
             ),
+        }
+    }
+
+    /// This level with `capability` too, granting nothing else more: Full already has it, a Custom list takes it, and
+    /// Paired only becomes the mailbox with it. It migrates a Screen that an older version kept beside the level.
+    pub fn with(self, capability: Capability) -> Self {
+        match self {
+            Self::Full => Self::Full,
+            Self::Custom { capabilities } => Self::custom(capabilities.into_iter().chain([capability])),
+            Self::Paired => Self::custom([Capability::Mailbox, capability]),
         }
     }
 

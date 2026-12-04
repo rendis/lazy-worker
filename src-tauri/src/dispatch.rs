@@ -58,8 +58,6 @@ type HubShares = Value;
 pub enum Access {
     /// What a module lets a device do here, as its level grants it (`capabilities`).
     Capability(Capability),
-    /// Reads the Screen Sharing state, so the device can open this screen.
-    Screen,
     /// Settings that store a command, an address list, or a permission, and system prompts.
     LocalOnly,
     /// Needs only that the caller is a paired device. It reads nothing that a device did not already
@@ -144,14 +142,13 @@ impl Origin {
             // The server looked the peer up before it came here, so any remote origin is paired.
             Access::Paired => Ok(()),
             Access::Capability(capability) if permissions.granted.allows(capability) => Ok(()),
-            Access::Screen if permissions.screen => Ok(()),
             Access::Files { write } => match permissions.files {
                 Some(FilesMode::ReadWrite) => Ok(()),
                 Some(FilesMode::Read) if !write => Ok(()),
                 _ => Err("notPermitted"),
             },
             Access::LocalOnly => Err("localOnly"),
-            Access::Capability(_) | Access::Screen => Err("notPermitted"),
+            Access::Capability(_) => Err("notPermitted"),
         }
     }
 
@@ -239,11 +236,11 @@ pub enum Request {
     RequestActivityAccessibility,
     /// Sets the level of a device that controls this one, and whether it may open the screen. Only
     /// the person here sets it. A capability that it takes away ends what used it.
-    SetPeerPermissions { id: String, level: Level, screen: bool },
+    SetPeerPermissions { id: String, level: Level },
     RemovePeer { id: String },
-    OpenPairing { level: Level, screen: bool },
+    OpenPairing { level: Level },
     /// Changes what the device that pairs next may do, while the pairing window is open.
-    SetPairingPermissions { level: Level, screen: bool },
+    SetPairingPermissions { level: Level },
     ClosePairing,
     PairDevice { user: String, host: String, port: Option<u16>, code: String },
     ForgetDevice { id: String },
@@ -520,6 +517,8 @@ pub enum Request {
     OpenProxyInstallPage { client: String },
     /// Opens the release notes of every version on GitHub in the default browser. The address is fixed in the app.
     OpenReleasesPage,
+    /// Lets the reads of the Keychain that run by themselves go on, after the setup guide said why. macOS may ask now.
+    AllowKeychain,
     /// Puts text that the person selected in a meeting view on the pasteboard, concealed so clipboard managers keep it out of their history. The webview sends it from its `copy` event, which would otherwise write rich text to the general pasteboard.
     CopyMeetingText { text: String },
     /// Opens System Settings where the person allows Lazy Worker to record system audio. It changes nothing.
@@ -675,7 +674,7 @@ impl Request {
             // A device may always end its own access here, and nothing else.
             Self::LeaveDevice => Access::Paired,
             // Screen Sharing is macOS's own, so this only decides whether the device may see its state.
-            Self::GetScreenSharing => Access::Screen,
+            Self::GetScreenSharing => Access::Capability(Capability::Screen),
             Self::ListFiles { .. } | Self::StatFile { .. } | Self::ReadFileChunk { .. } => {
                 Access::Files { write: false }
             }
@@ -855,6 +854,7 @@ impl Request {
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenProxyInstallPage { .. }
             | Self::OpenReleasesPage
+            | Self::AllowKeychain
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1097,6 +1097,7 @@ impl Request {
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenProxyInstallPage { .. }
             | Self::OpenReleasesPage
+            | Self::AllowKeychain
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1348,6 +1349,7 @@ impl Request {
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenProxyInstallPage { .. }
             | Self::OpenReleasesPage
+            | Self::AllowKeychain
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1603,6 +1605,9 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
 /// person is at this Mac and not when another device turns a server on. See `Providers::warm_up`.
 #[cfg(unix)]
 fn warm_provider_keys(app: &AppHandle) {
+    if !crate::keychain_gate::is_open() {
+        return;
+    }
     let Some(controller) = app.try_state::<Controller>() else { return };
     let Ok(tools) = controller.lock() else { return };
     let (providers, servers) = (tools.providers.clone(), tools.activity.preferences().providers);
@@ -1737,6 +1742,7 @@ async fn run(
         request @ (
             Request::CheckForUpdate
             | Request::OpenReleasesPage
+            | Request::AllowKeychain
             | Request::CopyText { .. }
             | Request::OpenLink { .. }
             | Request::GetFirstRun

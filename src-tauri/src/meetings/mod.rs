@@ -672,8 +672,8 @@ mod tests {
 
     fn meetings(support: Support) -> Meetings {
         let system = fake::system();
-        let vault = Vault::new(std::env::temp_dir().join("lw-meetings-unused"), system.secrets.clone(), system.verification, system.session_activity);
-        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.meeting_screen, system.transcriber, system.language_model, system.secrets, std::env::temp_dir().join("lw-meetings-models-unused"))
+        let vault = Vault::new(crate::test_support::temp_root().join("lw-meetings-unused"), system.secrets.clone(), system.verification, system.session_activity);
+        Meetings::new(Arc::new(fake::MeetingSupport(support)), Arc::new(vault), system.meeting_audio, system.meeting_screen, system.transcriber, system.language_model, system.secrets, crate::test_support::temp_root().join("lw-meetings-models-unused"))
     }
 
     #[test]

@@ -27,13 +27,14 @@ const VERSION: u32 = 1;
 /// A new time of last access is written at most this often. The memory copy always has it.
 const SAVE_EVERY: u64 = 30;
 
-/// What a peer may do: its level, and the screen, which the person here allows apart.
+/// What a peer may do: its level. Screen is a capability of the level, as every other one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "StoredPermissions")]
 pub struct PeerPermissions {
     /// Full control, Custom, or Paired only. Only the person at this device sets it.
     pub level: Level,
-    /// Whether the device may see the Screen Sharing state and open this screen. Off until the user turns it on here.
+    /// Whether the level grants Screen. It is always derived from `level`, never set apart, and the file keeps it only so
+    /// a version that kept Screen beside the level still reads the same.
     pub screen: bool,
     /// Derived from `Peer::shell_until` each time a peer is read. A value in the file is ignored.
     #[serde(skip_serializing)]
@@ -63,9 +64,10 @@ impl Default for PeerPermissions {
 }
 
 impl PeerPermissions {
-    /// A level and the screen, as a pairing grants them. A Custom level is also the list that Custom brings back.
-    pub fn new(level: Level, screen: bool) -> Self {
+    /// A level, as a pairing grants it. A Custom level is also the list that Custom brings back.
+    pub fn new(level: Level) -> Self {
         let level = level.normalized();
+        let screen = level.allows(Capability::Screen);
         let custom = match &level {
             Level::Custom { capabilities } if !capabilities.is_empty() => Some(capabilities.clone()),
             _ => None,
@@ -107,13 +109,21 @@ impl From<StoredPermissions> for PeerPermissions {
             || Level::from_legacy(stored.control, stored.applications, stored.actions, stored.mailbox),
             Level::normalized,
         );
+        // Screen that an older version kept beside the level joins it, so the device keeps exactly what it had.
+        let level = if stored.screen { level.with(Capability::Screen) } else { level };
         // A Custom level saved before the list was kept apart is that list.
         // The empty list of a new peer is no choice of the person, so it brings nothing back.
         let custom = stored.custom.or_else(|| match &level {
             Level::Custom { capabilities } if !capabilities.is_empty() => Some(capabilities.clone()),
             _ => None,
         });
-        Self { level, screen: stored.screen, shell: stored.shell, custom }
+        let custom = match (custom, stored.screen) {
+            (Some(list), true) if !list.contains(&Capability::Screen) => Some(Level::custom(list.into_iter().chain([Capability::Screen])))
+                .and_then(|level| match level { Level::Custom { capabilities } => Some(capabilities), _ => None }),
+            (custom, _) => custom,
+        };
+        let screen = level.allows(Capability::Screen);
+        Self { level, screen, shell: stored.shell, custom }
     }
 }
 
@@ -473,9 +483,9 @@ impl Peers {
         })
     }
 
-    /// Sets what the user can set here: the level and the screen. The shell and the files have
-    /// their own grants. Returns the permissions it had.
-    pub fn set_permissions(&self, id: &str, level: Level, screen: bool) -> Result<PeerPermissions, &'static str> {
+    /// Sets what the user can set here: the level, Screen included. The shell and the files have their own grants.
+    /// Returns the permissions it had.
+    pub fn set_permissions(&self, id: &str, level: Level) -> Result<PeerPermissions, &'static str> {
         self.change(|data| {
             let peer = data
                 .peers
@@ -487,6 +497,7 @@ impl Peers {
                 Level::Custom { capabilities } => Some(capabilities.clone()),
                 _ => peer.permissions.custom.clone(),
             };
+            let screen = level.allows(Capability::Screen);
             let next = PeerPermissions { level, screen, shell: false, custom };
             Ok(std::mem::replace(&mut peer.permissions, next))
         })
@@ -714,18 +725,23 @@ mod tests {
         peers.insert(peer(ID_A, "Studio")).unwrap();
         assert_eq!(peers.get(ID_A).unwrap().permissions.level, Level::custom([]));
         let custom = Level::custom([Capability::Applications, Capability::Tools, Capability::Tools]);
-        let before = peers.set_permissions(ID_A, custom, true).unwrap();
+        let before = peers.set_permissions(ID_A, custom.with(Capability::Screen)).unwrap();
         assert_eq!(before, PeerPermissions::default());
         let stored = peers.get(ID_A).unwrap().permissions;
         assert_eq!(
             stored,
-            PeerPermissions { level: Level::custom([Capability::Tools, Capability::Applications]), screen: true, shell: false, custom: Some(vec![Capability::Tools, Capability::Applications]) }
+            PeerPermissions {
+                level: Level::custom([Capability::Tools, Capability::Applications, Capability::Screen]),
+                screen: true,
+                shell: false,
+                custom: Some(vec![Capability::Tools, Capability::Applications, Capability::Screen]),
+            }
         );
         assert!(stored.allows(Capability::Applications) && !stored.allows(Capability::Mailbox));
         // The file keeps the level and never a shell flag.
         let text = fs::read_to_string(dir.join("peers.json")).unwrap();
         assert!(text.contains("\"level\"") && !text.contains("\"shell\"") && !text.contains("\"control\""));
-        assert_eq!(peers.set_permissions(ID_B, Level::Full, false), Err("notPaired"));
+        assert_eq!(peers.set_permissions(ID_B, Level::Full), Err("notPaired"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -736,14 +752,14 @@ mod tests {
         let (dir, peers) = store("peers-custom");
         peers.insert(peer(ID_A, "Studio")).unwrap();
         assert_eq!(peers.get(ID_A).unwrap().permissions.custom, None);
-        peers.set_permissions(ID_A, Level::custom([Capability::Tools]), false).unwrap();
-        peers.set_permissions(ID_A, Level::Full, false).unwrap();
-        peers.set_permissions(ID_A, Level::Paired, false).unwrap();
+        peers.set_permissions(ID_A, Level::custom([Capability::Tools])).unwrap();
+        peers.set_permissions(ID_A, Level::Full).unwrap();
+        peers.set_permissions(ID_A, Level::Paired).unwrap();
         let reopened = Peers::open(dir.join("peers.json")).unwrap().get(ID_A).unwrap().permissions;
         assert!(!reopened.allows(Capability::Tools));
         assert_eq!((reopened.level, reopened.custom), (Level::Paired, Some(vec![Capability::Tools])));
-        peers.set_permissions(ID_A, Level::custom([]), false).unwrap();
-        peers.set_permissions(ID_A, Level::Full, false).unwrap();
+        peers.set_permissions(ID_A, Level::custom([])).unwrap();
+        peers.set_permissions(ID_A, Level::Full).unwrap();
         assert_eq!(peers.get(ID_A).unwrap().permissions.custom, Some(vec![]));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -771,7 +787,9 @@ mod tests {
             (serde_json::json!({"applications": true}), Level::custom([Capability::Applications]), false),
             (
                 serde_json::json!({"control": true, "actions": true, "shell": true}),
-                Level::custom(all.into_iter().filter(|capability| !matches!(capability, Capability::Applications | Capability::Mailbox | Capability::Meetings))),
+                Level::custom(all.into_iter().filter(|capability| {
+                    !matches!(capability, Capability::Applications | Capability::Mailbox | Capability::Meetings | Capability::Screen)
+                })),
                 false,
             ),
         ];
@@ -788,11 +806,26 @@ mod tests {
     }
 
     #[test]
-    fn a_file_without_screen_loads_with_it_off() {
+    fn screen_is_part_of_the_level_and_one_kept_apart_joins_it() {
         let (dir, _peers) = store("peers-screen-old");
+        // Full control grants every capability, Screen included, with or without the old switch.
         let path = legacy_file(&dir, serde_json::json!({"level": {"kind": "full"}}));
         let stored = Peers::open(path).unwrap().get(ID_A).unwrap().permissions;
-        assert!(stored.level == Level::Full && !stored.screen);
+        assert!(stored.level == Level::Full && stored.screen);
+        // Screen that an older version kept beside a Custom level, or beside Paired only, joins the level: the device
+        // keeps exactly what it had, and nothing more.
+        let custom = legacy_file(&dir, serde_json::json!({"level": {"kind": "custom", "capabilities": ["tools"]}, "screen": true, "custom": ["tools"]}));
+        let stored = Peers::open(custom).unwrap().get(ID_A).unwrap().permissions;
+        assert_eq!(stored.level, Level::custom([Capability::Tools, Capability::Screen]));
+        assert_eq!(stored.custom, Some(vec![Capability::Tools, Capability::Screen]));
+        assert!(stored.screen);
+        let paired = legacy_file(&dir, serde_json::json!({"level": {"kind": "paired"}, "screen": true}));
+        let stored = Peers::open(paired).unwrap().get(ID_A).unwrap().permissions;
+        assert_eq!(stored.level, Level::custom([Capability::Mailbox, Capability::Screen]));
+        // Without the switch, a Custom level without Screen stays without it.
+        let off = legacy_file(&dir, serde_json::json!({"level": {"kind": "custom", "capabilities": ["tools"]}}));
+        let stored = Peers::open(off).unwrap().get(ID_A).unwrap().permissions;
+        assert!(!stored.screen && !stored.allows(Capability::Screen));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -869,7 +902,7 @@ mod tests {
         peers.insert(peer(ID_A, "A")).unwrap();
         peers.set_shell(ID_A, Some(ShellUntil::OFF)).unwrap();
         // Setting the other permissions leaves the grant as it is, and a stored `shell: true` is ignored.
-        peers.set_permissions(ID_A, Level::Full, false).unwrap();
+        peers.set_permissions(ID_A, Level::Full).unwrap();
         assert!(peers.get(ID_A).unwrap().permissions.shell);
         peers.set_shell(ID_A, None).unwrap();
         let mut forged = peer(ID_B, "B");
@@ -906,7 +939,7 @@ mod tests {
         assert_eq!(peers.files_expired(5), [ID_A]);
         assert!(peers.files_expired(4).is_empty());
         // Other permissions leave it alone. A peer that is inserted again starts with none.
-        peers.set_permissions(ID_A, Level::Full, false).unwrap();
+        peers.set_permissions(ID_A, Level::Full).unwrap();
         assert!(peers.get(ID_A).unwrap().files_grant.is_some());
         let mut forged = peer(ID_B, "B");
         forged.files_grant = Some(grant(ShellUntil::OFF));
@@ -933,7 +966,7 @@ mod tests {
         fs::write(&path, text.to_string()).unwrap();
         let reopened = Peers::open(path.clone()).unwrap();
         assert!(reopened.get(ID_A).is_some());
-        reopened.set_permissions(ID_A, Level::Full, false).unwrap();
+        reopened.set_permissions(ID_A, Level::Full).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("providersGrant"));
         fs::remove_dir_all(dir).unwrap();
     }

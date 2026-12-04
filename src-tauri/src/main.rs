@@ -23,7 +23,10 @@ mod remote;
 mod resume;
 mod reveal;
 mod run_for;
+mod keychain_gate;
 mod spawn;
+#[cfg(test)]
+mod test_support;
 
 #[cfg(target_os = "macos")]
 mod login_launch;
@@ -281,7 +284,12 @@ fn main() {
             let directory = app.path().app_config_dir()?;
             preferences::prepare(&directory)?;
             let path = directory.join("preferences.json");
-            app.manage(FirstRun(!path.exists()));
+            let first_run = !path.exists();
+            // A new installation reads nothing of the Keychain until the setup guide says why (`keychain_gate`).
+            if first_run {
+                keychain_gate::close_until_allowed();
+            }
+            app.manage(FirstRun(first_run));
             let mut preferences = preferences::load(&path)?;
             // A client that went through the typed Pass-through address, which is gone, now leaves from
             // this Mac. The preferences say so once: saved now, and told in the bell below.

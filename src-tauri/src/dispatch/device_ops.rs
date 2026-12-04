@@ -394,12 +394,12 @@ pub(super) async fn run(
             #[cfg(not(unix))]
             Err("unsupported")
         }
-        Request::SetPeerPermissions { id, level, screen } => {
+        Request::SetPeerPermissions { id, level } => {
             #[cfg(unix)]
             {
                 let lost = app
                     .state::<crate::remote::service::Service>()
-                    .set_permissions(&id, level, screen)?;
+                    .set_permissions(&id, level)?;
                 // A device that lost Actions keeps no schedule and no run.
                 if lost.contains(&Capability::Actions) {
                     crate::actions::forget_peer(app, Some(&id));
@@ -414,7 +414,7 @@ pub(super) async fn run(
             }
             #[cfg(not(unix))]
             {
-                let _ = (id, level, screen);
+                let _ = (id, level);
                 Err("unsupported")
             }
         }
@@ -479,9 +479,9 @@ pub(super) async fn run(
                 move || {
                     let service = app.state::<crate::remote::service::Service>();
                     match request {
-                        Request::OpenPairing { level, screen } => json(service.open_pairing(level, screen)?),
-                        Request::SetPairingPermissions { level, screen } => {
-                            service.set_pairing_permissions(level, screen).map(|()| Value::Null)
+                        Request::OpenPairing { level } => json(service.open_pairing(level)?),
+                        Request::SetPairingPermissions { level } => {
+                            service.set_pairing_permissions(level).map(|()| Value::Null)
                         }
                         _ => Err("workerUnavailable"),
                     }

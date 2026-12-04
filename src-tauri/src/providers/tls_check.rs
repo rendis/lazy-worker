@@ -476,7 +476,7 @@ mod tests {
     fn fixtures() -> &'static Fixtures {
         static MADE: std::sync::OnceLock<Fixtures> = std::sync::OnceLock::new();
         MADE.get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("lw-tls-fixtures-{}", std::process::id()));
+            let dir = crate::test_support::temp_root().join(format!("lw-tls-fixtures-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let leak = |bytes: Vec<u8>| -> &'static [u8] { Box::leak(bytes.into_boxed_slice()) };

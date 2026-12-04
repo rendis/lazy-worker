@@ -13,17 +13,16 @@ import { type Row, type WarningItem } from "./device-context";
 const MIN_NAME_WIDTH = 100;
 /** The width a name in a controller row keeps before the level and the chips give up their words, in pixels. */
 /**
- * What the person here allows apart from the level: the screen, and what is granted for a time. `hint` says in one
- * sentence what it allows, as the tip of the chip.
+ * What the person here allows apart from the level, for a time: the files and the shell. Screen is a capability of the
+ * level. `hint` says in one sentence what it allows, as the tip of the chip.
  */
-const permissions: { id: Exclude<ControllerPermission, "mailbox">; icon: string; label: Message; hint?: Message }[] = [
-  { id: "screen", icon: "monitor", label: "permScreen", hint: "permScreenHint" },
+const permissions: { id: Exclude<ControllerPermission, "mailbox" | "screen">; icon: string; label: Message; hint?: Message }[] = [
   { id: "files", icon: "folder", label: "permFiles", hint: "permFilesHint" },
   { id: "shell", icon: "terminal", label: "permShell", hint: "permShellHint" },
 ];
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type ControllersApi = {
-  setPermissions: (controller: Controller, level: AccessLevel, screen: boolean) => Promise<void>;
+  setPermissions: (controller: Controller, level: AccessLevel) => Promise<void>;
   controllerRow: (controller: Controller) => Row<Controller>;
   warningRow: (warning: WarningItem) => Row<WarningItem>;
   registry: () => DeclaredCapability[];
@@ -33,10 +32,10 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
   const { host, t, confirmAsk, mailboxOf, capabilityWindow, shells, fileGrants, mailboxButton, iconButton, oneLine, kindIcon, elapsed, setTip } = ctx;
 
 
-  /** Saves the level and the screen of a device. A level without the mailbox drops what waits for that device. */
-  async function setPermissions(controller: Controller, level: AccessLevel, screen: boolean): Promise<void> {
+  /** Saves the level of a device, Screen included. A level without the mailbox drops what waits for that device. */
+  async function setPermissions(controller: Controller, level: AccessLevel): Promise<void> {
     try {
-      await desktop.setPeerPermissions(controller.id, { level, screen });
+      await desktop.setPeerPermissions(controller.id, { level });
     } catch (error) {
       host.fail(error);
       throw error;
@@ -116,7 +115,7 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
       ctx.confirming = undefined;
       const level = waiting;
       waiting = undefined;
-      if (level) void setPermissions(current, level, current.permissions.screen).catch(() => undefined);
+      if (level) void setPermissions(current, level).catch(() => undefined);
     }, () => {
       ctx.confirming = undefined;
       waiting = undefined;
@@ -132,7 +131,7 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
         mailboxConfirm.no.focus();
         return Promise.resolve();
       }
-      return setPermissions(current, next, current.permissions.screen);
+      return setPermissions(current, next);
     };
     const level = levelChoice(t, (kind, from) => {
       if (kind !== "custom") {
@@ -156,9 +155,7 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
       if (permission.id === "files") filesChip = chip;
       chip.addEventListener("click", () => {
         const on = chip.getAttribute("aria-pressed") === "true";
-        if (permission.id === "screen") {
-          void setPermissions(current, current.permissions.level, !on).catch(() => undefined);
-        } else if (on) {
+        if (on) {
           // Turning the shell or the files off asks first, in the row.
           ctx.confirming = `${permission.id}:${current.id}`;
           ctx.render();

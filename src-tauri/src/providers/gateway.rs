@@ -1072,7 +1072,7 @@ pub(crate) mod tests {
             let _ = stream.write_all(b"\r\n");
             let _ = stream.flush();
             // The second event waits until the caller has read the first.
-            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            let _ = wait.lock().unwrap().recv_timeout(crate::test_support::WAIT_BOUND);
             let last = b"event: message_stop\ndata: {}\n\n";
             let _ = stream.write_all(format!("{:x}\r\n", last.len()).as_bytes());
             let _ = stream.write_all(last);

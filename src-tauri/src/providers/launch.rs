@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn the_script_names_a_socket_and_the_plan_goes_once_to_this_program_only() {
-        let directory = std::env::temp_dir().join(format!("lw-launch-test-{}", std::process::id()));
+        let directory = crate::test_support::temp_root().join("launch-test");
         let handoff = Handoff::create(&directory, "abc123").unwrap();
         let socket = handoff.path().to_owned();
         let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;

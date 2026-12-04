@@ -411,7 +411,11 @@
 .pair-form .setting-row > .field:not(.pair-field) { grid-column: 2; width: 100%; }
 .pair-window .collapse .setting-note, .pair-hint { padding: 8px 2px; }
 .pair-hint { margin: 0; }
-.pair-permission-hint { margin: -4px 0 6px; padding: 0 2px 0 32px; }
+.pair-permission-hint { margin: 0 0 6px; padding: 0 2px 0 32px; }
+/* A permission is one block: its label, its choice and the words under it. The hairline closes the whole block, never
+   the label alone, so it never runs between a label and what belongs to it. */
+.pair-permission > .setting-row { border-bottom: 0; min-height: 44px; }
+.pair-permission { padding-bottom: 6px; border-bottom: 1px solid var(--hairline); }
 /* The level of a pairing takes the full width of its window. Each option is as wide as its words (`data-fit`), so
    every option keeps one line, and the room left is shared between them. */
 .pair-level .level-choice { display: grid; margin: 0 0 8px; }

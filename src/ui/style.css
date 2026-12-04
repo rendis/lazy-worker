@@ -1775,6 +1775,12 @@ label.settings-title { cursor: pointer; }
 .onboarding .setting-row .segments button { gap: 5px; }
 .onboarding .setting-row .segments .lucide { width: 15px; height: 15px; }
 .onboarding-step .option-text { gap: 2px; }
+/* How long a tool runs offers every choice of its view: the choice goes under its label, as wide as the card, so no
+   word is cut in the narrow guide. A step taller than the card scrolls inside it, the footer staying in place. */
+.onboarding-steps { overflow: hidden auto; }
+.onboarding .run-for > .setting-row:first-child { grid-template-columns: 20px minmax(0, 1fr); row-gap: 10px; }
+.onboarding .run-for > .setting-row:first-child > .run-for-modes { grid-column: 1 / -1; width: 100%; }
+#onboarding-caffeinate-run-for { margin-top: 6px; }
 .onboarding-footer { display: flex; flex: none; align-items: center; gap: 12px; padding-top: 18px; }
 .onboarding-progress { display: flex; gap: 6px; margin-inline-end: auto; }
 .onboarding-progress span {
@@ -1788,7 +1794,7 @@ label.settings-title { cursor: pointer; }
 .onboarding-footer .text-link { margin-inline-end: 6px; }
 /* As everywhere: the secondary action is outlined, the one to press next is teal. */
 
-#onboarding-permission-state[data-granted] { color: var(--online); }
+#onboarding-permission-state[data-granted], #onboarding-keychain-state[data-granted] { color: var(--online); }
 .onboarding-later { margin-top: 12px; }
 .onboarding-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 6px; }
 .onboarding-tool { min-width: 0; }

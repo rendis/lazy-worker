@@ -209,7 +209,7 @@ impl Setup {
     fn pair(&self, id: &str, control: bool, actions: bool) {
         self.peers.insert(peer(id, "Studio")).unwrap();
         self.peers
-            .set_permissions(id, crate::capabilities::Level::from_legacy(control, false, actions, false), false)
+            .set_permissions(id, crate::capabilities::Level::from_legacy(control, false, actions, false))
             .unwrap();
     }
 }
@@ -293,14 +293,14 @@ fn answer(link: &crate::remote::mux::Link, request: &[u8]) -> String {
 }
 
 fn wait_for(sink: &Sink, text: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
     while !sink.text().contains(text) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
 }
 
 fn set_control(setup: &Setup, id: &str, control: bool) {
-    setup.peers.set_permissions(id, crate::capabilities::Level::from_legacy(control, false, false, false), false).unwrap();
+    setup.peers.set_permissions(id, crate::capabilities::Level::from_legacy(control, false, false, false)).unwrap();
 }
 
 fn refusals(setup: &Setup) -> Vec<(String, Option<String>)> {
@@ -349,7 +349,7 @@ fn a_stream_needs_control_now_and_a_server_that_exists_and_is_on() {
     let request = b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n";
     let refused = |server: &str| {
         let linked = provider_link(&setup, ID_A, server);
-        (linked.code.recv_timeout(Duration::from_secs(5)).unwrap(), linked.line)
+        (linked.code.recv_timeout(crate::test_support::WAIT_BOUND).unwrap(), linked.line)
     };
     // Pairing, and Actions, are not Control.
     assert_eq!(refused("p-kimi"), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
@@ -394,7 +394,7 @@ fn a_hub_link_comes_only_from_the_device_that_controls_this_one() {
     setup.pair(ID_A, false, true);
     let refused = |id: &str| {
         let linked = link_to(&setup, id, StreamName::HubLink(Service::PassThrough));
-        (linked.code.recv_timeout(Duration::from_secs(5)).unwrap(), linked.line)
+        (linked.code.recv_timeout(crate::test_support::WAIT_BOUND).unwrap(), linked.line)
     };
     // Pairing, and Actions, are not Control, and an unknown device gets nothing.
     assert_eq!(refused(ID_A), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
@@ -423,7 +423,7 @@ fn a_pass_through_stream_needs_control_and_the_pass_through_on_and_losing_contro
     let pass_through = || link_to(&setup, ID_A, StreamName::Link(Service::PassThrough));
     // Pairing, and Actions, are not Control.
     let refused = pass_through();
-    assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
+    assert_eq!((refused.code.recv_timeout(crate::test_support::WAIT_BOUND).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"notPermitted\"}\n".into()));
     set_control(&setup, ID_A, true);
     let linked = pass_through();
     let link = linked.link.unwrap();
@@ -438,7 +438,7 @@ fn a_pass_through_stream_needs_control_and_the_pass_through_on_and_losing_contro
     // Losing Control cuts the link and its open tunnel, and the other requests of the device go on.
     set_control(&setup, ID_A, false);
     setup.server.close_links(ID_A);
-    assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+    assert_eq!(linked.code.recv_timeout(crate::test_support::WAIT_BOUND), Ok(0), "the helper ended with the link");
     // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
     link.close();
     assert_eq!(ask(&mut requests, &mut answers, serde_json::json!({"command": "getSession"})), serde_json::json!({"ok": "done"}));
@@ -450,18 +450,24 @@ fn a_pass_through_stream_needs_control_and_the_pass_through_on_and_losing_contro
 }
 
 #[test]
-fn a_screen_link_needs_screen_on_every_stream_whatever_the_level_and_losing_screen_cuts_it() {
+fn a_screen_link_needs_screen_in_the_level_on_every_stream_and_losing_screen_cuts_it() {
+    use crate::capabilities::{Capability, Level};
     use crate::remote::stream::{Service, StreamName};
     let setup = setup("stream-screen");
     setup.pair(ID_A, false, true);
-    let permit = |control: bool, screen: bool| setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(control, false, false, false), screen).unwrap();
+    // Screen is a capability of the level: Custom with it or without it.
+    let permit = |control: bool, screen: bool| {
+        let level = Level::from_legacy(control, false, false, false);
+        setup.peers.set_permissions(ID_A, if screen { level.with(Capability::Screen) } else { level }).unwrap();
+    };
     let screen = || link_to(&setup, ID_A, StreamName::Link(Service::Screen));
-    // Pairing is not Screen, and neither is a level that grants every capability: only the
-    // person here turns Screen on.
+    // A level without Screen, as pairing grants by default, is refused.
     let refused = screen();
-    assert_eq!((refused.code.recv_timeout(Duration::from_secs(5)).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"screenNotAllowed\"}\n".into()));
-    setup.peers.set_permissions(ID_A, crate::capabilities::Level::Full, false).unwrap();
-    assert_eq!(screen().line, "{\"error\":\"screenNotAllowed\"}\n");
+    assert_eq!((refused.code.recv_timeout(crate::test_support::WAIT_BOUND).unwrap(), refused.line), (helper::EXIT_REFUSED, "{\"error\":\"screenNotAllowed\"}\n".into()));
+    // Full control grants every capability, Screen included.
+    setup.peers.set_permissions(ID_A, Level::Full).unwrap();
+    let full = screen();
+    full.link.expect("Full control opens the screen").close();
     permit(false, true);
     let linked = screen();
     let link = linked.link.expect("the link opens with Screen");
@@ -484,7 +490,7 @@ fn a_screen_link_needs_screen_on_every_stream_whatever_the_level_and_losing_scre
     let provider = provider_link(&setup, ID_A, "p-kimi").link.unwrap();
     permit(true, false);
     setup.server.close_screens(ID_A);
-    assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+    assert_eq!(linked.code.recv_timeout(crate::test_support::WAIT_BOUND), Ok(0), "the helper ended with the link");
     // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
     link.close();
     assert!(answer(&provider, b"POST /anthropic/v1/messages HTTP/1.1\r\n\r\n").ends_with("ok"));
@@ -499,7 +505,7 @@ fn a_screen_link_needs_screen_on_every_stream_whatever_the_level_and_losing_scre
 
 fn refused_for(setup: &Setup, id: &str) -> String {
     let linked = provider_link(setup, id, "p-kimi");
-    linked.code.recv_timeout(Duration::from_secs(5)).unwrap();
+    linked.code.recv_timeout(crate::test_support::WAIT_BOUND).unwrap();
     linked.line
 }
 
@@ -545,7 +551,7 @@ fn losing_control_cuts_an_open_stream_and_leaves_the_rest_of_the_device_open() {
     assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
     set_control(&setup, ID_A, false);
     setup.server.close_links(ID_A);
-    assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0), "the helper ended with the link");
+    assert_eq!(linked.code.recv_timeout(crate::test_support::WAIT_BOUND), Ok(0), "the helper ended with the link");
     // In this process the input thread of the helper stays, as ssh's input would, so this end closes here.
     link.close();
     thread::sleep(Duration::from_millis(100));
@@ -563,7 +569,7 @@ fn a_device_holds_only_a_few_links_at_once_and_many_streams_on_one() {
     let mut open: Vec<Linked> = (0..MAX_STREAMS_PER_PEER).map(|_| provider_link(&setup, ID_A, "p-kimi")).collect();
     assert!(open.iter().all(|linked| linked.link.is_some()));
     let refused = provider_link(&setup, ID_A, "p-kimi");
-    assert_eq!(refused.code.recv_timeout(Duration::from_secs(5)), Ok(helper::EXIT_REFUSED));
+    assert_eq!(refused.code.recv_timeout(crate::test_support::WAIT_BOUND), Ok(helper::EXIT_REFUSED));
     assert_eq!(refused.line, "{\"error\":\"busy\"}\n");
     // One link carries many more streams than that.
     let link = open[0].link.clone().unwrap();
@@ -576,7 +582,7 @@ fn a_device_holds_only_a_few_links_at_once_and_many_streams_on_one() {
     setup.peers.remove(ID_A).unwrap();
     setup.server.close_peer(ID_A);
     for linked in open.drain(..) {
-        assert_eq!(linked.code.recv_timeout(Duration::from_secs(3)), Ok(0));
+        assert_eq!(linked.code.recv_timeout(crate::test_support::WAIT_BOUND), Ok(0));
     }
     link.close();
 }
@@ -610,7 +616,7 @@ fn a_removed_or_downgraded_peer_loses_access_on_the_same_open_connection() {
 
     setup
         .peers
-        .set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false), false)
+        .set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false))
         .unwrap();
     assert_eq!(
         ask(&mut stream, &mut reader, status()),
@@ -618,7 +624,7 @@ fn a_removed_or_downgraded_peer_loses_access_on_the_same_open_connection() {
     );
     setup
         .peers
-        .set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false)
+        .set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false))
         .unwrap();
     assert_eq!(
         ask(&mut stream, &mut reader, status()),
@@ -654,11 +660,11 @@ fn the_applications_permission_of_a_peer_reaches_the_dispatcher_on_every_request
     // Control alone is refused.
     assert_eq!(ask(&mut stream, &mut reader, list.clone()), serde_json::json!({"error": "notPermitted"}));
     // Applications alone is enough, and it is read from the saved peer on the next request.
-    setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, true, false, false), false).unwrap();
+    setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, true, false, false)).unwrap();
     assert_eq!(ask(&mut stream, &mut reader, list.clone()), serde_json::json!({"ok": "done"}));
     assert_eq!(ask(&mut stream, &mut reader, open), serde_json::json!({"ok": "done"}));
     assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"error": "notPermitted"}));
-    setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, true, false), false).unwrap();
+    setup.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, true, false)).unwrap();
     assert_eq!(ask(&mut stream, &mut reader, list), serde_json::json!({"error": "notPermitted"}));
     // A refused read is logged. A read that worked is not, and opening an application always is.
     let outcomes: Vec<_> = setup.log.read().iter().map(|e| (e.request.clone(), e.outcome.clone())).collect();
@@ -897,7 +903,7 @@ fn connections_past_the_cap_are_turned_away() {
     let setup = setup_with(Limits { hello: Duration::from_secs(10 * 60), ..LIMITS });
     // Connections that have not said hello yet count too. Each one waits until the server counted it:
     // the listen backlog can be shorter than the cap, so a slow accept thread can refuse a later connect.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
     let held: Vec<_> = (0..MAX_CONNECTIONS)
         .map(|count| {
             let stream = UnixStream::connect(&setup.socket).unwrap();
@@ -1335,7 +1341,7 @@ fn screen(sink: &Sink) -> String {
 }
 
 fn wait_for_screen(sink: &Sink, text: &str) {
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !screen(sink).contains(text) {
         assert!(Instant::now() < until, "{text:?} never came: {:?}", screen(sink));
         thread::sleep(Duration::from_millis(10));
@@ -1351,7 +1357,7 @@ fn type_keys(input: &mut UnixStream, text: &[u8]) {
 /// The process id after `marker=` on the screen. The echo of the typed line shows `$!` there.
 fn number_after(sink: &Sink, marker: &str) -> i32 {
     wait_for_screen(sink, marker);
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     loop {
         let text = screen(sink);
         let found = text.match_indices(marker).find_map(|(at, _)| {
@@ -1393,7 +1399,7 @@ fn the_helper_runs_the_shell_in_a_terminal_of_its_own_with_job_control_signals_a
     wait_for_screen(&shell.sink, "is-xterm-256color-41x132");
     // A fake key changes nothing and gets one small answer.
     shell.input.write_all(&Frame::Keys(Vec::new()).encode()).unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !frames_of(&shell.sink).1.contains(&Frame::Chaff) {
         assert!(Instant::now() < until, "no answer to a fake key");
         thread::sleep(Duration::from_millis(10));
@@ -1403,7 +1409,7 @@ fn the_helper_runs_the_shell_in_a_terminal_of_its_own_with_job_control_signals_a
     let job = number_after(&shell.sink, "job=");
     assert!(!in_foreground(job), "a background job is not in the foreground");
     type_keys(&mut shell.input, b"fg\n");
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !in_foreground(job) {
         assert!(Instant::now() < until, "fg did not bring the job forward");
         thread::sleep(Duration::from_millis(10));
@@ -1414,7 +1420,7 @@ fn the_helper_runs_the_shell_in_a_terminal_of_its_own_with_job_control_signals_a
     wait_for_screen(&shell.sink, "after-130");
     // Its exit code comes back as the last frame.
     type_keys(&mut shell.input, b"exit 7\n");
-    assert_eq!(shell.result.recv_timeout(Duration::from_secs(10)).unwrap(), 7);
+    assert_eq!(shell.result.recv_timeout(crate::test_support::WAIT_BOUND).unwrap(), 7);
     assert_eq!(frames_of(&shell.sink).1.last(), Some(&Frame::Exit(7)));
 }
 
@@ -1434,7 +1440,7 @@ fn a_frame_that_breaks_a_rule_or_the_end_of_the_input_ends_the_shell() {
             "garbage" => shell.input.write_all(&[9, 0, 1, 0]).unwrap(),
             _ => shell.input.shutdown(std::net::Shutdown::Both).unwrap(),
         }
-        let code = shell.result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
+        let code = shell.result.recv_timeout(crate::test_support::WAIT_BOUND).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
         assert_eq!(code, 128 + libc::SIGHUP, "{ending}");
         assert!(process_gone(sleeping), "{ending}: the shell group is still running");
     }
@@ -1545,7 +1551,7 @@ fn a_shell_runs_while_the_grant_lasts_and_each_way_to_end_it_ends_the_session() 
             }
             _ => setup.server.stop(),
         }
-        shell.result.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
+        shell.result.recv_timeout(crate::test_support::WAIT_BOUND).unwrap_or_else(|_| panic!("{ending}: the helper did not end"));
         assert!(process_gone(sleeping), "{ending}: the shell group is still running");
         // The shell's code goes to the other device as the last frame.
         assert_eq!(frames_of(&shell.sink).1.last(), Some(&crate::remote::terminal::Frame::Exit(128 + libc::SIGHUP)), "{ending}");
@@ -1575,7 +1581,7 @@ fn revoking_a_shell_leaves_the_other_connections_of_the_device_open() {
     let shell = start_shell(&setup, ID_A, &pids);
     let sleeping = sleeper(&pids);
     setup.server.close_shell(ID_A);
-    shell.result.recv_timeout(Duration::from_secs(10)).unwrap();
+    shell.result.recv_timeout(crate::test_support::WAIT_BOUND).unwrap();
     assert!(process_gone(sleeping));
     assert_eq!(ask(&mut stream, &mut reader, status()), serde_json::json!({"ok": "done"}));
 }
