@@ -38,9 +38,26 @@ function fail(message) {
   process.exit(1);
 }
 
-function step(title) {
-  console.log(`\n== ${title}`);
+/** The steps that ran and how long each took, printed when the command ends (`timings`). */
+const timings = [];
+let running;
+const minutes = ms => { const seconds = Math.round(ms / 1000); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; };
+function endStep() {
+  if (running) timings.push([running.title, Date.now() - running.at]);
+  running = undefined;
 }
+function step(title) {
+  endStep();
+  console.log(`\n== ${title}`);
+  running = { title, at: Date.now() };
+}
+process.on("exit", () => {
+  endStep();
+  if (timings.length < 2) return;
+  console.log("\n== Time");
+  for (const [title, ms] of timings) console.log(`${minutes(ms).padStart(6)}  ${title}`);
+  console.log(`${minutes(timings.reduce((sum, [, ms]) => sum + ms, 0)).padStart(6)}  in all`);
+});
 
 /** Runs a command and returns its output. `quiet` keeps the command's own output off the terminal. */
 function run(command, args, { env, quiet = false, allowFailure = false } = {}) {
@@ -56,6 +73,44 @@ function run(command, args, { env, quiet = false, allowFailure = false } = {}) {
     if (allowFailure) return undefined;
     fail(`\`${command} ${args.join(" ")}\` failed.\n${error.stderr ?? error.message}`);
   }
+}
+
+/**
+ * Runs the Rust tests with a limit, so a test that hangs stops the release in minutes instead of holding it forever.
+ * libtest says when a test passes 60 seconds; such a test gets `HANG_GRACE` more, then the whole run ends (its process
+ * group, the test binary included) and the release names it.
+ */
+const TEST_LIMIT = 10 * 60 * 1000;
+const HANG_GRACE = 90 * 1000;
+function runTests(env) {
+  return new Promise(resolve => {
+    const child = spawn("cargo", ["test", "--quiet", "--manifest-path", "src-tauri/Cargo.toml"],
+      { cwd: root, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let output = "";
+    const slow = new Set();
+    let grace;
+    const stop = reason => {
+      try { process.kill(-child.pid, "SIGKILL"); } catch { /* It ended already. */ }
+      const named = [...slow].map(test => `  ${test}`).join("\n");
+      fail(`${reason}${named ? `\nStill running:\n${named}` : ""}\nRun the release again; if it hangs again, that test needs a fix.`);
+    };
+    const limit = setTimeout(() => stop(`the Rust tests ran over ${minutes(TEST_LIMIT)}.`), TEST_LIMIT);
+    const hear = chunk => {
+      output += chunk;
+      for (const [, test] of chunk.toString().matchAll(/test (\S+) has been running for over 60 seconds/g)) {
+        slow.add(test);
+        grace ??= setTimeout(() => stop("a Rust test hangs."), HANG_GRACE);
+      }
+    };
+    child.stdout.on("data", hear);
+    child.stderr.on("data", hear);
+    child.on("exit", code => {
+      clearTimeout(limit);
+      clearTimeout(grace);
+      if (code === 0) return resolve();
+      fail(`the Rust tests failed.\n${output.split("\n").filter(line => /FAILED|panicked|failures:|test result/.test(line)).join("\n")}`);
+    });
+  });
 }
 
 /** Runs a command without blocking the process, so the local update server can answer it. */
@@ -115,10 +170,22 @@ function sha256(file) {
 
 // ---------------------------------------------------------------------------------------------- input
 
-/** Sends a file to Apple, waits for the answer, and staples the ticket to `target`. */
-function notarize(upload, target, label) {
-  const result = JSON.parse(run("xcrun", ["notarytool", "submit", upload, "--keychain-profile", local.notaryProfile,
-    "--wait", "--output-format", "json"], { quiet: true }));
+/**
+ * Sends a file to Apple, waits for the answer, and staples the ticket to `target`. The wait is Apple's, so it runs
+ * beside the work of this Mac: the next build, or the other disk image.
+ */
+async function notarize(upload, target, label) {
+  const answer = await new Promise((resolve, reject) => {
+    const child = spawn("xcrun", ["notarytool", "submit", upload, "--keychain-profile", local.notaryProfile,
+      "--wait", "--output-format", "json"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let errors = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { errors += chunk; });
+    child.on("error", reject);
+    child.on("exit", code => (code === 0 ? resolve(output) : reject(new Error(errors.trim() || `notarytool exited with ${code}`))));
+  }).catch(error => fail(`notarizing ${label} failed.\n${error.message}`));
+  const result = JSON.parse(answer);
   if (result.status !== "Accepted") {
     fail(`Apple answered "${result.status}" for ${label}. See \`xcrun notarytool log ${result.id}\`.`);
   }
@@ -335,7 +402,7 @@ console.log(previous ? `Checks passed. The update will be rehearsed from ${previ
 
 step("Build and test");
 run("npm", ["run", "--silent", "build"]);
-run("cargo", ["test", "--quiet", "--manifest-path", "src-tauri/Cargo.toml"], { env: buildEnvironment });
+await runTests(buildEnvironment);
 
 // ---------------------------------------------------------------------------------------------- version
 
@@ -361,6 +428,7 @@ if (resuming) {
 fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(packages, { recursive: true });
 
+const notarizations = [];
 for (const { arch, triple } of targets) {
   step(`Build ${arch}`);
   run("npm", ["run", "--silent", "tauri", "--", "build", "--target", triple, "--bundles", "app"],
@@ -415,20 +483,25 @@ for (const { arch, triple } of targets) {
   }
   console.log(`${arch}: version, identifier, architecture, signature, hardened runtime, entitlements and macOS 12.0 (the Meetings helpers 14.2) verified.`);
 
-  step(`Notarize ${arch}`);
+  // Apple checks this build while the next one compiles.
   const upload = path.join(stage, `notarize-${arch}.zip`);
   run("ditto", ["-c", "-k", "--keepParent", app, upload]);
-  notarize(upload, app, `the ${arch} app`);
-  fs.rmSync(upload);
-  if (!report("spctl", "-a", "-vv", app).includes("Notarized Developer ID")) {
-    fail(`Gatekeeper does not accept the ${arch} app as notarized.`);
-  }
-  console.log(`${arch}: accepted by Apple, stapled, and accepted by Gatekeeper.`);
+  console.log(`${arch}: sent to Apple for notarization.`);
+  notarizations.push(notarize(upload, app, `the ${arch} app`).then(() => {
+    fs.rmSync(upload);
+    if (!report("spctl", "-a", "-vv", app).includes("Notarized Developer ID")) {
+      fail(`Gatekeeper does not accept the ${arch} app as notarized.`);
+    }
+    console.log(`${arch}: accepted by Apple, stapled, and accepted by Gatekeeper.`);
+  }));
 }
+step("Wait for the notarization of the apps");
+await Promise.all(notarizations);
 
 // ---------------------------------------------------------------------------------------------- package
 
 step("Package");
+const images = [];
 const manifest = {
   version,
   notes: summary ?? `Dry run of ${version}.`,
@@ -466,16 +539,20 @@ for (const { arch, platform } of targets) {
   if (!ejected) run("hdiutil", ["detach", "-quiet", "-force", mounted], { quiet: true });
   if (!intact) fail(`the ${arch} disk image lost the app's signature, its notarization ticket, or its background.`);
   run("codesign", ["--sign", local.signingIdentity, "--timestamp", diskImage(arch)], { quiet: true });
-  notarize(diskImage(arch), diskImage(arch), `the ${arch} disk image`);
-  if (!report("spctl", "-a", "-t", "open", "--context", "context:primary-signature", "-vv", diskImage(arch))
-    .includes("Notarized Developer ID")) {
-    fail(`Gatekeeper does not accept the ${arch} disk image as notarized.`);
-  }
+  // The two disk images wait for Apple together.
+  images.push(notarize(diskImage(arch), diskImage(arch), `the ${arch} disk image`).then(() => {
+    if (!report("spctl", "-a", "-t", "open", "--context", "context:primary-signature", "-vv", diskImage(arch))
+      .includes("Notarized Developer ID")) {
+      fail(`Gatekeeper does not accept the ${arch} disk image as notarized.`);
+    }
+  }));
   manifest.platforms[platform] = {
     signature: fs.readFileSync(artifact(arch, "app.tar.gz.sig"), "utf8").trim(),
     url: `https://github.com/${repository}/releases/download/${tag}/${path.basename(artifact(arch, "app.tar.gz"))}`,
   };
 }
+// Stapling changes a disk image, so its checksum is taken once Apple answered for both.
+await Promise.all(images);
 fs.writeFileSync(path.join(packages, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
 const checksums = targets.flatMap(({ arch }) => [diskImage(arch), artifact(arch, "zip"), artifact(arch, "app.tar.gz")])
   .map(file => `${sha256(file)}  ${path.basename(file)}`).join("\n") + "\n";
