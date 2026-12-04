@@ -1108,7 +1108,7 @@ export const desktop = {
   },
   async getLidStatus(): Promise<LidStatus> {
     // A preview shows a Mac that already stays awake with `?lid-external`.
-    return native ? call("getLidStatus") : { supported: true, external: previewQuery.has("lid-external") };
+    return native ? call("getLidStatus") : { supported: true, external: previewQuery.has("lid-external"), authorized: !previewQuery.has("lid-unauthorized") };
   },
   /** Saves the choice. macOS can ask for an administrator password before it answers. */
   async setLidMode(mode: LidMode): Promise<LidStatus> {

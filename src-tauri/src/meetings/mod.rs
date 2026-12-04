@@ -107,6 +107,9 @@ pub struct State {
     pub suggested: engine::effort::Suggested,
     /// Whether the system lets Lazy Worker use the microphone: `allowed`, `notAsked`, or `denied`.
     pub microphone: &'static str,
+    /// Whether the system already lets Lazy Worker read the screen, so a recording that keeps shared screens or reads
+    /// voice names needs no question. The app explains it before a recording asks.
+    pub screen_recording: bool,
 }
 
 fn microphone(access: platform::MicrophoneAccess) -> &'static str {
@@ -128,6 +131,8 @@ pub struct Meetings {
     search: Arc<search::Search>,
     naming: Arc<naming::Naming>,
     screens: Arc<screens::Screens>,
+    /// The system's screen, which says whether it may be read.
+    screen: Arc<dyn platform::MeetingScreen>,
     /// The reading of the person's own voice.
     voice: Arc<voice::Enrollment>,
     /// The system's audio, which says whether the microphone may be used.
@@ -159,14 +164,14 @@ impl Meetings {
         recorder.set_consumer(transcription.consumer());
         let naming = naming::Naming::new(vault.clone());
         transcription.set_naming(naming.clone());
-        let screens = screens::Screens::start(screen, recorder.clone(), vault.clone(), naming.clone());
+        let screens = screens::Screens::start(screen.clone(), recorder.clone(), vault.clone(), naming.clone());
         let screen_models = models.clone();
         // Missing models are told once through the warning of the screens, and the names still work.
         screens.set_models(Arc::new(move || screen_models.open_screens().map(Some)));
         let search = search::Search::new(vault.clone(), language_model.clone(), models.clone());
         let engines = engine::Engines::new(secrets.clone(), language_model, models.clone(), engine::plans::Plans::new(secrets));
         let summaries = summary::Summaries::new(engines.clone(), vault.clone());
-        Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, voice, audio, detecting: None }
+        Self { support, vault, recorder, models, transcription, engines, summaries, search, naming, screens, screen, voice, audio, detecting: None }
     }
 
     /// The engines of the summaries. A caller clones it and works with no lock of the app held: a call waits for a service.
@@ -252,7 +257,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested(), microphone: microphone(self.audio.microphone_access()) }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: engine::effort::suggested(), microphone: microphone(self.audio.microphone_access()), screen_recording: self.screen.screen_allowed() }
     }
 }
 

@@ -11,6 +11,7 @@ import { meetingTitle } from "./meeting-live";
 import { moreMenu } from "../ui/menus";
 import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, textField } from "../ui/ui";
 import { only, setHidden } from "../ui/motion";
+import { askPermission } from "../ui/permission";
 
 /**
  * The library of the Meetings section (storytelling section 4, mockup 05), like the explorer of Obsidian: a column with the
@@ -369,7 +370,19 @@ export function mountLibrary(host: Host) {
       } catch (error) {
         if (error !== "meetingsLocked") throw error;
         // The person asked for a folder: the vault opens for it, as Grabar opens it, and is made on its first use, so a
-        // first folder never ends in "locked" with nothing to open.
+        // first folder never ends in "locked" with nothing to open. A vault that exists asks the person, and what it
+        // asks is explained first.
+        const vault = (await desktop.getMeetingsState()).vault;
+        if (vault.exists && host.settings().requireTouchId) {
+          const go = await askPermission({
+            glyph: "fingerprint", title: t("permVaultTitle"), why: t("permVaultWhy"),
+            next: t(vault.biometrics ? "permVaultNextTouch" : "permVaultNextPassword"), action: t("permissionRequest"),
+          });
+          if (!go) {
+            await reload();
+            return;
+          }
+        }
         await desktop.unlockMeetings();
         await desktop.saveMeetingFolders(folders);
       }

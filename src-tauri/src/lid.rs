@@ -30,6 +30,8 @@ pub struct Status {
     pub supported: bool,
     /// The Mac already stays awake with its lid closed, and this app did not set that.
     pub external: bool,
+    /// The one-time permission is in place, so a choice asks for no administrator password.
+    pub authorized: bool,
 }
 
 /// Whether the system switch must be on.
@@ -66,6 +68,7 @@ impl Lid {
         Status {
             supported: platform::SUPPORTED,
             external: !self.managed && platform::sleep_disabled(),
+            authorized: platform::authorized(),
         }
     }
 

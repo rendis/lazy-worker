@@ -6,6 +6,7 @@ import { enterNode } from "../ui/motion";
 import { mountWindow } from "../ui/windows";
 import type { AppWindow } from "../ui/windows";
 import type { DevicesContext } from "./device-context";
+import { askPermission } from "../ui/permission";
 
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type AccessApi = {
@@ -97,6 +98,10 @@ export function mountDeviceAccess(ctx: DevicesContext): AccessApi {
   /** One administrator prompt does it all. When the system does not let it finish, the guide shows what to do by hand. */
   async function enableAccess(trigger: HTMLElement): Promise<void> {
     if (ctx.enabling) return;
+    const go = await askPermission({
+      from: trigger, glyph: "shield-check", title: t("permRemoteTitle"), why: t("permRemoteWhy"), next: t("permAdminNext"), action: t("permissionRequest"),
+    });
+    if (!go) return;
     ctx.enabling = true;
     ctx.render();
     let guide = false;

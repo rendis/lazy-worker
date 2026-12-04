@@ -60,7 +60,18 @@ pub fn adapter() -> Arc<dyn MeetingScreen> {
 
 struct Helper;
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    /// Whether this process may read the screen, without asking (macOS 10.15 and later).
+    fn CGPreflightScreenCaptureAccess() -> bool;
+}
+
 impl MeetingScreen for Helper {
+    fn screen_allowed(&self) -> bool {
+        // SAFETY: a plain query that takes nothing and only reads the privacy settings of this app.
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
     fn open(&self, models: Option<ScreenModels>) -> Result<Box<dyn ScreenSession>, Code> {
         let program = std::env::current_exe().map_err(|_| FAILED)?.with_file_name("meeting-capture-helper");
         let mut child = crate::spawn::command(program)

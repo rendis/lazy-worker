@@ -2276,6 +2276,18 @@ label.settings-title { cursor: pointer; }
 .tool-catalog > .tool-row .catalog-power { grid-area: power; }
 .tool-catalog > .tool-row > .session-timer { grid-area: timer; }
 
+/* The window of a permission (`askPermission`, src/ui/permission.ts): what is asked, on its tile, why, and what the
+   system shows next. Its one button asks the system. */
+.log-window.permission-window { width: min(440px, calc(100vw - 48px)); height: auto; }
+.permission-body { align-content: start; }
+.permission-body { display: grid; justify-items: start; gap: var(--space-m); padding-block: var(--space-s) var(--space-m); }
+.permission-tile { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-l); background: var(--choice-wash); color: var(--accent); }
+.permission-tile .lucide { width: 22px; height: 22px; }
+.permission-why { margin: 0; font-size: var(--text-m); line-height: 1.45; }
+.permission-next-line { display: flex; align-items: flex-start; gap: var(--space-s); }
+.permission-next-line > .lucide { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--secondary); }
+.permission-next { margin: 0; }
+
 /* A search field (`searchField`): a lens, the text, and the clear button. Its border shows the focus. */
 .search-field {
   display: flex;

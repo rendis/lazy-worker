@@ -157,7 +157,7 @@ export async function getStatuses(): Promise<Statuses> {
 
 export async function setLidMode(): Promise<LidStatus> {
   await new Promise(resolve => setTimeout(resolve, 500));
-  return { supported: true, external: false };
+  return { supported: true, external: false, authorized: true };
 }
 
 export async function setToolActive(tool: ToolId, active: boolean): Promise<Statuses> {
