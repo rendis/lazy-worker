@@ -34,6 +34,10 @@ export const releases: readonly Release[] = [
         es: "Dispositivos te deja controlar tus otros Mac por una conexión cifrada: sus herramientas, archivos, pantalla, acciones y un buzón para mensajes y archivos." },
       { en: "Lazy Worker updates itself. In Settings › About, choose Beta to get new features first, and Stable to go back at any time.",
         es: "Lazy Worker se actualiza solo. En Ajustes › Acerca de, elige Beta para recibir las novedades primero, y Estable para volver cuando quieras." },
+      { en: "You can also install or update Lazy Worker with one command in the Terminal. It checks the download against its release before it installs.",
+        es: "También puedes instalar o actualizar Lazy Worker con un comando en la Terminal. Comprueba la descarga con su versión antes de instalarla." },
+      { en: "The setup guide says why Lazy Worker uses your keychain before macOS asks, and nothing reads the keychain until you get there.",
+        es: "La guía de inicio explica por qué Lazy Worker usa el llavero antes de que macOS lo pida, y nada lee el llavero hasta llegar a ese paso." },
     ],
   },
 ];
