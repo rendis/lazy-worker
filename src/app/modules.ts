@@ -3,6 +3,8 @@ import activityClip from "../assets/clips/activity-loop.mp4";
 import activityPoster from "../assets/clips/activity-poster.jpg";
 import caffeinateClip from "../assets/clips/caffeinate-loop.mp4";
 import caffeinatePoster from "../assets/clips/caffeinate-poster.jpg";
+import meetingsClip from "../assets/clips/meetings-loop.mp4";
+import meetingsPoster from "../assets/clips/meetings-poster.jpg";
 import proxyClip from "../assets/clips/proxy-loop.mp4";
 import proxyPoster from "../assets/clips/proxy-poster.jpg";
 import type { Status } from "../bridge/desktop";
@@ -44,9 +46,8 @@ type Tool = {
 
 export const tools: readonly Tool[] = [
   {
-    // OWED: the help clip and its poster need a Meetings scene in the clay workshop (`npm run export -- meetings`); the help is text only until then.
     id: "meetings", title: "meetings", description: "meetingsDescription", note: "homeNoteMeetings", icon: "calendar-days",
-    help: { text: "meetingsExplanation" },
+    help: { text: "meetingsExplanation", clip: { video: meetingsClip, poster: meetingsPoster, label: "meetingsClip" } },
     noHeaderTimer: true,
   },
   {

@@ -1,0 +1,13 @@
+{
+  "request": "One prop for a clay stop-motion film, same plasticine texture and warm studio light as the reference, on a transparent background with real alpha and clean edges, no shadow, no halo: a small floating app window made of clay, front view, a rounded cream clay frame with a slim title bar on top holding three tiny round clay dots (red, yellow, green) at the left, and below it an EMPTY dark blue clay body area, completely plain and empty inside with no content. Chunky rounded clay edges, 3 to 2 wide proportion. No text, no letters, no numbers.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/private/tmp/claude-501/-Users-rendis-Projects-Workshop-open-source-lazy-worker/46423c40-1d06-48f8-a0e1-4df635c9ce2e/scratchpad/v/blank-1920.png"
+  ],
+  "size": "1536x1024",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-12-03T20:57:46",
+  "postprocess": "The tool returned an opaque white background. The outside was keyed to transparent with ImageMagick floodfill (fuzz 7%) from the corners and gaps; summary-card was also trimmed to its box."
+}

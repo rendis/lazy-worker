@@ -1783,7 +1783,7 @@ label.settings-title { cursor: pointer; }
 
 #onboarding-permission-state[data-granted] { color: var(--online); }
 .onboarding-later { margin-top: 12px; }
-.onboarding-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 6px; }
+.onboarding-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 6px; }
 .onboarding-tool { min-width: 0; }
 .onboarding-tool video {
   display: block;
@@ -1796,7 +1796,7 @@ label.settings-title { cursor: pointer; }
 }
 .onboarding-tool-head { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .onboarding-tool-head .lucide { width: 17px; height: 17px; color: var(--secondary); }
-.onboarding-tool-head h2 { font-size: 15px; font-weight: 720; }
+.onboarding-tool-head h2 { min-width: 0; font-size: 15px; font-weight: 720; }
 .onboarding-tool-head .switch { margin-inline-start: auto; }
 .onboarding-tool .setting-note { margin-top: 2px; }
 .onboarding[data-step="tools"] .onboarding-mark { display: none; }

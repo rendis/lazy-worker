@@ -501,12 +501,12 @@ Commits: `test: keep the real transcription test off the login Keychain`, `build
 
 ### Open items
 
-- **Clip and poster of Meetings are owed.** `npm run export -- meetings` needs a new scene in the clay workshop (`compositions/meetings.html`, a desk with a call and a floating window, new sculpts made with the image tool), which cannot be made unattended. Until then the help popover is text only (`src/modules.ts`, TODO), the README card has no poster (a comment marks the place), and the user guide section has a comment where the clip goes.
+- **Clip and poster of Meetings: done.** The clay workshop has the episode (`compositions/meetings.html`, 9.4 s: Miga scribbles notes while the call goes on and the papers pile up, the Inspector ticks his clipboard; then she presses Record, a floating window fills with lines, a summary card gets three ticks). `npm run export -- meetings` wrote `docs/images/meetings.gif`, `src/assets/clips/meetings-loop.mp4` and `-poster.jpg`. They are wired into the help popover (`src/app/modules.ts`), the README card, the user guide section and the setup guide.
 - **No sidebar `section` for Meetings.** None of the two sections fits (Awake, AI). A section with one tool would rename its sidebar entry and show a one-tab bar, so Tools files Meetings under "Other". Add a section when a second tool joins it.
 - **PDF export is not built.** The story says Markdown and PDF. Export is Markdown only. Printing a page to PDF from the web view needs a native call (`WKWebView.createPDF`) behind a platform trait, and Tauri has no print API. Add it after the first device test if the owner wants it.
-- The setup guide (`index.html`, tools step) does not show Meetings yet: it needs the clip for its card.
+- The setup guide (`index.html`, tools step) shows a Meetings card with its clip and Quick start switch: done.
 - The consent disclaimer is in the README and the user guide only. The app does not show it; the owner can ask for a line in the help popover or in the first Record.
-- Earlier open items that stay open (listed in each stage above): the energy gate instead of Silero VAD, voice match thresholds, no resume for half downloads, notes as plain text, thumbnails of pictures under summary items, the ChatGPT and Copilot items below, and every device-only check.
+- Earlier open items, state on 2026-12-03: done — Silero VAD replaced the energy gate (model helper `main.rs`), voice clustering uses pyannote 3.1's published threshold (no tuning, by rule), and a paused or broken download resumes from its `.part` (`models.rs` `pause`, `resume`). Out of version 1 by scope: notes stay plain text, and no thumbnails of pictures under summary items. Still open: the ChatGPT header and Teams decisions below, PDF export (decision 4), and every device-only check.
 
 ## State for the owner
 
@@ -542,7 +542,7 @@ On the development Mac (Apple M2 Max, macOS 26.6.2), by tests: the vault (kill, 
 2. **Copilot GitHub App.** Register a GitHub App for Lazy Worker, not an OAuth App (device flow on, organization permission "Copilot Requests" read-only, token expiry on; its 8-hour tokens renew by themselves) and put its client id in `COPILOT_CLIENT_ID` (`src-tauri/src/meetings/engine/plans.rs`). Until then Copilot shows "Needs setup". An organization account needs the app approved there.
 3. **Teams support.** Teams is detected for the recording prompt, but its speaker names and its shared screens are not read: its window is also its chat, and no rule tells a share from a chat, and it marks the speaker only by color. Choose: ship version 1 with that limit (the guide says so), or fund a rule for Teams after a test with real recordings.
 4. **PDF export.** Say whether version 1 needs it (see Open items).
-5. **The clip.** Meetings needs its clay episode before the release (README poster, help popover, setup guide card).
+5. **The clip.** Done (README poster, help popover, user guide, setup guide card).
 6. **The release number.** The changelog entry is `0.10.0` (a new tool). Change it if the release is numbered otherwise: the release command stops without an entry for its version.
 7. **A line of consent in the app.** Done (the safest choice): the help popover of Meetings and the first step of its first use (Permisos) say to tell the others and ask for consent where the law requires it.
 
