@@ -6,6 +6,7 @@ import { mountModels } from "./meetings-models";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { only } from "../ui/motion";
 import { actionButton, iconButton, recordButton, setTone, settingRow, textBlock, tip } from "../ui/ui";
+import { anyIcon } from "../ui/cards";
 import { mountWindow } from "../ui/windows";
 
 /**
@@ -112,15 +113,17 @@ export function mountPrimer(host: PrimerHost) {
 
   // --- 2. Resúmenes --------------------------------------------------------------------------------------------------
 
-  const options: readonly { id: Choice; glyph: string; title: Message; note: Message }[] = [
-    { id: "chatgpt", glyph: "sparkles", title: "primerChatgpt", note: "primerChatgptNote" },
-    { id: "provider", glyph: "key-round", title: "primerProvider", note: "primerProviderNote" },
-    { id: "local", glyph: "laptop", title: "primerLocal", note: "primerLocalNote" },
+  // Each option shows who writes: the mark of ChatGPT, the marks of a few providers for any of them, or this device.
+  const options: readonly { id: Choice; marks: readonly string[]; title: Message; note: Message }[] = [
+    { id: "chatgpt", marks: ["openai"], title: "primerChatgpt", note: "primerChatgptNote" },
+    { id: "provider", marks: ["openrouter", "googlegemini", "claude"], title: "primerProvider", note: "primerProviderNote" },
+    { id: "local", marks: ["laptop"], title: "primerLocal", note: "primerLocalNote" },
   ];
   const cards = options.map(option => {
     const note = h("span", { class: "setting-note" });
     const card = h("button", { type: "button", role: "radio", class: "primer-card", "aria-checked": "false" },
-      h("span", { class: "primer-card-icon" }, icon(option.glyph)),
+      h("span", { class: "primer-card-marks", "data-count": String(option.marks.length) },
+        ...option.marks.map(mark => h("span", { class: "primer-card-icon" }, anyIcon(mark)))),
       textBlock(bind(h("span"), option.title), note),
       h("span", { class: "primer-radio", "aria-hidden": "true" }));
     card.addEventListener("click", () => {
