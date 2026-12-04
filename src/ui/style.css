@@ -253,6 +253,9 @@ p, h1, h2 { margin: 0; }
   transition: opacity .16s ease;
 }
 .sidebar-resizer:hover::after, .workspace[data-resizing] .sidebar-resizer::after { opacity: .5; transition-delay: .15s; }
+/* A short grip shows at rest that the edge can be dragged; the line takes its place on hover. */
+.sidebar-resizer::before { content: ""; position: absolute; top: 50%; left: 2px; width: 4px; height: 32px; border-radius: 2px; background: var(--secondary); opacity: .4; translate: 0 -50%; transition: opacity .16s ease; }
+.sidebar-resizer:is(:hover, :focus-visible)::before, .workspace[data-resizing] .sidebar-resizer::before { opacity: 0; }
 .sidebar-resizer:focus-visible { outline: none; }
 .sidebar-resizer:focus-visible::after { opacity: 1; }
 .rail-tip {
