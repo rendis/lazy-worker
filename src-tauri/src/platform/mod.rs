@@ -226,6 +226,12 @@ pub fn system() -> System {
     imp::system()
 }
 
+/// The secret store of this system, the same one `System` holds, for code that keeps a store of its own process (the
+/// passphrase of the device key).
+pub fn secrets() -> Arc<dyn SecretStore> {
+    imp::secrets()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

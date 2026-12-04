@@ -307,13 +307,10 @@ impl Providers {
         }))
     }
 
-    /// The store of this system: the Keychain on macOS, nothing elsewhere. `launches` keeps the
-    /// launches that run, for the next start of the app.
-    pub fn system(launches: launches::Store, processes: Arc<dyn Processes>) -> Self {
-        #[cfg(target_os = "macos")]
-        return Self::new(Box::new(keys::Keychain), launches, processes);
-        #[cfg(not(target_os = "macos"))]
-        Self::new(Box::new(keys::Unsupported), launches, processes)
+    /// The keys live in the secret store of the system. `launches` keeps the launches that run, for the next start of
+    /// the app.
+    pub fn system(secrets: Arc<dyn crate::platform::SecretStore>, launches: launches::Store, processes: Arc<dyn Processes>) -> Self {
+        Self::new(Box::new(keys::Stored(secrets)), launches, processes)
     }
 
     /// The key of a server, for the engines of Meetings, which send their own requests through `upstream::client`.

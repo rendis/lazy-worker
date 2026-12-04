@@ -29,7 +29,6 @@ src-tauri/src/notifications.rs:7
 src-tauri/src/panel.rs:9
 src-tauri/src/preferences.rs:7
 src-tauri/src/providers.rs:18
-src-tauri/src/providers/keys.rs:3
 src-tauri/src/providers/launch.rs:11
 src-tauri/src/providers/launches.rs:2
 src-tauri/src/providers/tls_check.rs:2
@@ -40,7 +39,7 @@ src-tauri/src/remote/advert.rs:2
 src-tauri/src/remote/askpass.rs:9
 src-tauri/src/remote/attach.rs:17
 src-tauri/src/remote/authorized_keys.rs:3
-src-tauri/src/remote/device_key.rs:3
+src-tauri/src/remote/device_key.rs:1
 src-tauri/src/remote/discovery.rs:4
 src-tauri/src/remote/files.rs:21
 src-tauri/src/remote/helper.rs:28

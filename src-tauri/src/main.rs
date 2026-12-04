@@ -324,6 +324,7 @@ fn main() {
                 lid: lid::Lid::new(directory.clone()),
                 #[cfg(unix)]
                 providers: providers::Providers::system(
+                    system.secrets.clone(),
                     providers::launches::Store::at(&directory, remembered.clone()),
                     system.processes.clone(),
                 ),

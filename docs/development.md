@@ -51,7 +51,7 @@ codesign -d --entitlements - --xml "<app>/Contents/MacOS/meetings-models"   # ap
 
 `com.apple.security.device.audio-input` is a resource-access entitlement, not one that loosens the hardened runtime: macOS needs it to let a hardened program use the microphone. The app holds it too (`src-tauri/app.entitlements`, set in `tauri.macos.conf.json`): macOS attributes the microphone request of the capture helper to the app that started it, and under the hardened runtime that app needs the entitlement, or macOS refuses with no prompt. The app asks for the permission itself. The release command allows exactly these entitlements and no other: the microphone on the app, and each helper's own.
 
-Local macOS builds use an ad-hoc signature for testing. Distribution requires its own signing and notarization setup.
+Local macOS builds use an ad-hoc signature for testing. They keep their Keychain items under names of their own (`.dev`), apart from the installed app, so a local build starts without its provider keys and cannot block it. Distribution requires its own signing and notarization setup.
 
 macOS may keep an Accessibility entry enabled after an ad-hoc update even when it no longer matches the installed app. If Activity reports a permission error while Lazy Worker is enabled, select its entry in Accessibility and click **−**. Click **+**, choose `/Applications/Lazy Worker.app`, and enable it again. Use a stable signing identity for builds that need their permission to survive updates. Test the packaged build on the actual Intel Mac before claiming Monterey support for a release.
 

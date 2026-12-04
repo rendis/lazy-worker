@@ -5,16 +5,22 @@
 //! `keychain-access-groups` entitlement: without it `SecItemAdd` fails with -34018 (see `providers/keys.rs`). Apple's
 //! TN3137 says those entitlements need a provisioning profile, which a Developer ID app does not ship.
 //!
+//! Names: the Keychain lets only a copy that meets the signing requirement of the item's maker change it. Every
+//! release is signed with Developer ID, so each update keeps its items. A copy with another signature (a local build is
+//! signed ad hoc) keeps its items under names of its own (`<service>.dev`), so it never makes an item that the installed
+//! app may not replace, and the installed app never blocks it.
+//!
 //! Limit: the file-based keychain guards an item with an access list of apps, not with Touch ID. The Touch ID check of
 //! Meetings (`UserVerification`) guards the app: it gates when the app reads the vault key, not the key at rest.
 
 use crate::platform::{Code, Secret, SecretName, SecretStore};
 use security_framework::{
     base::Error,
+    os::macos::code_signing::{Flags, SecCode, SecRequirement},
     item::{ItemClass, ItemSearchOptions, Limit},
     passwords::{delete_generic_password_options, generic_password, set_generic_password_options, PasswordOptions},
 };
-use std::sync::Arc;
+use std::{borrow::Cow, str::FromStr, sync::Arc};
 
 /// `errSecItemNotFound`.
 const NOT_FOUND: i32 = -25300;
@@ -23,11 +29,45 @@ const FAILED: Code = "secretStoreFailed";
 /// signature), and the Keychain lets only that copy change it.
 const FOREIGN: Code = "secretStoreForeign";
 
+/// A Developer ID signature, the one every release has (the markers of its certificate, as in the designated
+/// requirement of a release), without naming the team.
+const DEVELOPER_ID: &str = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+     and certificate leaf[field.1.2.840.113635.100.6.1.13] exists";
+
+/// The one store of this process: the signature is checked once.
 pub fn adapter() -> Arc<dyn SecretStore> {
-    Arc::new(Keychain)
+    static STORE: std::sync::OnceLock<Arc<dyn SecretStore>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| Arc::new(Keychain { own: !released() })).clone()
 }
 
-struct Keychain;
+/// Whether this copy runs with the signature of a release. Any doubt counts as another copy.
+fn released() -> bool {
+    let Ok(requirement) = SecRequirement::from_str(DEVELOPER_ID) else { return false };
+    SecCode::for_self(Flags::NONE).and_then(|code| code.check_validity(Flags::NONE, &requirement)).is_ok()
+}
+
+struct Keychain {
+    /// A copy that is not a release keeps its items under names of its own.
+    own: bool,
+}
+
+impl Keychain {
+    fn service<'a>(&self, name: SecretName<'a>) -> Cow<'a, str> {
+        service(name.service, self.own)
+    }
+
+    fn options(&self, name: SecretName) -> PasswordOptions {
+        PasswordOptions::new_generic_password(&self.service(name), name.account)
+    }
+}
+
+fn service(service: &str, own: bool) -> Cow<'_, str> {
+    if own {
+        Cow::Owned(format!("{service}.dev"))
+    } else {
+        Cow::Borrowed(service)
+    }
+}
 
 fn missing(error: &Error) -> bool {
     error.code() == NOT_FOUND
@@ -35,7 +75,7 @@ fn missing(error: &Error) -> bool {
 
 impl SecretStore for Keychain {
     fn get(&self, name: SecretName) -> Result<Option<Secret>, Code> {
-        match generic_password(PasswordOptions::new_generic_password(name.service, name.account)) {
+        match generic_password(self.options(name)) {
             Ok(bytes) => Ok(Some(Secret::new(bytes))),
             Err(error) if missing(&error) => Ok(None),
             Err(_) => Err(FAILED),
@@ -44,9 +84,10 @@ impl SecretStore for Keychain {
 
     fn set(&self, name: SecretName, value: &[u8]) -> Result<(), Code> {
         // A new item gets the settings below. An update would keep the settings of the old one. An old item that this
-        // copy may not remove belongs to another copy of the app, and the person removes it in Keychain Access.
+        // copy may not remove belongs to a copy of the app with another signature, and the person removes it in Keychain
+        // Access.
         self.delete(name).map_err(|_| FOREIGN)?;
-        let mut options = PasswordOptions::new_generic_password(name.service, name.account);
+        let mut options = self.options(name);
         options.set_access_synchronized(Some(false));
         options.set_label("Lazy Worker");
         set_generic_password_options(value, options).map_err(|_| FAILED)
@@ -56,7 +97,7 @@ impl SecretStore for Keychain {
     fn has(&self, name: SecretName) -> Result<bool, Code> {
         let found = ItemSearchOptions::new()
             .class(ItemClass::generic_password())
-            .service(name.service)
+            .service(&self.service(name))
             .account(name.account)
             .load_attributes(true)
             .limit(Limit::Max(1))
@@ -69,10 +110,24 @@ impl SecretStore for Keychain {
     }
 
     fn delete(&self, name: SecretName) -> Result<(), Code> {
-        match delete_generic_password_options(PasswordOptions::new_generic_password(name.service, name.account)) {
+        match delete_generic_password_options(self.options(name)) {
             Ok(()) => Ok(()),
             Err(error) if missing(&error) => Ok(()),
             Err(_) => Err(FAILED),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_that_is_not_a_release_has_names_of_its_own() {
+        assert_eq!(service("com.rendis.lazyworker.meetings", false), "com.rendis.lazyworker.meetings");
+        assert_eq!(service("com.rendis.lazyworker.meetings", true), "com.rendis.lazyworker.meetings.dev");
+        // The requirement parses, and a test binary, signed ad hoc by the linker, is not a release.
+        assert!(SecRequirement::from_str(DEVELOPER_ID).is_ok());
+        assert!(!released());
     }
 }
