@@ -372,7 +372,9 @@ h1:focus { outline: none; }
 .view-crumb { padding-block: .1em .22em; margin-block: -.1em -.22em; }
 .view-crumb-mark { color: var(--secondary); }
 .module-heading[data-subview] .view-back { max-width: 28px; margin-inline-end: -6px; opacity: 1; }
-.module-heading[data-subview] .view-crumb { max-width: 360px; opacity: 1; }
+/* The crumb opens to its measured width (`--crumb-width`), not a cap far wider than it: the motion then covers its
+   whole time, and what follows the title (the help icon) moves evenly instead of waiting and jumping. */
+.module-heading[data-subview] .view-crumb { max-width: var(--crumb-width, 360px); opacity: 1; }
 .module-heading h1 { transition: opacity var(--motion-fade-in) ease; }
 .module-heading[data-subview] h1 { opacity: .55; cursor: pointer; }
 .module-heading[data-subview] h1:hover { opacity: .8; }
@@ -619,6 +621,8 @@ h1:focus { outline: none; }
 /* A group with `data-fit` (src/segments.ts) sizes each option to its words and shares the room left. */
 .segments[data-fit] { grid-auto-columns: auto; }
 .segments[data-fit] .segment-indicator::before { width: var(--segment-width, 0); transform: translateX(var(--segment-left, 0)); }
+/* A group that shows for the first time places its pill at once (`place` in src/ui/segments.ts). */
+.segments[data-placing] .segment-indicator::before { transition: none; }
 /* A group isolates its layers, so its tips sit over what follows it only while they can show: on hover or keyboard
    focus, as the tips do. It rises below every window (`.log-overlay`, 4) and the sticky headers (3), because WebKit of
    macOS 12 keeps the hover after a click opens a window until the pointer moves. */

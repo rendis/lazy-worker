@@ -966,6 +966,8 @@ export function mountLibrary(host: Host) {
     return true;
   }
 
+  /** What the last full draw showed, so a reload with nothing new draws nothing. */
+  let lastShown = "";
   async function reload(): Promise<void> {
     if (state && !state.vault.exists) {
       data = { meetings: [], folders: [], tags: [] };
@@ -976,10 +978,9 @@ export function mountLibrary(host: Host) {
       render();
       return;
     }
+    let next: typeof data;
     try {
-      data = await desktop.listMeetings();
-      lock = null;
-      loaded = true;
+      next = await desktop.listMeetings();
     } catch (error) {
       if (lockedBy(error)) {
         await forget();
@@ -988,8 +989,18 @@ export function mountLibrary(host: Host) {
       }
       throw error;
     }
+    // The library comes back on screen after every visit to Settings. With the same meetings, the same view and the
+    // same language, nothing changes, so nothing is drawn again: a full redraw blocks the page for a moment and
+    // stutters the motion of the header.
+    const shown = JSON.stringify([next, view, document.documentElement.lang]);
+    const same = loaded && lock === null && shown === lastShown;
+    data = next;
+    lock = null;
+    loaded = true;
     if (view.kind === "folder" && !data.folders.some(folder => folder.id === (view as { id: string }).id)) view = { kind: "recent" };
     if (view.kind === "tag" && !data.tags.includes((view as { tag: string }).tag)) view = { kind: "dashboard" };
+    lastShown = JSON.stringify([data, view, document.documentElement.lang]);
+    if (same) return;
     drawColumn();
     drawFilters();
     render();
@@ -998,6 +1009,7 @@ export function mountLibrary(host: Host) {
   /** The vault locked: nothing of a meeting stays on the page. */
   async function forget(): Promise<void> {
     data = { meetings: [], folders: [], tags: [] };
+    lastShown = "";
     answer = undefined;
     query = "";
     filter = {};
