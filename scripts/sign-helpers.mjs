@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Signs the Meetings helpers of a built app with their own entitlements, then signs the app again.
+// Signs the Meetings helpers of a built app with their own entitlements, the Activity helper with none, then the app.
 //
 //   node scripts/sign-helpers.mjs "<Lazy Worker.app>" [identity]     (identity defaults to "-", an ad-hoc signature)
 //
-// Tauri signs every sidecar again when it bundles, with no entitlements. The sandboxed helpers then lose `app-sandbox`
+// Tauri signs every sidecar again when it bundles, with the app's entitlements. The sandboxed helpers then lose `app-sandbox`
 // (the app refuses a helper that is not sandboxed) and the capture helper loses the microphone entitlement that the
 // hardened runtime needs. So each helper is signed here, after the bundle, with its own entitlements and identifier
 // (its Info.plist is a section of its binary, so it stays). The app is signed last, because its seal covers them.
@@ -56,6 +56,9 @@ function sign(target, identity, extra) {
 }
 
 export function signMeetingHelpers(app, identity = "-") {
+  // Tauri signs every sidecar with the app's entitlements. The Activity helper holds none, and keeps its identifier,
+  // which the Accessibility permission of macOS names.
+  sign(path.join(app, "Contents/MacOS/activity-helper"), identity, ["-i", "activity-helper"]);
   for (const helper of meetingHelpers) {
     sign(path.join(app, "Contents/MacOS", helper.name), identity,
       ["-i", helper.identifier, "--entitlements", path.join(root, helper.entitlements)]);
