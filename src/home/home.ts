@@ -56,6 +56,9 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     name: "home-side", icons: true, fit: true, class: "home-filter",
     choices: [sideChoice("all", "layers", "homeSideAll"), sideChoice("control", "arrow-up-right", "homeSideControl"), sideChoice("controlled", "arrow-down-left", "homeSideControlled")],
   });
+  // Its words are whole phrases, so the choice shows its icons and counts, with the phrase as its tip; the labels of the
+  // groups in the list below say them in full.
+  sides.toggleAttribute("data-compact", true);
   el("home-devices-side").replaceWith(sides);
   const setSide = (next: Side) => {
     side = next;
@@ -337,7 +340,6 @@ export function mountHome(host: HomeHost): { render: (translate: Translate) => v
     const width = panes.clientWidth;
     if (width === 0) return;
     panes.dataset.columns = width >= 1200 ? "3" : "2";
-    sides.toggleAttribute("data-compact", sides.parentElement!.clientWidth < 360);
     const filter = view.querySelector<HTMLElement>(".home-tools-pane .home-filter");
     filter?.toggleAttribute("data-compact", (filter.parentElement?.clientWidth ?? 0) < 420);
   }).observe(panes);
