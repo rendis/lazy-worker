@@ -98,7 +98,7 @@ impl Handler for Dispatcher {
     fn hub_link(&self, peer: &str, service: &super::stream::Service) -> Result<StreamServe, &'static str> {
         let channels = self.0.try_state::<Service>().ok_or("hubUnavailable")?.running()?.hub_channels.clone();
         let (peer, service) = (peer.to_owned(), service.clone());
-        Ok(Box::new(move |stream| channels.hold(&peer, service, stream)))
+        Ok(Box::new(move |stream| channels.hold(&peer, service, stream.into_inner())))
     }
 }
 

@@ -132,8 +132,7 @@ impl Drop for Rig {
 
 /// `answer` is what the fake local model writes.
 pub(crate) fn rig(endpoints: plans::Endpoints, answer: impl Fn(&[Part]) -> Result<String, Code> + Send + Sync + 'static) -> Rig {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = crate::test_support::temp_root().join(format!("lw-engines-{}-{nanos}", std::process::id()));
+    let folder = crate::test_support::fresh_path("lw-engines");
     std::fs::create_dir_all(&folder).unwrap();
     let secrets = fake::system().secrets;
     let models = ModelStore::new(folder.clone());

@@ -1,6 +1,13 @@
 //! What every test shares.
 
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    },
+    time::Duration,
+};
 
 /// How long a test waits for something that must come, at most. It is far above the time the work takes on a loaded
 /// Mac, so it never decides a result: it only turns a hang into a failure that names what never came. A test whose
@@ -28,4 +35,12 @@ pub fn temp_root() -> PathBuf {
         root
     })
     .clone()
+}
+
+/// A path in the folder of this test process that no other test of it gets: `<label>-<n>`, with a counter of the
+/// process. Never a time: the clock of macOS counts microseconds, and two tests that start in the same one would share
+/// a folder, and the first to end would delete it under the other.
+pub fn fresh_path(label: &str) -> PathBuf {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    temp_root().join(format!("{label}-{}", COUNTER.fetch_add(1, Ordering::Relaxed)))
 }

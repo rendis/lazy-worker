@@ -28,13 +28,13 @@ src-tauri/src/main.rs:32
 src-tauri/src/notifications.rs:7
 src-tauri/src/panel.rs:9
 src-tauri/src/preferences.rs:7
-src-tauri/src/providers.rs:19
+src-tauri/src/providers.rs:18
 src-tauri/src/providers/keys.rs:3
 src-tauri/src/providers/launch.rs:11
 src-tauri/src/providers/launches.rs:2
 src-tauri/src/providers/tls_check.rs:2
 src-tauri/src/proxy/apps.rs:12
-src-tauri/src/proxy/server.rs:21
+src-tauri/src/proxy/server.rs:19
 src-tauri/src/remote/access.rs:25
 src-tauri/src/remote/advert.rs:2
 src-tauri/src/remote/askpass.rs:9
@@ -50,7 +50,7 @@ src-tauri/src/remote/known_hosts.rs:1
 src-tauri/src/remote/log.rs:3
 src-tauri/src/remote/mailbox.rs:6
 src-tauri/src/remote/mod.rs:2
-src-tauri/src/remote/mux.rs:7
+src-tauri/src/remote/mux.rs:6
 src-tauri/src/remote/pairing_key.rs:2
 src-tauri/src/remote/pick.rs:4
 src-tauri/src/remote/screen.rs:8

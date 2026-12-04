@@ -914,7 +914,7 @@ impl crate::remote::server::Handler for Answering {
     /// What `Dispatcher::hub_link` does.
     fn hub_link(&self, peer: &str, service: &crate::remote::stream::Service) -> Result<crate::remote::server::StreamServe, &'static str> {
         let (channels, peer, service) = (self.hub_channels.clone(), peer.to_owned(), service.clone());
-        Ok(Box::new(move |stream| channels.hold(&peer, service, stream)))
+        Ok(Box::new(move |stream| channels.hold(&peer, service, stream.into_inner())))
     }
 
     /// What `Dispatcher::pass_through_stream` does, with the Pass-through of the test.

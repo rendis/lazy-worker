@@ -26,7 +26,6 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     io::{BufReader, Read, Write},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout},
     sync::{
@@ -180,7 +179,7 @@ enum Input {
 impl Opened {
     /// Relays between the program of the terminal on `socket` and the helper, until either ends.
     /// The end of the socket ends ssh, and so the shell.
-    pub fn serve(self, socket: UnixStream) {
+    pub fn serve(self, socket: crate::platform::Duplex) {
         let Self { child, input, output, _call } = self;
         let child = Arc::new(Mutex::new(child));
         let end = {

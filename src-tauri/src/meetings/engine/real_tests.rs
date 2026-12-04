@@ -31,8 +31,7 @@ fn the_real_local_model_formats_and_summarizes_a_short_meeting() {
     };
     // The store checks the pinned hash through the descriptor that the helper gets, as the app does. It reads the model from its
     // own folder, so the cached file is linked there (no copy of 8 GB). Where a link cannot be made, the file opens as it is.
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = crate::test_support::temp_root().join(format!("lw-real-engine-{}-{nanos}", std::process::id()));
+    let folder = crate::test_support::fresh_path("lw-real-engine");
     std::fs::create_dir_all(folder.join("engine")).unwrap();
     let started = Instant::now();
     let file = if std::fs::hard_link(&cached, folder.join("engine/gemma-4-E4B-it-Q8_0.gguf")).is_ok() {

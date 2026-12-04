@@ -17,7 +17,7 @@ use super::{
     wire::{error_line, read_line, LineError, MAX_DISPATCH_LINE, MAX_REQUEST_LINE},
 };
 use crate::capabilities::Capability;
-use crate::platform::Processes;
+use crate::platform::{Duplex, Processes};
 use crate::dispatch::{Origin, PeerId, Permissions, Request};
 use serde::Deserialize;
 use serde_json::Value;
@@ -139,7 +139,7 @@ pub trait Handler: Send + Sync + 'static {
 }
 
 /// Serves one stream on its app socket connection until the answer ends.
-pub type StreamServe = Box<dyn FnOnce(UnixStream) + Send>;
+pub type StreamServe = Box<dyn FnOnce(Duplex) + Send>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,7 +176,7 @@ const PAIRING_CONNECTION: &str = "pairing";
 /// A stream that ends its reads at a fixed time, whatever the other side does. Until the first
 /// line is complete it also ends them at `first_line`.
 struct Deadlined {
-    stream: UnixStream,
+    stream: Duplex,
     deadline: Instant,
     first_line: Option<Instant>,
 }
@@ -200,7 +200,7 @@ impl Read for Deadlined {
 /// A stream with two read limits: `idle` while no line has begun, and `line` from the first
 /// byte of a line to its end, so a slow drip is cut.
 struct Dripped {
-    stream: UnixStream,
+    stream: Duplex,
     idle: Duration,
     line: Duration,
     /// When the line that is now partly read began.
@@ -642,7 +642,7 @@ fn serve_stream(
     }
     let (owner, served) = (shared.clone(), id.to_owned());
     let accept: super::mux::Accept = Arc::new(move |stream| serve_link_stream(&owner, &served, &service, stream, used, refused));
-    if let Ok(link) = super::mux::Link::start(reader.into_inner().stream, Some(accept)) {
+    if let Ok(link) = super::mux::Link::start(reader.into_inner().stream.into_inner(), Some(accept)) {
         link.wait();
     }
 }
@@ -665,7 +665,7 @@ fn granted_for(shared: &Shared, id: &str, service: &super::stream::Service, hub:
 }
 
 /// Refuses a link or a stream: its error line, and a security event with the server id only.
-fn refuse_stream(shared: &Shared, writer: &mut UnixStream, id: &str, refused: &str, server: &str, code: &str) {
+fn refuse_stream(shared: &Shared, writer: &mut impl Write, id: &str, refused: &str, server: &str, code: &str) {
     let name = shared.peers.get(id).map(|peer| peer.name);
     let entry = Entry::new(Some(id), name.as_deref(), refused, code);
     let _ = shared.log.append(&if server.is_empty() { entry } else { entry.with_detail(server) });
@@ -674,7 +674,7 @@ fn refuse_stream(shared: &Shared, writer: &mut UnixStream, id: &str, refused: &s
 
 /// Serves one stream on the link of a peer to a service here: its capability again, the service on, one
 /// status line, and then the request and its answer, or one tunnel.
-fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service, mut stream: UnixStream, used: &str, refused: &str) {
+fn serve_link_stream(shared: &Shared, id: &str, service: &super::stream::Service, mut stream: Duplex, used: &str, refused: &str) {
     use super::stream::Service;
     let server = match service {
         Service::Provider(server) => server.as_str(),
@@ -778,8 +778,9 @@ fn connection(stream: UnixStream, mut slot: Slot) {
     };
     let limits = shared.limits;
     let _ = writer.set_write_timeout(Some(limits.write));
+    // The helper ends its writing with a half close, so the reads go through `Duplex`.
     let mut reader = BufReader::new(Dripped {
-        stream,
+        stream: Duplex::new(stream),
         idle: limits.hello,
         line: limits.hello,
         began: None,

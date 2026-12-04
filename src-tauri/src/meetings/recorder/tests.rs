@@ -46,8 +46,7 @@ struct Fixture {
 }
 
 fn fixture(audio: fake::MeetingAudio, settings: Settings) -> Fixture {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(crate::test_support::temp_root().join(format!("lw-recorder-{}-{nanos}", std::process::id())));
+    let folder = Folder(crate::test_support::fresh_path("lw-recorder"));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     let audio = Arc::new(audio);

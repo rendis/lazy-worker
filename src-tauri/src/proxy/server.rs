@@ -87,7 +87,7 @@ struct PeerState {
 enum Conn {
     Tcp(TcpStream),
     #[cfg(unix)]
-    Unix(std::os::unix::net::UnixStream),
+    Unix(crate::platform::Duplex),
 }
 
 impl Conn {
@@ -356,7 +356,7 @@ impl Streams {
     /// Serves one stream of the paired device `peer` until either side closes. Answers the code of a
     /// refusal, for the security log, or nothing.
     #[cfg(unix)]
-    pub fn serve(&self, peer: &str, name: Option<String>, stream: std::os::unix::net::UnixStream) -> Option<&'static str> {
+    pub fn serve(&self, peer: &str, name: Option<String>, stream: crate::platform::Duplex) -> Option<&'static str> {
         let visitor = Visitor { key: peer.to_owned(), name, device: true };
         serve(Conn::Unix(stream), visitor, &self.0).unwrap_or(None)
     }
@@ -971,7 +971,7 @@ mod tests {
         let streams = server.streams();
         let (mut ours, theirs) = UnixStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", Some("Laptop".into()), theirs));
+        let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", Some("Laptop".into()), crate::platform::Duplex::new(theirs)));
         ours.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
         let mut established = [0; 39];
         ours.read_exact(&mut established).unwrap();
@@ -1004,7 +1004,7 @@ mod tests {
             let (mut ours, theirs) = UnixStream::pair().unwrap();
             ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let streams = server.streams();
-            let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", None, theirs));
+            let serving = thread::spawn(move || streams.serve("0123456789abcdef0123456789abcdef", None, crate::platform::Duplex::new(theirs)));
             ours.write_all(head.as_bytes()).unwrap();
             let mut reply = String::new();
             let _ = ours.read_to_string(&mut reply);
@@ -1017,7 +1017,7 @@ mod tests {
         assert!(!streams.is_running());
         let (mut ours, theirs) = UnixStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        assert_eq!(streams.serve("0123456789abcdef0123456789abcdef", None, theirs), None);
+        assert_eq!(streams.serve("0123456789abcdef0123456789abcdef", None, crate::platform::Duplex::new(theirs)), None);
         assert_eq!(ours.read(&mut [0; 1]).unwrap(), 0);
     }
 }

@@ -463,7 +463,7 @@ impl Providers {
     /// Serves one request that the paired device `peer` streamed here over SSH, with the key of this
     /// Mac, by the rules of every gateway. The app socket checked the device and its grant. It
     /// waits for the end of the answer.
-    pub fn serve_stream(&self, server: &ProviderServer, peer: &str, stream: std::os::unix::net::UnixStream) {
+    pub fn serve_stream(&self, server: &ProviderServer, peer: &str, stream: crate::platform::Duplex) {
         let config = config(server, self.key(&server.id));
         gateway::serve_device(stream, &config, peer, &self.0.device_upstreams, &self.0.log);
     }
@@ -1127,11 +1127,17 @@ fn watch(providers: Weak<Inner>) {
 /// A free port for a new provider server: not the port of another server of the app, and one that
 /// binds on `127.0.0.1` now.
 pub fn suggest_port(servers: &[ProviderServer], proxy_port: u16) -> Option<u16> {
-    (FIRST_PORT..=FIRST_PORT + 200).find(|port| {
-        *port != proxy_port
-            && servers.iter().all(|server| server.port != *port)
-            && TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).is_ok()
-    })
+    suggest_port_with(servers, proxy_port, port_free)
+}
+
+/// The first port of the range that no server and not the proxy uses, and that `free` finds free.
+fn suggest_port_with(servers: &[ProviderServer], proxy_port: u16, free: impl Fn(u16) -> bool) -> Option<u16> {
+    (FIRST_PORT..=FIRST_PORT + 200).find(|port| *port != proxy_port && servers.iter().all(|server| server.port != *port) && free(*port))
+}
+
+/// Whether a listener can take `port` on loopback now.
+fn port_free(port: u16) -> bool {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
 
 /// Saves a server into the list: a new id for a new one, and the checks of every field.
@@ -1199,14 +1205,12 @@ mod tests {
     fn a_new_port_is_free_and_not_used_by_another_server_and_duplicates_are_refused() {
         let mut first = sample();
         first.port = FIRST_PORT;
-        let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, FIRST_PORT + 1)).ok();
-        let suggested = suggest_port(&[first.clone()], FIRST_PORT + 2).unwrap();
-        assert_ne!(suggested, FIRST_PORT);
-        assert_ne!(suggested, FIRST_PORT + 2);
-        if busy.is_some() {
-            assert_ne!(suggested, FIRST_PORT + 1);
-        }
-        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, suggested)).is_ok());
+        // The ports of the range are shared with every process of this Mac, so the test says which are taken.
+        let suggested = suggest_port_with(&[first.clone()], FIRST_PORT + 2, |port| port != FIRST_PORT + 1).unwrap();
+        assert_eq!(suggested, FIRST_PORT + 3, "not the server, the busy port, or the proxy");
+        // The probe of the app sees a port that a listener holds as taken.
+        let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        assert!(!port_free(held.local_addr().unwrap().port()));
 
         let mut servers = Vec::new();
         let mut draft = sample();

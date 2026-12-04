@@ -101,8 +101,7 @@ fn record(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others
 
 /// With `realtime` the audio flows at the speed of speech (20 ms per frame), as a call does, so the provisional text can be timed.
 fn record_paced(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others: &[f32], realtime: bool) -> Played {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(crate::test_support::temp_root().join(format!("lw-transcribe-real-{}-{nanos}", std::process::id())));
+    let folder = Folder(crate::test_support::fresh_path("lw-transcribe-real"));
     // Only the helper is real. The vault key lives in the fake secret store: a test never reaches the login Keychain.
     let system = crate::platform::fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));

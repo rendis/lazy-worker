@@ -303,12 +303,7 @@ pub(crate) fn read_small(path: &Path) -> Result<Option<String>, &'static str> {
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicU32, Ordering},
-    };
-
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    use std::path::PathBuf;
 
     /// A writer whose bytes the test reads back.
     #[derive(Clone, Default)]
@@ -334,7 +329,7 @@ pub(crate) mod testing {
     /// A fresh directory in the folder of this test process (`test_support::temp_root`), which already names the
     /// process, so the name stays short: a socket path on macOS holds at most 104 bytes.
     pub fn scratch(label: &str) -> PathBuf {
-        let path = crate::test_support::temp_root().join(format!("{label}-{}", COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let path = crate::test_support::fresh_path(label);
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         path

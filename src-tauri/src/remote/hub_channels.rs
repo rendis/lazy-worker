@@ -30,6 +30,7 @@ use super::{
     mux,
     stream::Service,
 };
+use crate::platform::Duplex;
 use crate::providers::{DeviceStream, DeviceStreams, SharedServer, StreamEnd, StreamTarget, MAX_SERVERS};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -247,7 +248,7 @@ impl HubChannels {
         };
         let line = read_answer(&stream, self.answer);
         let (Some(line), Ok(reader), Ok(writer)) = (line, stream.try_clone(), stream.try_clone()) else {
-            mux::end(&stream);
+            stream.end();
             return refuse("hubChannelUnavailable");
         };
         let _ = reader.set_read_timeout(None);
@@ -309,7 +310,7 @@ impl HubChannels {
 
 /// Reads the status line of the hub on a new stream, within `wait`. Only `{"ok":"stream"}` or
 /// `{"error":"<word>"}` goes on, so text of the hub never reaches an app as anything else.
-fn read_answer(stream: &UnixStream, wait: Duration) -> Option<Vec<u8>> {
+fn read_answer(stream: &Duplex, wait: Duration) -> Option<Vec<u8>> {
     let deadline = Instant::now() + wait;
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
@@ -340,7 +341,7 @@ fn read_answer(stream: &UnixStream, wait: Duration) -> Option<Vec<u8>> {
 
 /// The writing half of a stream. Dropping it ends the request, as closing the input of ssh does,
 /// and the answer goes on.
-struct HalfClose(UnixStream);
+struct HalfClose(Duplex);
 
 impl std::io::Write for HalfClose {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
@@ -359,11 +360,11 @@ impl Drop for HalfClose {
 }
 
 /// Ends one stream on a link. The link goes on.
-struct StreamClose(UnixStream);
+struct StreamClose(Duplex);
 
 impl StreamEnd for StreamClose {
     fn close(&self) {
-        mux::end(&self.0);
+        self.0.end();
     }
 
     fn reason(&self) -> &'static str {
@@ -428,7 +429,7 @@ mod tests {
         let held = thread::spawn(move || holder.hold(HUB, Service::PassThrough, app));
         let served = mux::Link::start(
             hub,
-            Some(Arc::new(move |mut stream: UnixStream| {
+            Some(Arc::new(move |mut stream: Duplex| {
                 let _ = stream.write_all(answer.as_bytes());
                 let mut chunk = [0u8; 256];
                 while let Ok(read) = stream.read(&mut chunk) {

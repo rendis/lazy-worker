@@ -76,6 +76,9 @@ pub use std::os::unix::net::UnixStream as LocalStream;
 pub enum LocalStream {}
 
 pub use channel::{channel_path, system_user, this_user};
+/// One end of a local stream whose reads always see the end of the other side; see `unix::duplex`.
+#[cfg(unix)]
+pub use unix::duplex::{end as end_local, Duplex};
 /// The default of every signal for a new session, in a child before its `exec`.
 #[cfg(unix)]
 pub use unix::signals::reset_signals;

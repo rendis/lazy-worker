@@ -48,7 +48,7 @@ impl Handler for Fake {
         if server == "p-off" {
             return Err("providerOff");
         }
-        Ok(Box::new(|mut stream: UnixStream| {
+        Ok(Box::new(|mut stream: crate::platform::Duplex| {
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
             while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
@@ -74,7 +74,7 @@ impl Handler for Fake {
         if self.screen_off.load(Ordering::SeqCst) {
             return Err("screenOff");
         }
-        Ok(Box::new(|mut stream: UnixStream| {
+        Ok(Box::new(|mut stream: crate::platform::Duplex| {
             let _ = stream.write_all(b"RFB 003.008\n");
             for _ in 0..200 {
                 if stream.write_all(b"frame ").is_err() {
@@ -90,7 +90,7 @@ impl Handler for Fake {
         if self.pass_through_off.load(Ordering::SeqCst) {
             return Err("passThroughOff");
         }
-        Ok(Box::new(|mut stream: UnixStream| {
+        Ok(Box::new(|mut stream: crate::platform::Duplex| {
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
             while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
@@ -265,7 +265,7 @@ fn provider_link(setup: &Setup, id: &str, server: &str) -> Linked {
 }
 
 /// One stream on a link: it sends `request`, and a thread keeps what comes back.
-fn on_link(link: &crate::remote::mux::Link, request: &[u8]) -> (Sink, UnixStream) {
+fn on_link(link: &crate::remote::mux::Link, request: &[u8]) -> (Sink, crate::platform::Duplex) {
     let mut stream = link.open().unwrap();
     stream.write_all(request).unwrap();
     let sink = Sink::default();
@@ -324,9 +324,10 @@ fn a_forged_hello_from_a_local_process_is_refused() {
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         writeln!(stream, "{hello}").unwrap();
         // A request right after the hello gets no answer of its own. The helper of a stream
-        // sends nothing before it hears `ok`.
+        // sends nothing before it hears `ok`. The app may refuse and close before it arrives, so its
+        // write may fail: the refusal is already on its way.
         if hello["hello"].get("stream").is_none() {
-            writeln!(stream, "{}", serde_json::json!({"request": status()})).unwrap();
+            let _ = writeln!(stream, "{}", serde_json::json!({"request": status()}));
         }
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
@@ -573,7 +574,7 @@ fn a_device_holds_only_a_few_links_at_once_and_many_streams_on_one() {
     assert_eq!(refused.line, "{\"error\":\"busy\"}\n");
     // One link carries many more streams than that.
     let link = open[0].link.clone().unwrap();
-    let streams: Vec<(Sink, UnixStream)> = (0..2 * MAX_STREAMS_PER_PEER).map(|_| on_link(&link, b"GET /slow HTTP/1.1\r\n\r\n")).collect();
+    let streams: Vec<(Sink, crate::platform::Duplex)> = (0..2 * MAX_STREAMS_PER_PEER).map(|_| on_link(&link, b"GET /slow HTTP/1.1\r\n\r\n")).collect();
     for (sink, _) in &streams {
         wait_for(sink, "data: tick");
         assert!(sink.text().starts_with("{\"ok\":\"stream\"}\nHTTP/1.1 200 OK"), "{}", sink.text());
