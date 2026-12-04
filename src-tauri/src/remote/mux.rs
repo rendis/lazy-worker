@@ -14,10 +14,11 @@
 //! side reaches.
 //!
 //! The code around a link is blocking, so each stream reaches it as one end of a socket pair
-//! (`std::os::unix::net::UnixStream`). The runtime of the links copies the other end to the yamux
-//! stream, with half-close in both directions, so an HTTP request and its answer, or a tunnel, work as
-//! they do on a socket.
+//! (`platform::Duplex`, whose reads see a half close even when macOS loses its wake). The runtime of
+//! the links copies the other end to the yamux stream, with half-close in both directions, so an HTTP
+//! request and its answer, or a tunnel, work as they do on a socket.
 
+use crate::platform::Duplex;
 use std::{
     io::{Read, Write},
     net::Shutdown,
@@ -77,7 +78,7 @@ pub fn raise_open_files() {
 }
 
 /// Serves one stream that the other side opened. It runs on a thread of its own.
-pub type Accept = Arc<dyn Fn(UnixStream) + Send + Sync>;
+pub type Accept = Arc<dyn Fn(Duplex) + Send + Sync>;
 
 /// The runtime of every link: two threads that move the bytes of all streams.
 fn runtime() -> Option<&'static tokio::runtime::Runtime> {
@@ -104,7 +105,7 @@ fn config() -> yamux::Config {
 /// A stream that `Link::open` asked for, with its place and where its end goes.
 struct Opening {
     place: Place,
-    answer: mpsc::Sender<Result<UnixStream, &'static str>>,
+    answer: mpsc::Sender<Result<Duplex, &'static str>>,
 }
 
 #[derive(Default)]
@@ -177,7 +178,7 @@ impl Link {
     }
 
     /// Opens one stream to the other side, which serves it. Gives this side's end of it.
-    pub fn open(&self) -> Result<UnixStream, &'static str> {
+    pub fn open(&self) -> Result<Duplex, &'static str> {
         if !self.is_up() {
             return Err("linkDown");
         }
@@ -284,7 +285,7 @@ async fn drive(
 /// gets its answer through. A stream that this side opened is announced at once: yamux sends its
 /// first flag with its first frame, and a stream closed before it sent anything would never reach
 /// the other side.
-fn bridge(stream: yamux::Stream, place: Place, announce: bool, state: &Arc<State>) -> std::io::Result<UnixStream> {
+fn bridge(stream: yamux::Stream, place: Place, announce: bool, state: &Arc<State>) -> std::io::Result<Duplex> {
     use std::{future::Future, task::Poll};
     use tokio::io::AsyncWriteExt;
     use tokio_util::compat::FuturesAsyncReadCompatExt;
@@ -322,7 +323,7 @@ fn bridge(stream: yamux::Stream, place: Place, announce: bool, state: &Arc<State
         })
         .await;
     });
-    Ok(theirs)
+    Ok(Duplex::new(theirs))
 }
 
 /// One socket for the pipes of a program, such as ssh: what it prints comes out of the socket, and
@@ -330,7 +331,8 @@ fn bridge(stream: yamux::Stream, place: Place, announce: bool, state: &Arc<State
 /// closes.
 pub fn join_pipes(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -> std::io::Result<UnixStream> {
     let (ours, theirs) = UnixStream::pair()?;
-    let (mut into, mut out) = (ours.try_clone()?, ours);
+    // The link may end the socket with a half close, so the copy out reads through `Duplex`.
+    let (mut into, mut out) = (ours.try_clone()?, Duplex::new(ours));
     thread::Builder::new().name("mux-pipe-in".into()).spawn(move || {
         let mut reader = reader;
         let mut chunk = vec![0u8; 32 * 1024];
@@ -349,7 +351,7 @@ pub fn join_pipes(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -
                 break;
             }
         }
-        end(&out);
+        out.end();
     })?;
     Ok(theirs)
 }
@@ -357,9 +359,7 @@ pub fn join_pipes(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -
 /// Ends a socket both ways. macOS refuses `shutdown(Both)` with `ENOTCONN` once the other end has
 /// ended its writing, and then ends nothing, so the writing half is ended alone in that case.
 pub fn end(socket: &UnixStream) {
-    if socket.shutdown(Shutdown::Both).is_err() {
-        let _ = socket.shutdown(Shutdown::Write);
-    }
+    crate::platform::end_local(socket);
 }
 
 #[cfg(test)]
@@ -382,7 +382,7 @@ pub(crate) mod tests {
     }
 
     pub fn echo() -> Accept {
-        Arc::new(|mut stream: UnixStream| {
+        Arc::new(|mut stream: Duplex| {
             let mut chunk = vec![0u8; 64 * 1024];
             while let Ok(read) = stream.read(&mut chunk) {
                 if read == 0 || stream.write_all(&chunk[..read]).is_err() {
@@ -430,7 +430,7 @@ pub(crate) mod tests {
     #[test]
     fn a_big_transfer_does_not_stall_a_small_one() {
         // The server sends 64 MiB on the first stream, which the opener does not read yet.
-        let accept: Accept = Arc::new(|mut stream: UnixStream| {
+        let accept: Accept = Arc::new(|mut stream: Duplex| {
             let mut first = [0u8; 1];
             if stream.read_exact(&mut first).is_err() {
                 return;
@@ -473,7 +473,7 @@ pub(crate) mod tests {
     #[test]
     fn closing_a_link_ends_every_stream_in_it_on_both_sides() {
         let (opener, server) = pair(echo());
-        let mut streams: Vec<UnixStream> = (0..5).map(|_| opener.open().unwrap()).collect();
+        let mut streams: Vec<Duplex> = (0..5).map(|_| opener.open().unwrap()).collect();
         for stream in &mut streams {
             stream.write_all(b"x").unwrap();
             let mut back = [0u8; 1];
@@ -500,7 +500,7 @@ pub(crate) mod tests {
         let (opener, _server) = pair(echo());
         // Each stream speaks once, as a real one does when the hub answers its status line. yamux holds
         // back new streams while 256 wait for the first word of the other side.
-        let mut open: Vec<UnixStream> = (0..MAX_STREAMS)
+        let mut open: Vec<Duplex> = (0..MAX_STREAMS)
             .map(|_| {
                 let mut stream = opener.open().unwrap();
                 stream.write_all(b"a").unwrap();
@@ -522,7 +522,7 @@ pub(crate) mod tests {
     #[test]
     fn closing_one_stream_whose_answer_ended_gives_its_place_back_on_both_sides() {
         // The server answers and closes without reading the rest, as a refused proxy request does.
-        let accept: Accept = Arc::new(|mut stream: UnixStream| {
+        let accept: Accept = Arc::new(|mut stream: Duplex| {
             let mut head = [0u8; 4];
             let _ = stream.read_exact(&mut head);
             let _ = stream.write_all(b"403");
@@ -535,7 +535,7 @@ pub(crate) mod tests {
             stream.read_to_end(&mut answer).unwrap();
             assert_eq!(answer, b"403", "the answer got through");
             // Closed while still held, as `StreamEnd::close` does.
-            end(&stream);
+            stream.end();
             until("given back", || opener.streams() == 0 && server.streams() == 0);
         }
     }

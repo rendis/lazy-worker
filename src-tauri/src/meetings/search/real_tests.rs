@@ -107,8 +107,7 @@ fn the_real_model_finds_a_meeting_by_what_it_says_and_not_by_its_words() {
         eprintln!("skipped: the EmbeddingGemma model is not in ~/.cache/lazy-worker-poc/models/embeddinggemma-300m");
         return;
     };
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = crate::test_support::temp_root().join(format!("lw-real-search-{}-{nanos}", std::process::id()));
+    let folder = crate::test_support::fresh_path("lw-real-search");
     std::fs::create_dir_all(folder.join("models/search")).unwrap();
     // The store checks the pinned hash through the descriptor that the helper gets, as the app does.
     let target = folder.join("models/search").join(MODEL_FILE);

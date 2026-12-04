@@ -4,9 +4,6 @@ use super::*;
 use crate::{meetings::vault::Meta, platform::fake};
 use std::{path::PathBuf, sync::Mutex};
 
-/// Tests run in parallel and the clock is coarse, so each folder also gets a number of its own.
-static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 struct Folder(PathBuf);
 
 impl Drop for Folder {
@@ -23,8 +20,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(crate::test_support::temp_root().join(format!("lw-naming-{}-{nanos}-{}", std::process::id(), COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
+    let folder = Folder(crate::test_support::fresh_path("lw-naming"));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();

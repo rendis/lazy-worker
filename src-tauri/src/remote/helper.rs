@@ -23,7 +23,7 @@ use super::{
     terminal::{self, Frame},
     wire::{error_line, read_line, LineError, Opening, MAX_DISPATCH_LINE, MAX_OPENING_LINE, MAX_RESPONSE_LINE, REMOTE_WORD},
 };
-use crate::platform::{ProcessId, Processes};
+use crate::platform::{Duplex, ProcessId, Processes};
 use std::{
     ffi::OsString,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
@@ -307,7 +307,8 @@ pub fn session(
         });
     }
 
-    let mut responses = BufReader::new(reader);
+    // The app may end the session with a half close, so the reads go through `Duplex`.
+    let mut responses = BufReader::new(Duplex::new(reader));
     loop {
         match read_line(&mut responses, MAX_RESPONSE_LINE) {
             Ok(Some(line)) => output.bytes(&line),
@@ -354,7 +355,8 @@ pub(crate) fn stream_session(
         return fail("remoteUnavailable", EXIT_APP_NOT_RUNNING);
     }
     let _ = reader.set_read_timeout(Some(SHELL_ANSWER));
-    let mut answers = BufReader::new(reader);
+    // The app may end the session with a half close, so the reads go through `Duplex`.
+    let mut answers = BufReader::new(Duplex::new(reader));
     let answer = match read_line(&mut answers, MAX_RESPONSE_LINE) {
         Ok(Some(line)) => serde_json::from_slice::<serde_json::Value>(&line).ok(),
         _ => None,
@@ -608,7 +610,8 @@ pub(crate) fn shell_session_with(
     }
     // The app answers at once, and only with `ok` while the grant lasts.
     let _ = reader.set_read_timeout(Some(SHELL_ANSWER));
-    let mut answers = BufReader::new(reader);
+    // The app may end the session with a half close, so the reads go through `Duplex`.
+    let mut answers = BufReader::new(Duplex::new(reader));
     let answer = match read_line(&mut answers, MAX_RESPONSE_LINE) {
         Ok(Some(line)) => serde_json::from_slice::<serde_json::Value>(&line).ok(),
         _ => None,

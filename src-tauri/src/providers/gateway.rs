@@ -33,13 +33,13 @@ use super::{
     settings::KeyHeader,
     upstream,
 };
+use crate::platform::Duplex;
 use reqwest::blocking::Client;
 use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
     io::{self, Read, Write},
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
-    os::unix::net::UnixStream,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex, RwLock,
@@ -164,9 +164,9 @@ impl Conn for TcpStream {
     }
 }
 
-impl Conn for UnixStream {
+impl Conn for Duplex {
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        UnixStream::set_read_timeout(self, timeout)
+        Duplex::set_read_timeout(self, timeout)
     }
 
     fn shutdown_write(&self) -> io::Result<()> {
@@ -405,7 +405,7 @@ impl LogEntry {
 /// Serves one request that a paired device streamed here over SSH, on its app socket connection,
 /// with the rules of every gateway. The app socket checked the device and its grant for this
 /// server before. The request is in the log with the device, never with its headers or body.
-pub fn serve_device(mut stream: UnixStream, config: &Config, peer: &str, upstreams: &Upstreams, log: &Log) {
+pub fn serve_device(mut stream: Duplex, config: &Config, peer: &str, upstreams: &Upstreams, log: &Log) {
     let mut entry = LogEntry::new(&config.server);
     entry.device = Some(peer.to_owned());
     let _ = serve(&mut stream, config, Caller::Device { peer }, upstreams, &mut entry);
@@ -1028,11 +1028,11 @@ pub(crate) mod tests {
 
     /// Serves one request on a socket as a device stream would bring it, and answers the reply.
     fn device_request(config: &Config, log: &Log, request: &str) -> String {
-        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let (mut ours, theirs) = crate::platform::LocalStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         ours.write_all(request.as_bytes()).unwrap();
         let upstreams = Upstreams::default();
-        serve_device(theirs, config, "0123456789abcdef0123456789abcdef", &upstreams, log);
+        serve_device(Duplex::new(theirs), config, "0123456789abcdef0123456789abcdef", &upstreams, log);
         let mut answer = String::new();
         let _ = ours.read_to_string(&mut answer);
         answer

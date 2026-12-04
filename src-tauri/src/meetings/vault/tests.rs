@@ -12,8 +12,7 @@ struct TempFolder(PathBuf);
 
 impl TempFolder {
     fn new(name: &str) -> Self {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path = crate::test_support::temp_root().join(format!("lw-vault-{name}-{}-{nanos}", std::process::id()));
+        let path = crate::test_support::fresh_path(&format!("lw-vault-{name}"));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

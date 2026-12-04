@@ -38,12 +38,12 @@
 //! (`mux:hub:<service>`, `super::hub`): the hub opens the link, and the device opens the streams.
 
 use super::{client, destination::Destination, identity::DeviceId, mux, ssh, Layout};
+use crate::platform::Duplex;
 use crate::providers::{DeviceStream, DeviceStreams, StreamEnd, StreamTarget};
 use std::{
     collections::HashMap,
     io::{Cursor, Read, Write},
     net::Shutdown,
-    os::unix::net::UnixStream,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
@@ -365,7 +365,7 @@ impl StreamEnd for SshEnd {
 
 /// The writing half of a stream. Dropping it ends the request, as closing the input of ssh does,
 /// and the answer goes on.
-struct HalfClose(UnixStream);
+struct HalfClose(Duplex);
 
 impl Write for HalfClose {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
@@ -384,11 +384,11 @@ impl Drop for HalfClose {
 }
 
 /// Ends one stream on a link. The link goes on.
-struct StreamClose(UnixStream);
+struct StreamClose(Duplex);
 
 impl StreamEnd for StreamClose {
     fn close(&self) {
-        mux::end(&self.0);
+        self.0.end();
     }
 }
 

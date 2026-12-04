@@ -38,12 +38,12 @@ use super::{
     mux,
     stream::Service,
 };
+use crate::platform::Duplex;
 use crate::providers::{DeviceStream, SharedServer, StreamEnd};
 use serde_json::Value;
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    os::unix::net::UnixStream,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex, Weak,
@@ -59,7 +59,7 @@ pub trait LinkOpener: Send + Sync + 'static {
 }
 
 /// Serves one connection of a device. It gets this side's end of its stream.
-pub type Serve = Box<dyn FnOnce(UnixStream) + Send>;
+pub type Serve = Box<dyn FnOnce(Duplex) + Send>;
 
 /// What the hub shares with one device now: the services, and the data the device shows of them.
 #[derive(Clone, Debug, PartialEq)]
@@ -228,7 +228,7 @@ pub fn bridge(opened: DeviceStream, wait: Duration) -> Result<Serve, &'static st
         end.close();
         return Err(refusal(&line));
     }
-    Ok(Box::new(move |stream: UnixStream| {
+    Ok(Box::new(move |stream: Duplex| {
         splice(stream, reader, writer);
         end.close();
     }))
@@ -237,9 +237,9 @@ pub fn bridge(opened: DeviceStream, wait: Duration) -> Result<Serve, &'static st
 /// Copies the stream of the device that uses a bridged service and the stream to the device that
 /// serves it, each direction apart. The end of the request drops `writer`, which ends the writing
 /// there (`HalfClose`), so the answer still comes back. A direction that breaks ends both.
-fn splice(stream: UnixStream, mut reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) {
+fn splice(stream: Duplex, mut reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) {
     let (Ok(from_device), Ok(to_device)) = (stream.try_clone(), stream.try_clone()) else {
-        return mux::end(&stream);
+        return stream.end();
     };
     let request = thread::Builder::new().name("hub-bridge".into()).spawn(move || {
         let (mut from_device, mut writer) = (from_device, writer);
@@ -248,7 +248,7 @@ fn splice(stream: UnixStream, mut reader: Box<dyn Read + Send>, writer: Box<dyn 
             match from_device.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(read) if writer.write_all(&chunk[..read]).and_then(|()| writer.flush()).is_ok() => {}
-                _ => return mux::end(&from_device),
+                _ => return from_device.end(),
             }
         }
     });
@@ -264,12 +264,12 @@ fn splice(stream: UnixStream, mut reader: Box<dyn Read + Send>, writer: Box<dyn 
     if clean {
         let _ = to_device.shutdown(std::net::Shutdown::Write);
     } else {
-        mux::end(&to_device);
+        to_device.end();
     }
     if let Ok(request) = request {
         let _ = request.join();
     }
-    mux::end(&stream);
+    stream.end();
 }
 
 /// What the device gets when the hub shares nothing with it.
@@ -640,7 +640,7 @@ fn run_link(inner: &Arc<Inner>, device: &str, service: &Service, attempt: u64) {
 
 /// Checks the share again, answers the status line, and serves one stream. The log holds the
 /// service and the outcome, never content.
-fn serve(inner: &Arc<Inner>, device: &str, service: &Service, mut stream: UnixStream) {
+fn serve(inner: &Arc<Inner>, device: &str, service: &Service, mut stream: Duplex) {
     let shared = inner.services.shares_now(device, service);
     let ready = if shared { inner.services.ready(device, service) } else { Err("hubNotShared") };
     let serve = match ready {
@@ -712,6 +712,7 @@ fn failed(inner: &Inner, device: &str, service: &Service, attempt: u64, code: &'
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::platform::LocalStream as UnixStream;
     use crate::providers::{DeviceStreams, StreamTarget};
     use crate::remote::hub_channels::{BridgedStreams, HubChannels, HubShares, HubStreams};
     use std::sync::atomic::AtomicUsize;
@@ -728,11 +729,11 @@ pub(crate) mod tests {
     }
 
     /// Closes a socket end, as killing ssh does.
-    struct SocketEnd(UnixStream);
+    struct SocketEnd(Duplex);
 
     impl StreamEnd for SocketEnd {
         fn close(&self) {
-            mux::end(&self.0);
+            self.0.end();
         }
     }
 
@@ -761,9 +762,9 @@ pub(crate) mod tests {
                 channels.hold(&device, service, app);
             });
             Ok(DeviceStream {
-                reader: Box::new(hub.try_clone().map_err(|_| "streamFailed")?),
+                reader: Box::new(Duplex::new(hub.try_clone().map_err(|_| "streamFailed")?)),
                 writer: Box::new(hub.try_clone().map_err(|_| "streamFailed")?),
-                end: Arc::new(SocketEnd(hub)),
+                end: Arc::new(SocketEnd(Duplex::new(hub))),
             })
         }
     }
@@ -792,7 +793,7 @@ pub(crate) mod tests {
             if let Some(code) = self.refuse.lock().unwrap().take() {
                 return Err(code);
             }
-            Ok(Box::new(|mut stream: UnixStream| {
+            Ok(Box::new(|mut stream: Duplex| {
                 let _ = stream.write_all(b"echo:");
                 let mut chunk = [0u8; 4096];
                 while let Ok(read) = stream.read(&mut chunk) {
@@ -1013,7 +1014,7 @@ pub(crate) mod tests {
             let serving = Arc::new(Self { control: AtomicBool::new(true), refuse: Mutex::default(), link: Mutex::default(), served: Mutex::default(), opened: AtomicUsize::new(0) });
             let (hub, device) = UnixStream::pair().unwrap();
             let weak = Arc::downgrade(&serving);
-            let accept: mux::Accept = Arc::new(move |mut stream: UnixStream| {
+            let accept: mux::Accept = Arc::new(move |mut stream: Duplex| {
                 let Some(serving) = weak.upgrade() else { return };
                 if !serving.control.load(Ordering::SeqCst) {
                     let _ = stream.write_all(b"{\"error\":\"notPermitted\"}\n");
@@ -1043,7 +1044,7 @@ pub(crate) mod tests {
                 return Ok(DeviceStream {
                     reader: Box::new(std::io::Cursor::new(b"{\"error\":\"notPermitted\"}\n".to_vec())),
                     writer: Box::new(std::io::sink()),
-                    end: Arc::new(SocketEnd(UnixStream::pair().unwrap().0)),
+                    end: Arc::new(SocketEnd(Duplex::new(UnixStream::pair().unwrap().0))),
                 });
             }
             let link = self.link.lock().unwrap().clone().ok_or("streamFailed")?;
@@ -1070,7 +1071,7 @@ pub(crate) mod tests {
     }
 
     /// The writing half of a stream, which ends its writing when dropped, as `SshStreams` gives it.
-    struct Half(UnixStream);
+    struct Half(Duplex);
 
     impl Write for Half {
         fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {

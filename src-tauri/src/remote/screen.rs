@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     lid::safe_user,
+    platform::Duplex,
     providers::{DeviceStream, StreamEnd},
 };
 use serde::Serialize;
@@ -28,7 +29,6 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    os::unix::net::UnixStream,
     process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -163,9 +163,9 @@ pub fn serve_stream() -> Result<StreamServe, &'static str> {
 
 fn serve_stream_to(address: SocketAddr) -> Result<StreamServe, &'static str> {
     let server = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|_| "screenOff")?;
-    Ok(Box::new(move |stream: UnixStream| {
+    Ok(Box::new(move |stream: Duplex| {
         let (Ok(reader), Ok(writer)) = (stream.try_clone(), stream.try_clone()) else {
-            super::mux::end(&stream);
+            stream.end();
             return;
         };
         splice(server, DeviceStream { reader: Box::new(reader), writer: Box::new(HalfClose(writer)), end: Arc::new(End(stream)) });
@@ -173,7 +173,7 @@ fn serve_stream_to(address: SocketAddr) -> Result<StreamServe, &'static str> {
 }
 
 /// The writing half of a stream: dropping it ends the input of the other side.
-struct HalfClose(UnixStream);
+struct HalfClose(Duplex);
 
 impl Write for HalfClose {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
@@ -192,11 +192,11 @@ impl Drop for HalfClose {
 }
 
 /// Ends one stream on a link. The link goes on.
-struct End(UnixStream);
+struct End(Duplex);
 
 impl StreamEnd for End {
     fn close(&self) {
-        super::mux::end(&self.0);
+        self.0.end();
     }
 }
 
@@ -532,7 +532,7 @@ mod tests {
         address
     }
 
-    fn device_stream(stream: UnixStream) -> DeviceStream {
+    fn device_stream(stream: Duplex) -> DeviceStream {
         DeviceStream {
             reader: Box::new(stream.try_clone().unwrap()),
             writer: Box::new(HalfClose(stream.try_clone().unwrap())),
@@ -543,7 +543,7 @@ mod tests {
     /// The link of a device whose screen is `vnc`: each stream hears `ok` and goes to that server,
     /// or hears `refusal` while one is set.
     fn device(vnc: SocketAddr, refusal: Arc<Mutex<Option<&'static str>>>) -> (Opener, Arc<super::super::mux::Link>) {
-        let accept: super::super::mux::Accept = Arc::new(move |mut stream: UnixStream| {
+        let accept: super::super::mux::Accept = Arc::new(move |mut stream: Duplex| {
             if let Some(code) = *refusal.lock().unwrap() {
                 let _ = stream.write_all(format!("{{\"error\":\"{code}\"}}\n").as_bytes());
                 return;
