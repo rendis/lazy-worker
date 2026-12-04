@@ -19,6 +19,9 @@ use std::sync::Arc;
 /// `errSecItemNotFound`.
 const NOT_FOUND: i32 = -25300;
 const FAILED: Code = "secretStoreFailed";
+/// An item of the same name that this app may not replace: another copy of the app made it (a build with another
+/// signature), and the Keychain lets only that copy change it.
+const FOREIGN: Code = "secretStoreForeign";
 
 pub fn adapter() -> Arc<dyn SecretStore> {
     Arc::new(Keychain)
@@ -40,8 +43,9 @@ impl SecretStore for Keychain {
     }
 
     fn set(&self, name: SecretName, value: &[u8]) -> Result<(), Code> {
-        // A new item gets the settings below. An update would keep the settings of the old one.
-        self.delete(name)?;
+        // A new item gets the settings below. An update would keep the settings of the old one. An old item that this
+        // copy may not remove belongs to another copy of the app, and the person removes it in Keychain Access.
+        self.delete(name).map_err(|_| FOREIGN)?;
         let mut options = PasswordOptions::new_generic_password(name.service, name.account);
         options.set_access_synchronized(Some(false));
         options.set_label("Lazy Worker");
