@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-// Builds, signs, notarizes, packages, rehearses and drafts a macOS release.
+// Builds, signs, notarizes, packages, rehearses and drafts a macOS release, and publishes a draft.
 //
 //   npm run release -- <version> --summary "One line about the release"
+//   npm run release -- publish <version>
 //   npm run release -- --dry-run
 //
-// A dry run does every step for the current version and stops before it changes the repository
-// or GitHub. Local names, such as the signing identity, come from `.release.local.json`.
+// A version is stable (1.1.0) or a beta (1.1.0-beta.1). A beta is a GitHub prerelease, so the stable channel, which reads
+// the latest release, never sees it. `publish` makes a reviewed draft public and moves the beta channel: the release
+// `channel-beta` holds one `latest.json`, the newest of the betas and the stable releases, which the Beta choice of the
+// app reads. A dry run does every step for the current version and stops before it changes the repository or GitHub.
+// Local names, such as the signing identity, come from `.release.local.json`.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -67,10 +71,24 @@ function read(file) {
   return fs.readFileSync(path.join(root, file), "utf8");
 }
 
+const versionPattern = /^\d+\.\d+\.\d+(-beta\.\d+)?$/;
+/** The tag of the release that holds the manifest of the beta channel. The app reads it at this fixed name. */
+const betaChannel = "channel-beta";
+
+/** Compares two versions as semver does: 1.1.0-beta.1 < 1.1.0-beta.2 < 1.1.0. */
 function compareVersions(a, b) {
-  const [left, right] = [a, b].map(version => version.split(".").map(Number));
-  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+  const parse = version => {
+    const [core, pre] = version.split("-");
+    return { core: core.split(".").map(Number), beta: pre === undefined ? Infinity : Number(pre.split(".")[1]) };
+  };
+  const [left, right] = [parse(a), parse(b)];
+  return left.core[0] - right.core[0] || left.core[1] - right.core[1] || left.core[2] - right.core[2]
+    || (left.beta === right.beta ? 0 : left.beta < right.beta ? -1 : 1);
 }
+
+const isBeta = version => version.includes("-");
+/** The release a beta leads to, whose changelog entry it shows. */
+const baseVersion = version => version.split("-")[0];
 
 function plist(app, key) {
   return run("plutil", ["-extract", key, "raw", path.join(app, "Contents/Info.plist")], { quiet: true });
@@ -111,6 +129,60 @@ function notarize(upload, target, label) {
 }
 
 const args = process.argv.slice(2);
+
+// ---------------------------------------------------------------------------------------------- publish
+
+/**
+ * Makes the reviewed draft of `version` public, then points the beta channel at it when it is newer than what the
+ * channel holds. A stable release becomes the latest release, which is what the stable channel reads.
+ */
+function publish(version) {
+  if (!version || !versionPattern.test(version)) fail("give the version of a draft, such as 1.1.0 or 1.1.0-beta.1.");
+  const tag = `v${version}`;
+  run("gh", ["auth", "status"], { quiet: true });
+  const release = JSON.parse(run("gh", ["release", "view", tag, "--repo", repository, "--json", "isDraft,assets"], { quiet: true }));
+  if (!release.assets.some(asset => asset.name === "latest.json")) fail(`the release ${tag} has no latest.json.`);
+  if (release.isDraft) {
+    step(`Publish ${tag}`);
+    run("gh", ["release", "edit", tag, "--repo", repository, "--draft=false",
+      ...(isBeta(version) ? ["--prerelease", "--latest=false"] : ["--prerelease=false", "--latest"])], { quiet: true });
+  }
+
+  step("Move the beta channel");
+  const work = fs.mkdtempSync(path.join(root, "src-tauri/target/channel-"));
+  try {
+    const exists = run("gh", ["release", "view", betaChannel, "--repo", repository, "--json", "tagName"],
+      { quiet: true, allowFailure: true }) !== undefined;
+    if (!exists) {
+      run("gh", ["release", "create", betaChannel, "--repo", repository, "--prerelease", "--latest=false", "--target", "main",
+        "--title", "Beta channel", "--notes", "Holds the update manifest of the beta channel, which Settings › About › Beta reads. Do not delete it."],
+      { quiet: true });
+    }
+    const held = path.join(work, "held");
+    fs.mkdirSync(held);
+    const holds = exists && run("gh", ["release", "download", betaChannel, "--repo", repository, "--pattern", "latest.json", "--dir", held],
+      { quiet: true, allowFailure: true }) !== undefined;
+    const current = holds ? JSON.parse(fs.readFileSync(path.join(held, "latest.json"), "utf8")).version : undefined;
+    if (current && compareVersions(version, current) <= 0) {
+      console.log(`The beta channel keeps ${current}, which is not older than ${version}.`);
+      return;
+    }
+    const next = path.join(work, "next");
+    fs.mkdirSync(next);
+    run("gh", ["release", "download", tag, "--repo", repository, "--pattern", "latest.json", "--dir", next], { quiet: true });
+    run("gh", ["release", "upload", betaChannel, path.join(next, "latest.json"), "--repo", repository, "--clobber"], { quiet: true });
+    console.log(`The beta channel now offers ${version}${current ? ` (it offered ${current})` : ""}.`);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+if (args[0] === "publish") {
+  publish(args[1]);
+  console.log("\nPublished. Installed copies see the update at their next check.");
+  process.exit(0);
+}
+
 const dryRun = args.includes("--dry-run");
 const summaryIndex = args.indexOf("--summary");
 const summary = summaryIndex >= 0 ? args[summaryIndex + 1] : undefined;
@@ -118,8 +190,8 @@ const current = JSON.parse(read("package.json")).version;
 const version = args.find((arg, index) => !arg.startsWith("--") && (summaryIndex < 0 || index !== summaryIndex + 1))
   ?? (dryRun ? current : undefined);
 
-if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
-  fail("give a version such as 0.5.0, or use --dry-run to rehearse the current version.");
+if (!version || !versionPattern.test(version)) {
+  fail("give a version such as 1.1.0 or 1.1.0-beta.1, or use --dry-run to rehearse the current version.");
 }
 if (!dryRun && !summary) fail('give one line for the update notice: --summary "What changed".');
 // A release that stopped after its version commit continues from that commit when it runs again.
@@ -176,9 +248,9 @@ if (dryRun) {
   if (run("git", ["tag", "--list", tag], { quiet: true })) fail(`the tag ${tag} already exists.`);
 }
 
-// The panel shows the changes of each release from this file.
-if (!read("src/app/changelog.ts").includes(`version: "${version}"`)) {
-  const missing = `src/app/changelog.ts has no entry for ${version}`;
+// The panel shows the changes of each release from this file. A beta shows the entry of the release it leads to.
+if (!read("src/app/changelog.ts").includes(`version: "${baseVersion(version)}"`)) {
+  const missing = `src/app/changelog.ts has no entry for ${baseVersion(version)}`;
   if (dryRun) console.log(`Note: ${missing}. A release needs one.`);
   else fail(`${missing}. Add its changes in English and Spanish first.`);
 }
@@ -187,14 +259,15 @@ run("gh", ["auth", "status"], { quiet: true });
 if (run("uvx", ["--version"], { quiet: true, allowFailure: true }) === undefined) {
   fail("uvx is missing. Install uv (https://docs.astral.sh/uv/), which runs the disk image builder.");
 }
-const published = JSON.parse(run("gh", ["release", "list", "--repo", repository, "--limit", "50",
-  "--json", "tagName,isDraft,isPrerelease"], { quiet: true }))
-  .filter(release => !release.isDraft && !release.isPrerelease && /^v\d+\.\d+\.\d+$/.test(release.tagName))
+// The update is rehearsed from the newest published release before this one, a beta or a stable one. The first
+// release has none, so it skips the rehearsal.
+const published = JSON.parse(run("gh", ["release", "list", "--repo", repository, "--limit", "100",
+  "--json", "tagName,isDraft"], { quiet: true }))
+  .filter(release => !release.isDraft && versionPattern.test(release.tagName.slice(1)) && release.tagName.startsWith("v"))
   .map(release => release.tagName.slice(1))
   .filter(candidate => compareVersions(candidate, version) < 0)
   .sort(compareVersions);
 const previous = published.at(-1);
-if (!previous) fail("found no earlier published release to rehearse the update from.");
 
 if (!run("security", ["find-identity", "-v", "-p", "codesigning"], { quiet: true }).includes(local.signingIdentity)) {
   fail("the signing identity in `.release.local.json` is not in the keychain.");
@@ -212,12 +285,14 @@ const keyOutput = run("security", ["find-generic-password", "-s", local.updaterK
 if (!keyOutput) fail("could not read the updater key from the keychain.");
 const updaterKey = JSON.parse(keyOutput);
 const configuredKey = JSON.parse(read("src-tauri/tauri.macos.conf.json")).plugins.updater.pubkey;
-const previousKey = JSON.parse(run("git", ["show", `v${previous}:src-tauri/tauri.macos.conf.json`], { quiet: true }))
-  .plugins.updater.pubkey;
+const previousKey = previous
+  ? JSON.parse(run("git", ["show", `v${previous}:src-tauri/tauri.macos.conf.json`], { quiet: true })).plugins.updater.pubkey
+  : configuredKey;
 if (updaterKey.publicKey !== configuredKey || configuredKey !== previousKey) {
-  fail(`the updater key must match the one release ${previous} used.`);
+  fail(previous ? `the updater key must match the one release ${previous} used.` : "the updater key must match the configured one.");
 }
-console.log(`Checks passed. The update will be rehearsed from ${previous}.`);
+console.log(previous ? `Checks passed. The update will be rehearsed from ${previous}.`
+  : "Checks passed. This is the first release, so there is no update to rehearse.");
 
 step("Build and test");
 run("npm", ["run", "--silent", "build"]);
@@ -370,54 +445,56 @@ console.log(fs.readdirSync(packages).sort().join("\n"));
 
 // ---------------------------------------------------------------------------------------------- rehearsal
 
-step(`Rehearse the update from ${previous}`);
-const rehearsal = path.join(stage, "rehearsal");
-fs.mkdirSync(rehearsal, { recursive: true });
-run("gh", ["release", "download", `v${previous}`, "--repo", repository, "--pattern", "*.zip", "--dir", rehearsal], { quiet: true });
-const verifierTarget = path.join(root, "src-tauri/target/release-verifier");
-run("cargo", ["build", "--quiet", "--release", "--manifest-path", "scripts/release-verifier/Cargo.toml"],
-  { env: { ...buildEnvironment, CARGO_TARGET_DIR: verifierTarget } });
-const verifier = path.join(verifierTarget, "release/lazy-worker-release-verification");
+if (previous) {
+  step(`Rehearse the update from ${previous}`);
+  const rehearsal = path.join(stage, "rehearsal");
+  fs.mkdirSync(rehearsal, { recursive: true });
+  run("gh", ["release", "download", `v${previous}`, "--repo", repository, "--pattern", "*.zip", "--dir", rehearsal], { quiet: true });
+  const verifierTarget = path.join(root, "src-tauri/target/release-verifier");
+  run("cargo", ["build", "--quiet", "--release", "--manifest-path", "scripts/release-verifier/Cargo.toml"],
+    { env: { ...buildEnvironment, CARGO_TARGET_DIR: verifierTarget } });
+  const verifier = path.join(verifierTarget, "release/lazy-worker-release-verification");
 
-const server = createServer((request, response) => {
-  const name = path.basename(request.url ?? "");
-  if (name === "latest.json") {
-    // The published manifest points at GitHub. The rehearsal serves the same signatures from here.
-    const { port } = server.address();
-    const platforms = Object.fromEntries(Object.entries(manifest.platforms).map(([platform, entry]) =>
-      [platform, { signature: entry.signature, url: `http://127.0.0.1:${port}/${path.basename(entry.url)}` }]));
-    response.end(JSON.stringify({ version, platforms }));
-  } else if (fs.existsSync(path.join(packages, name))) {
-    fs.createReadStream(path.join(packages, name)).pipe(response);
-  } else {
-    response.writeHead(404).end();
-  }
-});
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-try {
-  const endpoint = `http://127.0.0.1:${server.address().port}/latest.json`;
-  for (const { arch, platform } of targets) {
-    const install = path.join(rehearsal, arch);
-    fs.mkdirSync(install);
-    run("ditto", ["-x", "-k", path.join(rehearsal, `Lazy-Worker-${previous}-macos-${arch}.zip`), install]);
-    const app = path.join(install, "Lazy Worker.app");
-    const binary = path.join(app, "Contents/MacOS/lazy-worker");
-    if (plist(app, "CFBundleShortVersionString") !== previous) fail(`the ${arch} baseline is not version ${previous}.`);
-    await runAsync(verifier, [path.join(root, "src-tauri/tauri.macos.conf.json"), previous, binary, platform, endpoint, version])
-      .catch(error => fail(`the ${arch} update rehearsal failed: ${error.message}`));
-    if (plist(app, "CFBundleShortVersionString") !== version) fail(`the ${arch} rehearsal did not install ${version}.`);
-    for (const name of ["lazy-worker", "activity-helper"]) {
-      const installed = fs.readFileSync(path.join(app, "Contents/MacOS", name));
-      if (!installed.equals(fs.readFileSync(path.join(stage, arch, "Lazy Worker.app/Contents/MacOS", name)))) {
-        fail(`${name} installed by the ${arch} rehearsal differs from the built one.`);
-      }
+  const server = createServer((request, response) => {
+    const name = path.basename(request.url ?? "");
+    if (name === "latest.json") {
+      // The published manifest points at GitHub. The rehearsal serves the same signatures from here.
+      const { port } = server.address();
+      const platforms = Object.fromEntries(Object.entries(manifest.platforms).map(([platform, entry]) =>
+        [platform, { signature: entry.signature, url: `http://127.0.0.1:${port}/${path.basename(entry.url)}` }]));
+      response.end(JSON.stringify({ version, platforms }));
+    } else if (fs.existsSync(path.join(packages, name))) {
+      fs.createReadStream(path.join(packages, name)).pipe(response);
+    } else {
+      response.writeHead(404).end();
     }
-    run("codesign", ["--verify", "--deep", "--strict", app], { quiet: true });
-    run("xcrun", ["stapler", "validate", "-q", app], { quiet: true });
-    console.log(`${arch}: the updater installed ${version} over ${previous}, signed, stapled and byte for byte.`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const endpoint = `http://127.0.0.1:${server.address().port}/latest.json`;
+    for (const { arch, platform } of targets) {
+      const install = path.join(rehearsal, arch);
+      fs.mkdirSync(install);
+      run("ditto", ["-x", "-k", path.join(rehearsal, `Lazy-Worker-${previous}-macos-${arch}.zip`), install]);
+      const app = path.join(install, "Lazy Worker.app");
+      const binary = path.join(app, "Contents/MacOS/lazy-worker");
+      if (plist(app, "CFBundleShortVersionString") !== previous) fail(`the ${arch} baseline is not version ${previous}.`);
+      await runAsync(verifier, [path.join(root, "src-tauri/tauri.macos.conf.json"), previous, binary, platform, endpoint, version])
+        .catch(error => fail(`the ${arch} update rehearsal failed: ${error.message}`));
+      if (plist(app, "CFBundleShortVersionString") !== version) fail(`the ${arch} rehearsal did not install ${version}.`);
+      for (const name of ["lazy-worker", "activity-helper"]) {
+        const installed = fs.readFileSync(path.join(app, "Contents/MacOS", name));
+        if (!installed.equals(fs.readFileSync(path.join(stage, arch, "Lazy Worker.app/Contents/MacOS", name)))) {
+          fail(`${name} installed by the ${arch} rehearsal differs from the built one.`);
+        }
+      }
+      run("codesign", ["--verify", "--deep", "--strict", app], { quiet: true });
+      run("xcrun", ["stapler", "validate", "-q", app], { quiet: true });
+      console.log(`${arch}: the updater installed ${version} over ${previous}, signed, stapled and byte for byte.`);
+    }
+  } finally {
+    server.close();
   }
-} finally {
-  server.close();
 }
 
 // ---------------------------------------------------------------------------------------------- publish
@@ -431,12 +508,13 @@ if (dryRun) {
 step("Publish a draft");
 const notes = path.join(stage, "release-notes.md");
 fs.writeFileSync(notes, `${summary}
-
+${isBeta(version) ? "\nThis is a beta: new features first, before they are fully tested. Choose **Beta** in Settings › About to get betas, and go back to the stable version there at any time.\n" : ""}
 If you use an earlier Lazy Worker, choose **Restart to update** when the update appears. To install it for the first time, download **Lazy-Worker-apple-silicon.dmg** or **Lazy-Worker-intel.dmg**, open it, and drag **Lazy Worker** to Applications. The [README](https://github.com/${repository}#install) shows how to tell which Mac you have. Every package is signed with Developer ID and notarized.
 `);
 run("git", ["tag", "-a", tag, "-m", `Lazy Worker ${version}`]);
 run("git", ["push", "--quiet", "origin", "main", tag]);
 const url = run("gh", ["release", "create", tag, "--repo", repository, "--verify-tag", "--draft",
+  ...(isBeta(version) ? ["--prerelease"] : []),
   "--title", `Lazy Worker ${version}`, "--notes-file", notes, "--generate-notes",
   ...fs.readdirSync(packages).map(file => path.join(packages, file))], { quiet: true });
-console.log(`Draft ready: ${url}\nReview the notes, then publish it. Installed copies see the update once it is published.`);
+console.log(`Draft ready: ${url}\nReview the notes, then run \`npm run release -- publish ${version}\`. It publishes the draft and moves the beta channel.`);

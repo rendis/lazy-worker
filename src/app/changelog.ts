@@ -3,6 +3,7 @@ import type { ToolId } from "./modules";
 import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
+import { isNews } from "./versions";
 
 // The changes of each release, newest first. A release adds its entry here.
 // Settings lists them, and the panel shows the new ones once after an update.
@@ -28,24 +29,15 @@ export const releases: readonly Release[] = [
         tool: "proxy" },
       { en: "Devices lets you control your other Macs over an encrypted connection: their tools, files, screen, actions, and a mailbox for messages and files.",
         es: "Dispositivos te deja controlar tus otros Mac por una conexión cifrada: sus herramientas, archivos, pantalla, acciones y un buzón para mensajes y archivos." },
+      { en: "Lazy Worker updates itself. In Settings › About, choose Beta to get new features first, and go back to the stable version at any time.",
+        es: "Lazy Worker se actualiza solo. En Ajustes › Acerca de, elige Beta para recibir las novedades primero, y vuelve a la versión estable cuando quieras." },
     ],
   },
 ];
 
-function compare(a: string, b: string): number {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let part = 0; part < 3; part++) {
-    const difference = (left[part] || 0) - (right[part] || 0);
-    if (difference) return difference;
-  }
-  return 0;
-}
-
-/** The releases a user has not seen. With no seen version, only the running one counts. */
+/** The releases a user has not seen, from the one after `seen` up to the running one. */
 export function releasesSince(seen: string | null, current: string): Release[] {
-  return releases.filter(({ version }) =>
-    compare(version, current) <= 0 && (seen === null ? version === current : compare(version, seen) > 0));
+  return releases.filter(({ version }) => isNews(version, seen, current));
 }
 
 export function mountChangelog({ translate, language, onClose }: {

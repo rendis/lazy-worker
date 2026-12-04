@@ -60,10 +60,10 @@ macOS may keep an Accessibility entry enabled after an ad-hoc update even when i
 One command publishes a release from this Mac:
 
 ```sh
-npm run release -- 0.5.0 --summary "One line about the release"
+npm run release -- 1.1.0 --summary "One line about the release"
 ```
 
-Run it on a clean `main`. It does these steps in order and stops at the first one that fails:
+A version is stable (`1.1.0`) or a beta (`1.1.0-beta.1`). A beta shows the changelog entry of the release it leads to, so add its changes to the `1.1.0` entry. Run it on a clean `main`. It does these steps in order and stops at the first one that fails:
 
 1. Checks the branch, the tools, the signing identity, both Rust targets, and that the updater key matches the last release.
 2. Runs the build and the tests.
@@ -71,10 +71,18 @@ Run it on a clean `main`. It does these steps in order and stops at the first on
 4. Builds Apple silicon and Intel with Developer ID, signs the three Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target (the Meetings helpers: architecture and macOS 14.2).
 5. Notarizes and staples each app.
 6. Packages each one as a notarized disk image and a ZIP for manual installation. The disk image opens on a window with Miga, the app, and the Applications folder; its picture and layout are in `scripts/disk-image`. It also packages each one as a signed `.app.tar.gz` for the updater, with `latest.json` and `SHA256SUMS.txt`.
-7. Rehearses the update: installs the last published release in a scratch folder and updates it with the real Tauri updater.
-8. Tags, pushes, and creates a draft release on GitHub.
+7. Rehearses the update: installs the last published release, beta or stable, in a scratch folder and updates it with the real Tauri updater. The first release has none and skips this step.
+8. Tags, pushes, and creates a draft release on GitHub. A beta is a draft prerelease.
 
-Review the draft and publish it. Installed copies see the update once the release is published.
+Review the draft, then publish it with the same command:
+
+```sh
+npm run release -- publish 1.1.0
+```
+
+It makes the draft public and moves the beta channel. Installed copies see the update at their next check.
+
+There are two channels. **Stable**, the default in Settings › About, reads the latest release, which GitHub never sets to a prerelease, so it gets tested releases only. **Beta** reads `latest.json` of the release `channel-beta`, which `publish` keeps at the newest of the betas and the stable releases, so a beta tester also gets each stable release. Never delete `channel-beta`. A person on a beta can go back with **Go back to stable** in Settings › About: the app sets the channel to Stable and installs the newest stable release over the beta. So a beta writes only data that the last stable release reads (see `AGENTS.md`).
 
 If the command stops after step 3, fix the cause and run it again with the same version. It continues from its version commit, which is not on GitHub until the last step.
 

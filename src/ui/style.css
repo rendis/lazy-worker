@@ -1066,6 +1066,9 @@ label.settings-title { cursor: pointer; }
 .settings-update-line { display: grid; }
 .settings-update-line > *, .settings-update-action > * { grid-area: 1 / 1; }
 .settings-update-action { display: grid; justify-items: end; align-items: center; }
+/* A question in place of the action keeps the text beside it: it wraps over its two buttons within a fixed width. */
+.settings-update-action > .confirm-inline { max-width: 320px; justify-content: flex-end; margin: 0; }
+.settings-update-action > .confirm-inline .setting-note { flex: 1 1 100%; margin: 0; text-align: end; }
 /* Accessibility is a row like the others: its lock is the icon of the row, and its help opens under the row. */
 .settings-permissions { position: relative; }
 .settings-permissions h2 { font-size: 14px; font-weight: 650; }

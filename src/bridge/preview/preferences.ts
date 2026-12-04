@@ -1,7 +1,7 @@
 // The settings that a browser preview keeps in local storage.
 import {
   type CaffeinateSettings, type ClientRoute, type NotificationSettings, type Preferences, type ProxyApp, type ProxySettings, type RunFor,
-  type Theme, builtInClient, builtInClients, defaults, noClientModels,
+  type Theme, type UpdateChannel, builtInClient, builtInClients, defaults, noClientModels,
 } from "../desktop-types";
 import { type Viewer } from "../remote";
 import { type ToolId } from "../tools";
@@ -117,4 +117,8 @@ export async function saveNotifications(settings: NotificationSettings): Promise
 
 export async function saveSeenVersion(version: string | null): Promise<void> {
   savePreview(current => ({ ...current, seenVersion: version }));
+}
+
+export async function saveUpdateChannel(channel: UpdateChannel): Promise<void> {
+  savePreview(current => ({ ...current, updateChannel: channel }));
 }
