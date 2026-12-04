@@ -384,6 +384,48 @@ fn a_file_goes_both_ways_and_the_outbox_copy_goes_after() {
 }
 
 #[test]
+fn a_pasted_picture_is_named_by_the_time() {
+    let at = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap().and_hms_opt(18, 40, 2).unwrap();
+    assert_eq!(picture_name(at), "Image 2026-11-29 18.40.02.png");
+    assert_eq!(clean_file_name(&picture_name(at)), picture_name(at));
+}
+
+#[test]
+fn a_paste_sends_files_first_then_a_picture_and_its_file_goes_after() {
+    let pair = pair();
+    let party = Party::Device(B.into());
+    let at = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap().and_hms_opt(18, 40, 2).unwrap();
+    let clipboard = crate::platform::fake::Clipboard::default();
+    assert_eq!(pair.a.paste(&party, &clipboard, at).unwrap(), json!({ "sent": "none", "count": 0 }));
+
+    let source = file(&pair.root, "copied.txt", 10);
+    *clipboard.files.lock().unwrap() = vec![source];
+    *clipboard.image.lock().unwrap() = Some(b"\x89PNG picture".to_vec());
+    assert_eq!(pair.a.paste(&party, &clipboard, at).unwrap(), json!({ "sent": "files", "count": 1 }));
+    wait(|| pair.a.items(&party).first().is_some_and(|item| item.status == Status::Delivered));
+
+    clipboard.files.lock().unwrap().clear();
+    assert_eq!(pair.a.paste(&party, &clipboard, at).unwrap(), json!({ "sent": "image", "count": 1 }));
+    wait(|| pair.a.items(&party).get(1).is_some_and(|item| item.status == Status::Delivered));
+    let got = pair.b.items(&Party::Peer(A.into()))[1].clone();
+    assert_eq!(got.name.as_deref(), Some("Image 2026-11-29 18.40.02.png"));
+    assert_eq!(fs::read(got.path.unwrap()).unwrap(), b"\x89PNG picture");
+    // The picture's own file is gone once it went.
+    assert_eq!(fs::read_dir(pair.root.join("a/zips")).map(Iterator::count).unwrap_or(0), 0);
+    assert_eq!(pair.a.items(&party)[1].path, None);
+
+    // A picture to a peer waits in the outbox, and its file moved there.
+    assert_eq!(pair.b.paste(&Party::Peer(A.into()), &clipboard, at).unwrap()["sent"], "image");
+    let waiting = pair.b.items(&Party::Peer(A.into())).last().cloned().unwrap();
+    assert_eq!(waiting.status, Status::Waiting);
+    assert!(waiting.path.unwrap().starts_with(pair.root.join("b/outbox").join(A)));
+    assert_eq!(fs::read_dir(pair.root.join("b/zips")).map(Iterator::count).unwrap_or(0), 0);
+
+    pair.b_allowed.store(false, Ordering::Relaxed);
+    assert_eq!(pair.b.paste(&Party::Peer(A.into()), &clipboard, at), Err("notPermitted"));
+}
+
+#[test]
 fn a_folder_is_compressed_before_it_goes() {
     let pair = pair();
     let folder = pair.root.join("Clips");

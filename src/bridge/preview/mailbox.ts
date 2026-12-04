@@ -1,5 +1,5 @@
 // The sample mailbox: conversations with sample texts and files.
-import { type MailboxCheck, type MailboxConversation, type MailboxItem, type MailboxParty, type MailboxSummary } from "../desktop-types";
+import { type MailboxCheck, type MailboxConversation, type MailboxItem, type MailboxParty, type MailboxPasted, type MailboxSummary } from "../desktop-types";
 import { previewQuery } from "./base";
 
 /** The mailbox of a preview: the frames of the design, with sample texts and files. */
@@ -80,6 +80,11 @@ export async function mailboxSendText(party: MailboxParty, text: string, secret 
     secret, expiresAt: null,
   });
   previewMailboxChanged(party);
+}
+
+/** The preview reads no pasteboard, so a paste stays text. */
+export async function mailboxPaste(): Promise<MailboxPasted> {
+  return { sent: "none", count: 0 };
 }
 
 export async function mailboxSendPaths(party: MailboxParty, paths: string[]): Promise<void> {

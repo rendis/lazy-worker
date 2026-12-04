@@ -39,5 +39,10 @@ export function mountDevices(host: Host) {
   const view = mountDevicesView(ctx);
   Object.assign(ctx, view);
   const { refresh, render, reset, readMailboxes } = view;
-  return { refresh, render, reset, readMailboxes };
+  /** Opens this device on its Access tab, with the focus on the way to turn on or protect remote access. */
+  function showAccess(): void {
+    ctx.select("this");
+    ctx.revealAccess?.();
+  }
+  return { refresh, render, reset, readMailboxes, showAccess };
 }

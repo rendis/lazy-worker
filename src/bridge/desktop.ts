@@ -6,7 +6,7 @@ import { type Language } from "../i18n/messages";
 import {
   type ActionDraft, type ActionRun, type ActionSchedule, type ActivityAccessibility, type ActivityAwake, type AppNotification,
   type CaffeinateSettings, type CommandLine, type CopiedLine, type DevicesOverview, type DiscoveredDevice, type HubShare,
-  type HubShareList, type LidMode, type LidStatus, type LinkStreams, type LostLaunch, type MailboxConversation, type MailboxParty,
+  type HubShareList, type LidMode, type LidStatus, type LinkStreams, type LostLaunch, type MailboxConversation, type MailboxParty, type MailboxPasted,
   type MailboxSummary, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFilter, type MeetingFolder,
   type MeetingLibrary, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingRole,
   type MeetingVoice, type MeetingVoices, type MeetingsSettings, type MeetingsState, type NotificationPermission, type NotificationSettings,
@@ -294,6 +294,14 @@ export const desktop = {
   async mailboxSendPaths(party: MailboxParty, paths: string[]): Promise<void> {
     if (native) return call("mailboxSendPaths", { party, paths });
     return preview.mailbox.mailboxSendPaths(party, paths);
+  },
+  /**
+   * Sends the files and folders, or else the picture, that the person pasted. The app reads its own pasteboard, never
+   * what the webview saw. `none` means it held neither, so the text of the paste can go into the field.
+   */
+  async mailboxPaste(party: MailboxParty): Promise<MailboxPasted> {
+    if (native) return call("mailboxPaste", { party });
+    return preview.mailbox.mailboxPaste();
   },
   async mailboxCancel(party: MailboxParty, id: string): Promise<void> {
     if (native) return call("mailboxCancel", { party, id });
@@ -816,6 +824,13 @@ export const desktop = {
   async copyText(text: string): Promise<void> {
     if (native) return call("copyText", { text });
     return preview.system.copyText(text);
+  },
+  /**
+   * Opens a web link of a mailbox message in the default browser of the person at this window. The app checks the
+   * address again. The browser preview opens nothing.
+   */
+  async openLink(url: string): Promise<void> {
+    if (native) return call("openLink", { url });
   },
   /**
    * Whether the network of the controlled device `id` inspects encrypted traffic: a TLS handshake through its Pass-through,

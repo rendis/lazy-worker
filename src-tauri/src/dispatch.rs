@@ -346,6 +346,9 @@ pub enum Request {
     ActionCommandLine { command: String, #[serde(default)] copy: bool },
     /// Puts text on the pasteboard of the person at this window. The webview cannot after an awaited call.
     CopyText { text: String },
+    /// Opens a web link from a mailbox message in the default browser of the person at this window.
+    /// The address came from another device, so `links::validate` checks it again.
+    OpenLink { url: String },
     /// The page of the window that sends it has painted, so that window may show. It names no
     /// window: the one that sent it is the only one it shows.
     WindowReady,
@@ -483,6 +486,8 @@ pub enum Request {
     MailboxCopySecret { party: MailboxParty, id: String },
     /// Sends files and folders that the person chose here. A folder is compressed first.
     MailboxSendPaths { party: MailboxParty, paths: Vec<String> },
+    /// Sends the files or the picture on the pasteboard of the person here, read natively.
+    MailboxPaste { party: MailboxParty },
     MailboxCancel { party: MailboxParty, id: String },
     MailboxRetry { party: MailboxParty, id: String },
     MailboxRemove { party: MailboxParty, id: String },
@@ -767,6 +772,8 @@ impl Request {
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
             | Self::CopyMeetingText { .. }
+            // Only the person at this device opens a link, in the browser of this Mac.
+            | Self::OpenLink { .. }
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
             | Self::CheckDevice { .. }
@@ -819,6 +826,7 @@ impl Request {
             | Self::MailboxCheck { .. }
             | Self::MailboxSendText { .. }
             | Self::MailboxSendPaths { .. }
+            | Self::MailboxPaste { .. }
             | Self::MailboxCancel { .. }
             | Self::MailboxRetry { .. }
             | Self::MailboxRemove { .. }
@@ -1012,6 +1020,7 @@ impl Request {
             | Self::ActionCommandLine { .. }
             | Self::CopyText { .. }
             | Self::CopyMeetingText { .. }
+            | Self::OpenLink { .. }
             | Self::CheckDevice { .. }
             | Self::BeginUpload { .. }
             | Self::WriteFileChunk { .. }
@@ -1059,6 +1068,7 @@ impl Request {
             | Self::MailboxCheck { .. }
             | Self::MailboxSendText { .. }
             | Self::MailboxSendPaths { .. }
+            | Self::MailboxPaste { .. }
             | Self::MailboxCancel { .. }
             | Self::MailboxRetry { .. }
             | Self::MailboxRemove { .. }
@@ -1149,7 +1159,7 @@ impl Request {
     /// arm: a new request must say where it runs.
     pub fn runs_on_viewer(&self) -> bool {
         match self {
-            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::CopyMeetingText { .. } | Self::WindowReady => true,
+            Self::GetSystemLanguage | Self::GetViewer | Self::CopyText { .. } | Self::CopyMeetingText { .. } | Self::OpenLink { .. } | Self::WindowReady => true,
             Self::SetHubShare { .. } | Self::SetHubShares { .. } | Self::GetHubShares | Self::CheckHubPassThrough { .. } => false,
             Self::GetPreferences
             | Self::GetFirstRun
@@ -1305,6 +1315,7 @@ impl Request {
             | Self::MailboxCheck { .. }
             | Self::MailboxSendText { .. }
             | Self::MailboxSendPaths { .. }
+            | Self::MailboxPaste { .. }
             | Self::MailboxCancel { .. }
             | Self::MailboxRetry { .. }
             | Self::MailboxRemove { .. }
@@ -1421,6 +1432,7 @@ impl Request {
                 | Self::MailboxCheck { .. }
                 | Self::MailboxSendText { .. }
                 | Self::MailboxSendPaths { .. }
+                | Self::MailboxPaste { .. }
                 | Self::MailboxCancel { .. }
                 | Self::MailboxRetry { .. }
                 | Self::MailboxRemove { .. }
@@ -1714,6 +1726,7 @@ async fn run(
         request @ (
             Request::CheckForUpdate
             | Request::CopyText { .. }
+            | Request::OpenLink { .. }
             | Request::GetFirstRun
             | Request::GetLoginLaunch
             | Request::GetPreferences
@@ -1877,6 +1890,7 @@ async fn run(
             | Request::MailboxPutSecret { .. }
             | Request::MailboxRead { .. }
             | Request::MailboxRemove { .. }
+            | Request::MailboxPaste { .. }
             | Request::MailboxRetry { .. }
             | Request::MailboxReveal { .. }
             | Request::MailboxSendPaths { .. }

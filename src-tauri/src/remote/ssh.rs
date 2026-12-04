@@ -266,8 +266,8 @@ fn options(layout: &Layout, profile: Profile, pins: &Pins) -> Result<Vec<Opt>, &
         // against OpenSSH 8.6 on macOS 12: the same key gets in over IPv4 and is refused over link-local.
         opt("AddressFamily", "inet", true),
         opt("ConnectTimeout", "5", false),
-        opt("ServerAliveInterval", "15", false),
-        opt("ServerAliveCountMax", "2", false),
+        opt("ServerAliveInterval", "5", false),
+        opt("ServerAliveCountMax", "3", false),
     ];
     match (profile, layout.control_dir()) {
         (Profile::Device, Some(directory)) => {

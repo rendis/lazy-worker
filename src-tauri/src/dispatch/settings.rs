@@ -29,6 +29,10 @@ pub(super) async fn run(
             }))
         }
         Request::CopyText { text } => crate::clipboard::write(&text).map(|()| Value::Null),
+        Request::OpenLink { url } => {
+            crate::links::validate(&url)?;
+            app.state::<crate::platform::System>().web_page.open(&url).map(|()| Value::Null).map_err(|_| "openLinkFailed")
+        }
         // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
         Request::WindowReady => Err("notPermitted"),
         Request::GetLoginLaunch => {

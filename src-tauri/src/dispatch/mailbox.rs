@@ -25,6 +25,7 @@ pub(super) async fn run(
         | Request::MailboxCheck { .. }
         | Request::MailboxSendText { .. }
         | Request::MailboxSendPaths { .. }
+        | Request::MailboxPaste { .. }
         | Request::MailboxCancel { .. }
         | Request::MailboxRetry { .. }
         | Request::MailboxRemove { .. }

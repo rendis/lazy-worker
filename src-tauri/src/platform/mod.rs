@@ -227,6 +227,7 @@ mod tests {
         assert_eq!(system.capabilities(), Capabilities::none());
         assert_eq!(system.secrets.get(SecretName { service: "s", account: "a" }).ok(), Some(None));
         assert_eq!(system.clipboard.write("text", true), Err(UNSUPPORTED));
+        assert_eq!(system.web_page.open("https://example.com/"), Err(UNSUPPORTED));
         assert!(system.processes.list_own().is_empty());
         assert!(!system.power.on_charger());
     }

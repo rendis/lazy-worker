@@ -358,6 +358,8 @@ pub struct Forgotten {
 const LEAVE_WAIT: Duration = Duration::from_secs(8);
 /// How often the devices that still hold our key are tried again.
 const LEAVE_EVERY: Duration = Duration::from_secs(60);
+/// How often the bell checks whether Remote Login accepts passwords.
+const ACCESS_EVERY: Duration = Duration::from_secs(60);
 
 /// The answer of a device that does not know `leaveDevice`: an older version.
 fn leave_unsupported(code: &str) -> bool {
@@ -457,6 +459,25 @@ impl Service {
                     service.learn_tailnets(&handle);
                     service.retry_leaves(&handle);
                 }
+            });
+            // Remote Login that accepts passwords is a live notice in the bell until it is protected or off.
+            let handle = app.clone();
+            let _ = std::thread::Builder::new().name("access-watch".into()).spawn(move || loop {
+                let access = super::access::status();
+                let open = access.remote_login == crate::devices::RemoteLogin::On
+                    && access.password_login == crate::devices::PasswordLogin::Allowed;
+                crate::inbox::set_live(
+                    &handle,
+                    crate::inbox::NewEntry {
+                        kind: crate::inbox::Kind::Error,
+                        key: "remoteOpenToPasswords".into(),
+                        params: [("detail".to_owned(), "remoteOpenToPasswordsDetail".to_owned())].into(),
+                        route: Some("devices:access".into()),
+                        live: true,
+                    },
+                    open,
+                );
+                std::thread::sleep(ACCESS_EVERY);
             });
         }
         service
