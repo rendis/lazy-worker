@@ -234,6 +234,8 @@ fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon:
         let mut compiler = Command::new("cc")
             .args(["-x", "c", "-arch", "x86_64", "-mmacosx-version-min=14.2", "-", "-o"])
             .arg(&helper)
+            // The stub keeps the identity of the helper: its Info.plist, as the real one embeds it.
+            .arg(format!("-Wl,-sectcreate,__TEXT,__info_plist,{folder}/Info.plist"))
             .stdin(std::process::Stdio::piped())
             .spawn()
             .expect("Could not run cc");
