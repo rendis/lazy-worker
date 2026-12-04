@@ -168,16 +168,16 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
   const scroll = h("div", { class: "live-scroll" }, transcript);
   const listening = h("p", { class: "live-listening", role: "status" }, h("span", { class: "live-wave", "aria-hidden": "true" }, ...Array.from({ length: 7 }, () => h("span"))), h("span", {}));
   // A warning that has a place to go: System Settings, where the person allows the microphone or the audio of the meeting.
-  const audioSettings = actionButton({ label: "", class: "live-audio-settings", attributes: { hidden: true } });
-  bind(audioSettings, "meetingsAudioSettings");
+  const audioSettings = actionButton({ icon: "external-link", label: "", class: "live-audio-settings", attributes: { hidden: true } });
+  bind(audioSettings.querySelector("span")!, "meetingsAudioSettings");
   let audioPane: "audio" | "microphone" = "audio";
   audioSettings.addEventListener("click", () => {
     (audioPane === "microphone" ? bridge.openPrivacy("microphone") : bridge.openAudioSettings()).catch((error: unknown) => host.fail(error));
   });
   // Why shared screens and names are read or not: the state of the watcher, with System Settings when its permission is missing.
   const screenText = h("span", {});
-  const screenSettings = actionButton({ label: "", class: "live-audio-settings", attributes: { hidden: true } });
-  bind(screenSettings, "meetingsAudioSettings");
+  const screenSettings = actionButton({ icon: "external-link", label: "", class: "live-audio-settings", attributes: { hidden: true } });
+  bind(screenSettings.querySelector("span")!, "meetingsAudioSettings");
   screenSettings.addEventListener("click", () => {
     bridge.openPrivacy("screenRecording").catch((error: unknown) => host.fail(error));
   });

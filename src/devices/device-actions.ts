@@ -232,7 +232,7 @@ export function mountActionWindows(host: Host) {
   const logNote = bind(h("p", { class: "setting-note action-log-note" }), "scheduleLogNote");
   const scheduleError = note(true);
 
-  const removeButton = actionButton({ label: bind(h("span"), "scheduleRemove") });
+  const removeButton = actionButton({ icon: "circle-minus", label: bind(h("span"), "scheduleRemove") });
   const removeConfirm = confirmInline({
     question: bind(h("span"), "scheduleRemoveConfirm"), yes: bind(h("span"), "scheduleRemoveAccept"), class: "action-remove-ask", hidden: true,
   });

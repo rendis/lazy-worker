@@ -37,7 +37,7 @@
         <div class="collapse" id="remote-banner-update" inert>
           <div class="remote-banner-update">
             <span id="remote-banner-update-text"></span>
-            <span data-ui="actionButton" data-ui-tone="secondary" id="remote-update"></span>
+            <span data-ui="actionButton" data-ui-tone="secondary" id="remote-update" data-ui-icon="refresh-cw"></span>
           </div>
         </div>
       </div>
@@ -261,8 +261,8 @@
                   <div data-ui="notice" class="proxy-empty-banner" data-ui-icon="sparkles">
                     <p class="proxy-empty-text"><strong data-text="emptyServersTitle">Use another AI service</strong> <span data-text="emptyServersText"></span></p>
                     <div class="proxy-empty-actions">
-                      <span data-ui="actionButton" id="proxy-empty-add" data-ui-words="emptyServersAdd"></span>
-                      <span data-ui="actionButton" data-ui-tone="secondary" id="proxy-empty-pair" data-ui-words="emptyServersPair"></span>
+                      <span data-ui="actionButton" id="proxy-empty-add" data-ui-icon="plus" data-ui-words="emptyServersAdd"></span>
+                      <span data-ui="actionButton" data-ui-tone="secondary" id="proxy-empty-pair" data-ui-icon="link" data-ui-words="emptyServersPair"></span>
                     </div>
                   </div>
                 </div>
@@ -351,7 +351,7 @@
                 <div>
                   <div data-ui="notice" class="notification-permission" id="notification-permission-box" role="status" data-ui-icon="triangle-alert">
                     <span id="notification-permission-text"></span>
-                    <span data-ui="actionButton" id="notification-permission-action"></span>
+                    <span data-ui="actionButton" id="notification-permission-action" data-ui-icon="bell"></span>
                   </div>
                 </div>
               </div>
@@ -439,7 +439,7 @@
                 <!-- One action at the end: Check for updates, or Restart to update while one waits. -->
                 <span class="settings-update-action">
                   <span data-local-only><span data-ui="iconButton" id="update-check" class="update-check" hidden data-ui-icon="refresh-cw" data-ui-tip data-label="checkForUpdates"></span></span>
-                  <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
+                  <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-icon="refresh-cw" data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
                 </span>
               </div>
               <div class="settings-row" data-local-only>
@@ -587,7 +587,7 @@
           <footer class="onboarding-footer">
             <div class="onboarding-progress" id="onboarding-progress" role="img"></div>
             <span id="onboarding-skip"></span>
-            <span data-ui="actionButton" data-ui-tone="secondary" id="onboarding-back" data-ui-words="back"></span>
+            <span data-ui="actionButton" data-ui-tone="secondary" id="onboarding-back" data-ui-icon="arrow-left" data-ui-words="back"></span>
             <span data-ui="actionButton" id="onboarding-next" data-ui-icon-end="arrow-right">Continue</span>
           </footer>
         </div>
@@ -731,18 +731,18 @@
         <div id="meetings-myvoice-progress"></div>
         <div id="meetings-myvoice-status"></div>
         <footer class="meetings-myvoice-actions" data-ui-footer>
-          <span data-ui="actionButton" data-ui-tone="secondary" id="meetings-myvoice-cancel" data-ui-words="meetingsVoiceCancel"></span>
-          <span data-ui="actionButton" id="meetings-myvoice-finish" data-ui-words="meetingsVoiceFinish"></span>
+          <span data-ui="actionButton" data-ui-tone="secondary" id="meetings-myvoice-cancel" data-ui-icon="x" data-ui-words="meetingsVoiceCancel"></span>
+          <span data-ui="actionButton" id="meetings-myvoice-finish" data-ui-icon="check" data-ui-words="meetingsVoiceFinish"></span>
           <span data-ui="actionButton" id="meetings-myvoice-start" data-ui-icon="mic" data-ui-words="meetingsVoiceStart"></span>
-          <span data-ui="actionButton" id="meetings-myvoice-done" data-ui-words="meetingsVoiceDone"></span>
+          <span data-ui="actionButton" id="meetings-myvoice-done" data-ui-icon="check" data-ui-words="meetingsVoiceDone"></span>
         </footer>
       </template>
       <template data-ui="window" id="meetings-instructions-window" class="meetings-instructions-window" data-ui-icon="sparkles" data-ui-title="meetingsInstructions">
         <p class="setting-note" data-text="meetingsInstructionsAbout"></p>
         <textarea id="meetings-instructions-text" class="meetings-instructions-text" rows="12" maxlength="4000" spellcheck="false"></textarea>
         <footer class="meetings-instructions-actions" data-ui-footer>
-          <span data-ui="actionButton" data-ui-tone="secondary" id="meetings-instructions-reset" data-ui-words="meetingsInstructionsReset"></span>
-          <span data-ui="actionButton" id="meetings-instructions-save" data-ui-words="meetingsInstructionsSave"></span>
+          <span data-ui="actionButton" data-ui-tone="secondary" id="meetings-instructions-reset" data-ui-icon="rotate-ccw" data-ui-words="meetingsInstructionsReset"></span>
+          <span data-ui="actionButton" id="meetings-instructions-save" data-ui-icon="check" data-ui-words="meetingsInstructionsSave"></span>
         </footer>
       </template>
       <template data-ui="window" id="meetings-picture-window" class="meetings-picture-window" data-ui-icon="monitor" data-ui-title="pictureTitle">
@@ -809,8 +809,8 @@
             <p id="update-description" class="notice-description"></p>
             <!-- One row, the primary action last; without room each takes the full width, so both keep one size. -->
             <div class="notice-actions">
-              <span data-ui="actionButton" data-ui-tone="secondary" id="update-later" data-ui-words="updateLater"></span>
-              <span data-ui="actionButton" id="update-restart" data-ui-words="restartToUpdate" aria-describedby="update-description"></span>
+              <span data-ui="actionButton" data-ui-tone="secondary" id="update-later" data-ui-icon="clock" data-ui-words="updateLater"></span>
+              <span data-ui="actionButton" id="update-restart" data-ui-icon="refresh-cw" data-ui-words="restartToUpdate" aria-describedby="update-description"></span>
             </div>
           </div>
         </div>
