@@ -252,7 +252,10 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
 
 /// The provisional text, timed: how long after a phrase starts its words show, how long a quick reading takes for a window of
 /// each length (the real-time factor of the sliding window), and that the final text still wins. Run with `--nocapture`.
+// A speed budget measures the time of this Mac, so it runs alone (`npm run test:budgets`): beside a thousand other tests
+// it measures their load, not the helper.
 #[test]
+#[ignore = "a speed budget: run it alone with npm run test:budgets"]
 fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_its_budget() {
     let folder = Folder(std::env::temp_dir().join(format!("lw-partial-real-{}", std::process::id())));
     let Some(store) = models(&folder.0) else { return };
