@@ -1337,7 +1337,7 @@ fn the_hub_serves_a_device_over_one_link_for_each_service_that_only_the_hub_open
 
     // The device knows the hub as ID_A, with Control.
     rig.peers.insert(rig.known(ID_A, "Studio")).unwrap();
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
     let host = keygen(&rig.base.join("host_key"));
     let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
     let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
@@ -1364,7 +1364,7 @@ fn the_hub_serves_a_device_over_one_link_for_each_service_that_only_the_hub_open
     };
     let hub = Hub::start(opener, services, Limits { tick: Duration::from_millis(50), ..LIMITS });
     let until = |what: &str, check: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while !check() {
             assert!(Instant::now() < deadline, "timed out: {what}");
             thread::sleep(Duration::from_millis(20));
@@ -1417,7 +1417,7 @@ fn the_hub_serves_a_device_over_one_link_for_each_service_that_only_the_hub_open
     tunnel.writer.flush().unwrap();
     let mut refused = Vec::new();
     let mut chunk = [0u8; 512];
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
     while !String::from_utf8_lossy(&refused).contains("HTTP/1.1") && Instant::now() < deadline {
         match tunnel.reader.read(&mut chunk) {
             Ok(0) | Err(_) => break,
@@ -1626,7 +1626,7 @@ fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cu
     target.start(&server).unwrap();
     *rig.provider.lock().unwrap() = Some((target.clone(), server.clone()));
     rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
     let host = keygen(&rig.base.join("host_key"));
     let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
     let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
@@ -1705,7 +1705,7 @@ fn a_provider_of_another_device_streams_with_its_key_there_and_losing_control_cu
     let mut answer = String::new();
     assert!(read_until(&mut client, &mut answer, "event: tick"), "{answer}");
     let revoked = Instant::now();
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false)).unwrap();
     rig.app.close_links(ID_A);
     let mut rest = Vec::new();
     let _ = client.read_to_end(&mut rest);
@@ -1772,7 +1772,7 @@ fn a_tunnel_through_the_pass_through_of_another_device_carries_bytes_both_ways_a
     // The target: its Pass-through on, and the controller (ID_A) with Control.
     *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
     rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
     let host = keygen(&rig.base.join("host_key"));
     let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
     let Some(sshd) = server_with(&rig.base, &rig.base.join("host_key"), &rig.identity.public_key, &forced) else { return };
@@ -1868,7 +1868,7 @@ fn a_tunnel_through_the_pass_through_of_another_device_carries_bytes_both_ways_a
     let memory = rig.pass_through.lock().unwrap().as_ref().unwrap().log();
     assert_eq!((memory[0].peer.as_str(), memory[0].target.as_str(), memory[0].outcome), ("Laptop", "127.0.0.1:443", "blocked"));
     // Losing Control refuses the next tunnel at the target.
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(false, false, false, false)).unwrap();
     rig.app.close_links(ID_A);
     let mut client = tunnel(&format!("127.0.0.1:{upstream_port}"));
     let mut denied = String::new();
@@ -1914,7 +1914,7 @@ fn pass_through_rig(label: &str) -> Option<PassThroughRig> {
     let rig = rig(label)?;
     *rig.pass_through.lock().unwrap() = Some(crate::proxy::TestPassThrough::start(true));
     rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
     let host = keygen(&rig.base.join("host_key"));
     let forced = format!("HOME='{}' exec '{}' remote --peer {ID_A}", rig.home.display(), program.display());
     // The sshd keeps its defaults: 10 sessions on one connection, and 10 handshakes at once.
@@ -1958,11 +1958,11 @@ fn a_link_whose_login_key_is_not_the_stored_key_is_refused_and_logged() {
     // The same id, with the key of another device.
     assert_ne!(rig.known(ID_A, "Laptop").public_key, stored(ID_A, "Laptop").public_key);
     rig.peers.insert(stored(ID_A, "Laptop")).unwrap();
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
     assert!(tunnel().is_err());
     assert_eq!(refused(), 1, "{:?}", rig.log.read());
     rig.peers.insert(rig.known(ID_A, "Laptop")).unwrap();
-    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false), false).unwrap();
+    rig.peers.set_permissions(ID_A, crate::capabilities::Level::from_legacy(true, false, false, false)).unwrap();
     assert_eq!(tunnel(), Ok(()));
     assert_eq!(refused(), 1);
     drop(sshd);
@@ -2001,7 +2001,7 @@ impl Tunnel {
     }
 
     fn read_until(&mut self, needle: &[u8]) -> Vec<u8> {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         let mut seen = Vec::new();
         while !seen.windows(needle.len()).any(|window| window == needle) {
             match self.echoes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -2076,7 +2076,7 @@ fn a_long_stream_keeps_its_link_and_a_quiet_link_closes() {
     }
     assert_eq!(streams.links(peer().as_str()), 1);
     drop(long);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
     while streams.links(peer().as_str()) > 0 {
         assert!(Instant::now() < deadline, "the quiet link stayed");
         thread::sleep(Duration::from_millis(100));
@@ -2225,7 +2225,7 @@ impl Terminal {
     }
 
     fn wait_for(&self, text: &str) {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
         while !self.text().contains(text) {
             assert!(Instant::now() < until, "{text:?} never came: {:?}", self.text());
             thread::sleep(Duration::from_millis(10));
@@ -2234,7 +2234,7 @@ impl Terminal {
 
     /// The exit code, within a bound.
     fn exit_code(&mut self) -> Option<i32> {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return status.code();
@@ -2365,7 +2365,7 @@ fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
     // A job in the background, brought to the foreground, and stopped with Ctrl-C.
     terminal.type_line("sleep 60 & echo job=$!\n");
     terminal.wait_for("job=");
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     let job: i32 = loop {
         let text = terminal.text();
         let found = text.match_indices("job=").find_map(|(at, _)| {
@@ -2383,13 +2383,13 @@ fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
     };
     assert!(!foreground(job));
     terminal.type_line("fg\n");
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !foreground(job) {
         assert!(Instant::now() < until, "fg did not bring the job forward: {:?}", terminal.text());
         thread::sleep(Duration::from_millis(10));
     }
     terminal.type_line("\x03");
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     // SAFETY: signal 0 only checks that the process exists.
     while unsafe { libc::kill(job, 0) } == 0 {
         assert!(Instant::now() < until, "Ctrl-C did not reach the foreground job");
@@ -2405,7 +2405,7 @@ fn a_shell_through_the_app_has_job_control_and_ends_when_its_grant_does() {
     // The shell hangs up: sh reports 129 for the signal, zsh catches it and exits with 1.
     let code = terminal.exit_code();
     assert!(code.is_some_and(|code| code != 0 && code != 255), "{code:?} {}", terminal.text());
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !rig.log.read().into_iter().any(|entry| entry.request == "shellEnd") {
         assert!(Instant::now() < until, "the end of the shell is not in the log");
         thread::sleep(Duration::from_millis(20));
@@ -2475,7 +2475,7 @@ fn the_terminal_program_sends_resizes_and_restores_its_terminal_when_a_signal_en
     }
     let mut keyboard = fs::File::from(controller.try_clone().unwrap());
     std::io::Write::write_all(&mut keyboard, b"echo up-$((40+2))\r").unwrap();
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !String::from_utf8_lossy(&screen.lock().unwrap()).contains("up-42") {
         assert!(Instant::now() < until, "{:?}", String::from_utf8_lossy(&screen.lock().unwrap()));
         thread::sleep(Duration::from_millis(10));
@@ -2490,7 +2490,7 @@ fn the_terminal_program_sends_resizes_and_restores_its_terminal_when_a_signal_en
         b"sh -c 'trap \"echo size-\\$(stty size | tr \\\" \\\" x); kill \\$!; exit\" WINCH; sleep 60 & echo waits-$((1+1)); wait'\r",
     )
     .unwrap();
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !String::from_utf8_lossy(&screen.lock().unwrap()).contains("waits-2") {
         assert!(Instant::now() < until, "{:?}", String::from_utf8_lossy(&screen.lock().unwrap()));
         thread::sleep(Duration::from_millis(10));
@@ -2503,7 +2503,7 @@ fn the_terminal_program_sends_resizes_and_restores_its_terminal_when_a_signal_en
         libc::ioctl(controller.as_raw_fd(), libc::TIOCSWINSZ, &size);
         libc::kill(i32::try_from(child.id()).unwrap(), libc::SIGWINCH);
     }
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !String::from_utf8_lossy(&screen.lock().unwrap()).contains("size-33x77") {
         assert!(Instant::now() < until, "{:?}", String::from_utf8_lossy(&screen.lock().unwrap()));
         thread::sleep(Duration::from_millis(10));

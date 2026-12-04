@@ -24,7 +24,7 @@ impl Fixture {
     /// A device whose vault is open. `with_model` puts the model of search on it.
     pub fn new(name: &str, with_model: bool) -> Self {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("lw-search-{name}-{}-{nanos}", std::process::id()));
+        let dir = crate::test_support::temp_root().join(format!("lw-search-{name}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let system = fake::system();
         let vault = Arc::new(Vault::new(dir.join("meetings"), system.secrets, system.verification, system.session_activity));

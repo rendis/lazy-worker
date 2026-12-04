@@ -47,6 +47,17 @@ pub(super) async fn run(
             #[cfg(not(target_os = "macos"))]
             Err("unsupported")
         }
+        Request::AllowKeychain => {
+            // The read that waited runs now, while the person reads the guide: this device's key. A first launch has no
+            // provider keys yet (its preferences start empty), so there is nothing else to warm up.
+            if crate::keychain_gate::allow() {
+                let service = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = service.state::<crate::remote::service::Service>().own_device()();
+                });
+            }
+            Ok(Value::Null)
+        }
         Request::OpenReleasesPage => {
             app.state::<crate::platform::System>().web_page.open(crate::updates::RELEASES_PAGE)?;
             Ok(Value::Null)

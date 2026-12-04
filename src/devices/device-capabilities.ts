@@ -33,9 +33,10 @@ const capabilityText: Record<CapabilityId, { icon: string; label: Message }> = {
   actions: { icon: "play", label: "capActions" },
   mailbox: { icon: "mail", label: "capMailbox" },
   meetings: { icon: "mic", label: "capMeetings" },
+  screen: { icon: "monitor", label: "capScreen" },
 };
 const moduleNames: Record<CapabilityModule, Message> = {
-  tools: "tools", awake: "awake", ai: "ai", applications: "sectionApplications", actions: "sectionActions", mailbox: "mailbox", meetings: "meetings",
+  tools: "tools", awake: "awake", ai: "ai", applications: "sectionApplications", actions: "sectionActions", mailbox: "mailbox", meetings: "meetings", screen: "permScreen",
 };
 
 /**
@@ -197,4 +198,12 @@ export function mountCapabilityWindow(host: Host) {
       render();
     },
   };
+}
+
+/** The level with Screen too, granting nothing else more: Full already has it, Custom takes it, Paired only becomes the
+ *  mailbox with it. It is `Level::with` of the app. */
+export function withScreen(level: AccessLevel): AccessLevel {
+  if (level.kind === "full") return level;
+  const list: CapabilityId[] = level.kind === "custom" ? level.capabilities : ["mailbox"];
+  return list.includes("screen") ? level : { kind: "custom", capabilities: [...list, "screen"] };
 }

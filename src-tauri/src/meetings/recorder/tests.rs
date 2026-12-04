@@ -47,7 +47,7 @@ struct Fixture {
 
 fn fixture(audio: fake::MeetingAudio, settings: Settings) -> Fixture {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(std::env::temp_dir().join(format!("lw-recorder-{}-{nanos}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-recorder-{}-{nanos}", std::process::id())));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     let audio = Arc::new(audio);
@@ -61,7 +61,7 @@ fn fixture(audio: fake::MeetingAudio, settings: Settings) -> Fixture {
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !done() {
         assert!(Instant::now() < until, "timed out waiting for {what}");
         thread::sleep(Duration::from_millis(10));
@@ -108,7 +108,7 @@ impl Stream {
     /// Reads signals until `done` is true, or until the stream ends.
     fn pump(&mut self, done: impl Fn(&Stream) -> bool) {
         while !self.ended && !done(self) {
-            match self.frames.recv_timeout(Duration::from_secs(10)).expect("the stream goes on") {
+            match self.frames.recv_timeout(crate::test_support::WAIT_BOUND).expect("the stream goes on") {
                 Signal::Audio(frame) if frame.speaker == Speaker::You => self.you.extend(frame.samples),
                 Signal::Audio(frame) => {
                     self.others_ms = frame.start_ms + frame.samples.len() as u64 * 1000 / u64::from(SAMPLE_RATE);

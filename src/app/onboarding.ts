@@ -1,8 +1,8 @@
-import type { ActivityAccessibility } from "../bridge/desktop";
+import { desktop, type ActivityAccessibility } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { h, setCollapse } from "../ui/dom";
 import { messages } from "../i18n/messages";
-import { textLink } from "../ui/ui";
+import { setTone, textLink } from "../ui/ui";
 import { fadeText, hideNow, inTiming, outTiming, setHidden, still, swap } from "../ui/motion";
 import { tools } from "./modules";
 
@@ -30,6 +30,20 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
   const permissionState = root.querySelector<HTMLElement>("#onboarding-permission-state")!;
   const guide = root.querySelector<HTMLElement>("#onboarding-permission-guide")!;
   const clips = [...root.querySelectorAll<HTMLVideoElement>("[data-tool-clip]")];
+  // The Keychain step: the reads that waited since the launch run on its button, or when the guide closes.
+  const keychain = root.querySelector<HTMLButtonElement>("#onboarding-keychain")!;
+  const keychainState = root.querySelector<HTMLElement>("#onboarding-keychain-state")!;
+  let keychainAllowed = false;
+  function allowKeychain(): void {
+    if (keychainAllowed) return;
+    keychainAllowed = true;
+    keychain.disabled = true;
+    keychainState.textContent = translate("onboardingKeychainAllowed");
+    keychainState.toggleAttribute("data-granted", true);
+    renderLead();
+    void desktop.allowKeychain().catch(() => {});
+  }
+  keychain.addEventListener("click", allowKeychain);
   let index = 0;
   let watch: number | undefined;
 
@@ -106,10 +120,18 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     sync();
   }
 
+  /** One filled button: on the Keychain step, Allow leads until it is pressed, and Continue waits outlined. */
+  function renderLead(): void {
+    const waiting = steps[index].dataset.step === "keychain" && !keychainAllowed;
+    setTone(keychain, waiting ? "primary" : "secondary");
+    setTone(next, waiting ? "secondary" : "primary");
+  }
+
   function show(position: number): void {
     root.dataset.direction = position < index ? "back" : "forward";
     index = position;
     root.dataset.step = steps[index].dataset.step;
+    renderLead();
     // The step that leaves fades out first, then the new one comes in.
     swap([steps[index]], steps.filter((_, at) => at !== index));
     render();
@@ -143,6 +165,8 @@ export function mountOnboarding({ translate, accessibility, openAccessibility, o
     covered().forEach(element => { (element as HTMLElement).inert = false; });
     window.clearInterval(watch);
     clips.forEach(clip => clip.pause());
+    // A guide that closes before its Keychain step lets the waiting reads go on now.
+    allowKeychain();
     onClose();
   }
 

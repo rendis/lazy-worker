@@ -1174,7 +1174,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     fn directory(name: &str) -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("lw-prov-{name}-{}", std::process::id()));
+        let directory = crate::test_support::temp_root().join(format!("prov-{name}"));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         directory
@@ -1316,7 +1316,7 @@ mod tests {
             .unwrap();
         assert_eq!(port, server.port);
         // The app learned the id of the process that took the plan: this one, which is alive.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         let claimed = || providers.0.sessions.0.lock().unwrap().iter().find_map(|session| session.pid);
         while claimed().is_none() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));
@@ -1691,7 +1691,7 @@ mod tests {
         );
         // Its process is found and holds the listener. It quits: the listener and its tunnel end.
         // A busy machine can take a while to find it, and the quit counts only once it is found.
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while providers.0.sessions.0.lock().unwrap()[0].pid.is_none() {
             assert!(Instant::now() < deadline, "the process of the app was not found");
             thread::sleep(Duration::from_millis(50));
@@ -1786,7 +1786,7 @@ mod tests {
         let first = providers_at(&dir);
         first.launch_pass_through_app(DEVICE, app_owner(DEVICE), "Claude App", desktop.clone(), streams.clone()).unwrap();
         let port: u16 = desktop.opened.lock().unwrap()[0].args[0].strip_prefix("--proxy-server=http://127.0.0.1:").unwrap().parse().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while launches::load(&dir).is_empty() {
             assert!(Instant::now() < deadline, "the launch was not written down");
             thread::sleep(Duration::from_millis(50));
@@ -1917,7 +1917,7 @@ mod tests {
         let plan = launch::receive(std::path::Path::new(&socket)).unwrap();
         let proxy = plan.env.iter().find(|(key, _)| key == "HTTPS_PROXY").unwrap().1.clone();
         let key = proxy.strip_prefix("http://lw:").unwrap().split_once('@').unwrap().0.to_owned();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while launches::load(&dir).is_empty() {
             assert!(Instant::now() < deadline, "the launch was not written down");
             thread::sleep(Duration::from_millis(20));

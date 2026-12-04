@@ -674,7 +674,7 @@ mod tests {
 
     #[test]
     fn the_geometry_file_holds_numbers_and_reads_back() {
-        let path = std::env::temp_dir().join(format!("lw-meeting-window-{}.json", std::process::id()));
+        let path = crate::test_support::temp_root().join(format!("lw-meeting-window-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut saved = Saved { x: Some(10.0), y: Some(30.0), ..Saved::default() };
         saved.set_dims(Size::Compact, Dims { width: 300.0, height: 250.0 });

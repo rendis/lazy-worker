@@ -102,7 +102,7 @@ fn record(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others
 /// With `realtime` the audio flows at the speed of speech (20 ms per frame), as a call does, so the provisional text can be timed.
 fn record_paced(store: &Arc<ModelStore>, language: SpokenLanguage, you: &[f32], others: &[f32], realtime: bool) -> Played {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(std::env::temp_dir().join(format!("lw-transcribe-real-{}-{nanos}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-transcribe-real-{}-{nanos}", std::process::id())));
     // Only the helper is real. The vault key lives in the fake secret store: a test never reaches the login Keychain.
     let system = crate::platform::fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
@@ -152,8 +152,9 @@ fn text(segments: &[Segment]) -> String {
 }
 
 #[test]
+#[ignore = "runs the real models, alone: npm run test:models"]
 fn the_real_helper_writes_down_a_mixed_clip_and_tells_two_voices_apart() {
-    let folder = Folder(std::env::temp_dir().join(format!("lw-models-real-{}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-models-real-{}", std::process::id())));
     let Some(store) = models(&folder.0) else { return };
     // The first open checks the hash of the 1.6 GB model through its descriptor.
     let started = Instant::now();
@@ -216,8 +217,9 @@ fn noise(seconds: f32, amplitude: f32) -> Vec<f32> {
 }
 
 #[test]
+#[ignore = "runs the real models, alone: npm run test:models"]
 fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
-    let folder = Folder(std::env::temp_dir().join(format!("lw-vad-real-{}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-vad-real-{}", std::process::id())));
     let Some(store) = models(&folder.0) else { return };
     let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).expect("the helper starts");
     let language = crate::platform::Language::Auto;
@@ -252,12 +254,12 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
 
 /// The provisional text, timed: how long after a phrase starts its words show, how long a quick reading takes for a window of
 /// each length (the real-time factor of the sliding window), and that the final text still wins. Run with `--nocapture`.
-// A speed budget measures the time of this Mac, so it runs alone (`npm run test:budgets`): beside a thousand other tests
+// A speed budget measures the time of this Mac, so it runs alone (`npm run test:models`): beside a thousand other tests
 // it measures their load, not the helper.
 #[test]
-#[ignore = "a speed budget: run it alone with npm run test:budgets"]
+#[ignore = "a speed budget of the real models, alone: npm run test:models"]
 fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_its_budget() {
-    let folder = Folder(std::env::temp_dir().join(format!("lw-partial-real-{}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-partial-real-{}", std::process::id())));
     let Some(store) = models(&folder.0) else { return };
     store.open().expect("the cached models pass the pinned hashes");
     let (english, english_text) = clip("smoke-en");

@@ -483,7 +483,7 @@ impl Files {
                 upload.size.saturating_sub(upload.written)
             })
             .sum();
-        if !has_room(free_space(&folder), size, pending) {
+        if !has_room(upload_space(&folder), size, pending) {
             return Err("filesNoSpace");
         }
         // Private while it is written, and after: only this user reads what another device sent.
@@ -676,6 +676,17 @@ const DISK_RESERVE: u64 = 5 * 1024 * 1024 * 1024;
 /// reserve free. A disk that does not say how much is free is not written.
 fn has_room(free: Option<u64>, size: u64, pending: u64) -> bool {
     free.is_some_and(|free| free >= size.saturating_add(pending).saturating_add(DISK_RESERVE))
+}
+
+/// The free space that an upload counts on. A test never depends on the disk of the Mac it runs on: it gets a fixed
+/// amount, and the rule itself (`has_room`) and the real reading (`free_space`) are tested apart.
+#[cfg(not(test))]
+fn upload_space(folder: &Path) -> Option<u64> {
+    free_space(folder)
+}
+#[cfg(test)]
+fn upload_space(_: &Path) -> Option<u64> {
+    Some(1 << 50)
 }
 
 /// The bytes that this user may still write on the disk of a folder.
@@ -1418,8 +1429,9 @@ mod tests {
         s.put(&id, 4, b"efghij").unwrap();
         s.finish(&id).unwrap();
         assert_eq!(fs::read(s.shared.join("x.bin")).unwrap(), b"abcdefghij");
-        // A chunk over the cap is refused before it touches the file.
-        let id = s.begin("", "y.bin", MAX_FILE_SIZE).unwrap()["uploadId"].as_str().unwrap().to_owned();
+        // A chunk over the cap is refused before it touches the file. The upload declares room for two chunks only, so
+        // the test never depends on how much space the disk of this Mac has (an upload checks the free space first).
+        let id = s.begin("", "y.bin", 2 * CHUNK as u64).unwrap()["uploadId"].as_str().unwrap().to_owned();
         assert_eq!(s.put(&id, 0, &vec![0u8; CHUNK + 1]), Err("filesChunkInvalid"));
         assert_eq!(s.read("a.txt", 0, CHUNK as u32 + 1), Err("filesChunkInvalid"));
         assert_eq!(s.read("a.txt", 0, 0), Err("filesChunkInvalid"));

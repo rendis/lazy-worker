@@ -3,7 +3,7 @@ import { levelChoice, levels } from "./device-capabilities";
 import { type Message } from "../i18n/messages";
 import { h, setText, note, icon, type Child, setAttribute, fill } from "../ui/dom";
 import { hideNow, only, fadeText } from "../ui/motion";
-import { settingRow as settingRowOf, switchControl, actionButton } from "../ui/ui";
+import { settingRow as settingRowOf, actionButton } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { resultPanel, connectVisual } from "../ui/success";
 import { formatSession } from "../ui/time";
@@ -26,7 +26,7 @@ export type PairingApi = {
 };
 
 export function mountAllowControl(ctx: DevicesContext): PairingApi {
-  const { addButton, allowButton, host, t, capabilityWindow, registry, bind, overlayRow, codeFilter, seconds, settleIcons, deviceList, setTip, select } = ctx;
+  const { addButton, allowButton, host, t, capabilityWindow, registry, bind, codeFilter, seconds, settleIcons, deviceList, setTip, select } = ctx;
 
   const addTip = addButton.parentElement!;
   const allowTip = allowButton.parentElement!;
@@ -48,14 +48,14 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   let opening = false;
   let openFailed = false;
   let reach: ProxyNetwork | undefined;
-  /** What the new device may do: a level, which starts as the app offers it, and the screen, which starts off. */
-  const grant: { level: AccessLevel | undefined; screen: boolean } = { level: undefined, screen: false };
+  /** What the new device may do: a level, which starts as the app offers it. Screen is one capability of it. */
+  const grant: { level: AccessLevel | undefined } = { level: undefined };
   const pairingLevel = (): AccessLevel => grant.level ?? ctx.overview?.thisDevice.pairingLevel ?? { kind: "paired" };
 
   const levelHint = h("p", { class: "setting-note pair-permission-hint", id: "pair-permission-level" });
   /** Sends a change of the choices to the open window. The code and its time stay. */
   function applyGrant(): void {
-    void desktop.setPairingPermissions({ level: pairingLevel(), screen: grant.screen }).catch(error => host.fail(error));
+    void desktop.setPairingPermissions({ level: pairingLevel() }).catch(error => host.fail(error));
   }
   /** The list that Custom brings back in the pairing window: the last one chosen there, or the one the app offers. */
   let pairCustom: CapabilityId[] | undefined;
@@ -94,22 +94,6 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     setText(levelHint, t(levels.find(item => item.kind === level.kind)!.hint));
   }
 
-  function permissionSwitch(iconName: string, label: Message, hint: Message) {
-    const toggle = switchControl();
-    const input = toggle.input;
-    input.checked = grant.screen;
-    input.addEventListener("change", () => {
-      grant.screen = input.checked;
-      applyGrant();
-    });
-    const row = overlayRow(iconName, label, "label", toggle.root);
-    // The sentence sits under the switch, so the choice is made with it in view.
-    const sentence = bind(h("p", { class: "setting-note pair-permission-hint" }), hint);
-    input.setAttribute("aria-describedby", "pair-permission-screen");
-    sentence.id = "pair-permission-screen";
-    return { root: h("div", { class: "pair-permission" }, row.root, sentence), input };
-  }
-  const screenSwitch = permissionSwitch("monitor", "permScreen", "permScreenHint");
   const openLabel = h("span");
   const openButton = actionButton({ tone: "primary", icon: "lock-keyhole-open", label: openLabel });
   const openError = note(true);
@@ -123,7 +107,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   // The choices start at the safe default and can change while the code waits. The device that pairs gets the last one.
   const choices = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "pairPermissionsTitle")),
-    levelRow, screenSwitch.root,
+    levelRow,
     bind(h("p", { class: "setting-note pair-hint" }), "pairShellNever"));
 
   const codeText = h("output", { class: "pair-code" });
@@ -153,8 +137,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
 
   /** Puts the choices back at the safe default, for the next window. */
   function resetGrant(): void {
-    Object.assign(grant, { level: undefined, screen: false });
-    screenSwitch.input.checked = false;
+    Object.assign(grant, { level: undefined });
   }
 
   const pairOverlay = mountWindow(pairWindow, pairClose, { onClose: () => {
@@ -250,7 +233,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     renderPairWindow();
     // The loader shows at least `MIN_LOADING`, so a fast answer does not flash it.
     const [answer] = await Promise.allSettled([
-      desktop.openPairing({ level: pairingLevel(), screen: grant.screen }),
+      desktop.openPairing({ level: pairingLevel() }),
       new Promise(resolve => window.setTimeout(resolve, MIN_LOADING)),
     ]);
     if (answer.status === "fulfilled") {

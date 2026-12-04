@@ -439,7 +439,7 @@ mod tests {
             })),
         )
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while !channels.ready(HUB, &Service::PassThrough) {
             assert!(Instant::now() < deadline, "the link never came up");
             thread::sleep(Duration::from_millis(5));

@@ -700,7 +700,7 @@ mod tests {
     }
 
     fn wait_for_end(transfers: &Transfers) -> Vec<Value> {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         loop {
             let jobs = transfers.list();
             let jobs = jobs.as_array().unwrap().clone();
@@ -808,7 +808,7 @@ mod tests {
         // Holding the target lets the test stop the first job while it runs.
         let held = s.loopback.files.lock().unwrap();
         s.transfers.queue_uploads("dev", &s.root, "", &[s.local.join("a.bin").to_str().unwrap().to_owned(), s.local.join("b.bin").to_str().unwrap().to_owned()]).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while s.transfers.list()[0]["state"] != "running" {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));

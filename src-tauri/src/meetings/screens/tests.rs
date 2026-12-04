@@ -68,7 +68,7 @@ fn fixture(shared_screens: bool, propose_names: bool, script: Vec<Message>) -> F
 /// The same, with the answer of the store of models (`None`: no models, no complaint).
 fn fixture_with(shared_screens: bool, propose_names: bool, script: Vec<Message>, models: Option<Code>) -> Fixture {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(std::env::temp_dir().join(format!("lw-screens-{}-{nanos}-{}", std::process::id(), COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-screens-{}-{nanos}-{}", std::process::id(), COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     let recorder = Recorder::new(Arc::new(MeetingAudio::default()), vault.clone());
@@ -101,7 +101,7 @@ fn fixture_with(shared_screens: bool, propose_names: bool, script: Vec<Message>,
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + crate::test_support::WAIT_BOUND;
     while !done() {
         assert!(Instant::now() < until, "timed out waiting for {what}");
         thread::sleep(Duration::from_millis(10));

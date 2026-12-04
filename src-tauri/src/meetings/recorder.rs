@@ -250,8 +250,11 @@ impl Recorder {
     pub fn start(self: &Arc<Self>, source: Source, app: Option<&'static KnownApp>) -> Result<Recording, Code> {
         self.ask_microphone();
         self.prepare(app)?;
+        // The recording as it began, read before the capture starts: a capture that fails at once ends it on the thread
+        // of the engine, which may run first, and the start that worked must not answer that the recorder is busy.
+        let recording = self.recording().ok_or(BUSY)?;
         self.send(Control::Capture(source));
-        self.recording().ok_or(BUSY)
+        Ok(recording)
     }
 
     /// The microphone permission belongs to this program, which started the capture helper: when the person was never

@@ -394,7 +394,7 @@ pub(crate) mod tests {
     }
 
     fn until(what: &str, check: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while !check() {
             assert!(Instant::now() < deadline, "timed out: {what}");
             thread::sleep(Duration::from_millis(10));

@@ -150,7 +150,7 @@ mod tests {
     use super::*;
 
     fn directory(name: &str) -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("lw-launches-{name}-{}", std::process::id()));
+        let directory = crate::test_support::temp_root().join(format!("lw-launches-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         directory

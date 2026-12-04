@@ -133,7 +133,7 @@ impl Drop for Rig {
 /// `answer` is what the fake local model writes.
 pub(crate) fn rig(endpoints: plans::Endpoints, answer: impl Fn(&[Part]) -> Result<String, Code> + Send + Sync + 'static) -> Rig {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = std::env::temp_dir().join(format!("lw-engines-{}-{nanos}", std::process::id()));
+    let folder = crate::test_support::temp_root().join(format!("lw-engines-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let secrets = fake::system().secrets;
     let models = ModelStore::new(folder.clone());
@@ -314,7 +314,8 @@ fn plan_endpoints(auth: &Fake, github: &Fake, api: &str) -> plans::Endpoints {
 }
 
 fn wait_for(mut condition: impl FnMut() -> bool) {
-    for _ in 0..500 {
+    let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+    while std::time::Instant::now() < bound {
         if condition() {
             return;
         }

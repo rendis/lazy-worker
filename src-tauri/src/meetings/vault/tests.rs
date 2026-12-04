@@ -13,7 +13,7 @@ struct TempFolder(PathBuf);
 impl TempFolder {
     fn new(name: &str) -> Self {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("lw-vault-{name}-{}-{nanos}", std::process::id()));
+        let path = crate::test_support::temp_root().join(format!("lw-vault-{name}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -682,7 +682,7 @@ fn nothing_of_a_meeting_reaches_the_disk_in_plain() {
     let files: Vec<_> = fs::read_dir(f.folder.path().join("meetings")).unwrap().flatten().map(|entry| entry.file_name()).collect();
     assert_eq!(files, [std::ffi::OsString::from(container::FILE_NAME)]);
     // Nothing the vault wrote reached the system's temporary folder either (files of the last two minutes).
-    for entry in fs::read_dir(std::env::temp_dir()).unwrap().flatten() {
+    for entry in fs::read_dir(crate::test_support::temp_root()).unwrap().flatten() {
         let recent = entry.metadata().ok().filter(|meta| meta.is_file() && meta.len() < 50_000_000 && meta.modified().is_ok_and(|time| time >= started));
         if let (Some(_), Ok(bytes)) = (recent, fs::read(entry.path())) {
             for needle in [&text, &note, &picture] {

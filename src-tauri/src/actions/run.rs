@@ -343,7 +343,7 @@ pub mod testing {
     }
 
     pub fn wait_done(handle: &Handle) -> View {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
         while handle.state() == State::Running {
             assert!(Instant::now() < until, "the run did not end");
             thread::sleep(Duration::from_millis(10));
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(view.state, State::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(10));
         let child: i32 = view.output.trim().parse().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
         while alive(child) && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
         }
@@ -453,7 +453,7 @@ mod tests {
         let view = run(&runner(home.clone()), "nohup sleep 30 >/dev/null 2>&1 & echo $!", 10);
         assert_eq!((view.state, view.exit_code), (State::Finished, Some(0)));
         let child: i32 = view.output.trim().parse().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
         while alive(child) && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
         }
@@ -475,7 +475,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(!view.output.contains("never"));
         let child: i32 = view.output.lines().next().unwrap().parse().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
         while alive(child) && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
         }
@@ -490,7 +490,7 @@ mod tests {
         let handle = spawn(&runner(home.clone()), "echo started; sleep 30", Duration::from_secs(60), move |done| {
             sender.send(done).unwrap();
         });
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + crate::test_support::WAIT_BOUND;
         while !handle.view().output.contains("started") {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(10));
@@ -499,7 +499,7 @@ mod tests {
         handle.stop();
         let view = wait_done(&handle);
         assert_eq!(view.state, State::Stopped);
-        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)).unwrap().state, State::Stopped);
+        assert_eq!(receiver.recv_timeout(crate::test_support::WAIT_BOUND).unwrap().state, State::Stopped);
         handle.stop();
         assert_eq!(handle.state(), State::Stopped);
         fs::remove_dir_all(home).unwrap();

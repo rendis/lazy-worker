@@ -183,6 +183,7 @@ fn capability_requests() -> Vec<(Value, Capability)> {
         (json!({"command": "runAction", "args": {"id": "a"}}), Capability::Actions),
         (json!({"command": "mailboxPoll"}), Capability::Mailbox),
         (json!({"command": "listMeetings", "args": {"filter": {}}}), Capability::Meetings),
+        (json!({"command": "getScreenSharing"}), Capability::Screen),
     ]
 }
 
@@ -220,12 +221,14 @@ fn every_registered_capability_is_needed_by_a_request_and_each_level_authorizes_
         }
     }
     // No level reaches a Local-only request, the setting of a level among them.
-    let set = request(json!({"command": "setPeerPermissions", "args": {"id": DEVICE, "level": {"kind": "full"}, "screen": true}}));
+    let set = request(json!({"command": "setPeerPermissions", "args": {"id": DEVICE, "level": {"kind": "full"}}}));
     assert_eq!(authorize(origin(Level::Full), &set, &preferences), Err("localOnly"));
     assert_eq!(authorize(Origin::Local, &set, &preferences), Ok(()));
-    // The level never covers the screen, the shell, or files: the person here grants those apart.
+    // Screen is a capability of the level: Full control covers it, Paired only does not. The shell and files are
+    // never part of a level: the person here grants those apart, for a time.
     let screen = request(json!({"command": "getScreenSharing"}));
-    assert_eq!(authorize(origin(Level::Full), &screen, &preferences), Err("notPermitted"));
+    assert_eq!(authorize(origin(Level::Full), &screen, &preferences), Ok(()));
+    assert_eq!(authorize(origin(Level::Paired), &screen, &preferences), Err("notPermitted"));
     let files = request(json!({"command": "listFiles", "args": {"root": "r", "path": ""}}));
     assert_eq!(authorize(origin(Level::Full), &files, &preferences), Err("notPermitted"));
 }
@@ -756,11 +759,13 @@ fn only_the_person_here_opens_a_link() {
 fn only_the_person_here_opens_the_release_notes_at_their_fixed_address() {
     let preferences = Preferences::default();
     let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
-    let open = request(json!({"command": "openReleasesPage"}));
-    for origin in [NONE, CONTROL, ACTIONS, all] {
-        assert_eq!(allowed(origin, &open, &preferences), Err("localOnly"));
+    for command in ["openReleasesPage", "allowKeychain"] {
+        let open = request(json!({"command": command}));
+        for origin in [NONE, CONTROL, ACTIONS, all] {
+            assert_eq!(allowed(origin, &open, &preferences), Err("localOnly"));
+        }
+        assert_eq!(allowed(Origin::Local, &open, &preferences), Ok(()));
     }
-    assert_eq!(allowed(Origin::Local, &open, &preferences), Ok(()));
     assert!(crate::platform::web_page::openable(crate::updates::RELEASES_PAGE));
 }
 
@@ -1146,8 +1151,8 @@ fn screen_sharing_is_read_with_the_screen_permission_and_turned_on_only_at_the_d
     let preferences = Preferences::default();
     let id = "0123456789abcdef0123456789abcdef";
     let read = request(json!({"command": "getScreenSharing"}));
-    let screen = Origin::Remote(Permissions { granted: Granted::of(&[]), screen: true, files: None, peer: None });
-    assert_eq!(read.access(&preferences), Access::Screen);
+    let screen = Origin::Remote(Permissions { granted: Granted::of(&[Capability::Screen]), screen: true, files: None, peer: None });
+    assert_eq!(read.access(&preferences), Access::Capability(Capability::Screen));
     assert_eq!(allowed(screen, &read, &preferences), Ok(()));
     // Control alone does not show the screen.
     assert_eq!(allowed(CONTROL, &read, &preferences), Err("notPermitted"));
@@ -1413,7 +1418,7 @@ fn a_device_with_control_turns_a_gateway_on_or_off_and_leaves_a_security_event()
         assert_eq!(plan(&Route::Device("d".into()), &parsed), Plan::Forward("d".into()));
     }
     // The event goes to the security file, with the server and the outcome, and a flood of it is counted.
-    let dir = std::env::temp_dir().join(format!("lw-gateway-event-{}", std::process::id()));
+    let dir = crate::test_support::temp_root().join(format!("lw-gateway-event-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let log = crate::remote::log::Log::open(dir.join("log.jsonl")).unwrap();

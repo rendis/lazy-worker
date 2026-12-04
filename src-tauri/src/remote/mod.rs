@@ -331,13 +331,10 @@ pub(crate) mod testing {
         }
     }
 
-    /// A fresh directory under the system temp directory. The caller removes it.
+    /// A fresh directory in the folder of this test process (`test_support::temp_root`), which already names the
+    /// process, so the name stays short: a socket path on macOS holds at most 104 bytes.
     pub fn scratch(label: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "lw-test-{label}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = crate::test_support::temp_root().join(format!("{label}-{}", COUNTER.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         path
@@ -405,7 +402,7 @@ mod tests {
         let base = testing::scratch("long-sock");
         let long = base.join("x".repeat(80));
         fs::create_dir_all(&long).unwrap();
-        let layout = Layout::open(&long, &std::env::temp_dir()).unwrap();
+        let layout = Layout::open(&long, &crate::test_support::temp_root()).unwrap();
         let socket = layout.socket_file();
         assert_eq!(socket, PathBuf::from(format!("/tmp/lw-{}/app.sock", our_uid())));
         let directory = socket.parent().unwrap();
@@ -417,7 +414,7 @@ mod tests {
     #[test]
     fn layout_opens_private_directories_with_a_socket_path_that_fits() {
         let base = testing::scratch("open");
-        let layout = Layout::open(&base, &std::env::temp_dir()).unwrap();
+        let layout = Layout::open(&base, &crate::test_support::temp_root()).unwrap();
         assert_eq!(
             fs::metadata(layout.remote_dir()).unwrap().mode() & 0o777,
             0o700

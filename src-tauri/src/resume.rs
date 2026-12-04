@@ -27,7 +27,7 @@ mod tests {
 
     fn directory(name: &str) -> std::path::PathBuf {
         let directory =
-            std::env::temp_dir().join(format!("lazy-worker-resume-{name}-{}", std::process::id()));
+            crate::test_support::temp_root().join(format!("lazy-worker-resume-{name}-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         directory
     }

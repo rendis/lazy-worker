@@ -447,9 +447,9 @@ export type MailboxConversation = { items: MailboxItem[]; folder: string; grante
 export type MailboxSummary = { party: MailboxParty; unread: number; pending: number; granted: boolean | null; check: MailboxCheck | null };
 
 /** What a module lets another device do here. Keep it equal to `Capability` in `capabilities.rs`. */
-export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox" | "meetings";
+export type CapabilityId = "tools" | "awake" | "passThrough" | "providers" | "hub" | "applications" | "actions" | "mailbox" | "meetings" | "screen";
 /** The module that declares a capability, under which the capability window lists it. */
-export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox" | "meetings";
+export type CapabilityModule = "tools" | "awake" | "ai" | "applications" | "actions" | "mailbox" | "meetings" | "screen";
 export type DeclaredCapability = { id: CapabilityId; module: CapabilityModule };
 /**
  * What a device that controls this one may do here. Full control grants everything, also what a later version adds. Custom
@@ -591,7 +591,8 @@ export type DiscoveredDevice = {
   /** What its open pairing window announced on this network. It is a hint: the code is still needed to pair. */
   pairing: { account: string; id: string } | null;
 };
-export type PairingPermissions = { level: AccessLevel; screen: boolean };
+/** What a pairing grants: its level. Screen is one capability of it. */
+export type PairingPermissions = { level: AccessLevel };
 export type ShareCounts = { passThrough: number; providers: Record<string, number> };
 export type DevicesOverview = {
   thisDevice: {

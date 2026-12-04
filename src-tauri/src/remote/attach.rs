@@ -558,6 +558,26 @@ mod tests {
         (keys, padded)
     }
 
+    /// Whether a fake key (an empty `Keys` frame) was written after the last real one. It reads what the
+    /// wire holds, so it does not depend on when the test looks: the fake keys of a window that already
+    /// ended still count.
+    fn fake_after_input(wire: &Wire) -> bool {
+        let frames: Vec<Frame> = wire.0.lock().unwrap().iter()
+            .filter_map(|bytes| Frame::read(&mut std::io::Cursor::new(bytes.clone())).ok().flatten())
+            .collect();
+        let last_real = frames.iter().rposition(|frame| matches!(frame, Frame::Keys(keys) if !keys.is_empty()));
+        last_real.is_some_and(|at| frames[at + 1..].iter().any(|frame| matches!(frame, Frame::Keys(keys) if keys.is_empty())))
+    }
+
+    /// Waits for what the relay wrote, however slow the machine is. The bound only turns a hang into a failure.
+    fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let bound = Instant::now() + crate::test_support::WAIT_BOUND;
+        while !done() {
+            assert!(Instant::now() < bound, "{what} never came");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn the_relay_sends_input_to_ssh_only_as_padded_frames_and_whole() {
         let wire = Wire::default();
@@ -572,21 +592,13 @@ mod tests {
         sender.send(Input::Keys(paste.clone())).unwrap();
         let mut expected = b"ls\r".to_vec();
         expected.extend(&paste);
-        let until = Instant::now() + Duration::from_secs(10);
-        while carried(&wire).0 != expected && Instant::now() < until {
-            thread::yield_now();
-        }
-        // Fake keys follow the last real one, and then the relay is quiet.
-        let writes = || wire.0.lock().unwrap().len();
-        let seen = writes();
-        while writes() == seen && Instant::now() < until {
-            thread::yield_now();
-        }
+        wait_for("the typed keys", || carried(&wire).0 == expected);
+        // Fake keys follow the last real one.
+        wait_for("a fake key after the input", || fake_after_input(&wire));
         drop(sender);
         relay.join().unwrap();
         let (keys, padded) = carried(&wire);
         assert_eq!(keys, expected);
         assert!(padded, "every write is one frame of the same size");
-        assert!(writes() > seen, "fake keys came after the input");
     }
 }

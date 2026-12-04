@@ -847,7 +847,7 @@ pub(crate) mod tests {
     }
 
     pub fn until(what: &str, check: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::test_support::WAIT_BOUND;
         while !check() {
             assert!(Instant::now() < deadline, "timed out: {what}");
             thread::sleep(Duration::from_millis(10));
@@ -1195,10 +1195,21 @@ pub(crate) mod tests {
 
     fn bridged_echo(rig: &BridgeRig, text: &str) -> String {
         let DeviceStream { mut reader, mut writer, end } = bridged(rig).unwrap();
+        // A stream whose end never comes is closed after the shared bound, so the test fails with what came
+        // instead of waiting forever.
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let watched = end.clone();
+        let watchdog = thread::spawn(move || {
+            if finished.recv_timeout(crate::test_support::WAIT_BOUND) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                watched.close();
+            }
+        });
         writer.write_all(text.as_bytes()).unwrap();
         drop(writer);
         let mut answer = String::new();
         let _ = reader.read_to_string(&mut answer);
+        let _ = done.send(());
+        let _ = watchdog.join();
         end.close();
         answer
     }

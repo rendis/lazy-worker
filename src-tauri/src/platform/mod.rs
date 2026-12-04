@@ -79,6 +79,9 @@ pub use channel::{channel_path, system_user, this_user};
 /// The default of every signal for a new session, in a child before its `exec`.
 #[cfg(unix)]
 pub use unix::signals::reset_signals;
+/// Whether a process with this id runs. Only the tests ask it, for the folders of test processes that ended.
+#[cfg(all(unix, test))]
+pub use unix::process::exists as process_exists;
 /// The longest path `channel_path` accepts, for the tests of its callers.
 #[cfg(test)]
 pub use channel::CHANNEL_PATH_MAX;

@@ -540,7 +540,7 @@ mod tests {
     use super::*;
 
     fn folder() -> PathBuf {
-        let path = std::env::temp_dir().join(format!("lazy-worker-inbox-{}", new_id(now())));
+        let path = crate::test_support::temp_root().join(format!("lazy-worker-inbox-{}", new_id(now())));
         fs::create_dir_all(&path).unwrap();
         path
     }

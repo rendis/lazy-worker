@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn a_private_file_is_made_for_this_user_only_and_a_second_new_one_fails() {
-        let path = std::env::temp_dir().join(format!("lw-private-{}", std::process::id()));
+        let path = crate::test_support::temp_root().join(format!("lw-private-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let file = open_private(&path, true).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);

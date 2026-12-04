@@ -160,7 +160,7 @@ fn pair() -> Pair {
 }
 
 fn wait(what: impl Fn() -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + crate::test_support::WAIT_BOUND;
     while !what() {
         assert!(Instant::now() < end, "timed out");
         std::thread::sleep(Duration::from_millis(20));

@@ -32,7 +32,7 @@ struct Fixture {
 
 fn fixture(answer: impl Fn(&[crate::platform::PromptPart]) -> Result<String, Code> + Send + Sync + 'static) -> Fixture {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = Folder(std::env::temp_dir().join(format!("lw-summary-{}-{nanos}", std::process::id())));
+    let folder = Folder(crate::test_support::temp_root().join(format!("lw-summary-{}-{nanos}", std::process::id())));
     let system = fake::system();
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();
@@ -72,7 +72,8 @@ fn meeting(f: &Fixture, segments: &[Segment]) -> String {
 /// Waits up to 30 s: the full suite runs about a thousand tests at once, and a pass that takes 0.6 s alone can take
 /// several seconds there.
 fn wait_for(f: &Fixture, mut condition: impl FnMut(&[Event]) -> bool) {
-    for _ in 0..3000 {
+    let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+    while std::time::Instant::now() < bound {
         if condition(&f.events.lock().unwrap()) {
             return;
         }
