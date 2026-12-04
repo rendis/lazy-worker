@@ -2,3 +2,4 @@
 
 pub mod local;
 pub mod secure;
+pub mod signals;

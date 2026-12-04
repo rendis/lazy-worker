@@ -76,6 +76,9 @@ pub use std::os::unix::net::UnixStream as LocalStream;
 pub enum LocalStream {}
 
 pub use channel::{channel_path, system_user, this_user};
+/// The default of every signal for a new session, in a child before its `exec`.
+#[cfg(unix)]
+pub use unix::signals::reset_signals;
 /// The longest path `channel_path` accepts, for the tests of its callers.
 #[cfg(test)]
 pub use channel::CHANNEL_PATH_MAX;
