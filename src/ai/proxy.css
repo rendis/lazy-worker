@@ -160,7 +160,9 @@
 .route-window-body .route-list { padding: 0; border: 0; }
 .route-window-body .route-options { padding-inline-start: 0; }
 .route-window-body .route-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); }
-.route-window-body .route-heading { padding-inline-start: 10px; color: var(--secondary); font-size: var(--text-xs); }
+/* The name of a computer reads as clearly as the description above; only a group that cannot be used turns gray. */
+.route-window-body .route-heading { padding-inline-start: 10px; color: var(--text); font-size: var(--text-xs); }
+.route-window-body .route-group[data-unavailable] .route-heading { color: var(--secondary); }
 .route-window-body .route-option { gap: 8px; min-height: 32px; padding: 4px 8px; }
 .route-window-body .route-hint { max-width: 22ch; font-size: var(--text-xs); }
 .route-power-tip[hidden] { display: none; }

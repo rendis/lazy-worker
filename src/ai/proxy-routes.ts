@@ -376,7 +376,10 @@ export function createRouteList(ctx: ProxyContext, app: ProxyApp) {
         hubGroups.set(hub.hub, entry);
         built = true;
       }
-      entry.group.set({ title: t("routeHubGroup").replace("{hub}", () => hub.name), online: undefined });
+      // The dot says whether a link of the hub is up now, as the dot of a paired device says it is online. A link
+      // that is down still lets the person choose: the hub opens it again, and a connection waits for it.
+      const linked = Object.values(hub.ready).some(Boolean);
+      entry.group.set({ title: t("routeHubGroup").replace("{hub}", () => hub.name), online: linked, sayOnline: false });
       const offHub = (key: Message) => t(key).replace("{device}", () => hub.name);
       // The Pass-through that the hub shares comes first.
       if (hub.shares.passThrough && !entry.plan) {
