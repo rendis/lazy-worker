@@ -385,8 +385,14 @@
 }
 .primer-card:hover { border-color: var(--secondary); }
 .primer-card[aria-checked="true"] { border-color: var(--choice); box-shadow: 0 0 0 1px var(--choice); }
-.primer-card-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--choice-wash); color: var(--accent); }
+/* One column for every option, as wide as the widest, so the words line up. A few marks overlap as a stack. */
+.primer-card-marks { display: flex; align-items: center; justify-content: center; width: 52px; }
+.primer-card-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--choice-wash); color: var(--accent); }
 .primer-card-icon .lucide { width: 16px; height: 16px; }
+.primer-card-icon .brand-icon { width: 17px; height: 17px; }
+.primer-card-marks[data-count="3"] .primer-card-icon { width: 24px; height: 24px; background: linear-gradient(var(--choice-wash), var(--choice-wash)), var(--panel); box-shadow: 0 0 0 2px var(--panel); }
+.primer-card-marks[data-count="3"] .primer-card-icon + .primer-card-icon { margin-inline-start: -6px; }
+.primer-card-marks[data-count="3"] .brand-icon { width: 13px; height: 13px; }
 .primer-radio { width: 18px; height: 18px; border: 1.5px solid var(--secondary); border-radius: 50%; transition: border-width var(--selection-duration) var(--selection-easing), border-color var(--motion-fade-in) ease; }
 .primer-card[aria-checked="true"] .primer-radio { border: 5px solid var(--choice); }
 .primer-need { display: flex; align-items: center; gap: 10px; min-height: 40px; margin-top: 6px; }
