@@ -1037,6 +1037,13 @@ export function mountMeetings(host: Host) {
     else gear.focus({ preventScroll: true });
   }
   gear.addEventListener("click", () => openSettings(!settingsOpen));
+  // The settings are a place visited from the library: leaving Meetings leaves them, so coming back shows the library.
+  const meetingsView = record.closest<HTMLElement>("[data-module-view]");
+  if (meetingsView) {
+    new MutationObserver(() => {
+      if (meetingsView.hidden && settingsOpen) tabs.select("library");
+    }).observe(meetingsView, { attributes: true, attributeFilter: ["hidden"] });
+  }
   backButton.addEventListener("click", () => openSettings(false));
   title.addEventListener("click", () => { if (settingsOpen) openSettings(false); });
   // Escape leads back, unless a window, a list, or a field uses it first (they stop it or hold the focus).

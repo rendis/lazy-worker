@@ -90,6 +90,13 @@ button:enabled:not([aria-disabled="true"]):active,
    the entries of the library column are a list, as in a file browser. */
 :where(button) { transition: scale var(--motion-fast) var(--selection-easing); }
 :where(button):enabled:not([aria-disabled="true"], [role="tab"], .segments button, .nav-button, .home-tool-link, .bell-row, .whats-new-row, .lib-item, .lib-folder, .lib-leaf):active { scale: .97; }
+/* Only an action gives under a press. What opens a part (a disclosure), what selects a place (a row, a list entry, a card,
+   a menu entry, a crumb), and a link stay still: neither the give nor the pressed shadow. A disclosure is any trigger of
+   `mountDisclosure` (`.disclosure`), except an icon button, which is an action. This rule comes after the two above and
+   outweighs both. */
+:root :is(.disclosure:not(.icon-button), .disclosure-row, .disclosure-link, .nav-button, .text-link, .menu-item, .home-row, .home-stat, .home-more,
+  .home-tool-link, .tool-row-link, .device-toggle, .device-row, .lib-item, .lib-folder, .lib-leaf, .lib-row, .primer-card, .doc-meta-line,
+  .doc-quote-link, .files-crumb, .paired-link, .bell-row, .whats-new-row):is(button):enabled:not([aria-disabled="true"]):active { scale: none; box-shadow: none; }
 /* The one focus ring of every control and every focusable list or panel: thin and close to its edge. An element whose
    ring a scroll area would clip sets `--focus-offset` while focused, to draw it inside. A bordered field shows focus on its own border
    instead. A control that draws its look on another element puts `--focus-ring` there. */
