@@ -1,8 +1,8 @@
 //! The private key of this device at rest.
 //!
 //! The key file is encrypted (`aes256-ctr` with a `bcrypt-pbkdf` key, the OpenSSH format) with a
-//! random passphrase of 32 bytes. The passphrase is a generic password in the login Keychain:
-//! service `com.rendis.lazyworker.device-key`, account = the device id, not synchronizable. Only
+//! random passphrase of 32 bytes. The passphrase lives in the secret store of the system (`platform::SecretStore`,
+//! the login Keychain on macOS): service `com.rendis.lazyworker.device-key`, account = the device id. Only
 //! the app reads it, and it hands it only to an `ssh` that the app itself started, through
 //! `remote::askpass`. It never reaches the arguments or the environment of a program, a file, or a log.
 //!
@@ -19,7 +19,6 @@ use zeroize::Zeroizing;
 /// A passphrase in memory, wiped when dropped.
 pub type Secret = Zeroizing<String>;
 
-#[cfg_attr(test, allow(dead_code))]
 pub const SERVICE: &str = "com.rendis.lazyworker.device-key";
 
 /// Where the passphrase of the device key lives.
@@ -31,32 +30,31 @@ pub trait PassphraseStore: Send + Sync {
 /// The store of this system: the login Keychain on macOS. Tests use one in memory, so they never
 /// touch the Keychain of the person who runs them.
 pub fn store() -> &'static dyn PassphraseStore {
+    static STORED: std::sync::OnceLock<Stored> = std::sync::OnceLock::new();
     #[cfg(test)]
-    {
-        static MEMORY: std::sync::OnceLock<memory::Memory> = std::sync::OnceLock::new();
-        MEMORY.get_or_init(memory::Memory::default)
-    }
-    #[cfg(all(not(test), target_os = "macos"))]
-    {
-        &keychain::Keychain
-    }
-    #[cfg(all(not(test), not(target_os = "macos")))]
-    {
-        &Unsupported
+    let secrets = || crate::platform::fake::system().secrets;
+    #[cfg(not(test))]
+    let secrets = crate::platform::secrets;
+    STORED.get_or_init(|| Stored(secrets()))
+}
+
+/// The passphrases in the secret store of the system. A system without one keeps none, so its key stays as it was made.
+struct Stored(std::sync::Arc<dyn crate::platform::SecretStore>);
+
+impl Stored {
+    fn name(device: &str) -> crate::platform::SecretName<'_> {
+        crate::platform::SecretName { service: SERVICE, account: device }
     }
 }
 
-/// A system without a Keychain keeps no passphrase, so its key stays as it was made.
-#[cfg(all(not(test), not(target_os = "macos")))]
-struct Unsupported;
-
-#[cfg(all(not(test), not(target_os = "macos")))]
-impl PassphraseStore for Unsupported {
-    fn get(&self, _device: &str) -> Result<Option<Secret>, &'static str> {
-        Ok(None)
+impl PassphraseStore for Stored {
+    fn get(&self, device: &str) -> Result<Option<Secret>, &'static str> {
+        let Some(bytes) = self.0.get(Self::name(device)).map_err(|_| "identityKeyFailed")? else { return Ok(None) };
+        let text = std::str::from_utf8(&bytes).map_err(|_| "identityKeyFailed")?;
+        Ok(Some(Zeroizing::new(text.to_owned())))
     }
-    fn set(&self, _device: &str, _passphrase: &str) -> Result<(), &'static str> {
-        Err("unsupported")
+    fn set(&self, device: &str, passphrase: &str) -> Result<(), &'static str> {
+        self.0.set(Self::name(device), passphrase.as_bytes()).map_err(|_| "identityKeyFailed")
     }
 }
 
@@ -106,88 +104,6 @@ fn check(path: &Path, device: &str, store: &dyn PassphraseStore, public: &str) -
     let opened = key.decrypt(passphrase.as_bytes()).map_err(|_| "identityKeyFailed")?;
     let same = opened.public_key().to_openssh().is_ok_and(|text| text == public);
     (key.is_encrypted() && same).then_some(()).ok_or("identityKeyFailed")
-}
-
-#[cfg(test)]
-mod memory {
-    use super::{PassphraseStore, Secret};
-    use std::{collections::HashMap, sync::Mutex};
-    use zeroize::Zeroizing;
-
-    #[derive(Default)]
-    pub struct Memory(Mutex<HashMap<String, Secret>>);
-
-    impl PassphraseStore for Memory {
-        fn get(&self, device: &str) -> Result<Option<Secret>, &'static str> {
-            Ok(self.0.lock().map_err(|_| "identityKeyFailed")?.get(device).cloned())
-        }
-        fn set(&self, device: &str, passphrase: &str) -> Result<(), &'static str> {
-            let mut map = self.0.lock().map_err(|_| "identityKeyFailed")?;
-            map.insert(device.to_owned(), Zeroizing::new(passphrase.to_owned()));
-            Ok(())
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod keychain {
-    use super::{PassphraseStore, Secret, SERVICE};
-    use zeroize::Zeroizing;
-    use security_framework::passwords::{
-        delete_generic_password_options, generic_password, set_generic_password_options, PasswordOptions,
-    };
-
-    /// `errSecItemNotFound`.
-    #[cfg_attr(test, allow(dead_code))]
-    const NOT_FOUND: i32 = -25300;
-
-    /// The login Keychain. `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` needs the data protection
-    /// keychain and an entitlement (see `providers/keys.rs`), so the item is a login-Keychain item
-    /// that iCloud does not sync. The Keychain lets the app that made it read it, and asks the user
-    /// before any other app does.
-    #[cfg_attr(test, allow(dead_code))]
-    pub struct Keychain;
-
-    impl PassphraseStore for Keychain {
-        fn get(&self, device: &str) -> Result<Option<Secret>, &'static str> {
-            match generic_password(PasswordOptions::new_generic_password(SERVICE, device)) {
-                Ok(bytes) => String::from_utf8(bytes).map(|text| Some(Zeroizing::new(text))).map_err(|_| "identityKeyFailed"),
-                Err(error) if error.code() == NOT_FOUND => Ok(None),
-                Err(_) => Err("identityKeyFailed"),
-            }
-        }
-
-        fn set(&self, device: &str, passphrase: &str) -> Result<(), &'static str> {
-            // A new item gets the settings below. An update would keep the settings of the old one.
-            match delete_generic_password_options(PasswordOptions::new_generic_password(SERVICE, device)) {
-                Ok(()) => {}
-                Err(error) if error.code() == NOT_FOUND => {}
-                Err(_) => return Err("identityKeyFailed"),
-            }
-            let mut options = PasswordOptions::new_generic_password(SERVICE, device);
-            options.set_access_synchronized(Some(false));
-            options.set_label("Lazy Worker device key");
-            set_generic_password_options(passphrase.as_bytes(), options).map_err(|_| "identityKeyFailed")
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        /// Writes and reads one real Keychain item. Run it by hand on a Mac:
-        /// `cargo test --manifest-path src-tauri/Cargo.toml device_key -- --ignored`.
-        #[test]
-        #[ignore = "writes to the login Keychain of the user who runs it"]
-        fn a_passphrase_round_trips_through_the_keychain() {
-            let device = "lazy-worker-test-device";
-            Keychain.set(device, "first").unwrap();
-            Keychain.set(device, "second").unwrap();
-            assert_eq!(Keychain.get(device).unwrap().unwrap().as_str(), "second");
-            delete_generic_password_options(PasswordOptions::new_generic_password(SERVICE, device)).unwrap();
-            assert!(Keychain.get(device).unwrap().is_none());
-        }
-    }
 }
 
 #[cfg(test)]

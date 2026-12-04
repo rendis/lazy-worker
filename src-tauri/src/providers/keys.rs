@@ -1,7 +1,6 @@
-//! Provider keys. Each one is a generic password in the login Keychain: service
-//! `com.rendis.lazyworker.provider`, account = the id of the provider server, not synchronizable.
-//! The Keychain gives the app that created the item access to it, and asks the user before any
-//! other app reads it.
+//! Provider keys, in the secret store of the system (`platform::SecretStore`, the login Keychain on macOS): service
+//! `com.rendis.lazyworker.provider`, account = the id of the provider server, not synchronizable. The Keychain gives
+//! the app that created the item access to it, and asks the user before any other app reads it.
 //!
 //! `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` applies only to the data protection keychain,
 //! which needs a `keychain-access-groups` entitlement: without it `SecItemAdd` fails with
@@ -10,7 +9,8 @@
 //!
 //! No request answers a key. Only the gateway reads one, to put it in the requests it sends.
 
-use std::fmt;
+use crate::platform::{Code, SecretName, SecretStore};
+use std::{fmt, sync::Arc};
 #[cfg(test)]
 use std::{collections::HashMap, sync::Mutex};
 
@@ -94,120 +94,40 @@ impl KeyStore for MemoryKeys {
     }
 }
 
-/// A system without a Keychain keeps no key.
-#[cfg(not(target_os = "macos"))]
-pub struct Unsupported;
+/// The keys in the secret store of this system (the login Keychain on macOS), which names them for this copy of the app.
+pub struct Stored(pub Arc<dyn SecretStore>);
 
-#[cfg(not(target_os = "macos"))]
-impl KeyStore for Unsupported {
-    fn set(&self, _id: &str, _key: &str) -> Result<(), &'static str> {
-        Err("unsupported")
-    }
-
-    fn get(&self, _id: &str) -> Result<Option<Secret>, &'static str> {
-        Ok(None)
-    }
-
-    fn has(&self, _id: &str) -> Result<bool, &'static str> {
-        Ok(false)
-    }
-
-    fn delete(&self, _id: &str) -> Result<(), &'static str> {
-        Ok(())
+impl Stored {
+    fn name(id: &str) -> SecretName<'_> {
+        SecretName { service: SERVICE, account: id }
     }
 }
 
-#[cfg(target_os = "macos")]
-pub use keychain::Keychain;
+/// A key that another copy of the app left keeps its own answer, which says what to do; any other failure is one.
+fn failed(code: Code) -> &'static str {
+    if code == "secretStoreForeign" {
+        code
+    } else {
+        "providerKeyFailed"
+    }
+}
 
-#[cfg(target_os = "macos")]
-mod keychain {
-    use super::{check_key, KeyStore, Secret, SERVICE};
-    use security_framework::{
-        base::Error,
-        item::{ItemClass, ItemSearchOptions, Limit},
-        passwords::{delete_generic_password_options, generic_password, set_generic_password_options, PasswordOptions},
-    };
-
-    /// `errSecItemNotFound`.
-    const NOT_FOUND: i32 = -25300;
-
-    pub struct Keychain;
-
-    fn options(id: &str) -> PasswordOptions {
-        PasswordOptions::new_generic_password(SERVICE, id)
+impl KeyStore for Stored {
+    fn set(&self, id: &str, key: &str) -> Result<(), &'static str> {
+        check_key(key)?;
+        self.0.set(Self::name(id), key.trim().as_bytes()).map_err(failed)
     }
 
-    fn missing(error: &Error) -> bool {
-        error.code() == NOT_FOUND
+    fn get(&self, id: &str) -> Result<Option<Secret>, &'static str> {
+        Ok(self.0.get(Self::name(id)).map_err(failed)?.map(|bytes| Secret::new(bytes.to_vec())))
     }
 
-    impl KeyStore for Keychain {
-        fn set(&self, id: &str, key: &str) -> Result<(), &'static str> {
-            check_key(key)?;
-            // A new item gets the settings below. An update would keep the settings of the old one.
-            self.delete(id)?;
-            let mut options = options(id);
-            options.set_access_synchronized(Some(false));
-            options.set_label("Lazy Worker provider key");
-            set_generic_password_options(key.trim().as_bytes(), options).map_err(|_| "providerKeyFailed")
-        }
-
-        fn get(&self, id: &str) -> Result<Option<Secret>, &'static str> {
-            match generic_password(options(id)) {
-                Ok(bytes) => Ok(Some(Secret::new(bytes))),
-                Err(error) if missing(&error) => Ok(None),
-                Err(_) => Err("providerKeyFailed"),
-            }
-        }
-
-        /// Looks at the attributes only, so the key itself is not read.
-        fn has(&self, id: &str) -> Result<bool, &'static str> {
-            let found = ItemSearchOptions::new()
-                .class(ItemClass::generic_password())
-                .service(SERVICE)
-                .account(id)
-                .load_attributes(true)
-                .limit(Limit::Max(1))
-                .search();
-            match found {
-                Ok(items) => Ok(!items.is_empty()),
-                Err(error) if missing(&error) => Ok(false),
-                Err(_) => Err("providerKeyFailed"),
-            }
-        }
-
-        fn delete(&self, id: &str) -> Result<(), &'static str> {
-            match delete_generic_password_options(options(id)) {
-                Ok(()) => Ok(()),
-                Err(error) if missing(&error) => Ok(()),
-                Err(_) => Err("providerKeyFailed"),
-            }
-        }
+    fn has(&self, id: &str) -> Result<bool, &'static str> {
+        self.0.has(Self::name(id)).map_err(failed)
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        /// Writes, reads, and deletes one real Keychain item. Run it by hand on a Mac:
-        /// `cargo test --manifest-path src-tauri/Cargo.toml keychain -- --ignored`.
-        #[test]
-        #[ignore = "writes to the login Keychain of the user who runs it"]
-        fn a_key_round_trips_through_the_keychain() {
-            let id = "lazy-worker-test-key";
-            let keychain = Keychain;
-            keychain.delete(id).unwrap();
-            assert!(!keychain.has(id).unwrap());
-            keychain.set(id, "sk-test-123").unwrap();
-            assert!(keychain.has(id).unwrap());
-            assert_eq!(keychain.get(id).unwrap().unwrap().as_str(), Some("sk-test-123"));
-            keychain.set(id, "sk-test-456").unwrap();
-            assert_eq!(keychain.get(id).unwrap().unwrap().as_str(), Some("sk-test-456"));
-            keychain.delete(id).unwrap();
-            assert!(keychain.get(id).unwrap().is_none());
-            keychain.delete(id).unwrap();
-        }
+    fn delete(&self, id: &str) -> Result<(), &'static str> {
+        self.0.delete(Self::name(id)).map_err(failed)
     }
 }
 

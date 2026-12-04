@@ -31,7 +31,8 @@ mod transcriber;
 mod user_session;
 mod verification;
 
-use super::{Capabilities, System};
+use super::{Capabilities, SecretStore, System};
+use std::sync::Arc;
 
 pub fn system() -> System {
     let meeting_support = meetings::adapter();
@@ -43,7 +44,7 @@ pub fn system() -> System {
         terminal: terminal::adapter(),
         applications: applications::adapter(),
         documents: documents::adapter(),
-        secrets: secrets::adapter(),
+        secrets: secrets(),
         ssh_server: ssh_server::adapter(),
         screen: screen::adapter(),
         discovery: discovery::adapter(),
@@ -66,4 +67,9 @@ pub fn system() -> System {
         install: install::adapter(),
         capabilities: Capabilities { processes: true, meetings, ..Capabilities::none() },
     }
+}
+
+/// The secret store of this process, the one `System` holds.
+pub fn secrets() -> Arc<dyn SecretStore> {
+    secrets::adapter()
 }
