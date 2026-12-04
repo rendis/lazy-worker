@@ -30,9 +30,25 @@ const resized = new ResizeObserver(entries => {
   }
 });
 
+/** The groups whose pill has a place on screen. One that shows for the first time takes its place at once. */
+const placed = new WeakSet<HTMLElement>();
+
 function place(group: HTMLElement): void {
   const options = [...group.children].filter(isOption);
   const at = options.findIndex(option => chosen(option, group.dataset.selection));
+  // A hidden group that sizes its options has no size to measure: its pill waits, and appears on the chosen option
+  // when the group shows (its size changes), never sliding there from the first one (Meetings' settings).
+  if (group.hasAttribute("data-fit") && group.offsetWidth === 0) {
+    placed.delete(group);
+    if (!watched.has(group)) {
+      watched.add(group);
+      resized.observe(group);
+    }
+    return;
+  }
+  const first = !placed.has(group);
+  placed.add(group);
+  if (first) group.setAttribute("data-placing", "");
   if (group.hasAttribute("data-fit")) {
     if (!watched.has(group)) {
       watched.add(group);
@@ -50,6 +66,11 @@ function place(group: HTMLElement): void {
   const position = String(Math.max(at, 0));
   if (group.style.getPropertyValue("--segment-count") !== count) group.style.setProperty("--segment-count", count);
   if (group.style.getPropertyValue("--segment-position") !== position) group.style.setProperty("--segment-position", position);
+  if (first) {
+    // The pill takes this place with no motion, and moves again from the next change.
+    void group.offsetWidth;
+    requestAnimationFrame(() => group.removeAttribute("data-placing"));
+  }
 }
 
 export function mountSegments(): void {

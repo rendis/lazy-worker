@@ -984,6 +984,8 @@ export function mountMeetings(host: Host) {
     setAttribute(backButton, "aria-label", t("meetingsSettingsBack"));
     back.dataset.tip = t("meetingsSettingsBack");
     backButton.tabIndex = open ? 0 : -1;
+    // The crumb grows to its own width and back, so the motion is even and the help icon after it glides.
+    crumb.style.setProperty("--crumb-width", `${crumb.scrollWidth}px`);
     heading.toggleAttribute("data-subview", open);
     drawHeader();
   }
@@ -1007,6 +1009,8 @@ export function mountMeetings(host: Host) {
     out.finished.then(done, done);
   }
   function drawHeader(): void {
+    // A new language gives the crumb new words: it keeps their width once they are set.
+    if (settingsOpen) requestAnimationFrame(() => crumb.style.setProperty("--crumb-width", `${crumb.scrollWidth}px`));
     const recording = liveWords !== null && !settingsOpen;
     // The words of a recording are set by the view, so the language change must not set the others over them.
     if (recording) {
