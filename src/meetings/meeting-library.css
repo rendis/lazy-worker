@@ -25,7 +25,8 @@
 .lib-column > * { min-width: calc(var(--lib-column-width, 260px) - 22px); }
 .lib-column { transition: opacity var(--motion-fade-in) var(--selection-easing) var(--motion-move); }
 .lib:is([data-collapsed], [data-live]) .lib-column { opacity: 0; border-color: transparent; overflow: hidden; pointer-events: none; transition: opacity var(--motion-fade-out) ease-in; }
-/* The edge between the two panes: a thin line shows where to drag, on hover, on focus and while dragging. */
+/* The edge between the two panes: a short grip shows at rest that it can be dragged, and a thin line shows where, on
+   hover, on focus and while dragging. */
 .lib-resizer {
   position: absolute;
   z-index: 2;
@@ -40,6 +41,8 @@
 }
 .lib-resizer::before { content: ""; position: absolute; inset: 0 4px; border-radius: 1px; background: var(--accent); opacity: 0; transition: opacity var(--motion-fast) ease; }
 .lib-resizer:is(:hover, :focus-visible)::before, .lib[data-resizing] .lib-resizer::before { opacity: .55; }
+.lib-resizer::after { content: ""; position: absolute; top: 50%; left: 50%; width: 4px; height: 32px; border-radius: 2px; background: var(--secondary); opacity: .4; translate: -50% -50%; transition: opacity var(--motion-fast) ease; }
+.lib-resizer:is(:hover, :focus-visible)::after, .lib[data-resizing] .lib-resizer::after { opacity: 0; }
 .lib:is([data-collapsed], [data-live], [data-locked]) .lib-resizer { opacity: 0; pointer-events: none; visibility: hidden; }
 .lib-column-toggle .lucide { width: 18px; height: 18px; }
 .lib-column-close { margin-inline-start: auto; }
