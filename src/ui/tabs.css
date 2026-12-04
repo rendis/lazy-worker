@@ -20,8 +20,8 @@
 /* A dot says that a way in is on, or, in the color of the sidebar's Settings dot, that something waits for the person.
    Its word stays for assistive technology only. */
 .tab-summary[data-dot] { min-width: 0; padding: 0; border: 0; font-size: 0; opacity: 1; }
-.tab-summary[data-dot]::before { content: ""; display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--online); }
-.tab-summary[data-pending]::before { background: #edb78a; }
+.tab-summary[data-dot]::before { content: ""; display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--dot-on); }
+.tab-summary[data-pending]::before { background: var(--dot-pending); }
 .tab-segments button[aria-selected="true"] .tab-summary[data-dot]::before { box-shadow: 0 0 0 1.5px var(--choice-ink); }
 .tab-segments button[aria-selected="false"]:hover:enabled { color: var(--text); }
 .tab-segments button[aria-selected="true"] { color: var(--choice-ink); }

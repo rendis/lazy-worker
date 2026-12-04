@@ -291,14 +291,15 @@ p, h1, h2 { margin: 0; }
   margin-block-start: 1.5px;
   border-radius: 50%;
 }
+/* A dot in the sidebar leads to a dot on the tab, row or control under it. Pending waits for the person; on runs. */
 .settings-permission-dot {
-  background: #edb78a;
-  box-shadow: 0 0 0 3px rgba(233, 166, 107, .13);
+  background: var(--dot-pending);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-pending) 14%, transparent);
 }
 .tool-nav-button::after {
   content: "";
-  background: #dfa08c;
-  box-shadow: 0 0 0 3px rgba(223, 160, 140, .12);
+  background: var(--dot-on);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-on) 14%, transparent);
   opacity: 0;
   transform: scale(.75);
   transition: opacity .18s ease, transform .18s var(--selection-easing);
@@ -1444,7 +1445,7 @@ label.settings-title { cursor: pointer; }
 .section-tab:hover { color: var(--text); }
 .section-tab[aria-current="true"] { color: var(--text); cursor: default; }
 /* A module that runs, seen from another tab of its section. */
-.section-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--control-accent); opacity: 0; transform: scale(.6); transition: opacity .18s ease, transform .18s var(--selection-easing); }
+.section-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dot-on); opacity: 0; transform: scale(.6); transition: opacity .18s ease, transform .18s var(--selection-easing); }
 .section-tab[data-running] .section-tab-dot { opacity: 1; transform: none; }
 .section-tab:not([data-running]) .section-tab-dot { width: 0; margin-inline-start: -6px; }
 
