@@ -1,6 +1,6 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "../bridge/desktop";
 import { collapse, fill, h, note, setText } from "../ui/dom";
-import { actionButton, confirmInline, iconButton, settingRow, tip } from "../ui/ui";
+import { actionButton, confirmInline, iconButton, progressBar, settingRow, tip } from "../ui/ui";
 import { formatBytes } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
 import { setHidden } from "../ui/motion";
@@ -101,9 +101,9 @@ export function mountModels(host: ModelsHost) {
     const about = h("span", { class: "setting-note" });
     // Why a download failed, until the next one starts.
     const failure = note(true);
-    const bar = h("span", { class: "meetings-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, h("span", {}));
+    const bar = progressBar();
     const percentText = h("span", { class: "meetings-percent" });
-    const progress = h("span", { class: "meetings-slot meetings-progress" }, bar, percentText);
+    const progress = h("span", { class: "meetings-slot meetings-progress" }, bar.root, percentText);
     const ready = h("span", { class: "meetings-slot meetings-model-status", "data-status": "ready" }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), h("span", {}));
 
     const download = actionButton({ icon: "download", label: t("meetingsDownload") });
@@ -183,9 +183,8 @@ export function mountModels(host: ModelsHost) {
       setText(about, `${t(isNeeded(kind, needed) ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)} · ${size(model.status === "ready" ? model.disk : model.bytes)}`);
       failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";
-      bar.setAttribute("aria-valuenow", String(percent(model)));
-      bar.dataset.paused = String(model.status === "paused");
-      bar.style.setProperty("--progress", String(model.done / Math.max(1, model.bytes)));
+      bar.set(model.done / Math.max(1, model.bytes));
+      bar.paused(model.status === "paused");
       setText(percentText, `${percent(model)}%`);
       setSlot(progress, moving);
       setSlot(ready, model.status === "ready");

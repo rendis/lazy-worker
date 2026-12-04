@@ -195,6 +195,35 @@ export function chip(options: { label: Label; icon?: string | HTMLElement; trail
   return button;
 }
 
+/**
+ * How far a long job is (`.progress-bar`): `set` takes a share from 0 to 1, or null while the job cannot say (the bar
+ * then moves on its own). `paused` dims it. Its label names the job for assistive technology.
+ */
+export function progressBar(options: { label?: string; class?: string } = {}): {
+  root: HTMLElement; set(share: number | null): void; paused(on: boolean): void;
+} {
+  const root = h("span", {
+    class: classes("progress-bar", options.class), role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100",
+    ...(options.label ? { "aria-label": options.label } : {}),
+  }, h("span", {}));
+  return {
+    root,
+    set(share) {
+      root.toggleAttribute("data-indeterminate", share === null);
+      if (share === null) {
+        root.removeAttribute("aria-valuenow");
+        return;
+      }
+      const clamped = Math.min(1, Math.max(0, share));
+      root.setAttribute("aria-valuenow", String(Math.floor(clamped * 100)));
+      root.style.setProperty("--progress", String(clamped));
+    },
+    paused(on) {
+      root.toggleAttribute("data-paused", on);
+    },
+  };
+}
+
 /** The number at the end of a line of a list (`.count-badge`). An empty text shows nothing. */
 export function countBadge(text = "", options: { class?: string } = {}): HTMLElement {
   return h("span", { class: classes("count-badge", options.class) }, text);
