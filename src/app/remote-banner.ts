@@ -18,6 +18,8 @@ export function mountRemoteBanner(host: { translate(key: Message): string; langu
   const updateLine = document.getElementById("remote-banner-update")!;
   const updateText = document.getElementById("remote-banner-update-text")!;
   const updateButton = document.getElementById("remote-update") as HTMLButtonElement;
+  // Its words sit beside its icon, so setting them keeps the icon.
+  const updateWords = updateButton.appendChild(document.createElement("span"));
   const kinds = banner.querySelectorAll<HTMLElement>("[data-kind]");
 
   let kind: DeviceKind = "desktop";
@@ -64,7 +66,7 @@ export function mountRemoteBanner(host: { translate(key: Message): string; langu
       none: "remoteNoUpdate", failed: "updateFailed",
     };
     set(updateText, t(messages[update]));
-    set(updateButton, t("remoteUpdate"));
+    set(updateWords, t("remoteUpdate"));
     setHidden(updateButton, update === "restarting" || update === "none");
     updateButton.setAttribute("aria-disabled", String(update === "working"));
   }

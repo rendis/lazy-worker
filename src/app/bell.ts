@@ -42,7 +42,7 @@ export function mountBell({ translate, language, refreshIcons, navigate }: {
   const close = document.getElementById("bell-close") as HTMLButtonElement;
   const idle = document.getElementById("bell-footer-idle")!;
   const confirm = document.getElementById("bell-footer-confirm")!;
-  const clear = actionButton({ label: h("span", { "data-text": "notificationsClear" }, messages.en.notificationsClear), onClick: () => showConfirm(true) });
+  const clear = actionButton({ icon: "list-x", label: h("span", { "data-text": "notificationsClear" }, messages.en.notificationsClear), onClick: () => showConfirm(true) });
   document.getElementById("bell-clear")!.replaceWith(clear);
   const ask = confirmInline({
     question: h("span", { "data-text": "notificationsClearConfirm" }, messages.en.notificationsClearConfirm),

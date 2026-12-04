@@ -167,8 +167,8 @@ export function mountProviders(host: ProvidersHost) {
   const key = (textField({ class: "provider-field", attributes: { type: "password", autocomplete: "off", spellcheck: "false", id: "provider-key" } }) as HTMLInputElement);
   const keyNote = h("span", { class: "setting-note" });
   const savedKey = h("span", { class: "provider-key-saved" }, icon("check"), word("span", "providerKeySaved"));
-  const replace = actionButton({ label: word("span", "providerKeyReplace") });
-  const keepKey = actionButton({ label: word("span", "cancel") });
+  const replace = actionButton({ icon: "refresh-cw", label: word("span", "providerKeyReplace") });
+  const keepKey = actionButton({ icon: "x", label: word("span", "cancel") });
   const savedLinks = h("span", { class: "provider-key-links" }, replace);
   // Delete is the one secondary action of a saved key, so it sits in the More menu and asks in its row.
   const keyMore = moreMenu({
@@ -248,8 +248,8 @@ export function mountProviders(host: ProvidersHost) {
   });
   const headerList = h("div", { class: "provider-pairs" });
   const envList = h("div", { class: "provider-pairs" });
-  const addHeader = actionButton({ label: word("span", "providerAdd"), attributes: { "data-add": "extraHeaders" } });
-  const addEnv = actionButton({ label: word("span", "providerAdd"), attributes: { "data-add": "extraEnv" } });
+  const addHeader = actionButton({ icon: "plus", label: word("span", "providerAdd"), attributes: { "data-add": "extraHeaders" } });
+  const addEnv = actionButton({ icon: "plus", label: word("span", "providerAdd"), attributes: { "data-add": "extraEnv" } });
   const pairsRow = (iconName: string, label: Message, tip: Message, list: HTMLElement, add: HTMLElement) =>
     settingRow({
       icon: iconName, class: "provider-pairs-row",

@@ -129,9 +129,9 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     ],
   });
   document.getElementById("mailbox-attach")!.replaceWith(attach.root);
-  const changeFolder = actionButton({ label: h("span", { "data-text": "mailboxChangeFolder" }, messages.en.mailboxChangeFolder) });
+  const changeFolder = actionButton({ icon: "folder-open", label: h("span", { "data-text": "mailboxChangeFolder" }, messages.en.mailboxChangeFolder) });
   document.getElementById("mailbox-change-folder")!.replaceWith(changeFolder);
-  const clear = actionButton({ label: h("span", { "data-text": "mailboxClear" }, messages.en.mailboxClear), onClick: () => showConfirm(true) });
+  const clear = actionButton({ icon: "list-x", label: h("span", { "data-text": "mailboxClear" }, messages.en.mailboxClear), onClick: () => showConfirm(true) });
   document.getElementById("mailbox-clear")!.replaceWith(clear);
   const ask = confirmInline({
     question: h("span", { "data-text": "mailboxClearConfirm" }, messages.en.mailboxClearConfirm),

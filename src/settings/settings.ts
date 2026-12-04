@@ -73,6 +73,8 @@ export function mountSettings(host: SettingsHost) {
   const notificationPermissionBox = element("notification-permission-box");
   const notificationPermissionText = element("notification-permission-text");
   const notificationPermissionAction = element<HTMLButtonElement>("notification-permission-action");
+  // Its words sit beside its icon, so setting them keeps the icon.
+  const notificationPermissionWords = notificationPermissionAction.appendChild(document.createElement("span"));
   const notificationSoundPlay = element<HTMLButtonElement>("notification-sound-play");
   const systemAppearance = window.matchMedia("(prefers-color-scheme: dark)");
   /** Whether macOS lets the app show banners, as last read. */
@@ -147,7 +149,7 @@ export function mountSettings(host: SettingsHost) {
     if (shown) {
       notificationPermissionBox.dataset.state = state;
       setText(notificationPermissionText, host.translate(state === "denied" ? "notificationsBlocked" : "notificationsAsk"));
-      setText(notificationPermissionAction, host.translate(state === "denied" ? "notificationsOpenSettings" : "notificationsAllow"));
+      setText(notificationPermissionWords, host.translate(state === "denied" ? "notificationsOpenSettings" : "notificationsAllow"));
     }
     notificationPermissionAction.toggleAttribute("data-attention", shown && state === "denied");
     setCollapse(notificationPermission, shown);
