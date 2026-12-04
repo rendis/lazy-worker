@@ -229,6 +229,22 @@ You need no technical knowledge. Follow these four steps.
 
 The wrong installer does no harm. macOS tells you that it cannot open the app, and you download the other one.
 
+### Install or update from the Terminal
+
+One command finds the build for your Mac, checks it, installs it, and opens it. Run the same command again to update.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh
+```
+
+For the newest beta:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rendis/lazy-worker/main/scripts/install.sh | sh -s -- --beta
+```
+
+It checks that the download matches the checksum of its release and that Apple notarized it, quits a running Lazy Worker, and keeps your settings and data. `--dry-run` checks everything and installs nothing. The [script](scripts/install.sh) is short; read it before you run it.
+
 ### Let an AI agent install it
 
 If you use an AI agent that can run commands on your Mac, such as Claude Code or Codex, give it this prompt:
