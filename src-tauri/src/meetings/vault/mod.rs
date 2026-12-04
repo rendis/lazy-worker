@@ -67,7 +67,11 @@ const LIBRARY: u64 = 0;
 const IDLE_SECONDS: u64 = 600;
 /// Bytes of replaced records (old notes, summaries, properties) that start a compaction.
 const COMPACT_AFTER: u64 = 2 * 1024 * 1024;
-const UNLOCK_REASON: &str = "Open your meetings";
+/// What the system prompt says the app wants, until the app gives the words of its language (`set_unlock_reason`).
+const UNLOCK_REASON: &str = "open your meetings";
+
+/// The words of the unlock prompt in the language the app speaks now.
+pub type UnlockReason = Arc<dyn Fn() -> String + Send + Sync>;
 
 /// Turns off core dumps for this process, so no key or transcript can reach a core file. Call it first in `main`.
 pub fn harden() {
@@ -119,6 +123,8 @@ pub struct Vault {
     recordings: Arc<AtomicUsize>,
     /// A retention or compaction pass runs; a second one waits for the next minute.
     maintaining: std::sync::atomic::AtomicBool,
+    /// The words of the unlock prompt, read when it shows.
+    reason: Mutex<Option<UnlockReason>>,
     /// The passages that search decrypted, in memory only. `lock` clears them.
     search: search::Index,
 }
@@ -152,7 +158,12 @@ fn stored_key(secrets: &dyn SecretStore, name: SecretName) -> Result<Option<Secr
 impl Vault {
     /// The vault under `dir` (a folder inside the app's config folder, made 0700 at the first unlock).
     pub fn new(dir: PathBuf, secrets: Arc<dyn SecretStore>, verification: Arc<dyn UserVerification>, activity: Arc<dyn SessionActivity>) -> Self {
-        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), maintaining: std::sync::atomic::AtomicBool::new(false), search: search::Index::default() }
+        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), maintaining: std::sync::atomic::AtomicBool::new(false), search: search::Index::default(), reason: Mutex::new(None) }
+    }
+
+    /// Gives the words of the unlock prompt, read each time it shows, so they follow the language of the app.
+    pub fn set_unlock_reason(&self, reason: UnlockReason) {
+        *self.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reason);
     }
 
     /// A vault whose appends sync like a process kill needs, not like a power loss (the tests use it).
@@ -190,14 +201,17 @@ impl Vault {
     // ---- the lock ----
 
     /// Opens the vault. With `verify` the person proves themselves first (Touch ID or the account password); the
-    /// prompt runs with no lock held. The first call makes the vault and its key. An open vault stays as it is.
+    /// prompt runs with no lock held. The first call makes the vault and its key, and asks nothing: an empty vault holds
+    /// nothing to protect. An open vault stays as it is.
     pub fn unlock(&self, verify: bool) -> Result<(), Code> {
         let _one_at_a_time = self.gate.lock().map_err(|_| container::FAILED)?;
         if self.guard()?.is_some() {
             return Ok(());
         }
-        if verify {
-            self.verification.verify(UNLOCK_REASON)?;
+        if verify && container::exists(&self.dir) {
+            let reason = self.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            let words = reason.map_or_else(|| UNLOCK_REASON.to_owned(), |reason| reason());
+            self.verification.verify(&words)?;
         }
         let unlocked = self.open_container()?;
         *self.guard()? = Some(unlocked);

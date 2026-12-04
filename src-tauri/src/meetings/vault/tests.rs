@@ -116,14 +116,19 @@ fn a_locked_vault_answers_locked_and_opens_only_after_the_person_proves_themselv
     assert_eq!(f.vault.state(), VaultState { exists: false, locked: true, recovery: false, damaged: false, biometrics: false });
     assert_eq!(f.vault.list(&Filter::default()).unwrap_err(), LOCKED);
 
+    // The first unlock makes an empty vault, which holds nothing to protect: it asks nothing.
     *f.verification.answer.lock().unwrap() = Err(VERIFY_DENIED);
-    assert_eq!(f.vault.unlock(true), Err(VERIFY_DENIED));
-    assert!(f.vault.state().locked && !f.vault.state().exists, "a refused prompt makes and opens nothing");
+    f.vault.unlock(true).unwrap();
+    assert_eq!(f.verification.asked.load(Ordering::SeqCst), 0);
+    assert_eq!(f.vault.state(), VaultState { exists: true, locked: false, recovery: false, damaged: false, biometrics: false });
 
+    // A vault that exists opens only after the person proves themselves.
+    f.vault.lock();
+    assert_eq!(f.vault.unlock(true), Err(VERIFY_DENIED));
+    assert!(f.vault.state().locked, "a refused prompt opens nothing");
     *f.verification.answer.lock().unwrap() = Ok(());
     f.vault.unlock(true).unwrap();
     assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
-    assert_eq!(f.vault.state(), VaultState { exists: true, locked: false, recovery: false, damaged: false, biometrics: false });
     // An open vault does not ask again.
     f.vault.unlock(true).unwrap();
     assert_eq!(f.verification.asked.load(Ordering::SeqCst), 2);
