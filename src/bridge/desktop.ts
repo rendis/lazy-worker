@@ -444,6 +444,11 @@ export const desktop = {
     return preview.meetings.openMeetingPlanPage();
   },
   /** Opens the official install page of a built-in client in the default browser. The address is fixed in the app. */
+  /** Opens the notes of every version on GitHub in the browser. */
+  async openReleasesPage(): Promise<void> {
+    if (native) return call("openReleasesPage");
+    window.open("https://github.com/rendis/lazy-worker/releases", "_blank", "noopener");
+  },
   async openProxyInstallPage(client: string): Promise<void> {
     if (native) return call("openProxyInstallPage", { client });
     return preview.ai.openProxyInstallPage();

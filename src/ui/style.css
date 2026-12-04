@@ -2876,5 +2876,6 @@ label.settings-title { cursor: pointer; }
 /* What's new: a plain row that opens its window, with no press motion; only its chevron says it leads on. */
 .whats-new-row { width: 100%; padding-inline: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .whats-new-row > .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
-.changelog-more { justify-self: start; margin: 10px 2px 2px; }
+.changelog-more { display: inline-flex; align-items: center; gap: 5px; justify-self: start; margin: 10px 2px 2px; }
+.changelog-more .lucide { width: 13px; height: 13px; }
 

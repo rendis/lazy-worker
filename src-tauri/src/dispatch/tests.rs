@@ -753,6 +753,18 @@ fn only_the_person_here_opens_a_link() {
 }
 
 #[test]
+fn only_the_person_here_opens_the_release_notes_at_their_fixed_address() {
+    let preferences = Preferences::default();
+    let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+    let open = request(json!({"command": "openReleasesPage"}));
+    for origin in [NONE, CONTROL, ACTIONS, all] {
+        assert_eq!(allowed(origin, &open, &preferences), Err("localOnly"));
+    }
+    assert_eq!(allowed(Origin::Local, &open, &preferences), Ok(()));
+    assert!(crate::platform::web_page::openable(crate::updates::RELEASES_PAGE));
+}
+
+#[test]
 fn only_the_person_here_chooses_betas_or_goes_back_to_stable() {
     let preferences = Preferences::default();
     let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });

@@ -518,6 +518,8 @@ pub enum Request {
     OpenMeetingPlanPage { plan: meetings::settings::Plan },
     /// Opens the official install page of a built-in client in the default browser. The request names the client; the address is fixed in the app.
     OpenProxyInstallPage { client: String },
+    /// Opens the release notes of every version on GitHub in the default browser. The address is fixed in the app.
+    OpenReleasesPage,
     /// Puts text that the person selected in a meeting view on the pasteboard, concealed so clipboard managers keep it out of their history. The webview sends it from its `copy` event, which would otherwise write rich text to the general pasteboard.
     CopyMeetingText { text: String },
     /// Opens System Settings where the person allows Lazy Worker to record system audio. It changes nothing.
@@ -852,6 +854,7 @@ impl Request {
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenProxyInstallPage { .. }
+            | Self::OpenReleasesPage
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1093,6 +1096,7 @@ impl Request {
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenProxyInstallPage { .. }
+            | Self::OpenReleasesPage
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1343,6 +1347,7 @@ impl Request {
             | Self::OpenMeetingInApp { .. }
             | Self::OpenMeetingPlanPage { .. }
             | Self::OpenProxyInstallPage { .. }
+            | Self::OpenReleasesPage
             | Self::OpenMeetingAudioSettings
             | Self::OpenMeetingPrivacySettings { .. }
             | Self::AnswerMeetingPrompt { .. }
@@ -1731,6 +1736,7 @@ async fn run(
     match request {
         request @ (
             Request::CheckForUpdate
+            | Request::OpenReleasesPage
             | Request::CopyText { .. }
             | Request::OpenLink { .. }
             | Request::GetFirstRun
