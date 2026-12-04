@@ -6,7 +6,6 @@ import {
 import { messages, type Message } from "../i18n/messages";
 import { setAttribute, setDisabled, setText } from "../ui/dom";
 import { copyButton } from "../ui/ui";
-import { formatSession } from "../ui/time";
 import type { ToolId } from "../bridge/tools";
 
 /** The places of a view that a notice can name, as far as Despierto uses them. */
@@ -72,7 +71,6 @@ export function mountAwake(host: AwakeHost) {
   const scheduleState = element("schedule-state");
   const start = element<HTMLInputElement>("start");
   const end = element<HTMLInputElement>("end");
-  const awakeRings = document.querySelectorAll<HTMLElement>("[data-tool-ring]");
 
   const caffeinateCopy = copyButton({
     label: messages.en.copyCommand, attributes: { "data-label": "copyCommand", id: "caffeinate-copy" },
@@ -226,18 +224,6 @@ export function mountAwake(host: AwakeHost) {
     });
   }
 
-  /** The ring of a tool: the share of a timer that is left, or a full ring while it runs with no end. */
-  function renderRing(ring: HTMLElement, status: Statuses[ToolId]): void {
-    const on = host.ready() && status.mode !== "off";
-    const left = on ? status.secondsLeft ?? 0 : 0;
-    const elapsed = on ? status.elapsedSeconds ?? 0 : 0;
-    ring.dataset.mode = on ? status.mode : "off";
-    const share = on ? (left ? Math.round((left / Math.max(left + elapsed, 1)) * 100) : 100) : 0;
-    ring.querySelector<SVGElement>(".awake-ring-arc")!.style.strokeDasharray = `${share} 100`;
-    setText(ring.querySelector<HTMLElement>(".awake-ring-time")!, on ? formatSession(left || elapsed) : "—");
-    setText(ring.querySelector<HTMLElement>(".awake-ring-word")!, host.translate(!on ? "awakeRingOff" : left ? "awakeRingLeft" : "awakeRingOn"));
-  }
-
   for (const field of [start, end]) field.addEventListener("change", saveSchedule);
   scheduleForm.addEventListener("submit", event => event.preventDefault());
   caffeinate.onChange(queueCaffeinateAutosave);
@@ -284,9 +270,6 @@ export function mountAwake(host: AwakeHost) {
       else activityPower.removeAttribute("aria-describedby");
       setText(scheduleState, host.translate(statuses.activity.mode === "off" ? "scheduleWaiting" : "scheduleOn"));
       caffeinate.setDisabled(unavailable || !statuses.caffeinate.supported);
-    },
-    renderRings(): void {
-      for (const ring of awakeRings) renderRing(ring, host.statuses()[ring.dataset.toolRing as ToolId]);
     },
     /** Sets the words that the forms keep outside the page's `data-text` keys. */
     retranslate(): void {

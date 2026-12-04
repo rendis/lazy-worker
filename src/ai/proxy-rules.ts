@@ -238,7 +238,7 @@ export function streamsStatus(ctx: ProxyContext, app: ProxyApp): { text: string;
 }
 
 /** The line under the chip: where it leaves from in gray, or what keeps it from opening in amber. */
-export function cardStatus(ctx: ProxyContext, current: ProxyApp): { text: string; warning: boolean; tip?: string } {
+export function cardStatus(ctx: ProxyContext, current: ProxyApp): { text: string; warning: boolean; running?: boolean; tip?: string } {
   const s = ctx.state;
   const t = ctx.host.translate;
   if (s.installs && !installed(ctx, current)) {
@@ -267,6 +267,8 @@ export function cardStatus(ctx: ProxyContext, current: ProxyApp): { text: string
   const tlsKey = tlsKeyOf(current.route);
   const tls = tlsKey ? tlsView(ctx, tlsKey) : undefined;
   if (tls?.state === "inspected") return { text: tls.text!, warning: true, tip: tls.text };
+  // A desktop app that is open says so, whoever opened it.
+  if (runningApp(ctx, current)) return { text: t("statusOpenNow"), warning: false, running: true };
   const { route } = current;
   if (route.kind === "plan") return { text: t("statusOpensAsUsual"), warning: false };
   if (route.kind === "provider") return { text: t("routeFromHere"), warning: false };

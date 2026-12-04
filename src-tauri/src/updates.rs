@@ -1,5 +1,8 @@
 use std::{
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -23,6 +26,8 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 #[derive(Default)]
 struct Updates {
     available: Option<Update>,
+    /// Whether `available` is older than the running version: the stable release that a beta goes back to.
+    back: bool,
     installing: bool,
     /// Seconds since the Unix epoch of the last check that got an answer.
     checked: Option<u64>,
@@ -31,6 +36,7 @@ struct Updates {
 #[derive(Serialize)]
 pub struct UpdateStatus {
     version: Option<String>,
+    back: bool,
     checked: Option<u64>,
 }
 
@@ -65,10 +71,23 @@ fn channel(app: &AppHandle) -> UpdateChannel {
         .unwrap_or_default()
 }
 
-/// The updater of a channel. Each installs only what the configured key signed.
-fn updater(app: &AppHandle, channel: UpdateChannel) -> tauri_plugin_updater::Result<Updater> {
+/// The updater of a channel. Each installs only what the configured key signed. On Stable a beta takes the latest
+/// stable release even when it is older, so choosing Stable is the way back; `back` says when it is. Data that the
+/// beta wrote stays readable: a beta only writes what the last stable release reads (AGENTS.md), and the preferences
+/// take a default for a part they cannot read.
+fn updater(app: &AppHandle, channel: UpdateChannel, back: &Arc<AtomicBool>) -> tauri_plugin_updater::Result<Updater> {
     let builder = app.updater_builder().timeout(Duration::from_secs(30));
     match channel {
+        UpdateChannel::Stable if running_beta(app) => {
+            let back = Arc::clone(back);
+            builder
+                // The stable endpoint never names a prerelease, so any other version is the latest stable.
+                .version_comparator(move |current, remote| {
+                    back.store(remote.version < current, Ordering::Relaxed);
+                    remote.version != current
+                })
+                .build()
+        }
         UpdateChannel::Stable => builder.build(),
         UpdateChannel::Beta => {
             let endpoint = Url::parse(BETA_ENDPOINT).map_err(|_| tauri_plugin_updater::Error::EmptyEndpoints)?;
@@ -83,7 +102,9 @@ fn running_beta(app: &AppHandle) -> bool {
 }
 
 async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
-    let available = updater(app, channel(app))?.check().await?;
+    let back = Arc::new(AtomicBool::new(false));
+    let available = updater(app, channel(app), &back)?.check().await?;
+    let back = available.is_some() && back.load(Ordering::Relaxed);
 
     let state = app.state::<Mutex<Updates>>();
     let changed = if let Ok(mut state) = state.lock() {
@@ -100,6 +121,7 @@ async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
             .then(|| available.as_ref().map(|update| update.version.clone()))
             .flatten();
         state.available = available;
+        state.back = back;
         (changed, found)
     } else {
         (false, None)
@@ -128,6 +150,7 @@ pub fn get_update_status(app: AppHandle) -> UpdateStatus {
             .as_ref()
             .and_then(|state| state.available.as_ref())
             .map(|update| update.version.clone()),
+        back: state.as_ref().is_some_and(|state| state.back),
         checked: state.as_ref().and_then(|state| state.checked),
     }
 }
@@ -158,52 +181,6 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
         return Err("updateFailed");
     }
 
-    crate::remember_running(&app);
-    app.request_restart();
-    Ok(())
-}
-
-/// Installs the newest stable release over the beta that runs, then restarts. The caller has set the channel to
-/// Stable first, so the beta never comes back by itself. Data that the beta wrote stays readable: a beta only writes what
-/// the last stable release reads (AGENTS.md), and the preferences take a default for a part they cannot read.
-pub async fn return_to_stable(app: AppHandle) -> Result<(), &'static str> {
-    if !running_beta(&app) {
-        return Err("updateNotBeta");
-    }
-    let state = app.state::<Mutex<Updates>>();
-    {
-        let mut state = state.lock().map_err(|_| "updateFailed")?;
-        if state.installing {
-            return Err("updateFailed");
-        }
-        state.installing = true;
-    }
-    let found = async {
-        app.updater_builder()
-            .timeout(Duration::from_secs(30))
-            // The stable release is older than the beta it replaces, so any other version counts.
-            .version_comparator(|current, remote| remote.version != current)
-            .build()
-            .map_err(|_| "updateCheckFailed")?
-            .check()
-            .await
-            .map_err(|_| "updateCheckFailed")?
-            .ok_or("updateNoStable")
-    }
-    .await;
-    let installed = match found {
-        Ok(mut update) => {
-            update.timeout = Some(Duration::from_secs(5 * 60));
-            update.download_and_install(|_, _| {}, || {}).await.map_err(|_| "updateFailed")
-        }
-        Err(code) => Err(code),
-    };
-    if let Err(code) = installed {
-        if let Ok(mut state) = state.lock() {
-            state.installing = false;
-        }
-        return Err(code);
-    }
     crate::remember_running(&app);
     app.request_restart();
     Ok(())

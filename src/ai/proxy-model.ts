@@ -65,5 +65,8 @@ export type Host = {
 /** A built-in tool keeps its own brand. Any other tool shows the icon the user chose. */
 export function appIcon(app: ProxyApp): HTMLElement {
   const tool = builtInClient(app.id)?.tool;
-  return anyIcon(tool ? builtInBrands[tool] : app.icon);
+  const mark = anyIcon(tool ? builtInBrands[tool] : app.icon);
+  // The brand color that an open app lights up with (`.proxy-app-card[data-running]`).
+  if (tool) mark.dataset.brand = builtInBrands[tool];
+  return mark;
 }

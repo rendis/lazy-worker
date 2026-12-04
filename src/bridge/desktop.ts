@@ -363,11 +363,6 @@ export const desktop = {
     if (native) return call("setUpdateChannel", { channel });
     return preview.preferences.saveUpdateChannel(channel);
   },
-  /** Sets the channel to Stable, installs the newest stable release over the running beta, and restarts. */
-  async returnToStable(): Promise<void> {
-    if (native) return call("returnToStable");
-    throw "updateNoStable";
-  },
   async saveProxyRole(role: ProxySettings["role"]): Promise<void> {
     if (native) return call("setProxyRole", { role });
     return preview.ai.saveProxyRole(role);

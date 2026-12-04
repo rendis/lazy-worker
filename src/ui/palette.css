@@ -62,11 +62,11 @@
   --dial-top: #f4efe6;
   --dial-bottom: #ddd6ca;
   --power-depth: #c6c0b6;
-  --power-on-top: #2a8073;
-  --power-on-bottom: #17594f;
+  --power-on: #2a8073;
   --running-background: rgba(23, 89, 79, .13);
   --running-ink: #0f4c45;
   --running-border: #17594f;
+  --brand-claude: #c4643f;
   --focus: #2b2723;
   --paper: url("../assets/paper.svg");
 }
@@ -118,11 +118,11 @@
   --dial-top: #3a4256;
   --dial-bottom: #262d3e;
   --power-depth: #0d111b;
-  --power-on-top: #4fb3a0;
-  --power-on-bottom: #2a7f70;
+  --power-on: #4fb3a0;
   --running-background: rgba(143, 211, 193, .16);
   --running-ink: #c9f0e6;
   --running-border: #6fc2ae;
+  --brand-claude: #d97757;
   --focus: #f2f4f9;
   /* Paper grain only shows on light glass. */
   --paper: none;

@@ -57,7 +57,10 @@ export function tlsView(ctx: ProxyContext, device: string): { state: "none" | "c
   if (check === "checking") return { state: "checking", text: ctx.host.translate("tlsChecking") };
   const inspected = check.hosts.find(entry => entry.state === "untrustedIssuer");
   if (inspected?.state === "untrustedIssuer") {
-    return { state: "inspected", text: ctx.host.translate("tlsInspected").replace("{issuer}", () => issuerText(ctx, inspected.issuer)) };
+    return {
+      state: "inspected",
+      text: ctx.host.translate("tlsInspected").replace("{device}", () => deviceName(ctx, device.replace(/^hub:/, ""))).replace("{issuer}", () => issuerText(ctx, inspected.issuer)),
+    };
   }
   const issuers = [...new Set(check.hosts.flatMap(entry => entry.state === "verified" ? [issuerText(ctx, entry.issuer)] : []))];
   if (issuers.length > 0) return { state: "verified", text: ctx.host.translate("tlsVerified").replace("{issuer}", () => issuers.join("; ")) };

@@ -270,7 +270,8 @@ impl Default for Preferences {
             schedule: Schedule::default(),
             activity_awake: ActivityAwake::default(),
             quick_start: QuickStart::default(),
-            start_tools_on_launch: false,
+            // On: nothing starts until the person marks a tool, and then it starts with the app as they expect.
+            start_tools_on_launch: true,
             caffeinate: CaffeinateSettings::default(),
             hide_while_sharing: true,
             proxy: ProxySettings::default(),
@@ -466,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn existing_preferences_load_with_quick_start_disabled() {
+    fn existing_preferences_load_with_no_tool_marked() {
         let preferences: Preferences =
             serde_json::from_str(r#"{"theme":"dark","duration":"minutes30"}"#).unwrap();
         assert!(matches!(preferences.theme, Theme::Dark));
@@ -476,7 +477,8 @@ mod tests {
         assert!(!preferences.quick_start.proxy);
         assert!(!preferences.quick_start.meetings);
         assert_eq!(preferences.meetings, crate::meetings::Settings::default());
-        assert!(!preferences.start_tools_on_launch);
+        // A saved file always holds the switch, so only a new installation takes this default.
+        assert!(preferences.start_tools_on_launch);
         assert_eq!(preferences.caffeinate.run.seconds, 1800);
     }
 
