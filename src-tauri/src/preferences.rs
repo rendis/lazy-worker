@@ -109,6 +109,15 @@ pub enum Theme {
     Dark,
 }
 
+/// Which releases this device installs. Stable is the default; Beta also gets the versions that are still tested.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
 /// How long Activity ran before it had a Run for choice. Read once, then saved as `activityRun`.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -242,6 +251,8 @@ pub struct Preferences {
     pub last_used: LastUsed,
     /// The version whose changes the user has seen.
     pub seen_version: Option<String>,
+    /// Which releases the updater installs. Only the person at this device chooses it.
+    pub update_channel: UpdateChannel,
     /// The provider servers of this Mac. Their keys are in the Keychain, never here.
     #[cfg(unix)]
     pub providers: Vec<crate::providers::ProviderServer>,
@@ -268,6 +279,7 @@ impl Default for Preferences {
             pinned: Vec::new(),
             last_used: LastUsed::default(),
             seen_version: None,
+            update_channel: UpdateChannel::Stable,
             #[cfg(unix)]
             providers: Vec::new(),
             notifications: NotificationSettings::default(),
@@ -301,13 +313,33 @@ impl Preferences {
 pub fn load(path: &Path) -> Result<Preferences, Box<dyn std::error::Error>> {
     match fs::read(path) {
         Ok(data) => {
-            let mut preferences: Preferences = serde_json::from_slice(&data)?;
+            let mut preferences = read_tolerant(&data)?;
             preferences.migrate();
             Ok(preferences)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(error) => Err(error.into()),
     }
+}
+
+/// Reads the preferences, also those that a newer version wrote, such as a beta before a return to the stable version.
+/// A part that this version cannot read (a field or a value it does not know yet) takes its default, and the rest stays,
+/// so the app always starts. Only a file that is not JSON at all is refused.
+fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
+    if let Ok(preferences) = serde_json::from_slice(data) {
+        return Ok(preferences);
+    }
+    let serde_json::Value::Object(saved) = serde_json::from_slice(data)? else {
+        return Ok(Preferences::default());
+    };
+    let mut kept = serde_json::Map::new();
+    for (key, value) in saved {
+        kept.insert(key.clone(), value);
+        if serde_json::from_value::<Preferences>(serde_json::Value::Object(kept.clone())).is_err() {
+            kept.remove(&key);
+        }
+    }
+    serde_json::from_value(serde_json::Value::Object(kept))
 }
 
 /// Makes the app's own folder when it is missing and closes it to other users, and closes the
@@ -396,6 +428,7 @@ mod tests {
     #[test]
     fn appearance_and_language_default_to_system_independently() {
         let defaults: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.update_channel, UpdateChannel::Stable);
         assert!(matches!(defaults.theme, Theme::System));
         assert!(matches!(defaults.language, Language::System));
 
@@ -535,5 +568,18 @@ mod tests {
         assert!(schedule.contains(time(5, 59)));
         assert!(!schedule.contains(time(6, 0)));
         assert!(!schedule.contains(time(12, 0)));
+    }
+
+    #[test]
+    fn preferences_of_a_newer_version_keep_what_this_one_reads() {
+        // A beta wrote a theme this version does not know and a field inside Meetings that it refuses: those parts take
+        // their defaults, and everything else stays.
+        let newer = br#"{"language":"es","theme":"sepia","updateChannel":"beta","meetings":{"someNewSetting":1},"futureField":true}"#;
+        let read = read_tolerant(newer).unwrap();
+        assert!(matches!(read.language, Language::Es));
+        assert!(matches!(read.theme, Theme::System));
+        assert_eq!(read.update_channel, UpdateChannel::Beta);
+        assert!(read_tolerant(b"not json").is_err());
+        assert!(read_tolerant(b"[1]").is_ok());
     }
 }

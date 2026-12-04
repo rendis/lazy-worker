@@ -128,7 +128,7 @@ const activityWarning = document.querySelector<HTMLButtonElement>('[data-permiss
 const sharingWarning = document.querySelector<HTMLButtonElement>('[data-permission-warning="hideWhileSharing"]')!;
 type FeedbackTarget = ToolId | "tools" | "settings" | "devices";
 type FeedbackLine = { message: Message; tool?: ToolId };
-type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications";
+type PreferenceChoice = "activityAwake" | "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "seenVersion" | "notifications" | "updateChannel";
 type PreferenceChange = {
   key: PreferenceChoice | ToolId | "proxySettings" | "meetingsSettings" | "activityRun" | "schedule";
   apply: (current: Preferences) => Preferences;
@@ -189,7 +189,11 @@ const settings = mountSettings({
   loaded: () => loaded,
   accessibility: () => accessibility,
   accessibilityOpening: () => accessibilityOpening,
-  change: (key, apply) => updatePreference("settings", { key, apply }),
+  change: (key, apply) => {
+    updatePreference("settings", { key, apply });
+    // The other channel may hold another version, so look once the choice is saved.
+    if (key === "updateChannel") void queue.then(() => updates.check());
+  },
   errorMessage: (error, fallback) => errorMessage(error, fallback),
   fail(message) {
     feedback.settings = message;
@@ -303,6 +307,7 @@ const updates = mountUpdateNotice({
   moveFocus: () => activeView().querySelector("h1")?.focus({ preventScroll: true }),
   held: () => onboarding.isOpen(),
   showWaiting: waiting => settings.pending("about", waiting ? translate("updates") : ""),
+  chooseStable: () => updateChoice("settings", "updateChannel", "stable"),
 });
 
 function quickStartHint(): string {
@@ -807,6 +812,7 @@ async function save(next: Preferences): Promise<void> {
       done: saved => ({ ...saved, meetings: next.meetings }),
     },
     choice("seenVersion", desktop.saveSeenVersion),
+    choice("updateChannel", desktop.saveUpdateChannel),
     choice("notifications", desktop.saveNotifications),
     proxyPart("role", desktop.saveProxyRole),
     proxyPart("port", desktop.saveProxyPort),
@@ -1205,7 +1211,7 @@ async function initialize(): Promise<void> {
   }
   // The panel stays hidden until here, so a new installation never shows the tools before the setup guide.
   showWorkspace();
-  if (!remote) void updates.start();
+  if (!remote) void updates.start(runningVersion);
   await refreshStatus();
   refreshPermissions();
   window.setInterval(() => { void refreshStatus(); }, 1000);

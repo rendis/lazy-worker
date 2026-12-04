@@ -753,6 +753,20 @@ fn only_the_person_here_opens_a_link() {
 }
 
 #[test]
+fn only_the_person_here_chooses_betas_or_goes_back_to_stable() {
+    let preferences = Preferences::default();
+    let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+    for value in [json!({"command": "setUpdateChannel", "args": {"channel": "beta"}}), json!({"command": "returnToStable"})] {
+        let change = request(value);
+        assert!(!change.is_read());
+        for origin in [NONE, CONTROL, ACTIONS, all] {
+            assert_eq!(allowed(origin, &change, &preferences), Err("localOnly"));
+        }
+        assert_eq!(allowed(Origin::Local, &change, &preferences), Ok(()));
+    }
+}
+
+#[test]
 fn copied_lines_are_the_person_here_only() {
     let preferences = Preferences::default();
     for (value, read) in [

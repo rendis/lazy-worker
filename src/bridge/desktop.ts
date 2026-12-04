@@ -6,7 +6,7 @@ import { type Language } from "../i18n/messages";
 import {
   type ActionDraft, type ActionRun, type ActionSchedule, type ActivityAccessibility, type ActivityAwake, type AppNotification,
   type CaffeinateSettings, type CommandLine, type CopiedLine, type DevicesOverview, type DiscoveredDevice, type HubShare,
-  type HubShareList, type LidMode, type LidStatus, type LinkStreams, type LostLaunch, type MailboxConversation, type MailboxParty, type MailboxPasted,
+  type HubShareList, type LidMode, type LidStatus, type LinkStreams, type LostLaunch, type MailboxConversation, type MailboxParty, type MailboxPasted, type UpdateChannel,
   type MailboxSummary, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFilter, type MeetingFolder,
   type MeetingLibrary, type MeetingModel, type MeetingModelKind, type MeetingPlan, type MeetingPlanFlow, type MeetingRole,
   type MeetingVoice, type MeetingVoices, type MeetingsSettings, type MeetingsState, type NotificationPermission, type NotificationSettings,
@@ -358,6 +358,15 @@ export const desktop = {
   async saveSeenVersion(version: string | null): Promise<void> {
     if (native) return call("setSeenVersion", { version });
     return preview.preferences.saveSeenVersion(version);
+  },
+  async saveUpdateChannel(channel: UpdateChannel): Promise<void> {
+    if (native) return call("setUpdateChannel", { channel });
+    return preview.preferences.saveUpdateChannel(channel);
+  },
+  /** Sets the channel to Stable, installs the newest stable release over the running beta, and restarts. */
+  async returnToStable(): Promise<void> {
+    if (native) return call("returnToStable");
+    throw "updateNoStable";
   },
   async saveProxyRole(role: ProxySettings["role"]): Promise<void> {
     if (native) return call("setProxyRole", { role });

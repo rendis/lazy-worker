@@ -453,6 +453,26 @@
               </div>
               <div class="settings-row" data-local-only>
                 <div class="settings-text">
+                  <p class="settings-title" id="update-channel-label"><i data-lucide="tag"></i><span data-text="updateChannel">Kind of updates</span></p>
+                  <p class="settings-switch-description" id="update-channel-note"></p>
+                </div>
+                <div data-ui="segments" data-ui-name="update-channel" data-ui-icons role="group" aria-labelledby="update-channel-label">
+                  <span data-ui-choice data-ui-value="stable" data-ui-icon="shield-check" data-ui-words="updateChannelStable" aria-pressed="true"></span>
+                  <span data-ui-choice data-ui-value="beta" data-ui-icon="flask-conical" data-ui-words="updateChannelBeta"></span>
+                </div>
+              </div>
+              <!-- Only while a beta runs: the way back to the newest stable version, asked in place. -->
+              <div class="settings-row" id="return-stable-row" data-local-only hidden>
+                <div class="settings-text">
+                  <p class="settings-title"><i data-lucide="rotate-ccw"></i><span data-text="returnToStableTitle">This is a beta</span></p>
+                  <p class="settings-switch-description" id="return-stable-note" role="status" data-text="returnToStableNote">Go back to the newest stable version whenever you like. Your data stays.</p>
+                </div>
+                <span class="settings-update-action" id="return-stable-action">
+                  <span data-ui="actionButton" data-ui-tone="secondary" id="return-stable" data-ui-words="returnToStable"></span>
+                </span>
+              </div>
+              <div class="settings-row" data-local-only>
+                <div class="settings-text">
                   <p class="settings-title"><i data-lucide="sparkles"></i><span data-text="whatsNew">What’s new</span></p>
                   <p class="settings-switch-description" data-text="whatsNewDescription">The changes of each version, in plain words.</p>
                 </div>

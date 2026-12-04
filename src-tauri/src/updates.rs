@@ -6,8 +6,15 @@ use std::{
 
 use serde::Serialize;
 
-use tauri::{async_runtime, AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri::{async_runtime, AppHandle, Emitter, Manager, Url};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
+
+use crate::preferences::UpdateChannel;
+
+/// The manifest of the beta channel: the newest of the betas and the stable releases. The release command keeps it in
+/// the release `channel-beta`, which holds nothing else. The stable channel reads the configured endpoint, the latest
+/// release, which GitHub never sets to a prerelease.
+const BETA_ENDPOINT: &str = "https://github.com/rendis/lazy-worker/releases/download/channel-beta/latest.json";
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 // A failed check, such as one made while offline, is repeated sooner.
@@ -51,13 +58,32 @@ pub fn start(app: &AppHandle) {
     });
 }
 
+/// The channel that the person at this device chose.
+fn channel(app: &AppHandle) -> UpdateChannel {
+    app.try_state::<crate::Controller>()
+        .and_then(|controller| controller.lock().ok().map(|tools| tools.activity.preferences().update_channel))
+        .unwrap_or_default()
+}
+
+/// The updater of a channel. Each installs only what the configured key signed.
+fn updater(app: &AppHandle, channel: UpdateChannel) -> tauri_plugin_updater::Result<Updater> {
+    let builder = app.updater_builder().timeout(Duration::from_secs(30));
+    match channel {
+        UpdateChannel::Stable => builder.build(),
+        UpdateChannel::Beta => {
+            let endpoint = Url::parse(BETA_ENDPOINT).map_err(|_| tauri_plugin_updater::Error::EmptyEndpoints)?;
+            builder.endpoints(vec![endpoint])?.build()
+        }
+    }
+}
+
+/// Whether the running version is a beta (`1.1.0-beta.1`).
+fn running_beta(app: &AppHandle) -> bool {
+    !app.package_info().version.pre.is_empty()
+}
+
 async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
-    let available = app
-        .updater_builder()
-        .timeout(Duration::from_secs(30))
-        .build()?
-        .check()
-        .await?;
+    let available = updater(app, channel(app))?.check().await?;
 
     let state = app.state::<Mutex<Updates>>();
     let changed = if let Ok(mut state) = state.lock() {
@@ -132,6 +158,52 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
         return Err("updateFailed");
     }
 
+    crate::remember_running(&app);
+    app.request_restart();
+    Ok(())
+}
+
+/// Installs the newest stable release over the beta that runs, then restarts. The caller has set the channel to
+/// Stable first, so the beta never comes back by itself. Data that the beta wrote stays readable: a beta only writes what
+/// the last stable release reads (AGENTS.md), and the preferences take a default for a part they cannot read.
+pub async fn return_to_stable(app: AppHandle) -> Result<(), &'static str> {
+    if !running_beta(&app) {
+        return Err("updateNotBeta");
+    }
+    let state = app.state::<Mutex<Updates>>();
+    {
+        let mut state = state.lock().map_err(|_| "updateFailed")?;
+        if state.installing {
+            return Err("updateFailed");
+        }
+        state.installing = true;
+    }
+    let found = async {
+        app.updater_builder()
+            .timeout(Duration::from_secs(30))
+            // The stable release is older than the beta it replaces, so any other version counts.
+            .version_comparator(|current, remote| remote.version != current)
+            .build()
+            .map_err(|_| "updateCheckFailed")?
+            .check()
+            .await
+            .map_err(|_| "updateCheckFailed")?
+            .ok_or("updateNoStable")
+    }
+    .await;
+    let installed = match found {
+        Ok(mut update) => {
+            update.timeout = Some(Duration::from_secs(5 * 60));
+            update.download_and_install(|_, _| {}, || {}).await.map_err(|_| "updateFailed")
+        }
+        Err(code) => Err(code),
+    };
+    if let Err(code) = installed {
+        if let Ok(mut state) = state.lock() {
+            state.installing = false;
+        }
+        return Err(code);
+    }
     crate::remember_running(&app);
     app.request_restart();
     Ok(())

@@ -1,13 +1,14 @@
 import {
   desktop, type ActivityAccessibility, type NotificationMode, type NotificationPermission, type Preferences, type SoundName, type Theme,
+  type UpdateChannel,
 } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { setAttribute, setCollapse, setDisabled, setText } from "../ui/dom";
-import { setHidden } from "../ui/motion";
+import { fadeText, setHidden } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 
 /** The settings of the page that this view saves. */
-type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications";
+type SettingsKey = "language" | "theme" | "hideWhileSharing" | "startToolsOnLaunch" | "notifications" | "updateChannel";
 type SettingsSection = "notifications" | "privacy" | "about";
 
 /** What the frame gives Settings: the words, the settings, the permission, and the notice of the view. */
@@ -62,6 +63,8 @@ export function mountSettings(host: SettingsHost) {
   const hideWhileSharing = element<HTMLInputElement>("hide-while-sharing");
   const languageButtons = document.querySelectorAll<HTMLButtonElement>("[data-language]");
   const themeButtons = document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]");
+  const channelButtons = document.querySelectorAll<HTMLButtonElement>("[data-update-channel]");
+  const channelNote = element("update-channel-note");
   const notificationModeButtons = document.querySelectorAll<HTMLButtonElement>("[data-notification-mode]");
   const soundNameButtons = document.querySelectorAll<HTMLButtonElement>("[data-sound-name]");
   const notificationSound = element<HTMLInputElement>("notification-sound");
@@ -118,6 +121,15 @@ export function mountSettings(host: SettingsHost) {
       });
     }
     draw(Number.isFinite(current) ? Math.round(current * 100) : Number(glassLevels[0]?.value ?? 76));
+  }
+
+  let runningVersion = "";
+  /** What the chosen channel means. Stable on a beta says that the beta stays until a newer stable comes. */
+  function renderChannelNote(): void {
+    const channel = host.preferences().updateChannel;
+    const key: Message = channel === "beta" ? "updateChannelBetaNote"
+      : runningVersion.includes("-") ? "updateChannelStableOnBeta" : "updateChannelStableNote";
+    fadeText(channelNote, host.translate(key));
   }
 
   function choose<Key extends SettingsKey>(key: Key, value: Preferences[Key]): void {
@@ -192,6 +204,9 @@ export function mountSettings(host: SettingsHost) {
   themeButtons.forEach(button => button.addEventListener("click", () => {
     choose("theme", button.dataset.themeChoice as Theme);
   }));
+  channelButtons.forEach(button => button.addEventListener("click", () => {
+    choose("updateChannel", button.dataset.updateChannel as UpdateChannel);
+  }));
   notificationPermissionAction.addEventListener("click", () => {
     const blocked = notificationPermissionState === "denied";
     const action = blocked ? desktop.openNotificationSettings() : desktop.requestNotificationPermission();
@@ -240,8 +255,10 @@ export function mountSettings(host: SettingsHost) {
     pending,
     /** The version that the About section shows. */
     setVersion(version: string): void {
+      runningVersion = version;
       setText(element("app-version"), version);
       setHidden(element("settings-version"), false);
+      renderChannelNote();
     },
     /** Reads what only the system knows, when the view opens or the window comes back. */
     refresh(): void {
@@ -271,6 +288,12 @@ export function mountSettings(host: SettingsHost) {
         setCollapse(notificationSoundSection, mode !== "off");
         renderNotificationPermission();
       }
+      if (previous?.updateChannel !== preferences.updateChannel || previous?.language !== preferences.language) {
+        for (const button of channelButtons) {
+          setAttribute(button, "aria-pressed", String(button.dataset.updateChannel === preferences.updateChannel));
+        }
+        renderChannelNote();
+      }
       if (previous?.language !== preferences.language) {
         for (const button of languageButtons) {
           setAttribute(button, "aria-pressed", String(button.dataset.language === preferences.language));
@@ -283,7 +306,7 @@ export function mountSettings(host: SettingsHost) {
       const loaded = host.loaded();
       startToolsOnLaunch.checked = preferences.startToolsOnLaunch;
       setDisabled(startToolsOnLaunch, !loaded);
-      for (const button of [...languageButtons, ...themeButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
+      for (const button of [...languageButtons, ...themeButtons, ...channelButtons, ...notificationModeButtons]) setDisabled(button, !loaded);
       // With the sound off, its choices keep their place and turn off.
       const soundOff = !loaded || !preferences.notifications.sound;
       for (const button of soundNameButtons) setDisabled(button, soundOff);

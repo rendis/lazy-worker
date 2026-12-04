@@ -256,6 +256,8 @@ export type Preferences = {
   lastUsed: Record<ToolId, number | null>;
   /** The version whose changes the user has seen. `null` until the setup or What’s new closes. */
   seenVersion: string | null;
+  /** Which releases the updater installs. Only the person at this device chooses it. */
+  updateChannel: UpdateChannel;
   /** The provider servers of this Mac. A remote device gets only their id, name, template, icon, and port. */
   providers: ProviderServer[];
   /** Where the app tells the person about something new. */
@@ -409,6 +411,8 @@ export type ActivityAccessibility = "granted" | "required" | "unsupported" | "un
 
 export type DeviceKind = "laptop" | "desktop";
 /** The other side of a mailbox conversation: a device that this one controls, or one that controls this one. */
+/** Stable installs tested releases only; Beta also the betas, which bring new features first. */
+export type UpdateChannel = "stable" | "beta";
 export type MailboxParty = { device: string } | { peer: string };
 /** What a paste sent from the pasteboard: copied files and folders, a picture as a PNG file, or nothing. */
 export type MailboxPasted = { sent: "files" | "image" | "none"; count: number };
@@ -626,6 +630,7 @@ export const defaults: Preferences = {
   pinned: [],
   lastUsed: { activity: null, caffeinate: null, proxy: null, meetings: null },
   seenVersion: null,
+  updateChannel: "stable",
   providers: [],
   notifications: { mode: "system", sound: true, soundName: "pop" },
   caffeinate: {
