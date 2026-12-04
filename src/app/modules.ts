@@ -30,7 +30,7 @@ type Tool = {
    * Sidebar entry, when the module sits under a broader section. The modules of one section share one sidebar
    * entry, and a tab bar above each of them leads to the others.
    */
-  section?: { id: string; title: Message };
+  section?: { id: string; title: Message; /** Its sidebar icon, apart from the icons of its modules. */ icon: string };
   /** The name of its row in Inicio, when it differs from the title of its view. */
   row?: { title: Message };
   /** Each server of the module shows its own time on its card, so its header shows none. */
@@ -53,19 +53,19 @@ export const tools: readonly Tool[] = [
   {
     id: "caffeinate", title: "caffeinate", description: "caffeinateDescription", note: "homeNoteCaffeinate", icon: "coffee",
     help: { text: "caffeinateExplanation", clip: { video: caffeinateClip, poster: caffeinatePoster, label: "caffeinateClip" } },
-    section: { id: "awake", title: "awake" },
+    section: { id: "awake", title: "awake", icon: "sun" },
     view: "activity",
   },
   {
     id: "activity", title: "activity", description: "activityDescription", note: "homeNoteActivity", icon: "activity",
     help: { text: "activityExplanation", clip: { video: activityClip, poster: activityPoster, label: "activityClip" } },
-    section: { id: "awake", title: "awake" },
+    section: { id: "awake", title: "awake", icon: "sun" },
     view: "activity",
   },
   {
     id: "proxy", title: "proxy", description: "proxyDescription", note: "homeNoteProxy", icon: "sparkles",
     help: { text: "proxyExplanation", clip: { video: proxyClip, poster: proxyPoster, label: "proxyClip" } },
-    section: { id: "ai", title: "ai" },
+    section: { id: "ai", title: "ai", icon: "sparkles" },
     row: { title: "ai" },
     serverTimers: true,
   },
@@ -215,8 +215,9 @@ function mountTool(tool: Tool, navigation: HTMLElement, list: HTMLElement): void
     link.dataset.view = tool.id;
     link.dataset.sectionTools = tool.id;
     if (tool.section) link.dataset.section = tool.section.id;
-    // A section shows the icon of its first module, so a module has one icon everywhere (`Tool.icon`).
-    link.querySelector("i")!.dataset.lucide = tool.section ? tools.find(other => other.section?.id === tool.section!.id)!.icon : tool.icon;
+    // A section has its own icon, so the sidebar never repeats the icon of a card under it; a module keeps
+    // `Tool.icon` everywhere else.
+    link.querySelector("i")!.dataset.lucide = tool.section?.icon ?? tool.icon;
     label(link.querySelector("span")!, tool.section?.title ?? tool.title);
     navigation.append(link);
   }

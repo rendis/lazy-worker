@@ -53,25 +53,16 @@ pub(super) async fn run(
             #[cfg(not(target_os = "macos"))]
             Err("unsupported")
         }
-        request @ (Request::RestartToUpdate | Request::ReturnToStable) => {
-            let back = matches!(request, Request::ReturnToStable);
-            if back {
-                // Stable first, so a failed download leaves no beta to come back, and the next look is at Stable.
-                update(app, controller, |p| p.update_channel = crate::preferences::UpdateChannel::Stable)?;
-            }
+        Request::RestartToUpdate => {
             #[cfg(target_os = "macos")]
-            return if back {
-                crate::updates::return_to_stable(app.clone()).await
-            } else {
-                crate::updates::restart_to_update(app.clone()).await
-            }
-            .map(|()| Value::Null);
+            return crate::updates::restart_to_update(app.clone()).await.map(|()| Value::Null);
             #[cfg(not(target_os = "macos"))]
             Err("unsupported")
         }
         Request::SetLanguage { language } => update(app, controller, |p| p.language = language),
         Request::SetTheme { theme } => update(app, controller, |p| p.theme = theme),
-        // The page looks for an update of the new channel at once, through `CheckForUpdate`.
+        // The page looks for an update of the new channel at once, through `CheckForUpdate`: on Stable a beta then
+        // finds the stable version to go back to.
         Request::SetUpdateChannel { channel } => update(app, controller, |p| p.update_channel = channel),
         Request::SetSeenVersion { version } => {
             update(app, controller, |p| p.seen_version = version)

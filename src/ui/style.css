@@ -664,12 +664,11 @@ h1:focus { outline: none; }
   transform: translateY(var(--power-face-offset));
   transition: transform var(--power-release);
 }
+/* On, the face stays the color of the dial and sinks in; only its edge and its glyph turn teal, so a row with a green
+   Quick start beside it does not read as one block of green. */
 .power[aria-checked="true"] {
-  --power-face-top: var(--power-on-top);
-  --power-face-bottom: var(--power-on-bottom);
   --power-face-border: var(--running-border);
-  /* The ink of the accent, which reads on its teal face in both themes. */
-  color: var(--accent-ink);
+  color: var(--power-on);
 }
 .power:is([aria-checked="true"], [data-press-held], [data-press-feedback], :enabled:not([aria-disabled="true"]):active) {
   --power-face-offset: 2px;
@@ -2863,17 +2862,15 @@ label.settings-title { cursor: pointer; }
 .awake-card-name h2 { margin: 0; font-family: var(--font-serif); font-size: 20px; font-weight: 500; letter-spacing: -.01em; }
 .awake-card-name p { margin: 2px 0 0; color: var(--secondary); font-size: var(--text-s); }
 .awake-card-head .module-actions { gap: 12px; }
-.awake-hero { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 20px; padding-block: 4px 6px; }
-.awake-ring { position: relative; display: grid; place-items: center; width: 104px; height: 104px; pointer-events: none; }
-.awake-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.awake-ring circle { fill: none; stroke-width: 7; stroke-linecap: round; }
-.awake-ring-track { stroke: var(--line); }
-.awake-ring-arc { stroke: var(--accent-hover); stroke-dasharray: 0 100; transition: stroke-dasharray 1s var(--selection-easing); }
-.awake-ring-time { margin-top: 4px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.awake-ring-word { margin-top: -26px; color: var(--secondary); font-size: var(--text-xs); }
-.awake-ring[data-mode="off"] .awake-ring-time { color: var(--secondary); }
-.awake-ring[data-mode="off"] .awake-ring-arc { opacity: 0; }
 /* The edge of a card ends its last row: no hairline under it. Closed, Advanced is the last row; open, its last row is. */
 .awake-card > .setting-row:last-child, #caffeinate-advanced > div > :last-child { border-bottom-color: transparent; }
 #caffeinate-advanced-toggle { transition: border-color var(--motion-fast) ease; }
 #caffeinate-advanced-toggle[aria-expanded="false"] { border-bottom-color: transparent; }
+
+/* Settings › About. Check for updates is an icon whose arrows turn while it looks. */
+.update-check[aria-busy] .lucide { animation: spin .9s linear infinite; }
+/* What's new: the whole row opens the changes in place, its chevron at the end. */
+.whats-new-row { width: 100%; padding-inline: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.whats-new-row > .disclosure-chevron { color: var(--secondary); }
+.changelog-inline { padding: 2px 2px 10px; overflow: visible; }
+

@@ -208,8 +208,6 @@ pub enum Request {
     RestartToUpdate,
     /// Chooses which releases the updater installs. Only the person at this device chooses it.
     SetUpdateChannel { channel: crate::preferences::UpdateChannel },
-    /// Installs the newest stable release over a beta, and sets the channel to Stable.
-    ReturnToStable,
     SetLanguage { language: Language },
     SetTheme { theme: Theme },
     /// How long Activity runs. Process mode takes a PID: another device cannot list the programs here, as in Caffeinate.
@@ -778,9 +776,8 @@ impl Request {
             | Self::CopyMeetingText { .. }
             // Only the person at this device opens a link, in the browser of this Mac.
             | Self::OpenLink { .. }
-            // Only the person at this device chooses betas, or goes back to a stable version.
+            // Only the person at this device chooses betas, or Stable, which also takes a beta back.
             | Self::SetUpdateChannel { .. }
-            | Self::ReturnToStable
             // It shows a window of this Mac. No device may do that.
             | Self::WindowReady
             | Self::CheckDevice { .. }
@@ -970,7 +967,6 @@ impl Request {
             Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetUpdateChannel { .. }
-            | Self::ReturnToStable
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetActivityRun { .. }
@@ -1194,7 +1190,6 @@ impl Request {
             | Self::CheckForUpdate
             | Self::RestartToUpdate
             | Self::SetUpdateChannel { .. }
-            | Self::ReturnToStable
             | Self::SetLanguage { .. }
             | Self::SetTheme { .. }
             | Self::SetActivityRun { .. }
@@ -1745,7 +1740,6 @@ async fn run(
             | Request::GetUpdateStatus
             | Request::GetViewer
             | Request::RestartToUpdate
-            | Request::ReturnToStable
             | Request::SetLanguage { .. }
             | Request::SetLoginLaunch { .. }
             | Request::SetSeenVersion { .. }

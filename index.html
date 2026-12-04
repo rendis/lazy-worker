@@ -144,16 +144,7 @@
                 </div>
               </div>
               <form id="caffeinate-form">
-              <!-- The ring stands beside How long, so the rows under it keep their full width. -->
-              <div class="awake-hero">
-                <!-- How long it stays awake: the time left of a timer, or how long it has been on. -->
-                <div class="awake-ring" data-tool-ring="caffeinate" data-mode="off" aria-hidden="true">
-                  <svg viewBox="0 0 100 100"><circle class="awake-ring-track" cx="50" cy="50" r="44"></circle><circle class="awake-ring-arc" cx="50" cy="50" r="44" pathLength="100"></circle></svg>
-                  <span class="awake-ring-time"></span>
-                  <span class="awake-ring-word"></span>
-                </div>
                 <div id="caffeinate-run-for"></div>
-              </div>
 
                 <div data-ui="settingRow" data-ui-icon="plug-zap" data-ui-words="caffeinatePower" data-ui-label-id="caffeinate-power-label" data-ui-info="caffeinatePowerHelp">
                   <div data-ui="segments" data-ui-name="caffeinate-power" data-ui-radio="caffeinate-power" data-ui-icons class="caffeinate-power-modes" aria-labelledby="caffeinate-power-label" data-selection="charger">
@@ -447,7 +438,7 @@
                 </div>
                 <!-- One action at the end: Check for updates, or Restart to update while one waits. -->
                 <span class="settings-update-action">
-                  <span data-local-only><span data-ui="actionButton" data-ui-tone="secondary" id="update-check" hidden data-ui-words="checkForUpdates"></span></span>
+                  <span data-local-only><span data-ui="iconButton" id="update-check" class="update-check" hidden data-ui-icon="refresh-cw" data-ui-tip data-label="checkForUpdates"></span></span>
                   <span data-ui="actionButton" id="settings-update-restart" hidden data-ui-words="restartToUpdate" aria-describedby="settings-update-description"></span>
                 </span>
               </div>
@@ -461,23 +452,8 @@
                   <span data-ui-choice data-ui-value="beta" data-ui-icon="flask-conical" data-ui-words="updateChannelBeta"></span>
                 </div>
               </div>
-              <!-- Only while a beta runs: the way back to the newest stable version, asked in place. -->
-              <div class="settings-row" id="return-stable-row" data-local-only hidden>
-                <div class="settings-text">
-                  <p class="settings-title"><i data-lucide="rotate-ccw"></i><span data-text="returnToStableTitle">This is a beta</span></p>
-                  <p class="settings-switch-description" id="return-stable-note" role="status" data-text="returnToStableNote">Go back to the newest stable version whenever you like. Your data stays.</p>
-                </div>
-                <span class="settings-update-action" id="return-stable-action">
-                  <span data-ui="actionButton" data-ui-tone="secondary" id="return-stable" data-ui-words="returnToStable"></span>
-                </span>
-              </div>
-              <div class="settings-row" data-local-only>
-                <div class="settings-text">
-                  <p class="settings-title"><i data-lucide="sparkles"></i><span data-text="whatsNew">What’s new</span></p>
-                  <p class="settings-switch-description" data-text="whatsNewDescription">The changes of each version, in plain words.</p>
-                </div>
-                <span data-ui="actionButton" data-ui-tone="secondary" id="changelog-open" data-ui-words="seeChanges"></span>
-              </div>
+              <!-- What's new opens in place (`mountInlineChangelog` in src/app/changelog.ts). -->
+              <div id="whats-new"></div>
             </div>
           </div>
         </div>

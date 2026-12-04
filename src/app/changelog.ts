@@ -3,6 +3,7 @@ import type { ToolId } from "./modules";
 import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
+import { collapse, disclosureTrigger, h, icon, mountDisclosure } from "../ui/dom";
 import { isNews } from "./versions";
 
 // The changes of each release, newest first. A release adds its entry here.
@@ -40,6 +41,39 @@ export function releasesSince(seen: string | null, current: string): Release[] {
   return releases.filter(({ version }) => isNews(version, seen, current));
 }
 
+/** The sections of `shown`, newest first, with a link to the tool a change adds. */
+function sections(shown: readonly Release[], locale: Language, translate: (message: Message) => string): HTMLElement[] {
+  return shown.map(release => {
+    const day = h("time", { dateTime: release.date }, formatDay(release.date, locale));
+    const changes = h("ul", {}, ...release.changes.map(change => h("li", {}, change[locale],
+      ...(change.tool ? [" ", textLink({ label: translate("changelogOpenTool"), attributes: { "data-open-tool": change.tool } })] : []))));
+    return h("section", {}, h("h3", {}, release.version, day), changes);
+  });
+}
+
+/**
+ * What's new in Settings > About: the row itself opens the changes of every version in place, with no button and no
+ * window. The window of `mountChangelog` stays for the news that an update brings.
+ */
+function mountInlineChangelog(slot: HTMLElement, translate: (message: Message) => string, language: () => Language) {
+  const list = h("div", { class: "changelog changelog-inline" });
+  const trigger = disclosureTrigger([
+    h("span", { class: "settings-text" },
+      h("span", { class: "settings-title" }, icon("sparkles"), h("span", { "data-text": "whatsNew" }, translate("whatsNew"))),
+      h("span", { class: "settings-switch-description", "data-text": "whatsNewDescription" }, translate("whatsNewDescription"))),
+  ], { class: "settings-row whats-new-row", chevron: "end", attributes: { "data-local-only": "" } });
+  const panel = collapse(list).root;
+  panel.setAttribute("data-local-only", "");
+  // A fold of the pane: no padding or hairline of its own while closed.
+  panel.classList.add("settings-fold");
+  slot.replaceWith(trigger, panel);
+  function render(): void {
+    list.replaceChildren(...sections(releases, language(), translate));
+  }
+  mountDisclosure(trigger, panel, open => { if (open) render(); });
+  return { render, list };
+}
+
 export function mountChangelog({ translate, language, onClose }: {
   translate: (message: Message) => string;
   language: () => Language;
@@ -50,36 +84,21 @@ export function mountChangelog({ translate, language, onClose }: {
   const close = document.querySelector<HTMLButtonElement>("#changelog-close")!;
   let shown: readonly Release[] = releases;
 
+  const inline = mountInlineChangelog(document.getElementById("whats-new")!, translate, language);
   function render(): void {
-    const locale = language();
-    list.replaceChildren(...shown.map(release => {
-      const section = document.createElement("section");
-      const heading = document.createElement("h3");
-      const day = document.createElement("time");
-      day.dateTime = release.date;
-      day.textContent = formatDay(release.date, locale);
-      heading.append(release.version, day);
-      const changes = document.createElement("ul");
-      for (const change of release.changes) {
-        const item = document.createElement("li");
-        item.append(change[locale]);
-        if (change.tool) {
-          item.append(" ", textLink({ label: translate("changelogOpenTool"), attributes: { "data-open-tool": change.tool } }));
-        }
-        changes.append(item);
-      }
-      section.append(heading, changes);
-      return section;
-    }));
+    list.replaceChildren(...sections(shown, language(), translate));
+    inline.render();
   }
 
   const dialog = mountWindow(overlay, close, { onClose });
-  list.addEventListener("click", event => {
-    const tool = (event.target as Element).closest<HTMLElement>("[data-open-tool]")?.dataset.openTool;
-    if (!tool) return;
-    dialog.close(false);
-    document.querySelector<HTMLButtonElement>(`[data-view="${tool}"]`)?.click();
-  });
+  for (const place of [list, inline.list]) {
+    place.addEventListener("click", event => {
+      const tool = (event.target as Element).closest<HTMLElement>("[data-open-tool]")?.dataset.openTool;
+      if (!tool) return;
+      if (dialog.isOpen()) dialog.close(false);
+      document.querySelector<HTMLButtonElement>(`[data-view="${tool}"]`)?.click();
+    });
+  }
 
   return {
     render,

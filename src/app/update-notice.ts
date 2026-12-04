@@ -1,9 +1,7 @@
 import { desktop, type UpdateStatus } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { age, type AgeUnit } from "../ui/time";
-import { durations, setHidden, swap, fadeText } from "../ui/motion";
-import { confirmInline } from "../ui/ui";
-import { h } from "../ui/dom";
+import { setHidden, swap } from "../ui/motion";
 
 // A panel that gets focus checks again when the last answer is older than this.
 const STALE_SECONDS = 15 * 60;
@@ -11,10 +9,8 @@ const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
 };
 
-export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, moveFocus, held, showWaiting, chooseStable }: {
+export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, moveFocus, held, showWaiting }: {
   translate: (message: Message) => string;
-  /** Shows Stable as the chosen channel, which going back to the stable version sets natively. */
-  chooseStable: () => void;
   /** True while the notice must wait, such as during the setup guide. */
   held: () => boolean;
   setNoticeOpen: (notice: HTMLElement, open: boolean) => void;
@@ -33,32 +29,12 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
   const later = document.querySelector<HTMLButtonElement>("#update-later")!;
   const checkButton = document.querySelector<HTMLButtonElement>("#update-check")!;
   const checkStatus = document.getElementById("update-check-status")!;
-  const returnRow = document.getElementById("return-stable-row")!;
-  const returnNote = document.getElementById("return-stable-note")!;
-  const returnAction = document.getElementById("return-stable-action")!;
-  const returnButton = document.querySelector<HTMLButtonElement>("#return-stable")!;
-  /** A swap shows the new part after the old one faded out, so the focus waits for it. */
-  const focusAfterSwap = (target: HTMLElement): void => {
-    window.setTimeout(() => target.focus({ preventScroll: true }), durations.fadeOut + 20);
-  };
-  const returnAsk = confirmInline({
-    // Words by key, so a change of language reaches them.
-    question: h("span", { "data-text": "returnToStableConfirm" }, translate("returnToStableConfirm")),
-    yes: h("span", { "data-text": "returnToStableYes" }, translate("returnToStableYes")),
-    hidden: true,
-    onYes: () => { void goBack(); },
-    // While it installs, nothing cancels it: the question stays with both answers off, and Escape does nothing.
-    onNo: () => {
-      if (returning) return;
-      swap([returnButton], [returnAsk.root]);
-      focusAfterSwap(returnButton);
-    },
-  });
-  returnAction.append(returnAsk.root);
-  let returning = false;
-  let runningBeta = false;
+  /** The words of a restart button, which say "go back" while the waiting version is the older stable one. */
+  const restartWords = [restart, settingsRestart].map(button => button.querySelector<HTMLElement>("[data-text]")!);
 
   let version: string | null = null;
+  /** The waiting version is older than the running beta: Stable was chosen, and this is the way back. */
+  let back = false;
   let deferred: string | null = null;
   let installing = false;
   let failed = false;
@@ -83,12 +59,14 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     }
     if (checkStatus.textContent !== status) checkStatus.textContent = status;
     checkButton.setAttribute("aria-disabled", String(checking || installing));
+    // The arrows turn while it looks.
+    checkButton.toggleAttribute("aria-busy", checking);
   }
 
   function render(): void {
     const open = version !== null && version !== deferred && !held();
     const status = installing ? translate("updateInstalling") : failed ? translate("updateFailed")
-      : version ? translate("updateAvailable").replace("{version}", version) : "";
+      : version ? translate(back ? "updateBack" : "updateAvailable").replace("{version}", version) : "";
     if ((!open && notice.contains(document.activeElement)) || (!version && document.activeElement === settingsRestart)) {
       moveFocus();
     }
@@ -107,17 +85,22 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     }
     const spoken = open || installing || failed ? status : "";
     if (announcement.textContent !== spoken) announcement.textContent = spoken;
-    // A stable version that waits is the way back already, through Restart to update, so the row goes.
-    const stableWaits = version !== null && !version.includes("-");
-    setHidden(returnRow, !desktop.macApp || !runningBeta || (stableWaits && !returning));
+    const restartKey: Message = back ? "restartToGoBack" : "restartToUpdate";
+    for (const node of restartWords) {
+      if (node.dataset.text !== restartKey) {
+        node.dataset.text = restartKey;
+        node.textContent = translate(restartKey);
+      }
+    }
     renderCheck();
   }
 
   function take(status: UpdateStatus): void {
     if (status.checked !== checked) checkFailed = false;
     checked = status.checked;
-    if (status.version === version) return;
+    if (status.version === version && status.back === back) return;
     version = status.version;
+    back = status.back;
     failed = false;
   }
 
@@ -146,33 +129,6 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     if (sinceCheck() > STALE_SECONDS) void check();
   }
 
-  /** Installs the newest stable release over the beta that runs. The app restarts when it worked. */
-  async function goBack(): Promise<void> {
-    if (returning || installing) return;
-    returning = true;
-    installing = true;
-    for (const button of [returnAsk.yes, returnAsk.no]) button.setAttribute("aria-disabled", "true");
-    returnRow.setAttribute("aria-busy", "true");
-    fadeText(returnNote, translate("updateInstalling"));
-    render();
-    // The app sets Stable first, whatever happens next, so the choice shows it at once.
-    chooseStable();
-    try {
-      await beforeRestart();
-      await desktop.returnToStable();
-    } catch (error) {
-      returning = false;
-      installing = false;
-      for (const button of [returnAsk.yes, returnAsk.no]) button.removeAttribute("aria-disabled");
-      returnRow.removeAttribute("aria-busy");
-      swap([returnButton], [returnAsk.root]);
-      focusAfterSwap(returnButton);
-      const known: Message[] = ["updateNotBeta", "updateNoStable", "updateCheckFailed"];
-      fadeText(returnNote, translate(known.includes(error as Message) ? error as Message : "updateFailed"));
-      render();
-    }
-  }
-
   async function apply(): Promise<void> {
     if (installing || version === null) return;
     installing = true;
@@ -189,13 +145,6 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     }
   }
 
-  returnButton.addEventListener("click", () => {
-    if (installing) return;
-    // A new try starts from the plain note, not from the last failure.
-    fadeText(returnNote, translate("returnToStableNote"));
-    swap([returnAsk.root], [returnButton]);
-    focusAfterSwap(returnAsk.no);
-  });
   restart.addEventListener("click", apply);
   settingsRestart.addEventListener("click", apply);
   checkButton.addEventListener("click", () => { void check(); });
@@ -212,9 +161,7 @@ export function mountUpdateNotice({ translate, setNoticeOpen, beforeRestart, mov
     refresh,
     /** Looks for an update now, as Check for updates does. */
     check,
-    /** `version` is the running one: a beta (`1.1.0-beta.1`) shows the way back to the stable version. */
-    async start(version?: string) {
-      runningBeta = version?.includes("-") === true;
+    async start() {
       render();
       await desktop.onAvailableUpdate(() => { void refresh(); }).catch(() => {});
       await refresh();

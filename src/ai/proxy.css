@@ -68,17 +68,8 @@
 .proxy-card-actions .proxy-card-open { grid-area: auto; }
 /* Reopen quits an app: it is outlined, and Open stays the one filled action. */
 
-/* Another app: a line of text after the cards, not a card of its own. */
-.proxy-add-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: var(--space-l) 2px 0;
-  padding: 4px 2px;
-  text-decoration: none;
-}
-.proxy-add-card .lucide { width: 16px; height: 16px; }
-.proxy-add-card:hover:enabled { color: var(--text); }
+/* Another app: an outlined button after the cards, with the box of every button and room above it. */
+.proxy-add-card { margin-top: 18px; }
 .proxy-add-card:disabled { opacity: .6; }
 
 /* With no service anywhere, a thin amber notice under the apps says how to get one. */
@@ -210,3 +201,14 @@
 .proxy-log-window header .header-divider { margin-inline: 2px; }
 .proxy-log-window header .header-divider + .icon-button { margin-inline-start: 0; }
 .proxy-app-card .tool-name .proxy-card-quick .lucide { width: 14px; height: 14px; color: var(--control-accent); }
+
+/* Apps de IA: a closed app keeps its mark quiet; an open one lights it up in its brand color, with a teal dot on its
+   line, whoever opened it. A mark with no color of its own (OpenAI) takes the ink of the words. */
+.proxy-app-card .tool-name .brand-icon { color: var(--secondary); transition: color var(--selection-duration) ease; }
+.proxy-app-card[data-running] .tool-name .brand-icon { color: var(--text); }
+.proxy-app-card[data-running] .tool-name .brand-icon[data-brand="claude"] { color: var(--brand-claude); }
+.proxy-app-card[data-running] { border-color: color-mix(in srgb, var(--running-border) 55%, var(--glass-edge)); }
+.proxy-card-status-tip[data-running]::before {
+  content: ""; flex: none; width: 7px; height: 7px; margin-inline: 3px 1px; border-radius: 50%; background: var(--control-accent);
+}
+.proxy-card-status-tip[data-running] .proxy-card-status { color: var(--text); }

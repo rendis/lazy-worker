@@ -92,7 +92,8 @@ export type ActivityAwake = "charger" | "always";
 /** `external` means the Mac already stays awake with its lid closed, and the app did not set that. */
 export type LidStatus = { supported: boolean; external: boolean };
 /** `checked` is the time of the last check that got an answer, in seconds since the Unix epoch. */
-export type UpdateStatus = { version: string | null; checked: number | null };
+/** `back`: the waiting version is the stable one, older than the running beta. */
+export type UpdateStatus = { version: string | null; back: boolean; checked: number | null };
 /** Which built-in tools are on this Mac, and which desktop apps run now. */
 export type ProxyInstalls = {
   claudeCode: boolean; claudeApp: boolean; codexCode: boolean; codexApp: boolean;
@@ -623,7 +624,7 @@ export const defaults: Preferences = {
   activityRun: { mode: "timer", seconds: 900, pid: null },
   schedule: { enabled: false, start: "09:00", end: "17:00" },
   quickStart: { activity: false, caffeinate: false, proxy: false, meetings: false },
-  startToolsOnLaunch: false,
+  startToolsOnLaunch: true,
   hideWhileSharing: true,
   lidAwake: "sleep",
   activityAwake: "charger",

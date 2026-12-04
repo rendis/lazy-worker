@@ -3,7 +3,7 @@ import { type AppNotification, type NotificationPermission, type UpdateStatus } 
 import { previewQuery } from "./base";
 import { previewGate } from "./gate";
 
-let previewUpdate: UpdateStatus = { version: null, checked: null };
+let previewUpdate: UpdateStatus = { version: null, back: false, checked: null };
 /** The bell of a browser preview: a sample of each kind, some read. `?bell-empty` starts it empty. */
 const previewNow = Math.floor(Date.now() / 1000);
 let previewNotifications: AppNotification[] = previewQuery.has("bell-empty") ? [] : [
@@ -76,7 +76,7 @@ export async function getUpdateStatus(): Promise<UpdateStatus> {
 
 export async function checkForUpdate(): Promise<UpdateStatus> {
   await new Promise(resolve => setTimeout(resolve, 700));
-  // A preview finds an update with `?update=<version>`.
-  previewUpdate = { version: previewQuery.get("update"), checked: Math.floor(Date.now() / 1000) };
+  // A preview finds an update with `?update=<version>`, and the way back from a beta with `?update=<version>&back`.
+  previewUpdate = { version: previewQuery.get("update"), back: previewQuery.has("back"), checked: Math.floor(Date.now() / 1000) };
   return previewUpdate;
 }

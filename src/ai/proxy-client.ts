@@ -355,6 +355,9 @@ function createClientRow(ctx: ProxyContext, app: ProxyApp): Row {
       const line = cardStatus(ctx, current);
       if (status.textContent !== line.text) status.textContent = line.text;
       statusTip.toggleAttribute("data-warning", line.warning);
+      // An open app lights up: its mark takes its brand color and its line a teal dot.
+      statusTip.toggleAttribute("data-running", line.running === true);
+      root.toggleAttribute("data-running", line.running === true);
       if (line.tip) {
         statusTip.dataset.tip = line.tip;
         statusTip.tabIndex = 0;

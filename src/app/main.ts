@@ -291,7 +291,6 @@ if (bell) {
 }
 /** The problem of each view that the bell already has, so a notice that stays open is listed once. */
 const recordedFeedback: Partial<Record<FeedbackTarget, string>> = {};
-element("changelog-open").addEventListener("click", event => changelog.open(undefined, event.currentTarget as HTMLElement));
 let runningVersion: string | undefined;
 /** Records that the user saw the setup or the changes of the running version. */
 function markVersionSeen(): void {
@@ -307,7 +306,6 @@ const updates = mountUpdateNotice({
   moveFocus: () => activeView().querySelector("h1")?.focus({ preventScroll: true }),
   held: () => onboarding.isOpen(),
   showWaiting: waiting => settings.pending("about", waiting ? translate("updates") : ""),
-  chooseStable: () => updateChoice("settings", "updateChannel", "stable"),
 });
 
 function quickStartHint(): string {
@@ -558,7 +556,6 @@ function renderStatus(): void {
     const status = statuses[timer.dataset.toolTimer as ToolId];
     setSessionTimer(timer, { elapsed: status.elapsedSeconds, left: status.secondsLeft }, translate);
   }
-  awake.renderRings();
   renderControls();
   renderFeedback();
 }
@@ -1211,7 +1208,7 @@ async function initialize(): Promise<void> {
   }
   // The panel stays hidden until here, so a new installation never shows the tools before the setup guide.
   showWorkspace();
-  if (!remote) void updates.start(runningVersion);
+  if (!remote) void updates.start();
   await refreshStatus();
   refreshPermissions();
   window.setInterval(() => { void refreshStatus(); }, 1000);
