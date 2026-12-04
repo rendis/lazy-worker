@@ -1,6 +1,7 @@
 //! The real helper, with the real models, on the public test clips of `poc/meetings/p1-models/audio` (synthetic voices of
 //! the system, so a person never speaks in the repository). It runs when the models are in the cache of the proofs of
-//! concept (`~/.cache/lazy-worker-poc/models`) and skips itself, with a line on standard error, when they are not.
+//! concept (`~/.cache/lazy-worker-poc/models`) and the clips are there (git ignores them, so a fresh clone has none), and
+//! skips itself, with a line on standard error, when they are not.
 //! Run it with `cargo test --manifest-path src-tauri/Cargo.toml real_tests -- --nocapture` to read the numbers.
 
 use super::{
@@ -25,6 +26,10 @@ const CACHE: [(&Item, &str); 4] = [
 
 /// A models folder that links to the cached files, or none when one is missing.
 fn models(folder: &Path) -> Option<Arc<ModelStore>> {
+    if !audio().join("smoke-mix.wav").is_file() {
+        eprintln!("skipped: the test clips are not in {}", audio().display());
+        return None;
+    }
     let cache = PathBuf::from(std::env::var_os("HOME")?).join(".cache/lazy-worker-poc/models");
     for (item, cached) in CACHE {
         let from = cache.join(cached);
@@ -39,8 +44,12 @@ fn models(folder: &Path) -> Option<Arc<ModelStore>> {
     Some(ModelStore::new(folder.to_owned()))
 }
 
+fn audio() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../poc/meetings/p1-models/audio")
+}
+
 fn clip(name: &str) -> (Vec<f32>, String) {
-    let audio = Path::new(env!("CARGO_MANIFEST_DIR")).join("../poc/meetings/p1-models/audio");
+    let audio = audio();
     (fake::wav_samples(&std::fs::read(audio.join(format!("{name}.wav"))).unwrap()), std::fs::read_to_string(audio.join(format!("{name}.txt"))).unwrap())
 }
 
