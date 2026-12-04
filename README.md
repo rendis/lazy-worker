@@ -62,10 +62,10 @@ Each tool does one job. Select a tool to watch Miga, the wind-up helper, show th
   </tr>
   <tr>
     <td width="33%" valign="top">
-      <!-- The poster of the Meetings clip is owed (`npm run export -- meetings`): add it here as the other cards have. -->
+      <a href="docs/user-guide.md#meetings"><img src="src/assets/clips/meetings-poster.jpg" width="100%" alt="Meetings: a scene from its clip"></a>
       <h3>Meetings</h3>
       <p>Follows your meetings on this device: who said what, the shared screens, and a private summary. Needs Apple silicon and macOS 14.2.</p>
-      <p><a href="docs/user-guide.md#meetings">See how in the user guide →</a></p>
+      <p><a href="docs/user-guide.md#meetings">Watch it in the user guide →</a></p>
     </td>
     <td width="33%" valign="top"></td>
     <td width="33%" valign="top"></td>

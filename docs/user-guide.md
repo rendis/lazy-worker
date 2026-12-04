@@ -156,7 +156,7 @@ The hub also passes on what the other computers it controls have on. For example
 
 ## Meetings
 
-<!-- The clip of Meetings is owed: make it with the clay workshop (`npm run export -- meetings`) and put it here, as the other tools do. -->
+<img src="images/meetings.gif" width="560" alt="Without Meetings, Miga scribbles notes while the call goes on and the papers pile up. With Meetings, she presses Record, the lines fill by themselves in a floating window, and a summary card gets its tasks checked.">
 
 Meetings follows a meeting on this device and keeps a private record of it: who said what, the screens that were shared, and a summary whose items link to the lines they come from. The audio is never saved and never sent anywhere. Everything that is kept is encrypted on this device.
 

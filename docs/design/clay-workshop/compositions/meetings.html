@@ -1,0 +1,227 @@
+<template>
+  <style>
+    #root { position:absolute; inset:0; overflow:hidden }
+    .set.blank { background-image:url("assets/workshop-blank.webp") }
+    .call { position:absolute; left:986px; top:218px; width:668px; height:416px; border-radius:36px; overflow:hidden;
+      background:url("assets/call-screen.webp") center/100% 100% no-repeat }
+    .speak { position:absolute; width:322px; height:197px; border-radius:26px; border:6px solid #ffd76a; opacity:0;
+      box-shadow:0 0 18px 2px #ffd76a99, inset 0 0 14px #ffd76a66 }
+    .rec { position:absolute; left:1590px; top:236px; width:34px; height:34px; border-radius:50%; opacity:0;
+      background:radial-gradient(circle at 38% 32%,#ff9a86,#d6402c 60%,#a42a1c); box-shadow:0 0 14px 3px #ff705a99, 1px 3px 3px #321f1999 }
+    .float { position:absolute; left:318px; top:96px; width:580px; height:373px; opacity:0; transform-origin:50% 100%;
+      background:url("assets/float-window.webp") center/100% 100% no-repeat; filter:drop-shadow(2px 8px 6px #1d2c3a66) }
+    .line { position:absolute; height:16px; border-radius:8px; transform-origin:0 50%;
+      box-shadow:inset 2px 3px 4px #ffffff40, inset -2px -3px 4px #321f1940 }
+    .dot { position:absolute; width:22px; height:22px; border-radius:50%; box-shadow:inset 2px 3px 4px #ffffff4d, inset -2px -3px 4px #321f1950 }
+    .peek { position:absolute; left:0; top:0; width:420px; height:800px; overflow:hidden }
+    .boss { position:absolute; left:-30px; top:346px; width:512px; height:512px }
+    .boss .pose { transform-origin:50% 95% }
+    .boss .lids { display:none }
+    .pile { position:absolute; left:300px; top:690px; width:300px; height:300px; clip-path:inset(76% 0 0 0);
+      background:url("assets/papers.webp") -600px 0/900px 300px no-repeat; filter:drop-shadow(2px 5px 4px #321f1966) }
+    .pile-shadow { left:300px; top:956px; width:300px }
+    .sheet { position:absolute; left:0; top:0; width:170px; height:170px; opacity:0;
+      background:url("assets/papers.webp") -170px 0/510px 170px no-repeat; filter:drop-shadow(1px 4px 3px #321f1966) }
+    .btn { position:absolute; left:872px; top:800px; width:150px; height:130px }
+    .btn-base { position:absolute; left:8px; top:66px; width:134px; height:56px; border-radius:50%;
+      background:radial-gradient(ellipse at 40% 30%,#f6e2ae,#d9b886 70%); box-shadow:inset 3px 4px 6px #ffffff44, inset -4px -5px 7px #321f1955, 2px 6px 5px #321f1980 }
+    .btn-dome { position:absolute; left:26px; top:2px; width:98px; height:84px; border-radius:50% 50% 44% 44%/62% 62% 38% 38%; transform-origin:50% 92%;
+      background:radial-gradient(circle at 36% 28%,#ff9a86,#d6402c 58%,#9e281a); box-shadow:inset 4px 6px 8px #ffffff40, inset -5px -7px 9px #321f1960 }
+    .btn-ring { position:absolute; left:20px; top:8px; width:110px; height:110px; border-radius:50%; border:8px solid #ff705a; opacity:0 }
+    .card { position:absolute; left:1608px; top:560px; width:292px; height:378px; opacity:0; transform-origin:50% 100%;
+      background:url("assets/summary-card.webp") 50% 50%/100% 100% no-repeat; filter:drop-shadow(2px 7px 5px #321f1980) }
+    .tick { position:absolute; width:60px; height:60px; fill:none; stroke:#569b38; stroke-width:9; stroke-linecap:round; stroke-linejoin:round;
+      filter:drop-shadow(1px 2px 1px #321f1980) }
+    .tick path { stroke-dasharray:60; stroke-dashoffset:60 }
+    .burst { position:absolute; left:470px; top:520px; width:120px; height:120px; opacity:0; fill:none; stroke:#fff1c9; stroke-width:10;
+      stroke-linecap:round; filter:drop-shadow(1px 3px 2px #321f1980) }
+    .sweat { position:absolute; width:46px; height:46px; opacity:0; fill:#9fd4ec; stroke:#e9f7ff; stroke-width:2; filter:drop-shadow(1px 3px 2px #321f1980) }
+    .puff i { opacity:0; position:absolute; width:34px; height:34px; border-radius:50%; background:#f3d9b4; box-shadow:inset -3px -4px 5px #b9805e80 }
+  </style>
+  <div id="root" data-composition-id="meetings" data-width="1920" data-height="1080">
+    <div class="workbench" id="meetings-stage" data-layout-allow-overflow data-layout-allow-overlap>
+      <div class="set blank"></div>
+      <div class="call" id="meetings-call">
+        <div class="speak" id="meetings-s1" style="left:6px;top:6px"></div>
+        <div class="speak" id="meetings-s2" style="left:339px;top:6px"></div>
+        <div class="speak" id="meetings-s3" style="left:6px;top:213px"></div>
+        <div class="speak" id="meetings-s4" style="left:339px;top:213px"></div>
+      </div>
+      <div class="rec" id="meetings-rec"></div>
+      <div class="float" id="meetings-float">
+        <div id="meetings-lines"></div>
+      </div>
+      <div class="peek">
+        <div class="boss" id="meetings-boss">
+          <div class="pose" id="meetings-boss-pose">
+            <svg id="meetings-boss-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+              <image href="assets/inspector-poses.webp" width="1536" height="1024"/>
+            </svg>
+            <div class="lids" id="meetings-boss-lids"></div>
+          </div>
+        </div>
+      </div>
+      <div class="shadow pile-shadow" id="meetings-pile-shadow" style="opacity:0"></div>
+      <div class="pile" id="meetings-pile"></div>
+      <div class="sheet" id="meetings-sheet1"></div>
+      <div class="sheet" id="meetings-sheet2"></div>
+      <div class="sheet" id="meetings-sheet3"></div>
+      <div class="sheet" id="meetings-sheet4"></div>
+      <div class="sheet" id="meetings-sheet5"></div>
+      <div class="sweat" id="meetings-sweat"><svg viewBox="0 0 24 24" width="46" height="46"><path d="M12 2C12 2 5 10 5 15a7 7 0 0 0 14 0C19 10 12 2 12 2z"/></svg></div>
+      <div class="shadow" id="meetings-btn-shadow" style="left:880px;top:906px;width:140px"></div>
+      <div class="btn" id="meetings-btn">
+        <div class="btn-base"></div>
+        <div class="btn-ring" id="meetings-ring"></div>
+        <div class="btn-dome" id="meetings-dome"></div>
+      </div>
+      <div class="card" id="meetings-card"></div>
+      <svg class="tick" id="meetings-tick1" viewBox="0 0 64 64" aria-hidden="true"><path d="M14 34l12 12 24-28"/></svg>
+      <svg class="tick" id="meetings-tick2" viewBox="0 0 64 64" aria-hidden="true"><path d="M14 34l12 12 24-28"/></svg>
+      <svg class="tick" id="meetings-tick3" viewBox="0 0 64 64" aria-hidden="true"><path d="M14 34l12 12 24-28"/></svg>
+      <svg class="burst" id="meetings-burst" viewBox="0 0 120 120" aria-hidden="true"><path d="M20 30l18 14M60 12v22M100 30L82 44"/></svg>
+      <div class="puff" id="meetings-puff" style="position:absolute;left:470px;top:900px"><i></i><i></i><i></i></div>
+      <div class="shadow miga-shadow" id="meetings-shadow" style="opacity:0"></div>
+      <div class="miga" id="meetings-puppet">
+        <div class="pose" id="meetings-pose">
+          <svg id="meetings-sculpt" class="sculpt" width="512" height="512" viewBox="0 0 512 512" aria-hidden="true">
+            <image href="assets/miga-poses.webp" width="1536" height="1024"/>
+            <image href="assets/miga-notes.webp" x="1536" width="512" height="512"/>
+          </svg>
+          <div class="lids" id="meetings-lids"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const film = gsap.timeline({paused:true});
+    const {move, pose, swap, blink, wait, arrive, shove, thumbsUp, dust} = makeClayPuppet(film, {
+      sculpt:"#meetings-sculpt", lids:"#meetings-lids", pose:"#meetings-pose", body:"#meetings-puppet", shadow:"#meetings-shadow"
+    });
+    const boss = makeClayPuppet(film, {
+      sculpt:"#meetings-boss-sculpt", lids:"#meetings-boss-lids", pose:"#meetings-boss-pose", body:"#meetings-boss", shadow:"#meetings-boss"
+    });
+    const CHECK = 1, OUTSMARTED = 4, GRUMPY = 5;
+    const NOTES = 6, HIPS = 4;
+    const HOME = 440;
+    const miga = ["#meetings-puppet", "#meetings-shadow"];
+    const camera = "#meetings-stage";
+    const wide = {scale:1, x:0, y:0}, close = {scale:1.14, x:-120, y:-70};
+
+    gsap.set(camera, {transformOrigin:"0 0", ...wide});
+    gsap.set("#meetings-boss", {y:470});
+    boss.pose(CHECK, 0);
+    wait(HOME);
+    pose(NOTES, 0);
+
+    // The call: the face that talks has a warm frame, and the frames move faster and faster.
+    const talk = (id, at, hold) => {
+      move(id, {opacity:0}, {opacity:1}, at, .08, "power1.out");
+      move(id, {opacity:1}, {opacity:0}, at + hold, .10, "power1.in");
+    };
+    [["s1",.15,.55],["s2",.75,.42],["s3",1.25,.34],["s4",1.65,.28],["s2",2.00,.25],["s1",2.32,.22],["s3",2.60,.20],["s4",2.85,.20],["s2",3.10,.20]]
+      .forEach(([id, at, hold]) => talk("#meetings-" + id, at, hold));
+    // The pile of notes: the Inspector's meter. Each sheet torn off her notepad lands on it.
+    gsap.set("#meetings-pile", {xPercent:0});
+    gsap.set(".sheet", {xPercent:-50, yPercent:-50});
+    const start = {x:620, y:840}; // above her notepad
+    function tear(id, at, rest, rise, tilt, flight) {
+        move(id, {x:start.x, y:start.y, opacity:1, scale:.5, rotation:0}, {x:(start.x + rest.x)/2 - 20, y:start.y - 90, opacity:1, scale:.62, rotation:tilt}, at, flight * .5, "power2.out");
+      move(id, {x:(start.x + rest.x)/2 - 20, y:start.y - 90, scale:.62, rotation:tilt}, {x:rest.x, y:rest.y, scale:.58, rotation:tilt * .5}, at + flight * .5, flight * .5, "power2.in");
+      move(id, {opacity:1}, {opacity:0}, at + flight + .02, .06, "none");
+      move("#meetings-pile", {clipPath:"inset(" + rise.from + "% 0 0 0)"}, {clipPath:"inset(" + rise.to + "% 0 0 0)"}, at + flight, .16, "back.out(2)");
+    }
+    const land = {x:440, y:930};
+    move("#meetings-pile-shadow", {opacity:0}, {opacity:1}, .40, .25, "power1.out");
+    tear("#meetings-sheet1", .60, land, {from:76, to:62}, -20, .40);
+    tear("#meetings-sheet2", 1.10, land, {from:62, to:48}, 18, .38);
+    tear("#meetings-sheet3", 1.55, land, {from:48, to:32}, -14, .36);
+    tear("#meetings-sheet4", 1.95, land, {from:32, to:16}, 20, .34);
+    tear("#meetings-sheet5", 2.30, land, {from:16, to:0}, -16, .32);
+
+    // Without Meetings. She tries to keep up with the call. Miga arrives, writing.
+    move(camera, wide, close, .30, 2.40, "power1.inOut");
+    arrive(.08);
+    // She scribbles: small quick rocks of her whole body.
+    for (let i = 0; i < 9; i++) {
+      const t = .62 + i * .30;
+      move("#meetings-pose", {rotation:-2}, {rotation:2.5}, t, .15, "sine.inOut");
+      move("#meetings-pose", {rotation:2.5}, {rotation:-2}, t + .15, .15, "sine.inOut");
+    }
+    // The pile leans, then a sheet slides off it. She sweats.
+    move("#meetings-pile", {rotation:0}, {rotation:4}, 2.65, .22, "power2.out");
+    move("#meetings-pile", {rotation:4}, {rotation:0}, 2.90, .40, "elastic.out(1,.4)");
+    move("#meetings-sweat", {opacity:0, x:700, y:560, scale:.5}, {opacity:1, x:716, y:600, scale:1}, 2.45, .22, "back.out(3)");
+    move("#meetings-sweat", {opacity:1, y:600}, {opacity:0, y:650}, 2.80, .30, "power1.in");
+    // The Inspector rises from the left with his clipboard and ticks every missed line.
+    move("#meetings-boss", {y:470}, {y:0}, 1.65, .38, "back.out(1.6)");
+    [2.15, 2.40, 2.70].forEach(t => {
+      move("#meetings-boss-pose", {rotation:0}, {rotation:-4}, t, .10, "power2.out");
+      move("#meetings-boss-pose", {rotation:-4}, {rotation:0}, t + .10, .22, "back.out(2.5)");
+    });
+
+    // With Meetings. She presses a small Record button.
+    gsap.set(["#meetings-btn", "#meetings-btn-shadow"], {opacity:0});
+    move(["#meetings-btn", "#meetings-btn-shadow"], {opacity:0, scale:.5}, {opacity:1, scale:1}, 3.62, .30, "back.out(2.5)");
+    move(camera, close, wide, 3.30, .60, "power3.inOut");
+    // Miga steps out of the frame, the notes vanish in a puff, and she comes back with free hands.
+    move("#meetings-puppet", {y:0}, {y:500}, 3.05, .26, "power2.in");
+    move("#meetings-shadow", {opacity:1}, {opacity:0}, 3.10, .20, "power1.in");
+    film.set(["#meetings-pile", "#meetings-pile-shadow"], {opacity:0}, 3.38);
+    move("#meetings-puff i", {scale:.3, opacity:.9, x:0, y:0},
+      {scale:1.6, opacity:0, x:i => [-60, 0, 70][i], y:i => [-20, -50, -16][i]}, 3.38, .50, "power2.out");
+    film.set("#meetings-pose", {rotation:0}, 3.32);
+    pose(HIPS, 3.32);
+    arrive(3.55);
+    const {hit, letGo} = shove(HOME, 4.00);
+    const btn = ["#meetings-btn", "#meetings-btn-shadow"];
+    move("#meetings-dome", {scaleY:1, scaleX:1}, {scaleY:.45, scaleX:1.1}, hit, .10, "power3.in");
+    move("#meetings-dome", {scaleY:.45, scaleX:1.1}, {scaleY:1, scaleX:1}, hit + .14, .40, "elastic.out(1,.45)");
+    move("#meetings-ring", {opacity:.9, scale:.7}, {opacity:.9, scale:1.5}, hit, .30, "power2.out");
+    move("#meetings-ring", {opacity:.9}, {opacity:0}, hit + .12, .22, "power1.in");
+    // The call gets a small red dot: it is being recorded.
+    move("#meetings-rec", {opacity:0, scale:.3}, {opacity:1, scale:1}, hit + .12, .28, "back.out(3)");
+    for (let i = 0; i < 4; i++) {
+      move("#meetings-rec", {scale:1}, {scale:1.22}, hit + .60 + i * 1.0, .45, "sine.inOut");
+      move("#meetings-rec", {scale:1.22}, {scale:1}, hit + 1.05 + i * 1.0, .45, "sine.inOut");
+    }
+    // A floating window pops up and the lines fill by themselves.
+    const win = hit + .30;
+    move("#meetings-float", {opacity:0, scale:.5}, {opacity:1, scale:1}, win, .46, "back.out(2)");
+    const inner = {x:34, y:76};
+    const people = ["#e0a82e", "#7aa65c", "#d68a8e", "#9b82c3", "#c9603f", "#e0a82e"];
+    const widths = [380, 300, 420, 250, 340, 280];
+    const lines = document.getElementById("meetings-lines");
+    people.forEach((color, i) => {
+      const y = inner.y + i * 42;
+      const dot = document.createElement("i");
+      dot.className = "dot"; dot.id = "meetings-dot" + i;
+      dot.style.cssText = "left:" + inner.x + "px;top:" + (y - 3) + "px;background:" + color + ";opacity:0";
+      const bar = document.createElement("i");
+      bar.className = "line"; bar.id = "meetings-line" + i;
+      bar.style.cssText = "left:" + (inner.x + 34) + "px;top:" + y + "px;width:" + widths[i] * .95 + "px;background:" + color + ";opacity:0";
+      lines.append(dot, bar);
+      const at = win + .50 + i * .22;
+      move("#meetings-dot" + i, {opacity:0, scale:.3}, {opacity:1, scale:1}, at, .16, "back.out(3)");
+      move("#meetings-line" + i, {opacity:1, scaleX:0}, {opacity:1, scaleX:1}, at + .05, .30, "power2.out");
+    });
+    // A tidy summary card pops up on the desk, and its boxes tick one by one.
+    const summary = win + 1.50;
+    move("#meetings-card", {opacity:0, scale:.4, y:30}, {opacity:1, scale:1, y:0}, summary, .46, "back.out(2)");
+    const boxes = [[1668, 738], [1668, 804], [1668, 872]];
+    boxes.forEach(([x, y], i) => {
+      const id = "#meetings-tick" + (i + 1), at = summary + .60 + i * .28;
+      gsap.set(id, {left:x - 30, top:y - 30});
+      move(id, {opacity:1, scale:1.4}, {opacity:1, scale:1}, at, .22, "back.out(3)");
+      move(id + " path", {strokeDashoffset:60}, {strokeDashoffset:0}, at, .22, "power2.out");
+    });
+    // The Inspector has nothing to tick any more.
+    boss.swap(OUTSMARTED, summary + .25);
+    boss.swap(GRUMPY, summary + .95);
+    // Miga relaxes and raises her thumb.
+    const done = summary + 1.45;
+    thumbsUp(done);
+    blink(2, done + .95);
+    window.__timelines.meetings = film;
+  </script>
+</template>

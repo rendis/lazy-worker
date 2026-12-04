@@ -1,0 +1,13 @@
+{
+  "request": "Three props for a clay stop-motion film, same plasticine texture and warm studio light as the reference, in one row, well spaced, front view, on a transparent background with real alpha and clean edges, no shadow, no halo. Left: a small clay spiral notepad standing slightly tilted, cream paper covered with messy pencil scribble lines, simple clay spiral binding on top. Middle: one single loose sheet of cream clay paper with messy pencil scribble lines, slightly curled corner, standing upright. Right: a tall messy leaning pile of about eight scribbled cream clay paper sheets, edges uneven, some sheets sticking out sideways. No text, no readable letters, no numbers.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/private/tmp/claude-501/-Users-rendis-Projects-Workshop-open-source-lazy-worker/46423c40-1d06-48f8-a0e1-4df635c9ce2e/scratchpad/v/blank-1920.png"
+  ],
+  "size": "1536x512",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-12-03T20:57:46",
+  "postprocess": "The tool returned an opaque white background. The outside was keyed to transparent with ImageMagick floodfill (fuzz 7%) from the corners and gaps; summary-card was also trimmed to its box."
+}

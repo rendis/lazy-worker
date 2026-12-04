@@ -1,0 +1,13 @@
+{
+  "request": "One prop for a clay stop-motion film, same plasticine texture and warm studio light as the reference, on a transparent background with real alpha and clean edges, no shadow, no halo: a tidy clay summary card standing upright, front view, like a small clean clipboard sheet: cream clay paper with a terracotta clay header band on top, and under it three neat rows. Each row is a small empty rounded clay checkbox square on the left (EMPTY, no tick inside) and a short fat horizontal clay bar on the right that stands for a line of text. Rounded corners, a brass clay clip at the top center. No text, no readable letters, no numbers, no ticks.",
+  "edit": null,
+  "select": null,
+  "references": [
+    "/private/tmp/claude-501/-Users-rendis-Projects-Workshop-open-source-lazy-worker/46423c40-1d06-48f8-a0e1-4df635c9ce2e/scratchpad/v/blank-1920.png"
+  ],
+  "size": "1024x1024",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "generated": "2026-12-03T20:57:48",
+  "postprocess": "The tool returned an opaque white background. The outside was keyed to transparent with ImageMagick floodfill (fuzz 7%) from the corners and gaps; summary-card was also trimmed to its box."
+}
