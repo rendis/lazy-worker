@@ -414,6 +414,7 @@ fn the_mailbox_needs_its_own_permission_and_its_local_side_stays_local() {
         (json!({"command": "mailboxSendText", "args": {"party": device(), "text": "sk-1", "secret": true}}), false),
         (json!({"command": "mailboxCopySecret", "args": {"party": {"peer": id}, "id": id}}), false),
         (json!({"command": "mailboxSendPaths", "args": {"party": device(), "paths": ["/tmp/x"]}}), false),
+        (json!({"command": "mailboxPaste", "args": {"party": device()}}), false),
         (json!({"command": "mailboxCancel", "args": {"party": device(), "id": id}}), false),
         (json!({"command": "mailboxRetry", "args": {"party": device(), "id": id}}), false),
         (json!({"command": "mailboxRemove", "args": {"party": device(), "id": id}}), false),
@@ -675,6 +676,7 @@ fn only_the_language_questions_run_on_the_viewer() {
         json!({"command": "getSystemLanguage"}),
         json!({"command": "getViewer"}),
         json!({"command": "copyText", "args": {"text": "x"}}),
+        json!({"command": "openLink", "args": {"url": "https://example.com/"}}),
         json!({"command": "windowReady"}),
     ];
     for value in viewer {
@@ -734,6 +736,20 @@ fn copying_is_local_only_runs_on_the_viewer_and_has_a_size_cap() {
         Request::ShellCommand { copy: false, .. }
     ));
     assert!(crate::clipboard::write(&"a".repeat(crate::clipboard::MAX_TEXT + 1)).is_err());
+}
+
+#[test]
+fn only_the_person_here_opens_a_link() {
+    let preferences = Preferences::default();
+    let open = request(json!({"command": "openLink", "args": {"url": "https://example.com/"}}));
+    assert!(!open.is_read());
+    let all = Origin::Remote(Permissions { granted: Level::Full.granted(), screen: true, files: Some(FilesMode::ReadWrite), peer: None });
+    for origin in [NONE, CONTROL, ACTIONS, all] {
+        assert_eq!(allowed(origin, &open, &preferences), Err("localOnly"));
+    }
+    assert_eq!(allowed(Origin::Local, &open, &preferences), Ok(()));
+    // A window that controls a device opens the link in the browser of the person who sits at it.
+    assert_eq!(plan(&Route::Device(DEVICE.into()), &open), Plan::Here);
 }
 
 #[test]

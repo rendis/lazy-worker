@@ -240,7 +240,7 @@ Each device you control shows if it is online. Lazy Worker checks every few seco
 
 Do this on each device that others will control.
 
-1. Under **This device**, select **Turn on remote access**.
+1. Under **This device**, select **Turn on remote access**. If macOS already has remote login on without this protection, so that any password can try to log in, the button says **Protect remote access** instead, and it does the same.
 2. Enter your administrator password when macOS asks. Lazy Worker never sees it.
 
 This turns on Remote Login for your user and limits it to keys. Nobody can log in with a password. The row then shows the real state, for example **Only paired keys can log in**.
@@ -258,8 +258,8 @@ Pairing links two devices with a code that works once. Start on the device you w
 1. On that device, open **Devices** and select **Let another device control this one** at the top. **Access** of this device shows how many devices are paired. The pairing window opens at once for 10 minutes. **Access** then says **Waiting for a device** with the time left, and **Let another device control this one** becomes **Show code**. The device shows a 6-digit code, the user name to enter, and the address to reach it.
 2. Under the code, you see what the new device may do: an access level, and **Screen**. The level starts at **Custom**, with what the tools need: see and set the tools, Awake, Shared internet, the AI servers, and the hub. **Screen** starts off. You can change both while the code waits. The device that pairs gets your last choice. Shell and files are never part of pairing. You turn them on later, at this device.
 3. On the other device, open **Devices** and select **Connect a device** at the top.
-4. Choose the device in the list. The list shows the devices with an open pairing window first. Other devices on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device the list does not show, for example `studio.local` or `192.168.1.30`. Add `:port` if the port is not 22.
-5. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. With an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
+4. Choose the device in the list. The list shows the devices with an open pairing window first. Other devices on the network that have Remote Login on wait behind **Show other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
+5. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
 
 The code is not sent over the network. Three wrong codes close the window, and a code works once. When the pairing is done, both devices show the two devices connect, and the window closes after 8 seconds, or at once with **Done**. Close the pairing window with **Close pairing** if you change your mind.
 
@@ -388,11 +388,13 @@ To open a mailbox:
 - On the device that controls, select the envelope button on the row of the other device. The button is off until the other device turns on **Mailbox**, and its tip says how.
 - On the device that is controlled, select the envelope button on the row of that device in **Permissions**.
 
-The window shows your messages on the right and the other device's on the left. Write in the field and press **Enter** to send. **Shift+Enter** starts a new line. Use **Files** or **Folder**, or drop files and folders on the window, to send them. A folder is always compressed to a `.zip` first.
+The window shows your messages on the right and the other device's on the left. Write in the field and press **Enter** to send. **Shift+Enter** starts a new line. Use **Files** or **Folder**, or drop files and folders on the window, to send them. A folder is always compressed to a `.zip` first. You can also paste in the field: files and folders copied in Finder go as files, and a copied picture, such as a screenshot, goes as a PNG file. A secret takes text only.
 
 What you send goes at once from the device that controls. What the controlled device sends waits in its outbox until the other device picks it up. The device that controls asks every minute, and every 10 seconds while its mailbox window is open. Each item says where it is: **Compressing**, **Waiting to send**, **Sending** with a bar under the file, **Waiting for … to pick it up**, **Delivered**, or **Not sent** with the reason and **Try again**. A file that is still arriving shows faded with its bar, and becomes available when it is complete.
 
 The header says whether the other device is reachable and whether its mailbox is on. When it is not, a note says why in plain words, when it was checked, and offers **Check now**. The circular arrow on the row of the device checks the mailbox too.
+
+A web link in a message opens in your browser when you select it.
 
 To send a secret, such as an API key, select the lock beside **Send** before you write. The field hides what you type, and the lock turns off after each secret. A secret is never saved to disk on either device, never shows in a notification or in the bell (they say only who sent it), and never shows in the window: it shows as **Secret** with dots. Select the copy button to put it on the clipboard, marked so that clipboard managers skip it. It expires 10 minutes after it arrives, when you remove it, or when Lazy Worker quits, and then nothing of it is kept. A device with an older version of Lazy Worker does not receive secrets.
 
@@ -415,7 +417,7 @@ The log keeps security events apart from the rest: pairing, removing a device, s
 
 - To stop a device from controlling this one, select **Remove access** next to it. The next request from that device is refused, also on a connection that is open.
 - **Cut all access** removes every device at once and closes any open pairing window. Lazy Worker asks you to confirm first. It does not turn off Remote Login. The **Remote access** row then says that Remote Login is still on, with keys only. If you do not need it, turn it off in Sharing settings.
-- To stop controlling a device, select **Forget this device** on the controller. When the device is online, it removes your access there too. When it is offline, it shows **Removal pending** and removes your access the next time both devices are connected. Until then, **Undo** controls it again as before, and **Remove now** stops waiting: then remove this device by hand on the other device. An older version of Lazy Worker on the other device keeps your key until you remove the access there, and Lazy Worker reminds you.
+- To stop controlling a device, select **Forget this device** on the controller. When the device is online, it removes your access there too. When it is offline, it shows **Removal pending** and removes your access the next time both devices are connected, on the same network or through Tailscale. Until then, **Undo** controls it again as before, and **Remove now** stops waiting: then remove this device by hand on the other device. An older version of Lazy Worker on the other device keeps your key until you remove the access there, and Lazy Worker reminds you.
 
 ### Troubleshooting
 
@@ -423,7 +425,7 @@ The log keeps security events apart from the rest: pairing, removing a device, s
 - **“<name> no longer accepts this device.”** The other device removed your access, or its pairing data changed. Pair the two devices again.
 - **“That device has a different identity than before.”** Stop. Lazy Worker saved the identity of the device when you paired. A different one can mean another device is pretending. Check the address. Check that the device was not reset. Do not continue until you are sure. Then forget the device and pair again.
 - **macOS asks to find devices on the local network.** Allow it. Lazy Worker needs it to list the devices on this network. Without it, use **Enter an address**.
-- **Cannot reach the device.** Check that the device is on and awake. Check that your firewall lets port 22 through. Lazy Worker accepts connections only from private networks and link-local addresses.
+- **Cannot reach the device.** Check that the device is on and awake. Check that your firewall and your VPN let port 22 through. Lazy Worker accepts connections only from private networks, link-local addresses, and the Tailscale range. When both devices use Tailscale, Lazy Worker learns the Tailscale address of the device while it reaches the device, and tries that address when the two devices are on different networks. If the device signs in to Tailscale again, its Tailscale address can change: put the two devices on the same network once, so Lazy Worker learns the new one.
 - **A device says “Removed this device”.** Someone removed this device on that device. The device closes and cannot open. Forget it here, which is done at once, or pair again.
 - **A device says “Remote access off there”.** That device is on the network, but its remote access is off. The device closes until it is on again. Turn it on there.
 - **That device shows no code now.** On it, select **Let another device control this one**, and try again within 10 minutes.
@@ -467,7 +469,7 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 
 ## Notifications
 
-The bell at the right of the title bar shows what is new or waiting for you: messages and files from the mailbox, problems that a view reports, a device that stopped controlling this one, and a new version. Its badge counts them. The menu bar icon shows a dot at its top right, and its menu has a line that opens the bell. While a tool runs, the key of the icon turns terracotta.
+The bell at the right of the title bar shows what is new or waiting for you: messages and files from the mailbox, problems that a view reports, remote access that accepts passwords, a device that stopped controlling this one, and a new version. Its badge counts them. The menu bar icon shows a dot at its top right, and its menu has a line that opens the bell. While a tool runs, the key of the icon turns terracotta.
 
 The bell is not a history: it shows how things are now, and you never need to clear it. News goes away once you have seen it, when you close the bell, or when you open its place (for example the mailbox of that device). Something that is still true stays until it ends: a problem goes when it is fixed, and a new version has one item, for the newest version, which goes once you update. **Clear all** empties the bell after you confirm.
 

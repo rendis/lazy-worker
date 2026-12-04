@@ -7,6 +7,7 @@ import { fill, h } from "../ui/dom";
 import { moreMenu } from "../ui/menus";
 import { actionButton, confirmInline, iconButton, textLink, tip } from "../ui/ui";
 import { only, setHidden, swap } from "../ui/motion";
+import { splitLinks } from "./links";
 
 const ageMessages: Record<Exclude<AgeUnit, "seconds">, Message> = {
   minutes: "minutesAgo", hours: "hoursAgo", days: "daysAgo",
@@ -179,6 +180,25 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     work.then(() => refresh()).catch(code => showError(code));
   }
 
+  /** Sets a message as text nodes, with its web links as links that open in the browser through the app. */
+  function renderText(node: HTMLElement, text: string): void {
+    node.replaceChildren(...splitLinks(text).map(({ text: part, url }) => {
+      if (!url) return document.createTextNode(part);
+      const link = document.createElement("a");
+      link.className = "mailbox-link";
+      link.href = url;
+      link.rel = "noopener noreferrer";
+      link.title = url;
+      link.textContent = part;
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        setHidden(error, true);
+        desktop.openLink(url).catch(code => showError(code));
+      });
+      return link;
+    }));
+  }
+
   function build(item: MailboxItem): Row {
     const root = document.createElement("li");
     const bubble = document.createElement("div");
@@ -272,7 +292,7 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     row.root.toggleAttribute("data-failed", item.status === "failed");
     setHidden(row.text, !isText);
     setHidden(row.file, isText);
-    if (isText && row.text.textContent !== item.text) row.text.textContent = item.text;
+    if (isText && row.text.textContent !== item.text) renderText(row.text, item.text ?? "");
     let iconChanged: string | undefined;
     row.root.toggleAttribute("data-secret", item.secret);
     if (!isText) {
@@ -514,6 +534,26 @@ export function mountMailbox({ translate, language, refreshIcons, onChange }: {
     }
   });
   input.addEventListener("input", resize);
+  // WebKit lists "Files" for copied files and for a picture, and hides their paths, so the app reads its own pasteboard.
+  // A secret holds text only, so there the paste stays text.
+  input.addEventListener("paste", event => {
+    const data = event.clipboardData;
+    if (!party || !data || secretToggle.getAttribute("aria-pressed") === "true") return;
+    const types = Array.from(data.types);
+    const fileLike = types.includes("Files") || types.some(type => type.startsWith("image/"))
+      || data.getData("text/uri-list").includes("file://");
+    if (!fileLike) return;
+    event.preventDefault();
+    const text = data.getData("text/plain");
+    setHidden(error, true);
+    void desktop.mailboxPaste(party).then(pasted => {
+      if (pasted.sent !== "none") return refresh();
+      // Nothing to send, such as cells of a table that carry a picture of themselves: the text goes into the field.
+      if (!text) return;
+      input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+      resize();
+    }).catch(code => showError(code));
+  });
   send.addEventListener("click", submit);
   secretToggle.addEventListener("click", () => {
     setSecretMode(secretToggle.getAttribute("aria-pressed") !== "true");

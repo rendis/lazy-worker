@@ -209,10 +209,21 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
         accessNote.toggleAttribute("data-warning", warn);
         setTip(accessInfo, t("remoteAccessHelp"));
         setAttribute(accessInfo, "aria-label", t("remoteAccessHelp"));
+        // Remote Login that macOS already has on, without our protection, needs protecting, not turning on.
+        const unprotected = needsTurnOn && remote.remoteLogin === "on";
         fadeText(enableLabel, t(outdated ? (ctx.enabling ? "remoteAccessUpdating" : "remoteAccessUpdate")
+          : unprotected ? (ctx.enabling ? "remoteAccessProtecting" : "remoteAccessProtect")
           : ctx.enabling ? "remoteAccessEnabling" : "remoteAccessEnable"));
         setHidden(enableTip, !needsTurnOn && !outdated);
-        setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : "remoteAccessEnableTip"));
+        setTip(enableTip, t(outdated ? "remoteAccessUpdateTip" : unprotected ? "remoteAccessProtectTip" : "remoteAccessEnableTip"));
+        // Protecting or updating keeps it on, so its icon is the shield of Access; turning on is power.
+        // The icon library swaps each `<i>` for an `<svg>` that keeps its `data-lucide`, so read it from the button.
+        const wantIcon = unprotected || outdated ? "shield-check" : "power";
+        const shownIcon = enable.firstElementChild;
+        if (shownIcon && shownIcon.getAttribute("data-lucide") !== wantIcon) {
+          shownIcon.replaceWith(icon(wantIcon));
+          ctx.host.refreshIcons();
+        }
         setTip(passwords.root, t("remoteAccessDisableTip"));
         if (enable.disabled !== ctx.enabling) enable.disabled = ctx.enabling;
         enable.toggleAttribute("data-attention", !ctx.enabling);

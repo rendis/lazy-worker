@@ -11,6 +11,7 @@ mod devices;
 mod dispatch;
 mod inbox;
 mod lid;
+mod links;
 mod meetings;
 mod platform;
 mod preferences;

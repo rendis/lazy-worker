@@ -260,6 +260,12 @@ function openRoute(route: string): void {
     }).catch(() => {});
     return;
   }
+  // `devices:access` opens this device on Access, where remote access is turned on or protected.
+  if (route === "devices:access" && !remote) {
+    document.querySelector<HTMLButtonElement>('.sidebar [data-view="devices"]')?.click();
+    devices.showAccess();
+    return;
+  }
   if (!/^[a-z]+$/.test(route)) return;
   // Only an update sends people to Settings, and its section is under About.
   if (route === "settings") settings.select("about");

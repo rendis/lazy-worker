@@ -2734,6 +2734,8 @@ label.settings-title { cursor: pointer; }
 .mailbox-list > li[data-failed] .mailbox-status { color: var(--pending-color); }
 /* `word-break: break-word` breaks a long key on the WebKit of macOS 12 too, where `anywhere` may be missing. */
 .mailbox-text { min-width: 0; margin: 0; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; user-select: text; }
+.mailbox-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; }
+.mailbox-link:hover { text-decoration-thickness: 2px; }
 .mailbox-text[hidden], .mailbox-file[hidden], .mailbox-bar[hidden] { display: none; }
 .mailbox-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mailbox-file-icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; color: var(--secondary); }

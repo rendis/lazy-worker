@@ -385,6 +385,35 @@ impl Inbox {
         Ok((changed, added))
     }
 
+    /// Keeps one live entry of this kind and key while `active`, and none once it is not. It returns
+    /// whether the list changed.
+    pub fn set_live(&self, new: NewEntry, active: bool) -> Result<bool, &'static str> {
+        let at = now();
+        self.change(at, |store| {
+            let same = |entry: &Entry| entry.live && entry.kind == new.kind && entry.key == new.key;
+            let present = store.entries.iter().any(same);
+            if active && !present {
+                let entry = Entry {
+                    id: new_id(at),
+                    at,
+                    kind: new.kind,
+                    key: new.key.clone(),
+                    params: new.params.clone(),
+                    route: new.route.clone(),
+                    live: true,
+                };
+                store.entries.insert(0, entry);
+                store.entries.truncate(MAX_ENTRIES);
+                return true;
+            }
+            if !active && present {
+                store.entries.retain(|entry| !same(entry));
+                return true;
+            }
+            false
+        })
+    }
+
     /// At launch, drops what a past run stated: an update to a version this device already runs,
     /// and every other live entry, which its source states again while it is still true.
     pub fn settle(&self, running: &str) -> Result<bool, &'static str> {
@@ -442,6 +471,16 @@ pub fn set_update(app: &AppHandle, version: Option<&str>) {
     }
     if let Some(entry) = added {
         announce(app, &entry, Alert::Yes);
+    }
+}
+
+/// Keeps one live entry while something is true, and takes it away when it ends. It never sounds.
+pub fn set_live(app: &AppHandle, new: NewEntry, active: bool) {
+    let Ok(new) = validate(new) else {
+        return;
+    };
+    if app.try_state::<Inbox>().is_some_and(|inbox| inbox.set_live(new, active).unwrap_or(false)) {
+        changed(app);
     }
 }
 
@@ -751,5 +790,17 @@ mod tests {
         assert!(!newer("0.8.3", "0.9.0"));
         assert!(!newer("0.9.0-beta", "0.9.0"));
         assert!(newer("0.9.1", "0.9"));
+    }
+
+    #[test]
+    fn a_live_state_has_one_entry_while_it_is_true() {
+        let inbox = Inbox::open(folder().join("notifications.json"));
+        let state = || NewEntry { live: true, ..routed(Kind::Error, "remoteOpenToPasswords", "devices:access") };
+        assert!(inbox.set_live(state(), true).unwrap());
+        assert!(!inbox.set_live(state(), true).unwrap(), "a second check adds nothing");
+        assert_eq!(inbox.list().len(), 1);
+        assert!(inbox.list()[0].live);
+        assert!(inbox.set_live(state(), false).unwrap());
+        assert!(inbox.list().is_empty());
     }
 }

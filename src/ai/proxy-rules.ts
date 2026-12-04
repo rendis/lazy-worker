@@ -180,13 +180,21 @@ export function fill(ctx: ProxyContext, app: ProxyApp, text: string): string {
   return text.replace("{device}", () => place).replace("{server}", () => server ?? ctx.host.translate("providerChoose"));
 }
 
-/** A note when connections of an app through another device keep failing, or nothing. */
+/**
+ * A note when connections of an app through another device keep failing, or nothing. A connection that gets through
+ * after them clears it at once. While the link to that device is down, it says that it reconnects, not a count.
+ */
 export function troubleText(ctx: ProxyContext, app: ProxyApp): string | undefined {
   const s = ctx.state;
   if (app.route.kind !== "devicePlan" && app.route.kind !== "hubPassThrough") return;
   const since = Date.now() / 1000 - troubleWindow;
-  const failed = s.log.filter(entry => entry.reason && entry.peer === app.name && entry.time >= since);
+  const recent = s.log.filter(entry => entry.peer === app.name && entry.time >= since);
+  const failed = recent.filter(entry => entry.reason);
   if (failed.length < troubleCount) return;
+  const lastFailed = Math.max(...failed.map(entry => entry.time));
+  if (recent.some(entry => !entry.reason && entry.outcome === "ok" && entry.time > lastFailed)) return;
+  const newest = failed.reduce((latest, entry) => (entry.time > latest.time ? entry : latest));
+  if (reasonWords(newest.reason!) === "logReasonLink") return fill(ctx, app, ctx.host.translate("passThroughReconnecting"));
   return ctx.host.translate("passThroughTrouble")
     .replace("{tool}", () => title(app))
     .replace("{count}", String(failed.length))

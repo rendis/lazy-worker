@@ -410,6 +410,8 @@ export type ActivityAccessibility = "granted" | "required" | "unsupported" | "un
 export type DeviceKind = "laptop" | "desktop";
 /** The other side of a mailbox conversation: a device that this one controls, or one that controls this one. */
 export type MailboxParty = { device: string } | { peer: string };
+/** What a paste sent from the pasteboard: copied files and folders, a picture as a PNG file, or nothing. */
+export type MailboxPasted = { sent: "files" | "image" | "none"; count: number };
 export type MailboxStatus = "compressing" | "queued" | "sending" | "delivered" | "waiting" | "pickingUp" | "arriving"
   | "saved" | "received" | "expired" | "failed" | "stopped";
 /** One message. Its text and name came from a device and are shown as text only. */

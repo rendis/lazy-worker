@@ -2,17 +2,18 @@
 
 use super::Code;
 
-/// The only scheme an adapter opens. A caller passes a fixed address that it owns, never one from a request.
-pub const SCHEME: &str = "https://";
+/// The schemes an adapter opens. A caller passes a fixed `https` address that it owns, or a link of a mailbox message
+/// that `links::validate` checked; never another address from a request.
+const SCHEMES: [&str; 2] = ["https://", "http://"];
 
 pub trait WebPage: Send + Sync {
-    /// Opens `url` in the default browser. It refuses anything that is not an `https` address with a host.
+    /// Opens `url` in the default browser. It refuses anything that is not a web address with a host.
     fn open(&self, url: &str) -> Result<(), Code>;
 }
 
-/// Whether `url` is one that an adapter may open: `https`, a host, and no control character or space.
+/// Whether `url` is one that an adapter may open: `https` or `http`, a host, and no control character or space.
 pub fn openable(url: &str) -> bool {
-    url.strip_prefix(SCHEME).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+    SCHEMES.iter().any(|scheme| url.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/')))
         && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
@@ -21,9 +22,9 @@ mod tests {
     use super::openable;
 
     #[test]
-    fn only_a_plain_https_address_opens() {
+    fn only_a_plain_web_address_opens() {
         assert!(openable("https://github.com/login/device"));
-        assert!(!openable("http://github.com"));
+        assert!(openable("http://example.com/page"));
         assert!(!openable("file:///etc/passwd"));
         assert!(!openable("https://"));
         assert!(!openable("https:///x"));
