@@ -93,7 +93,17 @@ export function mountModels(host: ModelsHost) {
       if (isNeeded(kind, needed) && host.models()?.[kind].status === "missing") send(kind, () => desktop.downloadMeetingModel(kind));
     }
   });
-  panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: downloadNeeded }));
+  // While downloads run, the same place pauses them all, and resumes them once they are all paused: the button that
+  // started them fades into the one that stops them for a while.
+  const withStatus = (status: MeetingsModelState["status"]) => kinds.filter(({ kind }) => shown(kind) && host.models()?.[kind].status === status);
+  const pauseAll = actionButton({ icon: "pause", label: t("meetingsPauseAll"), onClick: () => {
+    for (const { kind } of withStatus("downloading")) send(kind, () => desktop.pauseMeetingModel(kind));
+  } });
+  const resumeAll = actionButton({ icon: "play", label: t("meetingsResumeAll"), onClick: () => {
+    for (const { kind } of withStatus("paused")) send(kind, () => desktop.downloadMeetingModel(kind));
+  } });
+  for (const button of [pauseAll, resumeAll]) button.classList.add("meetings-slot");
+  panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: h("span", { class: "meetings-end" }, downloadNeeded, pauseAll, resumeAll) }));
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
   const rows = kinds.map(({ kind, glyph, job, purpose, detail, needed }) => {
@@ -203,17 +213,18 @@ export function mountModels(host: ModelsHost) {
       setText(percentText, moving ? `${percent(model)}%` : "");
       // The question goes when the model it asks about has changed under it.
       if (asking && ((asking === "cancel" && !moving) || (asking === "delete" && model.status !== "ready"))) asking = undefined;
-      // In the first steps one button downloads all that is needed, at once, and a row only shows how far it is: its
-      // pause, stop and delete live in the settings.
-      const controls = !host.only && asking === undefined;
+      // In the first steps one button downloads all that is needed, at once, so a row has no Download of its own, and
+      // Delete lives in the settings. Pause, resume and stop sit on the line of the bar everywhere.
+      const controls = asking === undefined;
+      const settingsOnly = controls && !host.only;
       setSlot(askSlot, asking !== undefined);
       setSlot(progress, (moving || (host.only !== undefined && model.status === "missing")) && asking === undefined);
       setSlot(ready, model.status === "ready" && asking === undefined);
-      setSlot(download, model.status === "missing" && controls);
+      setSlot(download, model.status === "missing" && settingsOnly);
       setSlot(pauseTip, model.status === "downloading" && controls);
       setSlot(resumeTip, model.status === "paused" && controls);
       setSlot(cancelTip, moving && controls);
-      setSlot(removeTip, model.status === "ready" && controls);
+      setSlot(removeTip, model.status === "ready" && settingsOnly);
       for (const button of [download, pause, resume, cancel, remove]) button.disabled = busy;
     };
     return { render, words };
@@ -233,12 +244,18 @@ export function mountModels(host: ModelsHost) {
       const moved = mine.reduce((total, model) => total + (model.status === "ready" ? model.bytes : model.done), 0);
       const share = `${Math.floor(100 * moved / Math.max(1, sum(false)))}%`;
       setText(totalText, host.only
-        ? fill(t(allReady ? "primerDownloadsReady" : moving ? "primerDownloadsRunning" : "primerDownloadsTotal"), { total: size(sum(false)), percent: share })
+        ? fill(t(allReady ? "primerDownloadsReady" : !moving ? "primerDownloadsTotal"
+          : mine.some(model => model.status === "downloading") ? "primerDownloadsRunning" : "primerDownloadsPaused"), { total: size(sum(false)), percent: share })
         : need > 0 ? fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(need) }) : fill(t("meetingsModelsTotalReady"), { total: size(sum(false)) }));
       setText(downloadNeeded.querySelector("span")!, fill(t("meetingsDownloadNeededSize"), { size: size(need) }));
       const missing = kinds.some(({ kind, needed }) => isNeeded(kind, needed) && models[kind].status === "missing");
       setSlot(downloadNeeded, missing);
-      downloadNeeded.disabled = !host.enabled();
+      const downloading = withStatus("downloading").length > 0;
+      setSlot(pauseAll, !missing && downloading);
+      setSlot(resumeAll, !missing && !downloading && withStatus("paused").length > 0);
+      setText(pauseAll.querySelector("span")!, t("meetingsPauseAll"));
+      setText(resumeAll.querySelector("span")!, t("meetingsResumeAll"));
+      for (const button of [downloadNeeded, pauseAll, resumeAll]) button.disabled = !host.enabled();
     }
     for (const row of rows) row.render();
     host.refreshIcons();
