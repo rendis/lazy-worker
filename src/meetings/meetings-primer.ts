@@ -63,10 +63,10 @@ export function mountPrimer(host: PrimerHost) {
   const close = iconButton({ icon: "x", label: t("close"), class: "primer-close", tip: false }).button;
   bind(close, "close", "aria-label");
   const pagesHost = h("div", { class: "primer-pages" });
-  const back = actionButton({ label: "" });
-  const next = actionButton({ label: "" });
+  const back = actionButton({ icon: "arrow-left", label: "" });
+  const next = actionButton({ label: "", trailing: "arrow-right" });
   const nextTip = tip({ class: "primer-next-tip" }, next);
-  const done = actionButton({ tone: "primary", label: bind(h("span"), "primerDone") });
+  const done = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "primerDone") });
   const record = recordButton({ label: bind(h("span"), "primerRecord"), class: "primer-record" });
   const recordTip = tip({ class: "primer-next-tip" }, record);
   // Why Continuar waits, in the foot where it can be read: a disabled button never explains itself.
@@ -145,7 +145,7 @@ export function mountPrimer(host: PrimerHost) {
   });
   // What the chosen card still needs, with the one action that gives it.
   const needText = h("span", { class: "setting-note primer-need-text" });
-  const needAction = actionButton({ tone: "primary", label: "" });
+  const needAction = actionButton({ tone: "primary", label: "", trailing: "arrow-right" });
   const need = h("div", { class: "primer-need", role: "status" }, h("span", { class: "primer-need-icon" }), needText, needAction);
   needAction.addEventListener("click", () => {
     if (choice === "chatgpt") host.picker.openSignIn(needAction, "chatgpt");
@@ -206,6 +206,15 @@ export function mountPrimer(host: PrimerHost) {
   const choiceReady = () => choice === "local" || (choice === "chatgpt" ? signedIn() : provider() !== undefined);
   const downloadsStarted = () => wanted().every(kind => (host.state()?.models[kind].status ?? "missing") !== "missing");
   const transcriptionReady = () => (["transcription", "voices"] as const).every(kind => host.state()?.models[kind].status === "ready");
+  /** How far the downloads that transcription needs are, from 0 to 100. */
+  const transcriptionPercent = (): number => {
+    const models = host.state()?.models;
+    if (!models) return 0;
+    const parts = (["transcription", "voices"] as const).map(kind => models[kind]);
+    const bytes = parts.reduce((sum, model) => sum + model.bytes, 0);
+    const moved = parts.reduce((sum, model) => sum + (model.status === "ready" ? model.bytes : model.done), 0);
+    return Math.floor(100 * moved / Math.max(1, bytes));
+  };
 
   /** The choice that the saved settings already make, so a second visit starts where the person left. */
   function savedChoice(): Choice {
@@ -330,7 +339,10 @@ export function mountPrimer(host: PrimerHost) {
     models.render();
 
     // 4. The tests.
-    setText(voice.note, t(host.voice.enrolled() ? "primerVoiceSaved" : "primerVoiceNote"));
+    // The voice test measures with the models of the transcription, so it waits for them, and says so.
+    const modelsReady = transcriptionReady();
+    tryVoice.disabled = !modelsReady;
+    setText(voice.note, t(!modelsReady ? "primerVoiceWait" : host.voice.enrolled() ? "primerVoiceSaved" : "primerVoiceNote"));
     const local = host.settings().summary.engine.kind === "local";
     trySummary.disabled = local && state?.models.local.status !== "ready";
     setText(summary.note, t(trySummary.disabled ? "primerSummaryLocalNote" : "primerSummaryNote"));
@@ -344,16 +356,18 @@ export function mountPrimer(host: PrimerHost) {
     // One filled button in the window: the step's own action leads while Continuar waits, then Continuar leads.
     setTone(next, blocked === null ? "primary" : "secondary");
     // The summaries step already says it in the line above, with the action that fixes it: the foot does not repeat it.
-    const footReason = blocked !== null && step !== 1;
-    setText(reason, footReason ? t(blocked) : "");
-    reason.toggleAttribute("data-empty", !footReason);
+    // On the last step the foot says how far the downloads are while Record waits for them.
+    const waiting = step === 3 && !modelsReady ? fill(t("primerRecordWait"), { percent: `${transcriptionPercent()}%` }) : "";
+    const footText = blocked !== null && step !== 1 ? t(blocked) : waiting;
+    setText(reason, footText);
+    reason.toggleAttribute("data-empty", footText === "");
     setText(next.querySelector("span")!, t("primerContinue"));
     if (blocked) nextTip.setAttribute("data-tip", t(blocked));
     else nextTip.removeAttribute("data-tip");
     const last = step === 3;
     only([done, nextTip, recordTip], last ? [done, recordTip] : [nextTip]);
-    record.disabled = !transcriptionReady();
-    if (record.disabled) recordTip.setAttribute("data-tip", t("primerRecordWait"));
+    record.disabled = !modelsReady;
+    if (record.disabled) recordTip.setAttribute("data-tip", waiting);
     else recordTip.removeAttribute("data-tip");
     host.refreshIcons();
   }

@@ -46,7 +46,7 @@ pub const BUSY: Code = "meetingsModelBusy";
 const STALL: Duration = Duration::from_secs(30);
 /// How many times one file asks again for the rest after a cut connection.
 const RETRIES: u32 = 5;
-/// What a running download is asked to do (`AtomicU8` of `Shared::running`): go on, pause (keep the part), or cancel (delete it).
+/// What a running download is asked to do (the `AtomicU8` of its entry in `Shared::running`): go on, pause (keep the part), or cancel (delete it).
 const GO: u8 = 0;
 const PAUSE: u8 = 1;
 const CANCEL: u8 = 2;
@@ -196,8 +196,9 @@ fn total(kind: ModelKind) -> u64 {
 
 #[derive(Default)]
 struct Shared {
-    /// What the running download is for, and the bytes it has moved. One download runs at a time.
-    running: Option<(ModelKind, Arc<AtomicU64>, Arc<AtomicU8>)>,
+    /// The downloads that run now, each with the bytes it has moved and what it is asked to do. Each model downloads on
+    /// its own, several at once: their files never overlap.
+    running: HashMap<ModelKind, (Arc<AtomicU64>, Arc<AtomicU8>)>,
     /// Downloads that the person paused: their `.part` files stay, and Resume asks the host for the rest.
     paused: HashSet<ModelKind>,
     failed: HashMap<ModelKind, Code>,
@@ -205,18 +206,28 @@ struct Shared {
     verified: HashMap<PathBuf, (u64, SystemTime)>,
 }
 
+/// What the app hears when a download ends by itself: the model, how it ended, and how many downloads still run. A pause or
+/// a cancel is the person's own act, so it says nothing.
+pub type OnFinished = Arc<dyn Fn(ModelKind, Result<(), Code>, usize) + Send + Sync>;
+
 pub struct ModelStore {
     dir: PathBuf,
     shared: Mutex<Shared>,
+    finished: Mutex<Option<OnFinished>>,
 }
 
 impl ModelStore {
     pub fn new(dir: PathBuf) -> Arc<Self> {
-        Arc::new(Self { dir, shared: Mutex::default() })
+        Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default() })
     }
 
     fn path(&self, item: &Item) -> PathBuf {
         self.dir.join(item.file)
+    }
+
+    /// Tells `finished` how each download ends, such as to put it in the bell.
+    pub fn set_finished(&self, finished: OnFinished) {
+        *self.finished.lock().unwrap() = Some(finished);
     }
 
     fn present(&self, item: &Item) -> bool {
@@ -239,8 +250,8 @@ impl ModelStore {
 
     fn model_state(&self, shared: &Shared, kind: ModelKind) -> ModelState {
         let bytes = total(kind);
-        let (status, done) = match &shared.running {
-            Some((running, done, _)) if *running == kind => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(bytes)),
+        let (status, done) = match shared.running.get(&kind) {
+            Some((done, _)) => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(bytes)),
             _ if self.has(kind) => (ModelStatus::Ready, bytes),
             _ if shared.paused.contains(&kind) => (ModelStatus::Paused, self.parts(kind).min(bytes)),
             _ => (ModelStatus::Missing, 0),
@@ -261,21 +272,17 @@ impl ModelStore {
 
     /// Asks the running download of `kind` to stop and keep what it has, so Resume goes on from there.
     pub fn pause(&self, kind: ModelKind) {
-        if let Some((running, _, stop)) = &self.shared.lock().unwrap().running {
-            if *running == kind {
-                stop.store(PAUSE, Ordering::Relaxed);
-            }
+        if let Some((_, stop)) = self.shared.lock().unwrap().running.get(&kind) {
+            stop.store(PAUSE, Ordering::Relaxed);
         }
     }
 
     /// Stops the download of `kind`, running or paused, and deletes what it had written.
     pub fn cancel(&self, kind: ModelKind) {
         let mut shared = self.shared.lock().unwrap();
-        if let Some((running, _, stop)) = &shared.running {
-            if *running == kind {
-                stop.store(CANCEL, Ordering::Relaxed);
-                return;
-            }
+        if let Some((_, stop)) = shared.running.get(&kind) {
+            stop.store(CANCEL, Ordering::Relaxed);
+            return;
         }
         shared.paused.remove(&kind);
         shared.failed.remove(&kind);
@@ -291,7 +298,7 @@ impl ModelStore {
     /// Deletes the files of a model to free the space. A model that downloads is cancelled first.
     pub fn delete(&self, kind: ModelKind) -> Result<(), Code> {
         let mut shared = self.shared.lock().unwrap();
-        if shared.running.as_ref().is_some_and(|(running, _, _)| *running == kind) {
+        if shared.running.contains_key(&kind) {
             return Err(BUSY);
         }
         shared.paused.remove(&kind);
@@ -316,27 +323,40 @@ impl ModelStore {
         let (done, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU8::new(GO)));
         {
             let mut shared = self.shared.lock().unwrap();
-            if shared.running.is_some() {
+            if shared.running.contains_key(&kind) {
                 return Err(BUSY);
             }
             shared.failed.remove(&kind);
             shared.paused.remove(&kind);
-            shared.running = Some((kind, done.clone(), stop.clone()));
+            shared.running.insert(kind, (done.clone(), stop.clone()));
         }
         let this = self.clone();
         thread::spawn(move || {
             let result = missing.iter().try_for_each(|item| this.fetch(item, &done, &stop));
-            let mut shared = this.shared.lock().unwrap();
-            shared.running = None;
-            match (stop.load(Ordering::Relaxed), result) {
-                (PAUSE, Err(_)) => {
-                    shared.paused.insert(kind);
-                }
-                (CANCEL, _) => this.remove_parts(kind),
-                (_, Err(code)) => {
-                    shared.failed.insert(kind, code);
-                }
-                _ => {}
+            let (ended, remaining) = {
+                let mut shared = this.shared.lock().unwrap();
+                shared.running.remove(&kind);
+                let ended = match (stop.load(Ordering::Relaxed), result) {
+                    (PAUSE, Err(_)) => {
+                        shared.paused.insert(kind);
+                        None
+                    }
+                    (CANCEL, _) => {
+                        this.remove_parts(kind);
+                        None
+                    }
+                    (_, Err(code)) => {
+                        shared.failed.insert(kind, code);
+                        Some(Err(code))
+                    }
+                    _ => Some(Ok(())),
+                };
+                (ended, shared.running.len())
+            };
+            // The app hears it with no lock of the store held, so it may read the state again.
+            let finished = this.finished.lock().unwrap().clone();
+            if let (Some(ended), Some(finished)) = (ended, finished) {
+                finished(kind, ended, remaining);
             }
         });
         Ok(())
@@ -855,6 +875,47 @@ mod tests {
         fs::write(store.path(&SPEECH).with_extension("part"), b"x").unwrap();
         assert_eq!(store.delete(ModelKind::Embedding), Ok(()));
         assert!(store.path(&SPEECH).with_extension("part").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_models_download_at_once_and_a_pause_stops_only_its_own() {
+        let dir = folder("parallel");
+        let store = ModelStore::new(dir.clone());
+        let entry = |moved: u64| (Arc::new(AtomicU64::new(moved)), Arc::new(AtomicU8::new(GO)));
+        let (speech, voices) = (entry(100), entry(7));
+        {
+            let mut shared = store.shared.lock().unwrap();
+            shared.running.insert(ModelKind::Transcription, speech.clone());
+            shared.running.insert(ModelKind::Voices, voices.clone());
+        }
+        let state = store.state();
+        assert_eq!((state.transcription.status, state.transcription.done), (ModelStatus::Downloading, 100));
+        assert_eq!((state.voices.status, state.voices.done), (ModelStatus::Downloading, 7));
+        // Asking for a model that downloads is refused; that is the only refusal.
+        assert_eq!(store.download(ModelKind::Voices), Err(BUSY));
+        store.pause(ModelKind::Voices);
+        assert_eq!(voices.1.load(Ordering::Relaxed), PAUSE);
+        assert_eq!(speech.1.load(Ordering::Relaxed), GO, "the other download goes on");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_app_hears_a_download_that_ends_by_itself() {
+        let dir = folder("finished");
+        let store = ModelStore::new(dir.clone());
+        // Every file of the voices is there with its pinned size, so the download fetches nothing and ends at once.
+        for item in VOICES {
+            let path = store.path(item);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            File::create(&path).unwrap().set_len(item.size).unwrap();
+        }
+        let (told, heard) = std::sync::mpsc::channel();
+        store.set_finished(Arc::new(move |kind, ended, remaining| {
+            let _ = told.send((kind, ended, remaining));
+        }));
+        store.download(ModelKind::Voices).unwrap();
+        assert_eq!(heard.recv_timeout(crate::test_support::WAIT_BOUND), Ok((ModelKind::Voices, Ok(()), 0)));
         let _ = fs::remove_dir_all(dir);
     }
 

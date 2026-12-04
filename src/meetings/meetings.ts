@@ -14,7 +14,7 @@ import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
 import { durations, enterNode, inTiming, only, outTiming, reducedMotion, setHidden, still } from "../ui/motion";
 import { tabset } from "../ui/tabs";
-import { actionButton, emptyState, iconButton, infoTip, notice, segments, setTone, settingRow, switchControl, textField, tip } from "../ui/ui";
+import { actionButton, emptyState, iconButton, infoTip, notice, progressBar, segments, setTone, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
 import { mountKnownVoices } from "./meeting-known-voices";
 import { mountMyVoice } from "./meeting-my-voice";
@@ -1056,8 +1056,36 @@ export function mountMeetings(host: Host) {
     damagedBox.toggleAttribute("data-open", open);
     damagedBox.inert = !open;
   });
+  // The downloads that run, with how far they are, so the person follows them without the first steps or the settings
+  // open. The arrow leads to the models, where each one pauses or stops.
+  function downloading(): HTMLElement {
+    const words = h("span", { class: "meetings-downloading-words" });
+    const bar = progressBar();
+    const open = iconButton({ icon: "arrow-right", label: t("meetingsDownloadsOpen"), onClick: () => {
+      tabs.select("settings");
+      settingsTabs.select("intelligence");
+      modelsSection.fold.set(true);
+      window.setTimeout(() => modelsSection.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
+    } });
+    const line = notice({ class: "meetings-downloading", icon: "download", text: h("span", { class: "meetings-downloading-text" }, words, bar.root), action: open.root });
+    const box = collapse(line);
+    renders.push(() => {
+      const moving = state ? Object.values(state.models).filter(model => model.status === "downloading" || model.status === "paused") : [];
+      box.set(moving.length > 0);
+      if (moving.length === 0) return;
+      const bytes = moving.reduce((sum, model) => sum + model.bytes, 0);
+      const done = moving.reduce((sum, model) => sum + model.done, 0);
+      const share = done / Math.max(1, bytes);
+      bar.set(share);
+      bar.paused(moving.every(model => model.status === "paused"));
+      setText(words, fill(t(moving.length === 1 ? "meetingsDownloadsOne" : "meetingsDownloadsMany"), { n: String(moving.length), percent: `${Math.floor(100 * share)}%` }));
+      open.button.setAttribute("aria-label", t("meetingsDownloadsOpen"));
+      open.root.setAttribute("data-tip", t("meetingsDownloadsOpen"));
+    });
+    return box.root;
+  }
   // What the vault or the summaries still need is said in the column of the library, the pane it concerns, and in the settings of the engines.
-  library.notices.append(damagedBox, readiness());
+  library.notices.append(damagedBox, downloading(), readiness());
   const shown = h("div", { class: "meetings-shown" }, tabs.panels);
   body.append(shown, unsupportedBox);
   // Copy and cut of meeting text go through the native, concealed pasteboard, never WebKit's rich copy.

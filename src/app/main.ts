@@ -1048,8 +1048,11 @@ noticeAccessibility.addEventListener("click", () => {
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
   button.addEventListener("click", () => {
     renderFeedback();
-    // Opening a place answers what the bell said about it. A waiting update stays until it installs.
-    if (!remote && button.dataset.view) void desktop.dismissNotificationRoute(button.dataset.view, "error").catch(() => {});
+    // Opening a place answers what the bell said about it: its problems and its news. A waiting update stays until it
+    // installs.
+    if (!remote && button.dataset.view) {
+      for (const kind of ["error", "info"] as const) void desktop.dismissNotificationRoute(button.dataset.view, kind).catch(() => {});
+    }
     if (button.dataset.view === "settings") {
       refreshPermissions();
       settings.refresh();
