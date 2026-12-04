@@ -9,7 +9,7 @@ import { messages, type Language, type Message } from "../i18n/messages";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "../ui/time";
 import { meetingTitle } from "./meeting-live";
 import { moreMenu } from "../ui/menus";
-import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, textField } from "../ui/ui";
+import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, textField } from "../ui/ui";
 import { only, setHidden } from "../ui/motion";
 
 /**
@@ -500,17 +500,10 @@ export function mountLibrary(host: Host) {
 
   // --- Search and filters ----------------------------------------------------------------------------------------------
 
-  const input = h("input", { class: "lib-search-input", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "200", "aria-label": t("libSearchPlaceholder") });
-  const clearControl = iconButton({ icon: "x", label: t("close"), class: "lib-search-clear" });
-  // The tip wrapper is what hides and shows, so a hidden button leaves no empty box in the search line.
-  const clear = clearControl.root;
-  setHidden(clear, true);
-  const searchBox = h("label", { class: "lib-search" }, icon("search"), input, clear);
-  track(() => {
-    input.placeholder = t("libSearchPlaceholder");
-    input.setAttribute("aria-label", t("libSearchPlaceholder"));
-    clearControl.setLabel(t("close"));
-  });
+  const search = searchField({ placeholder: t("libSearchPlaceholder"), clearLabel: t("close"), class: "lib-search" });
+  const { input, clear } = search;
+  const searchBox = search.root;
+  track(() => search.setWords(t("libSearchPlaceholder"), t("close")));
   const funnelControl = iconButton({ icon: "funnel", label: t("libFilters"), class: "lib-funnel" });
   const funnel = funnelControl.button;
   // The filters unfold under the search box and push the list down; they fold back on the same button.

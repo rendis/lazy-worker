@@ -55,7 +55,12 @@ setIconRenderer(() => renderIcons());
 const translateSidebar = mountSidebar();
 mountSegments();
 mountTools();
-const home = mountHome(() => renderIcons());
+// Inicio leads into the other views; those are made below, and its links run only on a click.
+const home = mountHome({
+  refreshIcons: () => renderIcons(),
+  openMeeting: id => meetings.open(id),
+  showDevice: id => devices.showDevice(id),
+});
 const homeQuick = document.getElementById("home-quick")!;
 mountPassThroughCard();
 const awake = mountAwake({
@@ -559,6 +564,8 @@ function renderStatus(): void {
   }
   renderControls();
   renderFeedback();
+  // Inicio's counts and filter of the tools follow their statuses and bolts.
+  home.refreshTools();
 }
 
 function canChangeTool(id: ToolId, active: boolean): boolean {

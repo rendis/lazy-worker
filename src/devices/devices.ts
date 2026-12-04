@@ -44,5 +44,9 @@ export function mountDevices(host: Host) {
     ctx.select("this");
     ctx.revealAccess?.();
   }
-  return { refresh, render, reset, readMailboxes, showAccess };
+  /** Selects a device that this one controls, or this device itself (`this`), where the devices that control it are. */
+  function showDevice(id: string): void {
+    ctx.select(id === "this" ? "this" : `r:${id}`);
+  }
+  return { refresh, render, reset, readMailboxes, showAccess, showDevice };
 }
