@@ -223,6 +223,45 @@ const buildEnvironment = {
 
 const tag = `v${version}`;
 const stage = path.join(root, "src-tauri/target/release-candidate", version);
+
+/**
+ * The echo canceller of Meetings (`webrtc-audio-processing`) builds its C++ with meson, which takes no target from
+ * Cargo: it builds for this Mac and picks this Mac's SIMD sources. For the other architecture the build gets a `meson`
+ * first in `PATH` that adds a cross file (meson's own way to build for another machine) to `meson setup`.
+ */
+function crossBuild(triple) {
+  const host = run("rustc", ["--print", "host-tuple"], { env: buildEnvironment, quiet: true });
+  if (triple === host) return {};
+  const cpu = triple.split("-")[0];
+  const arch = cpu === "aarch64" ? "arm64" : cpu;
+  const meson = run("/bin/sh", ["-c", "command -v meson"], { quiet: true });
+  const folder = path.join(stage, `meson-${cpu}`);
+  fs.mkdirSync(folder, { recursive: true });
+  const compiler = name => `['${name}', '-arch', '${arch}']`;
+  const crossFile = path.join(folder, "cross.ini");
+  fs.writeFileSync(crossFile, `[binaries]
+c = ${compiler("cc")}
+cpp = ${compiler("c++")}
+objc = ${compiler("cc")}
+objcpp = ${compiler("c++")}
+ar = 'ar'
+strip = 'strip'
+
+[host_machine]
+system = 'darwin'
+subsystem = 'macos'
+kernel = 'xnu'
+cpu_family = '${cpu}'
+cpu = '${cpu}'
+endian = 'little'
+`);
+  const shim = path.join(folder, "meson");
+  fs.writeFileSync(shim, `#!/bin/sh
+if [ "$1" = setup ]; then shift; exec "${meson}" setup --cross-file "${crossFile}" "$@"; fi
+exec "${meson}" "$@"
+`, { mode: 0o755 });
+  return { PATH: `${folder}:${buildEnvironment.PATH ?? process.env.PATH}` };
+}
 const packages = path.join(stage, "packages");
 const artifact = (arch, extension) => path.join(packages, `Lazy-Worker-${version}-macos-${arch}.${extension}`);
 // The tool that builds the disk image. `uvx` downloads this exact version the first time and keeps it.
@@ -325,7 +364,7 @@ fs.mkdirSync(packages, { recursive: true });
 for (const { arch, triple } of targets) {
   step(`Build ${arch}`);
   run("npm", ["run", "--silent", "tauri", "--", "build", "--target", triple, "--bundles", "app"],
-    { env: buildEnvironment, quiet: true });
+    { env: { ...buildEnvironment, ...crossBuild(triple) }, quiet: true });
   const built = path.join(root, "src-tauri/target", triple, "release/bundle/macos/Lazy Worker.app");
   const app = path.join(stage, arch, "Lazy Worker.app");
   fs.mkdirSync(path.dirname(app), { recursive: true });
