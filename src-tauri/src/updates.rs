@@ -19,6 +19,9 @@ use crate::preferences::UpdateChannel;
 /// release, which GitHub never sets to a prerelease.
 const BETA_ENDPOINT: &str = "https://github.com/rendis/lazy-worker/releases/download/channel-beta/latest.json";
 
+/// The notes of every version, which What's new links to.
+pub const RELEASES_PAGE: &str = "https://github.com/rendis/lazy-worker/releases";
+
 const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 // A failed check, such as one made while offline, is repeated sooner.
 const RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);

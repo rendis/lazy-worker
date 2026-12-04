@@ -47,6 +47,10 @@ pub(super) async fn run(
             #[cfg(not(target_os = "macos"))]
             Err("unsupported")
         }
+        Request::OpenReleasesPage => {
+            app.state::<crate::platform::System>().web_page.open(crate::updates::RELEASES_PAGE)?;
+            Ok(Value::Null)
+        }
         Request::CheckForUpdate => {
             #[cfg(target_os = "macos")]
             return json(crate::updates::check_for_update(app.clone()).await?);

@@ -3,12 +3,13 @@ import type { ToolId } from "./modules";
 import { formatDay } from "../ui/time";
 import { textLink } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
-import { setHidden } from "../ui/motion";
+import { desktop } from "../bridge/desktop";
 import { h, icon } from "../ui/dom";
 import { isNews, runningBeta } from "./versions";
 
 // The changes of each release, newest first. A release adds its entry here.
-// Settings opens the one of the running version, with a link to all, and the panel shows the new ones once after an update.
+// Settings opens the one of the running version, with a link to every version on GitHub, and the panel shows the new
+// ones once after an update.
 
 type Change = { en: string; es: string; /** The tool a change adds. Its entry links to that tool. */ tool?: ToolId };
 export type Release = { version: string; date: string; changes: readonly Change[] };
@@ -68,19 +69,15 @@ export function mountChangelog({ translate, language, version, onClose }: {
   const close = document.querySelector<HTMLButtonElement>("#changelog-close")!;
   let shown: readonly Release[] = releases;
 
-  // Under the list, while it shows fewer than every version: the way to the whole history.
-  const more = textLink({ label: translate("changelogAll"), class: "changelog-more" });
-  more.dataset.text = "changelogAll";
-  list.after(more);
-  more.addEventListener("click", () => {
-    shown = releases;
-    render();
-    list.scrollTop = 0;
-    list.focus({ preventScroll: true });
+  // Under the list: every version, with its full notes, on GitHub.
+  const more = textLink({
+    label: [h("span", { "data-text": "changelogAll" }, translate("changelogAll")), icon("external-link")],
+    class: "changelog-more", attributes: { "data-local-only": "" },
+    onClick: () => { void desktop.openReleasesPage(); },
   });
+  list.after(more);
   function render(): void {
     list.replaceChildren(...sections(shown, language(), translate, version()));
-    setHidden(more, shown.length >= releases.length);
   }
 
   const dialog = mountWindow(overlay, close, { onClose });
