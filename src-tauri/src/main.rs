@@ -365,6 +365,18 @@ fn main() {
                 tools.meetings.screens().set_settings(read.clone());
                 tools.meetings.summaries().set_settings(read);
                 tools.meetings.engines().set_source(meetings::engine::Source::reading(&controller));
+                // The system prompt of the vault says what the app wants in the language the app speaks now. The vault
+                // opens with no lock of the app held, so this reads the preferences safely.
+                let speaking = Arc::downgrade(&controller);
+                tools.meetings.vault().set_unlock_reason(Arc::new(move || {
+                    let language = speaking.upgrade().and_then(|tools| tools.lock().ok().map(|tools| tools.activity.preferences().language));
+                    let spanish = match language {
+                        Some(preferences::Language::Es) => true,
+                        Some(preferences::Language::En) => false,
+                        _ => matches!(preferences::system_language(), preferences::Language::Es),
+                    };
+                    if spanish { "abrir tus reuniones" } else { "open your meetings" }.to_owned()
+                }));
             }
             // The live view hears each new segment as it is written, and the person hears why a recording cannot be written.
             if let Ok(tools) = controller.lock() {
