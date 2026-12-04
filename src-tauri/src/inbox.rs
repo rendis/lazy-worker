@@ -342,8 +342,11 @@ impl Inbox {
     }
 
     /// Removes the entries that point to a place, of one kind or of all kinds.
+    /// A live entry of information states what runs now, such as a download, so opening its place leaves it.
     pub fn dismiss_route(&self, route: &str, kind: Option<Kind>) -> Result<bool, &'static str> {
-        self.dismiss_where(|entry| entry.route.as_deref() == Some(route) && kind.is_none_or(|kind| entry.kind == kind))
+        self.dismiss_where(|entry| {
+            entry.route.as_deref() == Some(route) && kind.is_none_or(|kind| entry.kind == kind) && !(entry.live && entry.kind == Kind::Info)
+        })
     }
 
     /// Removes the entries of one item of a place, or of every item of it with `None`.
@@ -409,6 +412,15 @@ impl Inbox {
             if !active && present {
                 store.entries.retain(|entry| !same(entry));
                 return true;
+            }
+            // A live entry that states a measure, such as how far a download is, takes the new one in place.
+            if active {
+                if let Some(entry) = store.entries.iter_mut().find(|entry| same(entry)) {
+                    if entry.params != new.params {
+                        entry.params = new.params.clone();
+                        return true;
+                    }
+                }
             }
             false
         })
@@ -802,5 +814,23 @@ mod tests {
         assert!(inbox.list()[0].live);
         assert!(inbox.set_live(state(), false).unwrap());
         assert!(inbox.list().is_empty());
+    }
+
+    #[test]
+    fn a_live_measure_takes_its_new_value_in_place_and_opening_its_place_leaves_it() {
+        let inbox = Inbox::open(folder().join("notifications.json"));
+        let at = |percent: &str| NewEntry {
+            live: true,
+            params: [("percent".to_owned(), percent.to_owned())].into(),
+            ..routed(Kind::Info, "meetingsDownloadsLive", "meetings")
+        };
+        assert!(inbox.set_live(at("5%"), true).unwrap());
+        let id = inbox.list()[0].id.clone();
+        assert!(inbox.set_live(at("40%"), true).unwrap(), "a new value changes the entry");
+        assert!(!inbox.set_live(at("40%"), true).unwrap(), "the same value changes nothing");
+        let entry = &inbox.list()[0];
+        assert_eq!((entry.id.as_str(), entry.params["percent"].as_str()), (id.as_str(), "40%"));
+        assert!(!inbox.dismiss_route("meetings", Some(Kind::Info)).unwrap(), "what runs now stays when its place opens");
+        assert_eq!(inbox.list().len(), 1);
     }
 }

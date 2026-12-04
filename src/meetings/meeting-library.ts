@@ -315,13 +315,11 @@ export function mountLibrary(host: Host) {
     setText(recentItem.querySelector<HTMLElement>(".count-badge")!, String(data.meetings.filter(item => item.folder === null).length || ""));
     setText(tasksItem.querySelector<HTMLElement>(".count-badge")!, String(openTasks().length || ""));
     setHidden(liveItem, !recording);
-    setHidden(foldersHead, sort === "date");
     setAttribute(sortButton, "aria-pressed", String(sort === "date"));
     sortControl.setLabel(t(sort === "date" ? "libSortFolders" : "libSortDate"));
     setHidden(lockNow, !host.settings().requireTouchId);
     const head = foldersHead.querySelector<HTMLElement>("span")!;
     setText(head, t(sort === "date" ? "libByDate" : "libFolders"));
-    setHidden(foldersHead, false);
     if (sort === "date") {
       foldersBox.replaceChildren(...dateGroups(data.meetings).flatMap(group => [h("h4", { class: "lib-subhead" }, group.title), ...group.items.map(leaf)]));
     } else {
@@ -342,6 +340,7 @@ export function mountLibrary(host: Host) {
     })));
     // With no meeting yet, the empty lists say nothing: the tags (which come from meetings) and the folders (until there is one,
     // or the person makes one) leave the column, and the new-folder button in its tools is the way to the first folder.
+    // Each is shown or hidden once per drawing, so nothing shows for an instant and fades.
     const bare = data.meetings.length === 0;
     const noFolders = bare && data.folders.length === 0 && !editing;
     for (const node of [tagsHead, tagsBox]) setHidden(node, bare);
@@ -365,7 +364,15 @@ export function mountLibrary(host: Host) {
 
   async function saveFolders(folders: MeetingFolder[]): Promise<void> {
     try {
-      await desktop.saveMeetingFolders(folders);
+      try {
+        await desktop.saveMeetingFolders(folders);
+      } catch (error) {
+        if (error !== "meetingsLocked") throw error;
+        // The person asked for a folder: the vault opens for it, as Grabar opens it, and is made on its first use, so a
+        // first folder never ends in "locked" with nothing to open.
+        await desktop.unlockMeetings();
+        await desktop.saveMeetingFolders(folders);
+      }
       await reload();
     } catch (error) {
       host.fail(error);

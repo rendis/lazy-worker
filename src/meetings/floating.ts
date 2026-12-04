@@ -21,6 +21,11 @@ import { setHidden } from "../ui/motion";
 
 const ICONS = { AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, RefreshCw, Square };
 const ICON_ATTRS = { "aria-hidden": "true", "stroke-width": 1.75 };
+/** Draws the icons that are new. A drawn icon drops `data-lucide`, so the next call leaves it (and a press on it) alone. */
+function drawIcons(): void {
+  createIcons({ icons: ICONS, attrs: ICON_ATTRS });
+  for (const drawn of document.querySelectorAll("svg[data-lucide]")) drawn.removeAttribute("data-lucide");
+}
 
 const MODES: readonly (readonly [FloatingMode, Message, string])[] = [
   ["text", "meetingsModeText", "align-left"],
@@ -157,7 +162,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   frame.setAttribute("aria-label", t("liveWindow"));
   frame.dataset.rec = "on";
   root.replaceChildren(frame);
-  createIcons({ icons: ICONS, attrs: ICON_ATTRS });
+  drawIcons();
   if (preview) document.documentElement.dataset.preview = "";
 
   const drawTranscript = transcriptDrawer(transcript);
@@ -219,7 +224,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     setHidden(status, note === "");
     audioPane = recording?.warning === "meetingsMicrophoneDenied" ? "microphone" : "audio";
     setHidden(audioSettings, (recording?.warning !== "meetingsAudioSilent" && recording?.warning !== "meetingsMicrophoneDenied") || paused);
-    if (drawSummary(model.summary, t, t("liveEmptySummary"))) createIcons({ icons: ICONS, attrs: ICON_ATTRS });
+    if (drawSummary(model.summary, t, t("liveEmptySummary"))) drawIcons();
     // The refresh button and the age of the summary.
     const working = model.working.running || model.working.final;
     for (const button of [refreshButton, barRefresh]) {

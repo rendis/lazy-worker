@@ -418,6 +418,36 @@ fn main() {
                     move |code| recorder.host().warn(code)
                 }));
                 summaries.set_warning(Arc::new(move |code| recorder.host().warn(code)));
+                // While downloads of Meetings run, the bell holds one live entry with how far they are, and it goes when
+                // they end. The store is read with no lock of the app held.
+                let store = tools.meetings.models();
+                let watcher = app.handle().clone();
+                thread::spawn(move || loop {
+                    let models = store.state();
+                    let running: Vec<_> = [&models.transcription, &models.voices, &models.local, &models.embedding, &models.screens]
+                        .into_iter()
+                        .filter(|model| matches!(model.status, meetings::model::ModelStatus::Downloading | meetings::model::ModelStatus::Paused))
+                        .collect();
+                    let bytes: u64 = running.iter().map(|model| model.bytes).sum();
+                    let done: u64 = running.iter().map(|model| model.done).sum();
+                    let percent = (done.saturating_mul(100) / bytes.max(1)).min(100);
+                    inbox::set_live(
+                        &watcher,
+                        inbox::NewEntry {
+                            kind: inbox::Kind::Info,
+                            key: "meetingsDownloadsLive".into(),
+                            params: [
+                                ("percent".to_owned(), format!("{percent}%")),
+                                ("detail".to_owned(), "meetingsDownloadsLiveDetail".to_owned()),
+                            ]
+                            .into(),
+                            route: Some("meetings".into()),
+                            live: true,
+                        },
+                        !running.is_empty(),
+                    );
+                    thread::sleep(Duration::from_secs(1));
+                });
                 // A download of Meetings that ends while the person is elsewhere reaches the bell: one entry when the last
                 // download ends well, and one for each that fails. Each is news, which goes when Meetings opens.
                 let bell = app.handle().clone();

@@ -108,7 +108,10 @@
   text-align: start;
   transition: background-color var(--motion-fast) ease;
 }
-.lib-item:hover, .lib-folder:hover, .lib-leaf:hover { background: var(--track); }
+/* The column is a list, as the sidebar of a file browser: an entry neither lights up under the pointer nor gives under a
+   press, and only the chosen one carries its tint. */
+.lib-item, .lib-folder, .lib-leaf { cursor: default; }
+.lib-column :is(.lib-item, .lib-folder, .lib-leaf):enabled:active { box-shadow: none; }
 .lib-item[aria-current="page"], .lib-folder[aria-current="page"], .lib-leaf[aria-current="page"] {
   background: var(--choice-wash);
   font-weight: 650;

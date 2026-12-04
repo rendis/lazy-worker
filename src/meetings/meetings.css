@@ -62,6 +62,9 @@
 .meetings-ask[data-hidden] { max-height: 0; }
 /* The downloads that run, in the column of the library: the words, and the bar under them. */
 .meetings-downloading-text { display: grid; flex: 1; gap: 6px; min-width: 0; }
+.meetings-downloading-line { display: flex; align-items: baseline; gap: var(--space-s); min-width: 0; }
+.meetings-downloading-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meetings-downloading-percent { flex: none; min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
 .meetings-downloading .progress-bar { width: 100%; }
 /* Its arrow stays at the end of its line: a column notice puts a worded action under the text, an icon has room beside it. */
 .lib-notices .notice-wash.meetings-downloading { flex-wrap: nowrap; align-items: center; }
@@ -286,15 +289,20 @@
 .meetings-glossary-chip .icon-button { width: 22px; height: 22px; }
 .meetings-glossary-chip .icon-button .lucide { width: 13px; height: 13px; }
 
-/* The Intelligence tab: three folding sections in one flat panel. Each name is a trigger in capitals with its chevron. */
-.meetings-section + .meetings-section { margin-top: var(--space-l); }
+/* The Intelligence tab: folding sections in one flat panel. Each heading is a line across the pane, set apart by a
+   hairline and room above it: an icon on its tint, the name, one line of what it holds, and the chevron at the end. */
+.meetings-section + .meetings-section { margin-top: var(--space-m); padding-top: var(--space-s); border-top: 1px solid var(--line); }
 .meetings-section-head { margin: 0; font-size: inherit; font-weight: inherit; }
 .meetings-section-trigger {
-  display: inline-flex; align-items: center; gap: var(--space-s); margin: var(--space-s) 0 var(--space-xs); padding: var(--space-xs) 2px;
-  border: 0; border-radius: var(--radius-s, 6px); background: transparent; color: var(--secondary);
-  font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase;
+  display: flex; align-items: center; gap: var(--space-m); width: 100%; margin: var(--space-s) 0; padding: var(--space-s) 2px;
+  border: 0; background: transparent; color: var(--text); text-align: start;
 }
-.meetings-section-trigger:hover { color: var(--text); }
+.meetings-section-trigger > .lucide:last-child, .meetings-section-trigger > :last-child { margin-inline-start: auto; color: var(--secondary); }
+.meetings-section-icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: var(--radius-m); background: var(--choice-wash); color: var(--accent); }
+.meetings-section-icon .lucide { width: 16px; height: 16px; }
+.meetings-section-words { display: grid; gap: 1px; min-width: 0; }
+.meetings-section-name { font-size: var(--text-l); font-weight: 650; }
+.meetings-section-trigger:hover .meetings-section-name { color: var(--text); }
 .meetings-rows > :last-child { border-bottom: 1px solid var(--hairline); }
 .meetings-rows > .collapse > div > .meetings-sub-row, .meetings-rows > .collapse > div > .meetings-cloud-note { border-bottom: 0; }
 
