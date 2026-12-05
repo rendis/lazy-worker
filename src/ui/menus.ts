@@ -143,38 +143,8 @@ export function moreMenu(options: {
   function build(): void {
     rows = [];
     queueMicrotask(drawIcons);
-    panel.replaceChildren(...options.choices().flatMap(choice => [...(choice.rule ? [h("hr", { class: "menu-rule" })] : []), choiceRow(choice)]));
+    panel.replaceChildren(...menuRows(options.choices(), { close: popover.close, fail: options.fail, refreshIcons: options.refreshIcons, rows }));
     options.refreshIcons?.();
-  }
-  function choiceRow(choice: MenuChoice): HTMLElement {
-    if (choice.question) {
-      const row = askRow({
-        glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, fail: options.fail,
-        run: async () => {
-          popover.close();
-          await choice.run();
-        },
-      });
-      rows.push(row);
-      return row.root;
-    }
-    const words = h("span", {}, choice.label);
-    const item = h("button", { type: "button", class: "menu-item" }, icon(choice.glyph), words);
-    item.addEventListener("click", () => {
-      const { done } = choice;
-      if (!done) {
-        popover.close();
-        Promise.resolve(choice.run()).catch(options.fail);
-        return;
-      }
-      Promise.resolve(choice.run()).then(() => {
-        setText(words, done.label);
-        item.querySelector("svg, i")?.setAttribute("data-lucide", done.glyph);
-        options.refreshIcons?.();
-        window.setTimeout(popover.close, 700);
-      }).catch(options.fail);
-    });
-    return item;
   }
   /** Below the button, its end on the button's end (it grows to the start), above it when the window has no room under it. */
   function place(): void {
@@ -197,4 +167,133 @@ export function moreMenu(options: {
     /** Turns the button off with the reason as its tip, for a menu with nothing to offer now, or back on. */
     disable: (reason: string | undefined) => trigger.disable(reason, options.label),
   };
+}
+
+/** The rows of a menu, each closing it with `close`: a plain choice runs, one with a `question` asks in its row first. */
+function menuRows(choices: MenuChoice[], menu: { close(): void; fail: (error: unknown) => void; refreshIcons?: () => void; rows: { reset(): void }[] }): HTMLElement[] {
+  return choices.flatMap(choice => [...(choice.rule ? [h("hr", { class: "menu-rule" })] : []), choiceRow(choice)]);
+  function choiceRow(choice: MenuChoice): HTMLElement {
+    if (choice.question) {
+      const row = askRow({
+        glyph: choice.glyph, label: choice.label, question: choice.question, danger: choice.danger, fail: menu.fail,
+        run: async () => {
+          menu.close();
+          await choice.run();
+        },
+      });
+      menu.rows.push(row);
+      return row.root;
+    }
+    const words = h("span", {}, choice.label);
+    const item = h("button", { type: "button", class: "menu-item" }, icon(choice.glyph), words);
+    item.addEventListener("click", () => {
+      const { done } = choice;
+      if (!done) {
+        menu.close();
+        Promise.resolve(choice.run()).catch(menu.fail);
+        return;
+      }
+      Promise.resolve(choice.run()).then(() => {
+        setText(words, done.label);
+        item.querySelector("svg, i")?.setAttribute("data-lucide", done.glyph);
+        menu.refreshIcons?.();
+        window.setTimeout(menu.close, 700);
+      }).catch(menu.fail);
+    });
+    return item;
+  }
+}
+
+/**
+ * The menu of a secondary click (a right click, a two-finger click, the menu key or Shift+F10), as in the Finder: the
+ * actions of what is under the pointer, at the pointer, over everything. One menu serves the whole page; it is built from
+ * the choices each time it opens and closes on a choice, a press outside, Escape, a scroll, and the window losing focus.
+ * Escape gives the focus back to what it opened for.
+ */
+let shown: { panel: HTMLElement; close(): void } | undefined;
+
+export function openContextMenu(options: {
+  /** Where the menu opens: the pointer, or the start of the row for the keyboard. */
+  at: { x: number; y: number };
+  /** What the menu is for, which takes the focus back. */
+  from: HTMLElement;
+  label: string;
+  choices: MenuChoice[];
+  fail: (error: unknown) => void;
+  refreshIcons?: () => void;
+}): void {
+  shown?.close();
+  if (options.choices.length === 0) return;
+  const rows: { reset(): void }[] = [];
+  const panel = h("div", { class: "menu more-menu-panel context-menu popover", role: "menu", "aria-label": options.label });
+  const outside = (event: Event) => {
+    if (!panel.contains(event.target as Node)) close();
+  };
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      options.from.focus({ preventScroll: true });
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const items = [...panel.querySelectorAll<HTMLElement>(".menu-item:not([inert] *)")];
+      const now = items.indexOf(document.activeElement as HTMLElement);
+      const next = event.key === "ArrowDown" ? (now + 1) % items.length : (now - 1 + items.length) % items.length;
+      items[next]?.focus({ preventScroll: true });
+    }
+  };
+  function close(): void {
+    if (shown?.panel !== panel) return;
+    shown = undefined;
+    rows.forEach(row => row.reset());
+    document.removeEventListener("pointerdown", outside, true);
+    window.removeEventListener("scroll", outside, true);
+    window.removeEventListener("blur", close);
+    panel.removeAttribute("data-open");
+    panel.inert = true;
+    window.setTimeout(() => panel.remove(), 200);
+  }
+  panel.replaceChildren(...menuRows(options.choices, { close, fail: options.fail, refreshIcons: options.refreshIcons, rows }));
+  panel.addEventListener("keydown", keys);
+  (options.from.closest(".workspace") ?? document.body).append(panel);
+  shown = { panel, close };
+  drawIcons();
+  options.refreshIcons?.();
+  // At the pointer, moved in so it stays whole in the window. A closed popover has no height, so it is measured open.
+  panel.setAttribute("data-open", "");
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
+  panel.removeAttribute("data-open");
+  void panel.offsetHeight;
+  panel.style.setProperty("left", `${Math.max(8, Math.min(options.at.x, window.innerWidth - width - 8))}px`);
+  panel.style.setProperty("top", `${Math.max(8, Math.min(options.at.y, window.innerHeight - height - 8))}px`);
+  requestAnimationFrame(() => {
+    if (shown?.panel !== panel) return;
+    panel.setAttribute("data-open", "");
+    panel.querySelector<HTMLElement>(".menu-item")?.focus({ preventScroll: true });
+  });
+  document.addEventListener("pointerdown", outside, true);
+  window.addEventListener("scroll", outside, true);
+  window.addEventListener("blur", close);
+}
+
+/**
+ * Gives `node` the menu of a secondary click: a right click opens it at the pointer, and the menu key or Shift+F10 at
+ * the node while it has the focus. `choices` is read when it opens.
+ */
+export function withContextMenu(node: HTMLElement, options: { label: () => string; choices: () => MenuChoice[]; fail: (error: unknown) => void; refreshIcons?: () => void }): void {
+  const open = (at: { x: number; y: number }) =>
+    openContextMenu({ at, from: node, label: options.label(), choices: options.choices(), fail: options.fail, refreshIcons: options.refreshIcons });
+  node.addEventListener("contextmenu", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    open({ x: event.clientX, y: event.clientY });
+  });
+  node.addEventListener("keydown", event => {
+    if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+    event.preventDefault();
+    const box = node.getBoundingClientRect();
+    open({ x: box.left + 24, y: box.bottom });
+  });
 }

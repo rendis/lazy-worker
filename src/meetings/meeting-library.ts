@@ -8,7 +8,7 @@ import { mountMeetingDocument } from "./meeting-document";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "../ui/time";
 import { meetingTitle } from "./meeting-live";
-import { moreMenu } from "../ui/menus";
+import { withContextMenu } from "../ui/menus";
 import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, textField } from "../ui/ui";
 import { only, setHidden } from "../ui/motion";
 import { askPermission } from "../ui/permission";
@@ -227,7 +227,7 @@ export function mountLibrary(host: Host) {
       done = true;
       editing = undefined;
       const name = input.value.trim();
-      if (save && name) commit(name);
+      if (save && name && name !== initial) commit(name);
       else drawColumn();
     };
     input.addEventListener("keydown", event => {
@@ -258,9 +258,9 @@ export function mountLibrary(host: Host) {
       setCollapse(box.root, open.has(folder.id));
       go({ kind: "folder", id: folder.id });
     });
-    // A folder row has no main action of its own (a press opens it), so its three actions sit in one More menu.
-    const more = moreMenu({
-      label: fill(t("libFolderMore"), { folder: folder.name }), fail: error => host.fail(error), refreshIcons: () => host.refreshIcons(),
+    // A folder row keeps only its name: a secondary click (or the menu key) opens its actions, as in the Finder.
+    if (editable) withContextMenu(toggle, {
+      label: () => fill(t("libFolderMore"), { folder: folder.name }), fail: error => host.fail(error), refreshIcons: () => host.refreshIcons(),
       choices: () => [
         {
           glyph: "folder-plus", label: t("libAddSubfolder"),
@@ -282,10 +282,9 @@ export function mountLibrary(host: Host) {
         { glyph: "trash-2", label: t("libDeleteFolder"), question: t("libDeleteFolderAsk"), danger: true, run: () => removeFolder(folder.id) },
       ],
     });
-    const actions = h("span", { class: "lib-actions" }, ...(editable ? [more.root] : []));
     const head = editing?.kind === "rename" && editing.id === folder.id
       ? nameInput(folder.name, name => renameFolder(folder.id, name))
-      : h("div", { class: "lib-row-tree", "data-drop": "folder", "data-folder-id": folder.id }, toggle, actions);
+      : h("div", { class: "lib-row-tree", "data-drop": "folder", "data-folder-id": folder.id }, toggle);
     if (editable && head.dataset.folderId) dragger(head, { kind: "folder", id: folder.id }, folder.name);
     const inner: HTMLElement[] = [
       ...(editing?.kind === "new" && editing.parent === folder.id ? [nameInput("", name => createFolder(name, folder.id))] : []),
@@ -363,7 +362,23 @@ export function mountLibrary(host: Host) {
 
   // --- Folders ---------------------------------------------------------------------------------------------------------
 
-  async function saveFolders(folders: MeetingFolder[]): Promise<void> {
+  /** The folders before the last change that Cmd+Z takes back (a new folder, a rename, a move), as in the Finder. */
+  let undoFolders: MeetingFolder[] | undefined;
+
+  /**
+   * Saves the folders. The column shows them at once; a save that fails draws again what the vault holds, so a name the
+   * person typed never stays on screen as if it were kept. `undoable` lets Cmd+Z take the change back.
+   */
+  async function saveFolders(folders: MeetingFolder[], undoable = false, focus?: string): Promise<void> {
+    const before = data.folders;
+    // The folder that was named or moved keeps the focus through each drawing, as a selection in the Finder does, so
+    // Cmd+Z reaches the column.
+    const refocus = () => {
+      if (focus) foldersBox.querySelector<HTMLElement>(`[data-folder="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+    };
+    data = { ...data, folders };
+    drawColumn();
+    refocus();
     try {
       try {
         await desktop.saveMeetingFolders(folders);
@@ -386,23 +401,38 @@ export function mountLibrary(host: Host) {
         await desktop.unlockMeetings();
         await desktop.saveMeetingFolders(folders);
       }
+      undoFolders = undoable ? before : undefined;
       await reload();
+      refocus();
     } catch (error) {
       host.fail(error);
+      data = { ...data, folders: before };
+      lastShown = "";
+      drawColumn();
       await reload().catch(() => {});
     }
   }
+
+  // Cmd+Z (Ctrl+Z) in the column takes back the last folder change, while no field has the focus.
+  column.addEventListener("keydown", event => {
+    if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+    if ((event.target as Element).closest("input, textarea, [contenteditable=\"true\"]") || !undoFolders || !editable) return;
+    event.preventDefault();
+    const previous = undoFolders;
+    undoFolders = undefined;
+    void saveFolders(previous);
+  });
 
   function createFolder(name: string, parent: string | null): void {
     const id = newId();
     if (parent) open.add(parent);
     open.add(id);
     store(STORE.open, [...open]);
-    void saveFolders([...data.folders, { id, name, parent }]);
+    void saveFolders([...data.folders, { id, name, parent }], true, id);
   }
 
   function renameFolder(id: string, name: string): void {
-    void saveFolders(data.folders.map(folder => (folder.id === id ? { ...folder, name } : folder)));
+    void saveFolders(data.folders.map(folder => (folder.id === id ? { ...folder, name } : folder)), true, id);
   }
 
   /** A folder and everything under it. */
@@ -440,7 +470,8 @@ export function mountLibrary(host: Host) {
   /** Makes `node` draggable with the pointer. A drag moves a meeting into a folder, or a folder under another. */
   function dragger(node: HTMLElement, what: Drag, label: string): void {
     node.addEventListener("pointerdown", down => {
-      if (down.button !== 0 || (down.target as Element).closest(".lib-actions")) return;
+      // A Control-click on a Mac is a secondary click: it opens the menu, never a drag.
+      if (down.button !== 0 || down.ctrlKey) return;
       const from = { x: down.clientX, y: down.clientY };
       let ghost: HTMLElement | undefined;
       let over: HTMLElement | null = null;
@@ -508,7 +539,7 @@ export function mountLibrary(host: Host) {
       open.add(folder);
       store(STORE.open, [...open]);
     }
-    await saveFolders(data.folders.map(known => (known.id === what.id ? { ...known, parent: folder } : known)));
+    await saveFolders(data.folders.map(known => (known.id === what.id ? { ...known, parent: folder } : known)), true, what.id);
   }
 
   // --- Search and filters ----------------------------------------------------------------------------------------------
