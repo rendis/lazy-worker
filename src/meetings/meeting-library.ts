@@ -8,7 +8,7 @@ import { mountMeetingDocument } from "./meeting-document";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { formatHourMinute, formatMeetingLength, formatShortDay } from "../ui/time";
 import { meetingTitle } from "./meeting-live";
-import { withContextMenu } from "../ui/menus";
+import { withContextMenu, type MenuChoice } from "../ui/menus";
 import { actionButton, countBadge, emptyState as emptyStateView, iconButton, notice, searchField, textField } from "../ui/ui";
 import { only, setHidden } from "../ui/motion";
 import { askPermission } from "../ui/permission";
@@ -216,7 +216,58 @@ export function mountLibrary(host: Host) {
     button.title = meetingTitle(item, t);
     button.addEventListener("click", () => openMeeting(item.id));
     if (editable) dragger(button, { kind: "meeting", id: item.id }, item.title);
+    withContextMenu(button, {
+      label: () => fill(t("libMeetingMore"), { meeting: meetingTitle(item, t) }), fail: error => host.fail(error),
+      refreshIcons: () => host.refreshIcons(), choices: () => meetingChoices(item),
+    });
     return button;
+  }
+
+  /**
+   * The menu of a meeting in the column, as the menu of a file in the Finder: open it, then what the document menu does
+   * with it. A meeting that shows in the document saves what the person wrote first.
+   */
+  function meetingChoices(item: MeetingItem): MenuChoice[] {
+    const id = item.id;
+    const shown = () => view.kind === "meeting" && view.id === id;
+    const saved = async () => {
+      if (shown()) await doc.flush();
+    };
+    return [
+      { glyph: "file-text", label: t("open"), run: () => openMeeting(id) },
+      {
+        glyph: "copy", label: t("docCopy"), done: { glyph: "check", label: t("docCopied") }, rule: true,
+        run: async () => {
+          await saved();
+          await desktop.copyMeeting(id, host.language());
+        },
+      },
+      ...(editable ? [
+        {
+          glyph: "upload", label: t("docExport"), question: t("docExportAsk"),
+          run: async () => {
+            await saved();
+            await desktop.exportMeeting(id, host.language());
+          },
+        },
+        ...(item.folder ? [{
+          glyph: "folder-up", label: t("libMoveOut"),
+          run: async () => {
+            await desktop.updateMeeting(id, { folder: "" });
+            await reload();
+          },
+        }] : []),
+        {
+          glyph: "trash-2", label: t("docDelete"), question: t("docDeleteAsk"), danger: true, rule: true,
+          run: async () => {
+            const was = shown();
+            await desktop.deleteMeeting(id);
+            await reload();
+            if (was) go(cameFrom.kind === "meeting" ? { kind: "dashboard" } : cameFrom);
+          },
+        },
+      ] : []),
+    ];
   }
 
   function nameInput(initial: string, commit: (name: string) => void): HTMLElement {
