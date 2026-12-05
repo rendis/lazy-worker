@@ -24,8 +24,11 @@ use std::{borrow::Cow, str::FromStr, sync::Arc};
 
 /// `errSecItemNotFound`.
 const NOT_FOUND: i32 = -25300;
+/// `errSecInvalidOwnerEdit`: the item belongs to another program, which alone may change it (measured on 2026-12-04
+/// with an item that `security add-generic-password` made).
+const NOT_OWNER: i32 = -25244;
 const FAILED: Code = "secretStoreFailed";
-/// An item of the same name that this app may not replace: another copy of the app made it (a build with another
+/// An item of the same name that this app may not change: another copy of the app made it (a build with another
 /// signature), and the Keychain lets only that copy change it.
 const FOREIGN: Code = "secretStoreForeign";
 
@@ -83,10 +86,8 @@ impl SecretStore for Keychain {
     }
 
     fn set(&self, name: SecretName, value: &[u8]) -> Result<(), Code> {
-        // A new item gets the settings below. An update would keep the settings of the old one. An old item that this
-        // copy may not remove belongs to a copy of the app with another signature, and the person removes it in Keychain
-        // Access.
-        self.delete(name).map_err(|_| FOREIGN)?;
+        // A new item gets the settings below. An update would keep the settings of the old one.
+        self.delete(name)?;
         let mut options = self.options(name);
         options.set_access_synchronized(Some(false));
         options.set_label("Lazy Worker");
@@ -113,8 +114,18 @@ impl SecretStore for Keychain {
         match delete_generic_password_options(self.options(name)) {
             Ok(()) => Ok(()),
             Err(error) if missing(&error) => Ok(()),
-            Err(_) => Err(FAILED),
+            Err(error) => Err(refused(&error)),
         }
+    }
+}
+
+/// Why a change failed: an item that another copy of the app owns says so, so the person can remove it in Keychain
+/// Access; any other failure is one of the Keychain.
+fn refused(error: &Error) -> Code {
+    if error.code() == NOT_OWNER {
+        FOREIGN
+    } else {
+        FAILED
     }
 }
 
@@ -129,5 +140,14 @@ mod tests {
         // The requirement parses, and a test binary, signed ad hoc by the linker, is not a release.
         assert!(SecRequirement::from_str(DEVELOPER_ID).is_ok());
         assert!(!released());
+    }
+
+    #[test]
+    fn only_an_item_of_another_owner_reads_as_foreign() {
+        assert_eq!(refused(&Error::from_code(NOT_OWNER)), FOREIGN);
+        // A locked Keychain, a refused prompt, or anything else is a failure of the Keychain, never another copy.
+        for code in [-25308, -25293, -128, -50] {
+            assert_eq!(refused(&Error::from_code(code)), FAILED, "{code}");
+        }
     }
 }
