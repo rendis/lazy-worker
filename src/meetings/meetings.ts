@@ -678,26 +678,34 @@ export function mountMeetings(host: Host) {
 
   // --- Whether the chosen engines can work -----------------------------------------------------------------------------
 
+  type EngineGap = { kind: "local" } | { kind: "plan"; plan: MeetingPlan } | { kind: "provider"; role: MeetingRole };
+
   /** What the chosen engines miss: the local model, a signed-in plan, or a server. `null` when they can work. */
-  function engineGap(): "local" | "plan" | "provider" | null {
+  function engineGap(): EngineGap | null {
     if (!state) return null;
-    for (const { engine } of [settings.format, settings.summary]) {
-      if (engine.kind === "local" && state.models.local.status !== "ready") return "local";
-      if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return "plan";
-      if (engine.kind === "provider" && !servers.some(server => server.id === engine.server)) return "provider";
+    for (const role of ["format", "summary"] as const) {
+      const engine = settings[role].engine;
+      if (engine.kind === "local" && state.models.local.status !== "ready") return { kind: "local" };
+      if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return { kind: "plan", plan: engine.plan };
+      if (engine.kind === "provider" && !servers.some(server => server.id === engine.server)) return { kind: "provider", role };
     }
     return null;
   }
 
-  /** One plain line, with one button that leads to what is missing. It is there only while something is missing. */
+  /**
+   * One plain line, with one button that does what is missing: the sign-in of the plan, the catalog for the job whose
+   * service is gone, or the models of this device. Pointing at a section did nothing when that section already showed.
+   */
   function readiness(): HTMLElement {
     const fix = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsEngineFix") });
     fix.addEventListener("click", () => {
+      const gap = engineGap();
+      if (gap?.kind === "plan") return picker.openSignIn(fix, gap.plan);
+      if (gap?.kind === "provider") return picker.openAdd(fix, gap.role);
       tabs.select("settings");
       settingsTabs.select("intelligence");
-      const target = engineGap() === "local" ? modelsSection : enginesSection;
-      target.fold.set(true);
-      window.setTimeout(() => target.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
+      modelsSection.fold.set(true);
+      window.setTimeout(() => modelsSection.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
     });
     const line = notice({ class: "meetings-readiness", text: bind(h("span"), "meetingsEngineMissing"), action: fix });
     const box = collapse(line);
