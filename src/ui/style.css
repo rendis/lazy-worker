@@ -521,6 +521,8 @@ h1:focus { outline: none; }
 /* The "More" menu of a row (`moreMenu`): over everything, placed by its button, never cut by a scroll area. */
 .more-menu { display: inline-flex; }
 .more-menu-panel { position: fixed; z-index: 5; display: grid; gap: 1px; width: 280px; padding: 6px; }
+/* The menu of a secondary click is as wide as its words, as a menu of the system is. */
+.context-menu { width: max-content; min-width: 190px; max-width: 280px; }
 .popover[data-open] {
   opacity: 1;
   visibility: visible;

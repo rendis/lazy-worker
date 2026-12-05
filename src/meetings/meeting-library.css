@@ -131,11 +131,6 @@
 .lib-folder[aria-expanded="true"] > .lucide:first-child { transform: rotate(90deg); }
 .lib-row-tree { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--radius-m); }
 .lib-row-tree > .lib-folder { flex: 1 1 auto; }
-/* The actions of a folder show while the pointer or the focus is on its row. They never move the name. */
-.lib-actions { display: flex; flex: none; opacity: 0; transition: opacity var(--motion-fast) ease; }
-.lib-actions .icon-button { width: 24px; height: 24px; }
-.lib-actions .icon-button .lucide { width: 14px; height: 14px; }
-.lib-row-tree:is(:hover, :focus-within) > .lib-actions { opacity: 1; }
 .lib-editing { padding: 3px 8px; gap: 8px; }
 .lib-editing .lucide { width: 16px; height: 16px; color: var(--secondary); }
 .lib-name-input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--choice); border-radius: var(--radius-s); background: var(--panel); color: inherit; font-size: var(--text-m); }
