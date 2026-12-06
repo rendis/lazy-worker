@@ -2,7 +2,7 @@ import { desktop, type MeetingEngine, type MeetingModelKind, type MeetingsSettin
 import { fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import { formatBytes } from "../bridge/files";
 import type { EnginePicker } from "./meetings-engine";
-import { mountModels } from "./meetings-models";
+import { mountModels, setSlot } from "./meetings-models";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { only } from "../ui/motion";
 import { actionButton, iconButton, progressBar, recordButton, setTone, settingRow, textBlock, tip } from "../ui/ui";
@@ -119,6 +119,14 @@ export function mountPrimer(host: PrimerHost) {
     { id: "provider", marks: ["openrouter", "googlegemini", "claude"], title: "primerProvider", note: "primerProviderNote" },
     { id: "local", marks: ["laptop"], title: "primerLocal", note: "primerLocalNote" },
   ];
+  // The chosen card that still needs something carries its one action on its own line: Sign in, or Add a provider. A
+  // button cannot sit inside the card's radio, so the action is a layer over the end of the card, which keeps room for it.
+  const actions: Partial<Record<Choice, HTMLButtonElement>> = {
+    chatgpt: actionButton({ tone: "primary", icon: "log-in", label: bind(h("span"), "primerSignIn") }),
+    provider: actionButton({ tone: "primary", icon: "plus", label: bind(h("span"), "primerAddService") }),
+  };
+  actions.chatgpt!.addEventListener("click", () => host.picker.openSignIn(actions.chatgpt!, "chatgpt"));
+  actions.provider!.addEventListener("click", () => host.picker.openAdd(actions.provider!, "summary"));
   const cards = options.map(option => {
     const note = h("span", { class: "setting-note" });
     const card = h("button", { type: "button", role: "radio", class: "primer-card", "aria-checked": "false" },
@@ -130,11 +138,15 @@ export function mountPrimer(host: PrimerHost) {
       choice = option.id;
       render();
     });
-    return { option, card, note };
+    const action = actions[option.id];
+    if (action) action.classList.add("meetings-fade", "primer-card-action");
+    const root = h("div", { class: "primer-option" }, card, ...(action ? [action] : []));
+    return { option, card, note, action, root };
   });
-  const group = bind(h("div", { class: "primer-cards", role: "radiogroup" }, ...cards.map(({ card }) => card)), "primerSummariesTitle", "aria-label");
+  const group = bind(h("div", { class: "primer-cards", role: "radiogroup" }, ...cards.map(({ root }) => root)), "primerSummariesTitle", "aria-label");
   // Arrows move the choice inside the group, as a radio group does.
   group.addEventListener("keydown", event => {
+    if (!(event.target instanceof HTMLElement) || !event.target.matches(".primer-card")) return;
     const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
     if (!step) return;
     event.preventDefault();
@@ -143,15 +155,7 @@ export function mountPrimer(host: PrimerHost) {
     render();
     cards[at].card.focus();
   });
-  // What the chosen card still needs, with the one action that gives it.
-  const needText = h("span", { class: "setting-note primer-need-text" });
-  const needAction = actionButton({ tone: "primary", label: "", trailing: "arrow-right" });
-  const need = h("div", { class: "primer-need", role: "status" }, h("span", { class: "primer-need-icon" }), needText, needAction);
-  needAction.addEventListener("click", () => {
-    if (choice === "chatgpt") host.picker.openSignIn(needAction, "chatgpt");
-    else if (choice === "provider") host.picker.openAdd(needAction, "summary");
-  });
-  const summaries = page("primerSummariesTitle", "primerSummariesLine", group, need);
+  const summaries = page("primerSummariesTitle", "primerSummariesLine", group);
 
   // --- 3. Descargas --------------------------------------------------------------------------------------------------
 
@@ -319,26 +323,27 @@ export function mountPrimer(host: PrimerHost) {
     setText(microphone.note, t(access === "allowed" ? "primerMicrophoneAllowed" : access === "notAsked" ? "primerMicrophoneNotAsked" : "primerMicrophoneDenied"));
     microphone.note.toggleAttribute("data-warning", access === "denied");
 
-    // 2. The cards, and what the chosen one needs.
-    for (const { option, card, note } of cards) {
-      // A device with little memory hears it here, before it picks this device and downloads its model.
-      const short = state?.models.local.fit === "short" ? ` ${t("meetingsModelMemoryShort")}` : "";
-      setText(note, option.id === "local" ? `${fill(t(option.note), { size: sizeOf(state?.models.local.bytes ?? 0) })}${short}` : t(option.note));
-      const on = option.id === choice;
-      setAttribute(card, "aria-checked", String(on));
-      card.tabIndex = on ? 0 : -1;
-    }
+    // 2. The cards: the chosen one says it is ready in its own words, or carries the action that makes it ready.
     const ready = choiceReady();
     const server = provider();
-    const needKey: Message = choice === "local" ? "primerLocalReady"
-      : choice === "chatgpt" ? (ready ? "primerSignedIn" : "primerSignInNeed")
-      : ready ? "primerServiceReady" : "primerAddServiceNeed";
     const serverName = server ? host.servers().find(item => item.id === server.server)?.name ?? "" : "";
-    setText(needText, fill(t(needKey), { name: serverName }));
-    need.dataset.ready = String(ready);
-    need.firstElementChild!.replaceChildren(icon(ready ? "circle-check" : "info"));
-    setText(needAction.querySelector("span")!, t(choice === "chatgpt" ? "primerSignIn" : "primerAddService"));
-    only([needAction], ready || choice === "local" ? [] : [needAction]);
+    for (const { option, card, note, action, root } of cards) {
+      const on = option.id === choice;
+      // A device with little memory hears it here, before it picks this device and downloads its model.
+      const short = state?.models.local.fit === "short" ? ` ${t("meetingsModelMemoryShort")}` : "";
+      const said = option.id === "local" ? `${fill(t(option.note), { size: sizeOf(state?.models.local.bytes ?? 0) })}${short}`
+        : on && ready ? fill(t(option.id === "chatgpt" ? "primerSignedIn" : "primerServiceReady"), { name: serverName })
+        : t(option.note);
+      setText(note, said);
+      setAttribute(card, "aria-checked", String(on));
+      card.tabIndex = on ? 0 : -1;
+      if (action) {
+        const shows = on && !ready;
+        setSlot(action, shows);
+        root.toggleAttribute("data-action", shows);
+        if (shows) root.style.setProperty("--primer-action", `${action.offsetWidth}px`);
+      }
+    }
 
     // 3. The rows of what the choice needs.
     models.render();
@@ -366,10 +371,9 @@ export function mountPrimer(host: PrimerHost) {
     next.disabled = blocked !== null;
     // One filled button in the window: the step's own action leads while Continuar waits, then Continuar leads.
     setTone(next, blocked === null ? "primary" : "secondary");
-    // The summaries step already says it in the line above, with the action that fixes it: the foot does not repeat it.
     // The last step says how far the downloads are in its own row, so its foot holds only its buttons.
     const waiting = !modelsReady ? fill(t("primerRecordWait"), { percent: `${share}%` }) : "";
-    const footText = blocked !== null && step !== 1 ? t(blocked) : "";
+    const footText = blocked !== null ? t(blocked) : "";
     setText(reason, footText);
     reason.toggleAttribute("data-empty", footText === "");
     setText(next.querySelector("span")!, t("primerContinue"));
@@ -393,6 +397,11 @@ export function mountPrimer(host: PrimerHost) {
       only(pages.map(({ root }) => root), [pages[step].root]);
       render();
       dialog.open(from, pages[step].heading);
+      // The tallest step is the downloads with every model a choice can add, so the window takes that height once it is
+      // laid out, and a choice never makes it grow.
+      pagesHost.toggleAttribute("data-measure", true);
+      pagesHost.style.setProperty("--pages-height", `${pagesHost.scrollHeight}px`);
+      pagesHost.removeAttribute("data-measure");
       void host.refresh();
     },
     isOpen: () => dialog.isOpen(),

@@ -1,6 +1,6 @@
 import { desktop, type MeetingModelKind, type MeetingsModelState, type MeetingsSettings } from "../bridge/desktop";
 import { fill, h, note, setText } from "../ui/dom";
-import { actionButton, confirmInline, iconButton, infoTip, progressBar, settingRow } from "../ui/ui";
+import { actionButton, iconButton, infoTip, progressBar, settingRow } from "../ui/ui";
 import { formatBytes } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
 import { setHidden } from "../ui/motion";
@@ -11,7 +11,7 @@ import { setHidden } from "../ui/motion";
  * a public file, and its name comes from the catalog of the app, so every text here is set as text.
  *
  * It sends only `downloadMeetingModel`, `pauseMeetingModel`, `cancelMeetingModel` and `deleteMeetingModel`, which only
- * the person at the device may send. Cancel and Delete ask in the row before they act.
+ * the person at the device may send. Cancel and Delete ask in place: the first press arms a bin, the second deletes.
  */
 export type ModelsHost = {
   translate(key: Message): string;
@@ -141,67 +141,65 @@ export function mountModels(host: ModelsHost) {
     const memoryShort = note(true);
     const bar = progressBar();
     const percentText = h("span", { class: "meetings-percent" });
-    const progress = h("span", { class: "meetings-slot meetings-progress" }, bar.root, percentText);
-    const ready = h("span", { class: "meetings-slot meetings-model-status", "data-status": "ready" }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), h("span", {}));
+    const progress = h("span", { class: "meetings-progress" }, bar.root, percentText);
+    const ready = h("span", { class: "meetings-model-status", "data-status": "ready" }, h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), h("span", {}));
 
     const download = actionButton({ icon: "download", label: t("meetingsDownload") });
     download.addEventListener("click", () => send(kind, () => desktop.downloadMeetingModel(kind)));
     const pauseIcon = iconButton({ icon: "pause", label: t("meetingsModelPause"), onClick: () => send(kind, () => desktop.pauseMeetingModel(kind)) });
-    const resumeIcon = iconButton({ icon: "play", label: t("meetingsModelResume"), onClick: () => send(kind, () => desktop.downloadMeetingModel(kind)) });
-    const cancelIcon = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => ask("cancel") });
-    const removeIcon = iconButton({ icon: "trash-2", label: t("meetingsModelDelete"), onClick: () => ask("delete") });
-    const [pause, resume, cancel, remove] = [pauseIcon, resumeIcon, cancelIcon, removeIcon].map(control => control.button);
-    const [pauseTip, resumeTip, cancelTip, removeTip] = [pauseIcon, resumeIcon, cancelIcon, removeIcon].map(control => control.root);
+    const resumeIcon = iconButton({ icon: "play", label: t("meetingsModelResume"), onClick: () => {
+      armed = undefined;
+      send(kind, () => desktop.downloadMeetingModel(kind));
+    } });
+    // Cancel asks with the place it was pressed: the download pauses, the cross becomes a bin, and a note under the name
+    // says what a second press deletes. Play takes it back. Delete of a model that is here asks the same way.
+    const cancelIcon = iconButton({ icon: "x", label: t("meetingsModelCancel"), onClick: () => arm("cancel") });
+    const discardIcon = iconButton({ icon: "trash-2", label: t("meetingsModelDiscard"), class: "danger", onClick: () => {
+      armed = undefined;
+      send(kind, () => desktop.cancelMeetingModel(kind));
+    } });
+    const removeIcon = iconButton({ icon: "trash-2", label: t("meetingsModelDelete"), onClick: () => {
+      if (armed !== "delete") return arm("delete");
+      armed = undefined;
+      send(kind, () => desktop.deleteMeetingModel(kind));
+    } });
+    const [pause, resume, cancel, discard, remove] = [pauseIcon, resumeIcon, cancelIcon, discardIcon, removeIcon].map(control => control.button);
+    const [pauseTip, resumeTip, cancelTip, discardTip, removeTip] = [pauseIcon, resumeIcon, cancelIcon, discardIcon, removeIcon].map(control => control.root);
+    const armedNote = note(true);
 
-    // The question of Cancel and Delete takes the place of the controls at the end of the row, so nothing opens under it.
-    const question = h("span");
-    const yesWord = h("span");
-    const noWord = h("span");
-    const ask_ = confirmInline({
-      question, yes: yesWord, no: noWord, class: "meetings-confirm",
-      onYes: () => {
-        const what = asking;
-        stopAsking();
-        if (what === "delete") send(kind, () => desktop.deleteMeetingModel(kind));
-        if (what === "cancel") send(kind, () => desktop.cancelMeetingModel(kind));
-      },
-      onNo: () => {
-        stopAsking();
-        (asked ?? download).focus();
-      },
-    });
-    const askSlot = h("span", { class: "meetings-ask" }, ask_.root);
-    const slots = [progress, ready, download, pauseTip, resumeTip, cancelTip, removeTip, askSlot];
-    for (const slot of slots) slot.classList.add("meetings-slot");
-    const end = h("span", { class: "meetings-end" }, ...slots);
+    // Every state of the end of the row sits in one place and only fades, so no state moves the others: Download, Ready
+    // with its bin, or the bar with its percent, pause or play, and cancel or its bin.
+    const stack = (...children: HTMLElement[]) => h("span", { class: "meetings-stack" }, ...children);
+    const fades = [download, ready, progress, pauseTip, resumeTip, cancelTip, discardTip, removeTip];
+    for (const fade of fades) fade.classList.add("meetings-fade");
+    const movingLine = h("span", { class: "meetings-end-line" }, progress, stack(pauseTip, resumeTip), stack(cancelTip, discardTip));
+    const here = h("span", { class: "meetings-end-line" }, ready, removeTip);
+    const end = h("span", { class: "meetings-end meetings-stack" }, download, here, movingLine);
     const row = settingRow({ icon: glyph, label, plain: true, note: about, class: "meetings-row meetings-model-row", control: end });
-    row.querySelector(".option-text")!.append(failure.root, memoryShort.root);
+    row.querySelector(".option-text")!.append(failure.root, memoryShort.root, armedNote.root);
 
-    const { no } = ask_;
-    let asking: "cancel" | "delete" | undefined;
-    /** The button that asked, which takes the focus back on No. */
-    let asked: HTMLButtonElement | undefined;
-    function stopAsking(): void {
-      asking = undefined;
+    let armed: "cancel" | "delete" | undefined;
+    function arm(what: "cancel" | "delete"): void {
+      armed = what;
+      if (what === "cancel" && host.models()?.[kind].status === "downloading") send(kind, () => desktop.pauseMeetingModel(kind));
       render();
+      (what === "cancel" ? discard : remove).focus();
     }
-    function ask(what: "cancel" | "delete"): void {
-      asking = what;
-      asked = what === "cancel" ? cancel : remove;
-      const model = host.models()?.[kind];
-      if (!model) return;
-      const uses = usedBy(kind, host.settings());
-      if (what === "delete") {
-        const consequence = kind === "transcription" ? t("meetingsDeleteTranscription") : uses.length ? fill(t("meetingsDeleteUses"), { uses: list(uses) }) : t("meetingsDeleteNoUse");
-        setText(question, `${fill(t("meetingsDeleteConfirm"), { size: size(model.disk) })} ${consequence}`);
-      } else {
-        setText(question, fill(t("meetingsCancelConfirm"), { size: size(model.disk) }));
+    // A press anywhere else, or Escape, takes the bin back; a paused download stays paused.
+    const disarm = () => {
+      if (armed === undefined) return;
+      armed = undefined;
+      render();
+    };
+    document.addEventListener("pointerdown", event => {
+      if (armed !== undefined && !end.contains(event.target as Node)) disarm();
+    });
+    end.addEventListener("keydown", event => {
+      if (event.key === "Escape" && armed !== undefined) {
+        event.stopPropagation();
+        disarm();
       }
-      setText(noWord, t(what === "delete" ? "meetingsDeleteNo" : "meetingsCancelNo"));
-      setText(yesWord, t(what === "delete" ? "meetingsDeleteYes" : "meetingsCancelYes"));
-      render();
-      no.focus();
-    }
+    });
 
     const item = h("div", { class: "meetings-model" }, row);
     panel.append(item);
@@ -210,9 +208,8 @@ export function mountModels(host: ModelsHost) {
     const words = () => {
       setText(download.querySelector("span")!, t("meetingsDownload"));
       setText(ready.lastElementChild as HTMLElement, t("meetingsModelReady"));
-      for (const [button, key] of [[pause, "meetingsModelPause"], [resume, "meetingsModelResume"], [cancel, "meetingsModelCancel"], [remove, "meetingsModelDelete"]] as const) {
-        button.setAttribute("aria-label", t(key));
-        button.closest(".tip")?.setAttribute("data-tip", t(key));
+      for (const [control, key] of [[pauseIcon, "meetingsModelPause"], [resumeIcon, "meetingsModelResume"], [cancelIcon, "meetingsModelCancel"], [discardIcon, "meetingsModelDiscard"], [removeIcon, "meetingsModelDelete"]] as const) {
+        control.setLabel(t(key));
       }
     };
     const render = () => {
@@ -235,21 +232,30 @@ export function mountModels(host: ModelsHost) {
       // In the first steps a model that waits shows its empty bar, so the row says it will download; the percent comes
       // with the download.
       setText(percentText, moving ? `${percent(model)}%` : "");
-      // The question goes when the model it asks about has changed under it.
-      if (asking && ((asking === "cancel" && !moving) || (asking === "delete" && model.status !== "ready"))) asking = undefined;
+      // The bin goes back when the model it asks about has changed under it.
+      if ((armed === "cancel" && !moving) || (armed === "delete" && model.status !== "ready")) armed = undefined;
+      if (armed === "cancel") {
+        armedNote.set(fill(t("meetingsCancelArmed"), { size: size(model.disk) }));
+      } else if (armed === "delete") {
+        const uses = usedBy(kind, host.settings());
+        const consequence = kind === "transcription" ? t("meetingsDeleteTranscription") : uses.length ? fill(t("meetingsDeleteUses"), { uses: list(uses) }) : t("meetingsDeleteNoUse");
+        armedNote.set(`${fill(t("meetingsDeleteArmed"), { size: size(model.disk) })} ${consequence}`);
+      } else {
+        armedNote.set("");
+      }
+      remove.toggleAttribute("data-armed", armed === "delete");
       // In the first steps one button downloads all that is needed, at once, so a row has no Download of its own, and
       // Delete lives in the settings. Pause, resume and stop sit on the line of the bar everywhere.
-      const controls = asking === undefined;
-      const settingsOnly = controls && !host.only;
-      setSlot(askSlot, asking !== undefined);
-      setSlot(progress, (moving || (host.only !== undefined && model.status === "missing")) && asking === undefined);
-      setSlot(ready, model.status === "ready" && asking === undefined);
-      setSlot(download, model.status === "missing" && settingsOnly);
-      setSlot(pauseTip, model.status === "downloading" && controls);
-      setSlot(resumeTip, model.status === "paused" && controls);
-      setSlot(cancelTip, moving && controls);
-      setSlot(removeTip, model.status === "ready" && settingsOnly);
-      for (const button of [download, pause, resume, cancel, remove]) button.disabled = busy;
+      const settings = !host.only;
+      setSlot(progress, moving || (host.only !== undefined && model.status === "missing"));
+      setSlot(ready, model.status === "ready");
+      setSlot(download, model.status === "missing" && settings);
+      setSlot(pauseTip, model.status === "downloading");
+      setSlot(resumeTip, model.status === "paused");
+      setSlot(cancelTip, moving && armed !== "cancel");
+      setSlot(discardTip, moving && armed === "cancel");
+      setSlot(removeTip, model.status === "ready" && settings);
+      for (const button of [download, pause, resume, cancel, discard, remove]) button.disabled = busy;
     };
     return { render, words };
   });
