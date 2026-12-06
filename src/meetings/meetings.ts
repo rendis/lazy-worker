@@ -233,20 +233,9 @@ export function mountMeetings(host: Host) {
   }
 
   // --- Summaries and Models ------------------------------------------------------------------------------------------
-  // Summaries holds the engines that exist (plans and providers) and the tasks that use them, each under a heading, and
-  // the rare options folded at its end. Models holds what this device downloads. Each is a tab of its own, so neither is
+  // Summaries holds the engines that exist (plans and providers), the tasks that use them, and the rare options, each a
+  // section that folds. Models holds what this device downloads. Each is a tab of its own, so neither is
   // a long page.
-
-  /**
-   * A heading over a group of rows: a line across the pane with an icon on its tint, the name, and one line of what the
-   * group holds. It does not fold: the tab already keeps the page short.
-   */
-  function groupHead(glyph: string, title: Message, note: Message, children: HTMLElement[]): HTMLElement {
-    const head = h("h3", { class: "meetings-section-head" }, h("span", { class: "meetings-section-title" },
-      h("span", { class: "meetings-section-icon" }, icon(glyph)),
-      h("span", { class: "meetings-section-words" }, bind(h("span", { class: "meetings-section-name" }), title), bind(h("span", { class: "setting-note" }), note))));
-    return h("section", { class: "meetings-section" }, head, ...children);
-  }
 
   /** Which folds the person opened, kept in this viewer's browser: a fold id and a flag, never meeting content. */
   const foldKey = "lazy-worker.meetings.intelligence";
@@ -260,7 +249,7 @@ export function mountMeetings(host: Host) {
   }
   /**
    * A section: a heading line across the pane (its icon, its name, one line of what it holds, and the chevron at the end)
-   * that folds what follows. It reads as a heading, never as one more option. Only Advanced folds, closed at first.
+   * that folds what follows. It reads as a heading, never as one more option. Advanced starts closed; the others open.
    */
   function section(id: string, glyph: string, title: Message, note: Message, children: HTMLElement[], closedAtFirst = false) {
     const fold = disclosure({
@@ -670,12 +659,12 @@ export function mountMeetings(host: Host) {
 
   // Summaries: who writes them, then what is done with each meeting, then the rare options folded at the end.
   const summariesTab = h("div", { class: "meetings-panel meetings-intelligence" });
-  const enginesGroup = groupHead("sparkles", "meetingsSectionEngines", "meetingsSectionEnginesNote", [engines]);
-  const tasksGroup = groupHead("list-checks", "meetingsSectionTasks", "meetingsSectionTasksNote", [h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root)]);
+  const enginesGroup = section("engines", "sparkles", "meetingsSectionEngines", "meetingsSectionEnginesNote", [engines]);
+  const tasksGroup = section("tasks", "list-checks", "meetingsSectionTasks", "meetingsSectionTasksNote", [h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root)]);
   // How the connection to an AI service leaves, and a test of the services, are rare: they sit last, closed at first.
   const connection = h("div", { class: "meetings-rows" });
   const advancedSection = section("advanced", "sliders-horizontal", "meetingsSectionAdvanced", "meetingsSectionAdvancedNote", [connection], true);
-  summariesTab.append(enginesGroup, tasksGroup, advancedSection.root);
+  summariesTab.append(enginesGroup.root, tasksGroup.root, advancedSection.root);
   // Models: what this device downloads, with what each one is for and whether it is in use.
   const modelsTab = h("div", { class: "meetings-panel meetings-intelligence" }, modelsPanel.root);
 

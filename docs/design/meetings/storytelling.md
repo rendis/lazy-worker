@@ -148,7 +148,7 @@ A voice the app does not know shows as "Persona 1" with a dashed outline. When t
 
 ## 9. Settings
 
-Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the tab bar of the app's Settings, with four sub-tabs: **General · Resúmenes · Modelos · Privacidad**. The panel has one fixed height and each tab scrolls inside it, under its edge. Rows are plain lines with hairlines, never boxes inside boxes; each tab opens with one sentence that says what it is for. Every option has an icon; every button has an icon. A control that is off says why in a tip (an `aria-disabled` option with a tip, never a dead end). Resúmenes has two headings (Quién escribe los resúmenes, Tareas) and one closed **Avanzado** at its end; Modelos has its own tab. **Preparar**, in the notice at the top of Resúmenes, opens the first steps at the step that waits.
+Two tabs at the top of the section, "Reuniones" and "Ajustes". Ajustes uses the tab bar of the app's Settings, with four sub-tabs: **General · Resúmenes · Modelos · Privacidad**. The panel has one fixed height and each tab scrolls inside it, under its edge. Rows are plain lines with hairlines, never boxes inside boxes; each tab opens with one sentence that says what it is for. Every option has an icon; every button has an icon. A control that is off says why in a tip (an `aria-disabled` option with a tip, never a dead end). Resúmenes has three sections that fold: Quién escribe los resúmenes and Tareas open at first, **Avanzado** closed at its end; Modelos has its own tab. **Preparar**, in the notice at the top of Resúmenes, opens the first steps at the step that waits.
 
 | Tab | Row | Control | Why |
 | --- | --- | --- | --- |

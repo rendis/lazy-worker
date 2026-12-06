@@ -1116,7 +1116,7 @@ quick wins 1-8 done; see commits
 
 The owner asked, while downloading on the M2 Max: the model tip never showed, a row did not say which model it downloads, why five models, the Intelligence pane lost its top edge on scroll, and Set up scrolled without saying anything.
 
-- Tabs General · Summaries · Models · Privacy (`meetings.ts`). Summaries holds who writes the summaries, the tasks, and Advanced (the only fold, closed at first). The tab panel is the glass frame and `.meetings-panel` scrolls inside it, so rows never paint over the inset edge. `showModels()` opens the Models tab from General and from the downloads notice.
+- Tabs General · Summaries · Models · Privacy (`meetings.ts`). Summaries holds three sections that fold: who writes the summaries and the tasks open, Advanced closed. After beta.12 the owner saw a double line between sections (the last row's hairline and the divider `--space-m` under it): the fold panel now pulls up 1px so the divider lies on that hairline. The tab panel is the glass frame and `.meetings-panel` scrolls inside it, so rows never paint over the inset edge. `showModels()` opens the Models tab from General and from the downloads notice.
 - Tip: `.meetings-label-line` cut its `::after` tip (`overflow: hidden`); now `overflow: visible`.
 - Model rows: the second line is `standing` and the model name: before the download Needed, Optional or "Needed: Formatting, Summary"; after it "In use: …" or "Not in use". The local model counts as needed only while a task runs on this device (`neededNow`), so the sums follow the real settings. The first steps always say Needed.
 - Set up opens the first steps at the step that waits (`primer.open`); `firstOpen` checks both engines.
