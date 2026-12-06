@@ -1,6 +1,6 @@
 // The capture helper of Meetings. It listens to two things and tells the app what it hears:
 //   - the audio of the meeting application (a Core Audio process tap), as the "meeting" channel;
-//   - the microphone (AVAudioEngine), as the "microphone" channel.
+//   - the microphone (an AVCaptureSession on one device), as the "microphone" channel.
 // It also watches which programs use audio, so the app can notice a meeting.
 //
 // The helper runs as its own program because the process tap needs macOS 14.2 (the app targets 12.0).
@@ -285,43 +285,46 @@ final class To16k {
 
 // MARK: - microphone
 
-/// The microphone through AVAudioEngine, on the default input device, set explicitly: a headset that joins
-/// changes the default, and the engine alone would keep the old device. A change of configuration or of the
-/// default device sets it up again.
-final class Microphone {
+/// The microphone through an AVCaptureSession on one device, found by its Core Audio UID (`AVCaptureDevice.uniqueID` is
+/// that UID). Not AVAudioEngine: its input node "communicates with the system's default input" (AVAudioIONode.h), and a
+/// device set on its unit falls back to the default after a change of configuration, so an iPhone over Continuity went
+/// back to the default input two seconds after it connected. The session records from the device it was given, and its
+/// output converts to 16 kHz mono float samples, whatever format the device changes to while it connects. The device is
+/// the one the person chose, else the one the followed program uses, else the default input; a change of the last two
+/// sets the session up again.
+final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     /// The programs whose input device the microphone follows (the person speaks into the one that the meeting program
     /// uses, which is not always the default), or `nil` to follow the default input device only.
     private let bundles: [String]?
     /// The device the person chose (its UID), which then replaces the default and the followed program.
     private let chosen: String?
-    private var device = AudioObjectID(kAudioObjectUnknown)
+    /// The UID that the session was set up for.
+    private var current: String?
+    private var session: AVCaptureSession?
+    private var output: AVCaptureAudioDataOutput?
+    private var observers: [NSObjectProtocol] = []
+    /// The samples arrive here.
+    private let samples = DispatchQueue(label: "capture.microphone")
+    /// Starting and stopping a session wait for the device (an iPhone takes seconds to connect), so they run here, in order.
+    private let control = DispatchQueue(label: "capture.microphone.session")
+    /// The clock of the session's timestamps, read on the samples queue.
+    private let clockLock = NSLock()
+    private var clock: CMClock?
     private var follow: DispatchSourceTimer?
+    private var retry: DispatchSourceTimer?
+    private var deviceWatch: Watch?
+    private var pending: DispatchWorkItem?
+    private var running = false
     private var reported = ""
-    /// When the engine was set up, newest last. Setting it up again and again would open and close the input over and
+    /// When the session was set up, newest last. Setting it up again and again would open and close the input over and
     /// over (the system's microphone indicator then blinks), so a run of them ends in a failure instead.
     private var builds: [Date] = []
-    /// The set-ups that got no sound before the next one. An input that connects (an iPhone over Continuity) changes its
-    /// format a few times in its first seconds: those set-ups are its connection, not a failure, so they count apart and
-    /// against a looser bound.
-    private var unheard: [Date] = []
-    /// Whether the newest set-up is in `builds`, and whether it has had sound since (the tap writes it on its own thread).
-    private var counted = false
-    private let heardLock = NSLock()
-    private var heard = false
-    /// The rate the tap listens at: a change that leaves it running at another rate still needs a restart.
-    private var tapRate: Double = 0
+
     init(bundles: [String]?, chosen: String? = nil) {
         self.bundles = bundles
         self.chosen = chosen
+        super.init()
     }
-
-    private var engine = AVAudioEngine()
-    private let converter = To16k()
-    private var observer: NSObjectProtocol?
-    private var retry: DispatchSourceTimer?
-    private var running = false
-    private var deviceWatch: Watch?
-    private var pending: DispatchWorkItem?
 
     func start() {
         running = true
@@ -329,22 +332,14 @@ final class Microphone {
         deviceWatch = Watch(system, kAudioHardwarePropertyDefaultInputDevice) { [weak self] in self?.again("deviceChange") }
         // A program changes its input device while it runs (the person picks another in its settings), and no property
         // of the system says so, so the choice is read again every two seconds.
-        if bundles != nil {
-            let timer = DispatchSource.makeTimerSource(queue: .main)
-            timer.schedule(deadline: .now() + 2, repeating: 2)
-            timer.setEventHandler { [weak self] in
-                guard let self, self.running, self.pending == nil, self.wanted() != self.device else { return }
-                self.again("followedInput")
-            }
-            timer.resume()
-            follow = timer
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.running, self.pending == nil, self.retry == nil, self.wanted() != self.current else { return }
+            self.again("followedInput")
         }
-    }
-
-    /// The device to record from: the one that the followed program uses, else the default input.
-    private func wanted() -> AudioObjectID {
-        if let chosen { return inputDevice(uid: chosen) ?? AudioObjectID(kAudioObjectUnknown) }
-        return inputDevice(of: bundles) ?? defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        timer.resume()
+        follow = timer
     }
 
     func stop() {
@@ -360,132 +355,143 @@ final class Microphone {
         teardown()
     }
 
-    /// Sets the engine up again soon. A new engine can post its own change, and a Bluetooth headset posts several in
-    /// a row, so the requests of the next 300 ms count as one.
+    /// The UID of the device to record from: the chosen one, else the one that the followed program uses, else the
+    /// default input.
+    private func wanted() -> String? {
+        if let chosen { return chosen }
+        let device = inputDevice(of: bundles) ?? defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        return device == kAudioObjectUnknown ? nil : stringProperty(device, kAudioDevicePropertyDeviceUID)
+    }
+
+    /// Sets the session up again soon. A Bluetooth headset posts several changes in a row, so the requests of the next
+    /// 300 ms count as one.
     private func again(_ reason: String) {
         guard running else { return }
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.running else { return }
             self.pending = nil
-            // An engine that runs on the device we want needs nothing: a change that it posts about itself (the system
-            // settles its format right after it starts) must not stop and start the input again.
-            if self.engine.isRunning, self.wanted() == self.device, self.engine.inputNode.outputFormat(forBus: 0).sampleRate == self.tapRate { return }
+            // A session on the device we want needs nothing, unless it failed.
+            if reason != "error", reason != "disconnected", self.session != nil, self.wanted() == self.current { return }
             wire.event(["event": "rebuilt", "channel": "microphone", "reason": reason])
-            // The same device with a new format starts the same engine again. A new engine sets the device again, and an
-            // input that connects (an iPhone over Continuity) then starts its connection over: it can take 40 s or never
-            // give sound, where the same engine gives sound in 3 s.
-            if reason == "configuration", self.wanted() == self.device, self.restart() { return }
             self.install()
         }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
-    private func teardown() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-    }
-
-    /// Counts the set-up that ends, and says whether one more is too many: four that gave sound in ten seconds, or eight
-    /// that gave none in twenty, mean that something keeps changing the input.
-    private func tooMany() -> Bool {
-        heardLock.lock()
-        let hadSound = heard
-        heard = false
-        heardLock.unlock()
-        if counted, !hadSound, let last = builds.popLast() { unheard.append(last) }
-        counted = false
-        builds = builds.filter { Date().timeIntervalSince($0) < 10 }
-        unheard = unheard.filter { Date().timeIntervalSince($0) < 20 }
-        return builds.count >= 4 || unheard.count >= 8
-    }
-
-    /// Starts the same engine again on the new format of its device. False when it cannot, so a new engine is built.
-    private func restart() -> Bool {
-        if tooMany() {
-            // Stop instead of blinking the indicator.
-            running = false
-            fail("microphoneUnavailable")
-            return true
-        }
-        let input = engine.inputNode
-        input.removeTap(onBus: 0)
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { return false }
-        listen(input, format)
-        do {
-            try engine.start()
-            started()
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    private func listen(_ input: AVAudioInputNode, _ format: AVAudioFormat) {
-        tapRate = format.sampleRate
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [converter, weak self] buffer, time in
-            if let self {
-                self.heardLock.lock()
-                self.heard = true
-                self.heardLock.unlock()
-            }
-            let samples = converter.convert(buffer)
-            if !samples.isEmpty { wire.audio(channel: 0, host: hostNanoseconds(time.hostTime), samples: samples) }
-        }
-    }
-
-    private func started() {
-        builds.append(Date())
-        counted = true
-        retry?.cancel()
-        retry = nil
-    }
-
     private func install() {
         teardown()
-        if tooMany() {
+        builds = builds.filter { Date().timeIntervalSince($0) < 10 }
+        if builds.count >= 4 {
             // Stop instead of blinking the indicator.
             running = false
             return fail("microphoneUnavailable")
         }
+        let uid = wanted()
+        let found = uid.flatMap { AVCaptureDevice(uniqueID: $0) }
         // A chosen device that is gone is not replaced by another one: the app says so and the person picks again.
-        if chosen != nil, wanted() == kAudioObjectUnknown {
+        if chosen != nil, found == nil {
             running = false
             return fail("inputGone")
         }
-        engine = AVAudioEngine()
-        let input = engine.inputNode
-        var device = wanted()
-        self.device = device
-        // The engine already opens the default input device: setting the same device again only makes it post a change.
-        if let unit = input.audioUnit, device != kAudioObjectUnknown, device != defaultDevice(kAudioHardwarePropertyDefaultInputDevice) {
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioObjectID>.size))
+        // A program can record from a device that is not a capture device (its own aggregate): then the default input.
+        guard let device = found ?? AVCaptureDevice.default(for: .audio) else { return fail("microphoneUnavailable") }
+        let session = AVCaptureSession()
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        output.setSampleBufferDelegate(self, queue: samples)
+        session.beginConfiguration()
+        guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input), session.canAddOutput(output) else {
+            session.commitConfiguration()
+            return fail("microphoneUnavailable")
         }
-        let current = device
+        session.addInput(input)
+        session.addOutput(output)
+        session.commitConfiguration()
+        self.session = session
+        self.output = output
+        current = uid
+        builds.append(Date())
+        observers = [
+            NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] _ in
+                self?.again("error")
+            },
+            NotificationCenter.default.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: device, queue: .main) { [weak self] _ in
+                guard let self, self.running else { return }
+                if self.chosen != nil {
+                    self.running = false
+                    self.teardown()
+                    self.fail("inputGone")
+                } else {
+                    self.again("disconnected")
+                }
+            },
+        ]
         // Say which input is used (its name, never content), once for each change.
-        let name = String((stringProperty(current, kAudioObjectPropertyName) ?? "").prefix(80))
-        let followed = current != defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        let name = String(device.localizedName.prefix(80))
+        let followed = device.uniqueID != stringProperty(defaultDevice(kAudioHardwarePropertyDefaultInputDevice), kAudioDevicePropertyDeviceUID)
         if !name.isEmpty, reported != "\(name)|\(followed)" {
             reported = "\(name)|\(followed)"
             wire.event(["event": "input", "name": name, "followed": followed])
         }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { return fail("microphoneUnavailable") }
-        listen(input, format)
-        // A Bluetooth headset changes profile when its microphone opens: the engine stops and needs the new format.
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            self?.again("configuration")
+        setClock(session.synchronizationClock)
+        control.async { [weak self] in
+            session.startRunning()
+            if let clock = session.synchronizationClock { self?.setClock(clock) }
         }
-        do {
-            try engine.start()
-            started()
-        } catch {
-            fail("microphoneUnavailable")
+        retry?.cancel()
+        retry = nil
+    }
+
+    private func teardown() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        // Nothing of the old session reaches the app once it is replaced.
+        output?.setSampleBufferDelegate(nil, queue: nil)
+        output = nil
+        if let old = session { control.async { old.stopRunning() } }
+        session = nil
+        current = nil
+        setClock(nil)
+    }
+
+    private func setClock(_ clock: CMClock?) {
+        clockLock.lock()
+        self.clock = clock
+        clockLock.unlock()
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        // Only the format asked for: 16 kHz, one channel, float.
+        guard let description = sampleBuffer.formatDescription?.audioStreamBasicDescription,
+              description.mSampleRate == 16000, description.mChannelsPerFrame == 1,
+              description.mFormatFlags & kAudioFormatFlagIsFloat != 0, description.mBitsPerChannel == 32 else { return }
+        clockLock.lock()
+        let clock = self.clock
+        clockLock.unlock()
+        // The timestamps are on the session's clock, and the meeting channel is on the host clock: without the session's
+        // clock the time of these samples is unknown, so they wait for it.
+        guard let clock else { return }
+        let time = CMSyncConvertTime(sampleBuffer.presentationTimeStamp, from: clock, to: CMClockGetHostTimeClock())
+        let ticks = CMClockConvertHostTimeToSystemUnits(time)
+        var values: [Float] = []
+        // The block buffer may not be contiguous: read it through its buffer list.
+        try? sampleBuffer.withAudioBufferList { list, _ in
+            for buffer in list {
+                guard let data = buffer.mData else { continue }
+                values.append(contentsOf: UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(buffer.mDataByteSize) / 4))
+            }
         }
+        if !values.isEmpty { wire.audio(channel: 0, host: hostNanoseconds(ticks), samples: values) }
     }
 
     private func fail(_ code: String) {

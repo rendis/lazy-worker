@@ -38,7 +38,7 @@ Decided rules:
 | --- | --- | --- |
 | Platform | Apple silicon, macOS 14.2+; the app keeps its macOS 12 target and shows the tool as not supported below 14.2 | p2: meeting audio needs a Core Audio process tap (14.2+) without Screen Recording |
 | Meeting audio | Core Audio process tap of the meeting app's processes; rebuild on device change with a watchdog and mark the gap | p2 |
-| Microphone | AVAudioEngine, explicit default input, restart on `AVAudioEngineConfigurationChange`; warn when the lid is closed and the built-in microphone is the input | p2 |
+| Microphone | AVCaptureSession on the wanted device (AVAudioEngine follows only the system's default input), set up again when that device changes; warn when the lid is closed and the built-in microphone is the input | p2 |
 | Echo | WebRTC AEC3 (`webrtc-audio-processing`, statically linked), tap as far-end reference, configured per its docs | p2-echo: 20–24 dB ERLE |
 | Meeting detection | Core Audio process list, a known meeting app or browser with `isRunningInput`; for a browser, warn that its whole audio is heard | p2 |
 | Cutting | voice activity cuts at pauses, chunks under 30 s | p1: whole files break Whisper and Parakeet |
