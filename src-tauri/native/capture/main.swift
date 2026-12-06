@@ -308,6 +308,8 @@ final class Microphone {
     private var counted = false
     private let heardLock = NSLock()
     private var heard = false
+    /// The rate the tap listens at: a change that leaves it running at another rate still needs a restart.
+    private var tapRate: Double = 0
     init(bundles: [String]?, chosen: String? = nil) {
         self.bundles = bundles
         self.chosen = chosen
@@ -368,8 +370,12 @@ final class Microphone {
             self.pending = nil
             // An engine that runs on the device we want needs nothing: a change that it posts about itself (the system
             // settles its format right after it starts) must not stop and start the input again.
-            if self.engine.isRunning, self.wanted() == self.device { return }
+            if self.engine.isRunning, self.wanted() == self.device, self.engine.inputNode.outputFormat(forBus: 0).sampleRate == self.tapRate { return }
             wire.event(["event": "rebuilt", "channel": "microphone", "reason": reason])
+            // The same device with a new format starts the same engine again. A new engine sets the device again, and an
+            // input that connects (an iPhone over Continuity) then starts its connection over: it can take 40 s or never
+            // give sound, where the same engine gives sound in 3 s.
+            if reason == "configuration", self.wanted() == self.device, self.restart() { return }
             self.install()
         }
         pending = work
@@ -383,8 +389,9 @@ final class Microphone {
         engine.stop()
     }
 
-    private func install() {
-        teardown()
+    /// Counts the set-up that ends, and says whether one more is too many: four that gave sound in ten seconds, or eight
+    /// that gave none in twenty, mean that something keeps changing the input.
+    private func tooMany() -> Bool {
         heardLock.lock()
         let hadSound = heard
         heard = false
@@ -393,8 +400,55 @@ final class Microphone {
         counted = false
         builds = builds.filter { Date().timeIntervalSince($0) < 10 }
         unheard = unheard.filter { Date().timeIntervalSince($0) < 20 }
-        if builds.count >= 4 || unheard.count >= 8 {
-            // Four set-ups in ten seconds: something keeps changing the input. Stop instead of blinking the indicator.
+        return builds.count >= 4 || unheard.count >= 8
+    }
+
+    /// Starts the same engine again on the new format of its device. False when it cannot, so a new engine is built.
+    private func restart() -> Bool {
+        if tooMany() {
+            // Stop instead of blinking the indicator.
+            running = false
+            fail("microphoneUnavailable")
+            return true
+        }
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { return false }
+        listen(input, format)
+        do {
+            try engine.start()
+            started()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func listen(_ input: AVAudioInputNode, _ format: AVAudioFormat) {
+        tapRate = format.sampleRate
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [converter, weak self] buffer, time in
+            if let self {
+                self.heardLock.lock()
+                self.heard = true
+                self.heardLock.unlock()
+            }
+            let samples = converter.convert(buffer)
+            if !samples.isEmpty { wire.audio(channel: 0, host: hostNanoseconds(time.hostTime), samples: samples) }
+        }
+    }
+
+    private func started() {
+        builds.append(Date())
+        counted = true
+        retry?.cancel()
+        retry = nil
+    }
+
+    private func install() {
+        teardown()
+        if tooMany() {
+            // Stop instead of blinking the indicator.
             running = false
             return fail("microphoneUnavailable")
         }
@@ -421,25 +475,14 @@ final class Microphone {
         }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { return fail("microphoneUnavailable") }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [converter, weak self] buffer, time in
-            if let self {
-                self.heardLock.lock()
-                self.heard = true
-                self.heardLock.unlock()
-            }
-            let samples = converter.convert(buffer)
-            if !samples.isEmpty { wire.audio(channel: 0, host: hostNanoseconds(time.hostTime), samples: samples) }
-        }
+        listen(input, format)
         // A Bluetooth headset changes profile when its microphone opens: the engine stops and needs the new format.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             self?.again("configuration")
         }
         do {
             try engine.start()
-            builds.append(Date())
-            counted = true
-            retry?.cancel()
-            retry = nil
+            started()
         } catch {
             fail("microphoneUnavailable")
         }

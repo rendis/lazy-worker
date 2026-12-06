@@ -1149,3 +1149,10 @@ The owner, after beta.13: the Summaries sections showed their content before the
 ##### Verified
 `npm run check`, `npm run test:web`, `npm run build`, `check:platform`, `check:rust`, `test:capture`, cargo test (1069 passed, new `an_input_connects_until_it_gives_sound_and_one_that_gives_none_says_so`), the Swift typecheck of the capture helper (arm64, macOS 14.2), `codesign -dv` of the debug helpers (`.dev`). WebKit: the fold frames (content at opacity 0 until the line is in place), the cloud note, and Your voice in light and dark through connecting, ready, recording, measuring, done, and no sound, each at the same height. Not verified: a real reading with the iPhone and the AirPods on this Mac (the owner's test).
 
+### The iPhone as microphone, measured again after beta.14
+
+On beta.14 the owner's iPhone still gave no sound in 20 s, and the spinner wandered. Probes against that iPhone on this Mac: a new `AVAudioEngine` for each format change (what the helper did) needed 9 set-ups and 42 s for the first sound, and once gave none in 25 s; starting the same engine again with the new format gave sound in 2.9 to 6.2 s. The helper now restarts the same engine for a change of the same device (`restart`), and still builds a new one when the device changes or the restart fails. A change that leaves the engine running at another rate restarts it too (`tapRate`). The spinner turns its HTML wrapper: WebKit turned the SVG around a corner.
+
+##### Verified
+Swift typecheck (arm64, macOS 14.2), `test:capture`, a probe with the helper's new logic twice against the iPhone (sound at 6.2 s and 5.3 s), and the spinner's center steady over 8 frames in WebKit. Not verified: the built helper inside the app with the iPhone (the owner's test).
+
