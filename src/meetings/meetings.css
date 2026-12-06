@@ -255,7 +255,9 @@
 
 /* "Tu voz" (`src/meeting-my-voice.ts`): the window where the person picks an input and reads a short text to it. */
 .meetings-myvoice-window { grid-template-rows: none; display: grid; align-content: start; width: min(540px, 100%); height: auto; max-height: 100%; gap: var(--space-m); }
-.meetings-myvoice-window > p { margin: 0; }
+/* The body of "Tu voz": in its own window, or as a page of the first steps. */
+.meetings-myvoice-body { display: grid; align-content: start; gap: var(--space-m); min-width: 0; }
+.meetings-myvoice-body > p { margin: 0; }
 /* The input: its name and a level meter of segments under it, as the input level of the system's sound settings. */
 .meetings-myvoice-source { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px var(--space-m); }
 .meetings-myvoice-source label, .meetings-myvoice-level-label { color: var(--secondary); font-size: var(--text-s); }
