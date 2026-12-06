@@ -59,9 +59,13 @@ export function signMeetingHelpers(app, identity = "-") {
   // Tauri signs every sidecar with the app's entitlements. The Activity helper holds none, and keeps its identifier,
   // which the Accessibility permission of macOS names.
   sign(path.join(app, "Contents/MacOS/activity-helper"), identity, ["-i", "activity-helper"]);
+  // macOS binds the data folder of a sandboxed helper to the signature of the copy that made it, and asks the person
+  // ("differs from previously opened versions") when another copy of that identifier opens it. A copy that is not the
+  // release (an ad-hoc signature) signs with `.dev`, as its Keychain items do, so it never takes the release's folder.
+  const suffix = identity === "-" ? ".dev" : "";
   for (const helper of meetingHelpers) {
     sign(path.join(app, "Contents/MacOS", helper.name), identity,
-      ["-i", helper.identifier, "--entitlements", path.join(root, helper.entitlements)]);
+      ["-i", helper.identifier + suffix, "--entitlements", path.join(root, helper.entitlements)]);
   }
   // The app keeps the identifier and the requirements of its own bundle, and its own entitlements (signing without
   // `--entitlements` would drop them). Nothing nested is signed again.
