@@ -15,7 +15,7 @@ import { mountWindow } from "../ui/windows";
  * so closing midway keeps what was done, and the next Grabar opens at the first step that still waits.
  *
  * It reuses what the settings use: the engine window for the sign-in and the providers, the models rows for the
- * downloads, and the window of "Tu voz" for the microphone test. The only requests of its own are `askMeetingMicrophone`
+ * downloads, and the body of "Tu voz" for the microphone test, shown as a page of this window (never a window over it). The only requests of its own are `askMeetingMicrophone`
  * and `openMeetingPrivacySettings`, both of the person at the device.
  */
 export type PrimerHost = {
@@ -29,8 +29,14 @@ export type PrimerHost = {
   update(change: (settings: MeetingsSettings) => MeetingsSettings): void;
   chooseEngine(role: "format" | "summary", engine: MeetingEngine): void;
   picker: EnginePicker;
-  /** The window of "Tu voz", and whether a voice is kept. */
-  voice: { open(from: HTMLElement): void; enrolled(): boolean };
+  /** "Tu voz": its body, held by a page of the steps while they are open, and whether a voice is kept. */
+  voice: {
+    embed(into?: HTMLElement): void;
+    openInline(from: HTMLElement, done: () => void): Promise<boolean>;
+    closeInline(): void;
+    input: HTMLElement;
+    enrolled(): boolean;
+  };
   /** Asks the engines of both jobs for a short answer; resolves with the slower time. */
   testEngines(): Promise<number>;
   refresh(): Promise<void>;
@@ -75,9 +81,9 @@ export function mountPrimer(host: PrimerHost) {
   windowBox.append(h("header", { class: "primer-head" }, stepper, close), pagesHost, foot);
 
   /** One page: its serif question, one plain line, and its rows. */
-  function page(title: Message, line: Message, ...rows: HTMLElement[]) {
+  function page(title: Message, line: Message | null, ...rows: HTMLElement[]) {
     const heading = bind(h("h2", { class: "primer-title", tabindex: "-1" }), title);
-    const root = h("section", { class: "primer-page", hidden: true }, heading, bind(h("p", { class: "primer-line" }), line), ...rows);
+    const root = h("section", { class: "primer-page", hidden: true }, heading, ...(line ? [bind(h("p", { class: "primer-line" }), line)] : []), ...rows);
     pagesHost.append(root);
     return { root, heading };
   }
@@ -179,7 +185,11 @@ export function mountPrimer(host: PrimerHost) {
   // --- 4. Prueba -----------------------------------------------------------------------------------------------------
 
   const tryVoice = actionButton({ icon: "mic", label: bind(h("span"), "primerTry") });
-  tryVoice.addEventListener("click", () => host.voice.open(tryVoice));
+  tryVoice.addEventListener("click", () => {
+    host.voice.openInline(tryVoice, leaveVoice).then(opened => {
+      if (opened) showVoice(true);
+    }).catch((error: unknown) => host.fail(error));
+  });
   const voice = row("user-round", "primerVoiceRow", tryVoice);
   const result = h("span", { class: "meetings-model-status", role: "status", "aria-live": "polite" });
   const trySummary = actionButton({ icon: "zap", label: bind(h("span"), "primerTry") });
@@ -206,6 +216,37 @@ export function mountPrimer(host: PrimerHost) {
   const test = page("primerTestTitle", "primerTestLine", h("div", { class: "primer-rows" }, downloadsRow.root, voice.root, summary.root));
 
   const pages = [permissions, summaries, downloads, test];
+
+  // "Tu voz" opens as a page of its own inside this window, after Prueba: Atrás (or Escape, or its Listo) goes back.
+  const voiceHolder = h("div", { class: "primer-voice" });
+  const voicePage = page("meetingsVoiceTitle", null, voiceHolder);
+  let inVoice = false;
+
+  /** Shows the page of the step, or the page of "Tu voz". */
+  function showPage(): void {
+    only([...pages.map(({ root }) => root), voicePage.root], [inVoice ? voicePage.root : pages[step].root]);
+  }
+
+  function showVoice(on: boolean): void {
+    inVoice = on;
+    windowBox.dataset.direction = on ? "forward" : "back";
+    showPage();
+    render();
+    const target = on ? host.voice.input : tryVoice;
+    const focus = (tries: number): void => {
+      if (inVoice !== on || !dialog.isOpen()) return;
+      if (!(on ? voicePage.root : test.root).hidden) target.focus({ preventScroll: true });
+      else if (tries < 40) window.setTimeout(() => focus(tries + 1), 25);
+    };
+    focus(0);
+  }
+
+  /** Leaves "Tu voz": its microphone closes, and Prueba shows again. */
+  function leaveVoice(): void {
+    if (!inVoice) return;
+    host.voice.closeInline();
+    showVoice(false);
+  }
 
   // --- What each step needs ------------------------------------------------------------------------------------------
 
@@ -265,7 +306,7 @@ export function mountPrimer(host: PrimerHost) {
     const from = step;
     step = Math.max(0, Math.min(STEPS.length - 1, to));
     windowBox.dataset.direction = step < from ? "back" : "forward";
-    only(pages.map(({ root }) => root), [pages[step].root]);
+    showPage();
     render();
     // The question of the new step takes the focus once it shows (after the old page faded out), so a screen reader reads it.
     const at = step;
@@ -277,7 +318,7 @@ export function mountPrimer(host: PrimerHost) {
     focus(0);
   }
 
-  back.addEventListener("click", () => go(step - 1));
+  back.addEventListener("click", () => (inVoice ? leaveVoice() : go(step - 1)));
   next.addEventListener("click", () => {
     if (next.disabled) return;
     if (step === 1) applyChoice();
@@ -301,7 +342,20 @@ export function mountPrimer(host: PrimerHost) {
     if (step < 3) next.click();
   });
 
-  const dialog = mountWindow(shell, close);
+  const dialog = mountWindow(shell, close, {
+    // Closing the steps ends a reading of "Tu voz", and its body goes back to its own window.
+    onClose: () => {
+      if (inVoice) host.voice.closeInline();
+      inVoice = false;
+      host.voice.embed();
+    },
+    // Escape in "Tu voz" goes back to Prueba first.
+    escape: () => {
+      if (!inVoice) return false;
+      leaveVoice();
+      return true;
+    },
+  });
 
   // The window keeps one height through its steps, that of the tallest: every step stays in the one cell of the grid of
   // `.primer-pages`, a hidden one unseen (meetings.css), so a step change only changes what shows.
@@ -317,7 +371,7 @@ export function mountPrimer(host: PrimerHost) {
     });
     // The first step has no Back: the close button is its one way out.
     setText(back.querySelector("span")!, t("primerBack"));
-    only([back], step === 0 ? [] : [back]);
+    only([back], step === 0 && !inVoice ? [] : [back]);
 
     // 1. The microphone shows its state, or the one action that changes it.
     const access = state?.microphone ?? "allowed";
@@ -377,14 +431,15 @@ export function mountPrimer(host: PrimerHost) {
     setTone(next, blocked === null ? "primary" : "secondary");
     // The last step says how far the downloads are in its own row, so its foot holds only its buttons.
     const waiting = !modelsReady ? fill(t("primerRecordWait"), { percent: `${share}%` }) : "";
-    const footText = blocked !== null ? t(blocked) : "";
+    const footText = blocked !== null && !inVoice ? t(blocked) : "";
     setText(reason, footText);
     reason.toggleAttribute("data-empty", footText === "");
     setText(next.querySelector("span")!, t("primerContinue"));
     if (blocked) nextTip.setAttribute("data-tip", t(blocked));
     else nextTip.removeAttribute("data-tip");
     const last = step === 3;
-    only([done, nextTip, recordTip], last ? [done, recordTip] : [nextTip]);
+    // In "Tu voz" the foot holds only Atrás: the reading has its own actions, and one filled button (Terminar).
+    only([done, nextTip, recordTip], inVoice ? [] : last ? [done, recordTip] : [nextTip]);
     record.disabled = !modelsReady;
     // One filled button: Listo while Record waits, then Record leads and Listo steps back.
     setTone(done, modelsReady ? "secondary" : "primary");
@@ -398,7 +453,10 @@ export function mountPrimer(host: PrimerHost) {
     open(from: HTMLElement, fromStart = false): void {
       choice = savedChoice();
       step = fromStart ? 0 : firstOpen();
-      only(pages.map(({ root }) => root), [pages[step].root]);
+      inVoice = false;
+      // The body of "Tu voz" stays in its page while the steps are open, so the tallest page counts it too.
+      host.voice.embed(voiceHolder);
+      showPage();
       render();
       dialog.open(from, pages[step].heading);
       // The tallest step is the downloads with every model a choice can add, so the window takes that height once it is

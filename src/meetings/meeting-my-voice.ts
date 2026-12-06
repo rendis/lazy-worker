@@ -152,6 +152,15 @@ export function mountMyVoice(host: Host) {
   const notice = note(true);
   document.getElementById("meetings-myvoice-notice")!.replaceWith(notice.root);
 
+  // Everything under the header is one body, so the first steps of Meetings can hold it as a page of their own window
+  // (`embed`) instead of opening a window over theirs.
+  const section = intro.parentElement!;
+  const body = h("div", { class: "meetings-myvoice-body" }, ...[...section.children].filter(child => child.tagName !== "HEADER"));
+  section.append(body);
+  /** The reading shows inside the first steps: what its Done does there. */
+  let inline: { done(): void } | null = null;
+  const isOpen = (): boolean => dialog.isOpen() || inline !== null;
+
   /** The input the person chose last, kept on this device for the next reading. */
   const remembered = (): VoiceInput | null => {
     try {
@@ -310,14 +319,16 @@ export function mountMyVoice(host: Host) {
     });
   }
 
+  /** Closing the window, or leaving its page in the first steps, closes the microphone: nothing of a reading is kept. */
+  function teardown(): void {
+    stopWatching();
+    void desktop.closeMyMeetingVoice().catch(() => {});
+    reading = undefined;
+    void load();
+  }
+
   const dialog = mountWindow(shell, document.getElementById("meetings-myvoice-close") ?? undefined, {
-    // Closing the window closes the microphone: nothing of a reading that runs is kept.
-    onClose: () => {
-      stopWatching();
-      void desktop.closeMyMeetingVoice().catch(() => {});
-      reading = undefined;
-      void load();
-    },
+    onClose: teardown,
     // Escape waits while the voice is measured; otherwise it closes the window.
     escape: () => reading?.state === "working",
   });
@@ -340,7 +351,7 @@ export function mountMyVoice(host: Host) {
     show();
     desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error));
   });
-  done.addEventListener("click", () => dialog.close());
+  done.addEventListener("click", () => (inline ? inline.done() : dialog.close()));
   // A microphone that failed (no sound, or gone) opens again on the input that is chosen.
   retry.addEventListener("click", () => {
     if (input.value !== "") listen(input.value);
@@ -359,12 +370,42 @@ export function mountMyVoice(host: Host) {
    * there, so a reading never ends in "locked". Focus goes back to `from` when it closes.
    */
   async function openWindow(from: HTMLElement): Promise<void> {
+    if (!(await vaultOpen(from))) return;
+    begin();
+    dialog.open(from, input);
+    listInputs();
+  }
+
+  /**
+   * Starts a reading inside the first steps, whose page already holds the body (`embed`). False when the person keeps
+   * the vault closed. `done` is what Done does there, and `closeInline` ends the reading when the page goes.
+   */
+  async function openInline(from: HTMLElement, done: () => void): Promise<boolean> {
+    if (!(await vaultOpen(from))) return false;
+    inline = { done };
+    begin();
+    listInputs();
+    return true;
+  }
+
+  function closeInline(): void {
+    if (!inline) return;
+    inline = null;
+    teardown();
+  }
+
+  /** Opens the vault, explained first. False when the person declines, or when it fails (said by the host). */
+  async function vaultOpen(from: HTMLElement): Promise<boolean> {
     try {
-      if (!(await host.openVault(from))) return;
+      return await host.openVault(from);
     } catch (error) {
       host.fail(error);
-      return;
+      return false;
     }
+  }
+
+  /** A new reading: the microphone closed until an input is chosen. */
+  function begin(): void {
     reading = undefined;
     restart();
     goneName = "";
@@ -372,10 +413,12 @@ export function mountMyVoice(host: Host) {
     known = [];
     input.value = "";
     show();
-    dialog.open(from, input);
-    // The inputs are listed without opening one. Only the input the person chose before, if it is still there, opens.
+  }
+
+  /** Lists the inputs without opening one. Only the input the person chose before, if it is still there, opens. */
+  function listInputs(): void {
     desktop.listMyMeetingVoiceInputs().then(list => {
-      if (!dialog.isOpen()) return;
+      if (!isOpen()) return;
       known = list;
       const first = startingInput(list, remembered());
       if (first.kind === "gone") {
@@ -402,7 +445,7 @@ export function mountMyVoice(host: Host) {
     remove.disabled = !on || !enrolled;
     if (!enrolled) confirm.set(false);
     words();
-    if (dialog.isOpen()) show();
+    if (isOpen()) show();
   }
 
   /** Reads whether a voice is kept. A vault that is locked answers an error: the row then offers to record. */
@@ -418,11 +461,19 @@ export function mountMyVoice(host: Host) {
     render,
     load,
     open: openWindow,
+    openInline,
+    closeInline,
+    /** Puts the body in a page of the first steps (`into`), or back in its own window (no argument). */
+    embed(into?: HTMLElement): void {
+      (into ?? section).append(body);
+    },
+    /** The input, where the focus goes when the reading shows inside the first steps. */
+    input,
     enrolled: () => enrolled,
     retranslate(): void {
       retranslate();
       words();
-      if (dialog.isOpen()) show();
+      if (isOpen()) show();
     },
   };
 }
