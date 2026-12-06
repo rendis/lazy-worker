@@ -5,7 +5,7 @@ import type { EnginePicker } from "./meetings-engine";
 import { mountModels, setSlot } from "./meetings-models";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { only } from "../ui/motion";
-import { actionButton, iconButton, progressBar, recordButton, setTone, settingRow, textBlock, tip } from "../ui/ui";
+import { actionButton, iconButton, progressBar, setTone, settingRow, textBlock, tip } from "../ui/ui";
 import { anyIcon } from "../ui/cards";
 import { mountWindow } from "../ui/windows";
 
@@ -40,8 +40,6 @@ export type PrimerHost = {
   /** Asks the engines of both jobs for a short answer; resolves with the slower time. */
   testEngines(): Promise<number>;
   refresh(): Promise<void>;
-  /** Starts a recording, as Grabar does once the steps are done. */
-  record(): void;
 };
 
 type Choice = "chatgpt" | "provider" | "local";
@@ -73,11 +71,9 @@ export function mountPrimer(host: PrimerHost) {
   const next = actionButton({ label: "", trailing: "arrow-right" });
   const nextTip = tip({ class: "primer-next-tip" }, next);
   const done = actionButton({ tone: "primary", icon: "check", label: bind(h("span"), "primerDone") });
-  const record = recordButton({ label: bind(h("span"), "primerRecord"), class: "primer-record" });
-  const recordTip = tip({ class: "primer-next-tip" }, record);
   // Why Continuar waits, in the foot where it can be read: a disabled button never explains itself.
   const reason = h("span", { class: "setting-note primer-reason", role: "status" });
-  const foot = h("footer", { class: "primer-foot" }, back, reason, h("span", { class: "primer-foot-end" }, done, nextTip, recordTip));
+  const foot = h("footer", { class: "primer-foot" }, back, reason, h("span", { class: "primer-foot-end" }, done, nextTip));
   windowBox.append(h("header", { class: "primer-head" }, stepper, close), pagesHost, foot);
 
   /** One page: its serif question, one plain line, and its rows. */
@@ -328,11 +324,6 @@ export function mountPrimer(host: PrimerHost) {
     finish();
     dialog.close();
   });
-  record.addEventListener("click", () => {
-    finish();
-    dialog.close();
-    host.record();
-  });
   // Enter on the page goes on, as Continuar does; a control that uses Enter itself keeps it.
   windowBox.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.isComposing) return;
@@ -430,7 +421,6 @@ export function mountPrimer(host: PrimerHost) {
     // One filled button in the window: the step's own action leads while Continuar waits, then Continuar leads.
     setTone(next, blocked === null ? "primary" : "secondary");
     // The last step says how far the downloads are in its own row, so its foot holds only its buttons.
-    const waiting = !modelsReady ? fill(t("primerRecordWait"), { percent: `${share}%` }) : "";
     const footText = blocked !== null && !inVoice ? t(blocked) : "";
     setText(reason, footText);
     reason.toggleAttribute("data-empty", footText === "");
@@ -439,12 +429,8 @@ export function mountPrimer(host: PrimerHost) {
     else nextTip.removeAttribute("data-tip");
     const last = step === 3;
     // In "Tu voz" the foot holds only Atrás: the reading has its own actions, and one filled button (Terminar).
-    only([done, nextTip, recordTip], inVoice ? [] : last ? [done, recordTip] : [nextTip]);
-    record.disabled = !modelsReady;
-    // One filled button: Listo while Record waits, then Record leads and Listo steps back.
-    setTone(done, modelsReady ? "secondary" : "primary");
-    if (record.disabled) recordTip.setAttribute("data-tip", waiting);
-    else recordTip.removeAttribute("data-tip");
+    // The last step ends with Listo alone, the one filled button: recording starts from the view, never from here.
+    only([done, nextTip], inVoice ? [] : last ? [done] : [nextTip]);
     host.refreshIcons();
   }
 
