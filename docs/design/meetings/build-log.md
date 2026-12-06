@@ -1156,3 +1156,15 @@ On beta.14 the owner's iPhone still gave no sound in 20 s, and the spinner wande
 ##### Verified
 Swift typecheck (arm64, macOS 14.2), `test:capture`, a probe with the helper's new logic twice against the iPhone (sound at 6.2 s and 5.3 s), and the spinner's center steady over 8 frames in WebKit. Not verified: the built helper inside the app with the iPhone (the owner's test).
 
+### Your voice on beta.15: the vault locked, and the iPhone connected twice
+
+The owner read the text with the iPhone on beta.15. The input stayed open, but after Finish the window measured, connected to the iPhone again, and then said that the meetings were locked; the spinner still wandered.
+
+- The vault locks by itself when the screen locks or after 10 minutes with no input (`Vault::tick`), and nothing held it during a reading, so the voiceprint found it locked. A reading now holds `Vault::recording` from Start until its voiceprint is kept, and Start opens the vault first (`readable`), in case it locked while the window waited.
+- The input closed for the measure and opened again after it, so a phone connected again. The model now measures on a scoped thread while the loop keeps the input open (the helper drops audio when the queue is full, so nothing grows), and a reading with too little speech starts again on the same input.
+- The spinner: WebKit of the tests showed it turning around its center, the app did not. It is now a CSS ring, no SVG.
+- Testing on this Mac: a "Lazy Worker Dev" build (`com.rendis.lazyworker.dev`, docs/development.md) with its own data folder and Keychain names, its models copied as an APFS clone from the installed app.
+
+##### Verified
+cargo test of `meetings::voice` (12, new `the_vault_stays_open_from_a_reading_to_its_voiceprint_and_the_input_stays_open_while_it_is_measured`), `npm run check`, the ring centered over 8 frames in WebKit. Not verified: the dev build with the iPhone (the owner's test).
+

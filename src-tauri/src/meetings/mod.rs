@@ -557,6 +557,8 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             Ok(Value::Null)
         }
         StartMyMeetingVoice => {
+            // The vault may have locked while the window waited: it opens first, then the reading keeps it open.
+            readable(controller)?;
             controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().start()?;
             Ok(Value::Null)
         }

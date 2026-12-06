@@ -23,6 +23,7 @@ struct Fixture {
     vault: Arc<Vault>,
     transcriber: Arc<fake::Transcriber>,
     audio: Arc<fake::MeetingAudio>,
+    activity: Arc<fake::SessionActivity>,
     _folder: Folder,
 }
 
@@ -35,7 +36,8 @@ fn fixture(seconds: usize, speech_ms: u64, access: MicrophoneAccess) -> Fixture 
 fn fixture_with(seconds: usize, speech_ms: u64, access: MicrophoneAccess, first: Vec<Message>) -> Fixture {
     let folder = Folder(crate::test_support::fresh_path("lw-voice"));
     let system = fake::system();
-    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
+    let activity = Arc::new(fake::SessionActivity::default());
+    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, activity.clone()));
     vault.unlock(false).unwrap();
     let step = SAMPLE_RATE as usize / 10;
     // The first sound of the input (silence) comes even while the audio is held: it makes the input ready.
@@ -56,7 +58,7 @@ fn fixture_with(seconds: usize, speech_ms: u64, access: MicrophoneAccess, first:
         Heard { phrases: vec![], voices: vec![Voice { id: 0, speech_ms, embedding }] }
     }));
     let enrollment = Enrollment::new(audio.clone(), transcriber.clone(), vault.clone(), null_files());
-    Fixture { enrollment, vault, transcriber, audio, _folder: folder }
+    Fixture { enrollment, vault, transcriber, audio, activity, _folder: folder }
 }
 
 impl Fixture {
@@ -203,16 +205,16 @@ fn a_reading_ends_early_only_with_enough_speech_and_cancelling_drops_it() {
 
 #[test]
 fn a_reading_with_too_little_speech_is_not_kept_and_asks_to_read_again() {
-    // One second more than the reading: the input opens again after the measure, and connects once it gives sound.
-    let f = fixture(SECONDS + 1, MIN_SPEECH_MS - 1, MicrophoneAccess::Allowed);
+    let f = fixture(SECONDS, MIN_SPEECH_MS - 1, MicrophoneAccess::Allowed);
     f.enrollment.open("mic".into()).unwrap();
     f.until("ready");
     f.enrollment.start().unwrap();
     f.until("recording");
     f.play();
-    let progress = f.wait(|progress| progress.error.is_some() && progress.state != "connecting");
+    let progress = f.wait(|progress| progress.error.is_some());
     assert_eq!((progress.state, progress.error), ("ready", Some(TOO_SHORT)));
     assert_eq!(f.vault.owner_voice().unwrap(), None);
+    assert_eq!(f.captures(), 1, "the input stays open for the next reading");
     // The person can read again at once.
     assert!(f.enrollment.start().is_ok());
 }
@@ -305,4 +307,24 @@ fn an_input_connects_until_it_gives_sound_and_one_that_gives_none_says_so() {
     }
     assert_eq!(seen.last(), Some(&"failed"));
     assert!(!seen.contains(&"ready"), "an input with no sound is never ready: {seen:?}");
+}
+
+#[test]
+fn the_vault_stays_open_from_a_reading_to_its_voiceprint_and_the_input_stays_open_while_it_is_measured() {
+    let f = fixture(SECONDS, 20_000, MicrophoneAccess::Allowed);
+    f.enrollment.open("iphone".into()).unwrap();
+    f.until("ready");
+    f.enrollment.start().unwrap();
+    f.until("recording");
+    // The screen locks while the person reads: the reading keeps the vault open until its voiceprint is kept.
+    f.activity.locked.store(true, std::sync::atomic::Ordering::SeqCst);
+    f.vault.tick(true, crate::meetings::settings::Relock::Idle10);
+    assert!(!f.vault.state().locked);
+    f.play();
+    f.until("done");
+    assert!(f.vault.owner_voice().unwrap().is_some());
+    // One set-up of the input for the reading and the measure, then the window lets the vault lock.
+    assert_eq!(f.audio.commands.all(), vec![Command::Capture(Source::Microphone(Some("iphone".into()))), Command::Stop]);
+    f.vault.tick(true, crate::meetings::settings::Relock::Idle10);
+    assert!(f.vault.state().locked);
 }

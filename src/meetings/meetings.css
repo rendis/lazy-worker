@@ -297,8 +297,11 @@
 .meetings-myvoice-state[data-state="recording"] [data-for~="recording"],
 .meetings-myvoice-state[data-state="working"] [data-for~="working"],
 .meetings-myvoice-state[data-state="done"] [data-for~="done"] { opacity: 1; }
-/* The wrapper turns, not the SVG: an SVG turns around a corner in WebKit, so the circle would wander. */
-.meetings-myvoice-state:is([data-state="asking"], [data-state="connecting"], [data-state="working"]) [data-for~="connecting"] { width: 15px; height: 15px; animation: spin 1s linear infinite; }
+/* A ring drawn by CSS, an even box that turns around its own middle: a turning SVG wandered off its center in the app. */
+.meetings-myvoice-spinner {
+  box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%;
+}
+.meetings-myvoice-state:is([data-state="asking"], [data-state="connecting"], [data-state="working"]) .meetings-myvoice-spinner { animation: spin .9s linear infinite; }
 .meetings-myvoice-rec { width: 9px; height: 9px; border-radius: 50%; background: #ff5a5f; }
 .meetings-myvoice-state[data-state="recording"] .meetings-myvoice-rec { animation: myvoice-rec 1.6s ease-in-out infinite; }
 @keyframes myvoice-rec { 50% { opacity: .35; } }
