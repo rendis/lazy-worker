@@ -28,18 +28,19 @@
 .meetings-shown > .tab-panels { flex: 1; }
 .meetings-shown .tab-panels { height: 100%; min-height: 0; }
 /* Settings is the pattern of the Settings view: tabs that fit their words, over one full-width pane of rows parted by hairlines.
-   The pane fills the height of the area and ends on the line of the sidebar; its rows scroll inside it, clipped by its rounded edge. */
+   The pane fills the height of the area and ends on the line of the sidebar. Its rows scroll in a layer inside it that stops
+   a little within its edge, so the rows never pass over the rounded border or the light line under it. */
 .meetings-settings { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .meetings-settings > .tab-panels { flex: 1; height: auto; min-height: 0; }
 .meetings-settings > .tab-panels > .tab-panel {
-  position: absolute; inset: 0; padding: 0 22px; overflow: hidden auto;
+  position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); overflow: hidden;
   border: 1px solid var(--glass-edge); border-radius: var(--radius-xl); background: var(--paper), var(--glass);
   box-shadow: inset 0 1px 0 var(--light-edge), 0 6px 24px rgba(0, 0, 0, .05);
 }
-.meetings-panel { padding: 0; }
-/* The notice that opens the Intelligence pane keeps a little room from the pane's top edge. */
+.meetings-pane > .meetings-panel { min-height: 0; margin-block: 3px; padding: 0 22px; overflow: hidden auto; }
+/* The notice and the first heading of a pane keep a little room from its top edge. */
 .meetings-intelligence { padding-top: var(--space-s); }
-.meetings-panel > .meetings-row:first-child, .meetings-intelligence > .meetings-section:first-child .meetings-section-trigger { margin-top: 0; }
+.meetings-panel > .meetings-row:first-child, .meetings-intelligence > .meetings-section:first-child .meetings-section-title { margin-top: 0; }
 
 /* A row with its note under its name, as in the mockups. */
 .meetings-row { min-height: 68px; padding-block: var(--space-m); gap: var(--space-l); }
@@ -289,11 +290,12 @@
 .meetings-glossary-chip .icon-button { width: 22px; height: 22px; }
 .meetings-glossary-chip .icon-button .lucide { width: 13px; height: 13px; }
 
-/* The Intelligence tab: folding sections in one flat panel. Each heading is a line across the pane, set apart by a
-   hairline and room above it: an icon on its tint, the name, one line of what it holds, and the chevron at the end. */
+/* The Summaries tab: groups of rows under headings, and Advanced, the one fold, at the end. Each heading is a line across
+   the pane, set apart by a hairline and room above it: an icon on its tint, the name, and one line of what it holds. The
+   fold's heading has the same look with its chevron at the end. */
 .meetings-section + .meetings-section { margin-top: var(--space-m); padding-top: var(--space-s); border-top: 1px solid var(--line); }
 .meetings-section-head { margin: 0; font-size: inherit; font-weight: inherit; }
-.meetings-section-trigger {
+.meetings-section-trigger, .meetings-section-title {
   display: flex; align-items: center; gap: var(--space-m); width: 100%; margin: var(--space-s) 0; padding: var(--space-s) 2px;
   border: 0; background: transparent; color: var(--text); text-align: start;
 }
@@ -344,7 +346,8 @@
 .meetings-percent { min-width: 3.2ch; font-size: var(--text-s); font-weight: 650; text-align: end; font-variant-numeric: tabular-nums; }
 .meetings-model-row .meetings-item-name { max-width: 100%; }
 .meetings-important { color: var(--text); font-weight: 600; }
-.meetings-label-line { display: flex; align-items: center; gap: 6px; }
+/* A line that holds a tip never clips: its words cut themselves (`.meetings-job`), so the tip of its info icon shows whole. */
+.meetings-label-line { display: flex; align-items: center; gap: 6px; overflow: visible; }
 .meetings-label-line .option-info { display: inline-grid; }
 /* A notice is thin and quiet: a light amber wash, no border, and its way forward as a secondary button. */
 

@@ -174,6 +174,21 @@ pub struct ModelState {
     pub disk: u64,
     /// Why the last download failed, as a message key.
     pub error: Option<&'static str>,
+    /// How the local model fits this device's memory; only the local model has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<Fit>,
+}
+
+/// How the local model fits a device's memory (`models::ModelStore::fit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fit {
+    /// The full model, on a device with room for it.
+    Full,
+    /// The compact model, which this device's memory gets.
+    Compact,
+    /// The compact model, on a device whose memory may still be too short during a meeting.
+    Short,
 }
 
 /// Whether each model that Meetings uses is on this device.

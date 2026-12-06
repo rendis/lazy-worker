@@ -314,7 +314,7 @@ export type MeetingsSettings = {
   firstUseDone: boolean;
 };
 /** `bytes` is the size of the download and `done` how much has arrived. `disk` is what its files take now, an unfinished one included. `error` is the message key of the last download that failed. */
-export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null };
+export type MeetingsModelState = { name: string; status: "missing" | "downloading" | "paused" | "ready"; bytes: number; done: number; disk: number; error: string | null; fit?: "full" | "compact" | "short" };
 export type MeetingModelKind = "transcription" | "voices" | "local" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };

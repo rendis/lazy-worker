@@ -156,7 +156,7 @@ impl Meetings {
         models: std::path::PathBuf,
     ) -> Self {
         let recorder = Recorder::new(audio.clone(), vault.clone());
-        let models = ModelStore::new(models);
+        let models = ModelStore::new_for(models, support.memory());
         let files = models.clone();
         let enrolling = models.clone();
         let voice = voice::Enrollment::new(audio.clone(), transcriber.clone(), vault.clone(), Arc::new(move || enrolling.open()));

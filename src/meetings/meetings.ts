@@ -12,7 +12,7 @@ import { mountModels, setSlot } from "./meetings-models";
 import { concealCopies } from "./meeting-copy";
 import { mountLibrary } from "./meeting-library";
 import { mountLiveView } from "./meeting-view";
-import { durations, enterNode, inTiming, only, outTiming, reducedMotion, setHidden, still } from "../ui/motion";
+import { durations, enterNode, inTiming, only, outTiming, setHidden, still } from "../ui/motion";
 import { tabset } from "../ui/tabs";
 import { actionButton, emptyState, iconButton, infoTip, notice, progressBar, segments, setTone, settingRow, switchControl, textField, tip } from "../ui/ui";
 import { mountInstructions } from "./meeting-instructions";
@@ -232,11 +232,23 @@ export function mountMeetings(host: Host) {
     general.append(firstStepsRow.root, start.root, floating.root, screens.root, screenModelsBox, names.root, spoken.root, pairBox, language.root, myVoice.root, glossary.root, known.root);
   }
 
-  // --- Intelligence --------------------------------------------------------------------------------------------------
-  // One flat panel with three folding sections: the engines that exist (plans and providers), the tasks that use them,
-  // and the models that this device holds.
+  // --- Summaries and Models ------------------------------------------------------------------------------------------
+  // Summaries holds the engines that exist (plans and providers) and the tasks that use them, each under a heading, and
+  // the rare options folded at its end. Models holds what this device downloads. Each is a tab of its own, so neither is
+  // a long page.
 
-  /** Which sections the person closed, kept in this viewer's browser: a section id and a flag, never meeting content. */
+  /**
+   * A heading over a group of rows: a line across the pane with an icon on its tint, the name, and one line of what the
+   * group holds. It does not fold: the tab already keeps the page short.
+   */
+  function groupHead(glyph: string, title: Message, note: Message, children: HTMLElement[]): HTMLElement {
+    const head = h("h3", { class: "meetings-section-head" }, h("span", { class: "meetings-section-title" },
+      h("span", { class: "meetings-section-icon" }, icon(glyph)),
+      h("span", { class: "meetings-section-words" }, bind(h("span", { class: "meetings-section-name" }), title), bind(h("span", { class: "setting-note" }), note))));
+    return h("section", { class: "meetings-section" }, head, ...children);
+  }
+
+  /** Which folds the person opened, kept in this viewer's browser: a fold id and a flag, never meeting content. */
   const foldKey = "lazy-worker.meetings.intelligence";
   function readFolds(): Record<string, boolean> {
     try {
@@ -248,7 +260,7 @@ export function mountMeetings(host: Host) {
   }
   /**
    * A section: a heading line across the pane (its icon, its name, one line of what it holds, and the chevron at the end)
-   * that folds what follows. It reads as a heading, never as one more option. All are open until the person closes one.
+   * that folds what follows. It reads as a heading, never as one more option. Only Advanced folds, closed at first.
    */
   function section(id: string, glyph: string, title: Message, note: Message, children: HTMLElement[], closedAtFirst = false) {
     const fold = disclosure({
@@ -656,66 +668,54 @@ export function mountMeetings(host: Host) {
   });
   renders.push(() => modelsPanel.render());
 
-  const intelligence = h("div", { class: "meetings-panel meetings-intelligence" });
-  const enginesSection = section("engines", "sparkles", "meetingsSectionEngines", "meetingsSectionEnginesNote", [engines]);
-  const tasksSection = section("tasks", "list-checks", "meetingsSectionTasks", "meetingsSectionTasksNote", [h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root)]);
-  const modelsSection = section("models", "hard-drive", "meetingsSectionModels", "meetingsSectionModelsNote", [modelsPanel.root]);
+  // Summaries: who writes them, then what is done with each meeting, then the rare options folded at the end.
+  const summariesTab = h("div", { class: "meetings-panel meetings-intelligence" });
+  const enginesGroup = groupHead("sparkles", "meetingsSectionEngines", "meetingsSectionEnginesNote", [engines]);
+  const tasksGroup = groupHead("list-checks", "meetingsSectionTasks", "meetingsSectionTasksNote", [h("div", { class: "meetings-rows" }, formatTask, summaryTask, cadence.root, customBox.root, warningBox.root, instructions.root, fallback.root, cloud.root)]);
   // How the connection to an AI service leaves, and a test of the services, are rare: they sit last, closed at first.
   const connection = h("div", { class: "meetings-rows" });
   const advancedSection = section("advanced", "sliders-horizontal", "meetingsSectionAdvanced", "meetingsSectionAdvancedNote", [connection], true);
-  intelligence.append(enginesSection.root, tasksSection.root, modelsSection.root, advancedSection.root);
+  summariesTab.append(enginesGroup, tasksGroup, advancedSection.root);
+  // Models: what this device downloads, with what each one is for and whether it is in use.
+  const modelsTab = h("div", { class: "meetings-panel meetings-intelligence" }, modelsPanel.root);
 
-  /** Leads to the models of this device: the Intelligence tab with its last section open and in view. */
+  /** Shows the models of this device: the Models tab of the settings. */
+  function showModels(): void {
+    tabs.select("settings");
+    settingsTabs.select("models");
+  }
+
+  /** Leads to the models of this device. */
   function goModels(): HTMLButtonElement {
     const button = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsGoModels") });
-    button.addEventListener("click", () => {
-      settingsTabs.select("intelligence");
-      modelsSection.fold.set(true);
-      window.setTimeout(() => modelsSection.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
-    });
+    button.addEventListener("click", showModels);
     return button;
   }
 
   // --- Whether the chosen engines can work -----------------------------------------------------------------------------
 
-  type EngineGap = { kind: "local" } | { kind: "plan"; plan: MeetingPlan } | { kind: "provider"; role: MeetingRole };
-
-  /** What the chosen engines miss: the local model, a signed-in plan, or a server. `null` when they can work. */
-  function engineGap(): EngineGap | null {
-    if (!state) return null;
-    for (const role of ["format", "summary"] as const) {
-      const engine = settings[role].engine;
-      if (engine.kind === "local" && state.models.local.status !== "ready") return { kind: "local" };
-      if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return { kind: "plan", plan: engine.plan };
-      if (engine.kind === "provider" && !servers.some(server => server.id === engine.server)) return { kind: "provider", role };
-    }
-    return null;
+  /** Whether a chosen engine misses something: the local model, a signed-in plan, or its server. */
+  function engineMissing(): boolean {
+    if (!state) return false;
+    return [settings.format.engine, settings.summary.engine].some(engine =>
+      engine.kind === "local" ? state!.models.local.status !== "ready"
+        : engine.kind === "plan" ? !state!.plans[engine.plan].signedIn
+        : !servers.some(server => server.id === engine.server));
   }
 
   /**
-   * One plain line, with one button that does what is missing: the sign-in of the plan, the catalog for the job whose
-   * service is gone, or the models of this device. Pointing at a section did nothing when that section already showed.
+   * One plain line, with one button that opens the first steps at the one that waits: who writes the summaries, with
+   * the sign-in, the service or the download that it still needs. The guide says what is missing and why.
    */
   function readiness(): HTMLElement {
     const fix = actionButton({ icon: "arrow-right", label: bind(h("span"), "meetingsEngineFix") });
-    fix.addEventListener("click", () => {
-      const gap = engineGap();
-      if (gap?.kind === "plan") return picker.openSignIn(fix, gap.plan);
-      if (gap?.kind === "provider") return picker.openAdd(fix, gap.role);
-      tabs.select("settings");
-      settingsTabs.select("intelligence");
-      modelsSection.fold.set(true);
-      window.setTimeout(() => modelsSection.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
-    });
+    fix.addEventListener("click", () => primer.open(fix));
     const line = notice({ class: "meetings-readiness", text: bind(h("span"), "meetingsEngineMissing"), action: fix });
     const box = collapse(line);
-    renders.push(() => {
-      const missing = engineGap() !== null;
-      box.set(missing);
-    });
+    renders.push(() => box.set(engineMissing()));
     return box.root;
   }
-  intelligence.prepend(readiness());
+  summariesTab.prepend(readiness());
 
   // --- Connection ----------------------------------------------------------------------------------------------------
 
@@ -926,12 +926,16 @@ export function mountMeetings(host: Host) {
 
   // --- Tabs ----------------------------------------------------------------------------------------------------------
 
+  // Each tab is a pane of glass whose rows scroll inside it, a little within its edge, so its rounded border and the light
+  // line under it stay whole while the rows pass.
+  const pane = (content: HTMLElement) => h("div", { class: "meetings-pane" }, content);
   const settingsTabs = tabset({
     id: "meetings-settings", label: t("meetingsTabSettings"), labelKey: "meetingsTabSettings", translate: t, className: "settings-tabs",
     tabs: [
-      { id: "general", title: "settingsGeneral", panel: general, icon: "settings" },
-      { id: "intelligence", title: "meetingsTabIntelligence", panel: intelligence, icon: "brain" },
-      { id: "privacy", title: "settingsPrivacy", panel: privacy, icon: "shield" },
+      { id: "general", title: "settingsGeneral", panel: pane(general), icon: "settings" },
+      { id: "summaries", title: "meetingsTabSummaries", panel: pane(summariesTab), icon: "sparkles" },
+      { id: "models", title: "meetingsTabModels", panel: pane(modelsTab), icon: "hard-drive" },
+      { id: "privacy", title: "settingsPrivacy", panel: pane(privacy), icon: "shield" },
     ],
   });
 
@@ -1085,10 +1089,7 @@ export function mountMeetings(host: Host) {
     const figure = h("span", { class: "meetings-downloading-percent" });
     const bar = progressBar();
     const open = iconButton({ icon: "arrow-right", label: t("meetingsDownloadsOpen"), onClick: () => {
-      tabs.select("settings");
-      settingsTabs.select("intelligence");
-      modelsSection.fold.set(true);
-      window.setTimeout(() => modelsSection.root.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" }), 320);
+      showModels();
     } });
     const line = notice({ class: "meetings-downloading", icon: "download", text: h("span", { class: "meetings-downloading-text" }, h("span", { class: "meetings-downloading-line" }, words, figure), bar.root), action: open.root });
     const box = collapse(line);

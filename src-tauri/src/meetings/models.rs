@@ -21,7 +21,7 @@
 //! hash of the whole file decides at the end. Before a recording the app checks each file once more through the
 //! descriptor that it hands to the helper (`open`), and a file that does not match is deleted.
 
-use super::model::{ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
+use super::model::{Fit, ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
 use crate::platform::{meeting_screen::ScreenModels, Code, ModelFiles};
 use sha2::{Digest, Sha256};
 use std::{
@@ -117,6 +117,26 @@ pub const LOCAL: Item = Item {
 
 pub const LOCAL_FILES: [&Item; 1] = [&LOCAL];
 
+/// The same Gemma 4 E4B in 4 bits (Q4_0), from the same commit of the same repository: about half the memory, for a device
+/// with less than `COMPACT_BELOW`. The full model takes about 8 GB while it works, next to Whisper and the meeting program.
+pub const LOCAL_COMPACT: Item = Item {
+    file: "engine/gemma-4-E4B-it-Q4_0.gguf",
+    url: "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf",
+    sha256: "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+    size: 4_590_807_392,
+    archive: None,
+};
+
+const LOCAL_COMPACT_FILES: [&Item; 1] = [&LOCAL_COMPACT];
+
+/// A device with less memory than this gets the compact local model. Not measured yet: the full model (8 GB), Whisper (about
+/// 2 GB) and Qwen3-VL (3.85 GB) beside the meeting program and a browser do not fit 16 GB with room, and the 16 GB check of
+/// the build log is still owed. Change it when that check measures it.
+pub const COMPACT_BELOW: u64 = 24 << 30;
+
+/// A device with less memory than this is told that even the compact local model may slow it during a meeting.
+pub const SHORT_BELOW: u64 = 16 << 30;
+
 /// EmbeddingGemma 300M, which finds meetings by meaning (`meetings::search`). The official ggml-org repository at the
 /// commit that the lock file pins. Ungated.
 pub const EMBEDDING: Item = Item {
@@ -190,6 +210,7 @@ fn transfer_size(item: &Item) -> u64 {
     item.archive.as_ref().map_or(item.size, |archive| archive.size)
 }
 
+#[cfg(test)]
 fn total(kind: ModelKind) -> u64 {
     items(kind).iter().map(|item| transfer_size(item)).sum()
 }
@@ -214,11 +235,62 @@ pub struct ModelStore {
     dir: PathBuf,
     shared: Mutex<Shared>,
     finished: Mutex<Option<OnFinished>>,
+    /// The memory of this device, which picks the local model: `None` when it is not known, which takes the full one.
+    memory: Option<u64>,
 }
 
 impl ModelStore {
+    /// A store that takes the full local model.
+    #[cfg(test)]
     pub fn new(dir: PathBuf) -> Arc<Self> {
-        Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default() })
+        Self::new_for(dir, None)
+    }
+
+    /// A store for a device with `memory` bytes, which picks the local model that fits it.
+    pub fn new_for(dir: PathBuf, memory: Option<u64>) -> Arc<Self> {
+        Arc::new(Self { dir, shared: Mutex::default(), finished: Mutex::default(), memory })
+    }
+
+    /// How the local model fits this device's memory.
+    pub fn fit(&self) -> Fit {
+        match self.memory {
+            Some(bytes) if bytes < SHORT_BELOW => Fit::Short,
+            Some(bytes) if bytes < COMPACT_BELOW => Fit::Compact,
+            _ => Fit::Full,
+        }
+    }
+
+    /// The file of the local model: the one on disk when there is one, so a model that came before stays in use, else the
+    /// one that fits this device's memory.
+    fn local_files(&self) -> &'static [&'static Item] {
+        if self.present(&LOCAL) {
+            &LOCAL_FILES
+        } else if self.present(&LOCAL_COMPACT) || self.fit() != Fit::Full {
+            &LOCAL_COMPACT_FILES
+        } else {
+            &LOCAL_FILES
+        }
+    }
+
+    /// The files of `kind` on this device.
+    fn items(&self, kind: ModelKind) -> &'static [&'static Item] {
+        match kind {
+            ModelKind::Local => self.local_files(),
+            other => items(other),
+        }
+    }
+
+    /// Every file that `kind` may hold, which a deletion removes: both sizes of the local model.
+    fn every_item(&self, kind: ModelKind) -> &'static [&'static Item] {
+        const BOTH: [&Item; 2] = [&LOCAL, &LOCAL_COMPACT];
+        match kind {
+            ModelKind::Local => &BOTH,
+            other => items(other),
+        }
+    }
+
+    fn total(&self, kind: ModelKind) -> u64 {
+        self.items(kind).iter().map(|item| transfer_size(item)).sum()
     }
 
     fn path(&self, item: &Item) -> PathBuf {
@@ -245,19 +317,19 @@ impl ModelStore {
     }
 
     fn has(&self, kind: ModelKind) -> bool {
-        items(kind).iter().all(|item| self.present(item))
+        self.items(kind).iter().all(|item| self.present(item))
     }
 
     fn model_state(&self, shared: &Shared, kind: ModelKind) -> ModelState {
-        let bytes = total(kind);
+        let bytes = self.total(kind);
         let (status, done) = match shared.running.get(&kind) {
             Some((done, _)) => (ModelStatus::Downloading, done.load(Ordering::Relaxed).min(bytes)),
             _ if self.has(kind) => (ModelStatus::Ready, bytes),
             _ if shared.paused.contains(&kind) => (ModelStatus::Paused, self.parts(kind).min(bytes)),
             _ => (ModelStatus::Missing, 0),
         };
-        let disk = items(kind).iter().map(|item| fs::metadata(self.path(item)).map_or(0, |meta| meta.len())).sum::<u64>() + self.parts(kind);
-        ModelState { name: name(kind), status, bytes, done, disk, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
+        let disk = self.items(kind).iter().map(|item| fs::metadata(self.path(item)).map_or(0, |meta| meta.len())).sum::<u64>() + self.parts(kind);
+        ModelState { name: name(kind), fit: (kind == ModelKind::Local).then(|| self.fit()), status, bytes, done, disk, error: if status == ModelStatus::Missing { shared.failed.get(&kind).copied() } else { None } }
     }
 
     pub fn state(&self) -> Models {
@@ -267,7 +339,7 @@ impl ModelStore {
 
     /// The bytes that unfinished downloads of `kind` hold on disk.
     fn parts(&self, kind: ModelKind) -> u64 {
-        items(kind).iter().map(|item| fs::metadata(self.path(item).with_extension("part")).map_or(0, |meta| meta.len())).sum()
+        self.items(kind).iter().map(|item| fs::metadata(self.path(item).with_extension("part")).map_or(0, |meta| meta.len())).sum()
     }
 
     /// Asks the running download of `kind` to stop and keep what it has, so Resume goes on from there.
@@ -290,7 +362,7 @@ impl ModelStore {
     }
 
     fn remove_parts(&self, kind: ModelKind) {
-        for item in items(kind) {
+        for item in self.every_item(kind) {
             let _ = fs::remove_file(self.path(item).with_extension("part"));
         }
     }
@@ -303,7 +375,7 @@ impl ModelStore {
         }
         shared.paused.remove(&kind);
         self.remove_parts(kind);
-        for item in items(kind) {
+        for item in self.every_item(kind) {
             let path = self.path(item);
             match fs::remove_file(&path) {
                 Ok(()) => {
@@ -319,7 +391,7 @@ impl ModelStore {
     /// Starts the download of the models of `kind` in the background. The state shows its progress. A download
     /// that fails leaves its code in the state until the next one starts.
     pub fn download(self: &Arc<Self>, kind: ModelKind) -> Result<(), Code> {
-        let missing: Vec<&'static Item> = items(kind).iter().copied().filter(|item| !self.present(item)).collect();
+        let missing: Vec<&'static Item> = self.items(kind).iter().copied().filter(|item| !self.present(item)).collect();
         let (done, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU8::new(GO)));
         {
             let mut shared = self.shared.lock().unwrap();
@@ -420,16 +492,16 @@ impl ModelStore {
     /// Opens the model of the local engine for the helper, after checking it against its hash through the same
     /// descriptor. A wrong file is deleted.
     pub fn open_local(&self) -> Result<File, Code> {
-        self.open_checked(&LOCAL)
+        self.open_checked(self.local_files()[0])
     }
 
     /// A test double of the 8 GB model: a sparse file of the pinned size that counts as checked.
     #[cfg(test)]
     pub fn pretend_local(&self) {
-        let path = self.path(&LOCAL);
+        let path = self.path(self.local_files()[0]);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let file = File::create(&path).unwrap();
-        file.set_len(LOCAL.size).unwrap();
+        file.set_len(self.local_files()[0].size).unwrap();
         let meta = file.metadata().unwrap();
         self.shared.lock().unwrap().verified.insert(path, (meta.len(), meta.modified().unwrap()));
     }
@@ -836,6 +908,30 @@ mod tests {
         assert_eq!(store.state().local.status, ModelStatus::Missing);
         assert_eq!(store.state().local.bytes, LOCAL_BYTES);
         assert_eq!(store.open_local().err(), Some(MISSING));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_device_with_less_memory_gets_the_compact_local_model_and_keeps_the_one_it_has() {
+        let dir = folder("fit");
+        let full = ModelStore::new_for(dir.clone(), Some(64 << 30));
+        let compact = ModelStore::new_for(dir.clone(), Some(16 << 30));
+        assert_eq!((full.fit(), full.state().local.bytes, full.state().local.fit), (Fit::Full, LOCAL.size, Some(Fit::Full)));
+        assert_eq!((compact.fit(), compact.state().local.bytes), (Fit::Compact, LOCAL_COMPACT.size));
+        assert_eq!(ModelStore::new_for(dir.clone(), Some(8 << 30)).fit(), Fit::Short);
+        assert_eq!(ModelStore::new_for(dir.clone(), None).fit(), Fit::Full);
+        assert_eq!(full.state().transcription.fit, None);
+        // A full model already on the disk stays in use on a device that would download the compact one.
+        full.pretend_local();
+        assert!(compact.local_ready());
+        assert_eq!(compact.state().local.bytes, LOCAL.size);
+        // Delete takes away either size.
+        compact.delete(ModelKind::Local).unwrap();
+        assert!(!full.local_ready());
+        compact.pretend_local();
+        assert!(fs::metadata(dir.join(LOCAL_COMPACT.file)).is_ok());
+        full.delete(ModelKind::Local).unwrap();
+        assert!(fs::metadata(dir.join(LOCAL_COMPACT.file)).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 
