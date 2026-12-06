@@ -233,9 +233,12 @@ export function mountPrimer(host: PrimerHost) {
   /** The first step that still waits for something. */
   function firstOpen(): number {
     if (!microphoneAsked()) return 0;
-    const engine = host.settings().summary.engine;
-    const engineSet = engine.kind === "plan" ? signedIn() : engine.kind === "provider" ? provider() !== undefined : host.state()?.models.local.status !== "missing";
-    if (!engineSet) return 1;
+    // Both jobs: a Formatting engine that misses its sign-in, service or model waits here as the summary's does.
+    const set = (engine: MeetingEngine) => engine.kind === "plan" ? host.state()?.plans[engine.plan].signedIn === true
+      : engine.kind === "provider" ? host.servers().some(server => server.id === engine.server)
+      : host.state()?.models.local.status !== "missing";
+    const { format, summary } = host.settings();
+    if (!set(summary.engine) || !set(format.engine)) return 1;
     if (!downloadsStarted()) return 2;
     return 3;
   }
@@ -318,7 +321,9 @@ export function mountPrimer(host: PrimerHost) {
 
     // 2. The cards, and what the chosen one needs.
     for (const { option, card, note } of cards) {
-      setText(note, option.id === "local" ? fill(t(option.note), { size: sizeOf(state?.models.local.bytes ?? 0) }) : t(option.note));
+      // A device with little memory hears it here, before it picks this device and downloads its model.
+      const short = state?.models.local.fit === "short" ? ` ${t("meetingsModelMemoryShort")}` : "";
+      setText(note, option.id === "local" ? `${fill(t(option.note), { size: sizeOf(state?.models.local.bytes ?? 0) })}${short}` : t(option.note));
       const on = option.id === choice;
       setAttribute(card, "aria-checked", String(on));
       card.tabIndex = on ? 0 : -1;

@@ -49,7 +49,7 @@ const STORAGE_USES = {
   "meetings/meeting-my-voice.ts": 3, // the input device last chosen for "Tu voz": a device id and its name, never audio or text
   "meetings/meeting-view.ts": 4, // the split between the columns (a number) and whether the name hint was seen ("1")
   "meetings/meetings-engine.ts": 2, // the model last chosen for each server (a server id and a model id)
-  "meetings/meetings.ts": 2, // which Intelligence sections are folded (section ids and flags)
+  "meetings/meetings.ts": 2, // whether Advanced of Summaries is open (a fold id and a flag)
 };
 const STORAGE_API = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.(open|match))\b/g;
 

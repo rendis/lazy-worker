@@ -14,6 +14,15 @@ impl MeetingSupport for Macos {
     fn support(&self) -> Support {
         support_of(cfg!(target_arch = "aarch64"), system_version().as_deref())
     }
+
+    /// `hw.memsize`: the physical memory, which the GPU of Apple silicon shares.
+    fn memory(&self) -> Option<u64> {
+        let mut bytes = 0u64;
+        let mut size = std::mem::size_of::<u64>();
+        // SAFETY: `bytes` holds the 8 bytes that `hw.memsize` writes, and `size` says so.
+        let read = unsafe { libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut bytes).cast(), &mut size, std::ptr::null_mut(), 0) };
+        (read == 0 && size == std::mem::size_of::<u64>() && bytes > 0).then_some(bytes)
+    }
 }
 
 /// `kern.osproductversion`, such as `14.2.1`.

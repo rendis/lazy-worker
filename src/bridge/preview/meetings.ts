@@ -27,10 +27,13 @@ let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 type PreviewModel = { name: string; bytes: number; seconds: number; ready: boolean; moved: number; running: number | undefined };
 const previewModelsReady = previewQuery.get("meetings") === "models-ready";
 const previewModelsMissing = previewQuery.get("meetings") === "models-missing";
+/** `?memory=16` is a device that gets the compact local model, `?memory=8` one that is also told it may run slowly. */
+const previewMemory = Number(previewQuery.get("memory") ?? 64);
+const previewFit: MeetingsModelState["fit"] = previewMemory < 16 ? "short" : previewMemory < 24 ? "compact" : "full";
 const previewModels: Record<MeetingModelKind, PreviewModel> = {
   transcription: { name: "Whisper large-v3 turbo", bytes: 1_624_555_275, seconds: previewModelsMissing ? 40 : 3, ready: !previewModelsMissing, moved: 0, running: undefined },
   voices: { name: "pyannote 3.0 · WeSpeaker ResNet34 · Silero VAD", bytes: 34_132_848, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: undefined },
-  local: { name: "Gemma 4 E4B", bytes: 8_031_237_344, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
+  local: { name: "Gemma 4 E4B", bytes: previewFit === "full" ? 8_031_237_344 : 4_590_807_392, seconds: 8, ready: previewModelsReady, moved: 0, running: undefined },
   embedding: { name: "EmbeddingGemma 300M", bytes: 333_590_944, seconds: 2, ready: previewModelsReady, moved: 0, running: undefined },
   screens: { name: "Qwen3-VL 4B · YuNet", bytes: 3_000_000_000, seconds: 4, ready: previewModelsReady, moved: 0, running: undefined },
 };
@@ -103,7 +106,7 @@ export async function getMeetingsState(): Promise<MeetingsState> {
     models: {
       transcription: previewModel("transcription"),
       voices: previewModel("voices"),
-      local: previewModel("local"),
+      local: { ...previewModel("local"), fit: previewFit },
       embedding: previewModel("embedding"),
       screens: previewModel("screens"),
     },

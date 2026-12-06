@@ -367,6 +367,10 @@ impl MeetingSupport for Unsupported {
     fn support(&self) -> Support {
         Support::Unsupported(Reason::System)
     }
+
+    fn memory(&self) -> Option<u64> {
+        None
+    }
 }
 
 impl FloatingWindow for Unsupported {

@@ -26,6 +26,9 @@ use std::{
 
 pub const FAILED: Code = "meetingsEngineFailed";
 const LOAD_FAILED: Code = "meetingsModelLoadFailed";
+/// The local model that writes did not start, most often for want of free memory. Its words name that model, never the
+/// transcription, which has a model of its own.
+const LOCAL_LOAD_FAILED: Code = "meetingsLocalLoadFailed";
 /// A helper that runs without the sandbox could reach the network, so the app never uses it.
 const UNSAFE: Code = "meetingsHelperUnsafe";
 /// An 8 GB model loads in seconds, minutes when the disk is cold.
@@ -57,7 +60,7 @@ struct Helper;
 
 impl LanguageModel for Helper {
     fn open(&self, model: File) -> Result<Box<dyn Writing>, Code> {
-        Ok(Box::new(start(&[&model], None)?))
+        Ok(Box::new(start(&[&model], None).map_err(|code| if code == LOAD_FAILED { LOCAL_LOAD_FAILED } else { code })?))
     }
 
     fn open_embedding(&self, model: File) -> Result<Box<dyn Embedding>, Code> {

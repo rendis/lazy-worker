@@ -1111,3 +1111,19 @@ quick wins 1-8 done; see commits
 
 - `meetings::State.microphone` (`allowed`, `notAsked`, `denied`) from `MeetingAudio::microphone_access`. Dispatch: `AskMeetingMicrophone` (Local-only, not a read, runs on the device of the window), which asks with no lock held and answers the new state.
 - `Settings::first_use_done`; set at launch when the vault file exists. The webview: `src/meetings-primer.ts`.
+
+### Settings in four tabs, model rows that say their use, compact local model
+
+The owner asked, while downloading on the M2 Max: the model tip never showed, a row did not say which model it downloads, why five models, the Intelligence pane lost its top edge on scroll, and Set up scrolled without saying anything.
+
+- Tabs General · Summaries · Models · Privacy (`meetings.ts`). Summaries holds who writes the summaries, the tasks, and Advanced (the only fold, closed at first). The tab panel is the glass frame and `.meetings-panel` scrolls inside it, so rows never paint over the inset edge. `showModels()` opens the Models tab from General and from the downloads notice.
+- Tip: `.meetings-label-line` cut its `::after` tip (`overflow: hidden`); now `overflow: visible`.
+- Model rows: the second line is `standing` and the model name: before the download Needed, Optional or "Needed: Formatting, Summary"; after it "In use: …" or "Not in use". The local model counts as needed only while a task runs on this device (`neededNow`), so the sums follow the real settings. The first steps always say Needed.
+- Set up opens the first steps at the step that waits (`primer.open`); `firstOpen` checks both engines.
+- Local model by memory: `MeetingSupport::memory` (`hw.memsize`), `ModelStore::new_for`, `fit()`: Full from 24 GiB, Compact (Gemma 4 E4B Q4_0, 4.6 GB, `ggml-org/gemma-4-E4B-it-GGUF` at the same commit) under it, Short (a warning on the row and in the first steps) under 16 GiB. A device keeps the version it has; delete removes both. No size menu.
+- `meetingsLocalLoadFailed` when the helper cannot load the model, in place of the missing-download message.
+- Preview: `?memory=16`, `?memory=8`.
+- Quality of the compact version, measured on this M2 Max (64 GB) with `npm run test:models` (`the_compact_local_model_formats_and_summarizes_a_short_meeting`, the short Spanish meeting of the full test): formatting plausible on all three lines in both; the summary keeps the same decision, task and open question, cites only real lines, and ignores the line that gives orders. Q4_0 kept the deadline of the task ("antes del viernes diez"), Q8_0 dropped it. Summary pass 4.3 s (Q4_0) and 5.7 s (Q8_0). Not measured: a long meeting, and speed and memory on a 16 GB device (the M3), which decides whether `COMPACT_BELOW` and `SHORT_BELOW` are right.
+
+##### Verified
+`npm run check`, `npm run test:web`, `npm run build`, `check:platform`, `check-meeting-leak` (WebKit), cargo test (1068 passed), `check:rust`, both real engine tests; the four tabs, the rows with `?memory=16` and `?memory=8`, the tip, Set up and the scrolled edge in the preview and in WebKit at 1040×640.

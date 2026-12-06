@@ -39,4 +39,6 @@ impl Support {
 pub trait MeetingSupport: Send + Sync {
     /// Whether this device can follow meetings now.
     fn support(&self) -> Support;
+    /// The memory of this device in bytes, which decides the size of the local model. `None` when it cannot be read.
+    fn memory(&self) -> Option<u64>;
 }

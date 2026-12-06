@@ -31,16 +31,25 @@ export type ModelsHost = {
 };
 
 /**
- * The models in the order of the section: each with its icon, a short line that says what it is for, and the detail (the
- * model's own name and what it does) behind the info icon beside its name, so the row stays short.
+ * The models in the order of the section: each with its icon, its job as its name, and what it does behind the info icon
+ * beside the name. The line under the name says whether the model is needed or in use, and which model it is.
  */
-const kinds: readonly { kind: MeetingModelKind; glyph: string; job: Message; purpose: Message; detail: Message; needed: boolean }[] = [
-  { kind: "transcription", glyph: "mic", job: "meetingsJobTranscription", purpose: "meetingsPurposeTranscription", detail: "meetingsDetailTranscription", needed: true },
-  { kind: "voices", glyph: "audio-lines", job: "meetingsJobVoices", purpose: "meetingsPurposeVoices", detail: "meetingsDetailVoices", needed: true },
-  { kind: "screens", glyph: "monitor", job: "meetingsJobScreens", purpose: "meetingsPurposeScreens", detail: "meetingsDetailScreens", needed: false },
-  { kind: "embedding", glyph: "search", job: "meetingsJobSearch", purpose: "meetingsPurposeSearch", detail: "meetingsDetailSearch", needed: false },
-  { kind: "local", glyph: "cpu", job: "meetingsJobLocal", purpose: "meetingsPurposeLocal", detail: "meetingsDetailLocal", needed: false },
+const kinds: readonly { kind: MeetingModelKind; glyph: string; job: Message; detail: Message }[] = [
+  { kind: "transcription", glyph: "mic", job: "meetingsJobTranscription", detail: "meetingsDetailTranscription" },
+  { kind: "voices", glyph: "audio-lines", job: "meetingsJobVoices", detail: "meetingsDetailVoices" },
+  { kind: "screens", glyph: "monitor", job: "meetingsJobScreens", detail: "meetingsDetailScreens" },
+  { kind: "embedding", glyph: "search", job: "meetingsJobSearch", detail: "meetingsDetailSearch" },
+  { kind: "local", glyph: "cpu", job: "meetingsJobLocal", detail: "meetingsDetailLocal" },
 ];
+
+/**
+ * Whether Meetings cannot work without a model now: the transcription and the voices always, and the model of this device
+ * while Formatting or Summary uses it. Its use as the fallback alone leaves it optional.
+ */
+export function neededNow(kind: MeetingModelKind, settings: MeetingsSettings): boolean {
+  if (kind === "transcription" || kind === "voices") return true;
+  return kind === "local" && (settings.format.engine.kind === "local" || settings.summary.engine.kind === "local");
+}
 
 /** Shows or hides a control that shares a line with others, over a short time and without moving what stays. */
 export function setSlot(node: HTMLElement, on: boolean): void {
@@ -72,7 +81,19 @@ export function mountModels(host: ModelsHost) {
   const list = (uses: Message[]) => uses.map(key => t(key)).join(", ");
   const panel = h("div", { class: "meetings-models" });
   const shown = (kind: MeetingModelKind) => !host.only || host.only().includes(kind);
-  const isNeeded = (kind: MeetingModelKind, needed: boolean) => host.only ? shown(kind) : needed;
+  const isNeeded = (kind: MeetingModelKind) => host.only ? shown(kind) : neededNow(kind, host.settings());
+
+  /**
+   * What the line under a model's name starts with: in use (and by what) or not once it is here, else needed or optional.
+   * The person sees which downloads they can delete, and that keeping one costs nothing but space.
+   */
+  const standing = (kind: MeetingModelKind, model: MeetingsModelState): string => {
+    if (host.only) return t("meetingsModelNeeded");
+    const uses = usedBy(kind, host.settings());
+    if (model.status === "ready") return uses.length ? fill(t("meetingsModelInUse"), { uses: list(uses) }) : t("meetingsModelUnused");
+    if (!isNeeded(kind)) return t("meetingsModelOptional");
+    return kind === "local" ? fill(t("meetingsModelNeededFor"), { uses: list(uses.filter(use => use !== "meetingsUseFallback")) }) : t("meetingsModelNeeded");
+  };
 
   /** A request of a row that the person sent; the row waits for the state to change before it takes input again. */
   const waiting = new Map<MeetingModelKind, MeetingsModelState["status"]>();
@@ -89,8 +110,8 @@ export function mountModels(host: ModelsHost) {
   const totalText = h("span", { class: "setting-note meetings-models-total" });
   const downloadNeeded = actionButton({ tone: "primary", class: "meetings-slot", icon: "download", label: t("meetingsDownloadNeeded") });
   downloadNeeded.addEventListener("click", () => {
-    for (const { kind, needed } of kinds) {
-      if (isNeeded(kind, needed) && host.models()?.[kind].status === "missing") send(kind, () => desktop.downloadMeetingModel(kind));
+    for (const { kind } of kinds) {
+      if (isNeeded(kind) && host.models()?.[kind].status === "missing") send(kind, () => desktop.downloadMeetingModel(kind));
     }
   });
   // While downloads run, the same place pauses them all, and resumes them once they are all paused: the button that
@@ -106,7 +127,7 @@ export function mountModels(host: ModelsHost) {
   panel.append(settingRow({ icon: "download", label: totalText, plain: true, class: "meetings-row meetings-models-head", control: h("span", { class: "meetings-end" }, downloadNeeded, pauseAll, resumeAll) }));
   // The primary action of the section: teal, and only while something that Meetings needs is missing.
 
-  const rows = kinds.map(({ kind, glyph, job, purpose, detail, needed }) => {
+  const rows = kinds.map(({ kind, glyph, job, detail }) => {
     // A row is named for the job it does. Its size stands apart from the words, and the model's own name and what it does
     // sit behind the info icon.
     const name = h("span", { class: "meetings-job" });
@@ -116,6 +137,8 @@ export function mountModels(host: ModelsHost) {
     const about = h("span", { class: "setting-note" });
     // Why a download failed, until the next one starts.
     const failure = note(true);
+    // A device with little memory hears it before it downloads the model of this device, and while it has it.
+    const memoryShort = note(true);
     const bar = progressBar();
     const percentText = h("span", { class: "meetings-percent" });
     const progress = h("span", { class: "meetings-slot meetings-progress" }, bar.root, percentText);
@@ -152,7 +175,7 @@ export function mountModels(host: ModelsHost) {
     for (const slot of slots) slot.classList.add("meetings-slot");
     const end = h("span", { class: "meetings-end" }, ...slots);
     const row = settingRow({ icon: glyph, label, plain: true, note: about, class: "meetings-row meetings-model-row", control: end });
-    row.querySelector(".option-text")!.append(failure.root);
+    row.querySelector(".option-text")!.append(failure.root, memoryShort.root);
 
     const { no } = ask_;
     let asking: "cancel" | "delete" | undefined;
@@ -203,7 +226,8 @@ export function mountModels(host: ModelsHost) {
       info.setAttribute("aria-label", said);
       setText(sizeText, size(model.status === "ready" ? model.disk : model.bytes));
       setHidden(item, !shown(kind));
-      setText(about, `${t(isNeeded(kind, needed) ? "meetingsModelNeeded" : "meetingsModelOptional")} · ${t(purpose)}`);
+      setText(about, `${standing(kind, model)} · ${model.name}${model.fit === "compact" || model.fit === "short" ? ` ${t("meetingsModelCompact")}` : ""}`);
+      memoryShort.set(model.fit === "short" && !host.only ? t("meetingsModelMemoryShort") : "");
       failure.set(model.status === "missing" && model.error ? t(model.error as Message) : "");
       const moving = model.status === "downloading" || model.status === "paused";
       bar.set(model.done / Math.max(1, model.bytes));
@@ -234,7 +258,7 @@ export function mountModels(host: ModelsHost) {
   function render(): void {
     const models = host.models();
     if (models) {
-      const sum = (only: boolean) => kinds.filter(({ kind, needed }) => shown(kind) && (!only || (isNeeded(kind, needed) && models[kind].status === "missing"))).reduce((total, { kind }) => total + models[kind].bytes, 0);
+      const sum = (only: boolean) => kinds.filter(({ kind }) => shown(kind) && (!only || (isNeeded(kind) && models[kind].status === "missing"))).reduce((total, { kind }) => total + models[kind].bytes, 0);
       // What is still to download of what Meetings needs: a model that is ready or on its way no longer counts.
       const need = sum(true);
       // The first steps tell the whole download as one: what it weighs, then how far it is, then that it is done.
@@ -248,7 +272,7 @@ export function mountModels(host: ModelsHost) {
           : mine.some(model => model.status === "downloading") ? "primerDownloadsRunning" : "primerDownloadsPaused"), { total: size(sum(false)), percent: share })
         : need > 0 ? fill(t("meetingsModelsTotal"), { total: size(sum(false)), need: size(need) }) : fill(t("meetingsModelsTotalReady"), { total: size(sum(false)) }));
       setText(downloadNeeded.querySelector("span")!, fill(t("meetingsDownloadNeededSize"), { size: size(need) }));
-      const missing = kinds.some(({ kind, needed }) => isNeeded(kind, needed) && models[kind].status === "missing");
+      const missing = kinds.some(({ kind }) => isNeeded(kind) && models[kind].status === "missing");
       setSlot(downloadNeeded, missing);
       const downloading = withStatus("downloading").length > 0;
       setSlot(pauseAll, !missing && downloading);

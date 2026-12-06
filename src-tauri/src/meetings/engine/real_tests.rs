@@ -1,6 +1,6 @@
-//! The real local engine: the sandboxed helper and Gemma 4 E4B, on a short meeting. It skips, with a line on standard
-//! error, when the model is not in `~/.cache/lazy-worker-poc/models` (the proofs of concept put it there) or when this
-//! system has no adapter. Run it with `cargo test --manifest-path src-tauri/Cargo.toml real_tests -- --nocapture`.
+//! The real local engine: the sandboxed helper and Gemma 4 E4B, on a short meeting, in its full (Q8_0) and its compact
+//! (Q4_0) version. Each skips, with a line on standard error, when its file is not in `~/.cache/lazy-worker-poc/models`
+//! or when this system has no adapter. Run it with `cargo test --manifest-path src-tauri/Cargo.toml real_tests -- --nocapture`.
 
 use crate::{
     meetings::{
@@ -13,8 +13,8 @@ use crate::{
 };
 use std::{collections::HashSet, path::PathBuf, time::Instant};
 
-fn cached_model() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("HOME")?).join(".cache/lazy-worker-poc/models/gemma-4-e4b/gemma-4-E4B-it-Q8_0.gguf");
+fn cached_model(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os("HOME")?).join(".cache/lazy-worker-poc/models/gemma-4-e4b").join(name);
     path.exists().then_some(path)
 }
 
@@ -25,8 +25,19 @@ fn segment(id: u64, speaker: &str, text: &str) -> Segment {
 #[test]
 #[ignore = "runs the real models, alone: npm run test:models"]
 fn the_real_local_model_formats_and_summarizes_a_short_meeting() {
-    let Some(cached) = cached_model() else {
-        eprintln!("skipped: the Gemma 4 E4B model is not in ~/.cache/lazy-worker-poc/models");
+    formats_and_summarizes("gemma-4-E4B-it-Q8_0.gguf", None);
+}
+
+/// The version that a device with less memory gets: the store picks it from the memory it is given.
+#[test]
+#[ignore = "runs the real models, alone: npm run test:models"]
+fn the_compact_local_model_formats_and_summarizes_a_short_meeting() {
+    formats_and_summarizes("gemma-4-E4B-it-Q4_0.gguf", Some(16 << 30));
+}
+
+fn formats_and_summarizes(name: &str, memory: Option<u64>) {
+    let Some(cached) = cached_model(name) else {
+        eprintln!("skipped: {name} is not in ~/.cache/lazy-worker-poc/models");
         return;
     };
     // The store checks the pinned hash through the descriptor that the helper gets, as the app does. It reads the model from its
@@ -34,8 +45,8 @@ fn the_real_local_model_formats_and_summarizes_a_short_meeting() {
     let folder = crate::test_support::fresh_path("lw-real-engine");
     std::fs::create_dir_all(folder.join("engine")).unwrap();
     let started = Instant::now();
-    let file = if std::fs::hard_link(&cached, folder.join("engine/gemma-4-E4B-it-Q8_0.gguf")).is_ok() {
-        let file = ModelStore::new(folder.clone()).open_local().expect("the cached model matches the pinned hash");
+    let file = if std::fs::hard_link(&cached, folder.join("engine").join(name)).is_ok() {
+        let file = ModelStore::new_for(folder.clone(), memory).open_local().expect("the cached model matches the pinned hash");
         eprintln!("hash check through the descriptor: {:.1} s", started.elapsed().as_secs_f32());
         file
     } else {
