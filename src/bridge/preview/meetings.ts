@@ -295,6 +295,8 @@ export async function listMyMeetingVoiceInputs(): Promise<VoiceInput[]> {
 }
 
 export async function openMyMeetingVoice(device: string, language: Language): Promise<void> {
+  // As the app: the voiceprint needs an open vault, which the view opens first.
+  if (previewLocked) throw "meetingsLocked";
   if (!previewMyVoice.open) {
     previewMyVoice.started = Date.now();
     previewMyVoice.gone = false;
