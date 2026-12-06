@@ -1168,3 +1168,10 @@ The owner read the text with the iPhone on beta.15. The input stayed open, but a
 ##### Verified
 cargo test of `meetings::voice` (12, new `the_vault_stays_open_from_a_reading_to_its_voiceprint_and_the_input_stays_open_while_it_is_measured`), `npm run check`, the ring centered over 8 frames in WebKit. Not verified: the dev build with the iPhone (the owner's test).
 
+### Lazy Worker Dev signed with the release's certificate
+
+The owner asked why the dev copy is not signed with the same certificate, so its permissions stop asking. The Keychain names chose a release by its signature alone, so a dev copy with the Developer ID would have used the installed app's items and overwritten its vault key with the key of a new, empty vault. A release is now the release's identifier and a Developer ID signature (`released`, a signing requirement with `identifier`), and `sign-helpers.mjs` gives the helpers `.dev` by the same rule. `npm run build:dev` builds Lazy Worker Dev signed with the Developer ID, checks that every Meetings helper carries `.dev`, and with `--install` puts it in /Applications.
+
+##### Verified
+`codesign --verify -R` with the release requirement: the installed app passes, Lazy Worker Dev (team 2WH229684V) does not; its Meetings helpers are `.dev`, the Activity helper keeps `activity-helper`; the Rust test that the release identifier is the one of `tauri.conf.json`. Not verified yet: that the microphone permission survives the next dev build (needs one grant, then a rebuild).
+

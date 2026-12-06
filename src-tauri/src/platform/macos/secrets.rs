@@ -6,9 +6,10 @@
 //! TN3137 says those entitlements need a provisioning profile, which a Developer ID app does not ship.
 //!
 //! Names: the Keychain lets only a copy that meets the signing requirement of the item's maker change it. Every
-//! release is signed with Developer ID, so each update keeps its items. A copy with another signature (a local build is
-//! signed ad hoc) keeps its items under names of its own (`<service>.dev`), so it never makes an item that the installed
-//! app may not replace, and the installed app never blocks it.
+//! release is signed with Developer ID under the release's identifier, so each update keeps its items. Any other copy
+//! keeps its items under names of its own (`<service>.dev`): a local build signed ad hoc, so it never makes an item that
+//! the installed app may not replace, and Lazy Worker Dev, signed with the same certificate under its own identifier, so
+//! it never takes the vault key or the device key of the installed app.
 //!
 //! Limit: the file-based keychain guards an item with an access list of apps, not with Touch ID. The Touch ID check of
 //! Meetings (`UserVerification`) guards the app: it gates when the app reads the vault key, not the key at rest.
@@ -37,15 +38,23 @@ const FOREIGN: Code = "secretStoreForeign";
 const DEVELOPER_ID: &str = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
      and certificate leaf[field.1.2.840.113635.100.6.1.13] exists";
 
+/// The identifier of the release (`tauri.conf.json`). The signature alone does not make a release: Lazy Worker Dev
+/// carries the same certificate, so its permissions survive a rebuild.
+const RELEASE_IDENTIFIER: &str = "com.rendis.lazyworker";
+
+fn release_requirement() -> String {
+    format!("identifier \"{RELEASE_IDENTIFIER}\" and {DEVELOPER_ID}")
+}
+
 /// The one store of this process: the signature is checked once.
 pub fn adapter() -> Arc<dyn SecretStore> {
     static STORE: std::sync::OnceLock<Arc<dyn SecretStore>> = std::sync::OnceLock::new();
     STORE.get_or_init(|| Arc::new(Keychain { own: !released() })).clone()
 }
 
-/// Whether this copy runs with the signature of a release. Any doubt counts as another copy.
+/// Whether this copy is a release: its identifier and a Developer ID signature. Any doubt counts as another copy.
 fn released() -> bool {
-    let Ok(requirement) = SecRequirement::from_str(DEVELOPER_ID) else { return false };
+    let Ok(requirement) = SecRequirement::from_str(&release_requirement()) else { return false };
     SecCode::for_self(Flags::NONE).and_then(|code| code.check_validity(Flags::NONE, &requirement)).is_ok()
 }
 
@@ -138,8 +147,14 @@ mod tests {
         assert_eq!(service("com.rendis.lazyworker.meetings", false), "com.rendis.lazyworker.meetings");
         assert_eq!(service("com.rendis.lazyworker.meetings", true), "com.rendis.lazyworker.meetings.dev");
         // The requirement parses, and a test binary, signed ad hoc by the linker, is not a release.
-        assert!(SecRequirement::from_str(DEVELOPER_ID).is_ok());
+        assert!(SecRequirement::from_str(&release_requirement()).is_ok());
         assert!(!released());
+    }
+
+    #[test]
+    fn the_release_identifier_is_the_one_the_app_is_built_with() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../../../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], RELEASE_IDENTIFIER);
     }
 
     #[test]
