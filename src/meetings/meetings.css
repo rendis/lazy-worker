@@ -256,20 +256,62 @@
 /* "Tu voz" (`src/meeting-my-voice.ts`): the window where the person picks an input and reads a short text to it. */
 .meetings-myvoice-window { grid-template-rows: none; display: grid; align-content: start; width: min(540px, 100%); height: auto; max-height: 100%; gap: var(--space-m); }
 .meetings-myvoice-window > p { margin: 0; }
-.meetings-myvoice-input { display: grid; grid-template-columns: auto minmax(0, 1fr) 72px; align-items: center; gap: var(--space-s) var(--space-m); }
-.meetings-myvoice-input label { color: var(--secondary); font-size: var(--text-s); }
-.meetings-myvoice-meter { height: 6px; overflow: hidden; border-radius: 3px; background: var(--track); }
-.meetings-myvoice-meter > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--online); transform-origin: left; transform: scaleX(var(--level, 0)); transition: transform var(--motion-fast) linear; }
-.meetings-myvoice-text { margin: 0; padding: var(--space-m) var(--space-l); border-radius: var(--radius-m); background: var(--track); font-size: var(--text-l); line-height: 1.6; overflow-wrap: anywhere; }
-.meetings-myvoice-progress { display: grid; gap: 6px; }
-.meetings-myvoice-progress-line { display: flex; justify-content: space-between; gap: var(--space-m); font-size: var(--text-s); color: var(--secondary); }
-.meetings-myvoice-progress-line strong { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
-.meetings-myvoice-track { position: relative; height: 8px; overflow: hidden; border-radius: 4px; background: var(--track); }
+/* The input: its name and a level meter of segments under it, as the input level of the system's sound settings. */
+.meetings-myvoice-source { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px var(--space-m); }
+.meetings-myvoice-source label, .meetings-myvoice-level-label { color: var(--secondary); font-size: var(--text-s); }
+.meetings-myvoice-meter {
+  position: relative; height: 10px;
+  background: repeating-linear-gradient(90deg, var(--line) 0 6px, transparent 6px 9px);
+}
+.meetings-myvoice-meter > span {
+  position: absolute; inset: 0;
+  background: repeating-linear-gradient(90deg, var(--online) 0 6px, transparent 6px 9px);
+  clip-path: inset(0 calc((1 - var(--level, 0)) * 100%) 0 0); transition: clip-path var(--motion-fast) linear;
+}
+/* The text to read. While a reading runs, its edge turns red, as a recording does. */
+.meetings-myvoice-text {
+  margin: 0; padding: var(--space-m) var(--space-l); border: 1px solid transparent; border-radius: var(--radius-m);
+  background: var(--track); font-size: var(--text-l); line-height: 1.6; overflow-wrap: anywhere;
+  transition: border-color var(--motion-move) ease, box-shadow var(--motion-move) ease;
+}
+.meetings-myvoice-text[data-live] { border-color: rgba(255, 90, 95, .55); box-shadow: 0 0 0 3px rgba(255, 90, 95, .1); }
+/* How the reading stands: one place of one height, so no state moves the window. The line and the bar fade out
+   together when the failure notice takes the place. */
+.meetings-myvoice-state { display: grid; min-height: 52px; align-items: center; }
+.meetings-myvoice-state > * { grid-area: 1 / 1; transition: opacity var(--motion-fade-in) ease, visibility 0s; }
+.meetings-myvoice-state[data-state="failed"] > .meetings-myvoice-progress,
+.meetings-myvoice-state:not([data-state="failed"]) > .meetings-myvoice-failure {
+  opacity: 0; visibility: hidden; transition: opacity var(--motion-fade-out) ease, visibility 0s linear var(--motion-fade-out);
+}
+.meetings-myvoice-state[data-state="idle"] > .meetings-myvoice-progress { opacity: 0; }
+.meetings-myvoice-progress { display: grid; gap: 10px; }
+.meetings-myvoice-line { display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: var(--text-s); color: var(--secondary); }
+.meetings-myvoice-say { flex: 1; min-width: 0; }
+.meetings-myvoice-count { flex: none; color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
+.meetings-myvoice-icon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; }
+.meetings-myvoice-icon > * { grid-area: 1 / 1; display: grid; place-items: center; opacity: 0; transition: opacity var(--motion-fade-in) ease; }
+.meetings-myvoice-icon .lucide { width: 15px; height: 15px; }
+.meetings-myvoice-state[data-state="asking"] [data-for~="asking"],
+.meetings-myvoice-state[data-state="connecting"] [data-for~="connecting"],
+.meetings-myvoice-state[data-state="ready"] [data-for~="ready"],
+.meetings-myvoice-state[data-state="recording"] [data-for~="recording"],
+.meetings-myvoice-state[data-state="working"] [data-for~="working"],
+.meetings-myvoice-state[data-state="done"] [data-for~="done"] { opacity: 1; }
+.meetings-myvoice-icon .lucide-loader-circle { animation: spin 1s linear infinite; }
+.meetings-myvoice-rec { width: 9px; height: 9px; border-radius: 50%; background: #ff5a5f; }
+.meetings-myvoice-state[data-state="recording"] .meetings-myvoice-rec { animation: myvoice-rec 1.6s ease-in-out infinite; }
+@keyframes myvoice-rec { 50% { opacity: .35; } }
+.meetings-myvoice-state[data-state="recording"] .meetings-myvoice-say { color: var(--text); }
+.meetings-myvoice-state[data-state="done"] .meetings-myvoice-line { color: var(--online); font-weight: 650; }
+/* The bar keeps its place in every state: it shows the seconds of a reading, and sweeps while the voice is measured. */
+.meetings-myvoice-track { position: relative; height: 6px; overflow: hidden; border-radius: 3px; background: var(--track); opacity: 0; transition: opacity var(--motion-fade-in) ease; }
+.meetings-myvoice-state:is([data-state="recording"], [data-state="working"]) .meetings-myvoice-track { opacity: 1; }
 .meetings-myvoice-track > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--choice); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform .3s linear, background-color var(--motion-move) ease; }
 .meetings-myvoice-track[data-enough] > span { background: var(--online); }
 .meetings-myvoice-track > i { position: absolute; top: 0; bottom: 0; left: var(--mark, 33%); width: 2px; background: var(--text); opacity: .35; }
-.meetings-myvoice-status [data-state="done"] { color: var(--online); font-weight: 650; }
-.meetings-myvoice-status [data-state="failed"] { color: var(--pending-color); font-weight: 650; }
+.meetings-myvoice-state[data-state="working"] .meetings-myvoice-track > span { width: 35%; transform: none; animation: progress-sweep 1.2s ease-in-out infinite; }
+.meetings-myvoice-state[data-state="working"] .meetings-myvoice-track > i { display: none; }
+.meetings-myvoice-failure { margin: 0; }
 .meetings-myvoice-actions { display: flex; justify-content: flex-end; min-height: 36px; }
 .meetings-myvoice-actions button {
   max-width: 240px; margin-inline-start: var(--space-s); overflow: hidden; white-space: nowrap;
@@ -298,6 +340,11 @@
    row of a section keeps its hairline, and the panel pulls up 1px so the divider lies on it: one line, never two. */
 .meetings-section + .meetings-section { padding-top: calc(var(--space-m) + var(--space-s)); border-top: 1px solid var(--line); }
 .meetings-section > .collapse { margin-bottom: -1px; }
+/* A section that opens shows its rows once its room has mostly grown, so nothing spills under the next divider while it
+   moves; closing fades them at once. */
+.meetings-section > .collapse[data-open] > * { transition-delay: calc(var(--selection-duration) * .7); }
+/* The cloud notice keeps room above and below, as a notice of the pane does. */
+.meetings-cloud-notice { padding-block: var(--space-m); }
 .meetings-section-head { margin: 0; font-size: inherit; font-weight: inherit; }
 .meetings-section-trigger {
   display: flex; align-items: center; gap: var(--space-m); width: 100%; margin: var(--space-s) 0; padding: var(--space-s) 2px;

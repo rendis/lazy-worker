@@ -1,7 +1,7 @@
 import { desktop, type VoiceInput, type VoiceReading } from "../bridge/desktop";
 import { collapse, fill, h, labels, note, setText, tipped } from "../ui/dom";
 import { messages, type Message } from "../i18n/messages";
-import { actionButton, confirmInline, iconButton, settingRow } from "../ui/ui";
+import { actionButton, confirmInline, iconButton, notice as noticeWash, settingRow } from "../ui/ui";
 import { startingInput } from "./voice-input";
 import { mountWindow } from "../ui/windows";
 
@@ -95,17 +95,23 @@ export function mountMyVoice(host: Host) {
   const startTip = tipped(start, "");
   startParent.insertBefore(startTip, startNext);
 
-  // One element for the progress of a reading: what it does, how many seconds, and a bar that turns green when there is
-  // enough speech to finish (the mark is where that happens).
-  const progressLabel = h("span", {});
-  const progressCount = h("strong", {});
+  // One place of one height for how the reading stands, so the window never changes size: an icon of the state, one line,
+  // the seconds, and a bar that turns green when there is enough speech to finish (the mark is where that happens), or
+  // sweeps while the voice is measured. A failure takes the same place as a notice.
+  const marks = h("span", { class: "meetings-myvoice-icon", "aria-hidden": "true" },
+    h("span", { "data-for": "asking connecting working" }, h("i", { "data-lucide": "loader-circle" })),
+    h("span", { "data-for": "ready" }, h("i", { "data-lucide": "audio-lines" })),
+    h("span", { "data-for": "recording", class: "meetings-myvoice-rec" }),
+    h("span", { "data-for": "done" }, h("i", { "data-lucide": "circle-check" })));
+  const lineText = h("span", { class: "meetings-myvoice-say" });
+  const count = h("strong", { class: "meetings-myvoice-count" });
   const track = h("span", { class: "meetings-myvoice-track", "aria-hidden": "true" }, h("span", {}), h("i", {}));
-  const progressBox = collapse(h("div", { class: "meetings-myvoice-progress", role: "progressbar", "aria-valuemin": "0" },
-    h("div", { class: "meetings-myvoice-progress-line" }, progressLabel, progressCount), track));
-  document.getElementById("meetings-myvoice-progress")!.replaceWith(progressBox.root);
-  const status = note();
-  status.root.classList.add("meetings-myvoice-status");
-  document.getElementById("meetings-myvoice-status")!.replaceWith(status.root);
+  const progress = h("div", { class: "meetings-myvoice-progress", role: "status" },
+    h("div", { class: "meetings-myvoice-line" }, marks, lineText, count), track);
+  const failText = h("span");
+  const failure = noticeWash({ icon: "triangle-alert", text: failText, class: "meetings-myvoice-failure", role: "alert" });
+  const stateBox = h("div", { class: "meetings-myvoice-state" }, progress, failure);
+  document.getElementById("meetings-myvoice-state")!.replaceWith(stateBox);
   const notice = note(true);
   document.getElementById("meetings-myvoice-notice")!.replaceWith(notice.root);
 
@@ -158,6 +164,7 @@ export function mountMyVoice(host: Host) {
     setText(text, t("meetingsVoiceText"));
     showInputs(now);
     input.disabled = busy || state === "done" || !host.enabled();
+    text.toggleAttribute("data-live", recording);
     const listening = state === "ready" || recording;
     level.style.setProperty("--level", String(listening ? Math.min(1, Math.max(0, now.level)) : 0));
     meter.setAttribute("aria-valuenow", String(Math.round((listening ? now.level : 0) * 100)));
@@ -172,43 +179,42 @@ export function mountMyVoice(host: Host) {
     if (!now.gone && !goneStated) goneName = "";
     notice.set(now.gone || goneStated ? fill(t("meetingsVoiceGone"), { name: goneName || "?" }) : "");
 
-    progressBox.set(busy);
-    if (busy) {
-      const seconds = Math.min(total, Math.floor(now.seconds));
-      setText(progressLabel, t(working ? "meetingsVoiceWorking" : "meetingsVoiceRecording"));
-      setText(progressCount, fill(t("meetingsVoiceCount"), { seconds, total }));
-      progressBox.root.querySelector<HTMLElement>(".meetings-myvoice-progress")!.setAttribute("aria-valuenow", String(seconds));
-      progressBox.root.querySelector<HTMLElement>(".meetings-myvoice-progress")!.setAttribute("aria-valuemax", String(total));
-      track.style.setProperty("--progress", String(Math.min(1, now.seconds / total)));
-      track.style.setProperty("--mark", `${(enough / total) * 100}%`);
-      track.toggleAttribute("data-enough", now.speech >= enough);
-    }
-
-    const failure = state === "failed" || (state === "ready" && now.error !== null);
+    const chosenName = input.selectedOptions[0]?.textContent ?? "";
+    const failed = state === "failed" || (state === "ready" && now.error !== null);
+    const seconds = Math.min(total, Math.floor(now.seconds));
     const line =
-      failure ? t(now.error && now.error in messages.en ? now.error as Message : "meetingAudioFailed")
-      : state === "asking" ? t("meetingsVoiceAsking")
-      : state === "recording" ? (now.speech >= enough ? t("meetingsVoiceEnough") : fill(t("meetingsVoiceNeedMore"), { seconds: Math.max(1, Math.ceil(enough - now.speech)) }))
+      state === "asking" ? t("meetingsVoiceAsking")
+      : state === "connecting" ? fill(t("meetingsVoiceConnecting"), { name: chosenName })
+      : recording ? (now.speech >= enough ? t("meetingsVoiceEnough") : fill(t("meetingsVoiceNeedMore"), { seconds: Math.max(1, Math.ceil(enough - now.speech)) }))
+      : working ? t("meetingsVoiceWorking")
       : state === "done" ? t("meetingsVoiceSaved")
       : state === "ready" ? t("meetingsVoiceReady")
       : "";
-    status.set(line);
-    status.text.dataset.state = state === "done" ? "done" : failure ? "failed" : "";
+    stateBox.dataset.state = failed ? "failed" : state;
+    if (line !== "") setText(lineText, line);
+    if (failed) {
+      const key = now.error && now.error in messages.en ? now.error as Message : "meetingAudioFailed";
+      setText(failText, fill(t(key), { name: chosenName || t("meetingsVoiceInput") }));
+    }
+    setText(count, recording ? fill(t("meetingsVoiceCount"), { seconds, total }) : "");
+    track.style.setProperty("--progress", String(recording ? Math.min(1, now.seconds / total) : 0));
+    track.style.setProperty("--mark", `${(enough / total) * 100}%`);
+    track.toggleAttribute("data-enough", recording && now.speech >= enough);
 
-    const visible = { start: ["idle", "asking", "ready", "failed"], cancel: ["recording"], finish: ["recording"], done: ["done"] };
+    const visible = { start: ["idle", "asking", "connecting", "ready", "failed"], cancel: ["recording"], finish: ["recording"], done: ["done"] };
     for (const [button, states] of [[start, visible.start], [cancel, visible.cancel], [finish, visible.finish], [done, visible.done]] as const) {
       const on = states.includes(state);
       button.toggleAttribute("data-off", !on);
       button.inert = !on;
     }
     const unchosen = input.value === "";
-    start.disabled = state === "asking" || !host.enabled() || unchosen;
+    start.disabled = state === "asking" || state === "connecting" || !host.enabled() || unchosen;
     // The tip only exists while Start is off for want of a microphone.
     if (unchosen && visible.start.includes(state)) startTip.setAttribute("data-tip", t("meetingsVoiceChooseFirst"));
     else startTip.removeAttribute("data-tip");
     startTip.toggleAttribute("data-off", !visible.start.includes(state));
     finish.disabled = !(recording && now.speech >= enough);
-    setText(startText, t(failure ? "meetingsVoiceAgain" : "meetingsVoiceStart"));
+    setText(startText, t(failed ? "meetingsVoiceAgain" : "meetingsVoiceStart"));
   }
 
   const stopWatching = (): void => window.clearInterval(timer);

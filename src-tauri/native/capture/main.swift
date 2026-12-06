@@ -300,6 +300,14 @@ final class Microphone {
     /// When the engine was set up, newest last. Setting it up again and again would open and close the input over and
     /// over (the system's microphone indicator then blinks), so a run of them ends in a failure instead.
     private var builds: [Date] = []
+    /// The set-ups that got no sound before the next one. An input that connects (an iPhone over Continuity) changes its
+    /// format a few times in its first seconds: those set-ups are its connection, not a failure, so they count apart and
+    /// against a looser bound.
+    private var unheard: [Date] = []
+    /// Whether the newest set-up is in `builds`, and whether it has had sound since (the tap writes it on its own thread).
+    private var counted = false
+    private let heardLock = NSLock()
+    private var heard = false
     init(bundles: [String]?, chosen: String? = nil) {
         self.bundles = bundles
         self.chosen = chosen
@@ -377,8 +385,15 @@ final class Microphone {
 
     private func install() {
         teardown()
+        heardLock.lock()
+        let hadSound = heard
+        heard = false
+        heardLock.unlock()
+        if counted, !hadSound, let last = builds.popLast() { unheard.append(last) }
+        counted = false
         builds = builds.filter { Date().timeIntervalSince($0) < 10 }
-        if builds.count >= 4 {
+        unheard = unheard.filter { Date().timeIntervalSince($0) < 20 }
+        if builds.count >= 4 || unheard.count >= 8 {
             // Four set-ups in ten seconds: something keeps changing the input. Stop instead of blinking the indicator.
             running = false
             return fail("microphoneUnavailable")
@@ -406,7 +421,12 @@ final class Microphone {
         }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { return fail("microphoneUnavailable") }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [converter] buffer, time in
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [converter, weak self] buffer, time in
+            if let self {
+                self.heardLock.lock()
+                self.heard = true
+                self.heardLock.unlock()
+            }
             let samples = converter.convert(buffer)
             if !samples.isEmpty { wire.audio(channel: 0, host: hostNanoseconds(time.hostTime), samples: samples) }
         }
@@ -417,6 +437,7 @@ final class Microphone {
         do {
             try engine.start()
             builds.append(Date())
+            counted = true
             retry?.cancel()
             retry = nil
         } catch {
