@@ -220,114 +220,129 @@ impl Enrollment {
         let mut capturing = false;
         let mut waiting = Instant::now();
         let mut heard = false;
-        loop {
-            let (close, device, discard, begin, finish) = {
-                let mut control = self.control.lock().unwrap();
-                let stale = control.beat.is_none_or(|beat| beat.elapsed() > HEARTBEAT);
-                let device = std::mem::take(&mut control.device_changed).then(|| control.device.clone());
-                (control.close || stale, device, std::mem::take(&mut control.discard), std::mem::take(&mut control.begin), std::mem::take(&mut control.finish))
-            };
-            if close {
-                let _ = session.send(Command::Stop);
-                return Err("canceled");
-            }
-            if let Some(device) = device {
-                // The person picked another input: the one deliberate set-up of it.
-                self.set(|progress| {
-                    progress.device = device;
-                    progress.gone = false;
-                });
-                capturing = false;
-            }
-            // Without a chosen input nothing is opened: the default is never assumed.
-            let chosen = self.progress.lock().unwrap().device.clone();
-            if !capturing && chosen.is_some() {
-                session.send(Command::Capture(Source::Microphone(chosen)))?;
-                capturing = true;
-                heard = false;
-                waiting = Instant::now();
-                // Ready only once the input gives sound: the window says it connects until then.
-                if !recording {
-                    self.set(|progress| progress.state = "connecting");
+        // The vault stays open from the start of a reading until its voiceprint is kept: a lock in between (the screen
+        // locks, or the idle time ends) would lose the reading.
+        let mut hold = None;
+        // The model measures on its own thread, so the input stays open meanwhile: a phone used as a microphone would
+        // connect again after a pause, and a reading that was too short starts again at once.
+        std::thread::scope(|scope| {
+            let mut measuring: Option<std::thread::ScopedJoinHandle<'_, Result<(), Code>>> = None;
+            loop {
+                let (close, device, discard, begin, finish) = {
+                    let mut control = self.control.lock().unwrap();
+                    let stale = control.beat.is_none_or(|beat| beat.elapsed() > HEARTBEAT);
+                    let device = std::mem::take(&mut control.device_changed).then(|| control.device.clone());
+                    (control.close || stale, device, std::mem::take(&mut control.discard), std::mem::take(&mut control.begin), std::mem::take(&mut control.finish))
+                };
+                if close {
+                    let _ = session.send(Command::Stop);
+                    return Err("canceled");
                 }
-            }
-            if discard && recording {
-                recording = false;
-                samples.clear();
-                speech = 0;
-                self.set(|progress| *progress = progress.then("ready"));
-            }
-            if begin && capturing && !recording && self.progress.lock().unwrap().state == "ready" {
-                samples.clear();
-                speech = 0;
-                recording = true;
-                self.set(|progress| {
-                    progress.state = "recording";
-                    progress.error = None;
-                    progress.seconds = 0.0;
-                    progress.speech = 0.0;
-                });
-            }
-            let enough = speech as u64 * 1000 / u64::from(SAMPLE_RATE) >= MIN_SPEECH_MS;
-            if recording && (samples.len() >= target || (finish && enough)) {
-                let _ = session.send(Command::Stop);
-                capturing = false;
-                self.set(|progress| {
-                    progress.state = "working";
-                    progress.level = 0.0;
-                });
-                // The audio goes with this measure: it is dropped as soon as the model has measured it, or has failed to.
-                let outcome = self.measure(&samples);
-                samples.clear();
-                speech = 0;
-                recording = false;
-                match outcome {
-                    Ok(()) => return Ok(()),
-                    // The person can read again at once: the microphone opens again for it.
-                    Err(code) => self.set(|progress| *progress = Progress { error: Some(code), ..progress.then("ready") }),
-                }
-                continue;
-            }
-            match session.receive(Duration::from_millis(100)) {
-                Some(Message::Audio { channel: Channel::Microphone, samples: piece, .. }) => {
-                    heard = true;
-                    let energy = (piece.iter().map(|x| x * x).sum::<f32>() / piece.len().max(1) as f32).sqrt();
-                    if recording {
-                        let room = target - samples.len();
-                        samples.extend_from_slice(&piece[..piece.len().min(room)]);
-                        if energy > SPEAKING {
-                            speech += piece.len().min(room);
+                if measuring.as_ref().is_some_and(|measure| measure.is_finished()) {
+                    let outcome = measuring.take().map_or(Err(FAILED), |measure| measure.join().unwrap_or(Err(FAILED)));
+                    hold = None;
+                    match outcome {
+                        Ok(()) => {
+                            let _ = session.send(Command::Stop);
+                            return Ok(());
                         }
+                        // The person can read again at once, on the input that is still open.
+                        Err(code) => self.set(|progress| *progress = Progress { error: Some(code), ..progress.then("ready") }),
                     }
-                    self.set(|progress| {
-                        progress.level = (energy * 8.0).min(1.0);
-                        if recording {
-                            progress.seconds = samples.len() as f32 / rate;
-                            progress.speech = speech as f32 / rate;
-                        } else if matches!(progress.state, "asking" | "connecting") {
-                            progress.state = "ready";
-                        }
-                    });
                 }
-                Some(Message::Event(Event::Inputs(list))) => self.set(|progress| progress.inputs = list.into_iter().map(|InputDevice { id, name }| Input { id, name }).collect()),
-                Some(Message::Event(Event::Failed(Channel::Microphone, INPUT_GONE))) => {
-                    // The input that was chosen is gone: say so and open nothing, never another one by guess.
+                if let Some(device) = device {
+                    // The person picked another input: the one deliberate set-up of it.
+                    self.set(|progress| {
+                        progress.device = device;
+                        progress.gone = false;
+                    });
                     capturing = false;
+                }
+                // Without a chosen input nothing is opened: the default is never assumed.
+                let chosen = self.progress.lock().unwrap().device.clone();
+                if !capturing && chosen.is_some() {
+                    session.send(Command::Capture(Source::Microphone(chosen)))?;
+                    capturing = true;
+                    heard = false;
+                    waiting = Instant::now();
+                    // Ready only once the input gives sound: the window says it connects until then.
+                    if !recording {
+                        self.set(|progress| progress.state = "connecting");
+                    }
+                }
+                if discard && recording {
                     recording = false;
+                    hold = None;
                     samples.clear();
                     speech = 0;
+                    self.set(|progress| *progress = progress.then("ready"));
+                }
+                if begin && capturing && !recording && self.progress.lock().unwrap().state == "ready" {
+                    samples.clear();
+                    speech = 0;
+                    recording = true;
+                    hold = Some(self.vault.recording());
                     self.set(|progress| {
-                        progress.device = None;
-                        progress.gone = true;
-                        progress.state = "ready";
+                        progress.state = "recording";
+                        progress.error = None;
+                        progress.seconds = 0.0;
+                        progress.speech = 0.0;
                     });
                 }
-                Some(Message::Event(Event::Failed(Channel::Microphone, code))) => return Err(code),
-                Some(Message::Ended) => return Err(FAILED),
-                _ if capturing && !heard && waiting.elapsed() > self.first_audio_wait => return Err(NO_SOUND),
-                _ => {}
+                let enough = speech as u64 * 1000 / u64::from(SAMPLE_RATE) >= MIN_SPEECH_MS;
+                if recording && (samples.len() >= target || (finish && enough)) {
+                    self.set(|progress| {
+                        progress.state = "working";
+                        progress.level = 0.0;
+                    });
+                    // The audio goes with this measure: it is dropped as soon as the model has measured it, or has failed to.
+                    let reading = std::mem::take(&mut samples);
+                    measuring = Some(scope.spawn(move || self.measure(&reading)));
+                    speech = 0;
+                    recording = false;
+                    continue;
+                }
+                match session.receive(Duration::from_millis(100)) {
+                    Some(Message::Audio { channel: Channel::Microphone, samples: piece, .. }) => {
+                        heard = true;
+                        let energy = (piece.iter().map(|x| x * x).sum::<f32>() / piece.len().max(1) as f32).sqrt();
+                        if recording {
+                            let room = target - samples.len();
+                            samples.extend_from_slice(&piece[..piece.len().min(room)]);
+                            if energy > SPEAKING {
+                                speech += piece.len().min(room);
+                            }
+                        }
+                        self.set(|progress| {
+                            progress.level = (energy * 8.0).min(1.0);
+                            if recording {
+                                progress.seconds = samples.len() as f32 / rate;
+                                progress.speech = speech as f32 / rate;
+                            } else if matches!(progress.state, "asking" | "connecting") {
+                                progress.state = "ready";
+                            }
+                        });
+                    }
+                    Some(Message::Event(Event::Inputs(list))) => self.set(|progress| progress.inputs = list.into_iter().map(|InputDevice { id, name }| Input { id, name }).collect()),
+                    Some(Message::Event(Event::Failed(Channel::Microphone, INPUT_GONE))) => {
+                        // The input that was chosen is gone: say so and open nothing, never another one by guess.
+                        capturing = false;
+                        recording = false;
+                        samples.clear();
+                        speech = 0;
+                        self.set(|progress| {
+                            progress.device = None;
+                            progress.gone = true;
+                            progress.state = "ready";
+                        });
+                    }
+                    Some(Message::Event(Event::Failed(Channel::Microphone, code))) => return Err(code),
+                    Some(Message::Ended) => return Err(FAILED),
+                    _ if capturing && !heard && waiting.elapsed() > self.first_audio_wait => return Err(NO_SOUND),
+                    _ => {}
+                }
             }
-        }
+        })
     }
 
     /// The model measures the reading, and the vault keeps the voiceprint.

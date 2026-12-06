@@ -99,7 +99,7 @@ export function mountMyVoice(host: Host) {
   // the seconds, and a bar that turns green when there is enough speech to finish (the mark is where that happens), or
   // sweeps while the voice is measured. A failure takes the same place as a notice.
   const marks = h("span", { class: "meetings-myvoice-icon", "aria-hidden": "true" },
-    h("span", { "data-for": "asking connecting working" }, h("i", { "data-lucide": "loader-circle" })),
+    h("span", { "data-for": "asking connecting working" }, h("span", { class: "meetings-myvoice-spinner" })),
     h("span", { "data-for": "ready" }, h("i", { "data-lucide": "audio-lines" })),
     h("span", { "data-for": "recording", class: "meetings-myvoice-rec" }),
     h("span", { "data-for": "done" }, h("i", { "data-lucide": "circle-check" })));
