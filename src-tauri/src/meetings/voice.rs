@@ -30,8 +30,9 @@ pub const SECONDS: usize = 30;
 pub const MIN_SPEECH_MS: u64 = 10_000;
 /// How long the list of inputs may take.
 const LIST_WAIT: Duration = Duration::from_secs(3);
-/// A microphone that gives no audio in this time is not working.
-const FIRST_AUDIO_WAIT: Duration = Duration::from_secs(8);
+/// A microphone that gives no audio in this time is not working. A phone used as a microphone takes about 6 s to
+/// connect the first time (the system changes its format several times), so the wait leaves it room.
+const FIRST_AUDIO_WAIT: Duration = Duration::from_secs(20);
 /// A window that asks nothing for this long is gone: the microphone closes.
 const HEARTBEAT: Duration = if cfg!(test) { Duration::from_millis(600) } else { Duration::from_secs(10) };
 /// A piece of audio whose level is above this counts as speech for the "enough" mark (the model decides for real).
@@ -42,6 +43,8 @@ pub const TOO_SHORT: Code = "meetingVoiceTooShort";
 pub const NO_INPUT: Code = "meetingVoiceNoInput";
 const DENIED: Code = "meetingsMicrophoneDenied";
 const FAILED: Code = "meetingAudioFailed";
+/// The input opened and gave no sound at all.
+pub const NO_SOUND: Code = "meetingVoiceNoSound";
 const INPUT_GONE: Code = "meetingVoiceInputGone";
 const CLOSED: Code = "meetingVoiceClosed";
 
@@ -51,8 +54,8 @@ pub struct Input {
     pub name: String,
 }
 
-/// What the window shows. `state` is `idle` (closed), `asking` (the system asks for the microphone), `ready` (the input
-/// is open, its level shows, nothing is kept), `recording`, `working` (the model measures the voice), `done` or `failed`
+/// What the window shows. `state` is `idle` (closed), `asking` (the system asks for the microphone), `connecting` (the
+/// input is set up and has given no sound yet), `ready` (the input gives sound, its level shows, nothing is kept), `recording`, `working` (the model measures the voice), `done` or `failed`
 /// (the microphone cannot be used: `error` is a message key). A reading that ends without a voiceprint (too little speech)
 /// goes back to `ready` with its `error`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -106,11 +109,12 @@ pub struct Enrollment {
     files: Files,
     progress: Mutex<Progress>,
     control: Mutex<Control>,
+    first_audio_wait: Duration,
 }
 
 impl Enrollment {
     pub fn new(audio: Arc<dyn MeetingAudio>, transcriber: Arc<dyn Transcriber>, vault: Arc<Vault>, files: Files) -> Arc<Self> {
-        Arc::new(Self { audio, transcriber, vault, files, progress: Mutex::new(Progress::new("idle")), control: Mutex::new(Control::default()) })
+        Arc::new(Self { audio, transcriber, vault, files, progress: Mutex::new(Progress::new("idle")), control: Mutex::new(Control::default()), first_audio_wait: FIRST_AUDIO_WAIT })
     }
 
     /// The progress. Asking is the heartbeat of the window.
@@ -242,6 +246,10 @@ impl Enrollment {
                 capturing = true;
                 heard = false;
                 waiting = Instant::now();
+                // Ready only once the input gives sound: the window says it connects until then.
+                if !recording {
+                    self.set(|progress| progress.state = "connecting");
+                }
             }
             if discard && recording {
                 recording = false;
@@ -296,16 +304,11 @@ impl Enrollment {
                         if recording {
                             progress.seconds = samples.len() as f32 / rate;
                             progress.speech = speech as f32 / rate;
-                        } else if progress.state == "asking" {
+                        } else if matches!(progress.state, "asking" | "connecting") {
                             progress.state = "ready";
                         }
                     });
                 }
-                Some(Message::Event(Event::Started)) => self.set(|progress| {
-                    if progress.state == "asking" {
-                        progress.state = "ready";
-                    }
-                }),
                 Some(Message::Event(Event::Inputs(list))) => self.set(|progress| progress.inputs = list.into_iter().map(|InputDevice { id, name }| Input { id, name }).collect()),
                 Some(Message::Event(Event::Failed(Channel::Microphone, INPUT_GONE))) => {
                     // The input that was chosen is gone: say so and open nothing, never another one by guess.
@@ -321,7 +324,7 @@ impl Enrollment {
                 }
                 Some(Message::Event(Event::Failed(Channel::Microphone, code))) => return Err(code),
                 Some(Message::Ended) => return Err(FAILED),
-                _ if capturing && !heard && waiting.elapsed() > FIRST_AUDIO_WAIT => return Err(FAILED),
+                _ if capturing && !heard && waiting.elapsed() > self.first_audio_wait => return Err(NO_SOUND),
                 _ => {}
             }
         }

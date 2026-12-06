@@ -398,7 +398,7 @@ export type VoiceInput = { id: string; name: string };
  * without a voiceprint goes back to `ready` with its `error`. `failed`: the microphone cannot be used.
  */
 export type VoiceReading = {
-  state: "idle" | "asking" | "ready" | "recording" | "working" | "done" | "failed";
+  state: "idle" | "asking" | "connecting" | "ready" | "recording" | "working" | "done" | "failed";
   level: number;
   /** Seconds recorded, and how many hold speech. */
   seconds: number;

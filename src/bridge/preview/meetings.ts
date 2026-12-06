@@ -320,7 +320,7 @@ export async function closeMyMeetingVoice(): Promise<void> {
 
 export async function watchMyMeetingVoice(): Promise<VoiceReading> {
   // The sample window: three inputs. "USB headset" lets a reading end with too little speech, "Desk speakerphone"
-  // cannot be opened, and a remembered input that is not in the list is gone.
+  // gives no sound, and a remembered input that is not in the list is gone.
   const total = 30;
   const base = { total, enough: 10, inputs: previewVoiceInputs, device: previewMyVoice.device, gone: false, speech: 0, seconds: 0, level: 0, error: null };
   if (!previewMyVoice.open) return { ...base, state: "idle" };
@@ -330,9 +330,9 @@ export async function watchMyMeetingVoice(): Promise<VoiceReading> {
   }
   const since = (Date.now() - (previewMyVoice.started ?? Date.now())) / 1000;
   const shared = { ...base, device: previewMyVoice.device, gone: previewMyVoice.gone };
-  if (since < 1) return { ...shared, state: "asking" };
+  if (since < 1.2) return { ...shared, state: "connecting" };
   if (previewMyVoice.device === null) return { ...shared, state: "ready" };
-  if (previewMyVoice.device === "desk") return { ...shared, state: "failed", error: "meetingsMicrophoneUnavailable" };
+  if (previewMyVoice.device === "desk") return since < 3 ? { ...shared, state: "connecting" } : { ...shared, state: "failed", error: "meetingVoiceNoSound" };
   const wave = 0.3 + 0.3 * Math.abs(Math.sin(since * 3));
   if (previewMyVoice.recording === undefined) return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
   const elapsed = (Date.now() - previewMyVoice.recording) / 1000;

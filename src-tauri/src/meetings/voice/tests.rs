@@ -38,7 +38,8 @@ fn fixture_with(seconds: usize, speech_ms: u64, access: MicrophoneAccess, first:
     let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
     vault.unlock(false).unwrap();
     let step = SAMPLE_RATE as usize / 10;
-    let mut messages = vec![Message::Event(Event::Ready), Message::Event(Event::Started)];
+    // The first sound of the input (silence) comes even while the audio is held: it makes the input ready.
+    let mut messages = vec![Message::Event(Event::Ready), Message::Event(Event::Started), Message::Audio { channel: Channel::Microphone, at_ns: 0, samples: vec![0.0; step] }];
     messages.extend(first);
     for at in 0..seconds * 10 {
         // The meeting channel is never heard in a reading, but a stray frame of it must not count.
@@ -47,6 +48,7 @@ fn fixture_with(seconds: usize, speech_ms: u64, access: MicrophoneAccess, first:
     }
     let audio = Arc::new(fake::MeetingAudio::scripted(messages));
     audio.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    audio.pass.store(1, std::sync::atomic::Ordering::SeqCst);
     *audio.microphone.lock().unwrap() = access;
     let transcriber = Arc::new(fake::Transcriber::answering(move |_, _, _| {
         let mut embedding = vec![0.0; 8];
@@ -201,13 +203,14 @@ fn a_reading_ends_early_only_with_enough_speech_and_cancelling_drops_it() {
 
 #[test]
 fn a_reading_with_too_little_speech_is_not_kept_and_asks_to_read_again() {
-    let f = fixture(SECONDS, MIN_SPEECH_MS - 1, MicrophoneAccess::Allowed);
+    // One second more than the reading: the input opens again after the measure, and connects once it gives sound.
+    let f = fixture(SECONDS + 1, MIN_SPEECH_MS - 1, MicrophoneAccess::Allowed);
     f.enrollment.open("mic".into()).unwrap();
     f.until("ready");
     f.enrollment.start().unwrap();
     f.until("recording");
     f.play();
-    let progress = f.wait(|progress| progress.error.is_some());
+    let progress = f.wait(|progress| progress.error.is_some() && progress.state != "connecting");
     assert_eq!((progress.state, progress.error), ("ready", Some(TOO_SHORT)));
     assert_eq!(f.vault.owner_voice().unwrap(), None);
     // The person can read again at once.
@@ -273,4 +276,33 @@ fn listing_the_inputs_opens_no_input_and_hears_nothing() {
     assert_eq!(list, vec![Input { id: "a".into(), name: "Built-in".into() }, Input { id: "b".into(), name: "USB".into() }]);
     assert!(f.audio.commands.all().is_empty());
     assert_eq!(f.audio.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_input_connects_until_it_gives_sound_and_one_that_gives_none_says_so() {
+    // Started is not ready: the window connects until the first sound.
+    let audio = Arc::new(fake::MeetingAudio::scripted(vec![Message::Event(Event::Ready), Message::Event(Event::Started)]));
+    let folder = Folder(crate::test_support::fresh_path("lw-voice"));
+    let system = fake::system();
+    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
+    vault.unlock(false).unwrap();
+    let transcriber = Arc::new(fake::Transcriber::answering(|_, _, _| Heard { phrases: vec![], voices: vec![] }));
+    let mut enrollment = Enrollment::new(audio.clone(), transcriber, vault, null_files());
+    Arc::get_mut(&mut enrollment).unwrap().first_audio_wait = Duration::ZERO;
+    enrollment.open("iphone".into()).unwrap();
+    let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+    let mut seen = Vec::new();
+    while std::time::Instant::now() < bound {
+        let progress = enrollment.progress();
+        if seen.last() != Some(&progress.state) {
+            seen.push(progress.state);
+        }
+        if progress.state == "failed" {
+            assert_eq!(progress.error, Some(NO_SOUND));
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(seen.last(), Some(&"failed"));
+    assert!(!seen.contains(&"ready"), "an input with no sound is never ready: {seen:?}");
 }

@@ -638,9 +638,9 @@ export function mountMeetings(host: Host) {
   });
   fallback.root.append(fallbackTip);
 
-  // With a cloud engine, the text of the meeting goes to that provider. It opens only then.
-  const cloudNote = h("p", { class: "setting-note meetings-cloud-note" }, icon("info"), bind(h("span"), "meetingsCloudNote"));
-  const cloud = collapse(cloudNote);
+  // With a cloud engine, the text of the meeting goes to that provider. It opens only then, as a notice: it says where the
+  // words of a meeting go, so it stands apart from the options.
+  const cloud = collapse(h("div", { class: "meetings-cloud-notice" }, notice({ icon: "cloud", text: bind(h("span"), "meetingsCloudNote") })));
   renders.push(() => cloud.set(settings.format.engine.kind !== "local" || settings.summary.engine.kind !== "local"));
 
   // --- The models of this device -------------------------------------------------------------------------------------
