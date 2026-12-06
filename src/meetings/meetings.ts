@@ -912,7 +912,6 @@ export function mountMeetings(host: Host) {
     voice: myVoice,
     testEngines,
     refresh: () => api.refresh(),
-    record: () => startRecording(),
   });
   renders.push(() => primer.render());
   firstSteps.addEventListener("click", () => primer.open(firstSteps, true));
