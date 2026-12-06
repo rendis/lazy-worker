@@ -53,6 +53,14 @@ codesign -d --entitlements - --xml "<app>/Contents/MacOS/meetings-models"   # ap
 
 Local macOS builds use an ad-hoc signature for testing. They keep their Keychain items under names of their own (`.dev`), apart from the installed app, so a local build starts without its provider keys and cannot block it. Distribution requires its own signing and notarization setup.
 
+To test on this Mac beside the installed app, build Lazy Worker Dev:
+
+```sh
+npm run build:dev -- --install
+```
+
+It has its own identifier (`com.rendis.lazyworker.dev`), name, data folder and Keychain names, and it is signed with the Developer ID of `.release.local.json`, so macOS keeps its permissions (microphone, screen, Keychain access) from one build to the next. It is not notarized and runs on this Mac only. A copy counts as a release only with the release's identifier and a Developer ID signature (`released` in `platform/macos/secrets.rs`, `scripts/sign-helpers.mjs`), so this one never takes the vault key, the device key or the helper folders of the installed app. `--install` quits a running copy, puts it in `/Applications` and opens it. Its data starts empty: copy the models with `cp -c -R` (an APFS clone) from the installed app's `models` folder to save the download.
+
 macOS may keep an Accessibility entry enabled after an ad-hoc update even when it no longer matches the installed app. If Activity reports a permission error while Lazy Worker is enabled, select its entry in Accessibility and click **−**. Click **+**, choose `/Applications/Lazy Worker.app`, and enable it again. Use a stable signing identity for builds that need their permission to survive updates. Test the packaged build on the actual Intel Mac before claiming Monterey support for a release.
 
 ### Publish a macOS release
