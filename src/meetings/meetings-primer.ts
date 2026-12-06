@@ -139,9 +139,12 @@ export function mountPrimer(host: PrimerHost) {
       render();
     });
     const action = actions[option.id];
-    if (action) action.classList.add("meetings-fade", "primer-card-action");
-    const root = h("div", { class: "primer-option" }, card, ...(action ? [action] : []));
-    return { option, card, note, action, root };
+    // Once ready, the same place shows the mark of the settings: a green dot and its word.
+    const mark = action ? h("span", { class: "meetings-model-status", "data-status": "ready" },
+      h("span", { class: "meetings-state-dot", "aria-hidden": "true" }), bind(h("span"), option.id === "chatgpt" ? "meetingsPlanConnected" : "meetingsModelReady")) : undefined;
+    for (const end of [action, mark]) end?.classList.add("meetings-fade", "primer-card-action");
+    const root = h("div", { class: "primer-option" }, card, ...(action && mark ? [action, mark] : []));
+    return { option, card, note, action, mark, root };
   });
   const group = bind(h("div", { class: "primer-cards", role: "radiogroup" }, ...cards.map(({ root }) => root)), "primerSummariesTitle", "aria-label");
   // Arrows move the choice inside the group, as a radio group does.
@@ -327,7 +330,7 @@ export function mountPrimer(host: PrimerHost) {
     const ready = choiceReady();
     const server = provider();
     const serverName = server ? host.servers().find(item => item.id === server.server)?.name ?? "" : "";
-    for (const { option, card, note, action, root } of cards) {
+    for (const { option, card, note, action, mark, root } of cards) {
       const on = option.id === choice;
       // A device with little memory hears it here, before it picks this device and downloads its model.
       const short = state?.models.local.fit === "short" ? ` ${t("meetingsModelMemoryShort")}` : "";
@@ -337,11 +340,12 @@ export function mountPrimer(host: PrimerHost) {
       setText(note, said);
       setAttribute(card, "aria-checked", String(on));
       card.tabIndex = on ? 0 : -1;
-      if (action) {
-        const shows = on && !ready;
-        setSlot(action, shows);
-        root.toggleAttribute("data-action", shows);
-        if (shows) root.style.setProperty("--primer-action", `${action.offsetWidth}px`);
+      if (action && mark) {
+        const end = on ? (ready ? mark : action) : undefined;
+        setSlot(action, end === action);
+        setSlot(mark, end === mark);
+        root.toggleAttribute("data-action", end !== undefined);
+        if (end) root.style.setProperty("--primer-action", `${end.offsetWidth}px`);
       }
     }
 
