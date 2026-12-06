@@ -40,7 +40,7 @@
 .meetings-pane > .meetings-panel { min-height: 0; margin-block: 3px; padding: 0 22px; overflow: hidden auto; }
 /* The notice and the first heading of a pane keep a little room from its top edge. */
 .meetings-intelligence { padding-top: var(--space-s); }
-.meetings-panel > .meetings-row:first-child, .meetings-intelligence > .meetings-section:first-child .meetings-section-title { margin-top: 0; }
+.meetings-panel > .meetings-row:first-child, .meetings-intelligence > .meetings-section:first-child .meetings-section-trigger { margin-top: 0; }
 
 /* A row with its note under its name, as in the mockups. */
 .meetings-row { min-height: 68px; padding-block: var(--space-m); gap: var(--space-l); }
@@ -290,12 +290,13 @@
 .meetings-glossary-chip .icon-button { width: 22px; height: 22px; }
 .meetings-glossary-chip .icon-button .lucide { width: 13px; height: 13px; }
 
-/* The Summaries tab: groups of rows under headings, and Advanced, the one fold, at the end. Each heading is a line across
-   the pane, set apart by a hairline and room above it: an icon on its tint, the name, and one line of what it holds. The
-   fold's heading has the same look with its chevron at the end. */
-.meetings-section + .meetings-section { margin-top: var(--space-m); padding-top: var(--space-s); border-top: 1px solid var(--line); }
+/* The Summaries tab: sections that fold, Advanced closed at first. Each heading is a line across the pane, set apart by one
+   line and room above it: an icon on its tint, the name, one line of what it holds, and the chevron at the end. The last
+   row of a section keeps its hairline, and the panel pulls up 1px so the divider lies on it: one line, never two. */
+.meetings-section + .meetings-section { padding-top: calc(var(--space-m) + var(--space-s)); border-top: 1px solid var(--line); }
+.meetings-section > .collapse { margin-bottom: -1px; }
 .meetings-section-head { margin: 0; font-size: inherit; font-weight: inherit; }
-.meetings-section-trigger, .meetings-section-title {
+.meetings-section-trigger {
   display: flex; align-items: center; gap: var(--space-m); width: 100%; margin: var(--space-s) 0; padding: var(--space-s) 2px;
   border: 0; background: transparent; color: var(--text); text-align: start;
 }
@@ -305,7 +306,6 @@
 .meetings-section-words { display: grid; gap: 1px; min-width: 0; }
 .meetings-section-name { font-size: var(--text-l); font-weight: 650; }
 .meetings-section-trigger:hover .meetings-section-name { color: var(--text); }
-.meetings-rows > :last-child { border-bottom: 1px solid var(--hairline); }
 .meetings-rows > .collapse > div > .meetings-sub-row, .meetings-rows > .collapse > div > .meetings-cloud-note { border-bottom: 0; }
 
 /* A control that shares a line with others fades and gives up its room over a short time, so the others glide. A hidden one
