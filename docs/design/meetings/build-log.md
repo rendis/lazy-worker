@@ -1127,3 +1127,11 @@ The owner asked, while downloading on the M2 Max: the model tip never showed, a 
 
 ##### Verified
 `npm run check`, `npm run test:web`, `npm run build`, `check:platform`, `check-meeting-leak` (WebKit), cargo test (1068 passed), `check:rust`, both real engine tests; the four tabs, the rows with `?memory=16` and `?memory=8`, the tip, Set up and the scrolled edge in the preview and in WebKit at 1040×640.
+
+### Model rows that never move, Cancel with a bin, the summaries step
+
+After beta.12 the owner saw the bar of a model row jump left and right when a download started or resumed, and the question of Stop grow the row and type itself in: each state of the end of the row opened and closed by its width (`max-width` 0 to 420 px) in a line aligned to the right. Now every state sits in one grid cell and only fades (`.meetings-stack`, `.meetings-fade`; the empty lines let a press through). Cancel pauses and turns the cross into a bin, with an amber note under the name; a second press deletes, play takes it back. Delete of a model that is here arms its bin the same way. The question with Stop and Keep going is gone.
+
+In the first steps the Sign in under the cards looked like a second Continue. The chosen card now carries its action on its own line (log-in or plus icon, no arrow) and says it is ready in its note; the foot says why Continue waits, as every step does. Choosing this device made the window grow and scroll: the Downloads step gained the local model row and was the tallest. The window now measures its pages on open with every model row in place.
+
+Verified in WebKit: the bar stays at one place from Download through pause, bin and resume (x and width constant), the row only grows by the note; the window keeps 729 px through the three choices with no scroll.
