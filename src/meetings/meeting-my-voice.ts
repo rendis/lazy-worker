@@ -98,6 +98,7 @@ export function mountMyVoice(host: Host) {
   const finish = document.getElementById("meetings-myvoice-finish") as HTMLButtonElement;
   const retry = document.getElementById("meetings-myvoice-retry") as HTMLButtonElement;
   const done = document.getElementById("meetings-myvoice-done") as HTMLButtonElement;
+  const unlock = document.getElementById("meetings-myvoice-unlock") as HTMLButtonElement;
 
   // The text, one element per word, so a word that is heard is marked in place. It is built again only when the
   // language changes.
@@ -257,8 +258,10 @@ export function mountMyVoice(host: Host) {
     track.toggleAttribute("data-enough", enough);
 
     // Start over and Finish while a reading goes on, Try again after the microphone failed, Done once the voice is kept.
+    // A locked vault offers Open in place of Try again, so the person opens it here and reads on.
     const going = state === "ready" || working;
-    for (const [button, on] of [[over, going], [finish, going], [retry, state === "failed"], [done, state === "done"]] as const) {
+    const locked = state === "failed" && now.error === "meetingsLocked";
+    for (const [button, on] of [[over, going], [finish, going], [retry, state === "failed" && !locked], [unlock, locked], [done, state === "done"]] as const) {
       button.toggleAttribute("data-off", !on);
       button.inert = !on;
     }
@@ -300,8 +303,9 @@ export function mountMyVoice(host: Host) {
       timer = window.setInterval(() => void watch(), WATCH_EVERY);
       void watch();
     }).catch((error: unknown) => {
-      // A recording that runs tells the person in the window itself.
-      reading = { ...(reading ?? emptyReading), state: "failed", error: typeof error === "string" ? error : null };
+      // A recording that runs, or a vault that is locked, tells the person in the window itself; the input stays chosen.
+      stopWatching();
+      reading = { ...(reading ?? emptyReading), state: "failed", device, error: typeof error === "string" ? error : null };
       show();
     });
   }
@@ -340,6 +344,12 @@ export function mountMyVoice(host: Host) {
   // A microphone that failed (no sound, or gone) opens again on the input that is chosen.
   retry.addEventListener("click", () => {
     if (input.value !== "") listen(input.value);
+  });
+  // The vault locked (by the screen lock, or before the window): open it here, then listen on the chosen input.
+  unlock.addEventListener("click", () => {
+    host.openVault(unlock).then(opened => {
+      if (opened && input.value !== "") listen(input.value);
+    }).catch((error: unknown) => host.fail(error));
   });
 
   record.addEventListener("click", () => void openWindow(record));

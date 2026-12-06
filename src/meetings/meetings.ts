@@ -1130,15 +1130,18 @@ export function mountMeetings(host: Host) {
   /**
    * Opens the vault before an action that keeps something in it (a recording, the voice of the person), so the action
    * never ends in "locked". What the system asks (Touch ID or the password) is explained first. False when the person
-   * declines; a vault that does not exist yet, or opens without asking, needs nothing here.
+   * declines. A vault that does not exist yet reads as locked: it is made here with no question, because an empty vault
+   * holds nothing to protect, and a vault without "Require Touch ID" opens without one too.
    */
   async function openVault(from: HTMLElement, vault: MeetingsState["vault"]): Promise<boolean> {
-    if (!(vault.exists && vault.locked && settings.requireTouchId)) return true;
-    const go = await askPermission({
-      from, glyph: "fingerprint", title: t("permVaultTitle"), why: t("permVaultWhy"),
-      next: t(vault.biometrics ? "permVaultNextTouch" : "permVaultNextPassword"), action: t("permissionRequest"),
-    });
-    if (!go) return false;
+    if (!vault.locked) return true;
+    if (vault.exists && settings.requireTouchId) {
+      const go = await askPermission({
+        from, glyph: "fingerprint", title: t("permVaultTitle"), why: t("permVaultWhy"),
+        next: t(vault.biometrics ? "permVaultNextTouch" : "permVaultNextPassword"), action: t("permissionRequest"),
+      });
+      if (!go) return false;
+    }
     await desktop.unlockMeetings();
     return true;
   }
