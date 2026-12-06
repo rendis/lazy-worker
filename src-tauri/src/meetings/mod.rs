@@ -538,8 +538,15 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             audio.request_microphone();
             json(microphone(audio.microphone_access()))
         }
-        OpenMyMeetingVoice { device } => {
+        OpenMyMeetingVoice { device, language } => {
             let device = voice_device(device)?;
+            // The language of the text the person reads, so the quick readings write its words.
+            let language = match language.as_deref() {
+                Some("es") => crate::platform::Language::Es,
+                Some("en") => crate::platform::Language::En,
+                Some(_) => return Err("badRequest"),
+                None => crate::platform::Language::Auto,
+            };
             let (voice, recorder) = {
                 let tools = controller.lock().map_err(|_| "workerUnavailable")?;
                 if !tools.meetings.state().supported {
@@ -551,15 +558,12 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             if recorder.recording().is_some() {
                 return Err(voice::BUSY);
             }
-            // The vault opens first, which may ask for Touch ID, so the voiceprint has somewhere to go.
-            readable(controller)?;
-            voice.open(device)?;
-            Ok(Value::Null)
-        }
-        StartMyMeetingVoice => {
-            // The vault may have locked while the window waited: it opens first, then the reading keeps it open.
-            readable(controller)?;
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().start()?;
+            // The voiceprint needs an open vault, which the window then keeps open. A vault that needs Touch ID is opened by
+            // the view first (`UnlockMeetings`, explained before it asks), never from here in the middle of a reading.
+            if readable(controller)?.state().locked {
+                return Err(vault::LOCKED);
+            }
+            voice.open(device, language)?;
             Ok(Value::Null)
         }
         FinishMyMeetingVoice => {

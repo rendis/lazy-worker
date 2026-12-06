@@ -332,7 +332,6 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "deleteMeetingVoice", "args": {"id": "v1"}}),
         json!({"command": "getMyMeetingVoice"}),
         json!({"command": "listMyMeetingVoiceInputs"}),
-        json!({"command": "startMyMeetingVoice"}),
         json!({"command": "watchMyMeetingVoice"}),
         json!({"command": "cancelMyMeetingVoice"}),
         json!({"command": "deleteMyMeetingVoice"}),
