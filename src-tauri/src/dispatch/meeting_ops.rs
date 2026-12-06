@@ -85,7 +85,6 @@ pub(super) async fn run(
         | Request::ListMyMeetingVoiceInputs
         | Request::OpenMyMeetingVoice { .. }
         | Request::AskMeetingMicrophone
-        | Request::StartMyMeetingVoice
         | Request::FinishMyMeetingVoice
         | Request::CloseMyMeetingVoice
         | Request::WatchMyMeetingVoice

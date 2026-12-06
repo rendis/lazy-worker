@@ -1182,3 +1182,15 @@ In Lazy Worker Dev the owner chose the iPhone in "Tu voz": the phone connected, 
 
 ##### Verified
 The helper driven as the app drives it, on this Mac, with the process input read from Core Audio every 2 s: the iPhone for 22 s (sound at 2.6 s, no set-up again, the process on the iPhone at every read), the built-in microphone (6 s), and the default input with no choice (the AirPods, 6 s); 16 kHz samples whose timestamps span the same time as the audio (19.66 s for 19.66 s). Not verified: a recording that follows a meeting program's input, and the owner's reading in the dev build.
+
+### Your voice reads along: no Start, words marked as they are heard
+
+With the iPhone working, the owner found the window odd: they had read the whole text, Finish waited for the seconds to run out, and the end said that the meetings were locked. They asked for a window that listens once a microphone is chosen, marks the words as it hears them, and finishes by itself at the end. They also asked why the vault must be open, and why it is not asked for first.
+
+- The vault must be open because the voiceprint is biometric data, kept only encrypted in the vault (`OWNER_VOICE`). Opening the window asked nothing: with "Require Touch ID" on, `readable()` does not open a locked vault, so the reading ended in `meetingsLocked`. The window now opens the vault first through `openVault` in `meetings.ts` (the explanation of `askPermission`, then Touch ID), the same path as Record.
+- No Start: `OpenMyMeetingVoice { device, language }` listens from the first sound into a rolling buffer (at most 30 s). Every 0.7 s of new audio, a quick reading of the last 6 s (`Listening::hear_now`, 0.30–0.37 s for 2–8 s of audio, measured above) gives `heard` and `heardCount`. That text is provisional and never kept.
+- `src/meetings/voice-reading.ts` turns those moving windows into a place in the text: the next word, a skipped word confirmed by the word after it, or three words in a row further on. Words compare without case or accents, and a long word may differ by a letter. The place only goes forward.
+- Finish opens at 60 % of the text; the last word (or the one before it) finishes by itself. "Enough speech" is now only the `MIN_SPEECH_MS` (10 s) check at the measure, never a loudness threshold in the window. Start over drops the audio and the marks and keeps the input open.
+
+##### Verified
+cargo test of `meetings::voice` and dispatch (82), `npm run check`, `npm run check:rust`, `npm run test:web` (27, `voice-reading.test.ts` new), and the browser preview: the words marked as the sample reads, Finish at 60 %, the end saved by itself, and "too little speech" starting the marks over. Not verified: the real-model quick reading under `cargo test` (the helper did not load there, `meetingsModelLoadFailed`), the layout in WebKit, and the owner's reading in the dev build.

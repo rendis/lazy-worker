@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit && node scripts/check-ui.mjs && node scripts/check-layers.mjs",
-    "test:web": "node --test src/meetings/transcript-paragraphs.test.ts src/meetings/voice-input.test.ts src/i18n/messages.test.ts src/app/versions.test.ts",
+    "test:web": "node --test src/meetings/transcript-paragraphs.test.ts src/meetings/voice-input.test.ts src/meetings/voice-reading.test.ts src/i18n/messages.test.ts src/app/versions.test.ts",
     "check:platform": "sh scripts/check-platform-leaks.sh",
     "check:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "test:capture": "sh scripts/test-capture.sh",

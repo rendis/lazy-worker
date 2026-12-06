@@ -576,14 +576,14 @@ pub enum Request {
     /// "Tu voz": whether this device keeps the voiceprint of the person, the reading of a short text to the microphone that
     /// makes it, and its removal. Every one is Local-only: a voiceprint never leaves. `Open` opens the window's microphone
     /// on the input that the person chose (never the system's default: `None` is refused) and again to change it; the microphone stays open
-    /// until `Close`. `Start` begins the reading, `Finish` ends it early, `Cancel` drops it, and `Watch` is the progress.
+    /// until `Close`, and it listens for the words of `language` (`es` or `en`, the language of the text) from the first sound.
+    /// `Finish` measures the reading, `Cancel` starts it over, and `Watch` is the progress with the words heard.
     GetMyMeetingVoice,
     /// The inputs that can record, listed without opening one.
     ListMyMeetingVoiceInputs,
-    OpenMyMeetingVoice { device: Option<String> },
+    OpenMyMeetingVoice { device: Option<String>, language: Option<String> },
     /// Asks the system for the microphone, as the first use of Meetings does. Waits for the person's answer.
     AskMeetingMicrophone,
-    StartMyMeetingVoice,
     FinishMyMeetingVoice,
     CloseMyMeetingVoice,
     WatchMyMeetingVoice,
@@ -889,7 +889,6 @@ impl Request {
             | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
             | Self::AskMeetingMicrophone
-            | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
             | Self::WatchMyMeetingVoice
@@ -1129,7 +1128,6 @@ impl Request {
             | Self::DeleteMeetingVoice { .. }
             | Self::OpenMyMeetingVoice { .. }
             | Self::AskMeetingMicrophone
-            | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
             | Self::CancelMyMeetingVoice
@@ -1387,7 +1385,6 @@ impl Request {
             | Self::ListMyMeetingVoiceInputs
             | Self::OpenMyMeetingVoice { .. }
             | Self::AskMeetingMicrophone
-            | Self::StartMyMeetingVoice
             | Self::FinishMyMeetingVoice
             | Self::CloseMyMeetingVoice
             | Self::WatchMyMeetingVoice
@@ -1984,7 +1981,6 @@ async fn run(
             | Request::SignOutMeetingPlan { .. }
             | Request::StartMeetingPlanSignIn { .. }
             | Request::StartMeetingRecording
-            | Request::StartMyMeetingVoice
             | Request::StopMeetingRecording
             | Request::TestMeetingEngine { .. }
             | Request::UnlockMeetings

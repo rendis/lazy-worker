@@ -571,17 +571,15 @@ export const desktop = {
     if (native) return call("listMyMeetingVoiceInputs");
     return preview.meetings.listMyMeetingVoiceInputs();
   },
-  /** Opens the microphone of the window on this input, or changes it. It stays open until `closeMyMeetingVoice`. The default is never assumed. */
-  async openMyMeetingVoice(device: string): Promise<void> {
-    if (native) return call("openMyMeetingVoice", { device });
-    return preview.meetings.openMyMeetingVoice(device);
+  /**
+   * Opens the microphone of the window on this input, or changes it, and listens for the words of the text in `language`
+   * from the first sound. It stays open until `closeMyMeetingVoice`. The default is never assumed. Poll `watchMyMeetingVoice`.
+   */
+  async openMyMeetingVoice(device: string, language: "es" | "en"): Promise<void> {
+    if (native) return call("openMyMeetingVoice", { device, language });
+    return preview.meetings.openMyMeetingVoice(device, language);
   },
-  /** Begins the reading on the open microphone. Poll `watchMyMeetingVoice`. */
-  async startMyMeetingVoice(): Promise<void> {
-    if (native) return call("startMyMeetingVoice");
-    return preview.meetings.startMyMeetingVoice();
-  },
-  /** Ends the reading early, once there is enough speech. */
+  /** Measures the reading: the window asks when it heard the end of the text, or the person does. */
   async finishMyMeetingVoice(): Promise<void> {
     if (native) return call("finishMyMeetingVoice");
     return preview.meetings.finishMyMeetingVoice();
@@ -595,7 +593,7 @@ export const desktop = {
     if (native) return call("watchMyMeetingVoice");
     return preview.meetings.watchMyMeetingVoice();
   },
-  /** Drops the reading that runs. The microphone stays open. */
+  /** Starts the reading over: drops its audio and the words heard. The microphone stays open. */
   async cancelMyMeetingVoice(): Promise<void> {
     if (native) return call("cancelMyMeetingVoice");
     return preview.meetings.cancelMyMeetingVoice();

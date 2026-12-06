@@ -8,6 +8,7 @@ import { PreviewLibrary, sampleKnownVoices } from "../meeting-library-sample";
 import { previewMeetingReason, previewStatus } from "./awake";
 import { previewQuery } from "./base";
 import { previewGate } from "./gate";
+import { type Language, messages } from "../../i18n/messages";
 import { savePreview } from "./preferences";
 
 /** The sample device has not been asked for the microphone with `?first-use`. */
@@ -60,11 +61,13 @@ let previewMeetings: PreviewLibrary | undefined;
 const previewKnownVoices = sampleKnownVoices.map(voice => ({ ...voice }));
 /** The sample device's own voice and glossary, and when the sample reading began (it takes six seconds, not thirty). */
 /** The sample reading takes this long (a real one takes 30 s). */
-const PREVIEW_READING = 6;
+/** How fast the sample person reads, in words a second. */
+const PREVIEW_WORDS_PER_SECOND = 2.5;
 const previewVoiceInputs: VoiceInput[] = [{ id: "built-in", name: "MacBook Pro Microphone" }, { id: "usb", name: "USB headset" }, { id: "desk", name: "Desk speakerphone" }];
-const previewMyVoice: { enrolled: boolean; open: boolean; device: string | null; started: number | undefined; recording: number | undefined; error: string | null; gone: boolean } = {
-  enrolled: false, open: false, device: null, started: undefined, recording: undefined, error: null, gone: false,
-};
+const previewMyVoice: {
+  enrolled: boolean; open: boolean; device: string | null; language: Language; started: number | undefined; listening: number | undefined;
+  finished: number | undefined; error: string | null; gone: boolean; count: number;
+} = { enrolled: false, open: false, device: null, language: "en", started: undefined, listening: undefined, finished: undefined, error: null, gone: false, count: 0 };
 let previewGlossary: string[] = ["Kubernetes", "Laura Pérez"];
 let previewKeyMissing = previewQuery.get("meetings") === "key-missing";
 let previewLocked = previewQuery.get("meetings") === "locked" || previewKeyMissing;
@@ -291,68 +294,78 @@ export async function listMyMeetingVoiceInputs(): Promise<VoiceInput[]> {
   return previewVoiceInputs;
 }
 
-export async function openMyMeetingVoice(device: string): Promise<void> {
+export async function openMyMeetingVoice(device: string, language: Language): Promise<void> {
   if (!previewMyVoice.open) {
     previewMyVoice.started = Date.now();
     previewMyVoice.gone = false;
     previewMyVoice.error = null;
   }
   previewMyVoice.open = true;
-  // Choosing an input again ends the "gone" note, as the app does.
-  if (device !== previewMyVoice.device) previewMyVoice.gone = false;
+  previewMyVoice.language = language;
+  // Choosing an input again ends the "gone" note, as the app does, and starts the reading over.
+  if (device !== previewMyVoice.device) {
+    previewMyVoice.gone = false;
+    previewMyVoice.listening = undefined;
+  }
   previewMyVoice.device = device;
-  previewMyVoice.recording = undefined;
-}
-
-export async function startMyMeetingVoice(): Promise<void> {
-  previewMyVoice.recording = Date.now();
-  previewMyVoice.error = null;
+  previewMyVoice.finished = undefined;
 }
 
 export async function finishMyMeetingVoice(): Promise<void> {
-  if (previewMyVoice.recording !== undefined) previewMyVoice.recording = Date.now() - PREVIEW_READING * 1000;
+  if (previewMyVoice.open && previewMyVoice.finished === undefined) previewMyVoice.finished = Date.now();
 }
 
 export async function closeMyMeetingVoice(): Promise<void> {
   previewMyVoice.open = false;
-  previewMyVoice.recording = undefined;
+  previewMyVoice.listening = undefined;
+  previewMyVoice.finished = undefined;
 }
 
 export async function watchMyMeetingVoice(): Promise<VoiceReading> {
   // The sample window: three inputs. "USB headset" lets a reading end with too little speech, "Desk speakerphone"
-  // gives no sound, and a remembered input that is not in the list is gone.
-  const total = 30;
-  const base = { total, enough: 10, inputs: previewVoiceInputs, device: previewMyVoice.device, gone: false, speech: 0, seconds: 0, level: 0, error: null };
-  if (!previewMyVoice.open) return { ...base, state: "idle" };
+  // gives no sound, and a remembered input that is not in the list is gone. The sample person reads the text from the
+  // first second, and the window hears the last eight words they said.
+  const base: VoiceReading = {
+    state: "idle", inputs: previewVoiceInputs, device: previewMyVoice.device, gone: false, seconds: 0, level: 0, error: null,
+    heard: "", heardCount: 0, hearing: false,
+  };
+  if (!previewMyVoice.open) return base;
   if (previewMyVoice.device !== null && !previewVoiceInputs.some(input => input.id === previewMyVoice.device)) {
     previewMyVoice.device = null;
     previewMyVoice.gone = true;
   }
   const since = (Date.now() - (previewMyVoice.started ?? Date.now())) / 1000;
-  const shared = { ...base, device: previewMyVoice.device, gone: previewMyVoice.gone };
+  const shared = { ...base, device: previewMyVoice.device, gone: previewMyVoice.gone, error: previewMyVoice.error, hearing: since > 2 };
   if (since < 1.2) return { ...shared, state: "connecting" };
   if (previewMyVoice.device === null) return { ...shared, state: "ready" };
   if (previewMyVoice.device === "desk") return since < 3 ? { ...shared, state: "connecting" } : { ...shared, state: "failed", error: "meetingVoiceNoSound" };
+  previewMyVoice.listening ??= Date.now();
   const wave = 0.3 + 0.3 * Math.abs(Math.sin(since * 3));
-  if (previewMyVoice.recording === undefined) return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
-  const elapsed = (Date.now() - previewMyVoice.recording) / 1000;
-  if (elapsed < PREVIEW_READING) {
-    const seconds = (elapsed / PREVIEW_READING) * total;
-    return { ...shared, state: "recording", level: wave, seconds, speech: seconds * 0.9 };
+  if (previewMyVoice.finished !== undefined) {
+    if (Date.now() - previewMyVoice.finished < 1500) return { ...shared, state: "working" };
+    previewMyVoice.finished = undefined;
+    previewMyVoice.listening = Date.now();
+    if (previewMyVoice.device === "usb") {
+      previewMyVoice.error = "meetingVoiceTooShort";
+      return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
+    }
+    previewMyVoice.enrolled = true;
+    previewMyVoice.open = false;
+    return { ...shared, state: "done" };
   }
-  if (elapsed < PREVIEW_READING + 1) return { ...shared, state: "working", seconds: total, speech: total * 0.9 };
-  previewMyVoice.recording = undefined;
-  if (previewMyVoice.device === "usb") {
-    previewMyVoice.error = "meetingVoiceTooShort";
-    return { ...shared, state: "ready", level: wave, error: previewMyVoice.error };
-  }
-  previewMyVoice.enrolled = true;
-  previewMyVoice.open = false;
-  return { ...shared, state: "done" };
+  const reading = (Date.now() - previewMyVoice.listening) / 1000;
+  const words = messages[previewMyVoice.language].meetingsVoiceText.split(/\s+/);
+  const said = Math.min(words.length, Math.floor(Math.max(0, reading - 1) * PREVIEW_WORDS_PER_SECOND));
+  previewMyVoice.count += 1;
+  return {
+    ...shared, state: "ready", level: wave, seconds: Math.min(30, reading),
+    heard: words.slice(Math.max(0, said - 8), said).join(" "), heardCount: previewMyVoice.count,
+  };
 }
 
 export async function cancelMyMeetingVoice(): Promise<void> {
-  previewMyVoice.recording = undefined;
+  previewMyVoice.listening = Date.now();
+  previewMyVoice.error = null;
 }
 
 export async function deleteMyMeetingVoice(): Promise<void> {

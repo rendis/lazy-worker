@@ -1,15 +1,19 @@
 import { desktop, type VoiceInput, type VoiceReading } from "../bridge/desktop";
-import { collapse, fill, h, labels, note, setText, tipped } from "../ui/dom";
+import { collapse, fill, h, labels, note, setText } from "../ui/dom";
 import { messages, type Message } from "../i18n/messages";
 import { actionButton, confirmInline, iconButton, notice as noticeWash, settingRow } from "../ui/ui";
 import { startingInput } from "./voice-input";
+import { advance, ENOUGH, heardWords, reachedEnd, readEnough, textWords, type TextWord } from "./voice-reading";
 import { mountWindow } from "../ui/windows";
 
 /**
  * "Tu voz" (Ajustes > General): the row that records the person's own voice, and the window where they read a short text
- * to the microphone. Once it is recorded, meetings write "Tú" for that voice on any channel, also when several people
- * share one microphone. Only whether a voice is kept reaches the page: the voiceprint stays encrypted in the vault, and
- * the audio is dropped as soon as the app has measured it. Deleting asks in place and cannot be undone.
+ * to the microphone. The window listens from the first sound: each word of the text is marked when the speech model hears
+ * it, Finish opens once most of the text is read, and the reading ends by itself at the last word. The vault opens before
+ * the window does (explained first), because the voiceprint is kept there. Once it is recorded, meetings write "Tú" for
+ * that voice on any channel, also when several people share one microphone. Only whether a voice is kept reaches the
+ * page: the voiceprint stays encrypted in the vault, and the audio is dropped as soon as the app has measured it.
+ * Deleting asks in place and cannot be undone.
  */
 type Host = {
   translate(key: Message): string;
@@ -17,13 +21,19 @@ type Host = {
   fail(error: unknown): void;
   /** Whether the controls may be used (the app is loaded, and this is the device of the person). */
   enabled(): boolean;
+  /** The language of the interface, which is the language of the text to read. */
+  language(): "es" | "en";
+  /** Opens the vault, explaining first what the system asks. False when the person declines. */
+  openVault(from: HTMLElement): Promise<boolean>;
 };
 
 /** How often the window asks the app how the reading goes. It is also how the app knows the window is still there. */
 const WATCH_EVERY = 150;
 /** Where this viewer keeps the input it chose last (its id and its name, to say so when it is gone). */
 const INPUT_STORE = "lw-my-voice-input";
-const emptyReading: VoiceReading = { state: "idle", level: 0, seconds: 0, speech: 0, total: 30, enough: 10, error: null, inputs: [], device: null, gone: false };
+const emptyReading: VoiceReading = {
+  state: "idle", level: 0, seconds: 0, heard: "", heardCount: 0, hearing: false, error: null, inputs: [], device: null, gone: false,
+};
 
 export function mountMyVoice(host: Host) {
   const t = host.translate;
@@ -84,24 +94,50 @@ export function mountMyVoice(host: Host) {
   const input = document.getElementById("meetings-myvoice-input") as HTMLSelectElement;
   const level = document.getElementById("meetings-myvoice-level")!;
   const meter = document.getElementById("meetings-myvoice-meter")!;
-  const cancel = document.getElementById("meetings-myvoice-cancel") as HTMLButtonElement;
+  const over = document.getElementById("meetings-myvoice-over") as HTMLButtonElement;
   const finish = document.getElementById("meetings-myvoice-finish") as HTMLButtonElement;
-  const start = document.getElementById("meetings-myvoice-start") as HTMLButtonElement;
+  const retry = document.getElementById("meetings-myvoice-retry") as HTMLButtonElement;
   const done = document.getElementById("meetings-myvoice-done") as HTMLButtonElement;
-  const startText = start.querySelector<HTMLElement>("span")!;
-  // The tip says why Start is off while no microphone is chosen, so the button sits in a wrapper that carries it.
-  const startParent = start.parentElement!;
-  const startNext = start.nextSibling;
-  const startTip = tipped(start, "");
-  startParent.insertBefore(startTip, startNext);
+
+  // The text, one element per word, so a word that is heard is marked in place. It is built again only when the
+  // language changes.
+  let shownText = "";
+  let textList: TextWord[] = [];
+  let wordNodes: HTMLElement[] = [];
+  /** How many words of the text were read, from the start. It only goes forward while a reading lasts. */
+  let place = 0;
+  /** The last quick reading that moved the place, so the same words are never counted twice. */
+  let heardSeen = 0;
+  /** The end was heard, or Finish pressed: the window asked to finish once for this reading. */
+  let finishAsked = false;
+  /** The error shown last, so a new one starts the marks over (the app dropped the audio of that reading). */
+  let errorSeen: string | null = null;
+
+  function showText(): void {
+    const value = t("meetingsVoiceText");
+    if (value === shownText) return;
+    shownText = value;
+    textList = textWords(value);
+    wordNodes = textList.map(word => h("span", { class: "meetings-myvoice-word" }, word.shown));
+    const parts: (HTMLElement | string)[] = [];
+    wordNodes.forEach((node, index) => parts.push(...(index > 0 ? [" ", node] : [node])));
+    text.replaceChildren(...parts);
+    place = 0;
+  }
+
+  /** Starts the marks over: a new input, Start over, or a reading the app could not keep. */
+  function restart(): void {
+    place = 0;
+    heardSeen = 0;
+    finishAsked = false;
+  }
 
   // One place of one height for how the reading stands, so the window never changes size: an icon of the state, one line,
-  // the seconds, and a bar that turns green when there is enough speech to finish (the mark is where that happens), or
+  // the words read, and a bar of the text read that turns green once Finish opens (the mark is where that happens), or
   // sweeps while the voice is measured. A failure takes the same place as a notice.
   const marks = h("span", { class: "meetings-myvoice-icon", "aria-hidden": "true" },
     h("span", { "data-for": "asking connecting working" }, h("span", { class: "meetings-myvoice-spinner" })),
     h("span", { "data-for": "ready" }, h("i", { "data-lucide": "audio-lines" })),
-    h("span", { "data-for": "recording", class: "meetings-myvoice-rec" }),
     h("span", { "data-for": "done" }, h("i", { "data-lucide": "circle-check" })));
   const lineText = h("span", { class: "meetings-myvoice-say" });
   const count = h("strong", { class: "meetings-myvoice-count" });
@@ -153,19 +189,33 @@ export function mountMyVoice(host: Host) {
     if (input.value !== wanted && [...input.options].some(option => option.value === wanted)) input.value = wanted;
   }
 
-  /** Shows how the window stands: the text stays, the level and the bar move, and the buttons follow the state. */
+  /** Shows how the window stands: the words read so far are marked, the level moves, and the buttons follow the state. */
   function show(): void {
-    const now: VoiceReading = reading ?? { state: "idle", level: 0, seconds: 0, speech: 0, total: 30, enough: 10, error: null, inputs: [], device: null, gone: false };
-    const { state, total, enough } = now;
-    const recording = state === "recording";
+    const now: VoiceReading = reading ?? emptyReading;
+    const { state } = now;
     const working = state === "working";
-    const busy = recording || working;
     setText(intro, t("meetingsVoiceIntro"));
-    setText(text, t("meetingsVoiceText"));
+    showText();
     showInputs(now);
-    input.disabled = busy || state === "done" || !host.enabled();
-    text.toggleAttribute("data-live", recording);
-    const listening = state === "ready" || recording;
+    input.disabled = working || state === "done" || !host.enabled();
+
+    // A reading the app could not keep drops its audio and its words: the marks start over with it.
+    if (now.error !== errorSeen) {
+      errorSeen = now.error;
+      if (now.error !== null) restart();
+    }
+    // Each new quick reading moves the place on; the same one is never counted twice.
+    if (state === "ready" && now.heardCount !== heardSeen) {
+      heardSeen = now.heardCount;
+      place = advance(textList, place, heardWords(now.heard));
+    }
+    if (state === "done") place = textList.length;
+    wordNodes.forEach((node, index) => node.toggleAttribute("data-read", index < place));
+    const listening = state === "ready";
+    const live = listening && now.hearing;
+    text.toggleAttribute("data-live", live);
+    // While the speech model loads, the text waits dimmed, so the person does not read words nobody hears yet.
+    text.toggleAttribute("data-wait", listening && !now.hearing);
     level.style.setProperty("--level", String(listening ? Math.min(1, Math.max(0, now.level)) : 0));
     meter.setAttribute("aria-valuenow", String(Math.round((listening ? now.level : 0) * 100)));
 
@@ -181,40 +231,45 @@ export function mountMyVoice(host: Host) {
 
     const chosenName = input.selectedOptions[0]?.textContent ?? "";
     const failed = state === "failed" || (state === "ready" && now.error !== null);
-    const seconds = Math.min(total, Math.floor(now.seconds));
+    const enough = readEnough(textList, place);
     const line =
-      state === "asking" ? t("meetingsVoiceAsking")
+      state === "idle" ? t("meetingsVoiceChooseFirst")
+      : state === "asking" ? t("meetingsVoiceAsking")
       : state === "connecting" ? fill(t("meetingsVoiceConnecting"), { name: chosenName })
-      : recording ? (now.speech >= enough ? t("meetingsVoiceEnough") : fill(t("meetingsVoiceNeedMore"), { seconds: Math.max(1, Math.ceil(enough - now.speech)) }))
       : working ? t("meetingsVoiceWorking")
       : state === "done" ? t("meetingsVoiceSaved")
-      : state === "ready" ? t("meetingsVoiceReady")
-      : "";
-    stateBox.dataset.state = failed ? "failed" : state;
+      : state === "failed" ? ""
+      : !now.hearing ? t("meetingsVoicePreparing")
+      : place === 0 ? t("meetingsVoiceReady")
+      : enough ? t("meetingsVoiceEnough")
+      : t("meetingsVoiceKeepReading");
+    // A reading that could not be kept shows its notice until the person reads again.
+    const showFailure = state === "failed" || (failed && place === 0);
+    stateBox.dataset.state = showFailure ? "failed" : state;
     if (line !== "") setText(lineText, line);
     if (failed) {
       const key = now.error && now.error in messages.en ? now.error as Message : "meetingAudioFailed";
       setText(failText, fill(t(key), { name: chosenName || t("meetingsVoiceInput") }));
     }
-    setText(count, recording ? fill(t("meetingsVoiceCount"), { seconds, total }) : "");
-    track.style.setProperty("--progress", String(recording ? Math.min(1, now.seconds / total) : 0));
-    track.style.setProperty("--mark", `${(enough / total) * 100}%`);
-    track.toggleAttribute("data-enough", recording && now.speech >= enough);
+    setText(count, live && place > 0 ? fill(t("meetingsVoiceCount"), { read: place, total: textList.length }) : "");
+    track.style.setProperty("--progress", String(textList.length > 0 ? Math.min(1, place / textList.length) : 0));
+    track.style.setProperty("--mark", `${ENOUGH * 100}%`);
+    track.toggleAttribute("data-enough", enough);
 
-    const visible = { start: ["idle", "asking", "connecting", "ready", "failed"], cancel: ["recording"], finish: ["recording"], done: ["done"] };
-    for (const [button, states] of [[start, visible.start], [cancel, visible.cancel], [finish, visible.finish], [done, visible.done]] as const) {
-      const on = states.includes(state);
+    // Start over and Finish while a reading goes on, Try again after the microphone failed, Done once the voice is kept.
+    const going = state === "ready" || working;
+    for (const [button, on] of [[over, going], [finish, going], [retry, state === "failed"], [done, state === "done"]] as const) {
       button.toggleAttribute("data-off", !on);
       button.inert = !on;
     }
-    const unchosen = input.value === "";
-    start.disabled = state === "asking" || state === "connecting" || !host.enabled() || unchosen;
-    // The tip only exists while Start is off for want of a microphone.
-    if (unchosen && visible.start.includes(state)) startTip.setAttribute("data-tip", t("meetingsVoiceChooseFirst"));
-    else startTip.removeAttribute("data-tip");
-    startTip.toggleAttribute("data-off", !visible.start.includes(state));
-    finish.disabled = !(recording && now.speech >= enough);
-    setText(startText, t(failed ? "meetingsVoiceAgain" : "meetingsVoiceStart"));
+    over.disabled = working || place === 0;
+    finish.disabled = working || !enough || finishAsked || !host.enabled();
+
+    // The last word was heard: the reading ends by itself, once.
+    if (live && reachedEnd(textList, place) && !finishAsked) {
+      finishAsked = true;
+      void desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error));
+    }
   }
 
   const stopWatching = (): void => window.clearInterval(timer);
@@ -227,6 +282,8 @@ export function mountMyVoice(host: Host) {
       host.fail(error);
       return;
     }
+    // A measure that ended (kept or refused) lets the next reading finish again.
+    if (reading.state !== "working" && reading.error !== null) finishAsked = false;
     show();
     // The microphone closes by itself when a reading is saved or cannot go on: nothing more to watch.
     if (reading.state === "done" || reading.state === "failed") {
@@ -237,12 +294,13 @@ export function mountMyVoice(host: Host) {
 
   /** Opens the microphone on this input and watches it until the window closes. */
   function listen(device: string): void {
-    desktop.openMyMeetingVoice(device).then(() => {
+    restart();
+    desktop.openMyMeetingVoice(device, host.language()).then(() => {
       stopWatching();
       timer = window.setInterval(() => void watch(), WATCH_EVERY);
       void watch();
     }).catch((error: unknown) => {
-      // A recording that runs, or a vault that is locked, tells the person in the window itself.
+      // A recording that runs tells the person in the window itself.
       reading = { ...(reading ?? emptyReading), state: "failed", error: typeof error === "string" ? error : null };
       show();
     });
@@ -256,14 +314,8 @@ export function mountMyVoice(host: Host) {
       reading = undefined;
       void load();
     },
-    // Escape drops a reading that runs and stays; with nothing to drop it closes the window.
-    escape: () => {
-      if (reading?.state === "recording") {
-        void desktop.cancelMyMeetingVoice().catch(() => {});
-        return true;
-      }
-      return reading?.state === "working";
-    },
+    // Escape waits while the voice is measured; otherwise it closes the window.
+    escape: () => reading?.state === "working",
   });
 
   input.addEventListener("change", () => {
@@ -274,26 +326,37 @@ export function mountMyVoice(host: Host) {
     // Also after a microphone that failed: it opens again on the new input, and the window watches it again.
     listen(input.value);
   });
-  cancel.addEventListener("click", () => void desktop.cancelMyMeetingVoice().catch((error: unknown) => host.fail(error)));
-  finish.addEventListener("click", () => void desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error)));
+  over.addEventListener("click", () => {
+    restart();
+    show();
+    desktop.cancelMyMeetingVoice().catch((error: unknown) => host.fail(error));
+  });
+  finish.addEventListener("click", () => {
+    finishAsked = true;
+    show();
+    desktop.finishMyMeetingVoice().catch((error: unknown) => host.fail(error));
+  });
   done.addEventListener("click", () => dialog.close());
-  start.addEventListener("click", () => {
-    // A microphone that failed is opened again; one that is open starts the reading.
-    if (!reading || reading.state === "failed" || reading.state === "idle") {
-      if (input.value !== "") listen(input.value);
-      return;
-    }
-    desktop.startMyMeetingVoice().catch((error: unknown) => {
-      reading = { ...reading!, state: "failed", error: typeof error === "string" ? error : null };
-      show();
-    });
+  // A microphone that failed (no sound, or gone) opens again on the input that is chosen.
+  retry.addEventListener("click", () => {
+    if (input.value !== "") listen(input.value);
   });
 
-  record.addEventListener("click", () => openWindow(record));
+  record.addEventListener("click", () => void openWindow(record));
 
-  /** Opens the window, the microphone closed until an input is chosen. Focus goes back to `from` when it closes. */
-  function openWindow(from: HTMLElement): void {
+  /**
+   * Opens the window, the microphone closed until an input is chosen. The vault opens first, because the voice is kept
+   * there, so a reading never ends in "locked". Focus goes back to `from` when it closes.
+   */
+  async function openWindow(from: HTMLElement): Promise<void> {
+    try {
+      if (!(await host.openVault(from))) return;
+    } catch (error) {
+      host.fail(error);
+      return;
+    }
     reading = undefined;
+    restart();
     goneName = "";
     goneStated = false;
     known = [];

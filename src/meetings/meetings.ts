@@ -155,7 +155,11 @@ export function mountMeetings(host: Host) {
     firstSteps.disabled = !enabled;
     setTone(firstSteps, settings.firstUseDone ? "secondary" : "primary");
   });
-  const myVoice = mountMyVoice({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
+  const myVoice = mountMyVoice({
+    translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled,
+    language: () => host.language(),
+    openVault: async from => openVault(from, (await desktop.getMeetingsState()).vault),
+  });
   const glossary = mountGlossary({ translate: t, refreshIcons: host.refreshIcons, fail: error => host.fail(error), enabled: () => enabled });
   renders.push(() => {
     myVoice.render();
@@ -1124,22 +1128,31 @@ export function mountMeetings(host: Host) {
   }
 
   /**
+   * Opens the vault before an action that keeps something in it (a recording, the voice of the person), so the action
+   * never ends in "locked". What the system asks (Touch ID or the password) is explained first. False when the person
+   * declines; a vault that does not exist yet, or opens without asking, needs nothing here.
+   */
+  async function openVault(from: HTMLElement, vault: MeetingsState["vault"]): Promise<boolean> {
+    if (!(vault.exists && vault.locked && settings.requireTouchId)) return true;
+    const go = await askPermission({
+      from, glyph: "fingerprint", title: t("permVaultTitle"), why: t("permVaultWhy"),
+      next: t(vault.biometrics ? "permVaultNextTouch" : "permVaultNextPassword"), action: t("permissionRequest"),
+    });
+    if (!go) return false;
+    await desktop.unlockMeetings();
+    return true;
+  }
+
+  /**
    * Starts a recording. What the system will ask is explained first, in the window of permissions: opening the locked
    * meetings (Touch ID or the password), and reading the screen while a setting keeps shared screens or reads names.
    */
   async function startRecording(): Promise<void> {
     if (!state) return;
-    if (state.vault.exists && state.vault.locked && settings.requireTouchId) {
-      const go = await askPermission({
-        from: record, glyph: "fingerprint", title: t("permVaultTitle"), why: t("permVaultWhy"),
-        next: t(state.vault.biometrics ? "permVaultNextTouch" : "permVaultNextPassword"), action: t("permissionRequest"),
-      });
-      if (!go) return;
-      try {
-        await desktop.unlockMeetings();
-      } catch (error) {
-        return host.fail(error);
-      }
+    try {
+      if (!(await openVault(record, state.vault))) return;
+    } catch (error) {
+      return host.fail(error);
     }
     if ((settings.sharedScreens || settings.proposeNames) && !state.screenRecording) {
       const go = await askPermission({

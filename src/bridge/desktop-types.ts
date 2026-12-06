@@ -394,18 +394,19 @@ export type MeetingVoice = { id: string; name: string };
 /** The input that can record: a stable id (what the person's choice is kept by) and its name. */
 export type VoiceInput = { id: string; name: string };
 /**
- * How the window of "Tu voz" stands. `ready`: the input is open and its level shows, nothing is kept. A reading that ends
- * without a voiceprint goes back to `ready` with its `error`. `failed`: the microphone cannot be used.
+ * How the window of "Tu voz" stands. `ready`: the input is open and the window listens; `heard` holds the words of the last
+ * seconds, and `heardCount` tells a new reading from the same words. A reading that ends without a voiceprint goes back to
+ * `ready` with its `error`. `failed`: the microphone cannot be used.
  */
 export type VoiceReading = {
-  state: "idle" | "asking" | "connecting" | "ready" | "recording" | "working" | "done" | "failed";
+  state: "idle" | "asking" | "connecting" | "ready" | "working" | "done" | "failed";
   level: number;
-  /** Seconds recorded, and how many hold speech. */
+  /** Seconds of audio that a measure would take now. */
   seconds: number;
-  speech: number;
-  total: number;
-  /** The seconds of speech that a reading needs. */
-  enough: number;
+  heard: string;
+  heardCount: number;
+  /** Whether the speech model is loaded, so words can be heard. */
+  hearing: boolean;
   error: string | null;
   inputs: VoiceInput[];
   /** The input in use (`null`: none chosen, nothing open). */

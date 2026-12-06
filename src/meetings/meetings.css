@@ -268,13 +268,17 @@
   background: repeating-linear-gradient(90deg, var(--online) 0 6px, transparent 6px 9px);
   clip-path: inset(0 calc((1 - var(--level, 0)) * 100%) 0 0); transition: clip-path var(--motion-fast) linear;
 }
-/* The text to read. While a reading runs, its edge turns red, as a recording does. */
+/* The text to read. While the window listens, its edge turns red, as a recording does; while the speech model loads, the
+   text waits dimmed. Each word turns from the secondary color to ink once it is heard. */
 .meetings-myvoice-text {
   margin: 0; padding: var(--space-m) var(--space-l); border: 1px solid transparent; border-radius: var(--radius-m);
   background: var(--track); font-size: var(--text-l); line-height: 1.6; overflow-wrap: anywhere;
   transition: border-color var(--motion-move) ease, box-shadow var(--motion-move) ease;
 }
 .meetings-myvoice-text[data-live] { border-color: rgba(255, 90, 95, .55); box-shadow: 0 0 0 3px rgba(255, 90, 95, .1); }
+.meetings-myvoice-word { color: var(--secondary); transition: color var(--motion-move) ease, opacity var(--motion-move) ease; }
+.meetings-myvoice-word[data-read] { color: var(--text); }
+.meetings-myvoice-text[data-wait] .meetings-myvoice-word { opacity: .5; }
 /* How the reading stands: one place of one height, so no state moves the window. The line and the bar fade out
    together when the failure notice takes the place. */
 .meetings-myvoice-state { display: grid; min-height: 52px; align-items: center; }
@@ -294,7 +298,6 @@
 .meetings-myvoice-state[data-state="asking"] [data-for~="asking"],
 .meetings-myvoice-state[data-state="connecting"] [data-for~="connecting"],
 .meetings-myvoice-state[data-state="ready"] [data-for~="ready"],
-.meetings-myvoice-state[data-state="recording"] [data-for~="recording"],
 .meetings-myvoice-state[data-state="working"] [data-for~="working"],
 .meetings-myvoice-state[data-state="done"] [data-for~="done"] { opacity: 1; }
 /* A ring drawn by CSS, an even box that turns around its own middle: a turning SVG wandered off its center in the app. */
@@ -302,14 +305,11 @@
   box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%;
 }
 .meetings-myvoice-state:is([data-state="asking"], [data-state="connecting"], [data-state="working"]) .meetings-myvoice-spinner { animation: spin .9s linear infinite; }
-.meetings-myvoice-rec { width: 9px; height: 9px; border-radius: 50%; background: #ff5a5f; }
-.meetings-myvoice-state[data-state="recording"] .meetings-myvoice-rec { animation: myvoice-rec 1.6s ease-in-out infinite; }
-@keyframes myvoice-rec { 50% { opacity: .35; } }
-.meetings-myvoice-state[data-state="recording"] .meetings-myvoice-say { color: var(--text); }
+.meetings-myvoice-state[data-state="ready"] .meetings-myvoice-say { color: var(--text); }
 .meetings-myvoice-state[data-state="done"] .meetings-myvoice-line { color: var(--online); font-weight: 650; }
-/* The bar keeps its place in every state: it shows the seconds of a reading, and sweeps while the voice is measured. */
+/* The bar keeps its place in every state: it shows how much of the text was read, and sweeps while the voice is measured. */
 .meetings-myvoice-track { position: relative; height: 6px; overflow: hidden; border-radius: 3px; background: var(--track); opacity: 0; transition: opacity var(--motion-fade-in) ease; }
-.meetings-myvoice-state:is([data-state="recording"], [data-state="working"]) .meetings-myvoice-track { opacity: 1; }
+.meetings-myvoice-state:is([data-state="ready"], [data-state="working"]) .meetings-myvoice-track { opacity: 1; }
 .meetings-myvoice-track > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--choice); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform .3s linear, background-color var(--motion-move) ease; }
 .meetings-myvoice-track[data-enough] > span { background: var(--online); }
 .meetings-myvoice-track > i { position: absolute; top: 0; bottom: 0; left: var(--mark, 33%); width: 2px; background: var(--text); opacity: .35; }

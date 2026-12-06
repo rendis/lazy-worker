@@ -49,7 +49,7 @@ const localOnly = new Set([
   "answerMeetingPrompt", "saveMeetingsSettings", "setMeetingEngine", "testMeetingEngine", "startMeetingPlanSignIn", "cancelMeetingPlanSignIn", "pollMeetingPlanSignIn", "signOutMeetingPlan", "updateMeetingSummary", "regenerateMeetingSummary", "listMeetingModels", "downloadMeetingModel", "pauseMeetingModel", "cancelMeetingModel", "deleteMeetingModel",
   "unlockMeetings", "lockMeetings", "createMeetingRecoveryPhrase", "recoverMeetings", "updateMeeting", "deleteMeeting", "keepOnlyMeetingSummary", "saveMeetingFolders", "copyMeeting", "exportMeeting",
   "listMeetingVoices", "renameMeetingVoice", "deleteMeetingVoice", "nameMeetingSpeaker", "rejectMeetingName",
-  "getMyMeetingVoice", "listMyMeetingVoiceInputs", "openMyMeetingVoice", "askMeetingMicrophone", "startMyMeetingVoice", "finishMyMeetingVoice", "closeMyMeetingVoice", "watchMyMeetingVoice", "cancelMyMeetingVoice", "deleteMyMeetingVoice", "getMeetingGlossary", "saveMeetingGlossary",
+  "getMyMeetingVoice", "listMyMeetingVoiceInputs", "openMyMeetingVoice", "askMeetingMicrophone", "finishMyMeetingVoice", "closeMyMeetingVoice", "watchMyMeetingVoice", "cancelMyMeetingVoice", "deleteMyMeetingVoice", "getMeetingGlossary", "saveMeetingGlossary",
 ]);
 /**
  * The capability that a request needs. Only the requests that a control of this window sends. Keep it equal to
