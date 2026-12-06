@@ -223,8 +223,12 @@ fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon:
         }
         assert!(cargo.status().expect("Could not run cargo").success(), "Could not build a Meetings helper");
         fs::copy(format!("{folder}/target/release/{}", spec.program), &helper).expect("Could not copy a Meetings helper");
+        // A local copy signs with its own identifier (`.dev`): macOS binds the sandbox's data folder to the signature of the
+        // copy that made it, and asks the person ("differs from previously opened versions") when another copy of the same
+        // identifier opens it. The release signs the plain identifier again (`scripts/sign-helpers.mjs`).
+        let identifier = format!("{}.dev", spec.identifier);
         let status = Command::new("codesign")
-            .args(["--force", "--sign", "-", "-i", spec.identifier, "--entitlements"])
+            .args(["--force", "--sign", "-", "-i", &identifier, "--entitlements"])
             .arg(format!("{folder}/sandbox.entitlements"))
             .arg(&helper)
             .status()
