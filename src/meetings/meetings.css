@@ -297,7 +297,8 @@
 .meetings-myvoice-state[data-state="recording"] [data-for~="recording"],
 .meetings-myvoice-state[data-state="working"] [data-for~="working"],
 .meetings-myvoice-state[data-state="done"] [data-for~="done"] { opacity: 1; }
-.meetings-myvoice-icon .lucide-loader-circle { animation: spin 1s linear infinite; }
+/* The wrapper turns, not the SVG: an SVG turns around a corner in WebKit, so the circle would wander. */
+.meetings-myvoice-state:is([data-state="asking"], [data-state="connecting"], [data-state="working"]) [data-for~="connecting"] { width: 15px; height: 15px; animation: spin 1s linear infinite; }
 .meetings-myvoice-rec { width: 9px; height: 9px; border-radius: 50%; background: #ff5a5f; }
 .meetings-myvoice-state[data-state="recording"] .meetings-myvoice-rec { animation: myvoice-rec 1.6s ease-in-out infinite; }
 @keyframes myvoice-rec { 50% { opacity: .35; } }
