@@ -74,7 +74,7 @@
 .lib-notices .notice-wash.meetings-downloading { flex-wrap: nowrap; align-items: center; }
 .lib-notices .notice-wash.meetings-downloading > .meetings-downloading-text { flex: 1 1 0; }
 .lib-notices .notice-wash.meetings-downloading > .tip { flex: none; }
-.meetings-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s) var(--space-m); padding: var(--space-m) 2px var(--space-m) calc(20px + var(--space-l)); border-bottom: 1px solid var(--hairline); }
+.meetings-confirm { margin: var(--space-s) 0 var(--space-m) calc(20px + var(--space-l)); }
 .meetings-end { display: flex; align-items: center; gap: 12px; }
 .meetings-choice .lucide { flex: none; width: 15px; height: 15px; }
 .meetings-row .access-action[hidden] { display: none; }

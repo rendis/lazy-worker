@@ -66,7 +66,10 @@ export function askRow(options: {
 }) {
   const face = h("button", { type: "button", class: "menu-item" }, icon(options.glyph), h("span", {}, options.label));
   // The yes is the row's own verb ("Delete"), so the answer says what it does.
-  const confirm = confirmInline({ question: options.question, yes: options.label, tone: options.danger ? "danger" : "primary", class: "menu-ask" });
+  const confirm = confirmInline({
+    question: options.question, yes: options.label, yesIcon: options.glyph, tone: options.danger ? "danger" : "primary", class: "menu-ask",
+    onNo: () => set(false),
+  });
   const { yes, no, question, root: ask } = confirm;
   ask.inert = true;
   const root = h("div", { class: "menu-row", "data-danger": String(!!options.danger) }, face, ask);
@@ -75,23 +78,16 @@ export function askRow(options: {
     ask.inert = !asking;
     face.inert = asking;
     if (!focus) return;
-    if (asking) yes.focus({ preventScroll: true });
+    if (asking) no.focus({ preventScroll: true });
     else face.focus({ preventScroll: true });
   };
   const run = () => {
     Promise.resolve(options.run()).catch(options.fail);
   };
   face.addEventListener("click", () => (options.needsAsk?.() ?? true) ? set(true) : run());
-  no.addEventListener("click", () => set(false));
   yes.addEventListener("click", () => {
     set(false);
     run();
-  });
-  ask.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      set(false);
-    }
   });
   return { root, face, reset: () => set(false, false), text: { label: face.querySelector("span")!, question } };
 }

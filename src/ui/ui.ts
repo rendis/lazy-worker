@@ -100,29 +100,57 @@ export function infoTip(options: { text?: string; textKey?: string; glyph?: stri
 }
 
 /**
- * One question asked where the action started (`.confirm-inline`): the question, the verb of the action as a danger
- * button, and Cancel. Nothing else of the row moves; the caller shows and hides `root`. Escape in it answers no.
+ * One question asked where the action started (`.confirm-inline`): a thin wash with a warning mark, the question, and one
+ * filled button with the verb of the action (`yesIcon`, the action's own glyph). Cancel is the small cross at the end, and
+ * Escape or a press anywhere outside answers it too, so the question never waits and never needs a second big button.
+ * Nothing else of the row moves; the caller shows and hides `root`.
  */
 export function confirmInline(options: {
-  question: Label; yes: Label; no?: Label; onYes?: () => void; onNo?: () => void; hidden?: boolean; class?: string;
+  question: Label; yes: Label; onYes?: () => void; onNo?: () => void; hidden?: boolean; class?: string;
+  /** The icon of the yes, the glyph of the action it confirms (`trash-2` for Delete). */
+  yesIcon?: string;
   yesAttributes?: Attributes; noAttributes?: Attributes;
   /** `danger` (the default) is for what cannot be undone; `primary` is for a question about something safe, such as an export. */
   tone?: "danger" | "primary";
 }): { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement } {
-  const question = typeof options.question === "string" ? h("span", { class: "setting-note" }, options.question) : options.question;
-  question.classList.add("setting-note");
+  const tone = options.tone ?? "danger";
+  const question = typeof options.question === "string" ? h("span", {}, options.question) : options.question;
+  question.classList.add("confirm-question");
   question.setAttribute("role", "alert");
-  const yes = actionButton({ tone: options.tone ?? "danger", label: options.yes, onClick: options.onYes, attributes: options.yesAttributes });
-  const no = actionButton({
-    label: options.no ?? h("span", { "data-text": "cancel" }, messages.en.cancel), onClick: options.onNo, attributes: options.noAttributes,
+  const yes = actionButton({
+    tone: "primary", icon: options.yesIcon ?? (tone === "danger" ? "trash-2" : "check"), label: options.yes, onClick: options.onYes,
+    class: "confirm-yes", attributes: options.yesAttributes,
   });
-  const root = h("div", { class: classes("confirm-inline", options.class), hidden: options.hidden }, question, yes, no);
+  const cancel = iconButton({ icon: "x", label: messages.en.cancel, class: "confirm-no", attributes: { "data-confirm-no": "", "data-label": "cancel", ...options.noAttributes } });
+  cancel.root.dataset.tipText = "cancel";
+  const no = cancel.button;
+  if (options.onNo) no.addEventListener("click", options.onNo);
+  // The words and the answers are two groups: where the row is narrow the answers go under the words, together.
+  const root = h("div", { class: classes("confirm-inline", options.class), "data-tone": tone, hidden: options.hidden },
+    h("span", { class: "confirm-text" }, icon(tone === "danger" ? "triangle-alert" : "circle-help"), question),
+    h("span", { class: "confirm-answers" }, yes, cancel.root));
   root.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !options.onNo) return;
+    if (event.key !== "Escape") return;
     event.stopPropagation();
-    options.onNo();
+    no.click();
   });
+  watchOutside();
   return { root, question, yes, no };
+}
+
+let outsideWatched = false;
+/** One listener for every question: a press outside a question that shows answers it with Cancel. */
+function watchOutside(): void {
+  if (outsideWatched) return;
+  outsideWatched = true;
+  document.addEventListener("pointerdown", event => {
+    const target = event.target as Node | null;
+    for (const ask of document.querySelectorAll<HTMLElement>(".confirm-inline")) {
+      if (target && ask.contains(target)) continue;
+      if (ask.getClientRects().length === 0 || ask.closest("[inert], [hidden]")) continue;
+      ask.querySelector<HTMLButtonElement>("[data-confirm-no]")?.click();
+    }
+  }, true);
 }
 
 /**

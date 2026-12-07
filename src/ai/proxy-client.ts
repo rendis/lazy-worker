@@ -61,7 +61,7 @@ export function openButton(ctx: ProxyContext, app: ProxyApp, question = false) {
   const openTip = tip({}, button);
   const asking = h("span");
   const ask = confirmInline({
-    question: asking, yes: ctx.host.translate("reopenConfirm"), no: ctx.host.translate("cancel"), class: "proxy-reopen-confirm", hidden: true,
+    question: asking, yes: ctx.host.translate("reopenConfirm"), yesIcon: "rotate-ccw", class: "proxy-reopen-confirm", hidden: true,
     yesAttributes: { "data-action": "confirm-reopen", "data-app": app.id }, noAttributes: { "data-action": "cancel-reopen", "data-app": app.id },
   });
   if (!question) asking.remove();

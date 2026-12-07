@@ -112,8 +112,8 @@ export function mountFilesExplorer(host: Host) {
   track(() => toolMore.setLabel(t("filesMore")));
   const toolbar = h("div", { class: "device-end files-tools" }, upload.root, toolMore.root);
   // A file of the same name is there already: the question is asked where the files were sent from.
-  const replaceText = h("span", { class: "setting-note files-confirm-text" });
-  const replaceAsk = confirmInline({ question: replaceText, yes: bind(h("span"), "filesReplaceAccept"), class: "files-confirm", hidden: true });
+  const replaceText = h("span");
+  const replaceAsk = confirmInline({ question: replaceText, yes: bind(h("span"), "filesReplaceAccept"), yesIcon: "upload", class: "files-confirm", hidden: true });
   const replaceConfirm = replaceAsk.root;
   const head = h("div", { class: "files-head" }, crumbs, toolbar, replaceConfirm);
 

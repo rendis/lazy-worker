@@ -224,8 +224,7 @@
 .doc-regen-model { min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-m); background: var(--panel); color: inherit; font-size: var(--text-m); }
 .doc-regen-model:focus-visible { outline: none; border-color: var(--choice); }
 .doc-regen-actions { display: flex; justify-content: flex-end; }
-.doc-regen-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-s) var(--space-m); padding-top: 2px; }
-.doc-regen-question { flex: 1 1 240px; min-width: 0; font-size: var(--text-s); line-height: 1.35; }
+.doc-regen-ask { margin-block-start: 2px; }
 .doc-progress { margin-top: 10px; }
 
 /* The thumbnails of the shared screens under an item of the summary, and in the quote. */
