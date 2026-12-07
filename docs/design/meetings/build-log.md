@@ -1289,3 +1289,15 @@ We looked at genai (github.com/jeremychone/rust-genai, 0.7.7 of 2026-12-03, MIT 
 - It saves about 400 lines and brings about a dozen crates (derive_more, serde_with, value-ext, regex, uuid, mime_guess, futures), while the parts that are ours stay ours: the plan tokens (`plans.rs`), the caps per service, the prompt and its parsing.
 
 Look again if genai bounds the bodies it reads.
+
+### The floating window says why the screen is not read
+
+In the Teams test someone shared a screen, no picture was kept, and nothing said why. The watcher always publishes its state during a recording, and the panel's live view shows it, but during a call the person looks at the floating window, which never showed it. A missing Screen Recording permission, a call window that the watcher does not recognize, or a watcher that failed were all silent there.
+
+- The floating window shows the panel's words (`screenWords`) in a line under the bar, which opens and closes like the proposed title (one `.float-notes` row holds both), only for `searching` ("no encuentro la ventana de la llamada"), `denied` and `failed`: what the person can act on or should know. Following a window, settings turned off, a pause and the end of the recording show nothing. Program names only, as in the panel.
+- `npm run check:leak` drove a Mark button that the floating window no longer has (290dc86): it now marks a line from the button that its hover shows, and passes again in WebKit.
+
+##### Verified
+The preview (`floating.html?preview&screen=searching|denied`, and nothing for a followed window) in the browser pane and in WebKit (Playwright, 420 px wide), `npm run check:leak` in WebKit, `npm run check`. Not verified: the real window during a call.
+
+The next Teams test answers what this line says while someone shares; that names the cause.

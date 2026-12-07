@@ -115,8 +115,11 @@ async function drive(browserType, base, profile, marker, { control }) {
   await page.waitForFunction(m => document.body.textContent.includes(m), marker, { timeout: 20000 });
   const buttons = page.locator(".float-button");
   await page.hover(".float");
-  // A person: mark, pause, resume, change the view and the size, and stop.
-  for (const name of ["liveMark", "livePause"]) await page.locator(`.float-actions [data-tip-key="${name}"]`).first().click();
+  // A person: mark a line (from the button that its hover shows), pause, resume, change the view and the size, and stop.
+  await page.locator("[data-segment]").first().hover();
+  await page.locator(".turn-mark-button").first().click();
+  await page.hover(".float-bar");
+  await page.locator('.float-actions [data-tip-key="livePause"]').first().click();
   await page.locator('.float-actions [data-tip-key="livePause"], .float-actions [data-tip-key="liveResume"]').first().click();
   await page.locator('.float-modes [data-mode="summary"]').click();
   await page.locator('.float-modes [data-mode="text"]').click();

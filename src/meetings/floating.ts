@@ -2,12 +2,12 @@ import "../ui/palette.css";
 import "./meeting-live.css";
 import "./floating.css";
 import {
-  AlignLeft, ArrowDown, Bookmark, Check, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Pencil, Play, Sparkles, Square, Type, createIcons,
+  AlignLeft, ArrowDown, Bookmark, Check, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Monitor, Pause, Pencil, Play, Sparkles, Square, Type, createIcons,
 } from "lucide";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { fill, h, icon, setText } from "../ui/dom";
 import {
-  ago, clock, followEnd, LiveModel, markedIds, originalToggle, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState, drawLevel
+  ago, clock, followEnd, LiveModel, markedIds, originalToggle, progressDrawer, screenWords, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState, drawLevel
 } from "./meeting-live";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { durations, reducedMotion, setHidden } from "../ui/motion";
@@ -19,7 +19,7 @@ import { durations, reducedMotion, setHidden } from "../ui/motion";
  * an incognito web view. A browser opens it with `floating.html?preview` and plays a sample meeting.
  */
 
-const ICONS = { AlignLeft, ArrowDown, Bookmark, Check, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Pencil, Play, Sparkles, Square, Type };
+const ICONS = { AlignLeft, ArrowDown, Bookmark, Check, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Monitor, Pause, Pencil, Play, Sparkles, Square, Type };
 const ICON_ATTRS = { "aria-hidden": "true", "stroke-width": 1.75 };
 /** Draws the icons that are new. A drawn icon drops `data-lucide`, so the next call leaves it (and a press on it) alone. */
 function drawIcons(): void {
@@ -176,6 +176,14 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const suggest = h("div", { class: "float-suggest", role: "status" },
     h("div", { class: "float-suggest-inner" }, icon("sparkles"), suggestText, suggestAccept, suggestEdit));
 
+  // Why the shared screen and the names are not read, while the person can do something about it or should know: no
+  // call window found, the permission missing, or a watcher that failed. The same words as the panel; nothing while
+  // the window is followed, or when the person turned the settings off.
+  const screenText = h("span", { class: "float-suggest-text" });
+  const screenNote = h("div", { class: "float-suggest float-screen", role: "status" },
+    h("div", { class: "float-suggest-inner" }, icon("monitor"), screenText));
+  const notes = h("div", { class: "float-notes" }, suggest, screenNote);
+
   // After the recording: one line and a way into the app.
   const savedText = h("span", {});
   const viewButton = h("button", { type: "button", class: "float-view" }, icon("external-link"), h("span", {}, t("liveView")));
@@ -183,7 +191,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
   const saved = h("div", { class: "float-saved", role: "status", hidden: true }, savedText, viewButton);
 
   const grip = h("span", { class: "float-grip", "aria-hidden": "true" });
-  const frame = h("div", { class: "float", "data-mode": "both", "data-size": "expanded", "data-look": "plain" }, bar, suggest, body, saved, pillActions, grip);
+  const frame = h("div", { class: "float", "data-mode": "both", "data-size": "expanded", "data-look": "plain" }, bar, notes, body, saved, pillActions, grip);
   frame.setAttribute("aria-label", t("liveWindow"));
   frame.dataset.rec = "on";
   root.replaceChildren(frame);
@@ -233,6 +241,13 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       suggestText.title = suggestText.textContent ?? "";
     }
     suggest.dataset.open = String(suggestion !== null);
+    const screenState = model.screen.state;
+    const screenShown = !ended && !paused && (screenState === "searching" || screenState === "denied" || screenState === "failed");
+    if (screenShown) {
+      setText(screenText, screenWords(model.screen, t));
+      screenText.title = screenText.textContent ?? "";
+    }
+    screenNote.dataset.open = String(screenShown);
     setHidden(pausedBadge, !paused || ended);
     // The marked lines keep their highlight; a line is marked from the button that its hover shows.
     const marked = markedIds(model.segments.values(), model.marks, model.marked);
