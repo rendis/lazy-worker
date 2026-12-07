@@ -274,7 +274,7 @@ export function mountProviders(host: ProvidersHost) {
   const deleteTip = deleteControl.root;
   const deleteAsk = confirmInline({
     question: word("span", "providerDeleteConfirm", { class: "provider-warning" }), yes: word("span", "providerDelete"),
-    no: word("span", "cancel"), class: "provider-key-links",
+    class: "provider-key-links",
     onYes: () => void removeServer(),
     onNo: () => { if (draft) { draft.deleting = false; render(); } },
   });

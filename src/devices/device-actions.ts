@@ -234,7 +234,7 @@ export function mountActionWindows(host: Host) {
 
   const removeButton = actionButton({ icon: "circle-minus", label: bind(h("span"), "scheduleRemove") });
   const removeConfirm = confirmInline({
-    question: bind(h("span"), "scheduleRemoveConfirm"), yes: bind(h("span"), "scheduleRemoveAccept"), class: "action-remove-ask", hidden: true,
+    question: bind(h("span"), "scheduleRemoveConfirm"), yes: bind(h("span"), "scheduleRemoveAccept"), yesIcon: "circle-minus", class: "action-remove-ask", hidden: true,
   });
   const removeAsk = removeConfirm.root;
   const scheduleSave = actionButton({ type: "submit", tone: "primary", icon: "check", label: bind(h("span"), "save") });

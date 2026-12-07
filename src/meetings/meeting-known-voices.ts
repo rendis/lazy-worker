@@ -45,7 +45,7 @@ export function mountKnownVoices(host: Host) {
     const asking = (on: boolean) => {
       confirm.set(on);
       actions.inert = on;
-      (on ? confirm.root.querySelector<HTMLElement>(".access-action:not(.danger)")! : remove).focus({ preventScroll: true });
+      (on ? confirm.root.querySelector<HTMLElement>("[data-confirm-no]")! : remove).focus({ preventScroll: true });
     };
     remove.addEventListener("click", () => asking(true));
     rename.addEventListener("click", () => {

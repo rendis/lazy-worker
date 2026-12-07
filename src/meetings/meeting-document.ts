@@ -3,7 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { desktop, type MeetingChange, type MeetingDocument, type MeetingEngine, type MeetingFolder, type MeetingPicture, type MeetingsSettings } from "../bridge/desktop";
 import { collapse, fill, h, icon, labels, mountDisclosure, setAttribute, setText, tipped } from "../ui/dom";
-import { actionButton, iconButton, segments as segmentsGroup, suggestionBar } from "../ui/ui";
+import { actionButton, confirmInline, iconButton, segments as segmentsGroup, suggestionBar } from "../ui/ui";
 import {
   assemble, disassemble, fromSummary, sectionEditor, SECTIONS, sourcesOf, type Section, type SectionEditor,
 } from "./meeting-editor";
@@ -357,10 +357,9 @@ export function mountMeetingDocument(host: Host) {
     return [value, button] as const;
   });
   const regenRun = actionButton({ icon: "sparkles", label: bind(h("span"), "docRegenRun"), class: "doc-regen-run" });
-  const askQuestion = h("span", { class: "doc-regen-question", role: "alert" }, bind(h("span"), "docRegenAsk"));
-  const askYes = actionButton({ icon: "check", label: bind(h("span"), "docYes"), tone: "primary", class: "doc-regen-yes" });
-  const askNo = actionButton({ icon: "x", label: bind(h("span"), "docNo") });
-  const askBox = collapse(h("div", { class: "doc-regen-ask" }, askQuestion, askYes, askNo));
+  const regenAsk = confirmInline({ question: bind(h("span"), "docRegenAsk"), yes: bind(h("span"), "docRegenRun"), yesIcon: "sparkles", class: "doc-regen-ask" });
+  const { yes: askYes, no: askNo } = regenAsk;
+  const askBox = collapse(regenAsk.root);
   const field = (key: Message, control: HTMLElement) => h("label", { class: "doc-regen-field" }, bind(h("span", { class: "doc-regen-label" }), key), control);
   const modelField = field("docRegenModel", modelInput);
   const regenFields = h("div", { class: "doc-regen-fields" },
@@ -916,7 +915,7 @@ export function mountMeetingDocument(host: Host) {
     // A summary that exists is replaced with its edits: the person confirms in place.
     askBox.set(true);
     regenRun.disabled = true;
-    askYes.focus({ preventScroll: true });
+    askNo.focus({ preventScroll: true });
   });
   askNo.addEventListener("click", () => {
     askBox.set(false);
@@ -927,11 +926,6 @@ export function mountMeetingDocument(host: Host) {
     askBox.set(false);
     regenRun.disabled = false;
     regenerate().catch((error: unknown) => failed(error));
-  });
-  askBox.root.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    event.stopPropagation();
-    askNo.click();
   });
 
   /** Writes the summary again with the engine of the form, and watches it as `summarize` does. The edits go. */

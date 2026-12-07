@@ -55,7 +55,7 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       ctx.confirming = undefined;
       ctx.render();
       passwords.button.focus();
-    });
+    }, { icon: "power" });
     const passwordConfirm = passwordAsk.root;
     const accessText = h("div", { class: "access-text" }, accessLabel, accessNote, cutNote);
     const access = {
@@ -148,14 +148,8 @@ export function mountThisDevice(ctx: DevicesContext): ThisApi {
       ctx.render();
       cutButton.focus();
     };
-    const cutButtons = confirmAsk(t("cutConfirm"), t("cutAll"), () => { void cutAll(); }, cutCancelAction);
-    cutButtons.question.classList.add("setting-label");
-    const cutAsk = {
-      root: settingRowOf({
-        icon: "hand", label: cutButtons.question, plain: true, class: "device-cut-confirm", attributes: { hidden: true },
-        control: h("div", { class: "device-end" }, cutButtons.yes, cutButtons.no),
-      }),
-    };
+    const cutButtons = confirmAsk(t("cutConfirm"), t("cutAll"), () => { void cutAll(); }, cutCancelAction, { icon: "hand", shown: true });
+    const cutAsk = { root: h("div", { class: "device-cut-confirm", hidden: true }, cutButtons.root) };
     const cut = h("div", { class: "device-cut-box" }, cutTip, cutAsk.root);
     cutButton.addEventListener("click", () => {
       ctx.confirming = "cut";

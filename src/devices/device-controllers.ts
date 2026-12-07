@@ -100,13 +100,13 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
       ctx.confirming = undefined;
       ctx.render();
       shellChip?.focus();
-    });
+    }, { icon: "power" });
     let shellChip: HTMLButtonElement | undefined;
     const filesConfirm = confirmAsk(t("filesOffConfirm"), t("filesTurnOff"), () => { void revokeFiles(current); }, () => {
       ctx.confirming = undefined;
       ctx.render();
       filesChip?.focus();
-    });
+    }, { icon: "power" });
     let filesChip: HTMLButtonElement | undefined;
     // A level without the mailbox deletes what waits for that device, so the row asks first when something does.
     let waiting: AccessLevel | undefined;
@@ -121,7 +121,7 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
       waiting = undefined;
       ctx.render();
       level.group.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
-    }, t("mailboxKeep"));
+    }, { icon: "power" });
     /** Applies a level, or asks first when it ends a mailbox that holds something. */
     const apply = (next: AccessLevel): Promise<void> => {
       if (current.permissions.mailbox && !levelAllows(next, "mailbox") && (mailboxOf({ peer: current.id })?.pending ?? 0) > 0) {
@@ -177,7 +177,7 @@ export function mountControllers(ctx: DevicesContext): ControllersApi {
       ctx.confirming = undefined;
       ctx.render();
       remove.button.focus();
-    });
+    }, { icon: "user-minus" });
     const confirm = removeAsk.root;
     const offConfirm = shellConfirm.root;
     const filesOffConfirm = filesConfirm.root;

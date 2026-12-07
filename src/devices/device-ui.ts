@@ -26,7 +26,7 @@ export type UiApi = {
   windows: { openForm: (action: SavedAction | undefined, trigger: HTMLElement) => void; openSchedule: (target: Target, action: SavedAction, trigger: HTMLElement) => void; openRun: (target: Target, action: { name: string; }, runId: string, trigger: HTMLElement | undefined) => void; closeAll(): void; retranslate(): void; };
   iconButton: (label: string, name: string, extra?: string) => Explained & { setLabel(text: string): void; };
   oneLine: (name: HTMLElement) => HTMLElement;
-  confirmAsk: (question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, noLabel?: string) => { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement; };
+  confirmAsk: (question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options?: { icon?: string; shown?: boolean }) => { root: HTMLElement; question: HTMLElement; yes: HTMLButtonElement; no: HTMLButtonElement; };
   mailboxOf: (party: MailboxParty) => MailboxSummary | undefined;
   capabilityWindow: { open(device: string, capabilities: DeclaredCapability[], current: CapabilityId[], from: HTMLElement, onChange: (capabilities: CapabilityId[]) => Promise<void> | void): void; isOpen: () => boolean; closeAll(): void; retranslate(): void; };
   shells: { open: (next: { id: string; name: string; }, from: HTMLElement) => void; closeAll(): void; retranslate(): void; };
@@ -291,8 +291,8 @@ export function mountDeviceUi(ctx: DevicesContext): UiApi {
   }
 
   /** The one question of a row that asks before it acts, hidden until the row shows it (`confirmInline`). */
-  function confirmAsk(question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, noLabel?: string) {
-    return confirmInline({ question, yes: yesLabel, no: noLabel, onYes: yes, onNo: no, hidden: true });
+  function confirmAsk(question: string | HTMLElement, yesLabel: string, yes: () => void, no: () => void, options: { icon?: string; shown?: boolean } = {}) {
+    return confirmInline({ question, yes: yesLabel, yesIcon: options.icon, onYes: yes, onNo: no, hidden: !options.shown });
   }
 
   /** A line of a window: an icon, a label that follows the language, and the control at the end. */

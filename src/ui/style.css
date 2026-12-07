@@ -504,11 +504,34 @@ h1:focus { outline: none; }
 .menu-rule { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--hairline); }
 .menu-row { display: grid; }
 .menu-row > * { grid-area: 1 / 1; min-width: 0; }
+/* The one question before an action that cannot be undone (`confirmInline`): a thin wash with a warning mark, the
+   question, one filled button with the action's verb and icon, and a small cross for Cancel. A press outside or Escape
+   answers it too. Danger is red, a safe question (an export) is teal. */
+.confirm-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  margin-inline-start: auto;
+  padding: 5px 5px 5px 10px;
+  border: 1px solid var(--warning-border);
+  border-radius: 10px;
+  background: var(--warning-panel);
+  animation: view-in var(--motion-fade-in) var(--selection-easing);
+}
+.confirm-inline[data-tone="primary"] { border-color: var(--attention); background: var(--choice-wash); }
+.confirm-text { display: flex; flex: 1 1 16em; align-items: flex-start; gap: 7px; min-width: 0; }
+.confirm-text > .lucide { flex: none; width: 15px; height: 15px; margin-block-start: 1px; color: var(--warning); }
+.confirm-inline[data-tone="primary"] .confirm-text > .lucide { color: var(--accent-em); }
+.confirm-question { flex: 1; min-width: 0; margin: 0; color: var(--text); font-size: var(--text-s); line-height: 1.35; white-space: normal; }
+.confirm-answers { display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto; }
+.confirm-answers > .confirm-yes { height: 28px; padding-inline: 11px; font-size: 13px; }
+.confirm-inline[data-tone="danger"] .confirm-yes { background: var(--warning); color: var(--accent-ink); }
+.confirm-inline[data-tone="danger"] .confirm-yes:hover:enabled { background: color-mix(in srgb, var(--warning) 86%, var(--text)); }
+.confirm-answers .confirm-no { width: 28px; height: 28px; }
 .menu-ask {
   margin-inline-start: 0;
-  padding: 6px 8px;
-  border-radius: var(--radius-m);
-  background: var(--pending-wash);
   opacity: 0;
   visibility: hidden;
   transition: opacity var(--motion-fast) ease, visibility 0s linear var(--motion-fast);
@@ -1088,7 +1111,7 @@ label.settings-title { cursor: pointer; }
 .settings-update-action { display: grid; justify-items: end; align-items: center; }
 /* A question in place of the action keeps the text beside it: it wraps over its two buttons within a fixed width. */
 .settings-update-action > .confirm-inline { max-width: 320px; justify-content: flex-end; margin: 0; }
-.settings-update-action > .confirm-inline .setting-note { flex: 1 1 100%; margin: 0; text-align: end; }
+
 /* Accessibility is a row like the others: its lock is the icon of the row, and its help opens under the row. */
 .settings-permissions { position: relative; }
 .settings-permissions h2 { font-size: 14px; font-weight: 650; }
