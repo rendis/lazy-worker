@@ -74,6 +74,8 @@ pub struct Book {
     last: Option<usize>,
     /// Voices merged since the last `take_merges`, as (from, into) indexes.
     merges: Vec<(usize, usize)>,
+    /// The highest number of a voice id given so far (`v<n>`), here or through `fresh_id`.
+    taken: usize,
 }
 
 /// Which voice, whether it was just made, and which observation it left (for the final pass).
@@ -131,6 +133,12 @@ impl Book {
         index
     }
 
+    /// A voice id that no voice of this meeting has had, for a voice that the diarization of the meeting finds.
+    pub fn fresh_id(&mut self) -> String {
+        self.taken += 1;
+        format!("v{}", self.taken)
+    }
+
     /// Voices that were merged since the last call: (from, into) as ids, for the segments already written.
     pub fn take_merges(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.merges).into_iter().map(|(from, into)| (self.voices[from].id.clone(), self.voices[into].id.clone())).collect()
@@ -150,7 +158,8 @@ impl Book {
             // A short stretch of an unknown sound: the nearest voice speaks it, and the sound does not change that voice.
             Some((index, _)) if speech_ms < ENROLL_MS => (index, false, false),
             _ => {
-                self.voices.push(Voice { id: format!("v{}", self.voices.len() + 1), centroid: unit.clone(), mean: unit.clone(), count: 0.0, speech: 0.0, into: None });
+                let id = self.fresh_id();
+                self.voices.push(Voice { id, centroid: unit.clone(), mean: unit.clone(), count: 0.0, speech: 0.0, into: None });
                 (self.voices.len() - 1, true, true)
             }
         };
@@ -220,6 +229,7 @@ impl Book {
         // The id of a cluster: the live voice with most speech in it, so a name given during the meeting stays.
         let mut labels: Vec<String> = vec![String::new(); clusters.len()];
         let mut taken: Vec<usize> = Vec::new();
+        let mut extra = 0;
         let mut order: Vec<usize> = (0..clusters.len()).collect();
         order.sort_by(|a, b| clusters[*b].members.len().cmp(&clusters[*a].members.len()));
         for &at in &order {
@@ -238,7 +248,10 @@ impl Book {
                     taken.push(voice);
                     self.voices[voice].id.clone()
                 }
-                None => format!("v{}", self.voices.len() + 1 + labels.iter().filter(|l| !l.is_empty()).count()),
+                None => {
+                    extra += 1;
+                    format!("v{}", self.taken + extra)
+                }
             };
         }
         // Where each measured sound ended up, by the voice it joined live and by its place in the original list.

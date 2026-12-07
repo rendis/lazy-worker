@@ -22,7 +22,7 @@
 //! descriptor that it hands to the helper (`open`), and a file that does not match is deleted.
 
 use super::model::{Fit, ModelKind, ModelState, ModelStatus, Models, LOCAL_BYTES};
-use crate::platform::{meeting_screen::ScreenModels, Code, ModelFiles};
+use crate::platform::{meeting_screen::ScreenModels, Code, ModelFiles, SpeakerModels};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
@@ -178,13 +178,41 @@ pub const SCREEN_FACES: Item = Item {
 };
 
 pub const SCREEN_FILES: [&Item; 3] = [&SCREEN_VISION, &SCREEN_PROJECTOR, &SCREEN_FACES];
+/// The models of who speaks when (`platform::Speakers`): FluidAudio's offline diarization as Core ML models, pyannote
+/// community-1 segmentation, a filter bank, WeSpeaker ResNet34 and PLDA, from the commit that FluidAudio v0.18.5 reads.
+/// They are files of the folders that Core ML compiled, in the order of `meetings_wire::speakers::MODEL_FILES`.
+/// Read 2026-12-07.
+pub const SPEAKER_MODELS: [Item; 21] = [
+    Item { file: "speakers/Segmentation.mlmodelc/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/coremldata.bin", sha256: "ea51481b8bd3e496ad3cf16f066ddaa37f20e8772eaac76b3393c28de20e06bc", size: 812, archive: None },
+    Item { file: "speakers/Segmentation.mlmodelc/metadata.json", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/metadata.json", sha256: "88dbf0b07208fe142e1729c2b4c974ad3599fcb2ae5d5f18fce782b225384124", size: 3410, archive: None },
+    Item { file: "speakers/Segmentation.mlmodelc/model.mil", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/model.mil", sha256: "d37e4ce30b406a6b34f765f769b9baed3178cc0c2b2e299c641daa43a052dd3f", size: 43063, archive: None },
+    Item { file: "speakers/Segmentation.mlmodelc/weights/weight.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/weights/weight.bin", sha256: "c3189a64946c75bc24fcb98afe89ad78c52bdbadfdf65e857fb1b81e2cc9fbb2", size: 5959360, archive: None },
+    Item { file: "speakers/Segmentation.mlmodelc/analytics/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Segmentation.mlmodelc/analytics/coremldata.bin", sha256: "64265f8e7ad41a5f68d630c15288c2499cca5892ad49e20096819cdeac004cdb", size: 243, archive: None },
+    Item { file: "speakers/FBank.mlmodelc/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/FBank.mlmodelc/coremldata.bin", sha256: "57ac436bb0671cbb5527a339134d695f752eb77f7a18966b93c6835335595759", size: 853, archive: None },
+    Item { file: "speakers/FBank.mlmodelc/metadata.json", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/FBank.mlmodelc/metadata.json", sha256: "2623785f5d186893b82d01e84aa33a7704ef763c3309e02055f22dc9d871ce9a", size: 3409, archive: None },
+    Item { file: "speakers/FBank.mlmodelc/model.mil", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/FBank.mlmodelc/model.mil", sha256: "27aaeb21569e81bdbe2eef87789f50a37cfea800039bd134448a9417de2f30ed", size: 15667, archive: None },
+    Item { file: "speakers/FBank.mlmodelc/weights/weight.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/FBank.mlmodelc/weights/weight.bin", sha256: "9e83fdd3ea78064b078069e4d9141603c61c47a27fd19e7e3142ff7476f8db36", size: 1776896, archive: None },
+    Item { file: "speakers/FBank.mlmodelc/analytics/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/FBank.mlmodelc/analytics/coremldata.bin", sha256: "0e8bd3a8b82ac123580989f490e4d9245127c535857630b543311268accc3f0a", size: 243, archive: None },
+    Item { file: "speakers/Embedding.mlmodelc/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Embedding.mlmodelc/coremldata.bin", sha256: "4a705bac27d151d9642f37609296042a15602a42253039e0921dc9e75da7e004", size: 704, archive: None },
+    Item { file: "speakers/Embedding.mlmodelc/metadata.json", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Embedding.mlmodelc/metadata.json", sha256: "1854371eb6b438fb8aeac96afb45c999af7902581c06afdfcd7ff3cb1ce66be5", size: 2818, archive: None },
+    Item { file: "speakers/Embedding.mlmodelc/model.mil", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Embedding.mlmodelc/model.mil", sha256: "22fa958aef72a561c21f874a07cbdcd30fdf40ee961c0bc2fb67c119273b46d3", size: 78432, archive: None },
+    Item { file: "speakers/Embedding.mlmodelc/weights/weight.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Embedding.mlmodelc/weights/weight.bin", sha256: "99356b2985b8d43880a657024d941d450b38820451ccff903f76ed4e52d1868b", size: 13412288, archive: None },
+    Item { file: "speakers/Embedding.mlmodelc/analytics/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/Embedding.mlmodelc/analytics/coremldata.bin", sha256: "8d6706436639b53830b4dbe8aaf9c9a843f7f582d63e16f3cb8bb7c6ccd58682", size: 243, archive: None },
+    Item { file: "speakers/PldaRho.mlmodelc/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/PldaRho.mlmodelc/coremldata.bin", sha256: "4d9741477f721c79b09fcdfe455110c4b7d4272e2de3496bf1729d966d3ee418", size: 763, archive: None },
+    Item { file: "speakers/PldaRho.mlmodelc/metadata.json", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/PldaRho.mlmodelc/metadata.json", sha256: "b314cf25a93e46b4076883a6f5a2f8848b73c3851bd9d36074d067f35a1c7945", size: 2749, archive: None },
+    Item { file: "speakers/PldaRho.mlmodelc/model.mil", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/PldaRho.mlmodelc/model.mil", sha256: "83aee2e5310d19b5f202aea97d07a0e12102556d1b32ef3ed08b36f7f9725041", size: 7613, archive: None },
+    Item { file: "speakers/PldaRho.mlmodelc/weights/weight.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/PldaRho.mlmodelc/weights/weight.bin", sha256: "80f7d229202636d372428c90596f11a91545f07da77259f07153aaf225914a36", size: 200192, archive: None },
+    Item { file: "speakers/PldaRho.mlmodelc/analytics/coremldata.bin", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/PldaRho.mlmodelc/analytics/coremldata.bin", sha256: "8940ea6044dbcbefa22da8cc41e0b485e1fb5ed89aecaf37c6e0c483a97ddcd7", size: 243, archive: None },
+    Item { file: "speakers/plda-parameters.json", url: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/df2625ac79a7ac6b65ad868fee6d80f320da4232/plda-parameters.json", sha256: "38ee28d4269c076cef254ee760bbd811f0738a92e0f01f9699ad372828c5de8f", size: 89416, archive: None },
+];
+pub const SPEAKERS: [&Item; 21] = [&SPEAKER_MODELS[0], &SPEAKER_MODELS[1], &SPEAKER_MODELS[2], &SPEAKER_MODELS[3], &SPEAKER_MODELS[4], &SPEAKER_MODELS[5], &SPEAKER_MODELS[6], &SPEAKER_MODELS[7], &SPEAKER_MODELS[8], &SPEAKER_MODELS[9], &SPEAKER_MODELS[10], &SPEAKER_MODELS[11], &SPEAKER_MODELS[12], &SPEAKER_MODELS[13], &SPEAKER_MODELS[14], &SPEAKER_MODELS[15], &SPEAKER_MODELS[16], &SPEAKER_MODELS[17], &SPEAKER_MODELS[18], &SPEAKER_MODELS[19], &SPEAKER_MODELS[20]];
 
-/// The names of the models behind each row, one source for every place that shows them. Voices stand for the three
-/// files of `VOICES`.
+/// The names of the models behind each row, one source for every place that shows them. Voices stand for the files of
+/// `VOICES` and `SPEAKERS`.
 pub fn name(kind: ModelKind) -> &'static str {
     match kind {
         ModelKind::Transcription => "Whisper large-v3 turbo",
-        ModelKind::Voices => "pyannote 3.0 · WeSpeaker ResNet34 · Silero VAD",
+        ModelKind::Voices => "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD",
         ModelKind::Local => "Gemma 4 E4B",
         ModelKind::Embedding => "EmbeddingGemma 300M",
         ModelKind::Screens => "Qwen3-VL 4B · YuNet",
@@ -194,7 +222,7 @@ pub fn name(kind: ModelKind) -> &'static str {
 fn items(kind: ModelKind) -> &'static [&'static Item] {
     match kind {
         ModelKind::Transcription => &TRANSCRIPTION,
-        ModelKind::Voices => &VOICES,
+        ModelKind::Voices => &VOICE_FILES,
         ModelKind::Local => &LOCAL_FILES,
         ModelKind::Embedding => &EMBEDDING_FILES,
         ModelKind::Screens => &SCREEN_FILES,
@@ -204,6 +232,8 @@ fn items(kind: ModelKind) -> &'static [&'static Item] {
 /// What "Transcription" and "Voices" in the settings stand for. The helper takes the four files in this order: Whisper, then the voices.
 pub const TRANSCRIPTION: [&Item; 1] = [&SPEECH];
 pub const VOICES: [&Item; 3] = [&VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY];
+/// Every file of the Voices row: the voices of the transcriber, then the speakers of the meeting.
+const VOICE_FILES: [&Item; 24] = [&VOICE_SEGMENTATION, &VOICE_EMBEDDING, &VOICE_ACTIVITY, &SPEAKER_MODELS[0], &SPEAKER_MODELS[1], &SPEAKER_MODELS[2], &SPEAKER_MODELS[3], &SPEAKER_MODELS[4], &SPEAKER_MODELS[5], &SPEAKER_MODELS[6], &SPEAKER_MODELS[7], &SPEAKER_MODELS[8], &SPEAKER_MODELS[9], &SPEAKER_MODELS[10], &SPEAKER_MODELS[11], &SPEAKER_MODELS[12], &SPEAKER_MODELS[13], &SPEAKER_MODELS[14], &SPEAKER_MODELS[15], &SPEAKER_MODELS[16], &SPEAKER_MODELS[17], &SPEAKER_MODELS[18], &SPEAKER_MODELS[19], &SPEAKER_MODELS[20]];
 
 /// What a download moves over the network: the archive when there is one.
 fn transfer_size(item: &Item) -> u64 {
@@ -489,6 +519,12 @@ impl ModelStore {
         }
     }
 
+    /// Opens the files of who speaks when for their helper, each checked against its hash through the same descriptor. A
+    /// wrong file is deleted. `MISSING` when a file is not there: the meeting then keeps the voices of the transcriber.
+    pub fn open_speakers(&self) -> Result<SpeakerModels, Code> {
+        Ok(SpeakerModels { files: SPEAKERS.iter().map(|item| self.open_checked(item)).collect::<Result<_, _>>()? })
+    }
+
     /// Opens the model of the local engine for the helper, after checking it against its hash through the same
     /// descriptor. A wrong file is deleted.
     pub fn open_local(&self) -> Result<File, Code> {
@@ -746,7 +782,11 @@ mod tests {
             assert!(item.url.starts_with("https://"));
         }
         assert_eq!(total(ModelKind::Transcription), 1_624_555_275);
-        assert_eq!(total(ModelKind::Voices), 6_958_444 + 26_530_550 + 643_854);
+        assert_eq!(total(ModelKind::Voices), 6_958_444 + 26_530_550 + 643_854 + SPEAKERS.iter().map(|item| item.size).sum::<u64>());
+        for (item, file) in SPEAKERS.iter().zip(meetings_wire::speakers::MODEL_FILES) {
+            assert_eq!(item.file.strip_prefix("speakers/"), Some(file), "the helper takes the files in this order");
+            assert!(item.url.ends_with(file));
+        }
     }
 
     fn folder(name: &str) -> PathBuf {
@@ -1001,7 +1041,7 @@ mod tests {
         let dir = folder("finished");
         let store = ModelStore::new(dir.clone());
         // Every file of the voices is there with its pinned size, so the download fetches nothing and ends at once.
-        for item in VOICES {
+        for item in VOICE_FILES {
             let path = store.path(item);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             File::create(&path).unwrap().set_len(item.size).unwrap();

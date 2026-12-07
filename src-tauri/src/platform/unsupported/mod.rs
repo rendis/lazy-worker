@@ -39,6 +39,7 @@ pub fn system() -> System {
         floating_window: Arc::new(Unsupported),
         screen_cover: Arc::new(Unsupported),
         transcriber: transcriber(),
+        speakers: Arc::new(Unsupported),
         language_model: language_model(),
         verification: verification(),
         session_activity: session_activity(),
@@ -409,6 +410,12 @@ impl MeetingAudio for Unsupported {
 
 impl MeetingScreen for Unsupported {
     fn open(&self, _: Option<crate::platform::meeting_screen::ScreenModels>) -> Result<Box<dyn ScreenSession>, Code> {
+        Err(UNSUPPORTED)
+    }
+}
+
+impl Speakers for Unsupported {
+    fn open(&self, _: SpeakerModels) -> Result<Box<dyn Diarizing>, Code> {
         Err(UNSUPPORTED)
     }
 }

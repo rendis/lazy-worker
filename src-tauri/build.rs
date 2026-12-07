@@ -26,6 +26,10 @@ fn main() {
         "src/platform/macos/llm/helper/build.rs",
         "src/platform/macos/llm/helper/Info.plist",
         "src/platform/macos/llm/helper/sandbox.entitlements",
+        "src/platform/macos/speakers/helper/Sources",
+        "src/platform/macos/speakers/helper/Package.swift",
+        "src/platform/macos/speakers/helper/Info.plist",
+        "src/platform/macos/speakers/helper/sandbox.entitlements",
         "helpers/wire/src",
         "helpers/wire/Cargo.toml",
     ] {
@@ -104,6 +108,7 @@ fn main() {
             variable: "MEETINGS_LLM_HELPER",
             archive: None,
         }, &target, &binaries, apple_silicon);
+        speakers_helper(&target, &binaries, apple_silicon);
     }
 
     // App commands are allowed per window through capabilities, not for every window.
@@ -192,6 +197,117 @@ fn pinned_archive(folder: &str, archive: &Archive) -> PathBuf {
         fs::write(&marker, archive.sha256).expect("Could not write the marker");
     }
     fs::canonicalize(dir).expect("The archive folder is not there")
+}
+
+/// FluidAudio, the Swift package of the speakers helper: a release tag and the commit it must point at. git checks the
+/// commit, so the source is the one that was read. Its manifest names one prebuilt binary (the NeMo text engine, which
+/// the `Diarizer` trait leaves out but SwiftPM still fetches, and SwiftPM's download stalls on this machine): curl
+/// downloads it, the checksum that the manifest itself gives checks it, and the manifest is pointed at the local copy.
+struct SwiftPackage {
+    url: &'static str,
+    tag: &'static str,
+    commit: &'static str,
+    binary_url: &'static str,
+    binary_sha256: &'static str,
+    binary_name: &'static str,
+}
+
+const FLUIDAUDIO: SwiftPackage = SwiftPackage {
+    url: "https://github.com/FluidInference/FluidAudio.git",
+    tag: "v0.18.5",
+    commit: "84f3724aa6fd7b53cb90360270acdf0276665fb4",
+    binary_url: "https://github.com/FluidInference/text-processing-rs/releases/download/v0.3.4/NemoTextProcessing.xcframework.zip",
+    binary_sha256: "fdfebc5ce0938624435aa217d5425394f0b946cc0dd47bd01b66917e671be851",
+    binary_name: "NemoTextProcessing.xcframework",
+};
+
+/// Puts FluidAudio at its pinned commit in `<folder>/.build/vendor/FluidAudio`, ready for a build that fetches nothing.
+fn vendor_swift_package(folder: &str, package: &SwiftPackage) {
+    let vendor = Path::new(folder).join(".build/vendor");
+    let target = vendor.join("FluidAudio");
+    let marker = vendor.join("FluidAudio.pinned");
+    if fs::read_to_string(&marker).ok().as_deref().map(str::trim) == Some(package.commit) && target.is_dir() {
+        return;
+    }
+    let _ = fs::remove_dir_all(&target);
+    let _ = fs::remove_file(&marker);
+    fs::create_dir_all(&vendor).expect("Could not create the vendor folder");
+    let status = Command::new("git")
+        .args(["clone", "--quiet", "--depth", "1", "--branch", package.tag, "--config", "advice.detachedHead=false", package.url])
+        .arg(&target)
+        .status()
+        .expect("Could not run git");
+    assert!(status.success(), "Could not fetch {} {}", package.url, package.tag);
+    let head = Command::new("git").arg("-C").arg(&target).args(["rev-parse", "HEAD"]).output().expect("Could not run git");
+    let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+    if head != package.commit {
+        let _ = fs::remove_dir_all(&target);
+        panic!("{} {} is at {head}, not the pinned {}. It is not built.", package.url, package.tag, package.commit);
+    }
+    let zip = vendor.join(format!("{}.zip", package.binary_name));
+    if sha256(&zip).as_deref() != Some(package.binary_sha256) {
+        let status = Command::new("curl")
+            .args(["--proto", "=https", "--tlsv1.2", "--fail", "--location", "--silent", "--show-error", "--retry", "3", "--output"])
+            .arg(&zip)
+            .arg(package.binary_url)
+            .status()
+            .expect("Could not run curl");
+        assert!(status.success(), "Could not download {}", package.binary_url);
+        if sha256(&zip).as_deref() != Some(package.binary_sha256) {
+            let _ = fs::remove_file(&zip);
+            panic!("{} does not match the checksum of its manifest. It is not used.", package.binary_url);
+        }
+    }
+    let status = Command::new("ditto").args(["-x", "-k"]).arg(&zip).arg(&target).status().expect("Could not run ditto");
+    assert!(status.success(), "Could not unpack {}", package.binary_name);
+    // Each manifest names the binary by its address and checksum; the local copy takes their place.
+    for manifest in ["Package.swift", "Package@swift-6.2.swift"] {
+        let path = target.join(manifest);
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let at = text.find(package.binary_url).unwrap_or_else(|| panic!("{manifest} of FluidAudio no longer names {}", package.binary_url));
+        let start = text[..at].rfind("url:").expect("The binary target has no url");
+        let checksum = text[at..].find(package.binary_sha256).map(|offset| at + offset + package.binary_sha256.len() + 1).expect("The binary target has another checksum");
+        let patched = format!("{}path: \"{}\"{}", &text[..start], package.binary_name, &text[checksum..]);
+        fs::write(&path, patched).expect("Could not point the manifest at the local binary");
+    }
+    fs::write(&marker, package.commit).expect("Could not write the marker");
+}
+
+/// The speakers helper (`src/platform/macos/speakers/helper`): a Swift program on FluidAudio, built by SwiftPM from the
+/// vendored package and signed with the sandbox as the other Meetings helpers are. Intel gets a stub.
+fn speakers_helper(target: &str, binaries: &Path, apple_silicon: bool) {
+    let folder = "src/platform/macos/speakers/helper";
+    let program = "meetings-speakers";
+    let helper = binaries.join(format!("{program}-{target}"));
+    if apple_silicon {
+        vendor_swift_package(folder, &FLUIDAUDIO);
+        let mut swift = Command::new("xcrun");
+        swift.args(["swift", "build", "-c", "release", "--arch", "arm64", "--package-path", folder]);
+        for name in ["MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "RUSTFLAGS", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS"] {
+            swift.env_remove(name);
+        }
+        assert!(swift.status().expect("Could not run swift build").success(), "Could not build the speakers helper");
+        fs::copy(format!("{folder}/.build/release/{program}"), &helper).expect("Could not copy the speakers helper");
+        let status = Command::new("codesign")
+            .args(["--force", "--sign", "-", "-i", "com.rendis.lazyworker.speakers.dev", "--entitlements"])
+            .arg(format!("{folder}/sandbox.entitlements"))
+            .arg(&helper)
+            .status()
+            .expect("Could not run codesign");
+        assert!(status.success(), "Could not sign the speakers helper");
+    } else {
+        let mut compiler = Command::new("cc")
+            .args(["-x", "c", "-arch", "x86_64", "-mmacosx-version-min=14.2", "-", "-o"])
+            .arg(&helper)
+            .arg(format!("-Wl,-sectcreate,__TEXT,__info_plist,{folder}/Info.plist"))
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("Could not run cc");
+        std::io::Write::write_all(compiler.stdin.as_mut().expect("cc input"), b"int main(void) { return 1; }\n").expect("Could not write the stub");
+        assert!(compiler.wait().expect("cc").success(), "Could not build the speakers helper stub");
+    }
+    let absolute = fs::canonicalize(&helper).expect("The speakers helper is not there");
+    println!("cargo:rustc-env=MEETINGS_SPEAKERS_HELPER={}", absolute.display());
 }
 
 fn sandboxed_helper(spec: &Helper, target: &str, binaries: &Path, apple_silicon: bool) {

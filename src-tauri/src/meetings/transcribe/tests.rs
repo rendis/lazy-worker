@@ -434,3 +434,65 @@ fn on_the_microphone_the_person_is_you_unless_a_long_voice_is_clearly_someone_el
     let call = Heard { phrases: vec![phrase(0, 2000, "Alguien habla en la llamada", Some(3))], voices: vec![sounding(3, 0.6, 6000)] };
     assert_ne!(ledger.segments(Speaker::Others, &chunk(30_000, 5), call)[0].speaker.as_deref(), Some(YOU));
 }
+
+/// Waits until `done` is true, at most `WAIT_BOUND`.
+fn until(done: impl Fn() -> bool) {
+    let started = std::time::Instant::now();
+    while !done() {
+        assert!(started.elapsed() < crate::test_support::WAIT_BOUND, "waited too long");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Two people who sound alike to the voices of one chunk, taking turns: the diarization of the meeting tells them
+/// apart, live after its first run and in the final transcript.
+#[test]
+fn the_diarization_of_the_meeting_tells_apart_voices_that_one_chunk_cannot() {
+    let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 1500, "una frase de la reunión", Some(0))], voices: vec![voice(0, 2)] }, null_files());
+    // Turn k runs from k * 4.5 s for 3 s, by person k % 2.
+    let turns = |heard_ms: u64| -> Vec<crate::platform::Turn> {
+        (0..40u64).map(|k| crate::platform::Turn { start_ms: k * 4500, end_ms: k * 4500 + 3000, speaker: (k % 2) as u32 }).filter(|turn| turn.start_ms < heard_ms).collect()
+    };
+    let speakers = Arc::new(fake::Speakers::answering(turns));
+    let refreshed = speakers.refreshed.clone();
+    f.transcription.set_speakers(speakers, Arc::new(|| Ok(crate::platform::SpeakerModels { files: Vec::new() })));
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    for k in 0..12u64 {
+        talk(&sink, Speaker::Others, k * 4500, 3.0, 1.5);
+        if k == 7 {
+            // 36 s of the channel: the first diarization runs before the rest of the meeting comes.
+            until(|| !refreshed.lock().unwrap().is_empty());
+        }
+    }
+    sink.send(Signal::Ended { at_ms: 12 * 4500 }).unwrap();
+    until(|| f.events.lock().unwrap().iter().any(|event| matches!(event, Event::State { state: "done", .. })));
+    let mut segments = f.vault.read(&id).unwrap().segments;
+    segments.sort_by_key(|s| s.start_ms);
+    assert_eq!(segments.len(), 12);
+    let label = |k: usize| segments[k].speaker.clone().unwrap();
+    for k in 0..12 {
+        assert_eq!(label(k), label(k % 2), "phrase {k} is said by person {}", k % 2);
+    }
+    assert_ne!(label(0), label(1), "two people, two voices");
+    assert!(refreshed.lock().unwrap().len() >= 2, "a live run and the final one: {:?}", refreshed.lock().unwrap());
+    let prints = f.vault.voiceprints(Some(&id)).unwrap();
+    assert!(prints.iter().any(|p| p.id == label(0)) && prints.iter().any(|p| p.id == label(1)));
+}
+
+/// A device without the speaker models keeps the voices of the transcriber, as before.
+#[test]
+fn without_the_speaker_models_the_voices_of_the_transcriber_decide() {
+    let f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 1500, "una frase de la reunión", Some(0))], voices: vec![voice(0, 2)] }, null_files());
+    f.transcription.set_speakers(Arc::new(fake::Speakers::default()), Arc::new(|| Err("meetingsModelsMissing")));
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id);
+    for k in 0..4u64 {
+        talk(&sink, Speaker::Others, k * 4500, 3.0, 1.5);
+    }
+    sink.send(Signal::Ended { at_ms: 4 * 4500 }).unwrap();
+    until(|| f.events.lock().unwrap().iter().any(|event| matches!(event, Event::State { state: "done", .. })));
+    let labels: std::collections::BTreeSet<String> = f.vault.read(&id).unwrap().segments.iter().filter_map(|s| s.speaker.clone()).collect();
+    assert_eq!(labels.into_iter().collect::<Vec<_>>(), vec!["v1"]);
+    assert!(f.warnings.lock().unwrap().is_empty(), "missing speaker models are no warning");
+}

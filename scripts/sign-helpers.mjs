@@ -47,6 +47,12 @@ export const meetingHelpers = [
     entitlements: "src-tauri/src/platform/macos/llm/helper/sandbox.entitlements",
     allowed: ["com.apple.security.app-sandbox"],
   },
+  {
+    name: "meetings-speakers",
+    identifier: "com.rendis.lazyworker.speakers",
+    entitlements: "src-tauri/src/platform/macos/speakers/helper/sandbox.entitlements",
+    allowed: ["com.apple.security.app-sandbox"],
+  },
 ];
 
 function sign(target, identity, extra) {
