@@ -262,6 +262,19 @@ fn a_recording_starts_with_detection_off_and_ends_when_the_helper_ends() {
 }
 
 #[test]
+fn the_lid_note_goes_once_the_recording_hears_another_microphone() {
+    // At the start the route is the default input, the built-in one under a closed lid; then the recording opens the
+    // input of the meeting program (an iPhone), and the note is no longer true.
+    let cut = Route { headphones: false, lid_closed: true, built_in_microphone: true };
+    let phone = Route { built_in_microphone: false, ..cut };
+    let audio = fake::MeetingAudio::scripted(vec![Message::Event(Event::Route(cut)), Message::Event(Event::Route(phone))]);
+    let fixture = fixture(audio, Settings::default());
+    fixture.recorder.start(Source::Everything, None).unwrap();
+    wait_for("the note", || fixture.host.warnings.lock().unwrap().contains(&WARN_MICROPHONE_CUT));
+    wait_for("the note to go", || fixture.recorder.recording().is_some_and(|recording| recording.warning.is_none()));
+}
+
+#[test]
 fn a_second_recording_is_refused_and_a_pause_keeps_the_meeting_open() {
     let fixture = fixture(fake::MeetingAudio::default(), Settings::default());
     fixture.recorder.start(Source::Everything, None).unwrap();

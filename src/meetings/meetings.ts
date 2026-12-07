@@ -993,7 +993,7 @@ export function mountMeetings(host: Host) {
     gearTip.dataset.tip = words;
     setAttribute(backButton, "aria-label", t("meetingsSettingsBack"));
     back.dataset.tip = t("meetingsSettingsBack");
-    backButton.tabIndex = open ? 0 : -1;
+    backButton.tabIndex = open || liveWords !== null ? 0 : -1;
     // The crumb grows to its own width and back, so the motion is even and the help icon after it glides.
     crumb.style.setProperty("--crumb-width", `${crumb.scrollWidth}px`);
     heading.toggleAttribute("data-subview", open);
@@ -1033,6 +1033,17 @@ export function mountMeetings(host: Host) {
     swapText(title, recording ? liveWords!.title : t(titleKey));
     swapText(description, recording ? liveWords!.source : t(settingsOpen ? "meetingsSettingsDescription" : "meetingsDescription"));
     heading.toggleAttribute("data-live", recording);
+    // The live view is a place in Meetings too: its chevron leads back to the library while the recording goes on.
+    heading.toggleAttribute("data-back", recording);
+    backButton.tabIndex = settingsOpen || recording ? 0 : -1;
+    const backWords = t(recording ? "meetingsLiveBack" : "meetingsSettingsBack");
+    setAttribute(backButton, "aria-label", backWords);
+    back.dataset.tip = backWords;
+  }
+  /** Leaves the meeting that runs for the library, and keeps it in sight in the floating window. */
+  function leaveLive(): void {
+    library.leaveLive();
+    live.float().catch(() => {});
   }
   function openSettings(open: boolean): void {
     tabs.select(open ? "settings" : "library");
@@ -1049,7 +1060,10 @@ export function mountMeetings(host: Host) {
       if (meetingsView.hidden && settingsOpen) tabs.select("library");
     }).observe(meetingsView, { attributes: true, attributeFilter: ["hidden"] });
   }
-  backButton.addEventListener("click", () => openSettings(false));
+  backButton.addEventListener("click", () => {
+    if (settingsOpen) openSettings(false);
+    else if (liveWords !== null) leaveLive();
+  });
   title.addEventListener("click", () => { if (settingsOpen) openSettings(false); });
   // Escape leads back, unless a window, a list, or a field uses it first (they stop it or hold the focus).
   document.addEventListener("keydown", event => {
