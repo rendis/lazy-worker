@@ -376,6 +376,16 @@ impl Screens {
                 current.layout = None;
                 self.publish(&current.meeting, Status::Searching);
             }
+            // The call window of the program: the recording ends with it (`Recorder::call_window`), and its name is the
+            // meeting's title to propose.
+            Message::Event(ScreenEvent::Call { open, title }) => {
+                self.recorder.call_window(&current.meeting, open);
+                if let Some(title) = title {
+                    if self.vault.name_from_window(&current.meeting, &title).unwrap_or(false) {
+                        self.recorder.host().changed();
+                    }
+                }
+            }
             // `run` ends the session on a denial, so it never gets here.
             Message::Event(ScreenEvent::Denied) => {}
             Message::Event(ScreenEvent::Dropped(frame)) => {

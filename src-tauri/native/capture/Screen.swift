@@ -17,7 +17,7 @@
 //   {"cmd":"screen","frame":N,"x":..,"y":..,"w":..,"h":..}             the face gate on the cut of frame N: the cut goes to the app as kind 7
 //   {"cmd":"stop"}  {"cmd":"quit"}
 // Helper to app:
-//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"denied"|"failed"|"dropped"(frame), "analysis"(frame, answer: {shared, people, box} or none), "faces"(frame, scores or none)}. "dropped" answers a
+//   kind 2: {"event":"ready"|"window"(layout)|"nowindow"|"call"(open, title or none)|"denied"|"failed"|"dropped"(frame), "analysis"(frame, answer: {shared, people, box} or none), "faces"(frame, scores or none)}. "dropped" answers a
 //           `keep` that sends no picture, so the app does not wait for it.
 //   kind 5: a small frame (like a picture, at most thumbWidth wide), sent for each frame that changed, to be hashed.
 //   kind 3: a look (JSON) of a reading for a name (frame 0): frame, layout, w, h, faces, tiles, texts [{t, r}], highlight. Rectangles are
@@ -219,6 +219,12 @@ final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
+/// Whether a call window of a program is open, and the name of the meeting, as the app was last told.
+struct CallState: Equatable {
+    let open: Bool
+    let title: String?
+}
+
 /// The watcher: finds the window, streams it while it changes, describes frames, cuts what the app asks, reads names.
 final class ScreenWatcher {
     private let work = DispatchQueue(label: "screen.work")
@@ -239,6 +245,8 @@ final class ScreenWatcher {
     /// newest frame replaces `held` while the model works.
     private var pinned: (number: UInt64, image: CGImage)?
     private var listFailed = false
+    /// Said again to each new watch, since the app forgets it with the session.
+    private var call: CallState?
 
     func watch(bundles: [String], browsers: [String], pictures: Bool) {
         work.async {
@@ -246,6 +254,7 @@ final class ScreenWatcher {
             self.bundles = bundles
             self.browsers = Set(browsers)
             self.pictures = pictures
+            self.call = nil
             guard CGPreflightScreenCaptureAccess() else {
                 // Ask once (the system's own prompt), and say so: nothing is read until the person allows it.
                 if !self.asked { self.asked = true; _ = CGRequestScreenCaptureAccess() }
@@ -283,7 +292,8 @@ final class ScreenWatcher {
     /// Looks for the window of the meeting, and follows it when it changes.
     private func refresh() {
         guard running else { return }
-        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
+        // Every window, the ones off screen too: a call window that is minimized or in another space is still open.
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
             self.work.async {
                 guard self.running else { return }
                 // A refusal is not "no window": say so (once), and look again.
@@ -295,6 +305,16 @@ final class ScreenWatcher {
                     return
                 }
                 self.listFailed = false
+                let ours = content.windows.filter { window in
+                    window.windowLayer == 0 && window.frame.width >= 300 && window.frame.height >= 200 && window.owningApplication.map { app in
+                        self.bundles.contains { app.bundleIdentifier == $0 || app.bundleIdentifier.hasPrefix($0 + ".") }
+                    } == true
+                }
+                let calls = ours.compactMap { window -> (SCWindow, String)? in
+                    let bundle = window.owningApplication?.bundleIdentifier ?? ""
+                    guard isCallProgram(bundle: bundle, browsers: self.browsers) else { return nil }
+                    return classifyWindow(bundle: bundle, title: window.title ?? "", width: window.frame.width, height: window.frame.height, browsers: self.browsers).map { (window, $0) }
+                }
                 let candidates = content.windows.filter { window in
                     window.windowLayer == 0 && window.isOnScreen && onDisplay(frame: window.frame, onScreen: window.isOnScreen, displays: content.displays.map { $0.frame }) && window.frame.width >= 300 && window.frame.height >= 200 && window.owningApplication.map { app in
                         self.bundles.contains { app.bundleIdentifier == $0 || app.bundleIdentifier.hasPrefix($0 + ".") }
@@ -302,6 +322,14 @@ final class ScreenWatcher {
                 }
                 let found = candidates.compactMap { window in classifyWindow(bundle: window.owningApplication?.bundleIdentifier ?? "", title: window.title ?? "", width: window.frame.width, height: window.frame.height, browsers: self.browsers).map { (window, $0) } }
                     .max { $0.0.frame.width * $0.0.frame.height < $1.0.frame.width * $1.0.frame.height }
+                let named = (calls.first ?? found).flatMap { meetingName(layout: $0.1, title: $0.0.title ?? "") }
+                let call = CallState(open: !calls.isEmpty, title: named)
+                if call != self.call {
+                    self.call = call
+                    var event: [String: Any] = ["event": "call", "open": call.open]
+                    if let title = call.title { event["title"] = title }
+                    wire.event(event)
+                }
                 if let found, let window = self.window, found.0.windowID == window.windowID {
                     // The same window: follow it when it was resized, since the picture is scaled to the size the stream
                     // was configured for and the fractions of the app would no longer match the window.

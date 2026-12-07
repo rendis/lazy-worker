@@ -512,10 +512,30 @@ impl Vault {
         let meeting = meeting_of(id)?;
         self.with(|unlocked| {
             let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
-            if !meta.title_auto || meta.suggested_title.as_deref() == Some(title) || title == meta.title {
+            // The name that the call window showed is the meeting's own: a summary does not replace it.
+            if !meta.title_auto || meta.window_title.is_some() || meta.suggested_title.as_deref() == Some(title) || title == meta.title {
                 return Ok(false);
             }
             meta.suggested_title = Some(title.to_owned());
+            unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
+            unlocked.index.insert(meeting, meta);
+            Ok(true)
+        })
+    }
+
+    /// Keeps the name of the meeting that its call window showed, and proposes it as the title while the title is the
+    /// recorder's own. Whether anything changed.
+    pub fn name_from_window(&self, id: &str, name: &str) -> Result<bool, Code> {
+        let meeting = meeting_of(id)?;
+        self.with(|unlocked| {
+            let mut meta = unlocked.index.get(&meeting).ok_or(crate::meetings::NOT_FOUND)?.clone();
+            if meta.window_title.as_deref() == Some(name) {
+                return Ok(false);
+            }
+            meta.window_title = Some(name.to_owned());
+            if meta.title_auto && name != meta.title {
+                meta.suggested_title = Some(name.to_owned());
+            }
             unlocked.container.append(meeting, records::META, &records::encode(&meta))?;
             unlocked.index.insert(meeting, meta);
             Ok(true)

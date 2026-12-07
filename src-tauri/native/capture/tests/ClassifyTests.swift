@@ -56,6 +56,25 @@ import Foundation
             check(classifyWindow(bundle: bundle, title: title, width: w, height: h, browsers: browsers), want, "\(bundle) \"\(title)\" \(Int(w))x\(Int(h))")
         }
         // The ring of the speaker: Teams indigo is Teams only, green is Zoom only, blue is Meet only.
+        let names: [(String, String, String?)] = [
+            ("teams", "Weekly sync | Microsoft Teams", "Weekly sync"),
+            ("teams", "Weekly sync | Microsoft Teams - Google Chrome", "Weekly sync"),
+            ("teams", "Reunión semanal | Microsoft Teams — Mozilla Firefox", "Reunión semanal"),
+            ("teams", "Microsoft Teams", nil),
+            ("teams", "Chat | Microsoft Teams", nil),
+            ("meet", "Meet - Planning Q3 - Google Chrome", "Planning Q3"),
+            ("meet", "Meet – Planning Q3", "Planning Q3"),
+            ("meet", "Meet - abc-defg-hij - Google Chrome", nil),
+            ("meet", "Meet – abc-defg-hij", nil),
+            ("zoom", "Zoom Meeting", nil),
+            ("teams", String(repeating: "a", count: 300) + " | Microsoft Teams", String(repeating: "a", count: meetingNameLimit)),
+            ("teams", "Line\nbreak | Microsoft Teams", "Linebreak"),
+        ]
+        for (layout, title, want) in names {
+            check(meetingName(layout: layout, title: title), want, "name of \(title.prefix(40))")
+        }
+        checkFlag(isCallProgram(bundle: "com.microsoft.teams2", browsers: browsers), true, "Teams is a program")
+        checkFlag(isCallProgram(bundle: "com.google.Chrome.app.abc", browsers: browsers), false, "a page of Chrome is not")
         let hues: [(String, Int, Int, Int, Bool)] = [
             ("teams", 0x5B, 0x5F, 0xC7, true), ("teams", 0x62, 0x64, 0xA7, true), ("teams", 0x7F, 0x85, 0xF5, true),
             ("teams", 0x1A, 0x73, 0xE8, false), ("teams", 0x20, 0xC0, 0x40, false), ("teams", 0x80, 0x80, 0x80, false), ("teams", 0xC0, 0x30, 0x80, false),

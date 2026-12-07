@@ -323,6 +323,7 @@ fn event(payload: &[u8]) -> Option<Event> {
         "ready" => Some(Event::Ready),
         "window" => Some(Event::Window(layout(value["layout"].as_str()?))),
         "nowindow" => Some(Event::NoWindow),
+        "call" => Some(Event::Call { open: value["open"].as_bool()?, title: value["title"].as_str().and_then(meeting_name) }),
         "denied" => Some(Event::Denied),
         "dropped" => Some(Event::Dropped(value["frame"].as_u64()?)),
         "analysis" => {
@@ -338,6 +339,16 @@ fn event(payload: &[u8]) -> Option<Event> {
         "failed" => Some(Event::Failed(FAILED)),
         _ => None,
     }
+}
+
+/// The longest name of a meeting kept from a window title, in characters (the helper sends at most 120).
+const MEETING_NAME_CHARS: usize = 120;
+
+/// The name of a meeting as a window shows it: one line of printable text, bounded, or none.
+fn meeting_name(text: &str) -> Option<String> {
+    let name: String = text.chars().filter(|c| !c.is_control()).take(MEETING_NAME_CHARS).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// A rectangle of four fractions, each clamped to the window. Anything else is no rectangle.
@@ -421,6 +432,9 @@ mod tests {
         bytes.extend(json(r#"{"event":"window","layout":"meet"}"#));
         bytes.extend(json(r#"{"event":"window","layout":"somethingNew"}"#));
         bytes.extend(json(r#"{"event":"nowindow"}"#));
+        bytes.extend(json(r#"{"event":"call","open":true,"title":" Weekly\nsync "}"#));
+        bytes.extend(json(r#"{"event":"call","open":false,"title":""}"#));
+        bytes.extend(json(r#"{"event":"call"}"#));
         bytes.extend(json(r#"{"event":"denied"}"#));
         bytes.extend(json(r#"{"event":"dropped","frame":7}"#));
         bytes.extend(json(r#"{"event":"dropped"}"#));
@@ -434,7 +448,7 @@ mod tests {
         while let Some(Message::Event(event)) = read_message(&mut input).unwrap() {
             events.push(event);
         }
-        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Denied, Event::Dropped(7), Event::Analysis { frame: 4, answer: Some(Analysis { shared: true, people: false, rect: Some(Rect::new(0.1, 0.2, 0.8, 0.7)) }) }, Event::Analysis { frame: 5, answer: None }, Event::Faces { frame: 6, scores: Some(vec![0.9, 1.0]) }, Event::Faces { frame: 7, scores: None }, Event::Failed(FAILED)]);
+        assert_eq!(events, vec![Event::Ready, Event::Window(Layout::Meet), Event::Window(Layout::Other), Event::NoWindow, Event::Call { open: true, title: Some("Weeklysync".into()) }, Event::Call { open: false, title: None }, Event::Denied, Event::Dropped(7), Event::Analysis { frame: 4, answer: Some(Analysis { shared: true, people: false, rect: Some(Rect::new(0.1, 0.2, 0.8, 0.7)) }) }, Event::Analysis { frame: 5, answer: None }, Event::Faces { frame: 6, scores: Some(vec![0.9, 1.0]) }, Event::Faces { frame: 7, scores: None }, Event::Failed(FAILED)]);
     }
 
     #[test]
