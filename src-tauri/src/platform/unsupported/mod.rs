@@ -68,6 +68,10 @@ pub fn documents() -> Arc<dyn Documents> {
 pub fn secrets() -> Arc<dyn SecretStore> {
     Arc::new(Unsupported)
 }
+/// A system without an adapter has no signed releases.
+pub fn released() -> bool {
+    false
+}
 pub fn ssh_server() -> Arc<dyn SshServer> {
     Arc::new(Unsupported)
 }

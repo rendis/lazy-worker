@@ -66,8 +66,16 @@ button { font: inherit; color: inherit; }
 .float[data-leaving] { animation: float-leave 700ms ease-in 2200ms forwards; }
 @keyframes float-leave { to { opacity: 0; } }
 
-.float-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--track); }
-.float-modes .float-button { border-radius: 999px; width: 30px; }
+/* The modes: one ink pill slides under the chosen one (the place of `--mode-index`); a button only brightens its icon
+   under the pointer, so the chosen one never loses its ink. */
+.float-modes { position: relative; display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--track); }
+.float-modes .float-button { z-index: 1; border-radius: 999px; width: 30px; transition: color var(--motion-move, .22s) var(--easing), opacity var(--motion-fast) var(--easing); }
+.float-modes .float-button:hover:enabled, .float-modes .float-button[aria-pressed="true"] { background: transparent; }
+.float-modes .float-button[aria-pressed="true"] { color: var(--choice-ink); }
+.float-mode-pill {
+  position: absolute; top: 2px; left: 2px; width: 30px; height: 28px; border-radius: 999px; background: var(--choice);
+  transform: translateX(calc(var(--mode-index, 0) * 32px)); transition: transform var(--motion-move, .22s) var(--easing);
+}
 .float-actions { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
 
 .float-button {
@@ -146,14 +154,13 @@ button { font: inherit; color: inherit; }
 .float-heading { margin: 0 0 4px; color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .float-heading-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .float-heading-row .float-button { align-self: center; margin-inline-start: auto; }
-.float-heading-row .float-button[data-busy="true"] svg { animation: float-spin 1s linear infinite; }
-@keyframes float-spin { to { transform: rotate(360deg); } }
+.float-heading-row .float-button[data-busy="true"] svg { animation: float-pulse 1.2s ease-in-out infinite; }
 .float-age { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: italic; opacity: .65; }
 .float-scroll { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; padding-bottom: 14px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
 /* "Actualizar resumen" is an icon with its tip, as in the panel: its words never take room from the column. */
 .float-heading-row .float-refresh { opacity: 1; }
 .float-heading-row .float-refresh span { display: none; }
-.float-heading-row .float-refresh[data-busy="true"] svg { animation: float-spin 1s linear infinite; }
+.float-heading-row .float-refresh[data-busy="true"] svg { animation: float-pulse 1.2s ease-in-out infinite; }
 .float-scroll::-webkit-scrollbar { width: 7px; }
 .float-scroll::-webkit-scrollbar-track { background: transparent; }
 .float-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--float-line); }
@@ -174,12 +181,9 @@ button { font: inherit; color: inherit; }
 .float-wave { display: none; align-items: center; gap: 3px; height: 20px; margin-inline-start: auto; transition: opacity var(--motion-fast) var(--easing); }
 .float[data-size="minimal"] .float-wave { display: inline-flex; }
 .float[data-size="minimal"][data-hover] .float-wave { opacity: 0; }
-.float-wave span { width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .7; transform-origin: center; animation: float-wave 1.1s ease-in-out infinite alternate; }
-.float-wave span:nth-child(2n) { animation-delay: -.3s; }
-.float-wave span:nth-child(3n) { animation-delay: -.6s; }
-.float-wave span:nth-child(5n) { animation-delay: -.8s; }
-.float[data-paused="true"] .float-wave span, .float[data-ended="true"] .float-wave span { animation-play-state: paused; transform: scaleY(.18); }
-@keyframes float-wave { from { transform: scaleY(.2); } to { transform: scaleY(1); } }
+/* The bars follow the level of the recording (`drawLevel` sets `--level`): flat in silence, up with a voice. */
+.float-wave span { width: 3px; height: 100%; border-radius: 2px; background: currentColor; opacity: .7; transform-origin: center; transform: scaleY(var(--level, .12)); transition: transform 90ms linear; }
+.float[data-paused="true"] .float-wave span, .float[data-ended="true"] .float-wave span { transform: scaleY(.12); }
 .float-pill-actions { position: absolute; inset-block: 0; inset-inline-end: 8px; display: none; align-items: center; gap: 2px; }
 .float[data-size="minimal"] .float-pill-actions { display: flex; }
 
@@ -189,7 +193,9 @@ button { font: inherit; color: inherit; }
 .float-view { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 11px; border: 0; border-radius: 8px; background: var(--choice); color: var(--choice-ink); font-weight: 650; cursor: pointer; }
 .float-view svg { width: 14px; height: 14px; }
 
-.float-grip { position: absolute; inset-inline-end: 5px; bottom: 5px; width: 12px; height: 12px; opacity: .4; pointer-events: none; background: linear-gradient(135deg, transparent 0 46%, currentColor 46% 54%, transparent 54% 66%, currentColor 66% 74%, transparent 74%); }
+/* The corner resizes the window: a 20 px place with the resize cursor, the two lines drawn in its corner. */
+.float-grip { position: absolute; z-index: 4; inset-inline-end: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; opacity: .4; transition: opacity var(--motion-fast) var(--easing); background: linear-gradient(135deg, transparent 0 46%, currentColor 46% 54%, transparent 54% 66%, currentColor 66% 74%, transparent 74%) right 5px bottom 5px / 12px 12px no-repeat; }
+.float-grip:hover { opacity: .8; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -210,3 +216,7 @@ button { font: inherit; color: inherit; }
 .float-button[data-busy="true"]:not(.float-refresh) { opacity: .5; }
 .float-column[data-column="summary"] { grid-template-rows: auto auto minmax(0, 1fr); }
 .float-column .live-progress { padding-block: 2px 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .float-mode-pill { transition: none; }
+}

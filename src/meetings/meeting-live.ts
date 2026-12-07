@@ -54,6 +54,23 @@ export function speakerName(speaker: string | null, translate: (key: Message) =>
 // --- Time -------------------------------------------------------------------------------------------------------------
 
 /** `m:ss`, or `h:mm:ss` from one hour, for a clock that counts up. Its longest text is `99:59:59`. */
+/** How loud each channel of a recording is now, from 0 to 1 (`Level` in meetings/recorder.rs). */
+export type Level = { you: number; others: number };
+
+/** The shape of a waveform: the middle bars move most. */
+const WAVE_SHAPE = [0.45, 0.7, 0.9, 1, 0.9, 0.7, 0.45];
+
+/** Sets the bars of a waveform (`span` children) from the level: the louder channel, shaped, with a little life of its
+    own, so silence is a flat line and a voice makes it rise. The bars glide through a short CSS transition. */
+export function drawLevel(wave: HTMLElement, level: Level | null): void {
+  const loud = level ? Math.max(level.you, level.others) : 0;
+  Array.from(wave.children).forEach((bar, index) => {
+    const shape = WAVE_SHAPE[index % WAVE_SHAPE.length];
+    const scale = loud < 0.02 ? 0.12 : Math.min(1, 0.12 + loud * shape * (0.75 + Math.random() * 0.5));
+    (bar as HTMLElement).style.setProperty("--level", scale.toFixed(3));
+  });
+}
+
 export function clock(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const [hours, minutes, rest] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
@@ -356,19 +373,27 @@ export type TranscriptOptions = {
   /** A voice was pressed. Without it the names are not buttons (the floating window, a window that only reads). */
   onVoice?: (turn: Turn, head: HTMLElement) => void;
   pictures?: PictureOptions;
+  /** The marked moments (ms of the meeting): each shows as its own line at once, before the lines it covers arrive. */
+  marks?: readonly number[];
 };
 
-type Entry = { kind: "turn"; turn: Turn } | { kind: "picture"; picture: LivePicture };
+type Entry = { kind: "turn"; turn: Turn } | { kind: "picture"; picture: LivePicture } | { kind: "mark"; atMs: number };
 
-/** The turns, with each picture before the first turn that began after it was shown. */
-function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[]): Entry[] {
-  const later = [...pictures].sort((a, b) => a.atMs - b.atMs || a.id - b.id);
+/** When an entry that is not a turn happened, to place it among the turns. */
+const atOf = (entry: Exclude<Entry, { kind: "turn" }>): number => entry.kind === "picture" ? entry.picture.atMs : entry.atMs;
+
+/** The turns, with each picture and each mark before the first turn that began after it. */
+function entriesOf(turns: readonly Turn[], pictures: readonly LivePicture[], marks: readonly number[]): Entry[] {
+  const later: Exclude<Entry, { kind: "turn" }>[] = [
+    ...pictures.map(picture => ({ kind: "picture" as const, picture })),
+    ...marks.map(atMs => ({ kind: "mark" as const, atMs })),
+  ].sort((a, b) => atOf(a) - atOf(b));
   const entries: Entry[] = [];
   for (const turn of turns) {
-    while (later.length > 0 && later[0].atMs <= turn.segments[0].startMs) entries.push({ kind: "picture", picture: later.shift()! });
+    while (later.length > 0 && atOf(later[0]) <= turn.segments[0].startMs) entries.push(later.shift()!);
     entries.push({ kind: "turn", turn });
   }
-  for (const picture of later) entries.push({ kind: "picture", picture });
+  entries.push(...later);
   return entries;
 }
 
@@ -432,10 +457,12 @@ export function transcriptDrawer(container: HTMLElement) {
   const pressed = new WeakMap<HTMLElement, { turn: Turn; press?: (turn: Turn, head: HTMLElement) => void }>();
   return (all: readonly Turn[], options: TranscriptOptions): void => {
     const turns = options.last === undefined ? all : all.slice(-options.last);
-    const entries = options.pictures ? entriesOf(turns, options.pictures.list) : turns.map((turn): Entry => ({ kind: "turn", turn }));
+    const entries = entriesOf(turns, options.pictures?.list ?? [], options.marks ?? []);
     reconcile(
-      container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : `p${entry.picture.id}`,
+      container, entries, entry => entry.kind === "turn" ? `t${entry.turn.key}` : entry.kind === "picture" ? `p${entry.picture.id}` : `m${entry.atMs}`,
       entry => {
+        // A marked moment: a ribbon, its words and its time, as a line of its own.
+        if (entry.kind === "mark") return h("div", { class: "turn-mark", role: "note" }, h("span", { class: "turn-mark-ribbon", "aria-hidden": "true" }), h("span", {}), h("time", {}));
         if (entry.kind === "picture") {
           const figure = h("figure", { class: "turn-picture" }, h("figcaption", {}), h("button", { type: "button", class: "turn-picture-button" }, h("img", { alt: "", decoding: "async" })));
           return figure;
@@ -461,6 +488,15 @@ export function transcriptDrawer(container: HTMLElement) {
         return element;
       },
       (element, entry) => {
+        if (entry.kind === "mark") {
+          const words = element.querySelector<HTMLElement>("span:not(.turn-mark-ribbon)")!;
+          const said = options.translate("liveMarkedLine");
+          if (words.textContent !== said) words.textContent = said;
+          const time = clock(entry.atMs / 1000);
+          const stamp = element.querySelector("time")!;
+          if (stamp.textContent !== time) stamp.textContent = time;
+          return;
+        }
         if (entry.kind === "picture") {
           const { picture } = entry;
           const shown = options.pictures!;

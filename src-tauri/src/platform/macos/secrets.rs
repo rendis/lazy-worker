@@ -53,7 +53,7 @@ pub fn adapter() -> Arc<dyn SecretStore> {
 }
 
 /// Whether this copy is a release: its identifier and a Developer ID signature. Any doubt counts as another copy.
-fn released() -> bool {
+pub fn released() -> bool {
     let Ok(requirement) = SecRequirement::from_str(&release_requirement()) else { return false };
     SecCode::for_self(Flags::NONE).and_then(|code| code.check_validity(Flags::NONE, &requirement)).is_ok()
 }

@@ -17,6 +17,7 @@
 
 pub mod capture;
 pub mod detect;
+pub mod diagnostics;
 pub mod engine;
 pub mod export;
 pub mod floating;

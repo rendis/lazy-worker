@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "meeting-floating",
-  "description": "Allow the floating window of a recording to call dispatch (the few requests that dispatch lets it send), listen for the text and summary events, and move the window by its header",
+  "description": "Allow the floating window of a recording to call dispatch (the few requests that dispatch lets it send), listen for the text and summary events, move the window by its header, and resize it from its corner",
   "windows": ["meeting-floating"],
   "platforms": ["macOS"],
   "permissions": [
     "allow-dispatch",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging"
   ]
 }

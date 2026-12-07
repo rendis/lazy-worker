@@ -292,6 +292,10 @@ final class To16k {
 /// output converts to 16 kHz mono float samples, whatever format the device changes to while it connects. The device is
 /// the one the person chose, else the one the followed program uses, else the default input; a change of the last two
 /// sets the session up again.
+/// The UID of the device the microphone records from now, set on the main queue. The route says whether the device in
+/// use is the built-in one: the default input may be another device than the one recorded.
+var microphoneInUse: String?
+
 final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     /// The programs whose input device the microphone follows (the person speaks into the one that the meeting program
     /// uses, which is not always the default), or `nil` to follow the default input device only.
@@ -420,6 +424,7 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         self.session = session
         self.output = output
         current = uid
+        microphoneInUse = device.uniqueID
         builds.append(Date())
         observers = [
             NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] _ in
@@ -461,6 +466,7 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         if let old = session { control.async { old.stopRunning() } }
         session = nil
         current = nil
+        microphoneInUse = nil
         setClock(nil)
     }
 
@@ -677,7 +683,8 @@ final class Watcher {
         }
         let processes: [String: Any] = ["event": "processes", "list": list]
         if let key = key(processes), key != lastProcesses { lastProcesses = key; wire.event(processes) }
-        let input = defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        // The device recorded now, else the default input: a closed lid only cuts the built-in microphone.
+        let input = microphoneInUse.flatMap(inputDevice(uid:)) ?? defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
         let route: [String: Any] = [
             "event": "route", "headphones": outputIsHeadphones(), "lidClosed": lidClosed(),
             "builtInMicrophone": input != kAudioObjectUnknown && builtIn(input),

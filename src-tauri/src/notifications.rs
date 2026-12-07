@@ -360,6 +360,12 @@ impl Host for MeetingHost {
         // The floating window opens with a recording and stays a while after it.
         crate::meetings::floating::sync(&self.0);
     }
+
+    fn level(&self, level: crate::meetings::recorder::Level) {
+        // Two numbers for the waveforms of the panel and the floating window; never audio.
+        let _ = self.0.emit_to("main", "meeting-level", level);
+        let _ = self.0.emit_to(crate::meetings::floating::LABEL, "meeting-level", level);
+    }
 }
 
 /// Shows the question with its two buttons. The category names the buttons in the language of the app, so it is set

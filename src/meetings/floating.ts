@@ -2,12 +2,12 @@ import "../ui/palette.css";
 import "./meeting-live.css";
 import "./floating.css";
 import {
-  AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, RefreshCw, Square, createIcons,
+  AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square, createIcons,
 } from "lucide";
 import { createBridge, type Bridge } from "./meeting-bridge";
 import { fill, h, icon, setText } from "../ui/dom";
 import {
-  ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState,
+  ago, clock, LiveModel, markedIds, originalToggle, progressDrawer, summaryDrawer, transcriptDrawer, type FloatingMode, type FloatingSize, type TranscriptState, type WindowState, drawLevel
 } from "./meeting-live";
 import { messages, type Language, type Message } from "../i18n/messages";
 import { setHidden } from "../ui/motion";
@@ -19,7 +19,7 @@ import { setHidden } from "../ui/motion";
  * an incognito web view. A browser opens it with `floating.html?preview` and plays a sample meeting.
  */
 
-const ICONS = { AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, RefreshCw, Square };
+const ICONS = { AlignLeft, Bookmark, Circle, Columns2, ExternalLink, EyeOff, ListChecks, Maximize2, Minimize2, Minus, Pause, Play, Sparkles, Square };
 const ICON_ATTRS = { "aria-hidden": "true", "stroke-width": 1.75 };
 /** Draws the icons that are new. A drawn icon drops `data-lucide`, so the next call leaves it (and a press on it) alone. */
 function drawIcons(): void {
@@ -87,11 +87,13 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     button.dataset.mode = mode;
     return button;
   });
-  const modes = h("div", { class: "float-modes", role: "group" }, ...modeButtons);
+  // One pill under the chosen mode, which slides to the next one: the buttons themselves never change their background.
+  const modePill = h("span", { class: "float-mode-pill", "aria-hidden": "true" });
+  const modes = h("div", { class: "float-modes", role: "group" }, modePill, ...modeButtons);
 
   const refresh = () => model.meeting ? bridge.refreshSummary(model.meeting) : undefined;
   // (the press shows at once: the stage events of the engine work move the bar, and the button spins while it works)
-  const barRefresh = control("refresh-cw", "liveRefresh", refresh);
+  const barRefresh = control("sparkles", "liveRefresh", refresh);
   const markButton = control("bookmark", "liveMark", () => mark());
   const markWord = withWord(markButton, "liveMarkWord");
   const pauseButton = control("pause", "livePause", () => pause(), "play");
@@ -137,10 +139,9 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     h("div", { class: "float-heading-row" }, h("h2", { class: "float-heading" }, t("liveTranscript")), original.root), transcriptScroll, status, audioSettings);
 
   const summaryBody = h("div", { class: "float-summary" });
-  // One button in the summary column, with its words (below), and one in the bar for every mode.
-  const refreshButton = control("refresh-cw", "liveRefresh", refresh);
+  // One button in the summary column and one in the bar for every mode: sparkles, the summary written again now.
+  const refreshButton = control("sparkles", "liveRefresh", refresh);
   refreshButton.classList.add("float-refresh");
-  refreshButton.append(h("span", {}, t("liveRefresh")));
   const age = h("span", { class: "float-age" });
   // The progress of "Actualizar resumen": the stage that the work reached, and a retry when it failed.
   const progress = progressDrawer(t, () => void refresh());
@@ -216,7 +217,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     setHidden(pausedBadge, !paused || ended);
     // The marked lines get their bar.
     const marked = markedIds(model.segments.values(), model.marks);
-    drawTranscript(model.turns, { translate: t, names: model.names, marked });
+    drawTranscript(model.turns, { translate: t, names: model.names, marked, marks: model.marks });
     original.draw();
     if (following) toBottom();
     const note = warning();
@@ -238,6 +239,7 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       const pressed = button.dataset.mode === layout.mode;
       button.setAttribute("aria-pressed", String(pressed));
     }
+    modes.style.setProperty("--mode-index", String(Math.max(0, MODES.findIndex(([mode]) => mode === layout.mode))));
     const upcoming = next(layout.size);
     sizeButton.dataset.tipKey = SIZE_LABEL[upcoming];
     sizeButton.dataset.next = upcoming;
@@ -329,9 +331,15 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
     render();
   }
 
+  // The corner resizes the window (`startResizeDragging`), with the resize cursor over it.
+  grip.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    void bridge.resize().catch(() => {});
+  });
   // The whole window is a drag handle, except its buttons and the list (Tauri: `startDragging` from a primary press).
   frame.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest("button, a, input, textarea, .float-scroll")) return;
+    if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest("button, a, input, textarea, .float-scroll, .float-grip")) return;
     void bridge.drag().catch(() => {});
   });
   frame.addEventListener("pointerenter", () => frame.setAttribute("data-hover", ""));
@@ -351,6 +359,8 @@ export function mountFloating(root: HTMLElement, bridge: Bridge, language: Langu
       summary: event => model.summaryEvent(event),
       // The floating window shows the names that the person gave. It never shows a proposal, a popover, or a picture.
       voices: event => model.voicesEvent(event),
+      // The waveform of the pill follows what the recording hears.
+      level: level => drawLevel(waveform, level),
       window: next => {
         layout = { ...layout, look: next.look };
         render();

@@ -73,3 +73,8 @@ pub fn system() -> System {
 pub fn secrets() -> Arc<dyn SecretStore> {
     secrets::adapter()
 }
+
+/// Whether this copy is a release (its identifier and a Developer ID signature).
+pub fn released() -> bool {
+    secrets::released()
+}

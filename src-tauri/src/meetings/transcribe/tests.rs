@@ -408,3 +408,29 @@ fn the_words_of_the_person_reach_the_speech_model_and_an_empty_list_gives_no_pro
     let prompts = none.transcriber.prompts.lock().unwrap().clone();
     assert!(!prompts.is_empty() && prompts.iter().all(String::is_empty), "{prompts:?}");
 }
+
+/// A voice whose cosine similarity to the print (direction 2) is `likeness`, measured over `speech_ms`.
+fn sounding(id: u32, likeness: f32, speech_ms: u64) -> Voice {
+    let mut embedding = vec![0.0; 8];
+    embedding[2] = likeness;
+    embedding[5] = (1.0 - likeness * likeness).sqrt();
+    Voice { id, speech_ms, embedding }
+}
+
+#[test]
+fn on_the_microphone_the_person_is_you_unless_a_long_voice_is_clearly_someone_else() {
+    let mut ledger = Ledger { enrolled: enrolled(2), ..Ledger::default() };
+    // The person's own voice on another microphone: outside the clustering threshold (about 0.75), still the person.
+    let other_input = Heard { phrases: vec![phrase(0, 2000, "Hablo yo con otro micrófono", Some(0))], voices: vec![sounding(0, 0.6, 6000)] };
+    assert_eq!(ledger.segments(Speaker::You, &chunk(0, 5), other_input)[0].speaker.as_deref(), Some(YOU));
+    // A voice far from the print but heard only briefly is not enough to call it someone else.
+    let brief = Heard { phrases: vec![phrase(0, 2000, "Una frase corta de alguien", Some(1))], voices: vec![sounding(1, 0.1, 2000)] };
+    assert_eq!(ledger.segments(Speaker::You, &chunk(10_000, 5), brief)[0].speaker.as_deref(), Some(YOU));
+    // A long voice far from the print is another person in the room.
+    let room = Heard { phrases: vec![phrase(0, 2000, "Yo soy otra persona en la sala", Some(2))], voices: vec![sounding(2, 0.1, 6000)] };
+    assert_eq!(ledger.segments(Speaker::You, &chunk(20_000, 5), room)[0].speaker.as_deref(), Some("v1"));
+    assert_eq!(ledger.book.voices().count(), 1, "the person's voice never became a voice of the meeting");
+    // The meeting channel keeps the clustering threshold: a sound at 0.6 there is someone in the call.
+    let call = Heard { phrases: vec![phrase(0, 2000, "Alguien habla en la llamada", Some(3))], voices: vec![sounding(3, 0.6, 6000)] };
+    assert_ne!(ledger.segments(Speaker::Others, &chunk(30_000, 5), call)[0].speaker.as_deref(), Some(YOU));
+}

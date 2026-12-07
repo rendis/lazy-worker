@@ -1194,3 +1194,16 @@ With the iPhone working, the owner found the window odd: they had read the whole
 
 ##### Verified
 cargo test of `meetings::voice` and dispatch (82), `npm run check`, `npm run check:rust`, `npm run test:web` (27, `voice-reading.test.ts` new), and the browser preview: the words marked as the sample reads, Finish at 60 %, the end saved by itself, and "too little speech" starting the marks over. Not verified: the real-model quick reading under `cargo test` (the helper did not load there, `meetingsModelLoadFailed`), the layout in WebKit, and the owner's reading in the dev build.
+
+### A recording with no meeting: the lid, the floating window, the waveform and "you"
+
+The owner recorded with no meeting open and found six things. The lid notice said the built-in microphone was off while the text was being written. The modes of the floating window jumped under the pointer, the window kept one width for one column and for two, and its corner neither showed the resize cursor nor resized. "Actualizar resumen" read as text, and Mark seemed to do nothing. The waveform of the panel moved by itself. Their own voice showed as «Persona 1», and the text came late and stopped while they talked.
+
+- Lid: the helper checked the default input, so a closed lid warned even while the recording used another microphone. It now checks the input in use (`microphoneInUse`).
+- Floating window: the modes are one segmented control with a sliding pill; one column takes `Slot::Single` (400×420) and Both `Slot::Wide` (660×420), each with its saved size; the corner calls `startResizeDragging("SouthEast")`. Update the summary is the `sparkles` icon, and a mark shows at once as its own line in both live views.
+- Waveform: the recorder sends `meeting-level` (the loudest RMS of each channel in the last 90 ms, mapped from -60..-10 dBFS onto 0..1), and `drawLevel` sets the bars from it. Silence is a flat line.
+- "You": the microphone was measured phrase by phrase against the clustering threshold (cosine 0.752), and the person's voice on another input than the one of the print fell outside it. On the microphone the person is now "you" unless a voice is clearly another: a likeness under `DISTINCT` (0.4) over at least 4 s of speech. WeSpeaker gives different speakers cosine scores near 0; `DISTINCT` is our bound, to check against the diagnostics, not a published one.
+- Diagnostics (Dev only, `meetings-diagnostics.log`): `voice` lines with the likeness of each measured voice, `final` and `glance` lines with the audio length, the wait in the queue, the model time and how far the text is behind, and `phrase` lines with the quick readings skipped because the writer was busy. They say where the delay comes from before anything changes there.
+
+##### Verified
+cargo test (1075, new: the level meter, "you" on the microphone, the slot of the floating window), `npm run check`, `npm run check:rust`, `npm run test:web`, `npm run test:capture`, the dev build. Not verified: the resize cursor and the native resize in the non-focusable floating window, the waveform with real audio, the likeness numbers of the owner's voice, and the causes of the delay (the diagnostics are for that).
