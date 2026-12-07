@@ -135,6 +135,14 @@ fn keeps(f: &Fixture) -> Vec<u64> {
 }
 
 #[test]
+fn the_call_window_names_the_meeting() {
+    let script = vec![Message::Event(ScreenEvent::Ready), Message::Event(ScreenEvent::Call { open: true, title: Some("Weekly sync".into()) }), Message::Event(ScreenEvent::Call { open: false, title: None })];
+    let f = fixture(true, false, script);
+    wait_for("the proposal", || f.vault.read(&f.meeting).unwrap().item.suggested_title.is_some());
+    assert_eq!(f.vault.read(&f.meeting).unwrap().item.suggested_title.as_deref(), Some("Weekly sync"));
+}
+
+#[test]
 fn a_slide_becomes_one_encrypted_webp_picture_at_its_moment_and_the_view_hears_of_it() {
     let mut script = vec![Message::Event(ScreenEvent::Ready), Message::Event(ScreenEvent::Window(Layout::Zoom)), Message::Frame(thumb(1, 1))];
     script.extend(answers(1, STAGE, Some(vec![])));

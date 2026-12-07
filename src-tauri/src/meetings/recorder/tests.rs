@@ -275,6 +275,30 @@ fn the_lid_note_goes_once_the_recording_hears_another_microphone() {
 }
 
 #[test]
+fn a_recording_ends_once_the_call_window_has_been_gone_for_the_grace_time() {
+    let fixture = fixture(fake::MeetingAudio::default(), Settings::default());
+    let id = fixture.recorder.start(Source::Everything, None).unwrap().id;
+    let closed = || fixture.recorder.shared.lock().unwrap().recording.as_ref().and_then(|active| active.call_closed);
+    // No call window was seen yet: a recording before the call opens never ends for it.
+    fixture.recorder.call_window(&id, false);
+    assert!(closed().is_none());
+    fixture.recorder.call_window(&id, true);
+    fixture.recorder.call_window("other", false);
+    assert!(closed().is_none(), "another meeting's window changes nothing");
+    fixture.recorder.call_window(&id, false);
+    let since = closed().expect("the window went");
+    // It comes back (a window that was moved to another space): the call goes on.
+    fixture.recorder.call_window(&id, true);
+    assert!(closed().is_none());
+    fixture.recorder.call_window(&id, false);
+    assert!(closed().is_some_and(|again| again >= since));
+    // The grace time has passed, whatever audio the program keeps.
+    fixture.recorder.shared.lock().unwrap().recording.as_mut().unwrap().call_closed = Instant::now().checked_sub(END_GRACE);
+    wait_for("the end", || fixture.recorder.recording().is_none());
+    assert!(fixture.audio.commands.all().contains(&Command::Stop));
+}
+
+#[test]
 fn a_second_recording_is_refused_and_a_pause_keeps_the_meeting_open() {
     let fixture = fixture(fake::MeetingAudio::default(), Settings::default());
     fixture.recorder.start(Source::Everything, None).unwrap();

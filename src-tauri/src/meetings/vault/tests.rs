@@ -216,6 +216,21 @@ fn the_vault_key_is_random_and_lives_only_in_the_keychain() {
 // ---- records ----
 
 #[test]
+fn the_name_of_the_call_window_is_proposed_and_a_summary_does_not_replace_it() {
+    let f = Fixture::new("window-title");
+    let id = f.open().0.create_meeting(Meta { title: "teams 2026-12-07 10:00".into(), title_auto: true, ..Meta::default() }).unwrap();
+    assert!(f.vault.name_from_window(&id, "Weekly sync").unwrap());
+    assert!(!f.vault.name_from_window(&id, "Weekly sync").unwrap(), "the same name changes nothing");
+    assert!(!f.vault.suggest_title(&id, "Lanzamiento de enero").unwrap(), "the meeting's own name stays the proposal");
+    let item = f.vault.read(&id).unwrap().item;
+    assert_eq!((item.title.as_str(), item.suggested_title.as_deref()), ("teams 2026-12-07 10:00", Some("Weekly sync")));
+    // The person's own title is never offered a replacement.
+    let own = f.open().0.create_meeting(Meta { title: "Mine".into(), ..Meta::default() }).unwrap();
+    f.vault.name_from_window(&own, "Weekly sync").unwrap();
+    assert_eq!(f.vault.read(&own).unwrap().item.suggested_title, None);
+}
+
+#[test]
 fn a_meeting_round_trips_through_a_restart() {
     let mut f = Fixture::new("roundtrip");
     let id = f.open().meeting("Weekly");

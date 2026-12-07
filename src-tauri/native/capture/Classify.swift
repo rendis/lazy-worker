@@ -3,7 +3,7 @@ import Foundation
 
 // Pure functions of the helper's screen mode: which window is a meeting, and which color marks the speaker. They use
 // only Foundation, so `tests/ClassifyTests.swift` runs them with `npm run test:capture`. A title is read here and
-// never sent. Every pattern below is a first guess from what each program documents or shows; the ones that need the
+// never sent, except the name of the meeting that `meetingName` takes out of a call window (the vault keeps it). Every pattern below is a first guess from what each program documents or shows; the ones that need the
 // device are listed in docs/design/meetings/build-log.md ("Teams, Meet and Zoom: device checks").
 
 /// Words that say a window of Zoom is a meeting (and not its home window with the chat and the contacts), in the
@@ -70,6 +70,40 @@ func classifyWindow(bundle: String, title: String, width: Double, height: Double
         return "zoom"
     }
     return nil
+}
+
+/// The longest name of a meeting that is sent, in characters.
+let meetingNameLimit = 120
+
+/// The name of the meeting in the title of a window that `classifyWindow` called a meeting, or nil when the title holds
+/// none: Teams `Weekly sync | Microsoft Teams` (the part before the first ` | `), Meet `Meet - Event name` (never its
+/// code, `abc-defg-hij`), and Zoom none (its titles only say "Zoom Meeting"). A browser's own name after the page goes.
+func meetingName(layout: String, title: String) -> String? {
+    var text = title.replacingOccurrences(of: "\u{2013}", with: "-").replacingOccurrences(of: "\u{2014}", with: "-")
+    text = String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+    var name: String
+    switch layout {
+    case "teams":
+        guard let first = text.components(separatedBy: " | ").first, text.contains(" | ") else { return nil }
+        name = first
+    case "meet":
+        let parts = text.components(separatedBy: " - ")
+        guard parts.count >= 2, plain(parts[0]) == "meet" else { return nil }
+        name = parts[1]
+        if name.range(of: "^[a-z]{3}-[a-z]{4}-[a-z]{3}$", options: .regularExpression) != nil { return nil }
+    default:
+        return nil
+    }
+    name = name.trimmingCharacters(in: .whitespaces)
+    guard !name.isEmpty, !teamsSections.contains(plain(name)) else { return nil }
+    return String(name.prefix(meetingNameLimit))
+}
+
+/// Whether a call window of a program (not a browser page) is open, minimized or behind others included: a browser keeps
+/// its window when the call ends, and a page in another tab is not on screen, so only a program's window tells that the
+/// call is over.
+func isCallProgram(bundle: String, browsers: Set<String>) -> Bool {
+    !browsers.contains(where: { isBundle(bundle, $0) })
 }
 
 // MARK: - the mark of the speaker

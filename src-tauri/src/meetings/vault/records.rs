@@ -70,6 +70,9 @@ pub struct Meta {
     /// The title that the summary made from the content. It only exists while `title_auto` is set: the person's own
     /// title is never offered a replacement. Accepting or typing a title takes it away.
     pub suggested_title: Option<String>,
+    /// The name of the meeting that its call window showed (Teams, Meet). It is the proposal while `title_auto` is set,
+    /// and a summary proposes no other one.
+    pub window_title: Option<String>,
     /// The pending items. Until the person edits them they are the ones of the model's summary.
     pub tasks: Vec<Task>,
     pub tasks_edited: bool,

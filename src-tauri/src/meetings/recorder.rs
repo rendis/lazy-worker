@@ -147,6 +147,10 @@ struct Active {
     warning: Option<Code>,
     /// The input device of the microphone, by name, as the capture helper last said.
     input: Option<(String, bool)>,
+    /// A call window of a program was seen open during this recording (`Recorder::call_window`).
+    call_seen: bool,
+    /// Since when no call window is open, after one was seen: the call is over, whatever audio the program keeps.
+    call_closed: Option<Instant>,
     /// Holds the vault open.
     _guard: RecordingGuard,
 }
@@ -247,6 +251,20 @@ impl Recorder {
             suggested_title: None,
             title: None,
         })
+    }
+
+    /// Whether a call window of a program is open now, as the watcher of the meeting window sees it. A program may keep
+    /// its microphone after the call (Teams does), so the audio alone cannot tell the end: once a call window was seen,
+    /// its absence for `END_GRACE` ends the recording (`Engine::timers`).
+    pub fn call_window(&self, meeting: &str, open: bool) {
+        let mut shared = self.shared.lock().unwrap();
+        let Some(active) = shared.recording.as_mut().filter(|active| active.id == meeting) else { return };
+        if open {
+            active.call_seen = true;
+            active.call_closed = None;
+        } else if active.call_seen && active.call_closed.is_none() {
+            active.call_closed = Some(Instant::now());
+        }
     }
 
     /// What a watcher of the meeting window needs while a recording runs and is not paused: the meeting, the programs whose
@@ -400,7 +418,7 @@ impl Recorder {
             return Err(BUSY);
         }
         shared.error = None;
-        shared.recording = Some(Active { id, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, input: None, _guard: guard });
+        shared.recording = Some(Active { id, started: Instant::now(), paused: None, paused_before: Duration::ZERO, app, warning: None, input: None, call_seen: false, call_closed: None, _guard: guard });
         drop(shared);
         self.host().changed();
         Ok(())
@@ -742,7 +760,11 @@ impl Engine {
         if self.detector.expire(Instant::now()) {
             self.recorder.host().withdraw();
         }
-        if self.live.as_ref().and_then(|live| live.quiet_since).is_some_and(|since| since.elapsed() >= END_GRACE) {
+        let call_over = {
+            let shared = self.recorder.shared.lock().unwrap();
+            shared.recording.as_ref().is_some_and(|active| active.paused.is_none() && active.call_closed.is_some_and(|since| since.elapsed() >= END_GRACE))
+        };
+        if call_over || self.live.as_ref().and_then(|live| live.quiet_since).is_some_and(|since| since.elapsed() >= END_GRACE) {
             self.end();
         }
         self.check_silence();
