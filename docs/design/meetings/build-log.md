@@ -1279,3 +1279,13 @@ The window of the call (above) ends a recording, but the start stayed unseen: wi
 
 ##### Verified
 cargo test (new: the next Teams call is asked about although the microphone stayed open after the one the person declined; a program seen in a call is a meeting only while the call lasts, and one never seen in a call keeps the microphone; the helper's `call` flag is parsed), `npm run test:capture` (the assertion rules of Teams, Zoom and Webex, the ones that never count, and the outermost application of a path), the probe above, `npm run check`, `npm run check:rust`, `npm run check:platform`. Not verified: a real Teams, Zoom or Webex call on this build.
+
+### genai for the summary engines: not taken
+
+We looked at genai (github.com/jeremychone/rust-genai, 0.7.7 of 2026-12-03, MIT or Apache-2.0) to replace the HTTP part of `meetings/engine/chat.rs` (545 lines). It could do the work: it takes our own `reqwest` 0.13 client (`with_reqwest`), our address and key (`ServiceTargetResolver`, `AuthData::RequestOverride` with headers, so the ChatGPT plan and Copilot too), a JSON schema answer, reasoning effort per adapter, and a normalized stop reason (`StopReason::is_max_tokens`). It is not taken, for three reasons:
+
+- It reads an answer whole, with no bound. `chat.rs` bounds every body (4 MiB, 256 KiB of text, 64 KiB of an error), and a provider of the person's own address ("Otro proveedor compatible") is a trust boundary.
+- It is async: the engines run on their own threads with the blocking client, so it needs a second client with the rules of `upstream::client` (TLS checked, no redirect, no proxy) and a runtime around every call.
+- It saves about 400 lines and brings about a dozen crates (derive_more, serde_with, value-ext, regex, uuid, mime_guess, futures), while the parts that are ours stay ours: the plan tokens (`plans.rs`), the caps per service, the prompt and its parsing.
+
+Look again if genai bounds the bodies it reads.
