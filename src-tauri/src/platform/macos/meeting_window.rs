@@ -20,9 +20,17 @@ use objc2::{
     ClassType, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSPanel, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSPanel, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
+
+/// How long a change of shape glides, in seconds. `RESHAPE_MS` in `src/meetings/floating.ts` waits as long.
+const RESHAPE_SECONDS: f64 = 0.22;
+
+/// The person asked for less motion (Accessibility > Display > Reduce motion).
+fn reduced_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
 
 define_class!(
     // SAFETY: a panel that never becomes key or main; AppKit's main-thread model is kept. Its one field repeats the
@@ -124,7 +132,7 @@ impl FloatingWindow for Appkit {
         }))
     }
 
-    fn reshape(&self, native: Native, frame: Frame) -> Result<(), Code> {
+    fn reshape(&self, native: Native, frame: Frame, done: Box<dyn FnOnce() + Send>) -> Result<(), Code> {
         guarded(std::panic::AssertUnwindSafe(|| {
             // SAFETY: as in `dress`.
             let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
@@ -137,8 +145,22 @@ impl FloatingWindow for Appkit {
                 objc2_foundation::NSPoint::new(frame.x, height - frame.y - frame.height),
                 objc2_foundation::NSSize::new(frame.width, frame.height),
             );
-            // The system's own resize animation: about a fifth of a second, and none under Reduce Motion.
-            window.setFrame_display_animate(rect, true, true);
+            // A glide of a fixed time, so the page knows when it ends (`RESHAPE_SECONDS`, `RESHAPE_MS` of
+            // `floating.ts`). `setFrame:display:animate:` takes 0.2 s for every 150 points of change and blocks the
+            // main thread meanwhile, so a large change still moved when the page showed its content again.
+            let seconds = if reduced_motion() { 0.0 } else { RESHAPE_SECONDS };
+            let changes = block2::RcBlock::new(move |context: std::ptr::NonNull<NSAnimationContext>| {
+                // SAFETY: AppKit passes the context of this group, alive for the call.
+                unsafe { context.as_ref() }.setDuration(seconds);
+                window.animator().setFrame_display(rect, true);
+            });
+            let done = Mutex::new(Some(done));
+            let finished = block2::RcBlock::new(move || {
+                if let Some(done) = done.lock().unwrap().take() {
+                    done();
+                }
+            });
+            NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&finished));
             Ok(())
         }))
     }

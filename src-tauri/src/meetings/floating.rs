@@ -610,11 +610,17 @@ pub fn set_layout(app: &AppHandle, mode: Option<FloatingMode>, size: Option<Size
             let frame = platform::Frame { x, y, width: dims.width, height: dims.height };
             let settle = target.clone();
             with_native(&target, move |native| {
-                if system.reshape(native, frame).is_err() {
+                // The least of the new shape goes on once the glide ends: the framework would resize the window to it
+                // at once, and the window would jump.
+                let limit = settle.clone();
+                let done: Box<dyn FnOnce() + Send> = Box::new(move || {
+                    let _ = limit.set_min_size(Some(LogicalSize::new(least.width, least.height)));
+                });
+                if system.reshape(native, frame, done).is_err() {
                     let _ = settle.set_size(LogicalSize::new(dims.width, dims.height));
                     let _ = settle.set_position(LogicalPosition::new(x, y));
+                    let _ = settle.set_min_size(Some(LogicalSize::new(least.width, least.height)));
                 }
-                let _ = settle.set_min_size(Some(LogicalSize::new(least.width, least.height)));
             });
         });
     }
