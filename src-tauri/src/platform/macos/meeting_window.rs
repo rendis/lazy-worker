@@ -10,7 +10,7 @@
 //!   so the app still builds and runs on 12) and `NSVisualEffectView` before.
 
 use crate::platform::{
-    meeting_window::{FloatingWindow, Look, Native, RADIUS},
+    meeting_window::{FloatingWindow, Frame, Look, Native, RADIUS},
     Code,
 };
 use objc2::{
@@ -20,7 +20,7 @@ use objc2::{
     ClassType, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSPanel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+    NSAutoresizingMaskOptions, NSPanel, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
 
@@ -120,6 +120,25 @@ impl FloatingWindow for Appkit {
             } else {
                 window.orderOut(None);
             }
+            Ok(())
+        }))
+    }
+
+    fn reshape(&self, native: Native, frame: Frame) -> Result<(), Code> {
+        guarded(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: as in `dress`.
+            let window = unsafe { native.window.cast::<NSWindow>().as_ref() }.ok_or(FAILED)?;
+            let marker = objc2::MainThreadMarker::new().ok_or(FAILED)?;
+            // AppKit counts from the bottom left of the main screen (the first one); the frame counts from its top left.
+            let screens = NSScreen::screens(marker);
+            let main = screens.firstObject().ok_or(FAILED)?;
+            let height = main.frame().size.height;
+            let rect = objc2_foundation::NSRect::new(
+                objc2_foundation::NSPoint::new(frame.x, height - frame.y - frame.height),
+                objc2_foundation::NSSize::new(frame.width, frame.height),
+            );
+            // The system's own resize animation: about a fifth of a second, and none under Reduce Motion.
+            window.setFrame_display_animate(rect, true, true);
             Ok(())
         }))
     }

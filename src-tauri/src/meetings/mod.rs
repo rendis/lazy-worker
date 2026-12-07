@@ -325,11 +325,6 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             recorder_of(controller)?.answer(record);
             Ok(Value::Null)
         }
-        // "Marcar": the moment reaches the summary.
-        MarkMeetingMoment => {
-            recorder_of(controller)?.mark()?;
-            Ok(Value::Null)
-        }
         // Engines. A call to a service waits for it, so it runs with no lock of the app held.
         TestMeetingEngine { role } => {
             let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();

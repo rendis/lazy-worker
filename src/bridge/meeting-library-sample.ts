@@ -23,7 +23,7 @@ export function sampleMeetings(now: number): MeetingDocument[] {
   const at = (days: number, hour: number, minute = 0) => Math.floor(today.getTime() / 1000) - days * DAY + hour * 3600 + minute * 60;
   const make = (n: number, meeting: Partial<MeetingDocument> & Pick<MeetingDocument, "title" | "startedAt" | "seconds">): MeetingDocument => ({
     id: n.toString(16).padStart(16, "0"), app: "zoom", folder: null, tags: [], people: [], waiting: false, unnamed: 0, tasks: [],
-    summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [],
+    summaryOnly: false, segments: [], summary: null, summaryDoc: null, edited: false, notes: "", pictures: [], marks: [], marked: [],
     voices: { names: {}, known: [], proposals: {} }, ...meeting,
   });
   const planLines = lines([
@@ -213,6 +213,11 @@ export class PreviewLibrary {
     if (change.tags) m.tags = change.tags;
     if (change.people) m.people = change.people;
     if (change.notes !== undefined) m.notes = change.notes;
+    if (change.mark) {
+      const { segment, marked } = change.mark;
+      m.marked = m.marked.filter(known => known !== segment);
+      if (marked) m.marked.push(segment);
+    }
     if (change.tasks) {
       m.tasks = change.tasks;
       m.edited = true;

@@ -130,6 +130,16 @@ pub struct Change {
     pub tasks: Option<Vec<Task>>,
     /// The person asked for the summary again: the edits go, and the items come from the model's summary.
     pub reset_summary: bool,
+    /// A line marked as important, or no longer: the summary covers every marked line.
+    pub mark: Option<MarkLine>,
+}
+
+/// One line of the transcript, marked or not.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkLine {
+    pub segment: u64,
+    pub marked: bool,
 }
 
 impl Change {
@@ -142,7 +152,8 @@ impl Change {
             && self.people.as_ref().is_none_or(|people| people.len() <= 50 && people.iter().all(|person| !person.is_empty() && line(person)))
             && self.notes.as_ref().is_none_or(|notes| notes.len() <= 1_000_000)
             && self.summary_doc.as_ref().is_none_or(|doc| doc.len() <= 1_000_000)
-            && self.tasks.as_ref().is_none_or(|tasks| tasks.len() <= 200 && tasks.iter().all(Task::valid));
+            && self.tasks.as_ref().is_none_or(|tasks| tasks.len() <= 200 && tasks.iter().all(Task::valid))
+            && self.mark.is_none_or(|mark| mark.segment > 0);
         if ok { Ok(()) } else { Err("badRequest") }
     }
 }

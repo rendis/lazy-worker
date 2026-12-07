@@ -12,11 +12,13 @@ pub struct FloatingWindow {
     /// Each call to show (`true`) or hide (`false`).
     pub restored: AtomicUsize,
     pub shown: std::sync::Mutex<Vec<bool>>,
+    /// Each frame that the window was moved to.
+    pub frames: std::sync::Mutex<Vec<crate::platform::meeting_window::Frame>>,
 }
 
 impl Default for FloatingWindow {
     fn default() -> Self {
-        Self { look: Look::Glass, dressed: AtomicUsize::new(0), restored: AtomicUsize::new(0), shown: Default::default() }
+        Self { look: Look::Glass, dressed: AtomicUsize::new(0), restored: AtomicUsize::new(0), shown: Default::default(), frames: Default::default() }
     }
 }
 
@@ -28,6 +30,11 @@ impl platform::FloatingWindow for FloatingWindow {
 
     fn present(&self, _: Native, visible: bool) -> Result<(), Code> {
         self.shown.lock().unwrap().push(visible);
+        Ok(())
+    }
+
+    fn reshape(&self, _: Native, frame: crate::platform::meeting_window::Frame) -> Result<(), Code> {
+        self.frames.lock().unwrap().push(frame);
         Ok(())
     }
 

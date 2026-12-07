@@ -56,7 +56,10 @@ export type LiveState = {
   /** The formatted text of lines, when the app has some (`meetings::summary::Event::Formatted` says the rest as it comes). */
   formatted?: FormattedLine[];
   summary: LiveSummary | null;
+  /** The moments that the old "Marcar" button kept (ms of the meeting). */
   marks: number[];
+  /** The lines that the person marked, by segment id. */
+  marked: number[];
   notes: string;
   voices: LiveVoices;
   pictures: LivePicture[];

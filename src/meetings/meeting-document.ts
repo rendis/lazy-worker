@@ -553,6 +553,23 @@ export function mountMeetingDocument(host: Host) {
     setWidth(panelWidth + by, true);
   });
 
+  /** Marks a line as important, or no longer; the vault keeps it, and it goes back when the vault refuses. */
+  function markLine(segment: number, marked: boolean): void {
+    if (!meeting) return;
+    const shown = meeting;
+    const keep = (on: boolean) => {
+      shown.marked = shown.marked.filter(known => known !== segment);
+      if (on) shown.marked.push(segment);
+      live?.model.markLine(segment, on);
+    };
+    keep(marked);
+    desktop.updateMeeting(shown.id, { mark: { segment, marked } }).catch((error: unknown) => {
+      keep(!marked);
+      drawSegments();
+      host.fail(error);
+    });
+  }
+
   function drawSegments(): void {
     if (!meeting) return;
     const now = live?.model;
@@ -565,7 +582,9 @@ export function mountMeetingDocument(host: Host) {
     const proposals = now ? now.proposals : new Map(Object.entries(meeting.voices.proposals));
     const pictures = now ? now.pictures : meeting.pictures;
     drawTranscript(now ? now.turns : turnsOf(lines.values()), {
-      translate: t, names, marked: markedIds(lines.values(), now ? now.marks : meeting.marks), marks: now ? now.marks : meeting.marks, proposals,
+      translate: t, names, proposals,
+      marked: markedIds(lines.values(), now ? now.marks : meeting.marks, now ? now.marked : new Set(meeting.marked)),
+      onMark: editable && !meeting.summaryOnly ? markLine : undefined,
       // A voice is named here, in the transcript, by a person at this device. A window that controls another device only reads.
       onVoice: editable ? (turn, head) => {
         const voice = turn.speaker;

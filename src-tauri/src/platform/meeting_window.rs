@@ -31,6 +31,15 @@ pub enum Look {
     Plain,
 }
 
+/// Where a window goes and how large it is, in logical points from the top left of the main screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 pub trait FloatingWindow: Send + Sync {
     /// Dresses `window`. Call it from the thread that owns windows. It answers the material that the system gave.
     fn float(&self, window: Native) -> Result<Look, Code>;
@@ -38,6 +47,11 @@ pub trait FloatingWindow: Send + Sync {
     /// Shows or hides the window without taking focus and without bringing the app forward. Call it from the thread
     /// that owns windows.
     fn present(&self, window: Native, visible: bool) -> Result<(), Code>;
+
+    /// Moves and sizes the window to `frame` (logical points, from the top left of the main screen) through the
+    /// system's own animation, so a change of shape glides instead of jumping. Call it from the thread that owns
+    /// windows.
+    fn reshape(&self, window: Native, frame: Frame) -> Result<(), Code>;
 
     /// Gives the window back to the framework as it made it, so that closing it is the ordinary close. Call it from
     /// the thread that owns windows, right before the window closes.
