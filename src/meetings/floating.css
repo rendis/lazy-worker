@@ -151,7 +151,11 @@ button { font: inherit; color: inherit; }
 .float-suggest[data-open="true"] .float-suggest-inner { padding-block: 4px; border-bottom: 1px solid var(--float-line); }
 .float-suggest-inner > svg { flex: none; width: 14px; height: 14px; color: var(--choice, #9a5946); }
 .float-suggest-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.float[data-size="minimal"] .float-suggest { display: none; }
+.float[data-size="minimal"] .float-suggest, .float[data-size="minimal"] .float-notes { display: none; }
+/* The notes under the bar (the proposed title, then why the screen is not read) share one row of the window. */
+.float-notes { display: grid; min-width: 0; }
+.float-screen .float-suggest-inner > svg { color: var(--secondary); }
+.float-screen .float-suggest-text { color: var(--secondary); }
 .float-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; transition: opacity var(--motion-fade-in) var(--easing); }
 /* While the window changes shape the columns wait out of sight, so no column jumps to its new width. */
 .float-body[data-swapping] { opacity: 0; transition-duration: var(--motion-fade-out, .15s); }
