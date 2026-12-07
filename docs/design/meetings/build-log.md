@@ -1269,3 +1269,13 @@ In the Teams test the content of the floating window jumped while its width move
 
 ##### Verified
 The Swift measurement above, cargo test, `npm run check:rust`, `npm run check`. Not verified: the floating window itself during a recording (it needs a recording, and a recording asks this Mac for its permissions).
+
+### The start and the end of a Teams call, from its power assertion
+
+The window of the call (above) ends a recording, but the start stayed unseen: with no recording nothing watches windows, and Teams keeps its microphone open after a call, so the detector took the next call for the last one and never asked. meeting-transcriber (github.com/pasrom/meeting-transcriber, MIT, active) detects calls by the power assertions that the programs hold during them, read with `IOPMCopyAssertionsByProcess` (no permission, no window title), and its tests record the names it measured: Teams holds "Microsoft Teams Call in progress" during a call only (its "Video Wake Lock" stays without one), Zoom names its assertion after itself or with Apple's placeholder "Describe Activity Type" on a display-sleep type, and Webex says "On a call". We take those rules, not the code.
+
+- The capture helper reads the assertions on each poll (once a second), finds the application of each process (the outermost `.app` of its path, so a helper of Teams counts as Teams), and marks a process of a call with `call` in its `processes` list, adding it when it has no audio open. Only the application goes to the app, never an assertion name. A probe of the same calls on this Mac answered with the assertions of caffeinate and two Electron apps, each with its application.
+- `detect::Calls` learns the programs seen in a call since the app started. For them a meeting is the call (`meeting_in`), and a recording that they started ends `END_GRACE` after the call ends (`in_call`), whatever their microphone does. A program never seen in a call keeps the microphone as its sign, so a version of Teams without that assertion, or a renamed one, behaves as before instead of never being found.
+
+##### Verified
+cargo test (new: the next Teams call is asked about although the microphone stayed open after the one the person declined; a program seen in a call is a meeting only while the call lasts, and one never seen in a call keeps the microphone; the helper's `call` flag is parsed), `npm run test:capture` (the assertion rules of Teams, Zoom and Webex, the ones that never count, and the outermost application of a path), the probe above, `npm run check`, `npm run check:rust`, `npm run check:platform`. Not verified: a real Teams, Zoom or Webex call on this build.

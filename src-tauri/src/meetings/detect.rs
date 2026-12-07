@@ -76,9 +76,36 @@ impl KnownApp {
     }
 }
 
-/// The known program that listens to the microphone now.
-pub fn meeting_in(processes: &[AudioProcess]) -> Option<&'static KnownApp> {
-    KNOWN.iter().find(|known| processes.iter().any(|process| process.input && known.runs(process)))
+/// The programs that were seen in a call (`AudioProcess::call`) since the app started. For them the call is the sign of
+/// a meeting, and the microphone no longer is: Teams keeps its microphone open after a call, so the microphone alone
+/// would make the next call look like the last one. A program that never says it is in a call (another version, or
+/// a platform without the sign) keeps the microphone as its sign.
+#[derive(Debug, Default)]
+pub struct Calls(std::collections::HashSet<&'static str>);
+
+impl Calls {
+    /// Learns the programs that are in a call in this list.
+    pub fn learn(&mut self, processes: &[AudioProcess]) {
+        for known in KNOWN {
+            if processes.iter().any(|process| process.call && known.runs(process)) {
+                self.0.insert(known.key);
+            }
+        }
+    }
+
+    pub fn knows(&self, app: &KnownApp) -> bool {
+        self.0.contains(app.key)
+    }
+}
+
+/// The known program in a meeting now: one in a call, or one that listens to the microphone and was never seen in a call.
+pub fn meeting_in(processes: &[AudioProcess], calls: &Calls) -> Option<&'static KnownApp> {
+    KNOWN.iter().find(|known| processes.iter().any(|process| known.runs(process) && (process.call || (process.input && !calls.knows(known)))))
+}
+
+/// Whether the program is in a call now, by the system's sign of a call.
+pub fn in_call(processes: &[AudioProcess], app: &KnownApp) -> bool {
+    processes.iter().any(|process| process.call && app.runs(process))
 }
 
 /// The program that "Grabar" follows when the person presses it with no question asked: the only known program that
@@ -207,7 +234,47 @@ mod tests {
     use super::*;
 
     fn process(app: &str, input: bool, output: bool) -> AudioProcess {
-        AudioProcess { pid: 1, app: app.into(), input, output }
+        AudioProcess { pid: 1, app: app.into(), input, output, call: false }
+    }
+
+    fn calling(app: &str) -> AudioProcess {
+        AudioProcess { pid: 2, app: app.into(), input: false, output: false, call: true }
+    }
+
+    #[test]
+    fn the_next_teams_call_is_asked_about_although_the_microphone_stayed_open() {
+        let mut calls = Calls::default();
+        let mut detector = Detector::default();
+        let now = Instant::now();
+        let see = |list: &[AudioProcess], calls: &mut Calls, detector: &mut Detector| {
+            calls.learn(list);
+            detector.observe(now, meeting_in(list, calls), false, false)
+        };
+        let call = [process("com.microsoft.teams2", true, true), calling("com.microsoft.teams2.helper")];
+        assert_eq!(see(&call, &mut calls, &mut detector), Some(Step::Ask(&KNOWN[1])));
+        assert_eq!(detector.answer(false), None);
+        // The call ends; Teams keeps its microphone. The "no" was for that call only.
+        assert_eq!(see(&[process("com.microsoft.teams2", true, true)], &mut calls, &mut detector), None);
+        assert_eq!(see(&call, &mut calls, &mut detector), Some(Step::Ask(&KNOWN[1])), "a new call, a new question");
+    }
+
+    #[test]
+    fn a_program_seen_in_a_call_is_a_meeting_only_while_the_call_lasts() {
+        let mut calls = Calls::default();
+        // Before Teams ever says it is in a call, its open microphone is the sign, as before.
+        assert_eq!(meeting_in(&[process("com.microsoft.teams2", true, false)], &calls).map(|app| app.key), Some("teams"));
+        // In a call: a helper of Teams holds it, with no audio of its own.
+        let call = [process("com.microsoft.teams2", true, true), calling("com.microsoft.teams2.helper")];
+        calls.learn(&call);
+        assert_eq!(meeting_in(&call, &calls).map(|app| app.key), Some("teams"));
+        assert!(in_call(&call, &KNOWN[1]));
+        // The call ended and Teams keeps its microphone: no meeting, so the next call is asked about.
+        let after = [process("com.microsoft.teams2", true, true)];
+        assert_eq!(meeting_in(&after, &calls), None);
+        assert!(!in_call(&after, &KNOWN[1]));
+        // Zoom was never seen in a call: its microphone still counts.
+        assert_eq!(meeting_in(&[process("us.zoom.xos", true, false)], &calls), Some(zoom()));
+        assert_eq!(meeting_in(&[calling("com.spotify.client")], &calls), None, "only a known program's call counts");
     }
 
     fn zoom() -> &'static KnownApp {
@@ -220,8 +287,8 @@ mod tests {
 
     #[test]
     fn a_known_program_with_the_microphone_open_is_a_meeting() {
-        assert_eq!(meeting_in(&[process("us.zoom.xos", true, true)]), Some(zoom()));
-        assert_eq!(meeting_in(&[process("com.microsoft.teams2", true, false)]).map(|app| app.key), Some("teams"));
+        assert_eq!(meeting_in(&[process("us.zoom.xos", true, true)], &Calls::default()), Some(zoom()));
+        assert_eq!(meeting_in(&[process("com.microsoft.teams2", true, false)], &Calls::default()).map(|app| app.key), Some("teams"));
     }
 
     #[test]
@@ -237,8 +304,8 @@ mod tests {
     #[test]
     fn a_video_that_only_plays_sound_is_never_a_meeting() {
         // YouTube in Chrome plays: output, no input.
-        assert_eq!(meeting_in(&[process("com.google.Chrome", false, true), process("com.google.Chrome.helper", false, true)]), None);
-        assert_eq!(meeting_in(&[process("us.zoom.xos", false, true)]), None);
+        assert_eq!(meeting_in(&[process("com.google.Chrome", false, true), process("com.google.Chrome.helper", false, true)], &Calls::default()), None);
+        assert_eq!(meeting_in(&[process("us.zoom.xos", false, true)], &Calls::default()), None);
     }
 
     #[test]
@@ -257,14 +324,14 @@ mod tests {
     #[test]
     fn programs_that_are_not_meeting_programs_are_ignored() {
         let others = [process("com.apple.Music", true, true), process("com.rendis.lazyworker", true, false), process("com.apple.dictation", true, false)];
-        assert_eq!(meeting_in(&others), None);
+        assert_eq!(meeting_in(&others, &Calls::default()), None);
         // A near name is not the program: `com.google.Chrome` must not match `com.google.ChromeRemoteDesktop`.
-        assert_eq!(meeting_in(&[process("com.google.ChromeRemoteDesktop", true, false)]), None);
+        assert_eq!(meeting_in(&[process("com.google.ChromeRemoteDesktop", true, false)], &Calls::default()), None);
     }
 
     #[test]
     fn a_helper_process_of_a_browser_counts_as_the_browser_and_says_so() {
-        let found = meeting_in(&[process("com.google.Chrome.helper.Renderer", true, false)]).unwrap();
+        let found = meeting_in(&[process("com.google.Chrome.helper.Renderer", true, false)], &Calls::default()).unwrap();
         assert_eq!(found, chrome());
         assert!(found.browser && !zoom().browser);
     }
@@ -272,7 +339,7 @@ mod tests {
     #[test]
     fn a_program_wins_over_a_browser_that_also_listens() {
         let both = [process("com.google.Chrome", true, false), process("us.zoom.xos", true, true)];
-        assert_eq!(meeting_in(&both), Some(zoom()));
+        assert_eq!(meeting_in(&both, &Calls::default()), Some(zoom()));
     }
 
     #[test]

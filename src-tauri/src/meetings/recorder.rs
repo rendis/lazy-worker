@@ -171,6 +171,8 @@ struct Shared {
     processes: Option<Vec<crate::platform::AudioProcess>>,
     /// "Grabar" is starting: the thread stays up, to read the list of programs and to take the capture.
     probing: bool,
+    /// The programs seen in a call since the app started, which outlives the thread.
+    calls: detect::Calls,
 }
 
 enum Control {
@@ -727,7 +729,13 @@ impl Engine {
 
     /// The detector sees the list again, and the recording that a program started sees whether it still listens.
     fn detect(&mut self) {
-        let found = detect::meeting_in(&self.processes);
+        let (found, called) = {
+            let mut shared = self.recorder.shared.lock().unwrap();
+            shared.calls.learn(&self.processes);
+            let found = detect::meeting_in(&self.processes, &shared.calls);
+            let called = shared.recording.as_ref().and_then(|active| active.app).is_some_and(|app| shared.calls.knows(app));
+            (found, called)
+        };
         // The settings come from the app, which holds its own lock: never ask for them under ours.
         let auto = self.recorder.settings().on_start == OnStart::Record;
         let (detecting, recording, started_by) = {
@@ -737,8 +745,10 @@ impl Engine {
         if let Some(live) = self.live.as_mut() {
             if let Some(app) = started_by {
                 // A person who is muted may close the microphone of the program, so only a program with no audio at
-                // all (input or output), or one that is gone, ends the recording.
-                match (detect::has_audio(&self.processes, app), live.quiet_since) {
+                // all (input or output), or one that is gone, ends the recording. A program that says when it is in a
+                // call (Teams, Zoom, Webex) ends it when the call ends, since its microphone may stay open after it.
+                let on = if called { detect::in_call(&self.processes, app) } else { detect::has_audio(&self.processes, app) };
+                match (on, live.quiet_since) {
                     (true, _) => live.quiet_since = None,
                     (false, None) => live.quiet_since = Some(Instant::now()),
                     (false, Some(_)) => {}
