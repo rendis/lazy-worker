@@ -50,6 +50,9 @@ const FORMAT_EVERY: Duration = if cfg!(test) { Duration::from_millis(10) } else 
 /// A service answers in a few seconds, so its lines are formatted a few seconds behind the transcript.
 const FORMAT_EVERY_REMOTE: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(4) };
 const RETRY_AFTER_FAILURE: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(60) };
+/// The first running summary comes once the meeting has this many words, whatever the schedule, so a title is proposed
+/// a minute or so into the meeting (about 30 s of speech) and not only at the first update of the schedule.
+const EARLY_WORDS: usize = 60;
 /// The lines of the document that go with new lines as context (p6: the last 12 lines).
 const TAIL: usize = 12;
 /// Room that a prompt keeps for its rules and the earlier summary, out of an engine's budget.
@@ -96,6 +99,8 @@ struct Live {
     summarized: HashSet<u64>,
     running: Option<Summary>,
     last_summary: Instant,
+    /// The early pass ran (`EARLY_WORDS`), or a running summary came before it.
+    early: bool,
     request: bool,
     ended: bool,
     /// Codes the person already heard for this meeting.
@@ -111,6 +116,7 @@ impl Default for Live {
             summarized: HashSet::new(),
             running: None,
             last_summary: Instant::now(),
+            early: false,
             request: false,
             ended: false,
             warned: HashSet::new(),
@@ -289,11 +295,17 @@ impl Summaries {
                         }
                     };
             }
-            let (request, since, fresh) = {
+            let (request, due, early) = {
                 let mut state = track.state.lock().unwrap();
-                (std::mem::take(&mut state.request), state.last_summary.elapsed(), state.segments.keys().any(|id| !state.summarized.contains(id)))
+                let fresh = state.segments.keys().any(|id| !state.summarized.contains(id));
+                let due = fresh && period(settings.live_summary_seconds).is_some_and(|every| state.last_summary.elapsed() >= every);
+                // A schedule that is off sends nothing before the person asks, the early pass included.
+                let early = fresh && !state.early && settings.live_summary_seconds > 0
+                    && state.segments.values().map(|segment| segment.text.split_whitespace().count()).sum::<usize>() >= EARLY_WORDS;
+                (std::mem::take(&mut state.request), due, early)
             };
-            if request || (fresh && period(settings.live_summary_seconds).is_some_and(|every| since >= every)) {
+            if request || due || early {
+                track.state.lock().unwrap().early = true;
                 self.state(meeting, "running", "working", None);
                 self.stage(meeting, "running")("sending", None);
                 match self.running(meeting, track, &settings) {

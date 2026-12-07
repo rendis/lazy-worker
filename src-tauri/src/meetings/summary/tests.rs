@@ -229,6 +229,44 @@ fn a_meeting_that_runs_gets_a_running_summary_on_request_and_a_final_one_at_the_
 }
 
 #[test]
+fn the_first_words_bring_an_early_running_summary_that_proposes_a_title_and_a_schedule_that_is_off_sends_nothing() {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|seen| {
+        assert!(seen.body.contains("short title of the whole meeting so far"), "the running summary asks for a title");
+        chat_reply(r#"{"title": "Lanzamiento de enero", "decisions": [{"text": "provisional", "sources": [1]}]}"#)
+    });
+    through_service(&f, &service);
+    // The schedule is ten minutes: only the early pass can come now.
+    f.rig.settings.lock().unwrap().live_summary_seconds = 600;
+    let id = meeting(&f, &transcript());
+    f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state: "loading" });
+    // A few words are not enough.
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: transcript() });
+    thread::sleep(Duration::from_millis(100));
+    assert!(service.requests().is_empty(), "a few words send nothing");
+    let long = "el plan de lanzamiento queda listo para la semana que viene y lo revisamos juntos ".repeat(4);
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: vec![segment(4, "v1", &long)] });
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::Summary { summary, .. } if summary.live)));
+    assert_eq!(f.vault.read(&id).unwrap().item.suggested_title.as_deref(), Some("Lanzamiento de enero"));
+    // Once: more words wait for the schedule.
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: vec![segment(5, "you", &long)] });
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(service.requests().len(), 1, "the early pass runs once");
+    f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state: "done" });
+
+    // With the schedule off, nothing leaves before the person asks, however many words come.
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|_| chat_reply(ANSWER));
+    through_service(&f, &service);
+    f.rig.settings.lock().unwrap().live_summary_seconds = 0;
+    let id = meeting(&f, &transcript());
+    f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state: "loading" });
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: vec![segment(4, "v1", &long)] });
+    thread::sleep(Duration::from_millis(100));
+    assert!(service.requests().is_empty(), "a schedule that is off sends nothing");
+}
+
+#[test]
 fn the_formatting_is_a_mask_stored_apart_and_a_line_that_changed_its_words_stays_as_it_was() {
     let f = fixture(|parts| {
         let asked = parts.iter().map(|part| part.text.as_str()).collect::<String>();

@@ -250,6 +250,9 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
         json!({"command": "setMeetingWindow", "args": {"size": "minimal"}}),
         json!({"command": "hideMeetingWindow"}),
         json!({"command": "openMeetingInApp", "args": {"id": "m1"}}),
+        // The proposed title, accepted, and a marked line.
+        json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"title": "Plan"}}}),
+        json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"mark": {"segment": 3, "marked": true}}}}),
     ] {
         assert_eq!(plan(&route, &request(value.clone())), Plan::Here, "{value}");
     }
@@ -259,6 +262,8 @@ fn the_floating_window_sends_its_own_controls_and_nothing_else() {
         json!({"command": "getMeeting", "args": {"id": "m1"}}),
         json!({"command": "listMeetings", "args": {"filter": {}}}),
         json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"notes": "x"}}}),
+        json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"title": "Plan", "folder": ""}}}),
+        json!({"command": "updateMeeting", "args": {"id": "m1", "change": {"resetSummary": true}}}),
         json!({"command": "saveMeetingsSettings", "args": {"settings": {}}}),
         json!({"command": "showMeetingWindow"}),
         json!({"command": "getPreferences"}),

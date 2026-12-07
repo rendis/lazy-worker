@@ -1554,7 +1554,7 @@ fn floating_may(request: &Request) -> bool {
             | Request::OpenMeetingInApp { .. }
             | Request::OpenMeetingAudioSettings
             | Request::OpenMeetingPrivacySettings { .. }
-    )
+    ) || matches!(request, Request::UpdateMeeting { change, .. } if change.is_live())
 }
 
 fn plan(route: &Route, request: &Request) -> Plan {
