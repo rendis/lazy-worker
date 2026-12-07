@@ -385,7 +385,7 @@ h1:focus { outline: none; }
 /* Its clip (`overflow: hidden`, for the fold) would cut a g or a y: room under and over the letters, given back by the margin. */
 .view-crumb { padding-block: .1em .22em; margin-block: -.1em -.22em; }
 .view-crumb-mark { color: var(--secondary); }
-.module-heading[data-subview] .view-back { max-width: 28px; margin-inline-end: -6px; opacity: 1; }
+.module-heading[data-subview] .view-back, .module-heading[data-back] .view-back { max-width: 28px; margin-inline-end: -6px; opacity: 1; }
 /* The crumb opens to its measured width (`--crumb-width`), not a cap far wider than it: the motion then covers its
    whole time, and what follows the title (the help icon) moves evenly instead of waiting and jumping. */
 .module-heading[data-subview] .view-crumb { max-width: var(--crumb-width, 360px); opacity: 1; }

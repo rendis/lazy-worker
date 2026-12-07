@@ -1171,6 +1171,10 @@ export function mountLibrary(host: Host) {
     root,
     /** Where the notices of the view go: at the top of the column. */
     notices,
+    /** Leaves the live view for the library while the recording goes on; "En curso" at the top of the column leads back. */
+    leaveLive(): void {
+      if (view.kind === "live") go({ kind: "dashboard" });
+    },
     /** The state of the tool, read by the Meetings view: a recording that starts shows "En curso", and one that ends shows its meeting. */
     async state(next: MeetingsState): Promise<void> {
       const was = recording;

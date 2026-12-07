@@ -682,8 +682,12 @@ impl Engine {
                 self.route = route;
                 if let Some(live) = self.live.as_mut() {
                     live.pipeline.set_route(route);
+                    // The route at the start may be the default input, before the recording opened its own (an iPhone):
+                    // the note goes as soon as the input in use is not the cut one.
                     if route.microphone_is_cut() {
                         self.warn(WARN_MICROPHONE_CUT);
+                    } else {
+                        self.clear_warning(WARN_MICROPHONE_CUT);
                     }
                 }
             }

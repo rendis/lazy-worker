@@ -446,6 +446,10 @@ export function mountLiveView(host: Host, bridge: Bridge = createBridge({ record
         end();
       }
     },
+    /** Shows the floating window, so the meeting stays in sight while the person browses the library. */
+    async float(): Promise<void> {
+      await bridge.show();
+    },
     retranslate(): void {
       retranslateWords();
       rightTabs.retranslate();
